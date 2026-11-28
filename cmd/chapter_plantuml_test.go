@@ -179,3 +179,54 @@ func TestTypstPlantUMLEmbedsSVGImage(t *testing.T) {
 		t.Errorf("without a renderer the markdown must be unchanged, got %q", out)
 	}
 }
+
+// doctor runs the build's discovery and says what will render the diagrams.
+func TestDoctorPlantUMLCheck(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ch.md"), []byte("```plantuml\nA -> B\n```\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	installFakePlantUML(t, fakeSVGBody)
+	var report doctorReport
+	checkPlantUML(dir, nil, &report)
+	if !report.PlantUMLNeeded || !strings.Contains(report.PlantUMLRenderer, "plantuml") || len(report.Warnings) != 0 {
+		t.Errorf("local renderer: %+v", report)
+	}
+
+	installFakePlantUML(t, "")
+	report = doctorReport{}
+	checkPlantUML(dir, nil, &report)
+	if report.PlantUMLRenderer != "" || len(report.Warnings) != 1 ||
+		!strings.Contains(report.Warnings[0], "PlantUML diagrams are published as code blocks") ||
+		!strings.Contains(report.Warnings[0], "brew install plantuml") {
+		t.Errorf("no renderer: %+v", report)
+	}
+}
+
+// validate prints the build's warning, once, when nothing can render.
+func TestValidatePlantUMLWarning(t *testing.T) {
+	pipeline := plantUMLBook(t)
+	installFakePlantUML(t, "")
+	_, warnings, _, err := validateChapterContentAndSequence(pipeline.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, w := range warnings {
+		if strings.Contains(w, "PlantUML") {
+			found = append(found, w)
+		}
+	}
+	if len(found) != 1 || !strings.Contains(found[0], "3 PlantUML diagrams are published as code blocks") {
+		t.Errorf("warnings = %q", warnings)
+	}
+
+	installFakePlantUML(t, fakeSVGBody)
+	_, warnings, _, _ = validateChapterContentAndSequence(pipeline.Config)
+	for _, w := range warnings {
+		if strings.Contains(w, "PlantUML") {
+			t.Errorf("renderer available, yet: %s", w)
+		}
+	}
+}

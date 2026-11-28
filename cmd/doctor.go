@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/pdf"
+	"github.com/yeasy/mdpress/internal/plantuml"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -88,9 +89,11 @@ type doctorReport struct {
 	TypstAvailable    bool   `json:"typst_available"`
 	TypstVersion      string `json:"typst_version,omitempty"`
 	CJKFontsAvailable bool   `json:"cjk_fonts_available"`
-	// PlantUMLNeeded reports that the project contains plantuml blocks,
-	// which mdpress publishes as plain code rather than rendering.
-	PlantUMLNeeded     bool                     `json:"plantuml_needed"`
+	// PlantUMLNeeded reports that the project contains plantuml blocks.
+	PlantUMLNeeded bool `json:"plantuml_needed"`
+	// PlantUMLRenderer names what will render them ("" when nothing can,
+	// in which case they are published as code blocks).
+	PlantUMLRenderer   string                   `json:"plantuml_renderer,omitempty"`
 	GoVersionCheck     string                   `json:"go_version_check,omitempty"`
 	GitAvailable       bool                     `json:"git_available"`
 	NetworkAvailable   bool                     `json:"network_available"`
@@ -214,7 +217,7 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	}
 
 	// Check PlantUML availability for diagram rendering.
-	checkPlantUML(absDir, &report)
+	checkPlantUML(absDir, doctorCfg, &report)
 
 	// Check plugins availability
 	checkPlugins(absDir, doctorCfg, &report)
@@ -669,24 +672,38 @@ func isPluginExecutable(path string, mode os.FileMode) bool {
 	return isExecutable(mode)
 }
 
-// checkPlantUML reports that PlantUML blocks are published as plain code.
+// checkPlantUML reports what will render the project's PlantUML blocks.
 //
-// mdpress ships a PlantUML renderer that no production path constructs — the
-// package is not linked into the binary — so a ```plantuml fence renders as a
-// code block. This check used to probe for Java, PLANTUML_JAR and the plantuml
-// command and tell the user to `brew install plantuml`, which meant they could
-// install the toolchain, write diagrams, and only discover from the finished
-// artifact that nothing had been drawn.
-func checkPlantUML(targetDir string, report *doctorReport) {
+// It runs the same discovery as the build (plantuml.server, plantuml.jar,
+// PLANTUML_JAR, then `plantuml` on PATH), so doctor's answer is the build's
+// answer: a local renderer, a configured server — which receives the diagram
+// source, so doctor says so — or nothing, in which case the blocks are
+// published as code and doctor prints the build's warning.
+func checkPlantUML(targetDir string, cfg *config.BookConfig, report *doctorReport) {
 	if !hasPlantUMLBlocks(targetDir) {
 		return
 	}
 	report.PlantUMLNeeded = true
-	utils.Warning("PlantUML blocks found — mdpress publishes them as plain code, not diagrams")
-	report.Warnings = append(report.Warnings,
-		"PlantUML blocks are published as plain code; mdpress does not render PlantUML")
-	fmt.Println("    Pre-render the diagrams and reference the images instead, or use ```mermaid,")
-	fmt.Println("    which mdpress does render.")
+	if cfg == nil {
+		cfg = config.DefaultConfig()
+	}
+	r := plantuml.New(plantUMLOptions(cfg))
+	switch r.Backend() {
+	case plantuml.BackendLocal:
+		report.PlantUMLRenderer = r.Describe()
+		utils.Success("PlantUML diagrams will be rendered locally with %s", r.Describe())
+	case plantuml.BackendServer:
+		report.PlantUMLRenderer = r.Describe()
+		utils.Success("PlantUML diagrams will be rendered by %s", r.Describe())
+		fmt.Println("    The server receives the source of every diagram; remove plantuml.server")
+		fmt.Println("    to render locally instead.")
+	default:
+		utils.Warning("PlantUML blocks found but no renderer is available — they are published as code blocks")
+		fmt.Printf("    %s\n", r.Reason())
+		fmt.Printf("    To render them, %s\n", plantuml.InstallHint)
+		// doctor only detects that blocks exist, so the warning has no count.
+		report.Warnings = append(report.Warnings, plantUMLUnavailableMessage(0, r.Reason()))
+	}
 }
 
 // hasPlantUMLBlocks checks if any markdown files in the directory contain plantuml code blocks.
@@ -832,7 +849,14 @@ func renderDoctorMarkdown(report doctorReport) string {
 		fmt.Fprintf(&b, "- Disk space available: %.2f GB\n", report.DiskSpaceGB)
 	}
 	fmt.Fprintf(&b, "- Disk space OK: %t\n", report.DiskSpaceOK)
-	fmt.Fprintf(&b, "- PlantUML blocks present (published as plain code): %t\n", report.PlantUMLNeeded)
+	fmt.Fprintf(&b, "- PlantUML blocks present: %t\n", report.PlantUMLNeeded)
+	if report.PlantUMLNeeded {
+		renderer := report.PlantUMLRenderer
+		if renderer == "" {
+			renderer = "none (published as code blocks)"
+		}
+		fmt.Fprintf(&b, "- PlantUML renderer: %s\n", renderer)
+	}
 	fmt.Fprintf(&b, "- Plugins valid: %t\n", report.PluginsValid)
 	if report.PluginCount > 0 {
 		fmt.Fprintf(&b, "- Plugin count: %d\n", report.PluginCount)

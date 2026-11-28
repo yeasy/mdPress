@@ -29,14 +29,31 @@ func plantUMLOptions(cfg *config.BookConfig) plantuml.Options {
 }
 
 // plantUMLUnavailableMessage is the one warning a book with diagrams gets when
-// nothing can render them. build, validate and doctor all print it.
+// nothing can render them. build, validate and doctor all print it; a count
+// of 0 means "unknown" (doctor only detects that blocks exist).
 func plantUMLUnavailableMessage(diagrams int, reason string) string {
-	noun := "diagrams are"
-	if diagrams == 1 {
-		noun = "diagram is"
+	subject := "PlantUML diagrams are"
+	switch {
+	case diagrams == 1:
+		subject = "1 PlantUML diagram is"
+	case diagrams > 1:
+		subject = fmt.Sprintf("%d PlantUML diagrams are", diagrams)
 	}
-	return fmt.Sprintf("%d PlantUML %s published as code blocks: %s. To render them, %s",
-		diagrams, noun, reason, plantuml.InstallHint)
+	return fmt.Sprintf("%s published as code blocks: %s. To render them, %s", subject, reason, plantuml.InstallHint)
+}
+
+// plantUMLAvailabilityWarning is validate's version of the build warning: it
+// returns the message when the book has diagrams and nothing can render them,
+// and "" otherwise. It only discovers the renderer; nothing is rendered.
+func plantUMLAvailabilityWarning(cfg *config.BookConfig, diagrams int) string {
+	if diagrams == 0 {
+		return ""
+	}
+	r := plantuml.New(plantUMLOptions(cfg))
+	if r.Available() {
+		return ""
+	}
+	return plantUMLUnavailableMessage(diagrams, r.Reason())
 }
 
 // plantUMLStage renders the PlantUML blocks of one pipeline run. Chapters are

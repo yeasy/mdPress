@@ -20,6 +20,7 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
+	"github.com/yeasy/mdpress/internal/plantuml"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -704,6 +705,7 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 	// and the link check then reported live anchors as dead.
 	chapters := newChapterParser(cfg, nil, nil)
 	headingIDs = make(map[string]map[string]struct{})
+	plantUMLDiagrams := 0
 
 	for _, flat := range flattenChaptersWithDepth(cfg.Chapters) {
 		doc, loadErr := chapters.Load(cfg.ResolvePath(flat.Def.File), flat.Def.File)
@@ -756,6 +758,10 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 				issues = append(issues, fmt.Sprintf("Mermaid render check failed in %s: %v", flat.Def.File, err))
 			}
 		}
+		plantUMLDiagrams += plantuml.CountDiagrams(htmlContent)
+	}
+	if msg := plantUMLAvailabilityWarning(cfg, plantUMLDiagrams); msg != "" {
+		warnings = append(warnings, msg)
 	}
 
 	return issues, warnings, headingIDs, nil
