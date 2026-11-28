@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-11-23
+> Updated: 2026-11-28
 > Maintainer: mdPress product team
 
 ---
@@ -55,6 +55,7 @@ v0.8.2 ████████████████████████�
 v0.8.3 ██████████████████████████████████████████ released (2026-11-23)
 v0.8.4 ██████████████████████████████████████████ released (2026-11-23)
 v0.8.5 ██████████████████████████████████████████ released (2026-11-23)
+v0.9.0 ██████████████████████████████████████████ released (2026-11-28)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1256,6 +1257,12 @@ v0.7.10 is a security and stability release. It hardens HTML/CSS escaping in the
 ## v0.8.5 — CJK site typography
 
 Chinese, Japanese, and Korean site pages now use a shared ideographic width for prose and headings on wide screens. The release also updates cdproto to v0.160.6.
+
+---
+
+## v0.9.0 — Full audit, build-time diagrams and a complete Typst backend
+
+A whole-tree audit fixed 110 commits' worth of reproduced bugs across every output format. Typst now converts from the Markdown syntax tree, typesets LaTeX math natively and resolves links between chapters. PlantUML is rendered at build time, locally by default. The site and PDF typeset math at build time. `build`, `serve` and `validate` now share one project resolver and one chapter loader. The PDF of an image-heavy book builds 60× faster, and serve rebuilds 25× faster. Remote SVGs can no longer run script, and the preview server is hardened against DNS rebinding. See the CHANGELOG for the full list, including the upgrade notes on heading ids, glossary matching and dark-mode selectors.
 
 ---
 
