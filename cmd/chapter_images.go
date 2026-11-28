@@ -14,11 +14,6 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-// unresolvedImageMessage is the warning utils.ProcessImagesWithOptions logs
-// for an image it cannot find. The chapter pipeline already reported each
-// one, so the embedding pass suppresses it rather than repeating it.
-const unresolvedImageMessage = "Image reference could not be resolved; it will be broken in the output"
-
 // embedChapterImages returns a copy of chapters with every local image
 // embedded as a data URI, resolved against the chapter's own directory and
 // bounded by the book root exactly as the pipeline resolved it. Remote images
@@ -27,9 +22,10 @@ const unresolvedImageMessage = "Image reference could not be resolved; it will b
 func embedChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []renderer.ChapterHTML, chapterFiles []string, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
 	options := defaultEmbeddedChapterImageOptions()
 	options.ContainmentRoot = cfg.BaseDir()
-	if logger != nil {
-		options.Logger = slog.New(dropMessagesHandler{Handler: logger.Handler(), drop: unresolvedImageMessage})
-	}
+	options.Logger = logger
+	// The chapter pipeline already reported every image it could not find;
+	// this pass must not report each one again.
+	options.QuietUnresolved = true
 
 	embedded := slices.Clone(chapters)
 	sem := make(chan struct{}, computeMaxConcurrency(0))
@@ -60,26 +56,4 @@ func embedChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []
 		return nil, err
 	}
 	return embedded, nil
-}
-
-// dropMessagesHandler is a slog.Handler that discards records with one
-// specific message and passes everything else through.
-type dropMessagesHandler struct {
-	slog.Handler
-	drop string
-}
-
-func (h dropMessagesHandler) Handle(ctx context.Context, r slog.Record) error {
-	if r.Message == h.drop {
-		return nil
-	}
-	return h.Handler.Handle(ctx, r)
-}
-
-func (h dropMessagesHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return dropMessagesHandler{Handler: h.Handler.WithAttrs(attrs), drop: h.drop}
-}
-
-func (h dropMessagesHandler) WithGroup(name string) slog.Handler {
-	return dropMessagesHandler{Handler: h.Handler.WithGroup(name), drop: h.drop}
 }
