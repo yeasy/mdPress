@@ -231,7 +231,7 @@ func defaultLanguageTarget(landingDir string, summaries []languageBuildSummary) 
 		return ""
 	}
 	for _, summary := range summaries {
-		for _, key := range []string{"html", "site"} {
+		for _, key := range singleFileOutputPreference {
 			if target, ok := summary.Outputs[key]; ok {
 				rel, err := filepath.Rel(landingDir, target)
 				if err == nil {
@@ -243,6 +243,15 @@ func defaultLanguageTarget(landingDir string, summaries []languageBuildSummary) 
 	return ""
 }
 
+// Output preferences for the language switcher. A switcher links each other
+// language to the same kind of output the reader is in: from a site page to
+// the other language's site, from the single-file HTML to the other
+// language's single-file HTML, falling back to whichever exists.
+var (
+	singleFileOutputPreference = []string{"html", "site"}
+	siteOutputPreference       = []string{"site", "html"}
+)
+
 func injectMultilingualSwitchers(outputRoot string, summaries []languageBuildSummary) error {
 	if len(summaries) < 2 {
 		return nil
@@ -250,22 +259,26 @@ func injectMultilingualSwitchers(outputRoot string, summaries []languageBuildSum
 
 	landingPath := multilingualLandingPath(outputRoot)
 	for _, summary := range summaries {
-		currentTarget := preferredLanguageFile(summary)
-		if currentTarget == "" {
-			continue
+		langDir := summary.Dir
+		// The single-file HTML first: it can share a directory with the site,
+		// and the site walk below leaves an already-injected page alone.
+		if htmlPath, ok := summary.Outputs["html"]; ok {
+			switcherHTML, err := buildLanguageSwitcherHTML(filepath.Dir(htmlPath), landingPath, summaries, langDir, singleFileOutputPreference...)
+			if err != nil {
+				return fmt.Errorf("build language switcher for %s: %w", langDir, err)
+			}
+			if err := injectBannerIntoOutput(htmlPath, switcherHTML); err != nil {
+				return fmt.Errorf("inject language banner into %s: %w", htmlPath, err)
+			}
 		}
-		switcherHTML, err := buildLanguageSwitcherHTML(filepath.Dir(currentTarget), landingPath, summaries, summary.Dir)
-		if err != nil {
-			return fmt.Errorf("build language switcher for %s: %w", summary.Dir, err)
-		}
-		if err := injectBannerIntoOutput(currentTarget, switcherHTML); err != nil {
-			return fmt.Errorf("inject language banner into %s: %w", currentTarget, err)
-		}
+		// Every site page links to the other languages' sites. It used to
+		// prefer the single-file HTML whenever one was built, so with
+		// --format site,html the zh site's switcher sent readers out of the
+		// site to ../en/<Book>.html instead of to the English site.
 		if siteIndex, ok := summary.Outputs["site"]; ok {
 			siteDir := filepath.Dir(siteIndex)
-			langDir := summary.Dir
 			perPage := func(pageDir string) (string, error) {
-				return buildLanguageSwitcherHTML(pageDir, landingPath, summaries, langDir)
+				return buildLanguageSwitcherHTML(pageDir, landingPath, summaries, langDir, siteOutputPreference...)
 			}
 			if err := injectBannerIntoSite(siteDir, perPage); err != nil {
 				return fmt.Errorf("inject banner into site %s: %w", siteDir, err)
@@ -275,8 +288,13 @@ func injectMultilingualSwitchers(outputRoot string, summaries []languageBuildSum
 	return nil
 }
 
-func preferredLanguageFile(summary languageBuildSummary) string {
-	for _, key := range []string{"html", "site"} {
+// preferredLanguageFile returns the output of summary to link to: the first of
+// order that was built (by default the single-file HTML, then the site).
+func preferredLanguageFile(summary languageBuildSummary, order ...string) string {
+	if len(order) == 0 {
+		order = singleFileOutputPreference
+	}
+	for _, key := range order {
 		if target, ok := summary.Outputs[key]; ok {
 			return target
 		}
@@ -284,7 +302,10 @@ func preferredLanguageFile(summary languageBuildSummary) string {
 	return ""
 }
 
-func buildLanguageSwitcherHTML(currentDir, landingPath string, summaries []languageBuildSummary, currentLangDir string) (string, error) {
+// buildLanguageSwitcherHTML renders the language switcher for a page in
+// currentDir. Each language links to its output chosen by order (see
+// preferredLanguageFile).
+func buildLanguageSwitcherHTML(currentDir, landingPath string, summaries []languageBuildSummary, currentLangDir string, order ...string) (string, error) {
 	landingRel, err := filepath.Rel(currentDir, landingPath)
 	if err != nil {
 		return "", err
@@ -294,7 +315,7 @@ func buildLanguageSwitcherHTML(currentDir, landingPath string, summaries []langu
 	b.WriteString(`<style>.mdpress-lang-switcher{position:sticky;top:0;z-index:9999;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px;background:#111827;color:#f9fafb;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 6px 16px rgba(0,0,0,.15)}.mdpress-lang-switcher a{color:#93c5fd;text-decoration:none}.mdpress-lang-switcher a:hover{text-decoration:underline}.mdpress-lang-switcher .current{font-weight:700;color:#fff}</style>`)
 	b.WriteString(`<nav class="mdpress-lang-switcher" aria-label="Language switcher"><span>Languages:</span>`)
 	for _, summary := range summaries {
-		target := preferredLanguageFile(summary)
+		target := preferredLanguageFile(summary, order...)
 		if target == "" {
 			continue
 		}
