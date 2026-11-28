@@ -1050,6 +1050,20 @@ func TestFirstHeadingMatch(t *testing.T) {
 			wantInner: "Project",
 		},
 		{
+			name:      "closing tag case differs",
+			html:      `<H2 id="x">Mixed</h2>`,
+			wantFound: true,
+			wantLevel: 2,
+			wantInner: "Mixed",
+		},
+		{
+			name:      "header element is not a heading",
+			html:      `<header>Site</header><h3>Real</h3>`,
+			wantFound: true,
+			wantLevel: 3,
+			wantInner: "Real",
+		},
+		{
 			name:      "case insensitive",
 			html:      `<H1>UPPER</H1>`,
 			wantFound: true,
@@ -1161,6 +1175,20 @@ func TestStripDuplicateLeadingH1(t *testing.T) {
 			want:         `<p>content</p>`,
 		},
 		{
+			// Only a heading that opens the chapter echoes its title; one
+			// further down is content and must survive.
+			name:         "matching h2 after prose kept",
+			html:         `<p>Intro paragraph.</p><h2>Section</h2><p>content</p>`,
+			summaryTitle: "Section",
+			want:         `<p>Intro paragraph.</p><h2>Section</h2><p>content</p>`,
+		},
+		{
+			name:         "matching h2 after text-free badges stripped",
+			html:         `<p><a href="ci"><img src="badge.svg" alt="ci"></a></p><h2>Section</h2><p>content</p>`,
+			summaryTitle: "Section",
+			want:         `<p><a href="ci"><img src="badge.svg" alt="ci"></a></p><p>content</p>`,
+		},
+		{
 			name:         "whitespace-padded summary title matches",
 			html:         `<h1>Chapter One</h1><p>content</p>`,
 			summaryTitle: "  Chapter One  ",
@@ -1175,6 +1203,14 @@ func TestStripDuplicateLeadingH1(t *testing.T) {
 				t.Errorf("stripDuplicateLeadingH1() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func BenchmarkStripDuplicateLeadingH1(b *testing.B) {
+	body := `<div align="center"><img src="logo.png"></div><h1 id="t">Title</h1>` +
+		strings.Repeat("<p>Paragraph text with <code>code</code> and <a href=\"#x\">links</a>.</p>\n<h2 id=\"s\">Section</h2>\n", 400)
+	for b.Loop() {
+		stripDuplicateLeadingH1(body, "Title")
 	}
 }
 

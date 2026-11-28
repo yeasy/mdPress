@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +20,6 @@ import (
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/internal/toc"
-	"github.com/yeasy/mdpress/internal/variables"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -133,14 +131,16 @@ func (p *chapterPipeline) parseChaptersParallel(
 	var mu sync.Mutex
 	var firstErr error
 
-	// Launch workers.
-	// Each worker gets its own Parser instance because goldmark.Parser (and
-	// our wrapper's heading collector) carries mutable per-parse state that is
-	// not safe for concurrent use.
+	// Launch workers. They share one parser: building a goldmark instance
+	// with its extensions is not free, and nothing in it is per-document —
+	// goldmark keeps parse state on the parser context, the highlighter
+	// builds a formatter per code block, and mdpress's heading-ID transformer,
+	// math preprocessor and heading collector keep theirs on the context or
+	// the stack. TestSharedChapterParserIsConcurrencySafe guards this.
+	chapters := newChapterParser(p.Config, p.Theme, p.Logger)
 	var wg sync.WaitGroup
 	for i := 0; i < maxConcurrency; i++ {
 		wg.Add(1)
-		workerParser := markdown.NewParser(markdownParserOptions(p.Config, p.parserCodeTheme())...)
 		go func() {
 			defer wg.Done()
 			defer func() {
@@ -175,34 +175,47 @@ func (p *chapterPipeline) parseChaptersParallel(
 				}
 				mu.Unlock()
 
-				// Parse this chapter with the worker-local parser
-				p.parseChapterWorker(ctx, job, imageOptions, workerParser)
+				p.parseChapterWorker(job, imageOptions, chapters)
 				resultsChan <- job
 			}
 		}()
 	}
 
-	// Send jobs to workers
+	// workersDone is closed once every worker has returned, normally or by
+	// panicking.
+	workersDone := make(chan struct{})
+
+	// Send jobs to workers. The send gives up when the workers are gone or the
+	// build is canceled: a bare `jobsChan <- job` blocked forever once every
+	// worker had panicked, leaking the producer goroutine for the life of the
+	// process (a long-running `serve` leaked one per failed rebuild).
+	producerDone := make(chan struct{})
 	go func() {
+		defer close(producerDone)
 		defer close(jobsChan)
 		for i, flatChapter := range flatChapters {
 			chDef := flatChapter.Def
-			chapterPath := p.Config.ResolvePath(chDef.File)
-
 			job := &parsedChapterData{
 				flatChapterIndex: i,
 				index:            i,
 				chDef:            chDef,
-				chapterPath:      chapterPath,
+				chapterPath:      p.Config.ResolvePath(chDef.File),
 				depth:            flatChapter.Depth,
 			}
-			jobsChan <- job
+			select {
+			case jobsChan <- job:
+			case <-workersDone:
+				return
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 
 	// Collect results
 	go func() {
 		wg.Wait()
+		close(workersDone)
 		close(resultsChan)
 	}()
 
@@ -216,6 +229,8 @@ func (p *chapterPipeline) parseChaptersParallel(
 		}
 		results[result.index] = *result
 	}
+	// workersDone is closed by now, so the producer is on its way out.
+	<-producerDone
 
 	// Check for context cancellation or errors
 	if err := ctx.Err(); err != nil {
@@ -228,104 +243,29 @@ func (p *chapterPipeline) parseChaptersParallel(
 	return results, nil
 }
 
-// parseChapterWorker performs the parsing for a single chapter.
-// It's designed to be run in a worker goroutine.
-// Returns with job.err != nil if the chapter could not be read or parsed.
-// Returns with job.err == nil on success.
-// parserCodeTheme returns the code highlighting theme from config or theme.
-func (p *chapterPipeline) parserCodeTheme() string {
-	codeTheme := p.Config.Style.CodeTheme
-	if codeTheme == "" && p.Theme != nil {
-		codeTheme = p.Theme.CodeTheme
-	}
-	if codeTheme == "" {
-		codeTheme = "github"
-	}
-	return codeTheme
-}
-
-// normalizeLineEndings converts CRLF and lone CR line endings to LF, as
-// CommonMark requires. Returns the input untouched when it has no CR at all,
-// which is the common case.
-func normalizeLineEndings(content []byte) []byte {
-	if !bytes.ContainsRune(content, '\r') {
-		return content
-	}
-	content = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
-	return bytes.ReplaceAll(content, []byte("\r"), []byte("\n"))
-}
-
+// parseChapterWorker reads, parses and image-processes a single chapter. It
+// runs in a worker goroutine and reports failure through job.err.
 func (p *chapterPipeline) parseChapterWorker(
-	ctx context.Context,
 	job *parsedChapterData,
 	imageOptions utils.ImageProcessingOptions,
-	workerParser *markdown.Parser,
+	chapters *chapterParser,
 ) {
 	chDef := job.chDef
 	chapterPath := job.chapterPath
 
 	p.Logger.Debug("Processing chapter", slog.Int("index", job.flatChapterIndex+1), slog.String("file", chDef.File))
 
-	// Read file
-	content, err := utils.ReadFile(chapterPath)
+	doc, err := chapters.Load(chapterPath, chDef.File)
 	if err != nil {
-		p.Logger.Warn("failed to read chapter", slog.String("file", chDef.File), slog.Any("error", err))
-		job.err = fmt.Errorf("failed to read chapter %q: %w", chDef.File, err)
+		p.Logger.Warn("failed to load chapter", slog.String("file", chDef.File), slog.Any("error", err))
+		job.err = err
 		return
 	}
-
-	// CommonMark counts a lone CR as a line ending, but goldmark only splits on
-	// LF. A chapter saved with classic-Mac CR endings therefore arrives as one
-	// giant line: everything after "# Title" is swallowed into the heading and
-	// the published page ships blank apart from its title, with no warning and a
-	// green build. Normalize once here so the parser, the search index and the
-	// Typst source all see the same LF-terminated text.
-	content = normalizeLineEndings(content)
-
-	// Expand variables. Unrecognized ones are left as-is but reported: a typo
-	// that renders as a literal "{{ book.autor }}" reads as a mdpress bug to
-	// the reader, and gives the author nothing to search for.
-	expanded, unknownVars := variables.ExpandWithUnknown(content, p.Config)
-	content = expanded
-	job.expandedContent = string(content)
-	job.unknownVars = unknownVars
-
-	// Check cache
-	codeTheme := parserVariantKey(p.Config, p.parserCodeTheme())
-	cached, cacheHit, cacheErr := loadParsedChapterCache(chapterPath, job.expandedContent, codeTheme)
-
-	var htmlContent string
-	var headings []markdown.HeadingInfo
-	var diagnostics []markdown.Diagnostic
-
-	switch {
-	case cacheErr != nil:
-		p.Logger.Debug("Parsed chapter cache read failed", slog.String("file", chDef.File), slog.Any("error", cacheErr))
-		fallthrough
-	case !cacheHit:
-		// Parse markdown
-		var parseErr error
-		htmlContent, headings, diagnostics, parseErr = workerParser.ParseWithDiagnostics(content)
-		if parseErr != nil {
-			p.Logger.Warn("failed to parse Markdown", slog.String("file", chDef.File), slog.Any("error", parseErr))
-			job.err = fmt.Errorf("failed to parse chapter %q: %w", chDef.File, parseErr)
-			return
-		}
-		if storeErr := storeParsedChapterCache(chapterPath, job.expandedContent, codeTheme, &cachedParsedChapter{
-			HTML:        htmlContent,
-			Headings:    headings,
-			Diagnostics: diagnostics,
-		}); storeErr != nil {
-			p.Logger.Debug("Parsed chapter cache write failed", slog.String("file", chDef.File), slog.Any("error", storeErr))
-		}
-	default:
-		// Cache hit
-		htmlContent = cached.HTML
-		headings = cached.Headings
-		diagnostics = cached.Diagnostics
-	}
+	job.expandedContent = string(doc.Markdown)
+	job.unknownVars = doc.UnknownVars
 
 	// Process images
+	htmlContent := doc.HTML
 	chapterDir := filepath.Dir(chapterPath)
 	imageOptions.Logger = p.Logger
 	processedHTML, err := utils.ProcessImagesWithOptions(htmlContent, chapterDir, imageOptions)
@@ -337,8 +277,8 @@ func (p *chapterPipeline) parseChapterWorker(
 	}
 
 	job.htmlContent = htmlContent
-	job.headings = headings
-	job.diagnostics = diagnostics
+	job.headings = doc.Headings
+	job.diagnostics = doc.Diagnostics
 }
 
 // Process executes the complete chapter processing pipeline.
@@ -545,8 +485,16 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// so having the same h1 in the content creates a duplicate.
 		htmlContent = stripDuplicateLeadingH1(htmlContent, chDef.Title)
 
-		// Build heading tree for navigation.
-		headingTree := buildHeadingTree(headings, chapterID)
+		// Build heading tree for navigation. The chapter root is recognized by
+		// its own heading id, not the book-wide chapterID: when two chapters
+		// share a title the second one's chapterID is "overview-2" while its
+		// heading is still "overview", and comparing the two left a stray
+		// "Overview" entry in its sidebar that linked to the first chapter.
+		rootHeadingID := ""
+		if len(headings) > 0 {
+			rootHeadingID = headings[0].ID
+		}
+		headingTree := buildHeadingTree(headings, rootHeadingID)
 		chaptersHTML = append(chaptersHTML, renderer.ChapterHTML{
 			Title:    chDef.Title,
 			ID:       chapterID,
@@ -575,15 +523,18 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		})
 	}
 
-	// Check for unresolved markdown links.
-	if unresolvedLinks, unresolvedErr := findUnresolvedMarkdownLinks(p.Config); unresolvedErr == nil {
-		for _, item := range unresolvedLinks {
-			issues = append(issues, projectIssue{
-				Rule:    "unresolved-markdown-link",
-				File:    item.Source,
-				Message: fmt.Sprintf("Markdown link target is outside the build graph: %s", item.Target),
-			})
-		}
+	// Check for unresolved markdown links. A failed check is reported, not
+	// swallowed: silently skipping it disabled the warning for the whole book.
+	unresolvedLinks, unresolvedErr := findUnresolvedMarkdownLinks(p.Config)
+	if unresolvedErr != nil {
+		p.Logger.Warn("could not check Markdown links", slog.Any("error", unresolvedErr))
+	}
+	for _, item := range unresolvedLinks {
+		issues = append(issues, projectIssue{
+			Rule:    "unresolved-markdown-link",
+			File:    item.Source,
+			Message: fmt.Sprintf("Markdown link target is outside the build graph: %s", item.Target),
+		})
 	}
 
 	return &chapterPipelineResult{
@@ -597,6 +548,10 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	}, nil
 }
 
+// defaultEmbeddedChapterImageOptions embeds every image as a base64 data URI,
+// which is what a single self-contained document needs. The PDF in particular
+// cannot use file references: its HTML is served to Chrome over a local HTTP
+// server for font loading, and Chrome blocks file:// URLs from HTTP pages.
 func defaultEmbeddedChapterImageOptions() utils.ImageProcessingOptions {
 	return utils.ImageProcessingOptions{
 		EmbedLocalAsBase64:     true,
@@ -631,48 +586,50 @@ func fileRefChapterImageOptions() utils.ImageProcessingOptions {
 	}
 }
 
-// pdfChapterImageOptions returns image options for PDF output.
-// PDF HTML is served via a local HTTP server for font loading.
-// Chrome blocks file:// URLs from HTTP pages, so images must be
-// embedded as base64 data URIs instead of rewritten to file:// URLs.
-// Currently identical to defaultEmbeddedChapterImageOptions.
-var pdfChapterImageOptions = defaultEmbeddedChapterImageOptions
+// headingOpenTagPattern matches an opening <h1>–<h6> tag, with or without
+// attributes.
+var headingOpenTagPattern = regexp.MustCompile(`(?i)<h([1-6])(?:\s[^>]*)?>`)
 
-// firstHeadingPatterns matches the first heading (<h1>–<h6>) anywhere in
-// the content. Each pattern ensures the closing tag matches the opening
-// level (e.g. <h2> is closed by </h2>, not </h3>). Go's RE2 engine does
-// not support backreferences, so we use one pattern per level.
+// firstHeadingMatch finds the first complete heading in htmlContent, returning
+// the full-match start/end indices, the heading level (1–6), and the inner
+// HTML. A heading counts only when it is closed at its own level: Go's RE2 has
+// no backreferences, so the closing tag is located separately. Returns
+// found=false if there is no heading.
+//
 // Many README files start with non-heading HTML (e.g. <div align="center">,
-// badge images) before the title heading, so we cannot require the heading
-// to be at the very start.
-var firstHeadingPatterns = [6]*regexp.Regexp{
-	regexp.MustCompile(`(?is)<h1[^>]*>(.*?)</h1>`),
-	regexp.MustCompile(`(?is)<h2[^>]*>(.*?)</h2>`),
-	regexp.MustCompile(`(?is)<h3[^>]*>(.*?)</h3>`),
-	regexp.MustCompile(`(?is)<h4[^>]*>(.*?)</h4>`),
-	regexp.MustCompile(`(?is)<h5[^>]*>(.*?)</h5>`),
-	regexp.MustCompile(`(?is)<h6[^>]*>(.*?)</h6>`),
+// badge images) before the title heading, so the heading need not be at the
+// very start; stripDuplicateLeadingH1 decides whether what precedes it matters.
+func firstHeadingMatch(htmlContent string) (fullMatch [2]int, level int, innerHTML string, found bool) {
+	offset := 0
+	for offset < len(htmlContent) {
+		loc := headingOpenTagPattern.FindStringSubmatchIndex(htmlContent[offset:])
+		if loc == nil {
+			return fullMatch, 0, "", false
+		}
+		start, contentStart := offset+loc[0], offset+loc[1]
+		tagLevel := htmlContent[offset+loc[2]]
+		closing := "</h" + string(tagLevel) + ">"
+		if end := indexASCIIFold(htmlContent[contentStart:], closing); end >= 0 {
+			closeStart := contentStart + end
+			return [2]int{start, closeStart + len(closing)}, int(tagLevel - '0'),
+				htmlContent[contentStart:closeStart], true
+		}
+		// Unclosed at its own level (e.g. "<h2>…</h3>"): not a heading.
+		offset = contentStart
+	}
+	return fullMatch, 0, "", false
 }
 
-// firstHeadingMatch finds the first heading in htmlContent, returning the
-// full-match start/end indices, the heading level (1–6), and the inner HTML.
-// Returns found=false if no heading is found.
-func firstHeadingMatch(htmlContent string) (fullMatch [2]int, level int, innerHTML string, found bool) {
-	bestStart := -1
-	for i, pat := range firstHeadingPatterns {
-		loc := pat.FindStringSubmatchIndex(htmlContent)
-		if loc == nil {
-			continue
-		}
-		if bestStart == -1 || loc[0] < bestStart {
-			bestStart = loc[0]
-			fullMatch = [2]int{loc[0], loc[1]}
-			level = i + 1
-			innerHTML = htmlContent[loc[2]:loc[3]]
-			found = true
+// indexASCIIFold is strings.Index for an ASCII needle, ignoring ASCII case. It
+// compares in place rather than lowercasing the haystack, whose byte offsets
+// would shift for characters whose lower case has a different UTF-8 length.
+func indexASCIIFold(s, needle string) int {
+	for i := 0; i+len(needle) <= len(s); i++ {
+		if strings.EqualFold(s[i:i+len(needle)], needle) {
+			return i
 		}
 	}
-	return
+	return -1
 }
 
 // stripDuplicateLeadingH1 removes the leading h1 from htmlContent to prevent
@@ -686,13 +643,15 @@ func firstHeadingMatch(htmlContent string) (fullMatch [2]int, level int, innerHT
 //   - If the first heading is h1 and its text differs → remove
 //     (title mismatch, e.g. SUMMARY "前言" vs file H1 "区块链技术指南";
 //     the SUMMARY title takes precedence via the template's chapter-title)
-//   - If the first heading is h2–h6 and matches summaryTitle → remove
-//     (sub-chapter whose Markdown heading echoes the SUMMARY title)
-//   - If the first heading is h2–h6 and differs → keep
-//     (genuine sub-heading that is part of the chapter content)
+//   - If the first heading is h2–h6, leads the chapter and matches
+//     summaryTitle → remove (sub-chapter whose Markdown heading echoes the
+//     SUMMARY title)
+//   - Otherwise an h2–h6 is kept: a heading that differs from the title, or
+//     that follows prose, is part of the chapter content
 //
-// The heading is considered "leading" if only non-heading HTML elements appear
-// before it (e.g. <div>, <p>, <img>, badge links).
+// An h2–h6 "leads" the chapter when nothing but markup without visible text
+// precedes it (e.g. <div align="center">, badge images). An h2 deep in the
+// body that happened to repeat the chapter title used to be deleted.
 func stripDuplicateLeadingH1(htmlContent, summaryTitle string) string {
 	if summaryTitle == "" {
 		return htmlContent
@@ -703,24 +662,15 @@ func stripDuplicateLeadingH1(htmlContent, summaryTitle string) string {
 		return htmlContent
 	}
 
-	// firstHeadingMatch already returns the earliest heading, so no
-	// separate prefix check is needed — nothing can precede it.
-
-	// Extract inner text for comparison.
-	innerText := strings.TrimSpace(utils.StripHTMLTags(inner))
-	summaryText := strings.TrimSpace(summaryTitle)
-
-	shouldStrip := false
-	if headingLevel == 1 {
-		// Always strip leading h1 — the template already renders the chapter
-		// title as <h1 class="chapter-title">. A second h1 in the content
-		// creates a duplicate (or misleading) PDF bookmark entry regardless
-		// of whether the text matches.
-		shouldStrip = true
-	} else if innerText == summaryText {
-		// Strip h2–h6 only when the text matches the SUMMARY title (sub-chapter
-		// whose Markdown heading echoes the parent title).
-		shouldStrip = true
+	// Always strip the first h1 — the template already renders the chapter
+	// title as <h1 class="chapter-title">. A second h1 in the content creates
+	// a duplicate (or misleading) PDF bookmark entry regardless of whether the
+	// text matches.
+	shouldStrip := headingLevel == 1
+	if !shouldStrip {
+		leading := strings.TrimSpace(utils.StripHTMLTags(htmlContent[:fullMatch[0]])) == ""
+		innerText := strings.TrimSpace(utils.StripHTMLTags(inner))
+		shouldStrip = leading && innerText == strings.TrimSpace(summaryTitle)
 	}
 
 	if shouldStrip {

@@ -16,8 +16,6 @@ import (
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/renderer"
-	"github.com/yeasy/mdpress/internal/source"
-	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 var (
@@ -163,101 +161,17 @@ func executeBuild(ctx context.Context, inputSource string) error {
 
 	logger := initLogger()
 
-	// ========== 1. Resolve the input source ==========
-	var workDir string
-	if inputSource != "" {
-		// Resolve external sources through the source module.
-		opts := source.Options{
-			Branch: buildBranch,
-			SubDir: buildSubDir,
-		}
-		src, err := source.Detect(inputSource, opts)
-		if err != nil {
-			return fmt.Errorf("failed to parse input source: %w", err)
-		}
-		// Record whether the resolved source is remote so the orchestrator can
-		// gate plugin execution from untrusted remote projects.
-		buildSourceIsRemote = src.Type() != "local"
-		defer func() {
-			if err := src.Cleanup(); err != nil {
-				logger.Debug("Failed to clean up source", slog.Any("error", err))
-			}
-		}()
-
-		logger.Info("preparing build source", slog.String("type", src.Type()), slog.String("source", inputSource))
-
-		workDir, err = src.Prepare()
-		if err != nil {
-			return fmt.Errorf("failed to prepare source directory: %w", err)
-		}
-		logger.Info("source directory is ready", slog.String("dir", workDir))
-	} else {
-		// Default to the current directory (always a local source).
-		buildSourceIsRemote = false
-		workDir = "."
-		if buildSubDir != "" {
-			workDir = buildSubDir
-		}
-		if buildBranch != "" {
-			// --branch only means something for a cloned source. Accepting it
-			// silently made a mistyped invocation look like it had built the
-			// requested branch.
-			return fmt.Errorf("--branch applies to Git sources only; no source URL was given")
-		}
+	// ========== 1. Resolve the source and load its config ==========
+	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
+	proj, err := openProject(req, logger)
+	if err != nil {
+		return err
 	}
+	defer proj.Close(logger)
 
-	// ========== 2. Load config (supports zero-config mode) ==========
-	var cfg *config.BookConfig
-	var err error
-
-	// An explicit --config wins over the source directory's own book.yaml.
-	// workDir is also the right base for a local `--subdir`: it used to be
-	// dropped here, so `mdpress build --subdir mybook` ignored mybook/book.yaml,
-	// fell into zero-config discovery of the parent, and wrote its output
-	// beside the wrong directory while still exiting 0.
-	sourceDir := ""
-	if inputSource != "" || buildSubDir != "" {
-		sourceDir = workDir
-	}
-	configPath, allowDiscovery := resolveConfigPath(sourceDir)
-	if !allowDiscovery && !utils.FileExists(configPath) {
-		return errExplicitConfigMissing(configPath)
-	}
-
-	if utils.FileExists(configPath) {
-		// Load from book.yaml.
-		cfg, err = config.Load(configPath)
-		if err != nil {
-			return fmt.Errorf("failed to load config: %w", err)
-		}
-		logger.Info("loaded configuration from file", slog.String("config", configPath))
-	} else {
-		// Zero-config mode: auto-discover Markdown files. Discovery always
-		// starts at the directory the build was pointed at — "." by default,
-		// but the --subdir when one was given.
-		targetDir, err := filepath.Abs(workDir)
-		if err != nil {
-			return fmt.Errorf("failed to resolve source directory: %w", err)
-		}
-		logger.Info("zero-config mode: auto-discovering Markdown files", slog.String("dir", targetDir))
-		cfg, err = config.Discover(ctx, targetDir)
-		if err != nil {
-			return fmt.Errorf("auto-discovery failed: %w (try running 'mdpress init' to create a config)", err)
-		}
-	}
-
-	// Handle explicit --summary flag.
-	if buildSummary != "" {
-		summaryPath, err := filepath.Abs(buildSummary)
-		if err != nil {
-			return fmt.Errorf("failed to resolve summary path: %w", err)
-		}
-		chapters, err := config.ParseSummary(summaryPath)
-		if err != nil {
-			return fmt.Errorf("failed to parse SUMMARY.md: %w", err)
-		}
-		cfg.Chapters = chapters
-		logger.Info("loaded chapters from SUMMARY.md", slog.String("path", summaryPath), slog.Int("chapters", len(chapters)))
+	cfg, err := proj.loadConfig(ctx, req, logger)
+	if err != nil {
+		return err
 	}
 
 	// ========== 3. Resolve output formats ==========
@@ -323,7 +237,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 	// when the build finishes, so default outputs must land in the user's
 	// working directory to survive cleanup.
 	remoteOutputDir := ""
-	if buildSourceIsRemote && outputOverride == "" {
+	if proj.Remote && outputOverride == "" {
 		cwd, cwdErr := os.Getwd()
 		if cwdErr != nil {
 			return fmt.Errorf("failed to resolve current directory for remote build output: %w", cwdErr)

@@ -184,6 +184,17 @@ func (o *buildOrchestrator) ProcessChaptersWithOptions(ctx context.Context, opti
 	return pipeline.ProcessWithOptions(ctx, options)
 }
 
+// cleanupPlugins releases the resources of every loaded plugin. It is safe to
+// defer right after the orchestrator is created, on success and failure alike.
+func (o *buildOrchestrator) cleanupPlugins() {
+	if o.PluginManager == nil {
+		return
+	}
+	if err := o.PluginManager.CleanupAll(); err != nil {
+		o.Logger.Warn("plugin cleanup failed", slog.Any("error", err))
+	}
+}
+
 // LoadCustomCSS loads user-provided CSS.
 func (o *buildOrchestrator) LoadCustomCSS() string {
 	return loadCustomCSS(o.Config, o.Logger)

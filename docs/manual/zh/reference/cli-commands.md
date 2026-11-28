@@ -28,10 +28,13 @@ mdpress build [source] [flags]
 主要标志：
 
 - `-f, --format` 接受逗号分隔的格式，例如 `pdf,html,epub`，或 `all`。
-- `--branch` 和 `--subdir` 适用于 GitHub 源。
+- `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
+- `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
 - `-o, --output` 设置输出目标：已存在的目录（或以斜杠结尾的路径）会接收各格式文件，站点页面直接写入该目录；其他路径作为文件名基名（`manual.pdf`、`manual.html`、`manual_site/`）。当 `site` 是唯一请求的格式时，该路径会被原样当作站点目录（`--format site -o ./dist` 生成 `dist/index.html`）。不传 `--output` 时，站点格式输出到项目目录下的 `_book/`。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
 - `--allow-plugins` 执行远程项目 `book.yaml` 中声明的插件（插件是任意可执行程序，默认跳过；本地项目始终执行插件）。
+
+中断构建（Ctrl+C）会在下一个阶段边界停止，并以状态码 130 退出。已经完成的格式会被保留并列出；被中断的构建只写了一部分的文件会被删除。
 
 ### `serve`
 
@@ -50,7 +53,8 @@ mdpress serve [source] [flags]
 - `-o, --output` 设置预览输出目录（默认 `_book/`）。
 - `--open` 自动打开浏览器。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
-- `--branch` 和 `--subdir` 适用于 GitHub 源。
+- `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
+- `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
 - `--allow-plugins` 执行远程项目 `book.yaml` 中声明的插件。
 
 ### `init`
