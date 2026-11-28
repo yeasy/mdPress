@@ -586,7 +586,9 @@ func TestWriteMultilingualLandingPage_RootOutputUsesRelativeSlashNormalizedLinks
 		`href="en_site/index.html"`,
 		`href="zh/site/index.html"`,
 		`href="zh/book.pdf"`,
-		`window.location.href = "en/book.html"`,
+		// English has both a site and a single-file HTML; the landing page
+		// redirects to the site, the browsable edition, not the download.
+		`window.location.href = "en_site/index.html"`,
 		`Open default now`,
 	} {
 		if !strings.Contains(html, expected) {

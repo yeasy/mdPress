@@ -232,12 +232,22 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	return nil
 }
 
+// defaultLanguageTarget is where the landing page sends a visitor: the first
+// language's site when one was built, otherwise its single-file HTML.
+//
+// The landing page is the root of the output tree, so it is what a web
+// server or `mdpress serve` shows first. The site is the browsable edition —
+// per-page navigation, search, the language switcher on every page — while
+// the single-file HTML is an offline/download artifact with every image
+// inlined. Preferring the single-file HTML whenever it existed sent everyone
+// who opened a deployed `--format site,html` build to a multi-megabyte page
+// instead of the site.
 func defaultLanguageTarget(landingDir string, summaries []languageBuildSummary) string {
 	if len(summaries) == 0 {
 		return ""
 	}
 	for _, summary := range summaries {
-		for _, key := range singleFileOutputPreference {
+		for _, key := range siteOutputPreference {
 			if target, ok := summary.Outputs[key]; ok {
 				rel, err := filepath.Rel(landingDir, target)
 				if err == nil {
