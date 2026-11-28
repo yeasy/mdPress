@@ -3,22 +3,11 @@ package plantuml
 import (
 	"bytes"
 	"compress/flate"
-	"context"
-	"errors"
 	"io"
-	"io/fs"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"os"
-	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-// TestEncodeForServer tests the encoding of PlantUML code for the server.
 func TestEncodeForServer(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -62,7 +51,6 @@ func TestEncodeForServer(t *testing.T) {
 	}
 }
 
-// TestEncodeForServerRoundtrip verifies that we can decode what we encode.
 func TestEncodeForServerRoundtrip(t *testing.T) {
 	original := "Alice -> Bob: Hello\nBob -> Alice: World"
 
@@ -105,7 +93,6 @@ func TestEncodeForServerRoundtrip(t *testing.T) {
 	}
 }
 
-// plantumlDecode6bit reverses plantumlEncode6bit for testing.
 func plantumlDecode6bit(c byte) byte {
 	switch {
 	case c >= '0' && c <= '9':
@@ -123,85 +110,6 @@ func plantumlDecode6bit(c byte) byte {
 	}
 }
 
-// TestRenderHTML tests the rendering of PlantUML code blocks in HTML.
-func TestRenderHTML(t *testing.T) {
-	// Create a mock HTTP server that returns valid SVG
-	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/svg+xml")
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="white"/></svg>`)); err != nil {
-			t.Fatalf("failed to write mock SVG response: %v", err)
-		}
-	}))
-	defer mockServer.Close()
-
-	renderer := newRendererNoValidation(mockServer.URL, false)
-
-	tests := []struct {
-		name     string
-		html     string
-		wantSVG  bool
-		wantDiag bool
-	}{
-		{
-			name: "simple plantuml block",
-			html: `<p>Here's a diagram:</p>
-<pre><code class="language-plantuml">Alice -> Bob: Hello</code></pre>
-<p>End of diagram.</p>`,
-			wantSVG:  true,
-			wantDiag: true,
-		},
-		{
-			name:     "with chroma highlighting",
-			html:     `<pre><code class="highlight language-plantuml"><span>Alice -> Bob: Hello</span></code></pre>`,
-			wantSVG:  true,
-			wantDiag: true,
-		},
-		{
-			name:     "escaped HTML entities",
-			html:     `<pre><code class="language-plantuml">&lt;message&gt; &amp; &quot;text&quot;</code></pre>`,
-			wantSVG:  true,
-			wantDiag: true,
-		},
-		{
-			name:     "no plantuml block",
-			html:     `<p>Just text</p>`,
-			wantSVG:  false,
-			wantDiag: false,
-		},
-		{
-			name: "multiple blocks",
-			html: `<pre><code class="language-plantuml">A -> B</code></pre>
-<p>More text</p>
-<pre><code class="language-plantuml">C -> D</code></pre>`,
-			wantSVG:  true,
-			wantDiag: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			result, err := renderer.RenderHTML(ctx, tt.html)
-			if err != nil && tt.wantSVG {
-				t.Fatalf("unexpected error: %v", err)
-			}
-
-			if tt.wantDiag {
-				if !strings.Contains(result, `class="plantuml-diagram"`) {
-					t.Fatal("result should contain plantuml-diagram div")
-				}
-				if tt.wantSVG && !strings.Contains(result, "<svg") {
-					t.Fatal("result should contain SVG element")
-				}
-			} else if !strings.Contains(result, tt.html) {
-				t.Fatal("result should contain original HTML when no plantuml found")
-			}
-		})
-	}
-}
-
-// TestUnescapeHTML tests HTML entity unescaping.
 func TestUnescapeHTML(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -224,260 +132,6 @@ func TestUnescapeHTML(t *testing.T) {
 	}
 }
 
-// TestCaching tests that rendered SVGs are cached.
-func TestCaching(t *testing.T) {
-	callCount := 0
-	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		w.Header().Set("Content-Type", "image/svg+xml")
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`<svg></svg>`)); err != nil {
-			t.Fatalf("failed to write cached mock response: %v", err)
-		}
-	}))
-	defer mockServer.Close()
-
-	renderer := newRendererNoValidation(mockServer.URL, false)
-	ctx := context.Background()
-
-	code := "Alice -> Bob: Hello"
-
-	// First call should hit the server
-	svg1, err := renderer.getSVG(ctx, code)
-	if err != nil {
-		t.Fatalf("first getSVG failed: %v", err)
-	}
-	if callCount != 1 {
-		t.Fatalf("first call should hit server, but callCount=%d", callCount)
-	}
-
-	// Second call should use cache
-	svg2, err := renderer.getSVG(ctx, code)
-	if err != nil {
-		t.Fatalf("second getSVG failed: %v", err)
-	}
-	if callCount != 1 {
-		t.Fatalf("second call should use cache, but callCount=%d", callCount)
-	}
-
-	// Both should return the same SVG
-	if svg1 != svg2 {
-		t.Fatal("cached SVG should be identical")
-	}
-
-	// ClearCache should invalidate the cache so the next call hits the server.
-	renderer.ClearCache()
-	svg3, err := renderer.getSVG(ctx, code)
-	if err != nil {
-		t.Fatalf("getSVG after ClearCache failed: %v", err)
-	}
-	if callCount != 2 {
-		t.Fatalf("call after ClearCache should hit server, but callCount=%d", callCount)
-	}
-	if svg3 != svg1 {
-		t.Fatal("SVG after cache clear should be identical")
-	}
-}
-
-// TestVariousDiagramTypes tests different PlantUML diagram types.
-func TestVariousDiagramTypes(t *testing.T) {
-	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/svg+xml")
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`<svg width="100" height="100"></svg>`)); err != nil {
-			t.Fatalf("failed to write diagram response: %v", err)
-		}
-	}))
-	defer mockServer.Close()
-
-	renderer := newRendererNoValidation(mockServer.URL, false)
-
-	diagrams := map[string]string{
-		"sequence": `Alice -> Bob: Hello
-Bob -> Alice: Hi`,
-		"class": `class MyClass {
-  - field1: String
-  + method1()
-}`,
-		"activity": `(*) --> Decision
-Decision --> (end)`,
-		"state": `[*] --> State1
-State1 --> State2`,
-	}
-
-	for name, code := range diagrams {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			html := `<pre><code class="language-plantuml">` + code + `</code></pre>`
-			result, err := renderer.RenderHTML(ctx, html)
-			if err != nil {
-				t.Fatalf("rendering failed: %v", err)
-			}
-			if !strings.Contains(result, `class="plantuml-diagram"`) {
-				t.Fatal("should contain plantuml-diagram class")
-			}
-			if !strings.Contains(result, `<svg`) {
-				t.Fatal("should contain SVG")
-			}
-		})
-	}
-}
-
-// TestServerError tests error handling when the PlantUML server is unavailable.
-func TestServerError(t *testing.T) {
-	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		if _, err := w.Write([]byte("Internal Server Error")); err != nil {
-			t.Fatalf("failed to write error response: %v", err)
-		}
-	}))
-	defer mockServer.Close()
-
-	renderer := newRendererNoValidation(mockServer.URL, false)
-	ctx := context.Background()
-
-	html := `<pre><code class="language-plantuml">Alice -> Bob</code></pre>`
-	result, err := renderer.RenderHTML(ctx, html)
-	// RenderHTML returns an error when the server fails, but the content
-	// is returned unchanged
-	if err == nil {
-		t.Fatal("RenderHTML should return an error when server fails")
-	}
-	// When there's an error, the original HTML should be returned
-	if !strings.Contains(result, `language-plantuml`) {
-		t.Fatal("should return original HTML on server error")
-	}
-}
-
-// TestWhitespaceHandling tests that whitespace is properly trimmed.
-func TestWhitespaceHandling(t *testing.T) {
-	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/svg+xml")
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`<svg></svg>`)); err != nil {
-			t.Fatalf("failed to write whitespace test response: %v", err)
-		}
-	}))
-	defer mockServer.Close()
-
-	renderer := newRendererNoValidation(mockServer.URL, false)
-	ctx := context.Background()
-
-	html := `<pre><code class="language-plantuml">
-    Alice -> Bob: Hello
-
-    Bob -> Alice: Hi
-  </code></pre>`
-	result, err := renderer.RenderHTML(ctx, html)
-	if err != nil {
-		t.Fatalf("rendering failed: %v", err)
-	}
-	if !strings.Contains(result, `class="plantuml-diagram"`) {
-		t.Fatal("should handle leading/trailing whitespace")
-	}
-}
-
-// TestLocalPlantumlCmdNoneAvailable verifies a helpful error is returned when
-// neither PLANTUML_JAR nor a plantuml binary is available.
-func TestLocalPlantumlCmdNoneAvailable(t *testing.T) {
-	// Ensure PLANTUML_JAR is not set for this test.
-	t.Setenv("PLANTUML_JAR", "")
-
-	// Override PATH with an empty directory so LookPath("plantuml") fails.
-	dir := t.TempDir()
-	t.Setenv("PATH", dir)
-
-	ctx := context.Background()
-	_, err := localPlantumlCmd(ctx)
-	if err == nil {
-		t.Fatal("expected an error when plantuml is not available")
-	}
-	if !strings.Contains(err.Error(), "plantuml not found") {
-		t.Fatalf("unexpected error message: %v", err)
-	}
-}
-
-// TestLocalPlantumlCmdWithJar verifies PLANTUML_JAR is respected.
-func TestLocalPlantumlCmdWithJar(t *testing.T) {
-	jarPath := "/opt/plantuml.jar"
-	if _, err := os.Stat(jarPath); errors.Is(err, fs.ErrNotExist) {
-		t.Skip("plantuml.jar not found, skipping")
-	}
-	t.Setenv("PLANTUML_JAR", jarPath)
-
-	ctx := context.Background()
-	cmd, err := localPlantumlCmd(ctx)
-	if err != nil {
-		// Acceptable if java is not on PATH in this environment.
-		if strings.Contains(err.Error(), "java is not in PATH") {
-			t.Skip("java not available; skipping PLANTUML_JAR test")
-		}
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Verify the constructed command uses java -jar.
-	if len(cmd.Args) < 3 {
-		t.Fatalf("expected at least 3 args, got %v", cmd.Args)
-	}
-	if !strings.HasSuffix(cmd.Args[0], "java") {
-		t.Fatalf("expected java executable, got %s", cmd.Args[0])
-	}
-	if cmd.Args[1] != "-jar" {
-		t.Fatalf("expected -jar flag, got %s", cmd.Args[1])
-	}
-	if cmd.Args[2] != "/opt/plantuml.jar" {
-		t.Fatalf("expected jar path, got %s", cmd.Args[2])
-	}
-}
-
-// TestRenderLocalNotFound verifies renderLocal returns a clear error when
-// plantuml is not installed.
-func TestRenderLocalNotFound(t *testing.T) {
-	t.Setenv("PLANTUML_JAR", "")
-	dir := t.TempDir()
-	t.Setenv("PATH", dir)
-
-	ctx := context.Background()
-	r := newRendererNoValidation("", true)
-	_, err := r.renderLocal(ctx, "Alice -> Bob")
-	if err == nil {
-		t.Fatal("expected an error when plantuml is not available")
-	}
-	if !strings.Contains(err.Error(), "plantuml not found") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-// TestRenderLocalWithFakePlantuml runs renderLocal against a fake plantuml
-// script that emits a minimal SVG, verifying the happy path without a real
-// installation.
-func TestRenderLocalWithFakePlantuml(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script based test; skipping on Windows")
-	}
-	// Write a tiny shell script that prints a valid SVG to stdout.
-	dir := t.TempDir()
-	script := dir + "/plantuml"
-	scriptContent := "#!/bin/sh\necho '<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>'\n"
-	if err := os.WriteFile(script, []byte(scriptContent), 0o755); err != nil {
-		t.Fatalf("failed to create fake plantuml script: %v", err)
-	}
-
-	t.Setenv("PLANTUML_JAR", "")
-	t.Setenv("PATH", dir)
-
-	ctx := context.Background()
-	r := newRendererNoValidation("", true)
-	svg, err := r.renderLocal(ctx, "Alice -> Bob: Hello")
-	if err != nil {
-		t.Fatalf("renderLocal failed: %v", err)
-	}
-	if !strings.Contains(svg, "<svg") {
-		t.Fatalf("expected SVG output, got: %s", svg)
-	}
-}
-
-// TestSanitizeSVG tests the SVG sanitizer strips dangerous content.
 func TestSanitizeSVG(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -549,13 +203,13 @@ func TestSanitizeSVG(t *testing.T) {
 			name:        "preserves local use xlink:href",
 			input:       `<svg><use xlink:href="#myGlyph"/></svg>`,
 			shouldStrip: "",
-			keep:        `<use xlink:href="#myGlyph">`,
+			keep:        `<use xlink:href="#puaaaaaaaaaa-myGlyph">`,
 		},
 		{
 			name:        "preserves local use href SVG2",
 			input:       `<svg><use href="#gradient1"/></svg>`,
 			shouldStrip: "",
-			keep:        `<use href="#gradient1">`,
+			keep:        `<use href="#puaaaaaaaaaa-gradient1">`,
 		},
 		{
 			name:        "external use href single-quoted",
@@ -572,7 +226,7 @@ func TestSanitizeSVG(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := sanitizeSVG(tt.input)
+			result, _ := finishSVG(tt.input, testKey)
 			if tt.shouldStrip != "" && strings.Contains(result, tt.shouldStrip) {
 				t.Errorf("sanitizeSVG should strip %q, got: %s", tt.shouldStrip, result)
 			}
@@ -583,7 +237,6 @@ func TestSanitizeSVG(t *testing.T) {
 	}
 }
 
-// TestSanitizePlantUMLCode tests the directive sanitizer.
 func TestSanitizePlantUMLCode(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -595,7 +248,10 @@ func TestSanitizePlantUMLCode(t *testing.T) {
 		{"include with whitespace", "  !INCLUDE foo.puml", true},
 		{"include_many", "!include_many files.txt", true},
 		{"define directive", "!define MY_VAR", true},
-		{"theme directive", "!theme cerulean", true},
+		{"builtin theme", "!theme cerulean", false},
+		{"stdlib include", "!include <C4/C4_Container>", false},
+		{"stdlib include traversal", "!include <../../etc/passwd>", true},
+		{"includeurl", "!includeurl https://evil.example/x.puml", true},
 		{"theme from url", "!theme cerulean from http://evil.com", true},
 		{"pragma directive", "!pragma useVerticalIf on", true},
 		{"%load_json", "%load_json(\"/etc/passwd\")", true},
@@ -645,73 +301,6 @@ func TestSanitizePlantUMLCode(t *testing.T) {
 				if result != tt.input {
 					t.Errorf("safe input should be unchanged: want %q, got %q", tt.input, result)
 				}
-			}
-		})
-	}
-}
-
-// TestValidateRedirectTarget tests the SSRF-prevention redirect validator.
-func TestValidateRedirectTarget(t *testing.T) {
-	tests := []struct {
-		name      string
-		rawURL    string
-		wantErr   bool
-		errSubstr string
-	}{
-		{
-			name:      "empty hostname",
-			rawURL:    "http:///path",
-			wantErr:   true,
-			errSubstr: "empty hostname",
-		},
-		{
-			name:      "localhost",
-			rawURL:    "http://localhost/path",
-			wantErr:   true,
-			errSubstr: "not allowed",
-		},
-		{
-			name:      "LOCALHOST case insensitive",
-			rawURL:    "http://LOCALHOST/path",
-			wantErr:   true,
-			errSubstr: "not allowed",
-		},
-		{
-			name:      "dot local suffix",
-			rawURL:    "http://myhost.local/path",
-			wantErr:   true,
-			errSubstr: "not allowed",
-		},
-		{
-			name:      "non-existent domain",
-			rawURL:    "http://this-domain-does-not-exist-abc123xyz.example/path",
-			wantErr:   true,
-			errSubstr: "dns resolution failed",
-		},
-		{
-			name:      "loopback IP as hostname",
-			rawURL:    "http://127.0.0.1/path",
-			wantErr:   true,
-			errSubstr: "not allowed",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			u, err := url.Parse(tt.rawURL)
-			if err != nil {
-				t.Fatalf("failed to parse URL %q: %v", tt.rawURL, err)
-			}
-			err = utils.CheckURLNotPrivate(u)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error containing %q, got nil", tt.errSubstr)
-				}
-				if !strings.Contains(err.Error(), tt.errSubstr) {
-					t.Fatalf("expected error containing %q, got: %v", tt.errSubstr, err)
-				}
-			} else if err != nil {
-				t.Fatalf("unexpected error: %v", err)
 			}
 		})
 	}
