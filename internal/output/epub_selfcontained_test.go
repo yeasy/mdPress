@@ -213,8 +213,8 @@ func TestEpubWithoutMathPackagesNoKaTeX(t *testing.T) {
 	}
 }
 
-// TestEpubMathChapterRemoteResourceProperty: math no longer says anything
-// about a chapter's manifest properties — nothing is scripted once the
+// TestEpubMathChapterRemoteResourceProperty: math makes a chapter "mathml"
+// (KaTeX output carries MathML) but never "scripted" once the
 // formulas are pre-rendered. "remote-resources" is decided on its own, and a
 // math chapter still needs it when an image download failed and the build
 // degraded to the original URL.
@@ -229,8 +229,8 @@ func TestEpubMathChapterRemoteResourceProperty(t *testing.T) {
 	opf := gen.generateOPF(chapters, nil, nil, nil)
 
 	for _, want := range []string{
-		`href="both.xhtml" media-type="application/xhtml+xml" properties="remote-resources"`,
-		`href="mathonly.xhtml" media-type="application/xhtml+xml"/>`,
+		`href="both.xhtml" media-type="application/xhtml+xml" properties="mathml remote-resources"`,
+		`href="mathonly.xhtml" media-type="application/xhtml+xml" properties="mathml"/>`,
 	} {
 		if !strings.Contains(opf, want) {
 			t.Errorf("manifest is missing %s:\n%s", want, opf)

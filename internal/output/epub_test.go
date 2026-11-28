@@ -1230,10 +1230,10 @@ func TestWrapXHTMLKeepsExistingHeading(t *testing.T) {
 }
 
 // TestEpubMathChapterManifestProperties verifies that a math chapter declares
-// no manifest properties at all. It used to declare "scripted", because KaTeX
+// only "mathml". It used to declare "scripted", because KaTeX
 // ran in the reader; the formulas are rendered during the build now, so no
-// document in the book is scripted and none of them reaches off the network
-// either. Non-math chapters were, and remain, bare.
+// document in the book is scripted — but KaTeX output carries a MathML twin,
+// which epubcheck (OPF-014) requires the manifest to declare.
 func TestEpubMathChapterManifestProperties(t *testing.T) {
 	tmpDir := t.TempDir()
 	outputPath := filepath.Join(tmpDir, "math.epub")
@@ -1255,8 +1255,8 @@ func TestEpubMathChapterManifestProperties(t *testing.T) {
 	}
 
 	opf := readEpubFile(t, outputPath, "OEBPS/content.opf")
-	if !strings.Contains(opf, `<item id="ch0" href="math.xhtml" media-type="application/xhtml+xml"/>`) {
-		t.Errorf("math chapter manifest item should declare no properties: %s", opf)
+	if !strings.Contains(opf, `<item id="ch0" href="math.xhtml" media-type="application/xhtml+xml" properties="mathml"/>`) {
+		t.Errorf("math chapter manifest item should declare exactly mathml: %s", opf)
 	}
 	if !strings.Contains(opf, `<item id="ch1" href="plain.xhtml" media-type="application/xhtml+xml"/>`) {
 		t.Errorf("non-math chapter manifest item should have no properties: %s", opf)
@@ -2098,8 +2098,8 @@ func TestEpubRemoteResourceManifestProperty(t *testing.T) {
 	if got := epubChapterHasRemoteResource(`<p><img src="https://example.com/x.png"></p>`); !got {
 		t.Error("a remote img src should be detected as a remote resource")
 	}
-	if got := epubChapterHasRemoteResource(`<p><a href='http://example.com'>x</a></p>`); !got {
-		t.Error("a remote href should be detected as a remote resource")
+	if got := epubChapterHasRemoteResource(`<p><a href='http://example.com'>x</a></p>`); got {
+		t.Error("a hyperlink is not a resource; declaring remote-resources for it is OPF-018")
 	}
 	if got := epubChapterHasRemoteResource(`<p><img src="images/local.png"> and text</p>`); got {
 		t.Error("a purely local chapter must not be marked as carrying remote resources")

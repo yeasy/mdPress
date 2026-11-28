@@ -463,19 +463,9 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	}
 
 	for i, ch := range chapters {
-		// EPUB 3 requires a manifest item to advertise what its document does.
-		// Math used to imply "scripted" because KaTeX ran in the reader; it is
-		// rendered at build time now, so no document in the book is scripted
-		// and claiming otherwise only invites a reading system to warn about
-		// scripting the book never uses. "remote-resources" is independent and
-		// still needed whenever a chapter points off the network — an image
-		// that could not be downloaded degrades to the original
-		// <img src="https://…"> — or epubcheck reports OPF-014 on a book
-		// mdpress just called successful.
-		var properties []string
-		if epubChapterHasRemoteResource(ch.HTML) {
-			properties = append(properties, "remote-resources")
-		}
+		// Math is rendered at build time, so it makes a chapter "mathml", not
+		// "scripted"; see epubManifestProperties.
+		properties := epubManifestProperties(ch.HTML)
 		var props string
 		if len(properties) > 0 {
 			props = fmt.Sprintf(` properties="%s"`, strings.Join(properties, " "))
@@ -911,15 +901,54 @@ func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
 	return b.String()
 }
 
-// epubRemoteResourcePattern matches an http(s) URL in a src/href/poster
-// attribute — what is left in a chapter when a remote asset could not be
-// packaged locally.
-var epubRemoteResourcePattern = regexp.MustCompile(`(?i)\s(?:src|href|poster)\s*=\s*["']https?://`)
+// epubRemoteResourcePattern matches an http(s) URL in an attribute that makes
+// the reading system fetch a resource — what is left in a chapter when a
+// remote asset could not be packaged locally. A hyperlink (<a href>) is not a
+// resource: following it leaves the book, and declaring remote-resources for
+// one is itself an epubcheck warning (OPF-018).
+var epubRemoteResourcePattern = regexp.MustCompile(`(?i)\s(?:src|srcset|poster|data)\s*=\s*["']\s*https?://|<link\b[^>]*\shref\s*=\s*["']https?://`)
 
 // epubChapterHasRemoteResource reports whether a chapter still points at a
 // resource outside the container.
 func epubChapterHasRemoteResource(html string) bool {
 	return epubRemoteResourcePattern.MatchString(html)
+}
+
+// epubMathMLPattern, epubSVGPattern and epubScriptPattern match a real
+// element. Code samples have their "<" escaped, so they never match.
+var (
+	epubMathMLPattern = regexp.MustCompile(`(?i)<(?:[a-z]+:)?math[\s>/]`)
+	epubSVGPattern    = regexp.MustCompile(`(?i)<(?:[a-z]+:)?svg[\s>/]`)
+	epubScriptPattern = regexp.MustCompile(`(?i)<script[\s>/]`)
+)
+
+// epubManifestProperties returns the EPUB 3 manifest properties a chapter
+// document needs. EPUB 3 requires a manifest item to advertise what its
+// document does: epubcheck reports OPF-014 when a property is missing and
+// OPF-018 when one is claimed for nothing.
+//
+//   - mathml: KaTeX's output carries a MathML twin for assistive technology,
+//     so every chapter with a formula contains <math>.
+//   - remote-resources: an image whose download failed degrades to the
+//     original <img src="https://…">.
+//   - scripted: normalizeHTMLForXHTML drops <script>, so this only fires if
+//     that ever changes; it keeps the manifest honest regardless.
+//   - svg: inline diagrams and raw <svg> blocks.
+func epubManifestProperties(html string) []string {
+	var properties []string
+	if epubMathMLPattern.MatchString(html) {
+		properties = append(properties, "mathml")
+	}
+	if epubChapterHasRemoteResource(html) {
+		properties = append(properties, "remote-resources")
+	}
+	if epubScriptPattern.MatchString(html) {
+		properties = append(properties, "scripted")
+	}
+	if epubSVGPattern.MatchString(html) {
+		properties = append(properties, "svg")
+	}
+	return properties
 }
 
 // epubChapterHasRenderedMath reports whether chapter HTML carries KaTeX output.
