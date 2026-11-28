@@ -1811,7 +1811,7 @@ func TestIsWatchedExtension(t *testing.T) {
 		{"yml", ".yml", true},
 		{"css", ".css", true},
 		{"go source", ".go", false},
-		{"json", ".json", false},
+		{"json (book.json)", ".json", true},
 		{"html", ".html", false},
 		{"empty string", "", false},
 		{"no dot md", "md", false},

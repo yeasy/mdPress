@@ -126,6 +126,12 @@ type Server struct {
 	// reload rather than a CSS hot-swap. Guarded by debounceMu.
 	pendingFullReload bool
 
+	// watchedDirs remembers every directory added to the fsnotify watcher.
+	// A removed path can no longer be stat'ed, so this is how a Remove or
+	// Rename event is recognized as a directory even when its name contains
+	// a dot (chapter slugs like "02_reasoning-2.4_reflexion").
+	watchedDirs sync.Map // string -> struct{}
+
 	// buildMu serializes the actual rebuild work. The debounce timer only
 	// coalesces changes within its window; once a timer fires a change that
 	// arrives during a slow build would schedule a second callback. Holding
@@ -1150,13 +1156,31 @@ func isWatchedExtension(ext string) bool {
 	switch ext {
 	case ".md", ".yaml", ".yml", ".css":
 		return true
+	// book.json is the GitBook-compatible configuration the loader reads
+	// alongside book.yaml, SUMMARY.md, GLOSSARY.md and LANGS.md.
+	case ".json":
+		return true
 	// Images are part of the content: replacing a screenshot while the preview
 	// is open should refresh it, not require a manual restart.
-	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif":
+	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico":
 		return true
 	default:
 		return false
 	}
+}
+
+// isRelevantRemoval reports whether a Remove or Rename event for path should
+// rebuild. Renaming or deleting a chapter directory produces exactly one such
+// event, on the directory's own (usually extensionless) name, and the files
+// inside it never report individually; filtering by extension dropped it and
+// the moved chapter kept being served from its old location.
+func (s *Server) isRelevantRemoval(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == "" || isWatchedExtension(ext) {
+		return true
+	}
+	_, wasDir := s.watchedDirs.Load(path)
+	return wasDir
 }
 
 // addWatchDirRecursive walks root and adds every non-skipped directory
@@ -1176,7 +1200,9 @@ func (s *Server) addWatchDirRecursive(watcher *fsnotify.Watcher, root string) {
 		}
 		if addErr := watcher.Add(path); addErr != nil {
 			s.logger.Warn("failed to watch directory", slog.String("path", path), slog.Any("error", addErr))
+			return nil
 		}
+		s.watchedDirs.Store(path, struct{}{})
 		return nil
 	}); err != nil {
 		s.logger.Warn("failed to walk directory during watch setup", slog.String("root", root), slog.Any("error", err))
@@ -1240,17 +1266,29 @@ func (s *Server) watchFilesWithFsnotify(ctx context.Context) {
 				}
 			}
 
-			// Only rebuild on changes to .md, .yaml, .yml, and .css files.
 			ext := strings.ToLower(filepath.Ext(event.Name))
-			if !isWatchedExtension(ext) {
+
+			// React to removals and renames too: deleting or moving a chapter
+			// (or the directory holding it) must rebuild, otherwise the old
+			// page keeps being served and the sidebar keeps listing it. (The
+			// polling fallback already detects deletions.)
+			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				if !s.isRelevantRemoval(event.Name) {
+					continue
+				}
+				s.watchedDirs.Delete(event.Name)
+				s.logger.Debug("Detected removal", slog.String("path", event.Name), slog.String("op", event.Op.String()))
+				// A vanished path may have been a directory of chapters;
+				// always reload the page fully.
+				s.debouncedRebuild(ctx, event.Name, "")
 				continue
 			}
 
-			// React to removals and renames too: deleting or moving a chapter
-			// must rebuild, otherwise the deleted page keeps being served and
-			// the sidebar keeps listing it. (The polling fallback already
-			// detects deletions.)
-			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) == 0 {
+			// Otherwise only rebuild on content, config, style and image files.
+			if !isWatchedExtension(ext) {
+				continue
+			}
+			if event.Op&(fsnotify.Write|fsnotify.Create) == 0 {
 				continue
 			}
 
