@@ -110,7 +110,9 @@ func (s *Server) hostGuard(next http.Handler) http.Handler {
 			"To protect against DNS-rebinding attacks it only accepts requests addressed to\n"+
 			"localhost, 127.0.0.1 or [::1], or to the address given with --host.\n\n"+
 			"Open %s instead. To preview from another device on your network,\n"+
-			"restart with `mdpress serve --host 0.0.0.0` and use one of the Network URLs it prints.\n",
-			r.Host, s.browserURL())
+			"restart with `mdpress serve --host 0.0.0.0` and use one of the Network URLs it prints.\n"+
+			"If you reach the preview through a tunnel or reverse proxy you control, restart with\n"+
+			"`mdpress serve --allowed-host %s`.\n",
+			r.Host, s.browserURL(), splitRequestHost(r.Host))
 	})
 }

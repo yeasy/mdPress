@@ -44,7 +44,11 @@ A change that touches only stylesheets swaps the CSS in place; any other change 
 
 The preview server only answers requests addressed to `localhost`, `127.0.0.1` or `[::1]` (plus the address passed with `--host`). Requests for any other host name are refused with `403 Forbidden`. This blocks DNS-rebinding attacks, in which a web page you visit points its own domain at `127.0.0.1` to read your preview or its live-reload channel.
 
-With `--host 0.0.0.0` the server also accepts the network IP addresses it prints and this machine's host name (with or without `.local`). Open the preview through one of those, not through a custom DNS name.
+With `--host 0.0.0.0` the server also accepts the network IP addresses it prints and this machine's host name (with or without `.local`). Open the preview through one of those. To reach it through a tunnel or reverse proxy you control, name that host explicitly with `--allowed-host` (repeatable):
+
+```bash
+mdpress serve --allowed-host preview.example.com
+```
 
 ## Notes
 

@@ -24,7 +24,7 @@ mdpress build [source] [flags]
 | --- | --- | --- |
 | `-f, --format <list>` | 配置值或 `pdf` | 输出格式，逗号分隔（如 `pdf,html,epub`）或 `all` 表示所有格式。 |
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
-| `--subdir <path>` | 仓库根目录 | 指定仓库内的子目录，仅对远程仓库输入生效。 |
+| `--subdir <path>` | 源根目录 | 书所在的源子目录（本地目录或远程仓库均可），不能越出源目录。 |
 | `-o, --output <path>` | `output.filename` / site 为 `_book/` | 输出文件路径、输出目录或文件名基名。 |
 | `--summary <path>` | 自动检测 | 显式指定 `SUMMARY.md` 文件路径。会覆盖 `book.yaml` 中的章节定义或自动发现结果。 |
 | `--allow-plugins` | 关闭 | 执行远程项目 `book.yaml` 中声明的插件（任意代码）。本地项目始终执行插件。 |

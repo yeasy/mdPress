@@ -34,6 +34,9 @@ var (
 	serveHost string
 	serveDir  string
 	serveOpen bool
+	// serveAllowedHosts are extra Host header names the preview answers to,
+	// for a tunnel or reverse proxy in front of it.
+	serveAllowedHosts []string
 )
 
 // serveOptions encapsulates configuration for the serve command.
@@ -43,6 +46,9 @@ type serveOptions struct {
 	OutputDir   string
 	AutoOpen    bool
 	PortChanged bool
+	// AllowedHosts are extra Host header names (port optional) the server
+	// accepts on top of loopback names and the --host address.
+	AllowedHosts []string
 }
 
 var serveCmd = &cobra.Command{
@@ -60,6 +66,7 @@ Examples:
   mdpress serve --port 9000
   mdpress serve --host 0.0.0.0
   mdpress serve --open
+  mdpress serve --allowed-host preview.example.com
   mdpress serve --config path/to/book.yaml
   mdpress serve https://github.com/yeasy/agentic_ai_guide
   mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main`,
@@ -69,11 +76,12 @@ Examples:
 			inputSource = args[0]
 		}
 		opts := serveOptions{
-			Port:        servePort,
-			Host:        serveHost,
-			OutputDir:   serveDir,
-			AutoOpen:    serveOpen,
-			PortChanged: cmd.Flags().Changed("port"),
+			Port:         servePort,
+			Host:         serveHost,
+			OutputDir:    serveDir,
+			AutoOpen:     serveOpen,
+			PortChanged:  cmd.Flags().Changed("port"),
+			AllowedHosts: serveAllowedHosts,
 		}
 		return executeServe(cmd.Context(), inputSource, opts)
 	},
@@ -84,6 +92,7 @@ func init() {
 	serveCmd.Flags().StringVar(&serveHost, "host", defaultServeHost, "HTTP listen address")
 	serveCmd.Flags().StringVarP(&serveDir, "output", "o", "", "Directory to write the generated site (default _book)")
 	serveCmd.Flags().BoolVar(&serveOpen, "open", false, "Open the browser automatically (default false)")
+	serveCmd.Flags().StringSliceVar(&serveAllowedHosts, "allowed-host", nil, "Extra host name the preview answers to, e.g. a tunnel or reverse proxy (repeatable; localhost and the --host address are always allowed)")
 	serveCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	serveCmd.Flags().StringVar(&buildBranch, "branch", "", "Git branch name (GitHub sources only)")
 	serveCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
@@ -152,6 +161,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	srv := server.NewServer(opts.Host, opts.Port, workDir, outputDir, logger)
 	srv.AutoOpen = opts.AutoOpen
+	srv.AllowedHosts = opts.AllowedHosts
 
 	var ln net.Listener
 	if opts.PortChanged {

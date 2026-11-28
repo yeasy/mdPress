@@ -26,9 +26,10 @@ mdpress serve [source] [flags]
 | `--port <number>` | `9000` | HTTP server port. If not explicitly set, mdpress starts at `9000` and finds the next available port. |
 | `-o, --output <dir>` | `<project>/_book` | Output directory for the preview site. |
 | `--open` | off | Open the browser automatically after startup. By default, mdpress does not open the browser. |
+| `--allowed-host <name>` | none | Extra host name the preview answers to, such as a tunnel or reverse proxy you control (repeatable). `localhost`, loopback addresses and the `--host` address are always allowed. |
 | `--summary <path>` | auto-detect | Explicit path to a `SUMMARY.md` file. Overrides chapters from `book.yaml` or auto-discovery. |
 | `--branch <name>` | repository default branch | GitHub branch name. Only applies to remote repository inputs. |
-| `--subdir <path>` | repository root | Subdirectory inside the repository. Only applies to remote repository inputs. |
+| `--subdir <path>` | source root | Subdirectory of the source (a local folder or a remote repository) that holds the book. Must stay inside the source. |
 | `--allow-plugins` | off | Execute plugins declared by a remote project's `book.yaml` (arbitrary code). Local sources always run plugins. |
 | `--config <path>` | `book.yaml` | Config file path for local projects. |
 | `-v, --verbose` | off | Print detailed logs. |

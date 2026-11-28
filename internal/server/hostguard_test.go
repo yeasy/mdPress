@@ -79,6 +79,10 @@ func TestHostGuard_RejectsForeignHostOnLoopback(t *testing.T) {
 		if !strings.Contains(body, "DNS-rebinding") || !strings.Contains(body, "--host 0.0.0.0") {
 			t.Errorf("403 body should explain the refusal, got: %q", body)
 		}
+		// The refusal names the exact flag that would admit this host.
+		if want := "--allowed-host " + splitRequestHost(host); !strings.Contains(body, want) {
+			t.Errorf("403 body should suggest %q, got: %q", want, body)
+		}
 	}
 }
 
