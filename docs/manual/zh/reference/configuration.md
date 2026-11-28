@@ -15,6 +15,8 @@
 - `output.generate_bookmarks`：`true`
 - `output.show_theme_badge`：`false`
 - `markdown.allow_html`：`true`
+- `plantuml.server`：空 —— 不使用远程渲染，图只在本地渲染
+- `plantuml.jar`：空 —— 依次使用 `PLANTUML_JAR`、`PATH` 上的 `plantuml`
 
 `mdpress config show` 会打印某个项目实际生效的配置 —— 上面每一项默认值解析后的真实取值，
 外加主题来源以及每种格式将写入的文件。在断定某个设置“没生效”之前，先用它看一眼。
@@ -121,6 +123,20 @@ Markdown（社区投稿、用户提交），应当关掉它；此时每个 HTML 
 ```yaml
 markdown:
   allow_html: false
+```
+
+## `plantuml`
+
+控制 ```plantuml 代码块如何在构建时渲染成 SVG（见[Markdown 扩展](../guide/markdown-extensions.md#plantuml-图表)）。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `jar` | string | `plantuml.jar` 的路径（相对于 `book.yaml`），用 `java -jar` 运行。未设置时依次使用环境变量 `PLANTUML_JAR`、`PATH` 上的 `plantuml` 命令。 |
+| `server` | string | PlantUML 服务器的基础 URL（`http://` 或 `https://`）。默认为空，即从不把图发往任何地方。设置后优先于本地安装，**服务器会收到每张图的源码**。允许 `localhost`，其他私有地址会被拒绝。 |
+
+```yaml
+plantuml:
+  server: http://localhost:8080   # 自托管：docker run -p 8080:8080 plantuml/plantuml-server
 ```
 
 ## `variables`

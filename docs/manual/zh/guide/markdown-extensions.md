@@ -161,33 +161,68 @@ pie title 浏览器市场份额
 
 mdPress 中的 Mermaid 图表支持：流程图、序列图、状态图、类图、实体关系图、git 图、用户旅程和饼图。根据你的 mdPress 版本，可能还支持其他图表类型。
 
-## 不支持 PlantUML
+## PlantUML 图表
 
-mdPress 不渲染 PlantUML。```plantuml 代码块在所有输出格式中都按普通代码块发布，
-读者看到的是图的源码而不是图。
-
-请改用下面两种方式之一：
-
-**Mermaid** —— mdPress 会渲染它：
+mdPress 在构建时把 ```plantuml 代码块渲染成 SVG，图直接成为输出的一部分 ——
+PDF、便携 HTML、站点、ePub 和 Typst PDF 中都一样 —— 读者的浏览器无需运行任何 JavaScript。
 
 ```markdown
-​```mermaid
-sequenceDiagram
-    User->>WebApp: 点击按钮
-    WebApp->>Server: 发送请求
-    Server-->>WebApp: 返回响应
+​```plantuml
+Alice -> Bob: 请求
+Bob --> Alice: 响应
 ​```
 ```
 
-**预先渲染的图片** —— 如果确实需要 PlantUML 的 UML 覆盖面，把它作为构建步骤自行
-运行，然后引用产物：
+`@startuml` / `@enduml` 标记可以省略，缺少时 mdPress 会自动补上。PlantUML 自带的
+标准库（`!include <C4/C4_Container>`）和内置主题（`!theme plain`）都可以使用。
 
-```markdown
-![组件图](images/components.svg)
+### 本地渲染（默认）
+
+图由运行构建的机器上安装的 PlantUML 绘制，源码不会离开这台机器。mdPress 依次查找：
+
+1. `book.yaml` 中的 `plantuml.jar`，用 `java -jar` 运行
+2. 环境变量 `PLANTUML_JAR`，用 `java -jar` 运行
+3. `PATH` 上的 `plantuml` 命令
+
+用包管理器安装 PlantUML（`brew install plantuml`、`apt install plantuml`），或者从
+plantuml.com 下载 `plantuml.jar`（需要 Java；除序列图外的大多数图还需要 Graphviz）：
+
+```yaml
+plantuml:
+  jar: tools/plantuml.jar   # 相对于 book.yaml
 ```
 
-`mdpress build` 会为每个 PlantUML 代码块发出一次警告，`mdpress doctor` 也会报告
-它们的存在，所以书里还残留哪些块很容易找到。
+渲染结果会被缓存（见 `mdpress cache info`），之后的构建或 `mdpress serve` 重新加载时，
+只有新增或改动过的图才需要再运行 PlantUML。
+
+### 使用服务器渲染（需显式开启）
+
+只有在你明确指定时才会使用 PlantUML 服务器。**服务器会收到书中每一张图的源码**，
+所以非公开的书不要指向 plantuml.com 这类公共服务。使用服务器的私密做法是自己运行
+一个，例如用 Docker：
+
+```yaml
+plantuml:
+  server: http://localhost:8080   # docker run -p 8080:8080 plantuml/plantuml-server
+```
+
+允许使用 `localhost` 上的服务器；其他私有地址和链路本地地址会被拒绝，指向它们的
+重定向也不会被跟随。设置了 `plantuml.server` 时，它优先于本地安装。
+
+### 无法渲染时
+
+既没有本地 PlantUML 也没有配置服务器时，每个代码块按普通代码块发布，`mdpress build`
+为整本书只输出一条警告，给出图的数量以及安装 PlantUML 的方法。`mdpress validate` 和
+`mdpress doctor` 会报告同样的内容。PlantUML 拒绝的图（语法错误）也会保留为代码块，
+并单独给出一条警告，注明所在章节和 PlantUML 的报错信息。
+
+### 安全
+
+图的源码被视为不可信输入。可能读取文件、访问 URL 或读取环境变量的预处理指令会在渲染前
+被替换为注释：引用路径或 URL 的 `!include`、`!includeurl`、`!import`、`!theme … from`、
+`!define`、`!function`、`!procedure`、`!pragma`、`%getenv`、`%load_json` 等。条件和循环
+（`!if`、`!foreach` 等）会保留。PlantUML 以 `SANDBOX` 安全配置运行，它返回的 SVG 在进入
+书之前也会像其他内联 SVG 一样经过清理。
 
 ## 提示框(GFM Alerts)
 
@@ -390,7 +425,8 @@ flowchart LR
 
 ### 图表未显示
 
-- 验证代码块语言标识符是 `mermaid`（`plantuml` 不会被渲染）
+- 验证代码块语言标识符是 `mermaid` 或 `plantuml`
+- 对于 PlantUML，运行 `mdpress doctor` 查看会由哪个渲染器（如果有）来绘制
 - 根据官方文档检查语法
 - 先用更简单的图表测试
 - 检查浏览器控制台的错误消息
