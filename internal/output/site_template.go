@@ -2850,12 +2850,26 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
       var start = Math.max(0, idx - 40);
       var end = Math.min(text.length, idx + needle.length + 80);
       var snippet = (start > 0 ? '\u2026' : '') + text.slice(start, end) + (end < text.length ? '\u2026' : '');
-      // Highlight matches — escape both snippet and query so HTML entities
-      // in the query (e.g. & -> &amp;) still match their escaped counterparts.
-      var escaped = escapeHTML(snippet);
-      var escapedNeedle = escapeHTML(needle);
-      var re = new RegExp('(' + escapedNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
-      return escaped.replace(re, '<mark>$1</mark>');
+      return highlightText(snippet, needle);
+    }
+
+    // highlightText escapes text for HTML and wraps every case-insensitive
+    // occurrence of needle in <mark>. The match runs on the raw text and each
+    // piece is escaped afterwards: matching the escaped text instead let a
+    // query such as "amp" or "lt" land inside an entity and print
+    // "&<mark>amp</mark>;" as literal garbage.
+    function highlightText(text, needle) {
+      if (!needle) return escapeHTML(text);
+      var re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      var out = '';
+      var last = 0;
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        if (m[0] === '') { re.lastIndex++; continue; }
+        out += escapeHTML(text.slice(last, m.index)) + '<mark>' + escapeHTML(m[0]) + '</mark>';
+        last = m.index + m[0].length;
+      }
+      return out + escapeHTML(text.slice(last));
     }
 
     function doSearch() {
