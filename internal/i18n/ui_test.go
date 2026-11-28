@@ -49,6 +49,15 @@ func TestUIFormatVerbsMatchEnglish(t *testing.T) {
 	}
 }
 
+// TestCrossRefLabelsForUnderscoreTag: "zh_CN" is a common spelling of the
+// language in book.yaml; it used to get English figure and table labels while
+// the interface around them was Chinese.
+func TestCrossRefLabelsForUnderscoreTag(t *testing.T) {
+	if got := CrossRefLabelsFor("zh_CN").FigureLabel(1); got != "图1" {
+		t.Errorf("zh_CN figure label = %q", got)
+	}
+}
+
 // TestUIFor: ko and fr books used to ship an English site UI with no signal;
 // region subtags and underscores select the base language, and anything
 // still uncovered falls back to English (the site warns at build time, see
