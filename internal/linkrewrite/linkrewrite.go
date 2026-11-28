@@ -31,39 +31,104 @@ type Target struct {
 	PageFilename string
 }
 
-var hrefAttrPattern = regexp.MustCompile(`href="([^"]+)"|href='([^']+)'`)
+// tagPattern matches one start or end tag. Text the Markdown renderer emitted
+// as content — including every code sample — has its "<" escaped as "&lt;",
+// so it can never match here: an href that appears in a code block is shown to
+// the reader, not followed, and must not be rewritten.
+var tagPattern = regexp.MustCompile(`<(/?)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>`)
+
+// hrefAttrPattern matches an href attribute inside a single tag.
+var hrefAttrPattern = regexp.MustCompile(`\shref="([^"]*)"|\shref='([^']*)'`)
+
+// titleAttrPattern detects an existing title attribute.
+var titleAttrPattern = regexp.MustCompile(`(?i)\stitle\s*=`)
+
+// unresolvedMarker is appended to a link whose .md target is not part of the
+// build, so validate and the browser can surface it.
+const unresolvedMarker = ` data-mdpress-link="unresolved-markdown"`
+
+// unresolvedTitle explains the marker on hover, unless the author already gave
+// the link a title of their own.
+const unresolvedTitle = ` title="Markdown link target is outside the current build graph"`
 
 // RewriteLinks rewrites Markdown .md links in HTML content to the appropriate targets
 // based on the output mode.
+//
+// Only real tags are examined, and nothing inside <pre> or <code>: a code
+// sample that shows `<a href='intro.md'>` is literal text and must reach the
+// reader exactly as written.
 func RewriteLinks(htmlContent string, currentFile string, targets map[string]Target, mode Mode) string {
 	if htmlContent == "" || currentFile == "" || len(targets) == 0 {
 		return htmlContent
 	}
 
-	currentDir := filepath.Dir(NormalizePath(currentFile))
-	return hrefAttrPattern.ReplaceAllStringFunc(htmlContent, func(match string) string {
-		parts := hrefAttrPattern.FindStringSubmatch(match)
-		if len(parts) != 3 {
-			return match
-		}
+	normalizedCurrent := NormalizePath(currentFile)
+	currentDir := filepath.Dir(normalizedCurrent)
 
-		quote := `"`
-		href := parts[1]
-		if href == "" {
-			quote = `'`
-			href = parts[2]
-		}
-
-		rewritten, ok, unresolvedMarkdown := rewriteHref(href, NormalizePath(currentFile), currentDir, targets, mode)
-		if !ok {
-			if unresolvedMarkdown {
-				return `href=` + quote + href + quote + ` data-mdpress-link="unresolved-markdown" title="Markdown link target is outside the current build graph"`
+	var out strings.Builder
+	out.Grow(len(htmlContent))
+	last := 0
+	codeDepth := 0
+	for _, loc := range tagPattern.FindAllStringSubmatchIndex(htmlContent, -1) {
+		tag := htmlContent[loc[0]:loc[1]]
+		closing := loc[3] > loc[2]
+		name := strings.ToLower(htmlContent[loc[4]:loc[5]])
+		if name == "pre" || name == "code" {
+			if closing {
+				if codeDepth > 0 {
+					codeDepth--
+				}
+			} else {
+				codeDepth++
 			}
-			return match
+			continue
 		}
+		if closing || codeDepth > 0 {
+			continue
+		}
+		rewritten := rewriteTag(tag, normalizedCurrent, currentDir, targets, mode)
+		if rewritten == tag {
+			continue
+		}
+		out.WriteString(htmlContent[last:loc[0]])
+		out.WriteString(rewritten)
+		last = loc[1]
+	}
+	if last == 0 {
+		return htmlContent
+	}
+	out.WriteString(htmlContent[last:])
+	return out.String()
+}
 
-		return `href=` + quote + rewritten + quote
-	})
+// rewriteTag rewrites the href attribute of a single start tag.
+func rewriteTag(tag, currentFile, currentDir string, targets map[string]Target, mode Mode) string {
+	m := hrefAttrPattern.FindStringSubmatchIndex(tag)
+	if m == nil {
+		return tag
+	}
+	quote := `"`
+	href := ""
+	switch {
+	case m[2] >= 0:
+		href = tag[m[2]:m[3]]
+	case m[4] >= 0:
+		quote = `'`
+		href = tag[m[4]:m[5]]
+	}
+
+	rewritten, ok, unresolvedMarkdown := rewriteHref(href, currentFile, currentDir, targets, mode)
+	if !ok {
+		if !unresolvedMarkdown {
+			return tag
+		}
+		extra := unresolvedMarker
+		if !titleAttrPattern.MatchString(tag) {
+			extra += unresolvedTitle
+		}
+		return tag[:m[1]] + extra + tag[m[1]:]
+	}
+	return tag[:m[0]] + ` href=` + quote + rewritten + quote + tag[m[1]:]
 }
 
 // NormalizePath normalizes a chapter file path for consistent map lookups.
