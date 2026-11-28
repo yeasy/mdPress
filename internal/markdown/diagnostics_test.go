@@ -488,3 +488,21 @@ func TestParseWithDiagnosticsMermaidUnbalancedByDesign(t *testing.T) {
 		}
 	}
 }
+
+// Markdown shown inside code is documentation: a nested list example in a
+// fence, or a fence inside a list item, must not raise content warnings.
+func TestParseWithDiagnosticsSkipsCodeExamples(t *testing.T) {
+	parser := NewParser()
+	md := "1. Step one\n\n   ```markdown\n   1. a\n   1. b\n   ```\n\n2. Step two\n\n" +
+		"```markdown\n1. First\n2. Second\n   1. Nested\n   2. Nested\n3. Third\n```\n\n" +
+		"GitBook:\n```\n{% hint style=\"danger\" %}\nx\n{% endhint %}\n```\n"
+	_, _, diagnostics, err := parser.ParseWithDiagnostics([]byte(md))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range diagnostics {
+		if d.Rule == "ordered-list-sequence" || d.Rule == "gitbook-tag" {
+			t.Errorf("false diagnostic inside code: %+v", d)
+		}
+	}
+}

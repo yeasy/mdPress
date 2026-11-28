@@ -100,11 +100,16 @@ func (s *sourceIndex) lineCol(offset int) (int, int) {
 func collectDiagnostics(document ast.Node, source []byte) []Diagnostic {
 	index := newSourceIndex(source)
 	lines := strings.Split(string(source), "\n")
-	diagnostics := collectOrderedListDiagnostics(lines, index)
+	// Which lines are code, by goldmark's own block parser: fences inside
+	// lists and blockquotes, fences that interrupt a paragraph, ```` runs and
+	// indented blocks included. Examples of Markdown shown in code are
+	// documentation, not content, and must not raise content warnings.
+	isCode := sourceCodeLines(string(source), len(lines))
+	diagnostics := collectOrderedListDiagnostics(lines, isCode)
 	diagnostics = append(diagnostics, collectMermaidDiagnostics(lines)...)
 	diagnostics = append(diagnostics, collectUnclosedFenceDiagnostics(lines)...)
 	diagnostics = append(diagnostics, collectLongHeadingDiagnostics(document, source, index)...)
-	diagnostics = append(diagnostics, collectGitBookTagDiagnostics(lines)...)
+	diagnostics = append(diagnostics, collectGitBookTagDiagnostics(lines, isCode)...)
 	slices.SortStableFunc(diagnostics, func(a, b Diagnostic) int {
 		if c := cmp.Compare(a.Line, b.Line); c != 0 {
 			return c
@@ -117,11 +122,24 @@ func collectDiagnostics(document ast.Node, source []byte) []Diagnostic {
 	return diagnostics
 }
 
-func collectOrderedListDiagnostics(lines []string, _ *sourceIndex) []Diagnostic {
+// sourceCodeLines reports, for each of n lines (as strings.Split on "\n"
+// yields them), whether it belongs to a code block.
+func sourceCodeLines(md string, n int) []bool {
+	isCode := make([]bool, n)
+	copy(isCode, codeLines(md, splitLinesKeepEndings(md)))
+	return isCode
+}
+
+func collectOrderedListDiagnostics(lines []string, isCode []bool) []Diagnostic {
 	diagnostics := make([]Diagnostic, 0)
 
 	lastMarkerByIndent := make(map[int]int)
 	for i, rawLine := range lines {
+		if isCode[i] {
+			// A code block inside a list item does not end the list, and the
+			// numbers of a list shown as an example are not this list's.
+			continue
+		}
 		lineText := strings.TrimRight(rawLine, "\r")
 		match := orderedListMarkerPattern.FindStringSubmatchIndex(lineText)
 		if match == nil {
@@ -177,27 +195,13 @@ type mermaidFence struct {
 // author gets no signal that "mdpress migrate" would have converted the file.
 // Tags inside code fences or inline code spans are documentation about the
 // syntax, not stray markup, and stay silent.
-func collectGitBookTagDiagnostics(lines []string) []Diagnostic {
+func collectGitBookTagDiagnostics(lines []string, isCode []bool) []Diagnostic {
 	var diagnostics []Diagnostic
-	var (
-		inFence   bool
-		fenceChar byte
-		fenceLen  int
-	)
 	for i, rawLine := range lines {
+		if isCode[i] {
+			continue
+		}
 		line := strings.TrimRight(rawLine, "\r")
-		if inFence {
-			if isFenceClose(line, fenceChar, fenceLen) {
-				inFence = false
-			}
-			continue
-		}
-		if info, ok := parseFenceOpen(line); ok {
-			inFence = true
-			fenceChar = info.marker[0]
-			fenceLen = len(info.marker)
-			continue
-		}
 		stripped := inlineCodeSpanPattern.ReplaceAllString(line, "")
 		m := gitBookTagPattern.FindStringSubmatchIndex(stripped)
 		if m == nil {
