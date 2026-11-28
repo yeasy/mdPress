@@ -8,6 +8,7 @@ import (
 	"html"
 	"html/template"
 	"log/slog"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -406,21 +407,21 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// requires fully-qualified URLs, so the file is only written when the
 	// public base URL of the site is configured via output.site_url.
 	if len(flatPages) > 0 && hasSitemap {
-		base := strings.TrimRight(strings.TrimSpace(g.Meta.SiteURL), "/")
 		lastMod := time.Now().Format("2006-01-02")
 		var sm strings.Builder
 		sm.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 		sm.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
-		fmt.Fprintf(&sm, "  <url><loc>%s/</loc><lastmod>%s</lastmod><priority>1.0</priority></url>\n",
-			template.HTMLEscapeString(base), lastMod)
+		// <loc> is the same string the page declares as canonical and og:url.
+		fmt.Fprintf(&sm, "  <url><loc>%s</loc><lastmod>%s</lastmod><priority>1.0</priority></url>\n",
+			template.HTMLEscapeString(g.canonicalURL("")), lastMod)
 		for i, page := range flatPages {
 			// The first chapter is what index.html serves, so listing its own
 			// URL as well would submit the same page to crawlers twice.
 			if i == 0 {
 				continue
 			}
-			fmt.Fprintf(&sm, "  <url><loc>%s/%s</loc><lastmod>%s</lastmod></url>\n",
-				template.HTMLEscapeString(base), template.HTMLEscapeString(page.Filename), lastMod)
+			fmt.Fprintf(&sm, "  <url><loc>%s</loc><lastmod>%s</lastmod></url>\n",
+				template.HTMLEscapeString(g.canonicalURL(page.Filename)), lastMod)
 		}
 		sm.WriteString("</urlset>\n")
 		if err := os.WriteFile(filepath.Join(outputDir, "sitemap.xml"), []byte(sm.String()), 0o644); err != nil {
@@ -846,7 +847,24 @@ func (g *SiteGenerator) canonicalURL(filename string) string {
 	if filename == "" || filename == "index.html" {
 		return base + "/"
 	}
-	return base + "/" + filename
+	return base + "/" + escapeURLPath(filename)
+}
+
+// escapeURLPath percent-encodes each segment of a slash-separated path the
+// way RFC 3986 normalizes it (uppercase hex), so <link rel="canonical">,
+// og:url and the sitemap's <loc> all name a CJK or spaced page with one
+// byte-identical URL. They used to disagree: html/template encoded the
+// canonical href itself while og:url and the sitemap shipped raw UTF-8, and
+// crawlers treat the two spellings as different pages.
+func escapeURLPath(p string) string {
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		if decoded, err := url.PathUnescape(segment); err == nil {
+			segment = decoded
+		}
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
 }
 
 // themeRootVars extracts the custom-property declarations from the first
