@@ -307,6 +307,11 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	if imageOptions.Logger == nil {
 		imageOptions.Logger = p.Logger
 	}
+	// Remote image downloads (with their retries and backoff) are bounded by
+	// the build: an interrupted build stops waiting on the network at once.
+	if imageOptions.Context == nil {
+		imageOptions.Context = ctx
+	}
 
 	resolver := crossref.NewResolverForLanguage(p.Config.Book.Language)
 

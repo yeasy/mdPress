@@ -589,6 +589,9 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// generator derives its own reader-friendly stylesheet from the theme.
 	epubGen.SetCSS(bc.CustomCSS)
 	epubGen.SetTheme(bc.Theme)
+	// Remote images are downloaded while packaging; an interrupted build
+	// must not keep waiting on them.
+	epubGen.SetContext(ctx)
 	// Cross-chapter .md links must point at the packaged .xhtml documents;
 	// the raw chapter HTML still carries the Markdown hrefs.
 	epubChapters := rewriteChapterLinksForEpub(bc.ChaptersHTML, bc.ChapterFiles)

@@ -22,6 +22,7 @@ import (
 func embedChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []renderer.ChapterHTML, chapterFiles []string, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
 	options := defaultEmbeddedChapterImageOptions()
 	options.ContainmentRoot = cfg.BaseDir()
+	options.Context = ctx
 	options.Logger = logger
 	// The chapter pipeline already reported every image it could not find;
 	// this pass must not report each one again.
