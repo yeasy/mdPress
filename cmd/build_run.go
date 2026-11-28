@@ -14,6 +14,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
+	"github.com/yeasy/mdpress/internal/glossary"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/toc"
@@ -156,7 +157,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	hook(plugin.PhaseBeforeBuild, "")
 
 	progress.Start(fmt.Sprintf("Parsing chapters (%d top-level)", len(cfg.Chapters)))
-	book, err := processBuildChapters(ctx, orchestrator, formats)
+	book, err := assembleBook(ctx, orchestrator, formats)
 	if err != nil {
 		progress.Fail()
 		if canceled := buildCanceled(ctx); canceled != nil {
@@ -164,7 +165,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 		}
 		return err
 	}
-	progress.DoneWithDetail(fmt.Sprintf("%d chapters", len(book.Chapters)))
+	progress.DoneWithDetail(fmt.Sprintf("%d chapters", book.authoredChapterCount()))
 	if len(book.Issues) > 0 {
 		reportBuildIssues(logger, book.Issues)
 	}
@@ -178,11 +179,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	if cfg.Output.Cover {
 		coverHTML = cover.NewCoverGenerator(cfg.Book, orchestrator.Theme).RenderHTML()
 	}
-	var glossaryHTML string
-	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
-		glossaryHTML = orchestrator.Gloss.RenderHTML()
-	}
-	tocHTML := renderBookTOC(cfg, book.AllHeadings, glossaryHTML != "", logger)
+	tocHTML := renderBookTOC(cfg, book.AllHeadings, book.HasGlossary, logger)
 	warnTOCSettingsIgnored(cfg, formats, logger)
 	progress.Done()
 
@@ -191,7 +188,6 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	}
 
 	progress.Start("Assembling HTML")
-	book.appendGlossary(glossaryHTML)
 
 	// Invoke the BeforeRender hook before the final HTML document is assembled.
 	// The cover HTML is passed as the content payload so plugins can inspect it.
@@ -275,9 +271,37 @@ type builtBook struct {
 	PDFSinglePageChapters []renderer.ChapterHTML
 	pdfChapters           []renderer.ChapterHTML
 	pdfChapterFiles       []string
-	// AllHeadings is every heading of every chapter, for the printed TOC.
+	// AllHeadings is every heading of every chapter, for the printed TOC. The
+	// glossary appendix is not in it; see tocHeadingsForBook.
 	AllHeadings []toc.HeadingInfo
 	Issues      []projectIssue
+	// HasGlossary reports whether the last chapter is the synthesized
+	// glossary appendix.
+	HasGlossary bool
+}
+
+// assembleBook processes the chapters and appends the glossary appendix: the
+// complete, ordered chapter list every output format is built from.
+func assembleBook(ctx context.Context, orchestrator *buildOrchestrator, formats []string) (*builtBook, error) {
+	book, err := processBuildChapters(ctx, orchestrator, formats)
+	if err != nil {
+		return nil, err
+	}
+	var glossaryHTML string
+	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
+		glossaryHTML = orchestrator.Gloss.RenderHTML()
+	}
+	book.appendGlossary(glossaryHTML, renderGlossaryMarkdown(orchestrator.Gloss))
+	return book, nil
+}
+
+// authoredChapterCount is the number of chapters the author wrote, without the
+// synthesized glossary appendix.
+func (b *builtBook) authoredChapterCount() int {
+	if b.HasGlossary {
+		return len(b.Chapters) - 1
+	}
+	return len(b.Chapters)
 }
 
 // processBuildChapters runs the chapter pipeline with the image handling the
@@ -326,8 +350,11 @@ func processBuildChapters(ctx context.Context, orchestrator *buildOrchestrator, 
 }
 
 // appendGlossary adds the synthesized glossary appendix, when there is one,
-// and derives the single-document chapter lists.
-func (b *builtBook) appendGlossary(glossaryHTML string) {
+// and derives the single-document chapter lists. The appendix needs both
+// forms: the HTML formats render glossaryHTML, while the Typst backend works
+// from each chapter's Markdown and printed an empty "Glossary" heading when
+// the appendix had none.
+func (b *builtBook) appendGlossary(glossaryHTML, glossaryMarkdown string) {
 	b.SinglePageChapters = rewriteChapterLinks(b.Chapters, b.ChapterFiles)
 	if glossaryHTML != "" {
 		glossaryChapter := renderer.ChapterHTML{
@@ -338,6 +365,8 @@ func (b *builtBook) appendGlossary(glossaryHTML string) {
 		b.Chapters = append(b.Chapters, glossaryChapter)
 		b.SinglePageChapters = append(b.SinglePageChapters, glossaryChapter)
 		b.ChapterFiles = append(b.ChapterFiles, "")
+		b.ChapterMarkdown = append(b.ChapterMarkdown, glossaryMarkdown)
+		b.HasGlossary = true
 		if b.pdfChapters != nil {
 			b.pdfChapters = append(b.pdfChapters, glossaryChapter)
 			b.pdfChapterFiles = append(b.pdfChapterFiles, "")
@@ -346,6 +375,30 @@ func (b *builtBook) appendGlossary(glossaryHTML string) {
 	if b.pdfChapters != nil {
 		b.PDFSinglePageChapters = rewriteChapterLinks(b.pdfChapters, b.pdfChapterFiles)
 	}
+}
+
+// renderGlossaryMarkdown renders the glossary appendix as Markdown, one
+// paragraph per term in the alphabetical order Glossary.RenderHTML uses. It
+// opens with a level-1 heading, as authored chapters do, so the Typst outline
+// places the appendix beside the chapters rather than inside the last one.
+func renderGlossaryMarkdown(g *glossary.Glossary) string {
+	if g == nil || len(g.Terms) == 0 {
+		return ""
+	}
+	terms := slices.Clone(g.Terms)
+	slices.SortFunc(terms, func(a, b glossary.Term) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	var md strings.Builder
+	md.WriteString("# " + glossaryChapterTitle + "\n\n")
+	for _, term := range terms {
+		md.WriteString("**" + strings.TrimSpace(term.Name) + "**")
+		if def := strings.TrimSpace(term.Definition); def != "" {
+			md.WriteString(": " + def)
+		}
+		md.WriteString("\n\n")
+	}
+	return md.String()
 }
 
 // renderBookTOC renders the printed table of contents, or "" when the book
