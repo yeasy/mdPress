@@ -109,6 +109,11 @@ type Server struct {
 	AutoOpen    bool   // Whether to open the browser automatically.
 	browserHost string
 
+	// AllowedHosts lists extra Host header names (port optional) the server
+	// answers to, for example a reverse-proxy or tunnel host name. Loopback
+	// names and the --host address are always allowed; see hostAllowed.
+	AllowedHosts []string
+
 	// BuildFunc is provided by the caller and rebuilds the project output.
 	BuildFunc func() error
 
@@ -286,7 +291,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	server := &http.Server{
 		Addr:              ln.Addr().String(),
-		Handler:           mux,
+		Handler:           s.hostGuard(mux),
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
