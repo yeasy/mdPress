@@ -369,13 +369,6 @@
       font-weight: 500;
     }
 
-    .toc-depth-1 { --indent: 0px; }
-    .toc-depth-2 { --indent: 0px; }
-    .toc-depth-3 { --indent: 16px; }
-    .toc-depth-4 { --indent: 32px; }
-    .toc-depth-5 { --indent: 48px; }
-    .toc-depth-6 { --indent: 64px; }
-
     .toc-heading-depth-1 { margin-left: 0; }
     .toc-heading-depth-2 { margin-left: 16px; }
     .toc-heading-depth-3 { margin-left: 32px; }
@@ -602,74 +595,6 @@
     }
 
     /* ============================================================
-       Enhanced Code Blocks
-       ============================================================ */
-    .code-block {
-      position: relative;
-      margin: 1rem 0;
-      border-radius: 8px;
-      overflow: hidden;
-    }
-
-    .code-block::before {
-      content: attr(data-lang);
-      display: block;
-      background-color: var(--color-bg-alt);
-      padding: 0.5rem 1rem;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--color-code-lang);
-      text-transform: uppercase;
-      border-bottom: 1px solid var(--color-border);
-    }
-
-    .code-lang {
-      position: absolute;
-      top: 0.5rem;
-      right: 3rem;
-      font-size: 12px;
-      color: var(--color-code-lang);
-      text-transform: uppercase;
-      font-weight: 600;
-      z-index: 1;
-      background-color: transparent;
-      padding: 0;
-      border-radius: 0;
-      display: none;
-    }
-
-    .code-copy {
-      position: absolute;
-      top: 0.5rem;
-      right: 0.5rem;
-      background-color: transparent;
-      border: none;
-      color: var(--color-text-muted);
-      border-radius: 6px;
-      padding: 0.5rem 0.5rem;
-      font-size: 14px;
-      cursor: pointer;
-      transition: opacity 0.2s ease, background 0.15s ease, color 0.15s ease;
-      z-index: 2;
-      opacity: 0;
-    }
-
-    .code-block:hover .code-copy {
-      opacity: 1;
-      color: var(--color-text);
-    }
-
-    .code-copy:hover {
-      background-color: var(--color-bg-alt);
-      color: var(--color-accent);
-    }
-
-    .code-copy.copied {
-      background-color: var(--color-accent-light);
-      color: var(--color-accent);
-    }
-
-    /* ============================================================
        Lists
        ============================================================ */
     ul, ol {
@@ -773,14 +698,6 @@
       justify-content: center;
     }
 
-    .callout-title {
-      font-weight: 600;
-      margin-bottom: 0.5rem;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-
     .callout-note {
       border-color: var(--callout-note-border);
       background-color: var(--callout-note-bg);
@@ -789,10 +706,6 @@
 
     .callout-note::before {
       content: "ℹ️";
-    }
-
-    .callout-note .callout-title {
-      color: var(--callout-note-color);
     }
 
     .callout-warning {
@@ -805,10 +718,6 @@
       content: "⚠️";
     }
 
-    .callout-warning .callout-title {
-      color: var(--callout-warning-color);
-    }
-
     .callout-tip {
       border-color: var(--callout-tip-border);
       background-color: var(--callout-tip-bg);
@@ -819,10 +728,6 @@
       content: "💡";
     }
 
-    .callout-tip .callout-title {
-      color: var(--callout-tip-color);
-    }
-
     .callout-important {
       border-color: var(--callout-important-border);
       background-color: var(--callout-important-bg);
@@ -831,10 +736,6 @@
 
     .callout-important::before {
       content: "🔴";
-    }
-
-    .callout-important .callout-title {
-      color: var(--callout-important-color);
     }
 
     .callout p {

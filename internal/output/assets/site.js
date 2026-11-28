@@ -331,17 +331,6 @@
     setGroupExpanded(group, shouldExpand);
   }
 
-  function smoothScrollToElement(element, hash) {
-    if (!element) return;
-    element.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block: 'start'
-    });
-    if (hash) {
-      window.history.pushState(null, '', hash);
-    }
-  }
-
   function scrollToHashTarget(hash, shouldPushHistory) {
     if (!hash) {
       window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
