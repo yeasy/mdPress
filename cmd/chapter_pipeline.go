@@ -131,14 +131,16 @@ func (p *chapterPipeline) parseChaptersParallel(
 	var mu sync.Mutex
 	var firstErr error
 
-	// Launch workers.
-	// Each worker gets its own Parser instance because goldmark.Parser (and
-	// our wrapper's heading collector) carries mutable per-parse state that is
-	// not safe for concurrent use.
+	// Launch workers. They share one parser: building a goldmark instance
+	// with its extensions is not free, and nothing in it is per-document —
+	// goldmark keeps parse state on the parser context, the highlighter
+	// builds a formatter per code block, and mdpress's heading-ID transformer,
+	// math preprocessor and heading collector keep theirs on the context or
+	// the stack. TestSharedChapterParserIsConcurrencySafe guards this.
+	chapters := newChapterParser(p.Config, p.Theme, p.Logger)
 	var wg sync.WaitGroup
 	for i := 0; i < maxConcurrency; i++ {
 		wg.Add(1)
-		workerParser := newChapterParser(p.Config, p.Theme, p.Logger)
 		go func() {
 			defer wg.Done()
 			defer func() {
@@ -173,8 +175,7 @@ func (p *chapterPipeline) parseChaptersParallel(
 				}
 				mu.Unlock()
 
-				// Parse this chapter with the worker-local parser
-				p.parseChapterWorker(job, imageOptions, workerParser)
+				p.parseChapterWorker(job, imageOptions, chapters)
 				resultsChan <- job
 			}
 		}()

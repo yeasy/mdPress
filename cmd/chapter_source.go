@@ -30,6 +30,7 @@ type chapterDocument struct {
 }
 
 // chapterParser reads and parses chapter files with one shared configuration.
+// It is safe for concurrent use.
 type chapterParser struct {
 	cfg    *config.BookConfig
 	parser *markdown.Parser
