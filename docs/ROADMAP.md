@@ -56,6 +56,7 @@ v0.8.3 ████████████████████████�
 v0.8.4 ██████████████████████████████████████████ released (2026-11-23)
 v0.8.5 ██████████████████████████████████████████ released (2026-11-23)
 v0.9.0 ██████████████████████████████████████████ released (2026-11-28)
+v0.10.0 ██████████████████████████████████████████ released (2026-11-28)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1263,6 +1264,12 @@ Chinese, Japanese, and Korean site pages now use a shared ideographic width for 
 ## v0.9.0 — Full audit, build-time diagrams and a complete Typst backend
 
 A whole-tree audit fixed 110 commits' worth of reproduced bugs across every output format. Typst now converts from the Markdown syntax tree, typesets LaTeX math natively and resolves links between chapters. PlantUML is rendered at build time, locally by default. The site and PDF typeset math at build time. `build`, `serve` and `validate` now share one project resolver and one chapter loader. The PDF of an image-heavy book builds 60× faster, and serve rebuilds 25× faster. Remote SVGs can no longer run script, and the preview server is hardened against DNS rebinding. See the CHANGELOG for the full list, including the upgrade notes on heading ids, glossary matching and dark-mode selectors.
+
+---
+
+## v0.10.0 — Self-contained diagrams and store-ready ePubs
+
+Mermaid diagrams are now rendered at build time to inline SVG in every format, using the Chrome mdPress already drives for PDFs, so a published book needs no CDN for diagrams and the ePub shows them instead of their source. Every ePub passes epubcheck, the validator bookstores run on upload: obsolete presentational HTML becomes CSS, unpackageable remote content becomes links, and links never point at missing anchors. CI runs a pinned epubcheck over a fixture book and both manuals. `validate` and the build now agree on what they report.
 
 ---
 

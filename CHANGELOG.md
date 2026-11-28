@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.10.0] - 2026-11-28
+
 Every output is now self-contained: Mermaid diagrams are drawn at build time like PlantUML and math. Every ePub passes the W3C validator that bookstores run on upload.
 
 ### Added
@@ -1372,7 +1376,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/yeasy/mdpress/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/yeasy/mdpress/compare/v0.8.5...v0.9.0
 [0.8.5]: https://github.com/yeasy/mdpress/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/yeasy/mdpress/compare/v0.8.3...v0.8.4
