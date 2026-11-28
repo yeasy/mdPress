@@ -181,12 +181,14 @@ directory. Absolute paths are rejected.
 
 ```console
 $ mdpress doctor --verbose
-  ✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s))
+  ✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s), one process per hook call)
   ✓ All 1 plugin(s) are valid
 ```
 
 `doctor` actually runs the discovery flags, so this line proves the handshake
-works. Without `--verbose` you only get the summary. A plugin that answers
+works. It also says whether the plugin runs in persistent mode (one process for
+the whole build) or starts one process per hook call. Without `--verbose` the
+line is shortened to `Plugin "reading-time": one process per hook call`. A plugin that answers
 neither flag is reported as:
 
 ```

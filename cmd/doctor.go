@@ -3,12 +3,15 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -80,10 +83,13 @@ func init() {
 }
 
 type doctorReport struct {
-	Platform          string `json:"platform"`
-	GoVersion         string `json:"go_version"`
-	CacheDir          string `json:"cache_dir,omitempty"`
-	CacheDisabled     bool   `json:"cache_disabled"`
+	Platform      string `json:"platform"`
+	GoVersion     string `json:"go_version"`
+	CacheDir      string `json:"cache_dir,omitempty"`
+	CacheDisabled bool   `json:"cache_disabled"`
+	// CacheStatus says why the cache is disabled, or that it does not
+	// exist yet. Empty for a usable cache that exists.
+	CacheStatus       string `json:"cache_status,omitempty"`
 	ChromiumAvailable bool   `json:"chromium_available"`
 	TypstAvailable    bool   `json:"typst_available"`
 	TypstVersion      string `json:"typst_version,omitempty"`
@@ -98,6 +104,7 @@ type doctorReport struct {
 	DiskSpaceOK        bool                     `json:"disk_space_ok"`
 	PluginsValid       bool                     `json:"plugins_valid"`
 	PluginCount        int                      `json:"plugin_count,omitempty"`
+	Plugins            []doctorPlugin           `json:"plugins,omitempty"`
 	BookYAMLFound      bool                     `json:"book_yaml_found"`
 	SummaryFound       bool                     `json:"summary_found"`
 	LangsFound         bool                     `json:"langs_found"`
@@ -139,19 +146,22 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	}
 
 	report := doctorReport{
-		Platform:      fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		GoVersion:     runtime.Version(),
-		CacheDir:      utils.CacheRootDir(),
-		CacheDisabled: utils.CacheDisabled(),
+		Platform:  fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
+		GoVersion: runtime.Version(),
+		CacheDir:  utils.CacheRootDir(),
 	}
+	report.CacheDisabled, report.CacheStatus = doctorCacheStatus(report.CacheDir)
 
 	utils.Header("mdpress Environment Check")
 	fmt.Println()
 	utils.Success("Platform: %s", report.Platform)
 	utils.Success("Go version: %s", report.GoVersion)
-	if report.CacheDisabled {
-		utils.Warning("Runtime cache is disabled")
-	} else {
+	switch {
+	case report.CacheDisabled:
+		utils.Warning("Runtime cache is disabled: %s", report.CacheStatus)
+	case report.CacheStatus != "":
+		utils.Success("Runtime cache: %s (%s)", report.CacheDir, report.CacheStatus)
+	default:
 		utils.Success("Runtime cache: %s", report.CacheDir)
 	}
 
@@ -639,8 +649,23 @@ func checkPlugins(targetDir string, cfg *config.BookConfig, report *doctorReport
 				fmt.Sprintf("Plugin %q does not speak the mdpress plugin protocol", pluginCfg.Name))
 			continue
 		}
+		report.Plugins = append(report.Plugins, doctorPlugin{
+			Name:       pluginCfg.Name,
+			Version:    probe.Version,
+			Hooks:      len(probe.Hooks),
+			Persistent: probe.Persistent,
+		})
+		// Persistent mode (one process for the whole build instead of one
+		// per hook call) is what makes a plugin cheap on a large book, so
+		// say which mode each plugin runs in.
+		mode := "one process per hook call"
+		if probe.Persistent {
+			mode = "persistent mode"
+		}
 		if verbose {
-			utils.Success("Plugin %q responds (version %s, %d hook(s))", pluginCfg.Name, probe.Version, len(probe.Hooks))
+			utils.Success("Plugin %q responds (version %s, %d hook(s), %s)", pluginCfg.Name, probe.Version, len(probe.Hooks), mode)
+		} else {
+			utils.Success("Plugin %q: %s", pluginCfg.Name, mode)
 		}
 	}
 
@@ -651,6 +676,68 @@ func checkPlugins(targetDir string, cfg *config.BookConfig, report *doctorReport
 		report.PluginsValid = false
 		report.addDoctorError(fmt.Sprintf("%d plugin(s) have issues", len(cfg.Plugins)))
 	}
+}
+
+// doctorPlugin is one configured plugin that answered the metadata handshake.
+type doctorPlugin struct {
+	Name       string `json:"name"`
+	Version    string `json:"version,omitempty"`
+	Hooks      int    `json:"hooks"`
+	Persistent bool   `json:"persistent"`
+}
+
+// doctorCacheStatus reports whether builds would use the cache at root, and
+// why not (or that it does not exist yet), without changing anything.
+//
+// utils.CacheDisabled answers the same question but creates the root as a
+// side effect, which a diagnostic command must not do: doctor run in a
+// sandbox, a container or on a read-only home left a cache directory behind
+// (or failed to) just by looking. This applies the same rules to what is on
+// disk: the explicit opt-out, then a directory this user owns that no one
+// else can write to.
+func doctorCacheStatus(root string) (disabled bool, status string) {
+	if utils.CacheOptedOut() {
+		return true, "MDPRESS_DISABLE_CACHE is set"
+	}
+	if root == "" {
+		return true, "no cache directory could be determined"
+	}
+	info, err := os.Stat(root)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, "not created yet; the first build creates it"
+	case err != nil:
+		return true, "cannot be inspected: " + err.Error()
+	case !info.IsDir():
+		return true, "is not a directory"
+	}
+	if uid, ok := fileOwnerUID(info); ok {
+		if self := os.Getuid(); self >= 0 && uid != uint64(self) {
+			return true, "is owned by another user"
+		}
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
+		return true, "is writable by other users"
+	}
+	return false, ""
+}
+
+// fileOwnerUID returns the uid owning info, read from the syscall.Stat_t
+// behind FileInfo.Sys() on Unix. Windows has no uid, so ok is false there.
+func fileOwnerUID(info os.FileInfo) (uint64, bool) {
+	sys := info.Sys()
+	if sys == nil {
+		return 0, false
+	}
+	value := reflect.Indirect(reflect.ValueOf(sys))
+	if value.Kind() != reflect.Struct {
+		return 0, false
+	}
+	field := value.FieldByName("Uid")
+	if !field.IsValid() || !field.CanUint() {
+		return 0, false
+	}
+	return field.Uint(), true
 }
 
 func isExecutable(mode os.FileMode) bool {
@@ -820,6 +907,9 @@ func renderDoctorMarkdown(report doctorReport) string {
 	if report.CacheDir != "" {
 		fmt.Fprintf(&b, "- Cache dir: %s\n", report.CacheDir)
 	}
+	if report.CacheStatus != "" {
+		fmt.Fprintf(&b, "- Cache status: %s\n", report.CacheStatus)
+	}
 	fmt.Fprintf(&b, "- Chromium available: %t\n", report.ChromiumAvailable)
 	fmt.Fprintf(&b, "- Typst available: %t\n", report.TypstAvailable)
 	if report.TypstVersion != "" {
@@ -836,6 +926,9 @@ func renderDoctorMarkdown(report doctorReport) string {
 	fmt.Fprintf(&b, "- Plugins valid: %t\n", report.PluginsValid)
 	if report.PluginCount > 0 {
 		fmt.Fprintf(&b, "- Plugin count: %d\n", report.PluginCount)
+	}
+	for _, p := range report.Plugins {
+		fmt.Fprintf(&b, "- Plugin %q: version %s, %d hook(s), persistent mode: %t\n", p.Name, p.Version, p.Hooks, p.Persistent)
 	}
 	fmt.Fprintf(&b, "- book.yaml found: %t\n", report.BookYAMLFound)
 	fmt.Fprintf(&b, "- SUMMARY.md found: %t\n", report.SummaryFound)

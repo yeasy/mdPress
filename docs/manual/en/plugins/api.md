@@ -70,7 +70,7 @@ $ ./plugins/reading-time --mdpress-info
 [Persistent Mode](#persistent-mode):
 
 ```
-✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s))
+✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s), one process per hook call)
 ```
 
 If the call fails, times out, or does not print JSON, mdPress falls back to

@@ -44,7 +44,7 @@ This is the full output on a healthy machine and a scaffolded project:
 | --- | --- |
 | Platform | `GOOS/GOARCH` of the running binary |
 | Go version | The Go runtime mdPress was compiled with (informational) |
-| Runtime cache | Where the parse cache lives, or a warning when `--no-cache` disabled it |
+| Runtime cache | Where the parse cache lives (noting when it does not exist yet), or a warning saying why it is disabled: `--no-cache`, or a directory that is not private to you. doctor only inspects it and never creates it |
 | Chromium/Chrome | The default PDF backend. Auto-detected, or taken from `MDPRESS_CHROME_PATH` |
 | Typst | The alternative PDF backend for `--format typst` |
 | Go version >= 1.26 | Only relevant when installing via `go install` |
@@ -53,7 +53,7 @@ This is the full output on a healthy machine and a scaffolded project:
 | Disk space | Free space in the output directory |
 | CJK fonts | Needed for Chinese/Japanese/Korean text in PDF output |
 | PlantUML | Printed only as a warning when the project contains PlantUML fences (they publish as plain code blocks); silent otherwise |
-| Plugins | Each entry under `plugins:` in `book.yaml` must exist and be executable |
+| Plugins | Each entry under `plugins:` in `book.yaml` must exist, be executable and answer the plugin handshake; each one is listed with whether it runs in persistent mode |
 | book.yaml / SUMMARY.md / LANGS.md | Which project files are present |
 | Config loads | Whether `config.Load` (or auto-discovery from `SUMMARY.md`) succeeds |
 | Markdown chapter links | Whether relative `.md` links point at files inside the build graph |
