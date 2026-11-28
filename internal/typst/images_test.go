@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,5 +234,48 @@ func TestGenerateEmbedsRemoteImage(t *testing.T) {
 	// Header (2 lines) + one line per embedded image.
 	if lines := strings.Count(strings.TrimSpace(string(list)), "\n") - 1; lines != 2 {
 		t.Errorf("PDF embeds %d images, want 2:\n%s", lines, list)
+	}
+}
+
+func TestBookImagePath(t *testing.T) {
+	root := t.TempDir()
+	img := filepath.Join(root, "a b", "c#d.png")
+	if err := os.MkdirAll(filepath.Dir(img), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(img, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ok := []struct{ dest, want string }{
+		{"a%20b/c%23d.png", "/a%20b/c%23d.png"},
+		{"../" + filepath.Base(root) + "/a%20b/c%23d.png", "/a%20b/c%23d.png"},
+		{(&url.URL{Scheme: "file", Path: filepath.ToSlash(img)}).String(), "/a%20b/c%23d.png"},
+		{"https://e.com/x.png", "https://e.com/x.png"},
+	}
+	for _, tt := range ok {
+		if got, err := BookImagePath(tt.dest, root, root); err != nil || got != tt.want {
+			t.Errorf("BookImagePath(%q) = %q, %v; want %q", tt.dest, got, err, tt.want)
+		}
+	}
+	bad := []struct {
+		dest string
+		want error
+	}{
+		{"missing.png", ErrImageNotFound},
+		{"a%20b", ErrImageNotFound}, // a directory is not an image
+		{"", ErrImageNotFound},
+		{"mailto:x@y", ErrImageScheme},
+	}
+	for _, tt := range bad {
+		if _, err := BookImagePath(tt.dest, root, root); !errors.Is(err, tt.want) {
+			t.Errorf("BookImagePath(%q) error = %v, want %v", tt.dest, err, tt.want)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "o.png")
+	if err := os.WriteFile(outside, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BookImagePath(outside, root, root); !errors.Is(err, ErrImageOutsideRoot) {
+		t.Errorf("image outside root: error = %v, want ErrImageOutsideRoot", err)
 	}
 }

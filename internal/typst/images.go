@@ -241,6 +241,112 @@ func escapeMarkdownText(s string) string {
 	return b.String()
 }
 
+// ---- Resolving a chapter's local images against the book root ----
+
+// Errors returned by BookImagePath.
+var (
+	ErrImageNotFound    = errors.New("image file not found")
+	ErrImageOutsideRoot = errors.New("image is outside the book root, which Typst cannot read")
+	ErrImageScheme      = errors.New("image URL scheme is not supported")
+)
+
+// BookImagePath resolves the destination of an image written in a chapter
+// located in chapterDir to the destination the Typst generator needs when it
+// compiles with root as the project root: a root-relative, percent-encoded
+// path ("/images/my%20chart.png"). Remote and data: URLs are returned
+// unchanged; the generator stages those itself.
+//
+// The destination is read as Markdown means it — a URL — so a query or
+// fragment is ignored, percent-escapes are decoded, and '\' is accepted as a
+// separator for books written on Windows. A rooted path ("/images/x.png") is
+// looked up under the book root first, as Typst and a deployed site both
+// resolve it, then as an absolute filesystem path. A file outside root, also
+// through a symlink, is rejected: Typst refuses to read it.
+func BookImagePath(dest, chapterDir, root string) (string, error) {
+	dest = strings.TrimSpace(dest)
+	if needsStaging(dest) {
+		return dest, nil
+	}
+	if hasURLScheme(dest) {
+		u, err := url.Parse(dest)
+		if err != nil || !strings.EqualFold(u.Scheme, "file") {
+			return "", fmt.Errorf("%w: %s", ErrImageScheme, dest)
+		}
+		dest = u.EscapedPath()
+		if len(dest) > 2 && dest[0] == '/' && dest[2] == ':' { // file:///C:/x.png
+			dest = dest[1:]
+		}
+	}
+	if i := strings.IndexAny(dest, "?#"); i >= 0 {
+		dest = dest[:i]
+	}
+	p := localImagePath(dest)
+	if p == "" {
+		return "", ErrImageNotFound
+	}
+
+	native := filepath.FromSlash(p)
+	var candidates []string
+	if strings.HasPrefix(p, "/") {
+		candidates = append(candidates, filepath.Join(root, native))
+	}
+	if filepath.IsAbs(native) {
+		candidates = append(candidates, filepath.Clean(native))
+	} else if !strings.HasPrefix(p, "/") {
+		base := chapterDir
+		if base == "" {
+			base = root
+		}
+		candidates = append(candidates, filepath.Join(base, native))
+	}
+
+	outside := ""
+	for _, c := range candidates {
+		info, err := os.Stat(c)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		rel, ok := relativeInside(root, c)
+		if !ok {
+			outside = c
+			continue
+		}
+		segments := strings.Split(filepath.ToSlash(rel), "/")
+		for i, s := range segments {
+			segments[i] = url.PathEscape(s)
+		}
+		return "/" + strings.Join(segments, "/"), nil
+	}
+	if outside != "" {
+		return "", fmt.Errorf("%w: %s", ErrImageOutsideRoot, outside)
+	}
+	return "", fmt.Errorf("%w: %s", ErrImageNotFound, strings.Join(candidates, " or "))
+}
+
+// relativeInside returns path relative to root when path lies inside root,
+// both before and after resolving symlinks.
+func relativeInside(root, path string) (string, bool) {
+	inside := func(root, path string) (string, bool) {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return "", false
+		}
+		return rel, true
+	}
+	rel, ok := inside(root, path)
+	if !ok {
+		return "", false
+	}
+	realRoot, errRoot := filepath.EvalSymlinks(root)
+	realPath, errPath := filepath.EvalSymlinks(path)
+	if errRoot == nil && errPath == nil {
+		if _, ok := inside(realRoot, realPath); !ok {
+			return "", false
+		}
+	}
+	return rel, true
+}
+
 // ---- Staging images Typst cannot read itself ----
 
 // imageStager makes remote (http/https) and data: images available to Typst,
