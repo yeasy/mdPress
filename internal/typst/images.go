@@ -5,16 +5,20 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -185,39 +189,146 @@ func skipLinkSpace(src []byte, j int) int {
 	return j
 }
 
+// htmlImageSpan is one <img> in the raw HTML of a Markdown document:
+// src[tagStart:tagEnd] is the tag and src[valStart:valEnd] the value of its
+// src attribute, quotes included.
+type htmlImageSpan struct {
+	tagStart, tagEnd int
+	valStart, valEnd int
+	dest, alt        string
+}
+
+// findHTMLImages returns the <img> tags in the raw HTML (inline and block) of
+// a parsed Markdown document, in source order.
+func findHTMLImages(src []byte, doc ast.Node) []htmlImageSpan {
+	var spans []htmlImageSpan
+	scan := func(segs *text.Segments) {
+		// Consecutive segments are one stretch of source; a tag may span
+		// them. Segments separated by a container's markers ("> ") are
+		// scanned apart.
+		for i := 0; i < segs.Len(); {
+			start, stop := segs.At(i).Start, segs.At(i).Stop
+			for i++; i < segs.Len() && segs.At(i).Start == stop; i++ {
+				stop = segs.At(i).Stop
+			}
+			spans = append(spans, htmlImagesIn(string(src[start:stop]), start)...)
+		}
+	}
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.RawHTML:
+			scan(n.Segments)
+		case *ast.HTMLBlock:
+			segs := n.Lines()
+			if n.HasClosure() {
+				closure := text.NewSegments()
+				for i := 0; i < segs.Len(); i++ {
+					closure.Append(segs.At(i))
+				}
+				closure.Append(n.ClosureLine)
+				segs = closure
+			}
+			scan(segs)
+		}
+		return ast.WalkContinue, nil
+	})
+	return spans
+}
+
+// htmlImagesIn returns the <img> tags of the HTML s, which starts at offset
+// in the document.
+func htmlImagesIn(s string, offset int) []htmlImageSpan {
+	var spans []htmlImageSpan
+	for _, tok := range tokenizeHTML(s) {
+		t := tok.tag
+		if t == nil || t.name != "img" || t.closing {
+			continue
+		}
+		a, ok := t.attrSpan("src")
+		if !ok || a.start < 0 {
+			continue
+		}
+		spans = append(spans, htmlImageSpan{
+			tagStart: offset + t.start, tagEnd: offset + t.end,
+			valStart: offset + a.start, valEnd: offset + a.end,
+			dest: strings.TrimSpace(a.value), alt: t.attr("alt"),
+		})
+	}
+	return spans
+}
+
 // RewriteImages rewrites the destination of every image in a Markdown
-// document. rewrite receives each destination as the Markdown means it
-// (title, angle brackets and backslash escapes removed) and returns the new
-// destination, or ok=false to replace the image with its alt text. Images
-// inside code are not images and are left alone, as is every byte of the
-// document outside the rewritten images.
+// document: Markdown images and the src of <img> tags in its raw HTML.
+// rewrite receives each destination as the document means it (title, angle
+// brackets, backslash escapes and entity references removed) and returns
+// the new destination, or ok=false to replace the image with its alt text.
+// Images inside code are not images and are left alone, as is every byte of
+// the document outside the rewritten images.
 func RewriteImages(markdown string, rewrite func(dest string) (newDest string, ok bool)) string {
 	src := []byte(markdown)
-	spans, _ := findImages(src)
-	if len(spans) == 0 {
-		return markdown
+	spans, doc := findImages(src)
+	type edit struct {
+		start, end int
+		text       string
 	}
-	var b strings.Builder
-	b.Grow(len(src))
-	last := 0
+	var edits []edit
 	for _, s := range spans {
 		dest := linkDestination(s.node.Destination)
 		newDest, ok := rewrite(dest)
-		if ok && newDest == dest {
-			continue
+		switch {
+		case ok && newDest == dest:
+		case ok:
+			edits = append(edits, edit{s.start, s.end, string(src[s.start:s.labelEnd+1]) +
+				"(<" + angleDestinationReplacer.Replace(newDest) + ">)"})
+		default:
+			edits = append(edits, edit{s.start, s.end, escapeMarkdownText(plainText(s.node, src))})
 		}
-		b.Write(src[last:s.start])
-		if ok {
-			b.Write(src[s.start : s.labelEnd+1])
-			b.WriteString("(<")
-			b.WriteString(angleDestinationReplacer.Replace(newDest))
-			b.WriteString(">)")
-		} else {
-			b.WriteString(escapeMarkdownText(plainText(s.node, src)))
+	}
+	for _, s := range findHTMLImages(src, doc) {
+		newDest, ok := rewrite(s.dest)
+		switch {
+		case ok && newDest == s.dest:
+		case ok:
+			edits = append(edits, edit{s.valStart, s.valEnd, `"` + html.EscapeString(newDest) + `"`})
+		default:
+			edits = append(edits, edit{s.tagStart, s.tagEnd, escapeHTMLText(s.alt)})
 		}
-		last = s.end
+	}
+	if len(edits) == 0 {
+		return markdown
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	var b strings.Builder
+	b.Grow(len(src))
+	last := 0
+	for _, e := range edits {
+		if e.start < last {
+			continue // inside an image already rewritten (HTML in alt text)
+		}
+		b.Write(src[last:e.start])
+		b.WriteString(e.text)
+		last = e.end
 	}
 	b.Write(src[last:])
+	return b.String()
+}
+
+// escapeHTMLText writes s so that it reads as literal text both in Markdown
+// and in HTML: every ASCII punctuation character becomes a numeric
+// character reference, which both decode.
+func escapeHTMLText(s string) string {
+	var b strings.Builder
+	s = strings.Join(strings.Fields(s), " ")
+	for i := 0; i < len(s); i++ {
+		if isASCIIPunct(s[i]) {
+			b.WriteString("&#" + strconv.Itoa(int(s[i])) + ";")
+			continue
+		}
+		b.WriteByte(s[i])
+	}
 	return b.String()
 }
 
@@ -376,6 +487,12 @@ var typstImageMIMEs = map[string]string{
 // stageImages stages every remote and data: image of src. It returns a
 // cleanup function that removes the staged files; call it after compiling.
 func stageImages(src []byte, root string) (*imageStager, func(), error) {
+	return stageBookImages([][]byte{src}, root)
+}
+
+// stageBookImages stages every remote and data: image of the documents docs
+// (the chapters of a book, each parsed on its own).
+func stageBookImages(docs [][]byte, root string) (*imageStager, func(), error) {
 	s := &imageStager{root: root, staged: map[string]string{}}
 	cleanup := func() {
 		if s.dir != "" {
@@ -383,16 +500,22 @@ func stageImages(src []byte, root string) (*imageStager, func(), error) {
 		}
 	}
 
-	spans, _ := findImages(src)
 	seen := map[string]bool{}
 	var pending []string
-	for _, sp := range spans {
-		dest := linkDestination(sp.node.Destination)
-		if !needsStaging(dest) || seen[dest] {
-			continue
+	add := func(dest string) {
+		if needsStaging(dest) && !seen[dest] {
+			seen[dest] = true
+			pending = append(pending, dest)
 		}
-		seen[dest] = true
-		pending = append(pending, dest)
+	}
+	for _, src := range docs {
+		spans, doc := findImages(src)
+		for _, sp := range spans {
+			add(linkDestination(sp.node.Destination))
+		}
+		for _, sp := range findHTMLImages(src, doc) {
+			add(sp.dest)
+		}
 	}
 	if len(pending) == 0 {
 		return s, cleanup, nil

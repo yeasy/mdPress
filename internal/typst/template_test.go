@@ -34,7 +34,7 @@ func TestRenderTypstDocument_BasicMetadata(t *testing.T) {
 				LineHeight:   1.5,
 			},
 			shouldContain: []string{
-				"= Test Title",
+				`#text(size: 2em, weight: "bold")[Test Title]`,
 				"Test Subtitle",
 				"John Doe",
 				`2026\-03\-21`, // escaped: the date is set as markup
@@ -62,7 +62,7 @@ func TestRenderTypstDocument_BasicMetadata(t *testing.T) {
 				LineHeight:   1.5,
 			},
 			shouldContain: []string{
-				"= Minimal",
+				`#text(size: 2em, weight: "bold")[Minimal]`,
 				"Hello world",
 			},
 		},
@@ -86,7 +86,7 @@ func TestRenderTypstDocument_BasicMetadata(t *testing.T) {
 				LineHeight:   1.5,
 			},
 			shouldContain: []string{
-				"= Only Title",
+				`#text(size: 2em, weight: "bold")[Only Title]`,
 				"Body",
 			},
 		},
@@ -607,5 +607,20 @@ func TestRenderTypstDocument_LineHeight(t *testing.T) {
 				t.Error("Expected title in output")
 			}
 		})
+	}
+}
+
+// The theme's line height is CSS's (baseline to baseline); Typst's leading is
+// the gap between line boxes. Passing one as the other spaced lines — and
+// the rows of an aligned equation — about 2.3em apart.
+func TestRenderTypstDocumentLeadingFromLineHeight(t *testing.T) {
+	for lineHeight, want := range map[float64]string{1.6: "0.9em", 1.5: "0.8em", 1.2: "0.5em", 0.6: "0.2em", 9: "0.9em"} {
+		out, err := renderTypstDocument(TypstTemplateData{Content: "Body", LineHeight: lineHeight})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line := "#set par(leading: " + want + ")"; !strings.Contains(out, line) {
+			t.Errorf("line height %v: document lacks %q", lineHeight, line)
+		}
 	}
 }

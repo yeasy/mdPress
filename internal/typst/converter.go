@@ -2,7 +2,9 @@
 package typst
 
 import (
+	"errors"
 	"html"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -32,13 +34,17 @@ import (
 // or aborts the whole PDF.
 //
 // The mapping:
-//   - headings → `= Heading` (function form inside containers)
+//   - headings → `= Heading <label>` (function form inside containers), the
+//     label carrying the heading's HTML id, namespaced by chapter
 //   - emphasis/strong/strikethrough → #emph[…], #strong[…], #strike[…]
 //   - code spans → `code` (or #raw("…") when the code contains a backtick)
 //   - fenced/indented code → ```lang … ``` raw blocks
-//   - links → #link("url")[text]; images → #image("path", alt: "…")
+//   - links → #link("url")[text], or #link(<label>)[text] inside the book;
+//     images → #image("path", alt: "…")
 //   - lists/blockquotes/tables → #list, #enum, #quote, #table
 //   - footnotes → #footnote[…]
+//   - $…$ and $$…$$ math → Typst math (latexmath.go)
+//   - raw HTML → the few elements with a typographic meaning (html.go)
 type MarkdownToTypstConverter struct {
 	// ResolveImage maps an image destination, as written in the Markdown, to
 	// the path Typst should load. Returning ok=false renders the image's alt
@@ -46,6 +52,10 @@ type MarkdownToTypstConverter struct {
 	// with '\' separators normalized) and remote or data: URLs — which Typst
 	// cannot load — fall back to the alt text.
 	ResolveImage func(dest string) (path string, ok bool)
+	// Logger receives warnings about content the PDF cannot reproduce, such
+	// as a link to a heading that does not exist. Each distinct warning is
+	// logged once per conversion. When nil, slog.Default() is used.
+	Logger *slog.Logger
 }
 
 // newMarkdownParser returns a goldmark instance configured with the same
@@ -71,96 +81,83 @@ func parseMarkdown(src []byte) ast.Node {
 	return newMarkdownParser().Parser().Parse(text.NewReader(src))
 }
 
-// Convert takes Markdown text and converts it to Typst markup.
+// Convert converts one Markdown document to Typst markup.
 func (c *MarkdownToTypstConverter) Convert(markdown string) string {
-	src := []byte(strings.ReplaceAll(markdown, "\r\n", "\n"))
-	doc := parseMarkdown(src)
+	return c.ConvertBook([]Chapter{{Markdown: markdown}})
+}
 
+// ConvertBook converts the chapters of a book to the body of one Typst
+// document. Every heading gets a label, namespaced by chapter so that two
+// chapters' "Overview" headings stay distinct, and links between chapters
+// ("other.md", "other.md#id", "#id") become links to those labels.
+func (c *MarkdownToTypstConverter) ConvertBook(chapters []Chapter) string {
+	w := &warner{logger: c.Logger}
 	r := &typstRenderer{
-		src:          src,
+		book:         newBook(chapters, w.warn),
 		resolveImage: c.ResolveImage,
-		footnotes:    map[int]*extast.Footnote{},
-		footnoteUsed: map[int]bool{},
-		labels:       map[string]bool{},
+		warn:         w.warn,
 	}
 	if r.resolveImage == nil {
 		r.resolveImage = defaultImagePath
 	}
-	r.collect(doc)
-	r.renderBlockChildren(doc, false, true)
-	return strings.TrimSpace(r.w.String())
+	bodies := make([]string, len(r.book.chapters))
+	for i, ch := range r.book.chapters {
+		r.ch = ch
+		r.w = typstWriter{}
+		r.renderChapter(ch)
+		bodies[i] = strings.TrimSpace(r.w.String())
+	}
+	parts := make([]string, 0, len(bodies))
+	for i, body := range bodies {
+		if ch := r.book.chapters[i]; ch.anchorElement && ch.anchorLinked {
+			// Nothing else carries the label a link to this chapter file
+			// jumps to, so an invisible element is placed for it. Links may
+			// point forward, which is why this happens after rendering.
+			body = strings.TrimSpace("#metadata(none)" + typstLabelMarkup(ch.anchor) + "\n" + body)
+		}
+		if body != "" {
+			parts = append(parts, body)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // typstRenderer walks a goldmark syntax tree and writes Typst markup.
 type typstRenderer struct {
-	src          []byte
+	book *book
+	ch   *bookChapter // the chapter being rendered
+	src  []byte       // its source
+
 	w            typstWriter
 	resolveImage func(string) (string, bool)
-
-	// footnotes maps a footnote's index to its definition; footnoteUsed
-	// records which ones have already been placed, so later references point
-	// at the first one instead of duplicating it.
-	footnotes    map[int]*extast.Footnote
-	footnoteUsed map[int]bool
-	// labels holds the heading ids that are emitted as Typst labels, so that
-	// a link to "#id" can become a working internal link. A link to an id
-	// that has no label is rendered as plain text: Typst refuses to compile a
-	// reference to a label that does not exist.
-	labels map[string]bool
+	warn         func(key, msg string, args ...any)
+	// htmlBlocks caches rendered HTML blocks; see renderHTMLBlock.
+	htmlBlocks map[*ast.HTMLBlock]htmlBlockOutput
 }
 
-// collect records footnote definitions and heading labels before rendering,
-// since references may precede the definitions they point at.
-func (r *typstRenderer) collect(doc ast.Node) {
-	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
+// renderChapter renders one chapter, preceded by its title when it has no
+// heading of its own to open with.
+func (r *typstRenderer) renderChapter(ch *bookChapter) {
+	r.src = ch.src
+	if ch.titled {
+		r.src = ch.titleSrc
+		r.writeHeading(ch.title, true, ch.anchor)
+		r.src = ch.src
+		if r.emitsAnyBlock(ch.doc) {
+			r.w.raw("\n\n")
 		}
-		switch n := n.(type) {
-		case *extast.Footnote:
-			r.footnotes[n.Index] = n
-		case *ast.Heading:
-			if id, ok := headingLabel(n); ok {
-				if r.labels[id] {
-					// A duplicate label makes every reference to it a compile
-					// error, so only the first heading keeps it.
-					n.RemoveAttributes()
-				} else {
-					r.labels[id] = true
-				}
-			}
-		}
-		return ast.WalkContinue, nil
-	})
+	}
+	r.renderBlockChildren(ch.doc, false, true)
 }
 
-// headingLabel returns the author-assigned id of a heading ("{#id}") when it
-// is usable as a Typst label.
-func headingLabel(n *ast.Heading) (string, bool) {
-	v, ok := n.AttributeString("id")
-	if !ok {
-		return "", false
-	}
-	b, ok := v.([]byte)
-	if !ok {
-		return "", false
-	}
-	id := string(b)
-	return id, isTypstLabel(id)
-}
-
-// isTypstLabel reports whether s can be written as a Typst label "<s>": label
-// names consist of identifier characters plus '-', '.', and ':'.
-func isTypstLabel(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '.' && r != ':' {
-			return false
+// emitsAnyBlock reports whether any block child of n produces output.
+func (r *typstRenderer) emitsAnyBlock(n ast.Node) bool {
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		if r.emitsBlock(c) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // ---- Blocks ----
@@ -192,7 +189,7 @@ func (r *typstRenderer) emitsBlock(n ast.Node) bool {
 	case *extast.FootnoteList, *ast.LinkReferenceDefinition:
 		return false
 	case *ast.HTMLBlock:
-		return htmlBlockText(n, r.src) != ""
+		return r.renderHTMLBlock(n).text != ""
 	}
 	return true
 }
@@ -211,10 +208,10 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 		if n.Info != nil {
 			lang = string(n.Info.Segment.Value(r.src))
 		}
-		r.w.raw(convertCodeBlock(blockLines(n, r.src), lang))
+		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), lang))
 		r.w.afterCall = false
 	case *ast.CodeBlock:
-		r.w.raw(convertCodeBlock(blockLines(n, r.src), ""))
+		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), ""))
 	case *ast.Blockquote:
 		r.w.raw("#quote(block: true)[")
 		r.renderBlockChildren(n, false, false)
@@ -223,8 +220,9 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 	case *ast.List:
 		r.renderList(n)
 	case *ast.HTMLBlock:
-		// Raw HTML has no Typst equivalent; keep its text, drop the tags.
-		r.w.text(htmlBlockText(n, r.src))
+		out := r.renderHTMLBlock(n)
+		r.w.raw(out.text)
+		r.w.afterCall = out.afterCall
 	case *extast.Table:
 		r.renderTable(n)
 	default:
@@ -233,9 +231,25 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 }
 
 func (r *typstRenderer) renderHeading(n *ast.Heading, topLevel bool) {
+	r.writeHeading(n, topLevel, r.ch.headingLabels[n])
+}
+
+// writeHeading writes a heading carrying label (none when empty).
+func (r *typstRenderer) writeHeading(n *ast.Heading, topLevel bool, label string) {
 	if topLevel {
 		r.w.raw(strings.Repeat("=", n.Level) + " ")
 		r.renderInlineChildren(n)
+		if label != "" {
+			markup := typstLabelMarkup(label)
+			if strings.HasPrefix(markup, "<") {
+				// A "<label>" literal ends the heading and attaches to it.
+				r.w.raw(" " + markup)
+				return
+			}
+			// "#label(…)" on the heading's line would label its text; on
+			// the next line it attaches to the heading.
+			r.w.raw("\n")
+		}
 	} else {
 		// Heading markup is only recognized at the start of a line, which a
 		// heading nested in a list item or quote is not guaranteed to be.
@@ -244,9 +258,8 @@ func (r *typstRenderer) renderHeading(n *ast.Heading, topLevel bool) {
 		r.w.raw("]")
 		r.w.afterCall = true
 	}
-	if id, ok := headingLabel(n); ok {
-		r.w.raw(" <" + id + ">")
-		r.w.afterCall = false
+	if label != "" {
+		r.w.call(typstLabelMarkup(label))
 	}
 }
 
@@ -327,34 +340,27 @@ func blockLines(n ast.Node, src []byte) string {
 	return b.String()
 }
 
-// htmlBlockText returns the visible text of a raw HTML block: comments are
-// dropped entirely, other tags are stripped and entities decoded.
-func htmlBlockText(n *ast.HTMLBlock, src []byte) string {
-	var b strings.Builder
-	lines := n.Lines()
-	for i := 0; i < lines.Len(); i++ {
-		seg := lines.At(i)
-		b.Write(seg.Value(src))
-	}
-	if n.HasClosure() {
-		b.Write(n.ClosureLine.Value(src))
-	}
-	s := htmlCommentPattern.ReplaceAllString(b.String(), "")
-	s = htmlTagPattern.ReplaceAllString(s, "")
-	return strings.Join(strings.Fields(html.UnescapeString(s)), " ")
-}
-
-var (
-	htmlCommentPattern = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
-	htmlTagPattern     = regexp.MustCompile(`<(?:[^>"']|"[^"]*"|'[^']*')*>`)
-	htmlBreakPattern   = regexp.MustCompile(`(?i)^<br\s*/?>$`)
-)
-
 // ---- Inlines ----
 
 func (r *typstRenderer) renderInlineChildren(n ast.Node) {
-	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+	r.renderInlineRange(n.FirstChild(), nil)
+}
+
+// renderInlineRange renders the inline nodes from first up to, not
+// including, stop (nil: to the last sibling). Inline HTML is handled here
+// because an element spans several sibling nodes: its opening tag, its
+// content and its closing tag.
+func (r *typstRenderer) renderInlineRange(first, stop ast.Node) {
+	for c := first; c != nil && c != stop; {
+		if raw, ok := c.(*ast.RawHTML); ok {
+			next := r.renderRawHTML(raw)
+			// An element's closing tag lies before stop, so next never
+			// skips past it.
+			c = next
+			continue
+		}
 		r.renderInline(c)
+		c = c.NextSibling()
 	}
 }
 
@@ -363,9 +369,9 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 	case *ast.Text:
 		v := n.Segment.Value(r.src)
 		if n.IsRaw() {
-			r.w.text(string(v))
+			r.prose(string(v))
 		} else {
-			r.w.text(unescapeMarkdownText(v))
+			r.prose(unescapeMarkdownText(v))
 		}
 		switch {
 		case n.HardLineBreak():
@@ -375,9 +381,9 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 		}
 	case *ast.String:
 		if n.IsCode() || n.IsRaw() {
-			r.w.text(string(n.Value))
+			r.prose(string(n.Value))
 		} else {
-			r.w.text(unescapeMarkdownText(n.Value))
+			r.prose(unescapeMarkdownText(n.Value))
 		}
 	case *ast.CodeSpan:
 		r.renderCodeSpan(n)
@@ -400,25 +406,14 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 	case *ast.Image:
 		r.renderImage(n)
 	case *ast.AutoLink:
-		u := string(n.URL(r.src))
+		u := r.source(string(n.URL(r.src)))
 		if n.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(u), "mailto:") {
 			u = "mailto:" + u
 		}
 		r.w.raw("#link(" + typstString(u) + ")[")
-		r.w.text(string(n.Label(r.src)))
+		r.w.text(r.source(string(n.Label(r.src))))
 		r.w.raw("]")
 		r.w.afterCall = true
-	case *ast.RawHTML:
-		// Inline HTML has no Typst equivalent. A line break tag keeps its
-		// meaning; every other tag is dropped while the text around it stays.
-		var b strings.Builder
-		for i := 0; i < n.Segments.Len(); i++ {
-			seg := n.Segments.At(i)
-			b.Write(seg.Value(r.src))
-		}
-		if htmlBreakPattern.MatchString(strings.TrimSpace(b.String())) {
-			r.w.call("#linebreak()")
-		}
 	case *extast.TaskCheckBox:
 		if n.IsChecked {
 			r.w.text("☑ ")
@@ -455,36 +450,12 @@ func (r *typstRenderer) renderCodeSpan(n *ast.CodeSpan) {
 			b.Write(c.Value)
 		}
 	}
-	code := strings.ReplaceAll(b.String(), "\n", " ")
-	if code != "" && !strings.Contains(code, "`") {
-		// Typst inline raw text is verbatim up to the next backtick.
-		r.w.raw("`" + code + "`")
-		r.w.afterCall = false
-		return
-	}
-	r.w.call("#raw(" + typstString(code) + ")")
+	// Typst inline raw text is verbatim up to the next backtick.
+	r.writeInlineCode(r.source(b.String()))
 }
 
 func (r *typstRenderer) renderLink(n *ast.Link) {
-	dest := linkDestination(n.Destination)
-	target := ""
-	switch {
-	case hasURLScheme(dest):
-		target = typstString(dest)
-	default:
-		// "#id" or "chapter.md#id": every chapter is part of this one
-		// document, so a fragment naming a labeled heading becomes an
-		// internal link. Anything else (a relative file path) means nothing
-		// inside a PDF, so only the link text is kept.
-		if _, frag, ok := strings.Cut(dest, "#"); ok {
-			if decoded, err := url.PathUnescape(frag); err == nil {
-				frag = decoded
-			}
-			if r.labels[frag] {
-				target = "<" + frag + ">"
-			}
-		}
-	}
+	target := r.linkTarget(r.source(linkDestination(n.Destination)))
 	if target == "" {
 		r.renderInlineChildren(n)
 		return
@@ -498,9 +469,38 @@ func (r *typstRenderer) renderLink(n *ast.Link) {
 	r.w.afterCall = true
 }
 
+// linkTarget returns the Typst expression a link destination points to, or
+// "" when the destination means nothing inside the PDF and only the link
+// text should be kept.
+//
+// Every chapter is part of this one document, so "#id", "chapter.md" and
+// "chapter.md#id" become links to the labels of that heading or chapter. A
+// reference to a label that does not exist would stop Typst from compiling
+// the book, so a destination that cannot be resolved keeps only its text and
+// is reported. Any other relative path (an image, a PDF next to the book)
+// names nothing inside the PDF either, and keeps its text silently.
+func (r *typstRenderer) linkTarget(dest string) string {
+	if hasURLScheme(dest) {
+		return typstString(dest)
+	}
+	t := r.book.resolveLink(r.ch, dest)
+	switch {
+	case t.label == "" && t.internal:
+		r.warn("link:"+r.ch.File+"\x00"+dest, "Typst: link target not found in the book; keeping the link text",
+			slog.String("chapter", describeChapter(r.ch)), slog.String("link", dest))
+		return ""
+	case t.label == "":
+		return ""
+	case t.partial:
+		r.warn("link:"+r.ch.File+"\x00"+dest, "Typst: linked heading not found; linking to the start of its chapter",
+			slog.String("chapter", describeChapter(r.ch)), slog.String("link", dest))
+	}
+	return typstLabel(t.label)
+}
+
 func (r *typstRenderer) renderImage(n *ast.Image) {
-	alt := plainText(n, r.src)
-	path, ok := r.resolveImage(linkDestination(n.Destination))
+	alt := r.source(plainText(n, r.src))
+	path, ok := r.resolveImage(r.source(linkDestination(n.Destination)))
 	if !ok || path == "" {
 		r.w.text(alt)
 		return
@@ -513,21 +513,95 @@ func (r *typstRenderer) renderImage(n *ast.Image) {
 }
 
 func (r *typstRenderer) renderFootnote(index int) {
-	label := "<mdpress-fn-" + strconv.Itoa(index) + ">"
-	if r.footnoteUsed[index] {
+	// Footnote numbers restart in every chapter, so the label is namespaced
+	// by chapter like heading labels are.
+	label := typstLabel(footnoteLabel(r.ch.index, index))
+	if r.ch.footnoteUsed[index] {
 		// A second reference to the same note shares its number.
 		r.w.call("#footnote(" + label + ")")
 		return
 	}
-	def, ok := r.footnotes[index]
+	def, ok := r.ch.footnotes[index]
 	if !ok {
 		return
 	}
-	r.footnoteUsed[index] = true
+	r.ch.footnoteUsed[index] = true
 	r.w.raw("#footnote[")
 	r.renderBlockChildren(def, false, false)
-	r.w.raw("]" + label)
-	r.w.afterCall = false
+	r.w.raw("]")
+	r.w.call(typstLabelMarkup(footnoteLabel(r.ch.index, index)))
+}
+
+// source restores the formulas in s to their LaTeX source: in code, link
+// destinations and alt text a formula is not typeset.
+func (r *typstRenderer) source(s string) string {
+	return restoreMathSource(s, r.ch.formulas)
+}
+
+// prose writes literal text, typesetting the formulas in it.
+func (r *typstRenderer) prose(s string) {
+	if len(r.ch.formulas) == 0 {
+		r.w.text(s)
+		return
+	}
+	for {
+		k := strings.Index(s, mathPlaceholderPrefix)
+		if k < 0 {
+			r.w.text(s)
+			return
+		}
+		idx, ok := mathPlaceholderAt(s[k:], len(r.ch.formulas))
+		if !ok {
+			r.w.text(s[:k+len(mathPlaceholderPrefix)])
+			s = s[k+len(mathPlaceholderPrefix):]
+			continue
+		}
+		r.w.text(s[:k])
+		r.renderMath(r.ch.formulas[idx])
+		s = s[k+mathPlaceholderLen:]
+	}
+}
+
+// renderMath typesets one formula as Typst math. A formula outside the
+// supported LaTeX subset is shown as its source, in a raw block, with a
+// warning naming what is not supported — never as Typst that might not
+// compile.
+func (r *typstRenderer) renderMath(f mathFormula) {
+	body, err := convertLaTeXMath(f.src, f.display)
+	if err != nil {
+		var u *errMathUnsupported
+		key, reason := "math-syntax", err.Error()
+		if errors.As(err, &u) {
+			key = "math:" + u.construct
+		}
+		r.warn(key, "Typst: formula not converted to Typst math; showing its LaTeX source",
+			slog.String("chapter", describeChapter(r.ch)), slog.String("reason", reason),
+			slog.String("formula", truncateFormula(f.src)))
+		if f.display {
+			r.w.call("#raw(block: true, lang: \"latex\", " + typstString(strings.TrimSpace(f.src)) + ")")
+		} else {
+			r.w.call("#raw(lang: \"latex\", " + typstString(f.src) + ")")
+		}
+		return
+	}
+	if strings.TrimSpace(body) == "" {
+		return
+	}
+	if f.display {
+		// Spaces inside the dollars make a block equation.
+		r.w.raw("$ " + body + " $")
+	} else {
+		r.w.raw("$" + body + "$")
+	}
+}
+
+// truncateFormula shortens a formula for a log message.
+func truncateFormula(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > 80 {
+		return string([]rune(s)[:80]) + "…"
+	}
+	return s
 }
 
 // linkDestination returns a link or image destination as the author meant

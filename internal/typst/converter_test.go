@@ -20,11 +20,14 @@ func TestConvertBlocks(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"atx headings", "# One\n\n## Two\n\n###### Six", "= One\n\n== Two\n\n====== Six"},
-		{"heading closing hashes dropped", "## Title ##", "== Title"},
-		{"setext headings", "Title\n=====\n\nSub\n---", "= Title\n\n== Sub"},
-		{"heading with specials", "# C# & $5 // notes", `= C\# & \$5 \/\/ notes`},
-		{"custom heading id becomes a label", "# Intro {#intro}", "= Intro <intro>"},
+		{"atx headings", "# One\n\n## Two\n\n###### Six", "= One <mdpress:0:one>\n\n== Two <mdpress:0:two>\n\n====== Six <mdpress:0:six>"},
+		{"heading closing hashes dropped", "## Title ##", "== Title <mdpress:0:title>"},
+		{"setext headings", "Title\n=====\n\nSub\n---", "= Title <mdpress:0:title>\n\n== Sub <mdpress:0:sub>"},
+		{"heading with specials", "# C# & $5 // notes", `= C\# & \$5 \/\/ notes <mdpress:0:c--5--notes>`},
+		{"custom heading id becomes a label", "# Intro {#intro}", "= Intro <mdpress:0:intro>"},
+		{"duplicate headings get the HTML suffix", "# A\n\n# A", "= A <mdpress:0:a>\n\n= A <mdpress:0:a-2>"},
+		{"non-ASCII id uses the label function", "# 安装 指南", "= 安装 指南\n#label(\"mdpress:0:安装-指南\")"},
+		{"empty heading has no label", "#", "="},
 		{"paragraphs", "First para.\n\nSecond para.", "First para.\n\nSecond para."},
 		{"soft wrap is a space", "one\ntwo", "one two"},
 		{"hard breaks", "one  \ntwo\\\nthree", "one#linebreak()two#linebreak()three"},
@@ -43,7 +46,7 @@ func TestConvertBlocks(t *testing.T) {
 		{"task list", "- [ ] todo\n- [x] done", "#list(tight: true,\n  [☐ todo],\n  [☑ done],\n)"},
 		{"blockquote", "> quoted\n> text", "#quote(block: true)[quoted text]"},
 		{"blockquote paragraphs", "> a\n>\n> b", "#quote(block: true)[a\n\nb]"},
-		{"heading inside a container", "> # T", "#quote(block: true)[#heading(level: 1)[T]]"},
+		{"heading inside a container", "> # T", "#quote(block: true)[#heading(level: 1)[T]<mdpress:0:t>]"},
 		{"fenced code", "```go\nx := 1\n```", "```go\nx := 1\n```"},
 		{"tilde fence", "~~~python\n# not a heading\n~~~", "```python\n# not a heading\n```"},
 		{"indented code", "    indented\n    more", "```\nindented\nmore\n```"},
@@ -55,7 +58,7 @@ func TestConvertBlocks(t *testing.T) {
 			"#table(\n  columns: 3,\n  align: (left, right, center,),\n  table.header([a], [b], [c], ),\n  [1], [2], [], \n)",
 		},
 		{"html comment dropped", "<!-- note to self -->\n\ntext", "text"},
-		{"html block keeps its text", "<div align=\"center\">Hi &amp; bye</div>", "Hi & bye"},
+		{"html block keeps its text", "<div class=\"x\">Hi &amp; bye</div>", "Hi & bye"},
 		{"link reference definition", "[x]: https://e.com\n\ntext", "text"},
 	}
 	for _, tt := range tests {
@@ -91,7 +94,10 @@ func TestConvertInlines(t *testing.T) {
 		{"link text keeps formatting", "[**b**](https://e.com)", `#link("https://e.com")[#strong[b]]`},
 		{"relative link keeps its text", "[next](ch2.md)", "next"},
 		{"anchor without heading keeps its text", "[x](#nowhere)", "x"},
-		{"anchor to a labeled heading", "# H {#h}\n\n[x](#h) [y](ch.md#h)", "= H <h>\n\n#link(<h>)[x] #link(<h>)[y]"},
+		{"anchor to a labeled heading", "# H {#h}\n\n[x](#h) [y](#H)", "= H <mdpress:0:h>\n\n#link(<mdpress:0:h>)[x] y"},
+		{"anchor to a slugged heading", "## Set up Go\n\n[x](#set-up-go)", "== Set up Go <mdpress:0:set-up-go>\n\n#link(<mdpress:0:set-up-go>)[x]"},
+		{"percent-encoded anchor", "## 安装\n\n[x](#%E5%AE%89%E8%A3%85)", "== 安装\n#label(\"mdpress:0:安装\")\n\n#link(label(\"mdpress:0:安装\"))[x]"},
+		{"link to a file outside the book keeps its text", "[y](ch.md#h)", "y"},
 		{"autolink", "<https://e.com/x>", `#link("https://e.com/x")[https:\/\/e.com\/x]`},
 		{"email autolink", "<me@e.com>", `#link("mailto:me@e.com")[me\@e.com]`},
 		{"bare url", "see https://e.com/a_b.", `see #link("https://e.com/a_b")[https:\/\/e.com\/a\_b];.`},
@@ -112,7 +118,7 @@ func TestConvertInlines(t *testing.T) {
 		{
 			"footnotes",
 			"A[^n] and B[^n].\n\n[^n]: The *note*.",
-			"A#footnote[The #emph[note];.]<mdpress-fn-1> and B#footnote(<mdpress-fn-1>);.",
+			"A#footnote[The #emph[note];.]<mdpress-fn:0:1> and B#footnote(<mdpress-fn:0:1>);.",
 		},
 	}
 	for _, tt := range tests {
@@ -150,7 +156,7 @@ func TestConvertProseIsLiteral(t *testing.T) {
 		{"enum marker in a list item", "- 2\\. inner", "#list(tight: true,\n  [2\\. inner],\n)"},
 		{"unpaired asterisk", "2 * 3 = 6", `2 \* 3 \= 6`},
 		{"unpaired underscores", "x _y_z", `x \_y\_z`},
-		{"math, code, reference", "$x$ #y @z", `\$x\$ \#y \@z`},
+		{"dollars that are not math, code, reference", "$ x $ and $5 #y @z", `\$ x \$ and \$5 \#y \@z`},
 		{"angle brackets", "3 < 4 > 2", `3 \< 4 \> 2`},
 		{"backslash escapes", `\$5 \*not\* \# C:\dir`, `\$5 \*not\* \# C:\\dir`},
 		{"escaped backtick", "a \\` b", "a \\` b"},
@@ -245,7 +251,7 @@ func TestConvertEmpty(t *testing.T) {
 }
 
 func TestConvertCRLF(t *testing.T) {
-	if got, want := convert("# T\r\n\r\na\r\nb\r\n"), "= T\n\na b"; got != want {
+	if got, want := convert("# T\r\n\r\na\r\nb\r\n"), "= T <mdpress:0:t>\n\na b"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

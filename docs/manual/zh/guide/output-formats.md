@@ -21,7 +21,13 @@ mdpress build --format all
 
 `all` 会展开为 `pdf,html,site,epub`，不包含 `typst`：它依赖可选的 Typst CLI，且产物与 `pdf` 相同，否则在未安装 Typst 的机器上 `--format all` 必然失败。需要时请用 `--format typst` 显式指定。
 
-`typst` 后端使用与其他格式相同的 Markdown 解析器（支持 GFM 表格、任务列表、删除线和脚注），并把所有正文按字面交给 Typst，因此 `//`、`~`、`--`、`[`、`#`、`$` 等在 Typst 中有特殊含义的字符都会原样输出。远程图片会被下载、`data:` 图片会被解码后嵌入（无法获取或不存在的图片以其替代文本代替，并给出警告）。指向其他章节文件的链接只保留文字，因为 PDF 中没有可打开的页面；指向带自定义 id 的标题（`## 安装 {#setup}`）的链接可以跳转。数学公式和原始 HTML 不会被渲染：公式显示为源码，HTML 标签被去掉而保留其文字。构建失败或超时时，之前的 `book-typst.pdf` 保持不变；大型书籍若需要超过默认 120 秒，请调大 `output.pdf_timeout`。
+`typst` 后端使用与其他格式相同的 Markdown 解析器（支持 GFM 表格、任务列表、删除线和脚注），并把所有正文按字面交给 Typst，因此 `//`、`~`、`--`、`[`、`#`、`$` 等在 Typst 中有特殊含义的字符都会原样输出。远程图片会被下载、`data:` 图片会被解码后嵌入（无法获取或不存在的图片以其替代文本代替，并给出警告）。每个标题都带有与网站输出相同的 id，因此指向标题（`#setup`）、其他章节（`install.md`）以及其他章节中标题（`install.md#setup`）的链接都会在 PDF 内跳转；目标不存在的链接只保留文字，并给出警告。
+
+数学公式会被原生排版（离线完成，不依赖网络），识别规则与 HTML 输出相同（`$…$` 为行内公式，独占一行的 `$$…$$` 为独立公式）。支持常用的 LaTeX 子集：上下标、`\frac`、`\sqrt`、希腊字母、运算符、关系符与箭头、带上下限的求和、求积、积分与 `\lim`、`\left…\right`、`\mathbf`/`\mathrm`/`\mathbb`/`\mathcal`、`\text`、`\hat`、`\vec` 等重音符号，以及 `matrix`/`pmatrix`/`bmatrix`/`vmatrix`、`cases`、`aligned`/`align` 和 `equation` 环境。使用了其他命令的公式会以 LaTeX 源码显示，并给出指明不支持命令的警告。
+
+原始 HTML 中的 `<img>`（包括 `width`）、`<br>`、`<b>`/`<strong>`、`<i>`/`<em>`、`<sub>`/`<sup>`、`<kbd>`、`<code>`/`<pre>`、`<a href>` 以及 `align="center"` 会被渲染；其他标签被去掉而保留其文字，脚本、样式和注释不会输出。
+
+构建失败或超时时，之前的 `book-typst.pdf` 保持不变；大型书籍若需要超过默认 120 秒，请调大 `output.pdf_timeout`。
 
 ## 输出路径
 

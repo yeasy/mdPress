@@ -639,46 +639,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		return fmt.Errorf("failed to resolve book root directory: %w", err)
 	}
 
-	// Extract text from chapters
-	var markdownContent strings.Builder
-
-	// Add title
-	if bc.Config.Book.Title != "" {
-		markdownContent.WriteString("# ")
-		markdownContent.WriteString(bc.Config.Book.Title)
-		markdownContent.WriteString("\n\n")
-	}
-
-	// Add chapters using original Markdown content.
-	// Skip injecting the chapter title heading when the raw Markdown
-	// already starts with a level-1 or level-2 heading, to avoid
-	// duplicate headings in the output.  Lower-level headings (###, etc.)
-	// do not conflict with the injected ## title and are kept as-is.
-	for i, ch := range bc.ChaptersHTML {
-		md := ""
-		if i < len(bc.ChapterMarkdown) {
-			md = bc.ChapterMarkdown[i]
-		}
-		// Rewrite chapter-relative image paths to root-relative paths that
-		// resolve under typstRoot, skipping images that do not exist.
-		chapterDir := ""
-		if i < len(bc.ChapterFiles) && bc.ChapterFiles[i] != "" {
-			chapterDir = filepath.Dir(bc.Config.ResolvePath(bc.ChapterFiles[i]))
-		}
-		md = typstPlantUML(ctx, bc.Config, md, bc.Logger)
-		md = rewriteTypstImagePaths(md, chapterDir, typstRoot, bc.Logger)
-
-		mdTrimmed := strings.TrimSpace(md)
-		startsWithH1orH2 := (strings.HasPrefix(mdTrimmed, "# ") || strings.HasPrefix(mdTrimmed, "#\t") ||
-			strings.HasPrefix(mdTrimmed, "## ") || strings.HasPrefix(mdTrimmed, "##\t"))
-		if ch.Title != "" && !startsWithH1orH2 {
-			markdownContent.WriteString("## ")
-			markdownContent.WriteString(ch.Title)
-			markdownContent.WriteString("\n\n")
-		}
-		markdownContent.WriteString(md)
-		markdownContent.WriteString("\n\n")
-	}
+	chapters := typstChapters(ctx, bc, typstRoot)
 
 	if err := utils.EnsureDir(filepath.Dir(outputPath)); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
@@ -712,12 +673,42 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		),
 	)
 
-	if err := typstGen.Generate(ctx, markdownContent.String(), outputPath); err != nil {
+	if err := typstGen.GenerateBook(ctx, chapters, outputPath); err != nil {
 		return fmt.Errorf("failed to generate PDF via Typst: %w", err)
 	}
 
 	bc.Logger.Info("Output ready", slog.String("format", "Typst PDF"), slog.String("path", outputPath))
 	return nil
+}
+
+// typstChapters returns the book's chapters for the Typst generator: the
+// book title first, then every chapter's Markdown with its images rewritten
+// to resolve under root. Each chapter keeps its source path, which is what
+// lets the generator turn links between chapter files into links inside the
+// one PDF, and its title, which the generator prints when the chapter does
+// not open with a heading of its own.
+func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.Chapter {
+	// The book title is not added as a chapter: the Typst template already
+	// sets it on the title page, and a "# Title" chapter printed it twice,
+	// numbered, as if it were the first chapter.
+	chapters := make([]typst.Chapter, 0, len(bc.ChaptersHTML))
+	for i, ch := range bc.ChaptersHTML {
+		md, file := "", ""
+		if i < len(bc.ChapterMarkdown) {
+			md = bc.ChapterMarkdown[i]
+		}
+		// Rewrite chapter-relative image paths to root-relative paths that
+		// resolve under root, skipping images that do not exist.
+		chapterDir := ""
+		if i < len(bc.ChapterFiles) && bc.ChapterFiles[i] != "" {
+			file = bc.ChapterFiles[i]
+			chapterDir = filepath.Dir(bc.Config.ResolvePath(file))
+		}
+		md = typstPlantUML(ctx, bc.Config, md, bc.Logger)
+		md = rewriteTypstImagePaths(md, chapterDir, root, bc.Logger)
+		chapters = append(chapters, typst.Chapter{File: file, Title: ch.Title, Markdown: md})
+	}
+	return chapters
 }
 
 // rewriteTypstImagePaths rewrites chapter-relative Markdown image paths so they

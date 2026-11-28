@@ -1,14 +1,47 @@
 package cmd
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/typst"
 )
+
+// typstChapters hands every chapter to the Typst generator with its source
+// path, so links between chapter files can be resolved inside the PDF, and
+// its images rewritten relative to the book root. The book title is not a
+// chapter: the template's title page already carries it.
+func TestTypstChaptersKeepFilesAndTitles(t *testing.T) {
+	root, _ := typstImageBook(t)
+	cfg := &config.BookConfig{}
+	cfg.SetBaseDir(root)
+	cfg.Book.Title = "Book"
+	bc := &buildContext{
+		Config:          cfg,
+		ChaptersHTML:    []renderer.ChapterHTML{{Title: "One"}, {Title: "Glossary"}},
+		ChapterFiles:    []string{"chapters/one.md", ""},
+		ChapterMarkdown: []string{"![a](local.png) [two](two.md)", "**API**: x"},
+	}
+	got := typstChapters(context.Background(), bc, root)
+	want := []typst.Chapter{
+		{File: "chapters/one.md", Title: "One", Markdown: "![a](</chapters/local.png>) [two](two.md)"},
+		{Title: "Glossary", Markdown: "**API**: x"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d chapters, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("chapter %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
 
 // typstImageBook lays out a book root with a chapter directory and images:
 //
@@ -62,6 +95,9 @@ func TestRewriteTypstImagePaths(t *testing.T) {
 		{"fenced code untouched", "```md\n![a](nope.png)\n```", "```md\n![a](nope.png)\n```"},
 		{"indented code untouched", "    ![a](nope.png)", "    ![a](nope.png)"},
 		{"code span untouched", "`![a](nope.png)`", "`![a](nope.png)`"},
+		// <img> in raw HTML resolves like a Markdown image.
+		{"html image", `<p align="center"><img src="../images/pic.png"></p>`, `<p align="center"><img src="/images/pic.png"></p>`},
+		{"missing html image becomes its alt text", `<img src="nope.png" alt="a-b">`, "a&#45;b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
