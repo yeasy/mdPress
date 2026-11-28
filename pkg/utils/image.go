@@ -259,6 +259,15 @@ type ImageProcessingOptions struct {
 	// still does not. Empty falls back to the chapter directory, which silently
 	// dropped every parent-relative image.
 	ContainmentRoot string
+	// LocalURLPrefix, when set (and neither EmbedLocalAsBase64 nor
+	// RewriteLocalToFileURL is), rewrites each local image to LocalURLPrefix
+	// followed by its path relative to ContainmentRoot (or the chapter
+	// directory when that is empty). It is meant for a document served over
+	// HTTP from that root, such as the PDF generator's local server
+	// (pdf.AssetURLPrefix with pdf.WithAssetRoot): the browser then loads each
+	// file once instead of decoding a base64 copy per reference. SVGs with CJK
+	// text are still inlined, as with EmbedLocalAsBase64.
+	LocalURLPrefix string
 	// Context, when set, bounds remote image downloads: canceling it (for
 	// example on Ctrl+C) aborts in-flight transfers and pending retries, and
 	// no new download starts. Nil means context.Background().
@@ -636,6 +645,16 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, dataURI, suffix)
 		case options.RewriteLocalToFileURL:
 			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, filePathToURL(targetPath), suffix)
+		case options.LocalURLPrefix != "":
+			if inlined := tryInlineCJKSVG(targetPath, match); inlined != "" {
+				return inlined
+			}
+			root := options.ContainmentRoot
+			if root == "" {
+				root = baseDir
+			}
+			rel := filepath.ToSlash(RelPath(root, targetPath))
+			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, options.LocalURLPrefix+escapeImageHref(rel), suffix)
 		default:
 			newSrc := escapeImageHref(RelPath(baseDir, targetPath))
 			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, newSrc, suffix)

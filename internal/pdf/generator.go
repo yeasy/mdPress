@@ -348,6 +348,9 @@ type Generator struct {
 	// browser, when set, is a shared Chrome to print in (see WithBrowser).
 	browser *Browser
 
+	// assetRoot, when set, is served at AssetURLPrefix (see WithAssetRoot).
+	assetRoot string
+
 	// disableTOCPageCache turns off remembering TOC page numbers between
 	// builds (see toc_cache.go).
 	disableTOCPageCache bool
@@ -653,8 +656,10 @@ type fontServer struct {
 }
 
 // newFontServer starts an HTTP server on a random localhost port, serving
-// the given HTML content at "/" and the CJK font file at "/cjk-font".
-func newFontServer(htmlContent string, fontPath string) (*fontServer, error) {
+// the given HTML content at "/", the CJK font file at "/cjk-font" and, when
+// assetRoot is set, the images, fonts and stylesheets under it at
+// AssetURLPrefix.
+func newFontServer(htmlContent, fontPath, assetRoot string) (*fontServer, error) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("failed to start font server: %w", err)
@@ -692,8 +697,11 @@ func newFontServer(htmlContent string, fontPath string) (*fontServer, error) {
 			http.ServeFile(w, r, fontPath)
 		})
 	}
+	if assetRoot != "" {
+		mux.Handle(AssetURLPrefix, assetHandler(assetRoot))
+	}
 	server := &http.Server{
-		Handler:           mux,
+		Handler:           hostGuard(listener.Addr().String(), mux),
 		ReadHeaderTimeout: fontSrvReadHeaderTimeout,
 		ReadTimeout:       fontSrvReadTimeout,
 		WriteTimeout:      fontSrvWriteTimeout,
@@ -762,12 +770,12 @@ func (g *Generator) Generate(ctx context.Context, htmlContent string, outputPath
 	// Start a local HTTP server to serve HTML + CJK font.  Chrome loads the
 	// page from http://localhost which lets it fetch the font via standard
 	// HTTP — avoiding file:// and data: URI embedding issues on macOS.
-	srv, err := newFontServer(htmlContent, cjkResult.fontPath)
+	srv, err := newFontServer(htmlContent, cjkResult.fontPath, g.assetRoot)
 	if err != nil {
 		// Fall back to file-based approach if HTTP server fails.
 		slog.Warn("Failed to start font server, falling back to file:// approach",
 			slog.Any("error", err))
-		return g.generateFromString(ctx, htmlContent, outputPath)
+		return g.generateFromString(ctx, rewriteAssetURLsToFiles(htmlContent, g.assetRoot), outputPath)
 	}
 	defer srv.Close() //nolint:errcheck
 
