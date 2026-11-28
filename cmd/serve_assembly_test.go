@@ -80,36 +80,39 @@ func TestServeSiteBuildLeavesImagesAsFiles(t *testing.T) {
 }
 
 // TestStandaloneWriter checks the background writer: it writes the file once
-// the render finishes, and a cancel stops a pending render without writing.
+// the render finishes, and only the latest render ever writes.
 func TestStandaloneWriter(t *testing.T) {
 	dir := t.TempDir()
 	w := &standaloneWriter{logger: slog.New(slog.DiscardHandler)}
+	page := filepath.Join(dir, "standalone.html")
 
 	w.Start(context.Background(), func(context.Context) ([]byte, error) { return []byte("<html>ok</html>"), nil }, dir)
 	w.Wait()
-	got, err := os.ReadFile(filepath.Join(dir, "standalone.html"))
+	got, err := os.ReadFile(page)
 	if err != nil || string(got) != "<html>ok</html>" {
 		t.Fatalf("standalone.html = %q, %v; want the rendered page", got, err)
 	}
 
-	if err := os.Remove(filepath.Join(dir, "standalone.html")); err != nil {
-		t.Fatal(err)
-	}
-	started := make(chan struct{})
-	w.Start(context.Background(), func(ctx context.Context) ([]byte, error) {
-		close(started)
-		<-ctx.Done()
+	// A render that ignores cancellation and finishes late must not
+	// overwrite the page of the render that superseded it, and Cancel must
+	// not wait for it: the rebuild that cancels it would otherwise stall
+	// behind a render of a book that is already stale.
+	release := make(chan struct{})
+	w.Start(context.Background(), func(context.Context) ([]byte, error) {
+		<-release
 		return []byte("stale"), nil
 	}, dir)
-	<-started
 	canceled := make(chan struct{})
 	go func() { w.Cancel(); close(canceled) }()
 	select {
 	case <-canceled:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Cancel did not stop a pending render")
+		t.Fatal("Cancel waited for a superseded render to finish")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "standalone.html")); err == nil {
-		t.Error("a canceled render still wrote standalone.html")
+	w.Start(context.Background(), func(context.Context) ([]byte, error) { return []byte("fresh"), nil }, dir)
+	close(release)
+	w.Wait()
+	if got, _ := os.ReadFile(page); string(got) != "fresh" {
+		t.Errorf("standalone.html = %q, want the latest render's page", got)
 	}
 }

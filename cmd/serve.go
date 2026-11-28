@@ -307,6 +307,9 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 		if err != nil {
 			return nil, err
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		standaloneRenderer, err := renderer.NewStandaloneHTMLRenderer(cfg, thm)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create standalone HTML renderer: %w", err)
@@ -321,32 +324,37 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 
 // standaloneWriter produces the preview's standalone.html in the background,
 // so a save reloads the browser as soon as the site is ready instead of after
-// every image in the book has been base64-encoded. A rebuild cancels the
-// pending write before it touches the output directory, and at most one
-// write runs at a time.
+// every image in the book has been base64-encoded.
+//
+// Only the latest render may write. Cancel supersedes any pending render
+// without waiting for it to wind down — the next rebuild must not stall
+// behind a render of a book that is already stale — and returns only once no
+// superseded render can write any more, so the caller may swap the output
+// directory right after.
 type standaloneWriter struct {
 	logger *slog.Logger
 
-	mu     sync.Mutex
+	mu     sync.Mutex // held while writing, and to change generation
+	gen    uint64     // identifies the render allowed to write
 	cancel context.CancelFunc
-	done   chan struct{}
+	wg     sync.WaitGroup
 }
 
 // Start renders and writes outputDir/standalone.html in the background,
-// replacing any write still pending. A nil render does nothing.
+// superseding any render still pending. A nil render does nothing.
 func (w *standaloneWriter) Start(parent context.Context, render standaloneRender, outputDir string) {
 	w.Cancel()
 	if render == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
-	done := make(chan struct{})
 	w.mu.Lock()
-	w.cancel, w.done = cancel, done
+	w.cancel = cancel
+	gen := w.gen
 	w.mu.Unlock()
 
-	go func() {
-		defer close(done)
+	w.wg.Go(func() {
+		defer cancel()
 		html, err := render(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -354,34 +362,30 @@ func (w *standaloneWriter) Start(parent context.Context, render standaloneRender
 			}
 			return
 		}
-		if ctx.Err() != nil {
-			return
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.gen != gen || ctx.Err() != nil {
+			return // superseded while rendering
 		}
 		if err := utils.WriteFileAtomic(filepath.Join(outputDir, "standalone.html"), html, 0o644); err != nil {
 			w.logger.Warn("Failed to write standalone HTML", slog.Any("error", err))
 		}
-	}()
+	})
 }
 
-// Cancel stops a pending write and waits until it has exited.
+// Cancel supersedes the pending render, if any. When it returns, no render
+// started before it can write.
 func (w *standaloneWriter) Cancel() {
 	w.mu.Lock()
-	cancel, done := w.cancel, w.done
-	w.cancel, w.done = nil, nil
-	w.mu.Unlock()
-	if cancel == nil {
-		return
+	defer w.mu.Unlock()
+	w.gen++
+	if w.cancel != nil {
+		w.cancel()
+		w.cancel = nil
 	}
-	cancel()
-	<-done
 }
 
-// Wait blocks until the pending write, if any, has finished.
+// Wait blocks until every render goroutine has exited.
 func (w *standaloneWriter) Wait() {
-	w.mu.Lock()
-	done := w.done
-	w.mu.Unlock()
-	if done != nil {
-		<-done
-	}
+	w.wg.Wait()
 }
