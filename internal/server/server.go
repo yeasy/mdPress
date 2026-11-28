@@ -119,9 +119,12 @@ type Server struct {
 	upgrader  websocket.Upgrader // WebSocket upgrader.
 
 	// Debounce state for file-change rebuilds.
-	debounceTimer    *time.Timer
-	debounceMu       sync.Mutex
-	lastTriggeredExt string
+	debounceTimer *time.Timer
+	debounceMu    sync.Mutex
+	// pendingFullReload records that the current debounce window contains at
+	// least one change other than a stylesheet, so the browser needs a full
+	// reload rather than a CSS hot-swap. Guarded by debounceMu.
+	pendingFullReload bool
 
 	// buildMu serializes the actual rebuild work. The debounce timer only
 	// coalesces changes within its window; once a timer fires a change that
@@ -990,21 +993,20 @@ func (s *Server) stopDebounceTimer() {
 
 // debouncedRebuild resets the debounce timer and schedules a rebuild after
 // debounceInterval. triggerFile is the file that changed (used for logging).
-// ext is the lowercased file extension of the trigger (e.g. ".css", ".md").
-// When ext is ".css" and no non-CSS change was batched, only a CSS-only update
-// is sent; otherwise a full page reload is triggered.
+// ext is the lowercased file extension of the trigger (e.g. ".css", ".md", or
+// "" for a directory). Only when every change in the window is a stylesheet is
+// a CSS-only update sent; any other change makes it a full page reload.
 func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) {
 	s.debounceMu.Lock()
 	s.stopDebounceTimer()
 
-	// Track the "most significant" extension in the current debounce window.
-	// A non-CSS change escalates any pending CSS-only update to a full reload.
+	// A non-CSS change escalates the window to a full reload, and nothing
+	// later in the window de-escalates it. An explicit flag is needed because
+	// directory events carry an empty extension, which the previous "last
+	// extension" bookkeeping also used to mean "nothing pending".
 	if ext != ".css" {
-		s.lastTriggeredExt = ext
-	} else if s.lastTriggeredExt == "" {
-		s.lastTriggeredExt = ext
+		s.pendingFullReload = true
 	}
-	// else: keep the previous non-CSS ext so a full reload is triggered
 
 	s.debounceTimer = time.AfterFunc(debounceInterval, func() {
 		if ctx.Err() != nil {
@@ -1014,8 +1016,8 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 		// debounce mutex, so escalations that arrived during the window are
 		// honored and the next cycle starts clean even on build failure.
 		s.debounceMu.Lock()
-		capturedExt := s.lastTriggeredExt
-		s.lastTriggeredExt = ""
+		fullReload := s.pendingFullReload
+		s.pendingFullReload = false
 		s.debounceMu.Unlock()
 
 		// Serialize the actual build so a callback scheduled while a slow
@@ -1048,10 +1050,10 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 		fmt.Printf("  ↻ %s changed — rebuilt in %s\n", filepath.Base(triggerFile), time.Since(rebuildStart).Round(time.Millisecond))
 		s.logger.Info("Build completed, notifying browser to reload")
 		s.setLastBuildErr("")
-		if capturedExt == ".css" {
-			s.notifyCSSUpdate()
-		} else {
+		if fullReload {
 			s.notifyClients()
+		} else {
+			s.notifyCSSUpdate()
 		}
 	})
 	s.debounceMu.Unlock()

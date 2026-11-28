@@ -179,6 +179,27 @@ func TestDebouncedRebuild_NonCSSChangeEscalatesToReload(t *testing.T) {
 	}
 }
 
+// A directory event carries an empty extension. The debouncer used "" both
+// for "nothing pending" and as that value, so creating a chapter directory and
+// saving a stylesheet within one window sent only a CSS hot-swap and the new
+// chapter never appeared.
+func TestDebouncedRebuild_DirectoryThenCSSStillFullReload(t *testing.T) {
+	t.Parallel()
+
+	srv := NewServer("127.0.0.1", 0, t.TempDir(), t.TempDir(), discardLogger())
+	srv.BuildFunc = func() error { return nil }
+	conn := dialTestWS(t, srv)
+
+	ctx := context.Background()
+	srv.debouncedRebuild(ctx, "chapters", "")
+	srv.debouncedRebuild(ctx, "custom.css", ".css")
+
+	msg := readTerminalWSMessage(t, conn)
+	if !strings.Contains(msg, `"type":"reload"`) {
+		t.Fatalf("directory + css changes should trigger a full reload, got: %q", msg)
+	}
+}
+
 func TestDebouncedRebuild_BuildErrorSendsBuildError(t *testing.T) {
 	t.Parallel()
 
