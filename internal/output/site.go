@@ -294,7 +294,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      extractDescription(pageContent),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
-			CSS:              g.CSS,
 			SidebarHTML:      sidebarHTML,
 			HomeLink:         relativeSiteHref(page.Filename, "index.html"),
 			SitemapLink:      sitemapLink,
@@ -368,7 +367,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      firstNonEmpty(g.Meta.Description, extractDescription(firstContent)),
 			Breadcrumbs:      nil,
 			Content:          firstContent,
-			CSS:              g.CSS,
 			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
@@ -512,7 +510,6 @@ type pageData struct {
 	Description      string // First ~160 chars of plain text for meta description.
 	Breadcrumbs      []breadcrumb
 	Content          string
-	CSS              string
 	SidebarHTML      string
 	HomeLink         string
 	SitemapLink      string

@@ -1345,6 +1345,22 @@ func normalizeISBN(isbn string) string {
 	}
 }
 
+// slugify lowercases s, turns spaces into hyphens and drops ASCII punctuation,
+// keeping Unicode letters so CJK text stays readable.
+func slugify(s string) string {
+	s = strings.ToLower(s)
+	s = strings.ReplaceAll(s, " ", "-")
+	return strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		if r > 127 { // Preserve Unicode characters.
+			return r
+		}
+		return -1
+	}, s)
+}
+
 // urnSegment makes a slug safe to embed in a URN. Slugs keep Unicode so that
 // CJK titles stay readable in file names, but a URN is ASCII-only, so a book
 // titled in Chinese produced an identifier no reading system could match
