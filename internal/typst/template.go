@@ -85,6 +85,9 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
   radius: 2pt,
 )
 
+// Table header row, as in the HTML output
+#show table.cell.where(y: 0): strong
+
 // Title and metadata
 #align(center)[
   = {{ .Title }}
