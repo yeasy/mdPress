@@ -6,7 +6,8 @@ import (
 	"bytes"
 	"fmt"
 	htmlpkg "html"
-	"regexp"
+	"strings"
+	"unicode"
 
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
 	"github.com/yuin/goldmark"
@@ -18,12 +19,6 @@ import (
 	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
-)
-
-// Package-level compiled regexps for generateHeadingID (called per heading).
-var (
-	headingIDStripRegexp = regexp.MustCompile(`[^\p{L}\p{N}\s\-]`)
-	headingIDSpaceRegexp = regexp.MustCompile(`\s+`)
 )
 
 // HeadingInfo holds heading metadata, used for TOC generation.
@@ -243,18 +238,28 @@ func (p *Parser) SetCodeTheme(theme string) {
 	p.initGoldmark()
 }
 
-// generateHeadingID generates a normalized heading ID.
+// generateHeadingID derives a heading's anchor id from its text with
+// GitHub's slug algorithm (github-slugger), the one GitHub, GitBook-style
+// books and most Markdown tooling link against: the text is lower-cased;
+// letters, combining marks, numbers, connector punctuation ("_") and "-" are
+// kept, in any script; each space becomes "-"; everything else is dropped.
+// Spaces are not collapsed, so "Foo & Bar" is "foo--bar", exactly as on
+// GitHub. Text with nothing left yields "heading".
 func generateHeadingID(text string) string {
-	id := bytes.ToLower([]byte(text))
-	// Remove non-alphanumeric characters (preserving CJK and other Unicode letters).
-	id = headingIDStripRegexp.ReplaceAll(id, []byte(""))
-	// Replace spaces with hyphens.
-	id = headingIDSpaceRegexp.ReplaceAll(id, []byte("-"))
-	id = bytes.Trim(id, "-")
-	if len(id) == 0 {
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range strings.ToLower(strings.TrimSpace(text)) {
+		switch {
+		case r == ' ':
+			b.WriteByte('-')
+		case r == '-' || unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r) || unicode.Is(unicode.Pc, r):
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
 		return "heading"
 	}
-	return string(id)
+	return b.String()
 }
 
 // WithCodeTheme is an option that sets the syntax highlighting theme.
