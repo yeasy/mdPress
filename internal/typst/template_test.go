@@ -37,7 +37,7 @@ func TestRenderTypstDocument_BasicMetadata(t *testing.T) {
 				"= Test Title",
 				"Test Subtitle",
 				"John Doe",
-				"2026-03-21",
+				`2026\-03\-21`, // escaped: the date is set as markup
 				"Version 1.0.0",
 				"= Introduction",
 				"width: 210mm",
@@ -481,11 +481,21 @@ func TestSanitizeTypstText(t *testing.T) {
 		{"greater than escaped", "a>b", `a\>b`},
 		{"underscore escaped", "_italic_", `\_italic\_`},
 		{"asterisk escaped", "**bold**", `\*\*bold\*\*`},
-		{"go template open stripped", "{{inject}}", "inject"},
-		{"go template close stripped", "prefix}}", "prefix"},
+		// Values are Execute data, never template source: braces are text.
+		{"go template braces kept", "{{inject}}", "{{inject}}"},
 		{"empty string", "", ""},
-		{"injection attempt stripped", "{{#import bad}}", `\#import bad`},
+		{"code injection escaped", "#import \"bad\"", `\#import "bad"`},
 		{"multiple specials", "#$@", `\#\$\@`},
+		// Each of these used to reach Typst unescaped: "//" and "/*" opened a
+		// comment that swallowed the rest of the title block (including the
+		// closing bracket), "~" became a non-breaking space, "]" closed the
+		// title block early.
+		{"line comment", "C++ // Go", `C\+\+ \/\/ Go`},
+		{"block comment", "src/*.go", `src\/\*.go`},
+		{"tilde", "~/notes", `\~\/notes`},
+		{"brackets", "[draft] v2]", `\[draft\] v2\]`},
+		{"dashes", "a -- b", `a \-\- b`},
+		{"backtick", "`x`", "\\`x\\`"},
 		{"newline replaced with space", "Line1\nLine2", "Line1 Line2"},
 		{"carriage return replaced with space", "Line1\rLine2", "Line1 Line2"},
 		{"crlf replaced with spaces", "Line1\r\nLine2", "Line1  Line2"},

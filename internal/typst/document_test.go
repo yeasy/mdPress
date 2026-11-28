@@ -1,6 +1,9 @@
 package typst
 
 import (
+	"context"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -68,5 +71,53 @@ func TestBuildTimeHonorsSourceDateEpoch(t *testing.T) {
 	}
 	if got, want := currentDate(), "2023-11-14"; got != want {
 		t.Errorf("currentDate() = %q, want %q", got, want)
+	}
+}
+
+// TestRenderTypstDocumentStringLiteralsKeepText pins that string-literal
+// metadata is escaped, not mangled: template braces are ordinary text there.
+func TestRenderTypstDocumentStringLiteralsKeepText(t *testing.T) {
+	out, err := renderTypstDocument(TypstTemplateData{
+		Title:    "Learning {{ Templates }}\nPart 2",
+		Language: `e"n`,
+		Content:  "Body",
+	})
+	if err != nil {
+		t.Fatalf("renderTypstDocument: %v", err)
+	}
+	if !strings.Contains(out, `title: "Learning {{ Templates }} Part 2"`) {
+		t.Errorf("title literal mangled:\n%s", out[:min(len(out), 200)])
+	}
+	if !strings.Contains(out, `lang: "e\"n"`) {
+		t.Errorf("language literal not escaped:\n%s", out)
+	}
+}
+
+// Metadata containing Typst syntax used to break the title page: "//" opened a
+// comment that swallowed the closing bracket of the title block, so the whole
+// build failed, and "~" or "--" were silently retypeset.
+func TestGenerateHostileMetadataCompiles(t *testing.T) {
+	if _, err := exec.LookPath("typst"); err != nil {
+		t.Skip("typst not installed")
+	}
+	title := "C++ // Go [draft] ~/notes -- v2 */"
+	author := "A_B *C* #D @E"
+	out := filepath.Join(t.TempDir(), "out.pdf")
+	gen := NewGenerator(WithTitle(title), WithAuthor(author), WithVersion("1.0-rc]"))
+	if err := gen.Generate(context.Background(), "Body text.", out); err != nil {
+		t.Fatalf("Generate with hostile metadata: %v", err)
+	}
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext not installed; compile success verified only")
+	}
+	raw, err := exec.CommandContext(context.Background(), "pdftotext", out, "-").Output()
+	if err != nil {
+		t.Fatalf("pdftotext: %v", err)
+	}
+	text := strings.Join(strings.Fields(string(raw)), " ")
+	for _, want := range []string{title, author, "1.0-rc]"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("PDF text lost %q:\n%s", want, text)
+		}
 	}
 }

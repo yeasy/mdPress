@@ -115,45 +115,23 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
 __MDPRESS_CONTENT_PLACEHOLDER__
 `
 
-// typstTextReplacer escapes Typst control characters in user-supplied metadata
-// to prevent code injection via fields like Title or Author.
-// It also strips Go template delimiters to prevent text/template injection,
-// and replaces newlines with spaces to prevent breaking heading syntax.
-var typstTextReplacer = strings.NewReplacer(
-	"\\", "\\\\",
-	"#", "\\#",
-	"$", "\\$",
-	"=", "\\=",
-	"@", "\\@",
-	"<", "\\<",
-	">", "\\>",
-	"_", "\\_",
-	"*", "\\*",
-	"\n", " ",
-	"\r", " ",
-	"{{", "",
-	"}}", "",
-)
-
+// sanitizeTypstText escapes user-supplied metadata (title, author, ...) for the
+// markup positions of the template, with the same escaping the converter gives
+// body text: every Typst markup character is backslash-escaped, so a title like
+// "C++ // Go" neither swallows the rest of the title block into a comment nor
+// injects code. Line breaks become spaces so a value cannot end the heading it
+// sits in. The values need no protection from text/template itself: they are
+// data passed to Execute, never parsed as template source.
 func sanitizeTypstText(s string) string {
-	return typstTextReplacer.Replace(s)
+	return escapeTypstText(s)
 }
 
-// typstStringLiteralReplacer escapes a value for use inside a Typst double-quoted
-// string. Markup escaping (sanitizeTypstText) must not be used there: inside a
-// string literal a "\#" would show up verbatim in the PDF metadata.
-var typstStringLiteralReplacer = strings.NewReplacer(
-	"\\", "\\\\",
-	`"`, `\"`,
-	"\n", " ",
-	"\r", " ",
-	"{{", "",
-	"}}", "",
-)
-
-// typstStringLiteral quotes s as a Typst string literal.
+// typstStringLiteral quotes s as a Typst string literal for the template's
+// code positions (the PDF document information). Markup escaping must not be
+// used there: inside a string literal a "\#" would show up verbatim in the PDF
+// metadata. Line breaks become spaces, since metadata fields are single lines.
 func typstStringLiteral(s string) string {
-	return `"` + typstStringLiteralReplacer.Replace(s) + `"`
+	return typstString(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s))
 }
 
 // buildDocumentLine renders the "#set document(...)" call that gives the PDF its
@@ -219,11 +197,14 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 
 	// Sanitize user-supplied metadata to prevent Typst injection.
 	data.Title = sanitizeTypstText(data.Title)
-	data.Subtitle = sanitizeTypstText(data.Subtitle)
+	// The subtitle opens a content block, where "1." would start a list.
+	data.Subtitle = escapeEnumMarker(sanitizeTypstText(data.Subtitle))
 	data.Author = sanitizeTypstText(data.Author)
 	data.Version = sanitizeTypstText(data.Version)
 	data.Date = sanitizeTypstText(data.Date)
-	data.Language = sanitizeTypstText(data.Language)
+	// The language sits inside the template's string literal.
+	lang := typstStringLiteral(data.Language)
+	data.Language = lang[1 : len(lang)-1]
 
 	// Sanitize dimension fields against Typst code injection.
 	data.PageWidth = sanitizeDimension(data.PageWidth, "210mm")
