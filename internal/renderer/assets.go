@@ -90,7 +90,7 @@ func parseDocumentTemplate(t *template.Template, resolve func(string) string, do
 func newPDFTemplate(resolve func(string) string) (*template.Template, error) {
 	return parseDocumentTemplate(template.New("book"), resolve, pdfDocumentTemplate,
 		templatePartial{"pdf.css", pdfCSS},
-		templatePartial{"alerts.css", webassets.AlertsCSS()})
+		templatePartial{"content.css", webassets.ContentCSS()})
 }
 
 // newStandaloneTemplate parses the single-page HTML document template.
@@ -100,7 +100,7 @@ func newStandaloneTemplate(resolve func(string) string) (*template.Template, err
 	})
 	return parseDocumentTemplate(t, resolve, standaloneDocumentTemplate,
 		templatePartial{"standalone.css", standaloneCSS},
-		templatePartial{"alerts.css", webassets.AlertsCSS()},
+		templatePartial{"content.css", webassets.ContentCSS()},
 		templatePartial{"common.js", webassets.CommonJS()},
 		templatePartial{"standalone.js", standaloneJS})
 }

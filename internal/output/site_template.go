@@ -71,7 +71,7 @@ var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(si
 // styles shared with the other outputs, the site's own, the theme, and the
 // layout rules that must outrank the theme.
 func siteStylesheet(themeCSS string) string {
-	return webassets.AlertsCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS
+	return webassets.ContentCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS
 }
 
 // sharedSiteAssets holds the site-root-relative paths of the stylesheet and

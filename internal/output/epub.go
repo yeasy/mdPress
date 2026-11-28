@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yeasy/mdpress/internal/webassets"
+
 	"github.com/yeasy/mdpress/internal/colorutil"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/markdown"
@@ -1066,6 +1068,12 @@ func (g *EpubGenerator) stylesheet() string {
 	// The base rules come first so the theme and the user's CSS still win,
 	// exactly as when they sat in an inline <style> ahead of the link.
 	css := epubBaseCSS + g.epubThemeCSS() + epubMermaidCSS
+	// GFM callouts (> [!NOTE] …) and PlantUML diagrams are emitted as classed
+	// markup and were unstyled in the ePub. Package the shared light rules
+	// only when a chapter uses one; reading systems apply their own night mode.
+	if g.hasContentComponents() {
+		css += "\n/* Callouts and diagrams */\n" + webassets.ContentLightCSS()
+	}
 	// Chapters carry chroma class markup, so without these rules every code
 	// block in the book renders as undifferentiated plain text. Only the light
 	// palette is packaged: reading systems apply their own night mode over it.
@@ -1076,6 +1084,17 @@ func (g *EpubGenerator) stylesheet() string {
 		css += "\n/* Custom user CSS */\n" + g.css
 	}
 	return css
+}
+
+// hasContentComponents reports whether any chapter contains a GFM callout or
+// a build-time diagram, the components webassets.ContentLightCSS styles.
+func (g *EpubGenerator) hasContentComponents() bool {
+	for _, ch := range g.chapters {
+		if strings.Contains(ch.HTML, `class="alert `) || strings.Contains(ch.HTML, `class="plantuml-diagram"`) {
+			return true
+		}
+	}
+	return false
 }
 
 // codeTheme returns the chroma theme the chapters were highlighted with,

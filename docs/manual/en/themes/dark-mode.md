@@ -25,7 +25,7 @@ When dark mode is active, mdPress adds the `dark` class to the `<html>` element.
 }
 
 /* Dark mode */
-html.dark .chapter-content {
+html[data-theme="dark"] .chapter-content {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
 }
 ```
@@ -84,8 +84,8 @@ style:
 ```css
 /* styles/overrides.css */
 
-/* Tweak dark mode via the html.dark class */
-html.dark {
+/* Tweak dark mode via the data-theme attribute */
+html[data-theme="dark"] {
   --md-accent: #7cb7ff;
 }
 
@@ -97,7 +97,7 @@ html.dark {
 }
 ```
 
-Prefer the `html.dark` selector for anything the in-page toggle should control; `prefers-color-scheme` alone does not react to the toggle.
+Prefer the `html[data-theme="dark"]` selector for anything the in-page toggle should control; `prefers-color-scheme` alone does not react to the toggle. It works the same in the site and in the single-file HTML. The older `html.dark` class is still set on both as a deprecated alias, so existing custom CSS keeps working.
 
 ## Testing Dark Mode
 

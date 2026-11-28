@@ -8,17 +8,35 @@
 // [data-theme="dark"]: the site's theme toggle buttons carry data-theme too.
 package webassets
 
-import _ "embed" // the shared CSS and JS files
+import (
+	_ "embed" // the shared CSS and JS files
+	"strings"
+)
 
-//go:embed alerts.css
-var alertsCSS string
+//go:embed content.css
+var contentCSS string
 
 //go:embed common.js
 var commonJS string
 
-// AlertsCSS returns the stylesheet of GitHub-style callouts (> [!NOTE] …),
-// light and dark, for the markup internal/markdown emits.
-func AlertsCSS() string { return alertsCSS }
+// ContentCSS returns the stylesheet of the components mdPress generates inside
+// chapters — GitHub-style callouts (> [!NOTE] …) and build-time PlantUML
+// diagrams — light and dark.
+func ContentCSS() string { return contentCSS }
+
+// ContentLightCSS returns ContentCSS without its dark-mode rules, for outputs
+// such as the ePub where the reading system, not the book, decides on night
+// mode and no data-theme attribute is ever set.
+func ContentLightCSS() string {
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(contentCSS, "\n") {
+		if strings.HasPrefix(line, `html[data-theme="dark"]`) {
+			continue
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
 
 // CommonJS returns the helpers both web outputs' scripts use — HTML escaping,
 // search-match highlighting, copy to clipboard, CDN failure notices — as a
