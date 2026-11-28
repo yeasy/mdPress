@@ -66,56 +66,140 @@ const (
 	ssrfDialTimeout = 10 * time.Second
 )
 
-// ssrfSafeTransport validates resolved IP addresses at connection time to prevent
-// DNS rebinding attacks (TOCTOU between DNS check and HTTP connection).
-// It clones http.DefaultTransport to inherit sensible defaults (TLS timeouts,
-// idle connection limits, etc.) and overrides only DialContext.
-var ssrfSafeTransport = func() *http.Transport {
+// ErrSSRFBlocked marks a request refused because its target is a private,
+// loopback or link-local address. It is never worth retrying.
+var ErrSSRFBlocked = errors.New("blocked by SSRF protection")
+
+// ssrfSafeTransport is the shared SSRF-safe transport; see newSSRFSafeTransport.
+var ssrfSafeTransport = newSSRFSafeTransport(http.ProxyFromEnvironment)
+
+// newSSRFSafeTransport clones http.DefaultTransport (TLS timeouts, idle
+// connection limits, ...) and enforces the SSRF policy on every request:
+//
+//   - Direct connections are validated at dial time against the resolved IP
+//     addresses, which also closes the DNS-rebinding window between a URL
+//     pre-check and the connection.
+//   - When a request is routed through a proxy (HTTP_PROXY / HTTPS_PROXY), the
+//     dial goes to the proxy, which is very often on loopback
+//     (HTTPS_PROXY=http://127.0.0.1:7890). The proxy address is the user's own
+//     configuration and is allowed; the target, which the proxy resolves, is
+//     validated with CheckURLNotPrivate instead. Transport consults Proxy for
+//     every request, so redirects are covered too.
+//
+// proxy may be nil to disable proxying.
+func newSSRFSafeTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	dt, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		dt = &http.Transport{}
 	}
 	t := dt.Clone()
+	var proxyAddrs sync.Map // canonical host:port of proxies in use -> struct{}
+	t.Proxy = nil
+	if proxy != nil {
+		t.Proxy = func(req *http.Request) (*url.URL, error) {
+			u, err := proxy(req)
+			if err != nil {
+				return nil, err
+			}
+			if !ssrfCheckEnabled.Load() {
+				return u, nil
+			}
+			if u == nil {
+				// A direct request whose target is literally a proxy address
+				// would skip the dial-time check below; check it here instead.
+				if _, isProxy := proxyAddrs.Load(canonicalHostPort(req.URL)); isProxy {
+					if err := CheckURLNotPrivate(req.URL); err != nil {
+						return nil, err
+					}
+				}
+				return nil, nil
+			}
+			if err := CheckURLNotPrivate(req.URL); err != nil {
+				return nil, err
+			}
+			proxyAddrs.Store(canonicalHostPort(u), struct{}{})
+			return u, nil
+		}
+	}
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if ssrfCheckEnabled.Load() {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse address %q: %w", addr, err)
-			}
-			resolveCtx, cancel := context.WithTimeout(ctx, ssrfDNSTimeout)
-			defer cancel()
-			ips, err := net.DefaultResolver.LookupHost(resolveCtx, host)
-			if err != nil {
-				return nil, fmt.Errorf("dns resolution failed for %q: %w", host, err)
-			}
-			for _, ipStr := range ips {
-				ip := net.ParseIP(ipStr)
-				if ip == nil {
-					continue
+			if _, isProxy := proxyAddrs.Load(addr); !isProxy {
+				resolved, err := resolveNonPrivateAddr(ctx, addr)
+				if err != nil {
+					return nil, err
 				}
-				if v4 := ip.To4(); v4 != nil {
-					ip = v4
-				}
-				if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-					ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-					return nil, fmt.Errorf("connection to private address %s is not allowed", ipStr)
-				}
-				// Block "this network" (0.0.0.0/8) — on Linux, addresses like 0.0.0.1
-				// can reach localhost services, bypassing the loopback check above.
-				if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
-					return nil, fmt.Errorf("connection to 'this network' address %s is not allowed", ipStr)
-				}
+				addr = resolved
 			}
-			// Connect directly to the first validated IP to avoid a second DNS lookup.
-			if len(ips) == 0 {
-				return nil, fmt.Errorf("dns returned no addresses for %q", host)
-			}
-			addr = net.JoinHostPort(ips[0], port)
 		}
 		return (&net.Dialer{Timeout: ssrfDialTimeout}).DialContext(ctx, network, addr)
 	}
 	return t
-}()
+}
+
+// resolveNonPrivateAddr resolves host:port, rejects it if any address is
+// private, and returns the first address so the dial does not repeat the
+// lookup (which a rebinding DNS server could answer differently).
+func resolveNonPrivateAddr(ctx context.Context, addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse address %q: %w", addr, err)
+	}
+	resolveCtx, cancel := context.WithTimeout(ctx, ssrfDNSTimeout)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupHost(resolveCtx, host)
+	if err != nil {
+		return "", fmt.Errorf("dns resolution failed for %q: %w", host, err)
+	}
+	for _, ipStr := range ips {
+		if err := checkIPNotPrivate(ipStr); err != nil {
+			return "", fmt.Errorf("connection to %w", err)
+		}
+	}
+	if len(ips) == 0 {
+		return "", fmt.Errorf("dns returned no addresses for %q", host)
+	}
+	return net.JoinHostPort(ips[0], port), nil
+}
+
+// checkIPNotPrivate returns an error wrapping ErrSSRFBlocked when ipStr is a
+// loopback, private, link-local, unspecified or "this network" address.
+func checkIPNotPrivate(ipStr string) error {
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
+		return nil
+	}
+	// Check IPv4-mapped IPv6 addresses (e.g., ::ffff:10.0.0.1).
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return fmt.Errorf("private/internal address %s is not allowed: %w", ipStr, ErrSSRFBlocked)
+	}
+	// Block "this network" (0.0.0.0/8) — on Linux, addresses like 0.0.0.1
+	// can reach localhost services, bypassing the loopback check above.
+	if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
+		return fmt.Errorf("'this network' address %s is not allowed: %w", ipStr, ErrSSRFBlocked)
+	}
+	return nil
+}
+
+// canonicalHostPort returns u's host:port with the scheme's default port
+// filled in, matching the address http.Transport dials for it.
+func canonicalHostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "socks5", "socks5h":
+			port = "1080"
+		default:
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
 
 // imageHTTPClient is a shared HTTP client for image downloads, enabling TCP
 // connection reuse across multiple downloads from the same host.
@@ -904,7 +988,7 @@ func CheckURLNotPrivate(u *url.URL) error {
 	// Block known internal hostnames.
 	lower := strings.ToLower(host)
 	if lower == "localhost" || strings.HasSuffix(lower, ".local") {
-		return fmt.Errorf("requests to %q are not allowed", host)
+		return fmt.Errorf("requests to %q are not allowed: %w", host, ErrSSRFBlocked)
 	}
 
 	// Resolve and check IP addresses (with timeout to prevent DNS hang).
@@ -916,21 +1000,8 @@ func CheckURLNotPrivate(u *url.URL) error {
 		return fmt.Errorf("dns resolution failed for %q: %w", host, err)
 	}
 	for _, ipStr := range ips {
-		ip := net.ParseIP(ipStr)
-		if ip == nil {
-			continue
-		}
-		// Check IPv4-mapped IPv6 addresses (e.g., ::ffff:10.0.0.1)
-		if v4 := ip.To4(); v4 != nil {
-			ip = v4
-		}
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return fmt.Errorf("requests to private/internal address %s are not allowed", ipStr)
-		}
-		// Block "this network" (0.0.0.0/8) — on Linux, addresses like 0.0.0.1
-		// can reach localhost services, bypassing the loopback check above.
-		if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
-			return fmt.Errorf("requests to 'this network' address %s are not allowed", ipStr)
+		if err := checkIPNotPrivate(ipStr); err != nil {
+			return fmt.Errorf("requests to %w", err)
 		}
 	}
 	return nil
