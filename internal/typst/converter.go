@@ -34,13 +34,17 @@ import (
 // or aborts the whole PDF.
 //
 // The mapping:
-//   - headings → `= Heading` (function form inside containers)
+//   - headings → `= Heading <label>` (function form inside containers), the
+//     label carrying the heading's HTML id, namespaced by chapter
 //   - emphasis/strong/strikethrough → #emph[…], #strong[…], #strike[…]
 //   - code spans → `code` (or #raw("…") when the code contains a backtick)
 //   - fenced/indented code → ```lang … ``` raw blocks
-//   - links → #link("url")[text]; images → #image("path", alt: "…")
+//   - links → #link("url")[text], or #link(<label>)[text] inside the book;
+//     images → #image("path", alt: "…")
 //   - lists/blockquotes/tables → #list, #enum, #quote, #table
 //   - footnotes → #footnote[…]
+//   - $…$ and $$…$$ math → Typst math (latexmath.go)
+//   - raw HTML → the few elements with a typographic meaning (html.go)
 type MarkdownToTypstConverter struct {
 	// ResolveImage maps an image destination, as written in the Markdown, to
 	// the path Typst should load. Returning ok=false renders the image's alt
@@ -127,6 +131,8 @@ type typstRenderer struct {
 	w            typstWriter
 	resolveImage func(string) (string, bool)
 	warn         func(key, msg string, args ...any)
+	// htmlBlocks caches rendered HTML blocks; see renderHTMLBlock.
+	htmlBlocks map[*ast.HTMLBlock]htmlBlockOutput
 }
 
 // renderChapter renders one chapter, preceded by its title when it has no
@@ -183,7 +189,7 @@ func (r *typstRenderer) emitsBlock(n ast.Node) bool {
 	case *extast.FootnoteList, *ast.LinkReferenceDefinition:
 		return false
 	case *ast.HTMLBlock:
-		return htmlBlockText(n, r.src) != ""
+		return r.renderHTMLBlock(n).text != ""
 	}
 	return true
 }
@@ -214,8 +220,9 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 	case *ast.List:
 		r.renderList(n)
 	case *ast.HTMLBlock:
-		// Raw HTML has no Typst equivalent; keep its text, drop the tags.
-		r.prose(htmlBlockText(n, r.src))
+		out := r.renderHTMLBlock(n)
+		r.w.raw(out.text)
+		r.w.afterCall = out.afterCall
 	case *extast.Table:
 		r.renderTable(n)
 	default:
@@ -333,34 +340,27 @@ func blockLines(n ast.Node, src []byte) string {
 	return b.String()
 }
 
-// htmlBlockText returns the visible text of a raw HTML block: comments are
-// dropped entirely, other tags are stripped and entities decoded.
-func htmlBlockText(n *ast.HTMLBlock, src []byte) string {
-	var b strings.Builder
-	lines := n.Lines()
-	for i := 0; i < lines.Len(); i++ {
-		seg := lines.At(i)
-		b.Write(seg.Value(src))
-	}
-	if n.HasClosure() {
-		b.Write(n.ClosureLine.Value(src))
-	}
-	s := htmlCommentPattern.ReplaceAllString(b.String(), "")
-	s = htmlTagPattern.ReplaceAllString(s, "")
-	return strings.Join(strings.Fields(html.UnescapeString(s)), " ")
-}
-
-var (
-	htmlCommentPattern = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
-	htmlTagPattern     = regexp.MustCompile(`<(?:[^>"']|"[^"]*"|'[^']*')*>`)
-	htmlBreakPattern   = regexp.MustCompile(`(?i)^<br\s*/?>$`)
-)
-
 // ---- Inlines ----
 
 func (r *typstRenderer) renderInlineChildren(n ast.Node) {
-	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+	r.renderInlineRange(n.FirstChild(), nil)
+}
+
+// renderInlineRange renders the inline nodes from first up to, not
+// including, stop (nil: to the last sibling). Inline HTML is handled here
+// because an element spans several sibling nodes: its opening tag, its
+// content and its closing tag.
+func (r *typstRenderer) renderInlineRange(first, stop ast.Node) {
+	for c := first; c != nil && c != stop; {
+		if raw, ok := c.(*ast.RawHTML); ok {
+			next := r.renderRawHTML(raw)
+			// An element's closing tag lies before stop, so next never
+			// skips past it.
+			c = next
+			continue
+		}
 		r.renderInline(c)
+		c = c.NextSibling()
 	}
 }
 
@@ -414,17 +414,6 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 		r.w.text(r.source(string(n.Label(r.src))))
 		r.w.raw("]")
 		r.w.afterCall = true
-	case *ast.RawHTML:
-		// Inline HTML has no Typst equivalent. A line break tag keeps its
-		// meaning; every other tag is dropped while the text around it stays.
-		var b strings.Builder
-		for i := 0; i < n.Segments.Len(); i++ {
-			seg := n.Segments.At(i)
-			b.Write(seg.Value(r.src))
-		}
-		if htmlBreakPattern.MatchString(strings.TrimSpace(b.String())) {
-			r.w.call("#linebreak()")
-		}
 	case *extast.TaskCheckBox:
 		if n.IsChecked {
 			r.w.text("☑ ")
@@ -461,14 +450,8 @@ func (r *typstRenderer) renderCodeSpan(n *ast.CodeSpan) {
 			b.Write(c.Value)
 		}
 	}
-	code := strings.ReplaceAll(r.source(b.String()), "\n", " ")
-	if code != "" && !strings.Contains(code, "`") {
-		// Typst inline raw text is verbatim up to the next backtick.
-		r.w.raw("`" + code + "`")
-		r.w.afterCall = false
-		return
-	}
-	r.w.call("#raw(" + typstString(code) + ")")
+	// Typst inline raw text is verbatim up to the next backtick.
+	r.writeInlineCode(r.source(b.String()))
 }
 
 func (r *typstRenderer) renderLink(n *ast.Link) {

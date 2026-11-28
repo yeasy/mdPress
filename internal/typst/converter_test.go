@@ -58,7 +58,7 @@ func TestConvertBlocks(t *testing.T) {
 			"#table(\n  columns: 3,\n  align: (left, right, center,),\n  table.header([a], [b], [c], ),\n  [1], [2], [], \n)",
 		},
 		{"html comment dropped", "<!-- note to self -->\n\ntext", "text"},
-		{"html block keeps its text", "<div align=\"center\">Hi &amp; bye</div>", "Hi & bye"},
+		{"html block keeps its text", "<div class=\"x\">Hi &amp; bye</div>", "Hi & bye"},
 		{"link reference definition", "[x]: https://e.com\n\ntext", "text"},
 	}
 	for _, tt := range tests {

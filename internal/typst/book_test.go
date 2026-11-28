@@ -201,7 +201,15 @@ func compileTypst(t *testing.T, body string) {
 	if err := os.WriteFile(typ, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.CommandContext(context.Background(), "typst", "compile", typ, filepath.Join(dir, "doc.pdf")).CombinedOutput(); err != nil {
+	compileTypstFile(t, dir, typ, body)
+}
+
+// compileTypstFile compiles the Typst file typ, whose content is body, with
+// dir as the project root.
+func compileTypstFile(t *testing.T, dir, typ, body string) {
+	t.Helper()
+	requireTypst(t)
+	if out, err := exec.CommandContext(context.Background(), "typst", "compile", "--root", dir, typ, filepath.Join(dir, "doc.pdf")).CombinedOutput(); err != nil {
 		t.Fatalf("typst compile failed: %v\n%s\n--- document ---\n%s", err, out, body)
 	}
 }

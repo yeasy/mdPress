@@ -94,6 +94,9 @@ func TestRewriteTypstImagePaths(t *testing.T) {
 		{"fenced code untouched", "```md\n![a](nope.png)\n```", "```md\n![a](nope.png)\n```"},
 		{"indented code untouched", "    ![a](nope.png)", "    ![a](nope.png)"},
 		{"code span untouched", "`![a](nope.png)`", "`![a](nope.png)`"},
+		// <img> in raw HTML resolves like a Markdown image.
+		{"html image", `<p align="center"><img src="../images/pic.png"></p>`, `<p align="center"><img src="/images/pic.png"></p>`},
+		{"missing html image becomes its alt text", `<img src="nope.png" alt="a-b">`, "a&#45;b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
