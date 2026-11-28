@@ -24,7 +24,7 @@ const standaloneJS = `
     system: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>'
   };
 
-  var themeLabels = { light: 'Light', dark: 'Dark', system: 'System' };
+  var themeLabels = { light: __ui.themeLight, dark: __ui.themeDark, system: __ui.themeSystem };
   var currentTheme = localStorage.getItem(THEME_KEY) || 'system';
 
   function applyTheme(t) {
@@ -33,7 +33,7 @@ const standaloneJS = `
     var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : '');
     themeBtn.innerHTML = themeSvgs[t];
-    themeBtn.title = 'Theme: ' + themeLabels[t] + ' (click to toggle)';
+    themeBtn.title = __ui.themeTitle.replace('%s', themeLabels[t]);
     themeBtn.classList.add('icon-rotating');
     setTimeout(function() { themeBtn.classList.remove('icon-rotating'); }, 300);
   }
@@ -436,8 +436,8 @@ const standaloneJS = `
 
       var copyBtn = document.createElement('button');
       copyBtn.className = 'code-copy-btn';
-      copyBtn.title = 'Copy code';
-      copyBtn.setAttribute('aria-label', 'Copy code');
+      copyBtn.title = __ui.copyCode;
+      copyBtn.setAttribute('aria-label', __ui.copyCode);
 
       // SVG clipboard icon
       var clipboardSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
@@ -802,6 +802,29 @@ const standaloneJS = `
 
   function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
+  function escapeText(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // highlightText escapes text for HTML and wraps every case-insensitive
+  // occurrence of needle in <mark>. The match runs on the raw text and each
+  // piece is escaped afterwards: matching the escaped text instead let a
+  // query such as "amp" or "lt" land inside an entity and print
+  // "&<mark>amp</mark>;" as literal garbage.
+  function highlightText(text, needle) {
+    if (!needle) return escapeText(text);
+    var re = new RegExp(escapeRe(needle), 'gi');
+    var out = '';
+    var last = 0;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      if (m[0] === '') { re.lastIndex++; continue; }
+      out += escapeText(text.slice(last, m.index)) + '<mark>' + escapeText(m[0]) + '</mark>';
+      last = m.index + m[0].length;
+    }
+    return out + escapeText(text.slice(last));
+  }
+
   var searchTimer = null;
   searchInput.addEventListener('input', function() {
     searchFocusIdx = -1;
@@ -830,9 +853,23 @@ const standaloneJS = `
         }
       });
 
+      // The result for a body-text match is the section it sits in: the
+      // nearest heading at or before it in document order. closest() only
+      // looks at ancestors, and a paragraph is never inside its heading, so
+      // every body match used to resolve to the top of the chapter.
+      var headings = content.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
+      var headingIdx = -1;
       var seen = new Set();
       var node;
       while ((node = walker.nextNode()) && results.length < 50) {
+        while (headingIdx + 1 < headings.length) {
+          var nextH = headings[headingIdx + 1];
+          if (nextH.contains(node) || (nextH.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+            headingIdx++;
+          } else {
+            break;
+          }
+        }
         var text = node.textContent;
         if (!re.test(text)) { re.lastIndex = 0; continue; }
         re.lastIndex = 0;
@@ -843,8 +880,7 @@ const standaloneJS = `
           var e = Math.min(text.length, match.index + query.length + 40);
           var excerpt = (s > 0 ? '…' : '') + text.slice(s, e) + (e < text.length ? '…' : '');
 
-          // Find the nearest heading as the result title.
-          var nearH = node.parentElement ? node.parentElement.closest('h1,h2,h3,h4') : null;
+          var nearH = headingIdx >= 0 ? headings[headingIdx] : null;
           var itemTitle  = nearH ? nearH.textContent : (chapter.querySelector('.chapter-content h1, .chapter-content h2, .chapter-content h3') || {textContent: chapter.id}).textContent;
           var targetId   = nearH ? nearH.id : chapter.id;
 
@@ -858,14 +894,13 @@ const standaloneJS = `
       }
     });
 
-    searchCountLabel.textContent = results.length + ' results' + (results.length >= 50 ? ' (showing first 50)' : '');
+    searchCountLabel.textContent = (results.length === 1 ? __ui.resultsOne : __ui.results.replace('%d', results.length)) + (results.length >= 50 ? __ui.capped : '');
 
     if (!results.length) {
-      searchResultsList.innerHTML = '<div class="search-no-results"><div class="search-no-results-title">No results found</div><div class="search-no-results-text">Try different keywords or check the spelling</div></div>';
+      searchResultsList.innerHTML = '<div class="search-no-results"><div class="search-no-results-title">' + escapeText(__ui.noResults) + '</div><div class="search-no-results-text">' + escapeText(__ui.noResultsHint) + '</div></div>';
       return;
     }
 
-    var re2 = new RegExp('(' + escapeRe(query) + ')', 'gi');
     results.forEach(function(r, i) {
       var div = document.createElement('div');
       div.className = 'search-result';
@@ -887,7 +922,7 @@ const standaloneJS = `
 
       var excerpt = document.createElement('div');
       excerpt.className = 'search-result-excerpt';
-      excerpt.innerHTML = r.excerpt.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(re2, '<mark>$1</mark>');
+      excerpt.innerHTML = highlightText(r.excerpt, query);
 
       div.appendChild(titleContainer);
       div.appendChild(excerpt);

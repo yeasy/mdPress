@@ -39,6 +39,7 @@ var sitePageHead = `<!DOCTYPE html>
 {{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='75' font-size='75' font-weight='bold' fill='%234285f4'>📚</text></svg>">{{end}}
 {{if .SitemapLink}}<link rel="sitemap" type="application/xml" href="{{.SitemapLink}}">{{end}}
 <link rel="stylesheet" href="{{.StylesheetLink}}">
+{{if .KaTeXStylesheet}}<link rel="stylesheet" href="{{.KaTeXStylesheet}}">{{end}}
 `
 
 // siteBaseCSS is the site-wide stylesheet, written once per build to
@@ -465,9 +466,6 @@ html.dark .content p:has(> a:only-child > img:only-child) + p:has(> em:only-chil
   border: 1px solid #e1e4e8;
   border-radius: 4px;
   padding: 12px 14px;
-}
-.content .math[data-mdpress-asset-error] {
-  border-bottom: 1px dotted #b26a00;
 }
 .content .asset-error {
   display: block;
@@ -1257,7 +1255,7 @@ var sitePageBody = `<script>
           <span>{{.UIsearchPlaceholder}}</span>
           <kbd>{{.UIsearchKbd}}</kbd>
         </button>
-        <div class="theme-toggle" aria-label="Theme switcher">
+        <div class="theme-toggle" role="group" aria-label="{{.UIthemeSwitcher}}">
           <button type="button" data-theme="light" title="{{.UIlightMode}}" aria-label="{{.UIlightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
           <button type="button" data-theme="system" title="{{.UIsystemDefault}}" aria-label="{{.UIsystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
           <button type="button" data-theme="dark" title="{{.UIdarkMode}}" aria-label="{{.UIdarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
@@ -1308,8 +1306,7 @@ var sitePageBody = `<script>
     searchMatched: "{{.UIsearchMatched}}",
     copy: "{{.UIcopy}}",
     copied: "{{.UIcopied}}",
-    assetsMermaidFailed: "{{.UIassetsMermaidFailed}}",
-    assetsKatexFailed: "{{.UIassetsKatexFailed}}"
+    assetsMermaidFailed: "{{.UIassetsMermaidFailed}}"
   };
   /* The only genuinely per-page state.  It stays inline — and is read by the
      shared script below — so that the ~55 KB of behavior can be one cached
@@ -1544,6 +1541,11 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
     var esc = CSS.escape ? CSS.escape(navFile) : navFile.replace(/[!"#$%&'()*+,.\/:;<=>?@\[\\\]^{|}~]/g, '\\$&');
     navLinksByCurrentFile = Array.from(document.querySelectorAll('.nav-item[data-file="' + esc + '"]'));
     navChapterLinks = Array.from(document.querySelectorAll('.nav-chapter[data-file="' + esc + '"]'));
+    // aria-current follows the page shown, across client-side navigation.
+    document.querySelectorAll('.nav-chapter[aria-current]').forEach(function(link) {
+      link.removeAttribute('aria-current');
+    });
+    navChapterLinks.forEach(function(link) { link.setAttribute('aria-current', 'page'); });
     navHeadingLinks = Array.from(document.querySelectorAll('.nav-heading[data-file="' + esc + '"]'));
     headings = Array.from(document.querySelectorAll('.content h1[id], .content h2[id], .content h3[id], .content h4[id], .content h5[id], .content h6[id]'));
   }
@@ -2035,55 +2037,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
     });
   }
 
-  // ensureKaTeX loads KaTeX and triggers auto-render when math elements are found.
-  // Called on initial load and after each client-side navigation.
-  function ensureKaTeX() {
-    if (!document.querySelector('.math')) return;
-
-    function runKaTeX() {
-      if (typeof renderMathInElement !== 'function') return;
-      try {
-        // Render only the spans the Markdown stage marked as math, so literal
-        // dollars in prose (a price such as "$8/$40") are never paired up.
-        var katexRoot = document.querySelector('.content') || document.body;
-        katexRoot.querySelectorAll('.math').forEach(function(el) {
-          renderMathInElement(el, {
-            delimiters: [
-              {left: '$$', right: '$$', display: true},
-              {left: '$',  right: '$',  display: false}
-            ],
-            throwOnError: false
-          });
-        });
-      } catch (e) {
-        console.warn('[mdpress] KaTeX render failed', e);
-      }
-    }
-
-    if (typeof renderMathInElement === 'function') { runKaTeX(); return; }
-
-    function mathFailed() {
-      markAssetFailure('.math', __ui.assetsKatexFailed, false);
-    }
-
-    // Load KaTeX CSS if not already loaded.
-    if (!document.querySelector('link[data-mdpress-katex-css]')) {
-      var link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = '` + utils.KaTeXCSSURL + `';
-      link.integrity = '` + utils.KaTeXCSSSRI + `';
-      link.crossOrigin = 'anonymous';
-      link.referrerPolicy = 'no-referrer';
-      link.dataset.mdpressKatexCss = 'true';
-      link.addEventListener('error', mathFailed, { once: true });
-      document.head.appendChild(link);
-    }
-
-    loadCDNScript('katex', '` + utils.KaTeXJSURL + `', '` + utils.KaTeXJSSRI + `', function() {
-      loadCDNScript('katexAutoRender', '` + utils.KaTeXAutoRenderURL + `', '` + utils.KaTeXAutoRenderSRI + `', runKaTeX, mathFailed);
-    }, mathFailed);
-  }
-
   function getClientNavigation(anchor) {
     if (!anchor || !anchor.href) return null;
     try {
@@ -2175,7 +2128,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
     // run before the new frame is painted (inside startViewTransition).
     updateActiveNavigation();
     ensureMermaid();
-    ensureKaTeX();
 
     if (window.innerWidth <= 768) {
       sidebar.classList.remove('open');
@@ -2284,7 +2236,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
   if (window.__wrapTables) window.__wrapTables(mainContent);
   updateActiveNavigation();
   ensureMermaid();
-  ensureKaTeX();
 
   // Bring the active sidebar item into view once layout is final. The pass
   // above runs before the external stylesheet has necessarily applied, so
@@ -2328,7 +2279,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
         setupHeadingObserver();
         updateActiveNavigation();
         ensureMermaid();
-        ensureKaTeX();
         // Restore scroll position so the reader stays where they were.
         window.scrollTo({ top: savedScroll, behavior: 'auto' });
       })
@@ -2587,6 +2537,25 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
     var activeIdx = -1;
     var debounceTimer = null;
 
+    // A heading record ships as a pointer into its page's record (i), its
+    // fragment (h) and the [o, e) range of its snippet in the page text, so
+    // the index does not repeat page text once per heading. Rebuild the full
+    // record once, so the search below sees exactly what it always has.
+    function expandSearchIndex(data) {
+      if (!Array.isArray(data)) return [];
+      for (var n = 0; n < data.length; n++) {
+        var rec = data[n];
+        if (typeof rec.i === 'number' && data[rec.i]) {
+          var page = data[rec.i];
+          rec.f = (page.f || '') + '#' + (rec.h || '');
+          rec.p = page.t || '';
+          rec.x = rec.e ? (page.x || '').slice(rec.o || 0, rec.e) : (rec.t || '');
+        }
+        if (typeof rec.x !== 'string') rec.x = '';
+      }
+      return data;
+    }
+
     function loadIndex() {
       if (searchIndex) return Promise.resolve(searchIndex);
       // Remember the failure instead of refetching on every keystroke; under
@@ -2596,8 +2565,8 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       }).then(function(data) {
-        searchIndex = data;
-        return data;
+        searchIndex = expandSearchIndex(data);
+        return searchIndex;
       }).catch(function(err) {
         // Reject rather than resolving with an empty index. Swallowing this
         // meant that opening _book/index.html straight off disk — where the
@@ -2831,12 +2800,26 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
       var start = Math.max(0, idx - 40);
       var end = Math.min(text.length, idx + needle.length + 80);
       var snippet = (start > 0 ? '\u2026' : '') + text.slice(start, end) + (end < text.length ? '\u2026' : '');
-      // Highlight matches — escape both snippet and query so HTML entities
-      // in the query (e.g. & -> &amp;) still match their escaped counterparts.
-      var escaped = escapeHTML(snippet);
-      var escapedNeedle = escapeHTML(needle);
-      var re = new RegExp('(' + escapedNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
-      return escaped.replace(re, '<mark>$1</mark>');
+      return highlightText(snippet, needle);
+    }
+
+    // highlightText escapes text for HTML and wraps every case-insensitive
+    // occurrence of needle in <mark>. The match runs on the raw text and each
+    // piece is escaped afterwards: matching the escaped text instead let a
+    // query such as "amp" or "lt" land inside an entity and print
+    // "&<mark>amp</mark>;" as literal garbage.
+    function highlightText(text, needle) {
+      if (!needle) return escapeHTML(text);
+      var re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      var out = '';
+      var last = 0;
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        if (m[0] === '') { re.lastIndex++; continue; }
+        out += escapeHTML(text.slice(last, m.index)) + '<mark>' + escapeHTML(m[0]) + '</mark>';
+        last = m.index + m[0].length;
+      }
+      return out + escapeHTML(text.slice(last));
     }
 
     function doSearch() {

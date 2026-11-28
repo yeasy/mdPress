@@ -166,14 +166,28 @@ func TestEpubWithMathIsSelfContained(t *testing.T) {
 			t.Errorf("%s is packaged, but the book runs no JavaScript", name)
 		}
 	}
-	var fonts int
+	// Only the families these formulas draw with ship: upright KaTeX_Main and
+	// italic KaTeX_Math. Every formula used to pull in all twenty faces.
+	var fonts []string
 	for name := range entries {
 		if strings.HasPrefix(name, "OEBPS/katex/fonts/") {
-			fonts++
+			fonts = append(fonts, strings.TrimPrefix(name, "OEBPS/katex/fonts/"))
 		}
 	}
-	if fonts < 20 {
-		t.Errorf("packaged %d KaTeX fonts, want the full set", fonts)
+	if len(fonts) != 6 {
+		t.Errorf("packaged %d KaTeX fonts %v, want the 4 KaTeX_Main and 2 KaTeX_Math faces", len(fonts), fonts)
+	}
+	for _, f := range fonts {
+		if !strings.HasPrefix(f, "KaTeX_Main-") && !strings.HasPrefix(f, "KaTeX_Math-") {
+			t.Errorf("packaged unused font %s", f)
+		}
+	}
+	// And the stylesheet names no font that is not packaged.
+	css := string(entries["OEBPS/katex/katex.min.css"])
+	for _, m := range regexp.MustCompile(`url\((fonts/[^)]+)\)`).FindAllStringSubmatch(css, -1) {
+		if _, ok := entries["OEBPS/katex/"+m[1]]; !ok {
+			t.Errorf("katex.min.css references %s, which is not packaged", m[1])
+		}
 	}
 
 	chapter := string(entries["OEBPS/math.xhtml"])
@@ -213,8 +227,8 @@ func TestEpubWithoutMathPackagesNoKaTeX(t *testing.T) {
 	}
 }
 
-// TestEpubMathChapterRemoteResourceProperty: math no longer says anything
-// about a chapter's manifest properties — nothing is scripted once the
+// TestEpubMathChapterRemoteResourceProperty: math makes a chapter "mathml"
+// (KaTeX output carries MathML) but never "scripted" once the
 // formulas are pre-rendered. "remote-resources" is decided on its own, and a
 // math chapter still needs it when an image download failed and the build
 // degraded to the original URL.
@@ -229,8 +243,8 @@ func TestEpubMathChapterRemoteResourceProperty(t *testing.T) {
 	opf := gen.generateOPF(chapters, nil, nil, nil)
 
 	for _, want := range []string{
-		`href="both.xhtml" media-type="application/xhtml+xml" properties="remote-resources"`,
-		`href="mathonly.xhtml" media-type="application/xhtml+xml"/>`,
+		`href="both.xhtml" media-type="application/xhtml+xml" properties="mathml remote-resources"`,
+		`href="mathonly.xhtml" media-type="application/xhtml+xml" properties="mathml"/>`,
 	} {
 		if !strings.Contains(opf, want) {
 			t.Errorf("manifest is missing %s:\n%s", want, opf)

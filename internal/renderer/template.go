@@ -571,44 +571,17 @@ const htmlTemplate = `<!DOCTYPE html>
   </div>
   {{end}}
 
-  <!-- Mermaid: auto-detect and load only when diagrams are present -->
+  <!-- Mermaid: loaded only when diagrams are present, version-pinned and
+       integrity-checked. Math needs no script: it is typeset during the
+       build, so the PDF never waits on a CDN for a formula. -->
   <script>
   if (document.querySelector('.mermaid')) {
     var s = document.createElement('script');
     s.src = '{{MERMAID_CDN_URL}}';
+    s.integrity = '{{MERMAID_SRI}}';
+    s.crossOrigin = 'anonymous';
+    s.referrerPolicy = 'no-referrer';
     s.onload = function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}}); };
-    document.body.appendChild(s);
-  }
-  </script>
-
-  <!-- KaTeX: auto-detect and load only when math formulas are present -->
-  <script>
-  if (document.querySelector('.math')) {
-    var link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = '{{KATEX_CSS_URL}}';
-    document.head.appendChild(link);
-    var s = document.createElement('script');
-    s.src = '{{KATEX_JS_URL}}';
-    s.onload = function() {
-      var ar = document.createElement('script');
-      ar.src = '{{KATEX_AUTO_RENDER_URL}}';
-      ar.onload = function() {
-        // Render only the spans the Markdown stage marked as math. Scanning
-        // whole chapters paired any two literal dollars in prose (a price
-        // such as "$8/$40") into a formula.
-        document.querySelectorAll('.math').forEach(function(el) {
-          renderMathInElement(el, {
-            delimiters: [
-              {left: '$$', right: '$$', display: true},
-              {left: '$',  right: '$',  display: false}
-            ],
-            throwOnError: false
-          });
-        });
-      };
-      document.body.appendChild(ar);
-    };
     document.body.appendChild(s);
   }
   </script>

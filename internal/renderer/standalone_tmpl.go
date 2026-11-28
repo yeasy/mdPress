@@ -29,33 +29,35 @@ const standaloneHTMLHead = `<!DOCTYPE html>
 const standaloneHTMLMiddle = `  </style>
 </head>
 <body>
+  <a href="#main-content" class="skip-link">{{.UI.SkipToContent}}</a>
+
   <!-- Reading progress bar -->
   <div id="reading-progress"></div>
 
   <!-- Top toolbar -->
   <header class="toolbar">
-    <button class="toolbar-btn icon-only" id="btn-sidebar" title="Toggle table of contents" aria-label="Toggle table of contents">☰</button>
+    <button class="toolbar-btn icon-only" id="btn-sidebar" title="{{.UI.ToggleTOC}}" aria-label="{{.UI.ToggleTOC}}" aria-controls="left-sidebar">☰</button>
     <a class="toolbar-brand" href="#">{{.Title}}</a>
-    <button class="toolbar-btn" id="btn-search" title="Full-text search (⌘K / Ctrl+K)" aria-label="Search">🔍 Search</button>
-    <button class="toolbar-btn icon-only" id="btn-theme" title="Toggle theme" aria-label="Toggle theme">🌙</button>
+    <button class="toolbar-btn" id="btn-search" title="{{.UI.SearchTitle}}" aria-label="{{.UI.Search}}">🔍 {{.UI.Search}}</button>
+    <button class="toolbar-btn icon-only" id="btn-theme" title="{{.UI.ToggleTheme}}" aria-label="{{.UI.ToggleTheme}}">🌙</button>
   </header>
 
   <!-- Mobile sidebar overlay -->
   <div class="sidebar-overlay" id="sidebar-overlay"></div>
 
   <!-- Left sidebar: global TOC sidebar -->
-  <nav id="left-sidebar">
+  <nav id="left-sidebar" aria-label="{{.UI.TableOfContents}}">
     <div id="sidebar-nav">
       {{.SidebarHTML}}
     </div>
   </nav>
 
   <!-- Center: main content area -->
-  <main id="main-content">
+  <main id="main-content" tabindex="-1">
     {{if .HasCover}}
     <!-- Cover hero: synthesized from book metadata (excluded from search/TOC).
          Titles use <div> so they never enter the document outline. -->
-    <section class="cover-hero" aria-label="Book cover">
+    <section class="cover-hero" aria-label="{{.UI.BookCover}}">
       <div class="cover-hero-inner">
         {{if .CoverImage}}<img class="cover-hero-image" src="{{.CoverImage}}" alt="">{{end}}
         {{if .Title}}<div class="cover-hero-title">{{.Title}}</div>{{end}}
@@ -78,13 +80,13 @@ const standaloneHTMLMiddle = `  </style>
       <nav class="chapter-nav">
         {{if .PrevTitle}}
         <a href="#{{.PrevID}}" class="nav-prev">
-          <div class="nav-label">← Previous chapter</div>
+          <div class="nav-label">{{$.UI.PrevChapter}}</div>
           <div class="nav-title">{{.PrevTitle}}</div>
         </a>
         {{end}}
         {{if .NextTitle}}
         <a href="#{{.NextID}}" class="nav-next">
-          <div class="nav-label">Next chapter →</div>
+          <div class="nav-label">{{$.UI.NextChapter}}</div>
           <div class="nav-title">{{.NextTitle}}</div>
         </a>
         {{end}}
@@ -95,35 +97,50 @@ const standaloneHTMLMiddle = `  </style>
   </main>
 
   <!-- Right sidebar: current page TOC -->
-  <nav id="right-toc-nav">
-    <div class="toc-title">On this page</div>
+  <nav id="right-toc-nav" aria-label="{{.UI.OnThisPage}}">
+    <div class="toc-title">{{.UI.OnThisPage}}</div>
     <div id="toc-list" class="toc-list"></div>
   </nav>
 
   <!-- Search dialog -->
-  <div id="search-overlay" class="search-dialog">
+  <div id="search-overlay" class="search-dialog" role="dialog" aria-modal="true" aria-label="{{.UI.Search}}">
     <div class="search-box">
       <input
         id="search-input"
         type="text"
         class="search-input"
-        placeholder="Search documents... (press ESC to close)"
+        placeholder="{{.UI.SearchPlaceholder}}"
+        aria-label="{{.UI.Search}}"
         autocomplete="off"
       >
-      <div class="search-count-label" id="search-count-label"></div>
+      <div class="search-count-label" id="search-count-label" aria-live="polite"></div>
       <div class="search-results-list" id="search-results-list"></div>
     </div>
   </div>
 
   <!-- Image lightbox -->
-  <div class="img-lightbox" id="img-lightbox" role="dialog" aria-modal="true" aria-label="Image preview">
+  <div class="img-lightbox" id="img-lightbox" role="dialog" aria-modal="true" aria-label="{{.UI.ImagePreview}}">
     <img id="img-lightbox-src" src="" alt="">
   </div>
 
   <!-- Back to top -->
-  <button id="back-to-top" aria-label="Back to top">↑</button>
+  <button id="back-to-top" aria-label="{{.UI.BackToTop}}">↑</button>
 
   <script>
+  // Interface labels in the book's language.
+  var __ui = {
+    themeLight: "{{.UI.ThemeLight}}",
+    themeDark: "{{.UI.ThemeDark}}",
+    themeSystem: "{{.UI.ThemeSystem}}",
+    themeTitle: "{{.UI.ThemeTitle}}",
+    copyCode: "{{.UI.CopyCode}}",
+    resultsOne: "{{.UI.SearchResultsOne}}",
+    results: "{{.UI.SearchResults}}",
+    capped: "{{.UI.SearchCapped}}",
+    noResults: "{{.UI.NoResults}}",
+    noResultsHint: "{{.UI.NoResultsHint}}",
+    mermaidFailed: "{{.UI.MermaidFailed}}"
+  };
 `
 
 // standaloneHTMLTail completes the main JavaScript block and adds CDN-loaded scripts.
@@ -192,7 +209,7 @@ const standaloneHTMLTail = `  </script>
     s.referrerPolicy = 'no-referrer';
     s.addEventListener('load', function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}}); }, { once: true });
     s.addEventListener('error', function() {
-      mdpressAssetFailure('.mermaid', 'Diagram not rendered: the Mermaid library could not be loaded (offline, or the CDN is blocked). Its source is shown below.');
+      mdpressAssetFailure('.mermaid', __ui.mermaidFailed);
     }, { once: true });
     document.body.appendChild(s);
   }

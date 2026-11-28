@@ -42,6 +42,7 @@ type standaloneData struct {
 	CSS         template.CSS
 	Chapters    []standaloneChapter
 	SidebarHTML template.HTML
+	UI          standaloneUI
 }
 
 // standaloneChapter stores chapter rendering data (with prev/next navigation).
@@ -113,10 +114,15 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		navChapters[i].Content = content
 		navChapters[i].Headings = remapHeadings(navChapters[i].Headings, mapping)
 	}
+	// Cross-chapter links can only be resolved once every chapter's ids are
+	// known: a link may point forward into a chapter not yet namespaced.
+	for i := range navChapters {
+		navChapters[i].Content = namespacer.ResolveLinks(navChapters[i].Content)
+	}
 
 	// Convert chapter data and pre-compute prev/next navigation info.
 	chapters := make([]standaloneChapter, 0, len(navChapters))
-	hasMath := false
+	var mathMarkup strings.Builder
 	for i, ch := range navChapters {
 		chID := ch.ID
 		if chID == "" {
@@ -154,7 +160,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			hasMath = true
+			mathMarkup.WriteString(content)
 		}
 
 		chapters = append(chapters, standaloneChapter{
@@ -191,8 +197,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 	// The KaTeX stylesheet carries ~390 KB of base64 fonts, so it is only
 	// worth its weight when the book has a formula to typeset.
-	if hasMath {
-		mathCSS, err := katexInlineStylesheet()
+	if mathMarkup.Len() > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}
@@ -225,6 +231,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		CSS:         template.CSS(cssBuilder.String()),
 		Chapters:    chapters,
 		SidebarHTML: template.HTML(r.buildSidebar(navChapters)),
+		UI:          standaloneUIFor(r.config.Book.Language),
 	}
 
 	var result strings.Builder

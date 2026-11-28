@@ -3,16 +3,17 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
 	"html/template"
 	"log/slog"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -235,6 +236,15 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// must run after the static/ copy, which is where a favicon may live.
 	branding := g.resolveBranding(assets)
 
+	// Typeset every formula now, as the ePub and single-file HTML do. The site
+	// used to fetch KaTeX from a CDN in the reader's browser: offline and
+	// strict-CSP readers got raw LaTeX, everyone else a reflow once it ran.
+	// The stylesheet and the fonts the formulas use ship as site assets.
+	katexStylesheet, err := renderSiteMath(flatPages, outputDir)
+	if err != nil {
+		return err
+	}
+
 	// The stylesheet and the site script are written once and linked, so a
 	// reader downloads them for the first page and the browser serves the rest
 	// from cache.
@@ -259,7 +269,9 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		// them inlined) are published here, resolved against the chapter that
 		// wrote them and contained within the project.
 		pageContent = assets.ExtractLocalFiles(pageContent, page.Filename, g.BookRoot, chapterSourceDir(page))
-		extracted[i] = pageContent
+		// Formulas are left out of the search index: KaTeX markup is the
+		// glyphs, a MathML twin and the LaTeX source, none of it words.
+		extracted[i] = stripKaTeX(pageContent)
 		var prevLink, nextLink, prevTitle, nextTitle string
 		if i > 0 {
 			prevLink = flatPages[i-1].Filename
@@ -291,10 +303,9 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
-			Description:      extractDescription(pageContent),
+			Description:      extractDescription(stripKaTeX(pageContent)),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
-			CSS:              g.CSS,
 			SidebarHTML:      sidebarHTML,
 			HomeLink:         relativeSiteHref(page.Filename, "index.html"),
 			SitemapLink:      sitemapLink,
@@ -304,6 +315,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			NextTitle:        nextTitle,
 			EditLink:         g.editPageLink(page),
 			StylesheetLink:   relativeSiteHref(page.Filename, shared.stylesheet),
+			KaTeXStylesheet:  relativeSiteHref(page.Filename, katexStylesheet),
 			ScriptLink:       relativeSiteHref(page.Filename, shared.script),
 			ActiveFile:       page.Filename,
 			HeadTitle:        siteHeadTitle(page.Title, g.Meta.Title),
@@ -365,10 +377,9 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
-			Description:      firstNonEmpty(g.Meta.Description, extractDescription(firstContent)),
+			Description:      firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent))),
 			Breadcrumbs:      nil,
 			Content:          firstContent,
-			CSS:              g.CSS,
 			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
@@ -376,6 +387,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			NextTitle:        nextTitle,
 			EditLink:         g.editPageLink(firstPage),
 			StylesheetLink:   shared.stylesheet,
+			KaTeXStylesheet:  katexStylesheet,
 			ScriptLink:       shared.script,
 			ActiveFile:       "index.html",
 			NavFile:          firstPage.Filename,
@@ -406,21 +418,21 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// requires fully-qualified URLs, so the file is only written when the
 	// public base URL of the site is configured via output.site_url.
 	if len(flatPages) > 0 && hasSitemap {
-		base := strings.TrimRight(strings.TrimSpace(g.Meta.SiteURL), "/")
-		lastMod := time.Now().Format("2006-01-02")
 		var sm strings.Builder
 		sm.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 		sm.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
-		fmt.Fprintf(&sm, "  <url><loc>%s/</loc><lastmod>%s</lastmod><priority>1.0</priority></url>\n",
-			template.HTMLEscapeString(base), lastMod)
+		// <loc> is the same string the page declares as canonical and og:url.
+		// The root serves the first chapter, so it shares that page's date.
+		fmt.Fprintf(&sm, "  <url><loc>%s</loc>%s<priority>1.0</priority></url>\n",
+			template.HTMLEscapeString(g.canonicalURL("")), g.sitemapLastMod(flatPages[0]))
 		for i, page := range flatPages {
 			// The first chapter is what index.html serves, so listing its own
 			// URL as well would submit the same page to crawlers twice.
 			if i == 0 {
 				continue
 			}
-			fmt.Fprintf(&sm, "  <url><loc>%s/%s</loc><lastmod>%s</lastmod></url>\n",
-				template.HTMLEscapeString(base), template.HTMLEscapeString(page.Filename), lastMod)
+			fmt.Fprintf(&sm, "  <url><loc>%s</loc>%s</url>\n",
+				template.HTMLEscapeString(g.canonicalURL(page.Filename)), g.sitemapLastMod(page))
 		}
 		sm.WriteString("</urlset>\n")
 		if err := os.WriteFile(filepath.Join(outputDir, "sitemap.xml"), []byte(sm.String()), 0o644); err != nil {
@@ -464,13 +476,18 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				Text:     plainText,
 				Path:     pathStr,
 			})
-			entries = append(entries, searchEntriesForHeadings(page, plainText)...)
+			entries = append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
 		}
-		indexJSON, err := json.Marshal(entries)
-		if err != nil {
+		// The index is fetched as JSON and never inlined into HTML, so the
+		// encoder's default \u003c-style escaping of <, > and & only adds
+		// bytes: five per character in an index full of code samples.
+		var indexJSON bytes.Buffer
+		enc := json.NewEncoder(&indexJSON)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(entries); err != nil {
 			return fmt.Errorf("failed to marshal search index: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), indexJSON, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), bytes.TrimSuffix(indexJSON.Bytes(), []byte("\n")), 0o644); err != nil {
 			return fmt.Errorf("failed to write search-index.json: %w", err)
 		}
 	}
@@ -512,7 +529,6 @@ type pageData struct {
 	Description      string // First ~160 chars of plain text for meta description.
 	Breadcrumbs      []breadcrumb
 	Content          string
-	CSS              string
 	SidebarHTML      string
 	HomeLink         string
 	SitemapLink      string
@@ -525,7 +541,11 @@ type pageData struct {
 	// to this page.
 	StylesheetLink string
 	ScriptLink     string
-	ActiveFile     string
+	// KaTeXStylesheet links the packaged KaTeX stylesheet when the book has
+	// a formula anywhere; every page links it so client-side navigation into
+	// a page with math finds it already loaded.
+	KaTeXStylesheet string
+	ActiveFile      string
 	// NavFile is the chapter filename the sidebar should highlight. It differs
 	// from ActiveFile only on index.html, which re-serves the first chapter.
 	NavFile string
@@ -590,50 +610,87 @@ type pageData struct {
 	UInavToggle      string
 	UIbreadcrumb     string
 	UIpageNavigation string
+	UIthemeSwitcher  string
 	// Shown in place of a diagram or formula when its third-party library
 	// could not be fetched (offline reader, blocked CDN, failed SRI check).
 	UIassetsMermaidFailed string
-	UIassetsKatexFailed   string
 }
 
+// searchEntry is one record of search-index.json.
+//
+// A page record carries the page's text (t, f, x, p). A heading record only
+// points into its page's record: i is that record's index, h the heading's
+// fragment, and o/e the UTF-16 offsets of its snippet in the page text (the
+// unit JavaScript strings are indexed in). The browser rebuilds f, p and x
+// from them when the index loads. Heading records used to repeat up to 500
+// characters of page text each, which made them 62% of the file.
 type searchEntry struct {
 	Title    string `json:"t"`
-	Filename string `json:"f"`
-	Text     string `json:"x"`
-	Path     string `json:"p"`
+	Filename string `json:"f,omitempty"`
+	Text     string `json:"x,omitempty"`
+	Path     string `json:"p,omitempty"`
+	// Heading records only.
+	Page     *int   `json:"i,omitempty"`
+	Fragment string `json:"h,omitempty"`
+	Start    int    `json:"o,omitempty"`
+	End      int    `json:"e,omitempty"`
 }
 
-func searchEntriesForHeadings(page SiteChapter, plainText string) []searchEntry {
+// searchEntriesForHeadings returns one compact record per heading of page,
+// whose own record sits at pageIndex in the index and carries plainText.
+//
+// Headings are located in document order, each search starting where the
+// previous heading was found, so a heading whose title also appears earlier
+// in the prose (an introduction that names every section, say) gets the
+// snippet under the heading rather than the mention above it.
+func searchEntriesForHeadings(page SiteChapter, plainText string, pageIndex int) []searchEntry {
 	entries := make([]searchEntry, 0)
-	// Convert to rune slice once for safe UTF-8 slicing across all headings.
-	runeText := []rune(plainText)
+	cursor := 0 // byte offset in plainText
 	var walk func([]SiteNavHeading)
 	walk = func(items []SiteNavHeading) {
 		for _, item := range items {
 			if item.ID != "" {
-				// Include only a short snippet around the heading to avoid
-				// duplicating the entire page text for every heading entry.
-				snippet := item.Title
-				if idx := strings.Index(plainText, item.Title); idx >= 0 {
-					runeIdx := utf8.RuneCountInString(plainText[:idx])
-					end := runeIdx + utf8.RuneCountInString(item.Title) + searchSnippetExtraRunes
-					if end > len(runeText) {
-						end = len(runeText)
+				entry := searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID}
+				idx := -1
+				if item.Title != "" {
+					if rel := strings.Index(plainText[cursor:], item.Title); rel >= 0 {
+						idx = cursor + rel
+					} else {
+						idx = strings.Index(plainText, item.Title)
 					}
-					snippet = string(runeText[runeIdx:end])
 				}
-				entries = append(entries, searchEntry{
-					Title:    item.Title,
-					Filename: page.Filename + "#" + item.ID,
-					Text:     snippet,
-					Path:     page.Title,
-				})
+				if idx >= 0 {
+					// Include only a short snippet after the heading.
+					end := idx + len(item.Title)
+					for n := 0; n < searchSnippetExtraRunes && end < len(plainText); n++ {
+						_, size := utf8.DecodeRuneInString(plainText[end:])
+						end += size
+					}
+					entry.Start = utf16Len(plainText[:idx])
+					entry.End = entry.Start + utf16Len(plainText[idx:end])
+					cursor = idx + len(item.Title)
+				}
+				entries = append(entries, entry)
 			}
 			walk(item.Children)
 		}
 	}
 	walk(page.Headings)
 	return entries
+}
+
+// utf16Len is the length of s in UTF-16 code units, the unit JavaScript's
+// String.prototype.slice counts in.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 func firstNonEmpty(values ...string) string {
@@ -809,7 +866,51 @@ func (g *SiteGenerator) canonicalURL(filename string) string {
 	if filename == "" || filename == "index.html" {
 		return base + "/"
 	}
-	return base + "/" + filename
+	return base + "/" + escapeURLPath(filename)
+}
+
+// sitemapLastMod returns the <lastmod> element for a page, or "" to omit it.
+//
+// It used to be the build date for every page, so each rebuild told crawlers
+// the whole site had changed and two builds of the same sources differed.
+// SOURCE_DATE_EPOCH wins when set (reproducible builds); otherwise the date is
+// when the page's Markdown source last changed. A page with no source on disk
+// (the generated glossary) gets no <lastmod>, which the protocol allows,
+// rather than a date that is not true.
+func (g *SiteGenerator) sitemapLastMod(page SiteChapter) string {
+	const element = "<lastmod>%s</lastmod>"
+	if t, ok := sourceDateEpoch(); ok {
+		return fmt.Sprintf(element, t.Format("2006-01-02"))
+	}
+	src := strings.TrimSpace(page.SourcePath)
+	if src == "" || g.BookRoot == "" {
+		return ""
+	}
+	if !filepath.IsAbs(src) {
+		src = filepath.Join(g.BookRoot, filepath.FromSlash(src))
+	}
+	info, err := os.Stat(src)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return fmt.Sprintf(element, info.ModTime().UTC().Format("2006-01-02"))
+}
+
+// escapeURLPath percent-encodes each segment of a slash-separated path the
+// way RFC 3986 normalizes it (uppercase hex), so <link rel="canonical">,
+// og:url and the sitemap's <loc> all name a CJK or spaced page with one
+// byte-identical URL. They used to disagree: html/template encoded the
+// canonical href itself while og:url and the sitemap shipped raw UTF-8, and
+// crawlers treat the two spellings as different pages.
+func escapeURLPath(p string) string {
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		if decoded, err := url.PathUnescape(segment); err == nil {
+			segment = decoded
+		}
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
 }
 
 // themeRootVars extracts the custom-property declarations from the first

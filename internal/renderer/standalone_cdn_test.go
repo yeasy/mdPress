@@ -42,7 +42,7 @@ func TestStandaloneCDNFailureIsVisibleToTheReader(t *testing.T) {
 
 	for _, want := range []string{
 		"mdpressAssetFailure('.mermaid'",
-		"Diagram not rendered: the Mermaid library could not be loaded",
+		"图表未渲染：无法加载 Mermaid 库", // the test book is zh-CN; the notice is localized
 		".asset-error {",
 	} {
 		if !strings.Contains(html, want) {
