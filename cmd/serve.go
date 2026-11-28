@@ -15,8 +15,6 @@ import (
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/server"
-	"github.com/yeasy/mdpress/internal/source"
-	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 const (
@@ -97,90 +95,27 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	logger := initLogger()
 
-	// ========== 1. Resolve the input source ==========
-	var workDir string
-	var srcCleanup func() error
-
-	if inputSource != "" {
-		sourceOpts := source.Options{
-			Branch: buildBranch,
-			SubDir: buildSubDir,
-		}
-		src, err := source.Detect(inputSource, sourceOpts)
-		if err != nil {
-			return fmt.Errorf("failed to parse input source: %w", err)
-		}
-		// Record whether the resolved source is remote so the orchestrator can
-		// gate plugin execution from untrusted remote projects.
-		buildSourceIsRemote = src.Type() != "local"
-		srcCleanup = src.Cleanup
-
-		workDir, err = src.Prepare()
-		if err != nil {
-			return fmt.Errorf("failed to prepare source directory: %w", err)
-		}
-		logger.Info("Source directory is ready", slog.String("type", src.Type()), slog.String("dir", workDir))
-	} else {
-		// Default to the current directory (always a local source).
-		buildSourceIsRemote = false
-		var absErr error
-		workDir, absErr = filepath.Abs(".")
-		if absErr != nil {
-			return fmt.Errorf("failed to resolve current directory: %w", absErr)
-		}
+	// ========== 1. Resolve the source and load its config ==========
+	// Exactly as `build` does: the preview used to resolve the source on its
+	// own, ignored --subdir for a local project (previewing the parent
+	// directory instead) and silently accepted --branch without a source.
+	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
+	proj, err := openProject(req, logger)
+	if err != nil {
+		return err
 	}
+	defer proj.Close(logger)
+	workDir := proj.Dir
 
-	defer func() {
-		if srcCleanup != nil {
-			if err := srcCleanup(); err != nil {
-				logger.Debug("Failed to clean up source", slog.Any("error", err))
-			}
-		}
-	}()
-
-	// ========== 2. Load config (supports zero-config mode) ==========
+	// The config is reloaded on every rebuild, so edits to book.yaml and
+	// SUMMARY.md show up in the preview.
 	loadConfig := func() (*config.BookConfig, error) {
-		// An explicit --config wins over the source directory's own book.yaml.
-		sourceDir := ""
-		if inputSource != "" {
-			sourceDir = workDir
-		}
-		configPath, allowDiscovery := resolveConfigPath(sourceDir)
-		if !allowDiscovery && !utils.FileExists(configPath) {
-			return nil, errExplicitConfigMissing(configPath)
-		}
-
-		var cfg *config.BookConfig
-		var err error
-		if utils.FileExists(configPath) {
-			cfg, err = config.Load(configPath)
-		} else {
-			cfg, err = config.Discover(ctx, workDir)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to load or discover book config: %w", err)
-		}
-
-		// Handle explicit --summary flag.
-		if buildSummary != "" {
-			summaryPath, err := filepath.Abs(buildSummary)
-			if err != nil {
-				return nil, fmt.Errorf("failed to resolve summary path: %w", err)
-			}
-			chapters, err := config.ParseSummary(summaryPath)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
-			}
-			cfg.Chapters = chapters
-			slog.Default().Info("Loaded chapters from SUMMARY.md", slog.String("path", summaryPath), slog.Int("chapters", len(chapters)))
-		}
-
-		return cfg, nil
+		return proj.loadConfig(ctx, req, logger)
 	}
 
 	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 
 	// Resolve the output directory.
