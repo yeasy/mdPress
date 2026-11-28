@@ -52,6 +52,16 @@ func repoVersionLocations() []versionLocation {
 			pattern: regexp.MustCompile(`(?m)^> 版本: v(\S+)`),
 			what:    "document header",
 		},
+		{
+			path:    "docs/manual/en/book.yaml",
+			pattern: regexp.MustCompile(`(?m)^  version: "([^"]+)"`),
+			what:    "manual version (printed on its title page)",
+		},
+		{
+			path:    "docs/manual/zh/book.yaml",
+			pattern: regexp.MustCompile(`(?m)^  version: "([^"]+)"`),
+			what:    "manual version (printed on its title page)",
+		},
 	}
 }
 
