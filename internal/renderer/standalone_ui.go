@@ -112,7 +112,7 @@ var standaloneUIStrings = map[string]standaloneUI{
 		ImagePreview:      "画像プレビュー",
 		BackToTop:         "トップへ戻る",
 		CopyCode:          "コードをコピー",
-		MermaidFailed:     "図が表示されません：Mermaid ライブラリを読み込めませんでした（オフライン、または CDN がブロックされています）。以下は図のソースです。",
+		MermaidFailed:     "図は描画されていません：Mermaid ライブラリを読み込めませんでした（オフラインまたは CDN がブロックされています）。以下はソースです。",
 	},
 	"ko": {
 		SkipToContent:     "본문으로 건너뛰기",
@@ -128,7 +128,7 @@ var standaloneUIStrings = map[string]standaloneUI{
 		BookCover:         "표지",
 		PrevChapter:       "← 이전 장",
 		NextChapter:       "다음 장 →",
-		OnThisPage:        "이 페이지의 목차",
+		OnThisPage:        "이 페이지 목차",
 		SearchPlaceholder: "문서 검색… (ESC로 닫기)",
 		SearchResultsOne:  "결과 1개",
 		SearchResults:     "결과 %d개",

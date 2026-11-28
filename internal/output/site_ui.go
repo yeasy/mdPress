@@ -146,7 +146,7 @@ var uiStrings = map[string]map[string]string{
 		"search_match_path":     "chemin",
 		"search_match_text":     "texte",
 		"search_matched":        "Correspondance : %s",
-		"on_this_page":          "SUR CETTE PAGE",
+		"on_this_page":          "Sur cette page",
 		"edit_page":             "Modifier cette page",
 		"not_found_title":       "Page introuvable",
 		"not_found_home":        "Retour à l'accueil",
@@ -186,7 +186,7 @@ var uiStrings = map[string]map[string]string{
 		"search_match_path":     "path",
 		"search_match_text":     "text",
 		"search_matched":        "Matched: %s",
-		"on_this_page":          "ON THIS PAGE",
+		"on_this_page":          "On this page",
 		"edit_page":             "Edit this page",
 		"not_found_title":       "Page not found",
 		"not_found_home":        "Back to home",
@@ -213,45 +213,33 @@ var uiStrings = map[string]map[string]string{
 // Uses the shared pattern from pkg/utils to avoid duplication.
 var htmlTagPattern = utils.HTMLTagPattern
 
-// uiLocalized reports whether the site UI has a translation table covering
-// lang (exact or prefix match). English and an empty language count as
-// covered.
-func uiLocalized(lang string) bool {
-	lang = strings.ToLower(lang)
-	if lang == "" {
-		return true
-	}
-	if _, ok := uiStrings[lang]; ok {
-		return true
-	}
-	for prefix := range uiStrings {
-		if strings.HasPrefix(lang, prefix) {
-			return true
-		}
-	}
-	return false
+// uiLanguage reduces a book language tag such as "zh-Hans" or "pt_BR" to its
+// primary subtag, the key of uiStrings.
+func uiLanguage(lang string) string {
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(lang)), "-")
+	base, _, _ = strings.Cut(base, "_")
+	return base
 }
 
-// uiString returns the localized UI string for the given key and language.
+// uiLocalized reports whether the site UI has a translation table for lang.
+// English and an empty language count as covered.
+func uiLocalized(lang string) bool {
+	base := uiLanguage(lang)
+	if base == "" {
+		return true
+	}
+	_, ok := uiStrings[base]
+	return ok
+}
+
+// uiString returns the localized UI string for the given key and language,
+// falling back to English.
 func uiString(lang, key string) string {
-	lang = strings.ToLower(lang)
-	// Try exact match first, then prefix match, then fallback to English.
-	if m, ok := uiStrings[lang]; ok {
-		if v, ok := m[key]; ok {
-			return v
-		}
+	if v, ok := uiStrings[uiLanguage(lang)][key]; ok {
+		return v
 	}
-	// Try prefix match (e.g. "zh-hans" -> "zh").
-	for prefix, m := range uiStrings {
-		if strings.HasPrefix(lang, prefix) {
-			if v, ok := m[key]; ok {
-				return v
-			}
-		}
-	}
-	// Fallback to English.
-	if m, ok := uiStrings["en"]; ok {
-		return m[key]
+	if v, ok := uiStrings["en"][key]; ok {
+		return v
 	}
 	return key
 }
