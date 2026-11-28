@@ -154,6 +154,23 @@ exit 3
 	}
 }
 
+// An oversized reply line is reported by size, not as a JSON error.
+func TestPersistentPluginOversizedReply(t *testing.T) {
+	ep := newScriptPlugin(t, `#!/bin/sh
+case "$1" in
+--mdpress-info) echo '{"persistent":true}'; exit 0;;
+--mdpress-hooks) echo '["after_parse"]'; exit 0;;
+esac
+read -r line
+head -c 11534336 /dev/zero | tr '\0' a
+echo
+`)
+	_, err := runHook(t, ep)
+	if err == nil || !strings.Contains(err.Error(), "plugin output exceeded 10 MB") {
+		t.Fatalf("expected a size error, got %v", err)
+	}
+}
+
 func TestPersistentPluginCanceled(t *testing.T) {
 	ep := newScriptPlugin(t, `#!/bin/sh
 case "$1" in
