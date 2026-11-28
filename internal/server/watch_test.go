@@ -56,7 +56,7 @@ func dialTestWS(t *testing.T, srv *Server) *websocket.Conn {
 func readTerminalWSMessage(t *testing.T, conn *websocket.Conn) string {
 	t.Helper()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(eventTimeout)
 	for {
 		if err := conn.SetReadDeadline(deadline); err != nil {
 			t.Fatalf("failed to set read deadline: %v", err)
@@ -73,24 +73,57 @@ func readTerminalWSMessage(t *testing.T, conn *websocket.Conn) string {
 	}
 }
 
-// editUntilRebuild repeatedly edits mdPath (spaced beyond the debounce
-// window) until the build counter moves past prev. This absorbs the startup
-// race where an edit can land before the watcher has registered the
-// directory tree.
-func editUntilRebuild(t *testing.T, mdPath string, builds *atomic.Int32, prev int32) {
+// waitWatching blocks until the fsnotify watcher has registered every one of
+// dirs. Edits made before that are not guaranteed to be seen; edits made after
+// it are, so a test needs to make each edit only once.
+func waitWatching(t *testing.T, srv *Server, dirs ...string) {
+	t.Helper()
+	waitForCondition(t, eventTimeout, func() bool {
+		for _, dir := range dirs {
+			if _, ok := srv.watchedDirs.Load(dir); !ok {
+				return false
+			}
+		}
+		return true
+	}, fmt.Sprintf("watcher to register %v", dirs))
+}
+
+// waitBuildsSettled blocks until the build counter has not moved for longer
+// than the debounce window, i.e. every rebuild already scheduled has run.
+func waitBuildsSettled(t *testing.T, builds *atomic.Int32) {
+	t.Helper()
+	quiet := 2 * debounceInterval
+	deadline := time.Now().Add(eventTimeout)
+	last, since := builds.Load(), time.Now()
+	for time.Now().Before(deadline) {
+		if n := builds.Load(); n != last {
+			last, since = n, time.Now()
+		} else if time.Since(since) >= quiet {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("rebuilds never settled")
+}
+
+// editUntilRebuild edits mdPath once the watcher is watching its directory
+// and waits for the rebuild it triggers.
+//
+// It used to rewrite the file every two debounce windows until a build
+// happened, to absorb the race with the watcher's startup. Under load that
+// left a second edit in flight: its rebuild fired after the caller had taken
+// its "settled" snapshot, failing tests that assert nothing else rebuilds.
+// Waiting for the watcher to register the directory removes the race, so a
+// single edit is enough.
+func editUntilRebuild(t *testing.T, srv *Server, mdPath string, builds *atomic.Int32, prev int32) {
 	t.Helper()
 
-	deadline := time.Now().Add(10 * time.Second)
-	for builds.Load() == prev && time.Now().Before(deadline) {
-		content := fmt.Sprintf("# Chapter\n\nedit %d\n", time.Now().UnixNano())
-		if err := os.WriteFile(mdPath, []byte(content), 0o644); err != nil {
-			t.Fatalf("failed to edit source file: %v", err)
-		}
-		time.Sleep(2 * debounceInterval)
+	waitWatching(t, srv, filepath.Dir(mdPath))
+	content := fmt.Sprintf("# Chapter\n\nedit %d\n", time.Now().UnixNano())
+	if err := os.WriteFile(mdPath, []byte(content), 0o644); err != nil {
+		t.Fatalf("failed to edit source file: %v", err)
 	}
-	if builds.Load() == prev {
-		t.Fatal("watcher never picked up the source edit")
-	}
+	waitForCondition(t, eventTimeout, func() bool { return builds.Load() > prev }, "watcher to pick up the source edit")
 }
 
 func TestDebouncedRebuild_CoalescesRapidChanges(t *testing.T) {
@@ -104,12 +137,13 @@ func TestDebouncedRebuild_CoalescesRapidChanges(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	// Back to back: a sleep between the calls could itself outlast the
+	// debounce window on a loaded machine and split the burst.
 	for i := 0; i < 5; i++ {
 		srv.debouncedRebuild(ctx, fmt.Sprintf("ch%02d.md", i), ".md")
-		time.Sleep(10 * time.Millisecond)
 	}
 
-	waitForCondition(t, 5*time.Second, func() bool { return builds.Load() >= 1 }, "debounced rebuild to fire")
+	waitForCondition(t, eventTimeout, func() bool { return builds.Load() >= 1 }, "debounced rebuild to fire")
 
 	// No further rebuilds may fire once the burst has been coalesced.
 	time.Sleep(2 * debounceInterval)
@@ -269,7 +303,7 @@ func TestWatchFsnotify_AtomicSwapDoesNotRetrigger(t *testing.T) {
 	defer cancel()
 	go srv.watchFilesWithFsnotify(ctx)
 
-	editUntilRebuild(t, mdPath, &builds, 0)
+	editUntilRebuild(t, srv, mdPath, &builds, 0)
 
 	// The swap artifacts created by the rebuild (_book rename, _book.old,
 	// mdpress-serve-*.tmp) must not schedule further rebuilds: the count has
@@ -306,7 +340,8 @@ func TestWatchFsnotify_IgnoresGeneratedOutputDirs(t *testing.T) {
 	go srv.watchFilesWithFsnotify(ctx)
 
 	// Probe edit proves the watcher is active before asserting negatives.
-	editUntilRebuild(t, mdPath, &builds, 0)
+	editUntilRebuild(t, srv, mdPath, &builds, 0)
+	waitBuildsSettled(t, &builds)
 	probeBuilds := builds.Load()
 
 	// Create the artifacts serve/build produce inside the watched root.
@@ -328,7 +363,7 @@ func TestWatchFsnotify_IgnoresGeneratedOutputDirs(t *testing.T) {
 	}
 
 	// Sanity: a real source edit still triggers a rebuild.
-	editUntilRebuild(t, mdPath, &builds, probeBuilds)
+	editUntilRebuild(t, srv, mdPath, &builds, probeBuilds)
 }
 
 // TestWatchFsnotify_NewDirectoryIsWatched verifies the positive path of the
@@ -354,7 +389,7 @@ func TestWatchFsnotify_NewDirectoryIsWatched(t *testing.T) {
 	defer cancel()
 	go srv.watchFilesWithFsnotify(ctx)
 
-	editUntilRebuild(t, mdPath, &builds, 0)
+	editUntilRebuild(t, srv, mdPath, &builds, 0)
 
 	// Creating a regular directory triggers a rebuild (it may contain files).
 	prev := builds.Load()
@@ -362,12 +397,12 @@ func TestWatchFsnotify_NewDirectoryIsWatched(t *testing.T) {
 	if err := os.MkdirAll(newDir, 0o755); err != nil {
 		t.Fatalf("failed to create new dir: %v", err)
 	}
-	waitForCondition(t, 5*time.Second, func() bool { return builds.Load() > prev }, "rebuild after new directory")
+	waitForCondition(t, eventTimeout, func() bool { return builds.Load() > prev }, "rebuild after new directory")
 
 	// Let the directory-creation burst settle, then verify a file created
 	// inside the new directory is watched as well.
-	time.Sleep(2 * debounceInterval)
-	editUntilRebuild(t, filepath.Join(newDir, "ch02.md"), &builds, builds.Load())
+	waitBuildsSettled(t, &builds)
+	editUntilRebuild(t, srv, filepath.Join(newDir, "ch02.md"), &builds, builds.Load())
 }
 
 func TestWatchFilesPolling_TriggersRebuildOnChange(t *testing.T) {
@@ -461,12 +496,12 @@ func TestWatchFsnotify_DeletionTriggersRebuild(t *testing.T) {
 	defer cancel()
 	go srv.watchFilesWithFsnotify(ctx)
 
-	editUntilRebuild(t, keepPath, &builds, 0)
-	time.Sleep(2 * debounceInterval)
+	editUntilRebuild(t, srv, keepPath, &builds, 0)
+	waitBuildsSettled(t, &builds)
 
 	prev := builds.Load()
 	if err := os.Remove(dropPath); err != nil {
 		t.Fatalf("failed to remove chapter: %v", err)
 	}
-	waitForCondition(t, 5*time.Second, func() bool { return builds.Load() > prev }, "rebuild after chapter deletion")
+	waitForCondition(t, eventTimeout, func() bool { return builds.Load() > prev }, "rebuild after chapter deletion")
 }
