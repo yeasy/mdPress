@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -120,12 +122,36 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// Cross-chapter links can only be resolved once every chapter's ids are
 	// known: a link may point forward into a chapter not yet namespaced.
 	chapters := make([]templateChapter, len(parts.ChaptersHTML))
+	hasMath := false
 	for i, ch := range parts.ChaptersHTML {
+		content := namespacer.ResolveLinks(contents[i])
+		// Typeset math now, in Go, the way the ePub and single-file HTML do.
+		// The PDF used to fetch KaTeX from a CDN at print time, without an
+		// integrity check, and Chrome was never told to wait for it: a slow
+		// network printed raw LaTeX with no warning at all.
+		if strings.Contains(content, `class="math math-`) {
+			rendered, mathErrs := katex.RenderMathSpans(content)
+			for _, mathErr := range mathErrs {
+				slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
+					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
+			}
+			content = rendered
+			hasMath = true
+		}
 		chapters[i] = templateChapter{
 			Title:   ch.Title,
 			ID:      ch.ID,
-			Content: template.HTML(namespacer.ResolveLinks(contents[i])),
+			Content: template.HTML(content),
 		}
+	}
+	// The KaTeX stylesheet carries its fonts as data URIs, so only a book
+	// with a formula pays for it.
+	if hasMath {
+		mathCSS, err := katexInlineStylesheet()
+		if err != nil {
+			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
+		}
+		fullCSS = mathCSS + "\n" + fullCSS
 	}
 	tocHTML := namespacer.RemapTOC(parts.TOCHTML, r.config.Output.TOCMaxDepth)
 

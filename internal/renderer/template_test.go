@@ -13,6 +13,7 @@ import (
 func resolveTemplatePlaceholders(tmpl string) string {
 	r := strings.NewReplacer(
 		"{{MERMAID_CDN_URL}}", "https://cdn.example.com/mermaid.min.js",
+		"{{MERMAID_SRI}}", "sha384-test",
 		"{{KATEX_CSS_URL}}", "https://cdn.example.com/katex.min.css",
 		"{{KATEX_JS_URL}}", "https://cdn.example.com/katex.min.js",
 		"{{KATEX_AUTO_RENDER_URL}}", "https://cdn.example.com/auto-render.min.js",
@@ -425,22 +426,55 @@ func TestTemplateMermaidScript(t *testing.T) {
 	}
 }
 
-// TestTemplateKaTeXScript verifies KaTeX math formula support script
-func TestTemplateKaTeXScript(t *testing.T) {
-	if !strings.Contains(htmlTemplate, "document.querySelector('.math')") {
-		t.Error("htmlTemplate should check for math formulas")
+// TestTemplateNoClientSideKaTeX pins that the PDF template no longer loads
+// KaTeX from a CDN: the PDF generator never waited for it, so a slow network
+// printed raw LaTeX, and the scripts carried no integrity check.
+func TestTemplateNoClientSideKaTeX(t *testing.T) {
+	for _, banned := range []string{"{{KATEX_CSS_URL}}", "{{KATEX_JS_URL}}", "{{KATEX_AUTO_RENDER_URL}}", "renderMathInElement"} {
+		if strings.Contains(htmlTemplate, banned) {
+			t.Errorf("htmlTemplate still loads KaTeX client-side (%s)", banned)
+		}
 	}
-	if !strings.Contains(htmlTemplate, "{{KATEX_CSS_URL}}") {
-		t.Error("htmlTemplate should have KaTeX CSS URL placeholder")
+	// Every remaining CDN script is integrity-checked.
+	for _, want := range []string{"s.integrity = '{{MERMAID_SRI}}'", "s.crossOrigin = 'anonymous'"} {
+		if !strings.Contains(htmlTemplate, want) {
+			t.Errorf("Mermaid loader is missing %s", want)
+		}
 	}
-	if !strings.Contains(htmlTemplate, "{{KATEX_JS_URL}}") {
-		t.Error("htmlTemplate should have KaTeX JS URL placeholder")
+}
+
+// TestRender_MathTypesetAtBuildTime checks the assembled PDF document carries
+// finished KaTeX markup and its stylesheet with embedded fonts.
+func TestRender_MathTypesetAtBuildTime(t *testing.T) {
+	r, err := NewHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatalf("NewHTMLRenderer failed: %v", err)
 	}
-	if !strings.Contains(htmlTemplate, "{{KATEX_AUTO_RENDER_URL}}") {
-		t.Error("htmlTemplate should have KaTeX auto-render URL placeholder")
+	out, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
+		{Title: "M", ID: "m", Content: `<p><span class="math math-inline">$\frac{a}{b}$</span></p>`},
+	}})
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
 	}
-	if !strings.Contains(htmlTemplate, "renderMathInElement") {
-		t.Error("htmlTemplate should call renderMathInElement")
+	if strings.Contains(out, `class="math math-inline"`) {
+		t.Error("math span should have been replaced by KaTeX markup")
+	}
+	if !strings.Contains(out, `class="katex"`) || !strings.Contains(out, "<math") {
+		t.Error("rendered formula missing KaTeX HTML or MathML")
+	}
+	if !strings.Contains(out, "data:font/woff2;base64,") {
+		t.Error("KaTeX stylesheet with embedded fonts must be inlined")
+	}
+	if strings.Contains(out, "cdn.jsdelivr.net/npm/katex") {
+		t.Error("the PDF document must not reference the KaTeX CDN")
+	}
+
+	plain, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{{Title: "P", ID: "p", Content: `<p>x</p>`}}})
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	if strings.Contains(plain, "KaTeX_Main") {
+		t.Error("a book without math must not carry the KaTeX stylesheet")
 	}
 }
 
