@@ -68,6 +68,8 @@ type chapterPipeline struct {
 	// PluginManager is invoked at the AfterParse hook, allowing plugins to
 	// transform the HTML of each chapter after Markdown parsing.
 	PluginManager *plugin.Manager
+	// plantUML renders ```plantuml blocks; see chapter_plantuml.go.
+	plantUML plantUMLStage
 }
 
 // NewChapterPipeline creates a new chapter pipeline with the given configuration.
@@ -176,6 +178,7 @@ func (p *chapterPipeline) parseChaptersParallel(
 				mu.Unlock()
 
 				p.parseChapterWorker(job, imageOptions, chapters)
+				p.renderPlantUML(ctx, job)
 				resultsChan <- job
 			}
 		}()
@@ -325,6 +328,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	if err != nil {
 		return nil, err
 	}
+	issues = append(issues, p.plantUMLIssues(parsedChapters)...)
 
 	// Registration pass. Every heading, figure and table in the book is
 	// registered before any {{ref:...}} placeholder is replaced, so a

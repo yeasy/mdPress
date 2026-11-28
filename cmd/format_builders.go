@@ -665,6 +665,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		if i < len(bc.ChapterFiles) && bc.ChapterFiles[i] != "" {
 			chapterDir = filepath.Dir(bc.Config.ResolvePath(bc.ChapterFiles[i]))
 		}
+		md = typstPlantUML(ctx, bc.Config, md, bc.Logger)
 		md = rewriteTypstImagePaths(md, chapterDir, typstRoot, bc.Logger)
 
 		mdTrimmed := strings.TrimSpace(md)

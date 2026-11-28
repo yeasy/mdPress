@@ -1,0 +1,181 @@
+package cmd
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/markdown"
+)
+
+// installFakePlantUML puts a shell-script plantuml first on PATH (keeping the
+// system utilities the script needs) and clears PLANTUML_JAR. An empty body
+// leaves no renderer at all.
+func installFakePlantUML(t *testing.T, body string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake renderer is a shell script")
+	}
+	t.Setenv("MDPRESS_DISABLE_CACHE", "1")
+	t.Setenv("PLANTUML_JAR", "")
+	dir := t.TempDir()
+	if body == "" {
+		t.Setenv("PATH", dir)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plantuml"), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/bin"+string(os.PathListSeparator)+"/usr/bin")
+}
+
+const fakeSVGBody = `cat >/dev/null
+echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10px" onload="alert(1)"><text>drawn</text><script>alert(2)</script></svg>'`
+
+// plantUMLBook writes a three-chapter book; chapters one and three hold
+// three PlantUML blocks between them.
+func plantUMLBook(t *testing.T) *chapterPipeline {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"one.md":   "# One\n\n```plantuml\nAlice -> Bob\n```\n",
+		"two.md":   "# Two\n\nNo diagrams here.\n",
+		"three.md": "# Three\n\n```plantuml\nA -> B\n```\n\ntext\n\n```plantuml\nB -> C\n```\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.BookConfig{
+		Book: config.BookMeta{Title: "Diagrams"},
+		Chapters: []config.ChapterDef{
+			{Title: "One", File: "one.md"},
+			{Title: "Two", File: "two.md"},
+			{Title: "Three", File: "three.md"},
+		},
+	}
+	cfg.SetBaseDir(dir)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return newChapterPipeline(cfg, nil, markdown.NewParser(), nil, logger, nil)
+}
+
+func plantUMLIssuesOf(issues []projectIssue) []projectIssue {
+	var out []projectIssue
+	for _, issue := range issues {
+		if strings.HasPrefix(issue.Rule, "plantuml") {
+			out = append(out, issue)
+		}
+	}
+	return out
+}
+
+func TestPipelineRendersPlantUML(t *testing.T) {
+	installFakePlantUML(t, fakeSVGBody)
+	result, err := plantUMLBook(t).Process(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issues := plantUMLIssuesOf(result.Issues); len(issues) != 0 {
+		t.Errorf("unexpected PlantUML issues: %+v", issues)
+	}
+	all := ""
+	for _, ch := range result.Chapters {
+		all += ch.Content
+	}
+	if got := strings.Count(all, `<div class="plantuml-diagram"><svg`); got != 3 {
+		t.Errorf("rendered diagrams = %d, want 3:\n%s", got, all)
+	}
+	if strings.Contains(all, "language-plantuml") || strings.Contains(all, "alert") || strings.Contains(all, "<script") {
+		t.Errorf("unrendered or unsanitized diagram in output:\n%s", all)
+	}
+}
+
+// Without a renderer, the blocks stay code and the book gets exactly one
+// warning — not one per block — naming how to fix it.
+func TestPipelineWarnsOnceWithoutPlantUML(t *testing.T) {
+	installFakePlantUML(t, "")
+	result, err := plantUMLBook(t).Process(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := plantUMLIssuesOf(result.Issues)
+	if len(issues) != 1 {
+		t.Fatalf("PlantUML issues = %+v, want exactly one", issues)
+	}
+	got := issues[0]
+	if got.Rule != "plantuml-not-rendered" || got.File != "one.md" {
+		t.Errorf("issue = %+v", got)
+	}
+	for _, want := range []string{"3 PlantUML diagrams", "brew install plantuml", "plantuml.jar", "plantuml.server"} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("message lacks %q: %s", want, got.Message)
+		}
+	}
+	if !strings.Contains(result.Chapters[0].Content, "language-plantuml") {
+		t.Error("blocks should stay code blocks")
+	}
+}
+
+func TestPipelineReportsEachFailedDiagram(t *testing.T) {
+	installFakePlantUML(t, "cat >/dev/null\necho 'Syntax Error?' >&2\nexit 200")
+	result, err := plantUMLBook(t).Process(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := plantUMLIssuesOf(result.Issues)
+	if len(issues) != 3 {
+		t.Fatalf("issues = %+v, want one per failed diagram", issues)
+	}
+	if issues[0].File != "one.md" || issues[2].File != "three.md" || issues[0].Rule != "plantuml-render-failed" ||
+		!strings.Contains(issues[0].Message, "Syntax Error?") {
+		t.Errorf("issues = %+v", issues)
+	}
+}
+
+func TestPipelinePlantUMLHonorsCancellation(t *testing.T) {
+	installFakePlantUML(t, "cat >/dev/null\nexec sleep 30")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := plantUMLBook(t).Process(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("cancellation took %s", d)
+	}
+}
+
+func TestTypstPlantUMLEmbedsSVGImage(t *testing.T) {
+	installFakePlantUML(t, fakeSVGBody)
+	cfg := config.DefaultConfig()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	md := "# T\n\n```plantuml\nA -> B\n```\n\n```go\nx\n```\n"
+	got := typstPlantUML(context.Background(), cfg, md, logger)
+	const prefix = "![PlantUML diagram](data:image/svg+xml;base64,"
+	i := strings.Index(got, prefix)
+	if i < 0 || !strings.Contains(got, "```go\nx\n```") || strings.Contains(got, "```plantuml") {
+		t.Fatalf("typst markdown = %q", got)
+	}
+	payload := got[i+len(prefix):]
+	payload = payload[:strings.IndexByte(payload, ')')]
+	svg, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil || !strings.Contains(string(svg), "<text>drawn</text>") || strings.Contains(string(svg), "script") {
+		t.Errorf("embedded svg = %q, %v", svg, err)
+	}
+
+	installFakePlantUML(t, "")
+	if out := typstPlantUML(context.Background(), cfg, md, logger); out != md {
+		t.Errorf("without a renderer the markdown must be unchanged, got %q", out)
+	}
+}
