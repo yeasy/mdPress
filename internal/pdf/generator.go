@@ -345,6 +345,9 @@ type Generator struct {
 	coverPage               bool // Page one is full-bleed cover artwork.
 	metadata                DocumentMetadata
 
+	// browser, when set, is a shared Chrome to print in (see WithBrowser).
+	browser *Browser
+
 	// disableTOCPageCache turns off remembering TOC page numbers between
 	// builds (see toc_cache.go).
 	disableTOCPageCache bool
@@ -837,52 +840,12 @@ func (g *Generator) generateFromURL(ctx context.Context, pageURL string, outputP
 // meant Ctrl+C could not touch it — the interrupt was recorded, the render ran
 // to completion regardless, and only then did the CLI print "build canceled".
 func (g *Generator) generateFromSource(ctx context.Context, src documentSource, outputPath string) error {
-	chromePath, err := resolveChromiumPath()
-	if err != nil {
-		return fmt.Errorf("resolve Chrome path: %w", err)
+	sess, err := g.openRenderSession(ctx)
+	if sess == nil {
+		return err
 	}
-
-	runtimeDirs, err := prepareChromiumRuntimeDirs()
-	if err != nil {
-		return fmt.Errorf("failed to prepare Chrome runtime directories: %w", err)
-	}
-	defer runtimeDirs.cleanup()
-
-	var chromeOutput syncBuffer
-	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, chromiumAllocatorOptions(chromePath, runtimeDirs, &chromeOutput)...)
-	defer allocCancel()
-
-	browserCtx, ctxCancel := chromedp.NewContext(allocCtx)
-	defer ctxCancel()
-
-	// Start the browser and its tab up front, under a cancel that lives as
-	// long as this function. chromedp allocates the browser on the first Run
-	// and ties the browser's lifetime to that Run's context, so a deadline here
-	// killed the whole browser g.timeout after startup: a book that needed
-	// longer died mid-print with a bare "context canceled" — no deadline of its
-	// own had expired, so nothing could name the limit — and the second print
-	// pass found nothing to talk to. Bound the wait rather than the browser; the
-	// goroutine ends when browserCtx is canceled on return.
-	startErr := make(chan error, 1)
-	go func() { startErr <- chromedp.Do(browserCtx) }()
-	startTimer := time.NewTimer(g.timeout)
-	defer startTimer.Stop()
-	select {
-	case err = <-startErr:
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-startTimer.C:
-		err = &printTimeoutError{stage: "starting Chrome", limit: g.timeout}
-	}
-
-	// Remember which process chromedp started so a hard exit — a user pressing
-	// Ctrl+C a second time — can take Chrome down with it instead of leaving a
-	// headless browser running against a book nobody is waiting for.
-	if err == nil {
-		if release := trackBrowser(browserCtx); release != nil {
-			defer release()
-		}
-	}
+	defer sess.close()
+	browserCtx := sess.tabCtx
 
 	cachePath := g.tocPageCachePath(outputPath)
 	firstHTML := src.html
@@ -914,17 +877,20 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 		// leave those escapes in place. generatePDFViaChromeCLI re-wraps the
 		// path in a url.URL, which would then double-encode % as %25 and break
 		// the fallback for paths containing spaces or non-ASCII characters.
-		if u, parseErr := url.Parse(src.url); parseErr == nil && u.Scheme == "file" {
-			if fallbackErr := generatePDFViaChromeCLI(ctx, chromePath, runtimeDirs, u.Path, outputPath); fallbackErr == nil {
+		//
+		// Not with a shared browser: a second Chrome cannot use the profile
+		// directory the shared one holds open.
+		if u, parseErr := url.Parse(src.url); parseErr == nil && u.Scheme == "file" && !sess.shared {
+			if fallbackErr := generatePDFViaChromeCLI(ctx, sess.chromePath, sess.runtimeDirs, u.Path, outputPath); fallbackErr == nil {
 				g.stampMetadataFile(outputPath)
 				return nil
 			}
 		}
-		details := strings.TrimSpace(chromeOutput.String())
+		details := strings.TrimSpace(sess.output.String())
 		if details != "" {
-			return fmt.Errorf("failed to generate PDF with Chrome at %q: %w\nchrome output:\n%s", chromePath, err, details)
+			return fmt.Errorf("failed to generate PDF with Chrome at %q: %w\nchrome output:\n%s", sess.chromePath, err, details)
 		}
-		return fmt.Errorf("failed to generate PDF with Chrome at %q: %w", chromePath, err)
+		return fmt.Errorf("failed to generate PDF with Chrome at %q: %w", sess.chromePath, err)
 	}
 
 	pdfBuf = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath, func() ([]byte, error) {
