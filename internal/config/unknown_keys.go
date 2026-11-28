@@ -35,10 +35,15 @@ func (u UnknownKey) Hint() string {
 // FindUnknownKeys parses data as a generic document and walks it against the
 // BookConfig type, collecting keys with no matching field.
 func FindUnknownKeys(data []byte) []UnknownKey {
-	var doc map[string]any
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	doc, err := parseYAMLDocument(data)
+	if err != nil {
 		return nil // a parse error is reported by the caller's own unmarshal
 	}
+	return findUnknownKeys(doc)
+}
+
+// findUnknownKeys is FindUnknownKeys for an already parsed document.
+func findUnknownKeys(doc *yaml.Node) []UnknownKey {
 	var found []UnknownKey
 	walkUnknownKeys(doc, reflect.TypeOf(BookConfig{}), "", map[reflect.Type]bool{}, &found)
 	return found
@@ -46,7 +51,7 @@ func FindUnknownKeys(data []byte) []UnknownKey {
 
 // walkUnknownKeys compares one mapping level against a struct type and
 // recurses into nested mappings.
-func walkUnknownKeys(node map[string]any, t reflect.Type, prefix string, seen map[reflect.Type]bool, out *[]UnknownKey) {
+func walkUnknownKeys(node *yaml.Node, t reflect.Type, prefix string, seen map[reflect.Type]bool, out *[]UnknownKey) {
 	// Self-referential types (ChapterDef.Sections) would recurse forever, and
 	// re-checking the same shape adds nothing.
 	if seen[t] {
@@ -56,7 +61,7 @@ func walkUnknownKeys(node map[string]any, t reflect.Type, prefix string, seen ma
 	defer delete(seen, t)
 
 	known := yamlFields(t)
-	for key, value := range node {
+	forEachMappingPair(node, func(key string, value *yaml.Node) {
 		field, ok := known[key]
 		if !ok {
 			// An exact match one level down beats sibling edit-distance:
@@ -72,36 +77,40 @@ func walkUnknownKeys(node map[string]any, t reflect.Type, prefix string, seen ma
 				Path:       prefix + key,
 				Suggestion: suggestion,
 			})
-			continue
+			return
 		}
 		descend(value, field.Type, prefix+key+".", seen, out)
-	}
+	})
 }
 
 // descend follows a value into nested mappings and sequences.
-func descend(value any, ft reflect.Type, prefix string, seen map[reflect.Type]bool, out *[]UnknownKey) {
+func descend(value *yaml.Node, ft reflect.Type, prefix string, seen map[reflect.Type]bool, out *[]UnknownKey) {
 	for ft.Kind() == reflect.Pointer {
 		ft = ft.Elem()
 	}
-	switch typed := value.(type) {
-	case map[string]any:
+	value = resolveYAMLNode(value)
+	if value == nil {
+		return
+	}
+	switch value.Kind {
+	case yaml.MappingNode:
 		if ft.Kind() == reflect.Struct {
-			walkUnknownKeys(typed, ft, prefix, seen, out)
+			walkUnknownKeys(value, ft, prefix, seen, out)
 		}
-	case []any:
+	case yaml.SequenceNode:
 		if ft.Kind() != reflect.Slice {
 			return
 		}
 		elem := ft.Elem()
-		for ft.Kind() == reflect.Pointer {
+		for elem.Kind() == reflect.Pointer {
 			elem = elem.Elem()
 		}
 		if elem.Kind() != reflect.Struct {
 			return
 		}
-		for _, item := range typed {
-			if m, ok := item.(map[string]any); ok {
-				walkUnknownKeys(m, elem, prefix, seen, out)
+		for _, item := range value.Content {
+			if item = resolveYAMLNode(item); item != nil && item.Kind == yaml.MappingNode {
+				walkUnknownKeys(item, elem, prefix, seen, out)
 			}
 		}
 	}

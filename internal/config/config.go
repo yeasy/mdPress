@@ -356,27 +356,20 @@ func Load(path string) (*BookConfig, error) {
 		return nil, fmt.Errorf("config file exceeds size limit during read (%d bytes; max %d)", len(data), maxConfigSize)
 	}
 
-	cfg := DefaultConfig()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
+	cfg, unknown, err := decodeConfig(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse config file: %w (check the YAML syntax in %s)", err, path)
 	}
-	// Remember which keys the document actually carried. Unmarshalling happens
-	// over DefaultConfig, so afterwards nothing in cfg can tell a value the
-	// user wrote from one mdpress supplied; every later "did they configure
-	// this?" decision reads cfg.IsSet instead.
-	cfg.setKeys = collectSetKeys(data)
 	// A key mdpress does not recognize is almost always a typo or wrong
 	// nesting, and silently dropping it is the worst outcome: the user edits
 	// book.yaml, rebuilds, sees no change, and has nothing to go on. Report it
 	// as a warning rather than an error so an unknown key never breaks a build
 	// that used to work.
-	if unknown := FindUnknownKeys(data); len(unknown) > 0 {
-		for _, key := range unknown {
-			slog.Warn("unknown key in config file; it will be ignored",
-				slog.String("config", path),
-				slog.String("key", key.Path),
-				slog.String("hint", key.Hint()))
-		}
+	for _, key := range unknown {
+		slog.Warn("unknown key in config file; it will be ignored",
+			slog.String("config", path),
+			slog.String("key", key.Path),
+			slog.String("hint", key.Hint()))
 	}
 
 	// Resolve the config base directory.
@@ -416,6 +409,30 @@ func (c *BookConfig) BaseDir() string {
 // It is primarily useful for tests and for constructing configs in memory.
 func (c *BookConfig) SetBaseDir(dir string) {
 	c.baseDir = dir
+}
+
+// decodeConfig parses a book.yaml document once and reads everything Load
+// needs from the one node tree: the config itself (decoded over
+// DefaultConfig), which keys the document actually carried, and the keys
+// mdpress does not recognize.
+func decodeConfig(data []byte) (*BookConfig, []UnknownKey, error) {
+	doc, err := parseYAMLDocument(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg := DefaultConfig()
+	if resolveYAMLNode(doc) == nil {
+		return cfg, nil, nil // an empty document configures nothing
+	}
+	if err := doc.Decode(cfg); err != nil {
+		return nil, nil, err
+	}
+	// Remember which keys the document actually carried. Decoding happens
+	// over DefaultConfig, so afterwards nothing in cfg can tell a value the
+	// user wrote from one mdpress supplied; every later "did they configure
+	// this?" decision reads cfg.IsSet instead.
+	cfg.setKeys = collectSetKeys(doc)
+	return cfg, findUnknownKeys(doc), nil
 }
 
 // detectAuxFiles auto-detects GLOSSARY.md and LANGS.md in the base directory
