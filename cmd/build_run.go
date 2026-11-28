@@ -260,22 +260,34 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	// The cover HTML is passed as the content payload so plugins can inspect it.
 	hook(plugin.PhaseBeforeRender, coverHTML)
 
-	// The PDF and the standalone HTML are single self-contained documents;
-	// they share one copy of the chapters with links and images resolved for
-	// that. The other formats take the chapters as processed.
-	var singlePageParts *renderer.RenderParts
-	if needsSingleDocument(formats) {
-		singlePageChapters, err := book.singleDocumentChapters(ctx, cfg, logger)
+	// The PDF and the standalone HTML are single documents: cross-chapter
+	// links point inside the document. The standalone HTML embeds its local
+	// images; the PDF has Chrome load them from the book root. The other
+	// formats take the chapters as processed.
+	var singlePageParts, pdfParts *renderer.RenderParts
+	singleDocParts := func(chapters []renderer.ChapterHTML) *renderer.RenderParts {
+		return &renderer.RenderParts{
+			CoverHTML:    coverHTML,
+			TOCHTML:      tocHTML,
+			ChaptersHTML: chapters,
+			CustomCSS:    customCSS,
+		}
+	}
+	if containsBuildFormat(formats, "html") {
+		chapters, err := book.singleDocumentChapters(ctx, cfg, logger)
 		if err != nil {
 			progress.Fail()
 			return buildCanceledOr(ctx, err)
 		}
-		singlePageParts = &renderer.RenderParts{
-			CoverHTML:    coverHTML,
-			TOCHTML:      tocHTML,
-			ChaptersHTML: singlePageChapters,
-			CustomCSS:    customCSS,
+		singlePageParts = singleDocParts(chapters)
+	}
+	if containsBuildFormat(formats, "pdf") {
+		chapters, err := book.pdfDocumentChapters(ctx, cfg, logger)
+		if err != nil {
+			progress.Fail()
+			return buildCanceledOr(ctx, err)
 		}
+		pdfParts = singleDocParts(chapters)
 	}
 
 	// Invoke the AfterRender hook after HTML assembly is complete.
@@ -298,6 +310,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 		Config:          cfg,
 		Theme:           orchestrator.Theme,
 		SinglePageParts: singlePageParts,
+		PDFParts:        pdfParts,
 		ChaptersHTML:    book.Chapters,
 		ChapterFiles:    book.ChapterFiles,
 		ChapterMarkdown: book.ChapterMarkdown,
@@ -401,16 +414,18 @@ func (b *builtBook) appendGlossary(glossaryHTML, glossaryMarkdown string) {
 }
 
 // singleDocumentChapters returns the chapters as one self-contained document
-// (the standalone HTML and the PDF) needs them: cross-chapter links point
-// inside the document and local images are embedded as data URIs.
+// (the standalone HTML) needs them: cross-chapter links point inside the
+// document and local images are embedded as data URIs.
 func (b *builtBook) singleDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
 	return embedChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
 }
 
-// needsSingleDocument reports whether any requested format is built from the
-// single self-contained document.
-func needsSingleDocument(formats []string) bool {
-	return containsBuildFormat(formats, "pdf") || containsBuildFormat(formats, "html")
+// pdfDocumentChapters returns the chapters as the PDF's single document needs
+// them: cross-chapter links point inside the document and local images are
+// URLs on the PDF generator's local server, which serves the book root (see
+// pdfAssetChapterImages).
+func (b *builtBook) pdfDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
+	return pdfAssetChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
 }
 
 // buildCanceledOr reports the cancellation when ctx is done, and err otherwise:

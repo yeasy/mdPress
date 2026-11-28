@@ -34,10 +34,15 @@ const (
 type buildContext struct {
 	Config *config.BookConfig
 	Theme  *theme.Theme
-	// SinglePageParts is the single self-contained document the PDF and the
-	// standalone HTML are rendered from, with images embedded. It is nil when
-	// neither format was requested.
+	// SinglePageParts is the single self-contained document the standalone
+	// HTML is rendered from, with images embedded. It is nil when html was
+	// not requested.
 	SinglePageParts *renderer.RenderParts
+	// PDFParts is the single document the PDF is rendered from. Its local
+	// images are pdf.AssetURLPrefix URLs that the PDF generator serves from
+	// the book root rather than embedded copies. It is nil when pdf was not
+	// requested.
+	PDFParts *renderer.RenderParts
 	// ChaptersHTML, ChapterFiles and ChapterMarkdown are aligned by index.
 	// Local images in ChaptersHTML are file references.
 	ChaptersHTML    []renderer.ChapterHTML
@@ -107,7 +112,7 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	if err != nil {
 		return fmt.Errorf("failed to create HTML renderer: %w", err)
 	}
-	parts := bc.SinglePageParts
+	parts := bc.PDFParts
 	fullHTML, err := htmlRenderer.Render(parts)
 	if err != nil {
 		return fmt.Errorf("failed to assemble HTML: %w", err)
@@ -149,6 +154,8 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		pdf.WithPageSize(pageWidth, pageHeight),
 		pdf.WithPrintBackground(true),
 		pdf.WithMetadata(pdfDocumentMetadata(bc.Config)),
+		// Local images are served from the book root (see PDFParts).
+		pdf.WithAssetRoot(bc.Config.BaseDir()),
 	}
 	if headerTmpl != "" {
 		marginOpts = append(marginOpts, pdf.WithHeaderTemplate(headerTmpl))
