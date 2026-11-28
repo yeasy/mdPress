@@ -153,6 +153,25 @@ func TestExpandSkipsCode(t *testing.T) {
 	}
 }
 
+// TestExpandSkipsIndentedCode pins that a CommonMark indented code block is
+// code too, while an indented list-item paragraph is prose.
+func TestExpandSkipsIndentedCode(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Book.Title = "MyBook"
+
+	source := "Prose: {{ book.title }}\n\n" +
+		"    indented: {{ book.title }}\n\n" +
+		"1. Item\n\n    item paragraph: {{ book.title }}\n"
+	got := string(Expand([]byte(source), cfg))
+
+	if !strings.Contains(got, "    indented: {{ book.title }}") {
+		t.Errorf("variable inside an indented code block was substituted:\n%s", got)
+	}
+	if !strings.Contains(got, "Prose: MyBook") || !strings.Contains(got, "item paragraph: MyBook") {
+		t.Errorf("prose variables were not substituted:\n%s", got)
+	}
+}
+
 func TestExpandWithUnknownReportsTypos(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Book.Author = "Ann"

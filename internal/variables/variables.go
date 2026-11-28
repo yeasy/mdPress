@@ -23,10 +23,10 @@ func Expand(source []byte, cfg *config.BookConfig) []byte {
 // did not recognize, so the caller can warn instead of shipping a literal
 // "{{ book.autor }}" to the reader.
 //
-// Substitution deliberately skips fenced code blocks and inline code spans. A
-// book that documents a templating syntax — including mdpress's own manual —
-// shows that syntax inside code, and rewriting it there corrupts the example
-// the page exists to display.
+// Substitution deliberately skips code blocks (fenced and indented) and inline
+// code spans. A book that documents a templating syntax — including mdpress's
+// own manual — shows that syntax inside code, and rewriting it there corrupts
+// the example the page exists to display.
 func ExpandWithUnknown(source []byte, cfg *config.BookConfig) ([]byte, []string) {
 	if cfg == nil {
 		return source, nil

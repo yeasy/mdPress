@@ -68,63 +68,11 @@ func newMathPreprocessor() *mathPreprocessor {
 //	MDPMATHBLOCK000000   for display math
 //	MDPMATHINLINE000000  for inline math
 func (m *mathPreprocessor) preprocess(md string) string {
-	// Math substitution is never applied inside fenced code blocks (``` or
-	// ~~~). Code samples routinely contain '$' characters (shell "$HOME", "$$"
-	// for a PID, Makefile/awk "$$", etc.) that must not be mangled into math.
+	// Math substitution is never applied inside code blocks, fenced or
+	// indented. Code samples routinely contain '$' characters (shell "$HOME",
+	// "$$" for a PID, Makefile/awk "$$", etc.) that must not be mangled into
+	// math.
 	return ProcessOutsideCode(md, m.substituteMath)
-}
-
-// ProcessOutsideCode applies fn to every part of a Markdown document that is
-// not inside a fenced code block, leaving fenced content byte-for-byte intact.
-//
-// Any transformation of Markdown source has to respect this boundary: a book
-// that documents a tool will show that tool's own syntax inside fences, and
-// rewriting it there corrupts the very thing the page is trying to display.
-// (Inline `code` spans are a separate, narrower concern — see
-// ProcessOutsideCodeSpans.)
-func ProcessOutsideCode(md string, fn func(string) string) string {
-	var out strings.Builder
-	lines := splitLinesKeepEndings(md)
-
-	var nonFenced strings.Builder // accumulates consecutive non-fenced lines
-	flush := func() {
-		if nonFenced.Len() == 0 {
-			return
-		}
-		out.WriteString(fn(nonFenced.String()))
-		nonFenced.Reset()
-	}
-
-	inFence := false
-	var fenceChar byte // '`' or '~'
-	var fenceLen int   // length of the opening fence marker
-
-	for _, line := range lines {
-		if !inFence {
-			if ch, n, ok := mathFenceMarker(line); ok {
-				// Opening fence: flush pending non-fenced content, then emit the
-				// fence line verbatim and enter fenced state.
-				flush()
-				out.WriteString(line)
-				inFence = true
-				fenceChar = ch
-				fenceLen = n
-				continue
-			}
-			nonFenced.WriteString(line)
-			continue
-		}
-
-		// Inside a fenced block: emit lines verbatim. A fence closes only on a
-		// matching marker of the same char and at least the opening length,
-		// with no info string after it.
-		out.WriteString(line)
-		if ch, n, ok := mathFenceMarker(line); ok && ch == fenceChar && n >= fenceLen && !mathFenceHasInfo(line) {
-			inFence = false
-		}
-	}
-	flush()
-	return out.String()
 }
 
 // ProcessOutsideCodeSpans applies fn outside backtick-delimited inline code
@@ -421,45 +369,6 @@ func splitLinesKeepEndings(s string) []string {
 		lines = append(lines, s[start:])
 	}
 	return lines
-}
-
-// mathFenceMarker reports whether line begins a fenced-code delimiter (a run of
-// at least three '`' or '~', optionally preceded by up to three spaces of
-// indentation). It returns the fence character, the marker length, and true.
-func mathFenceMarker(line string) (byte, int, bool) {
-	i := 0
-	// Allow up to three leading spaces of indentation (CommonMark).
-	for i < len(line) && i < 3 && line[i] == ' ' {
-		i++
-	}
-	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
-		return 0, 0, false
-	}
-	ch := line[i]
-	n := 0
-	for i+n < len(line) && line[i+n] == ch {
-		n++
-	}
-	if n < 3 {
-		return 0, 0, false
-	}
-	return ch, n, true
-}
-
-// mathFenceHasInfo reports whether the fence line carries a non-empty info
-// string after its marker (e.g. "```bash"). A closing fence must have no info
-// string, so this is used to reject candidate closers that carry one.
-func mathFenceHasInfo(line string) bool {
-	i := 0
-	for i < len(line) && i < 3 && line[i] == ' ' {
-		i++
-	}
-	ch := line[i]
-	for i < len(line) && line[i] == ch {
-		i++
-	}
-	rest := strings.TrimRight(line[i:], "\r\n")
-	return strings.TrimSpace(rest) != ""
 }
 
 // mathRestoreMode says how a placeholder is written back, by HTML context.
