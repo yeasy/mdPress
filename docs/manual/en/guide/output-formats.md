@@ -21,6 +21,8 @@ mdpress build --format all
 
 `all` expands to `pdf,html,site,epub`. `typst` is not included: it needs the optional Typst CLI and produces the same artifact as `pdf`, so `--format all` would fail on any machine without Typst installed. Request it explicitly with `--format typst`.
 
+The `typst` backend parses chapters with the same Markdown parser as the other formats (GFM tables, task lists, strikethrough, footnotes) and passes all text to Typst literally, so characters Typst treats as markup — `//`, `~`, `--`, `[`, `#`, `$` — print exactly as written. Remote images are downloaded and `data:` images decoded into the build (an image that cannot be fetched or is missing is replaced by its alt text, with a warning). Links to other chapter files keep only their text, since a PDF has no pages to open; a link to a heading with a custom id (`## Setup {#setup}`) jumps to it. Math and raw HTML are not rendered: formulas appear as their source, and HTML tags are dropped while their text is kept. A failed or timed-out build leaves the previous `book-typst.pdf` in place; raise `output.pdf_timeout` if a large book needs longer than the default 120 seconds.
+
 ## Output Path
 
 For file formats, `--output` sets the base path and mdPress adds the format suffix:
