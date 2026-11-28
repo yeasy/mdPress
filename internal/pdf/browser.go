@@ -90,6 +90,31 @@ func (b *Browser) Close() {
 	b.closeOnce.Do(b.shutdown)
 }
 
+// NewTab opens a new tab in the browser for callers other than the PDF
+// generator (the build-time Mermaid renderer). It waits at most startTimeout
+// for the tab to be ready. Canceling ctx closes the tab, not the browser; so
+// does calling the returned close function, which is safe to call more than
+// once.
+func (b *Browser) NewTab(ctx context.Context, startTimeout time.Duration) (context.Context, func(), error) {
+	if b == nil || b.ctx.Err() != nil {
+		return nil, nil, errors.New("the shared Chrome browser has already been closed")
+	}
+	if startTimeout <= 0 {
+		startTimeout = defaultTimeout
+	}
+	tabCtx, tabCancel := chromedp.NewContext(b.ctx)
+	stop := context.AfterFunc(ctx, tabCancel)
+	closeTab := func() {
+		stop()
+		tabCancel()
+	}
+	if err := waitForTab(ctx, tabCtx, startTimeout); err != nil {
+		closeTab()
+		return nil, nil, err
+	}
+	return tabCtx, closeTab, nil
+}
+
 // WithBrowser makes the generator print in b instead of starting its own
 // Chrome for every call. The caller owns b and must Close it.
 func WithBrowser(b *Browser) GeneratorOption {
