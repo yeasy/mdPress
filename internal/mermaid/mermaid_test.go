@@ -315,13 +315,13 @@ func TestFinishSVGNamespacesStrayIDs(t *testing.T) {
 	raw := `<svg id="c" viewBox="0 0 10 10"><defs><linearGradient id="linearGradient-4"></linearGradient>` +
 		`<symbol id="computer"></symbol><marker id="c_arrow"></marker></defs>` +
 		`<style>#c .link{stroke:url(#linearGradient-4)}</style>` +
-		`<path stroke="url(#linearGradient-4)" marker-end="url(#c_arrow)"></path><use href="#computer"></use></svg>`
+		`<path stroke="url(#linearGradient-4)" marker-end="url(#c_arrow)"></path><use href="#computer"></use><g id="c-node_1"></g><path id="c-node_1"></path></svg>`
 	out, err := finishSVG(raw, "c")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`id="c-1"`, `id="c-2"`, `id="c_arrow"`, `stroke="url(#c-1)"`,
-		`url(#c-1)}`, `href="#c-2"`, `marker-end="url(#c_arrow)"`} {
+		`url(#c-1)}`, `href="#c-2"`, `marker-end="url(#c_arrow)"`, `<g id="c-node_1">`, `<path id="c-dup1">`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in %s", want, out)
 		}

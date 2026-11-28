@@ -119,24 +119,22 @@ func TestBrowserUniqueIDsAcrossChapters(t *testing.T) {
 	resetCaches(t)
 	r := New(Options{Browser: b})
 	defer r.Close()
-	ch := chapterHTML("sequenceDiagram\n  Alice->>Bob: Hi", "sankey-beta\nA,B,10\nA,C,5")
+	// Sequence diagrams and mind maps repeat ids inside one diagram, and a
+	// Sankey's gradient ids are page-global counters.
+	ch := chapterHTML("sequenceDiagram\n  Alice->>Bob: Hi", "sankey-beta\nA,B,10\nA,C,5",
+		"mindmap\n  root((Topic))\n    One\n    Two")
 	one, err := r.RenderHTML(context.Background(), ch, "0:one.md")
-	if err != nil || one.Rendered != 2 {
+	if err != nil || one.Rendered != 3 {
 		t.Fatalf("one: %+v %v", one, err)
 	}
 	two, err := r.RenderHTML(context.Background(), ch, "1:two.md")
-	if err != nil || two.Rendered != 2 {
+	if err != nil || two.Rendered != 3 {
 		t.Fatalf("two: %+v %v", two, err)
 	}
 	seen := map[string]bool{}
 	for _, m := range regexp.MustCompile(`\sid="([^"]+)"`).FindAllStringSubmatch(one.HTML+two.HTML, -1) {
 		if seen[m[1]] {
-			// Mermaid's sequence diagram repeats a few ids inside one
-			// diagram; across diagrams nothing may repeat.
-			if !strings.Contains(one.HTML, `id="`+m[1]+`"`) || !strings.Contains(two.HTML, `id="`+m[1]+`"`) {
-				continue
-			}
-			t.Errorf("id %q appears in both chapters", m[1])
+			t.Errorf("id %q is used twice", m[1])
 		}
 		seen[m[1]] = true
 	}

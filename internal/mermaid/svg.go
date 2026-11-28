@@ -61,20 +61,35 @@ func finishSVG(raw, canonical string) (string, error) {
 // and a link drawn with url(#linearGradient-4) picks up another diagram's
 // gradient; numbering them also keeps the output independent of how many
 // diagrams the render page drew before this one.
+//
+// Mermaid also repeats ids inside one diagram (a mindmap node's group and its
+// shape share one; a sequence diagram draws an actor twice), which an ePub
+// validator rejects. Every repeat after the first gets a fresh id; references
+// keep resolving to the first, which is what a browser does anyway.
 func namespaceIDs(root *html.Node, canonical string) {
 	renamed := map[string]string{}
+	seen := map[string]bool{canonical: true}
+	dups := 0
 	var collect func(*html.Node)
 	collect = func(n *html.Node) {
 		if n.Type == html.ElementNode && n != root {
 			for i, a := range n.Attr {
-				if a.Namespace != "" || a.Key != "id" || derivedID(a.Val, canonical) {
+				if a.Namespace != "" || a.Key != "id" {
 					continue
 				}
-				id, ok := renamed[a.Val]
-				if !ok {
-					id = canonical + "-" + strconv.Itoa(len(renamed)+1)
-					renamed[a.Val] = id
+				id := a.Val
+				if !derivedID(id, canonical) {
+					var ok bool
+					if id, ok = renamed[a.Val]; !ok {
+						id = canonical + "-" + strconv.Itoa(len(renamed)+1)
+						renamed[a.Val] = id
+					}
 				}
+				if seen[id] {
+					dups++
+					id = canonical + "-dup" + strconv.Itoa(dups)
+				}
+				seen[id] = true
 				n.Attr[i].Val = id
 			}
 		}
