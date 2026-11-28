@@ -14,7 +14,6 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
-	"github.com/yeasy/mdpress/internal/glossary"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -399,7 +398,7 @@ func assembleBook(ctx context.Context, orchestrator *buildOrchestrator) (*builtB
 		Issues:          result.Issues,
 	}
 	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
-		book.appendGlossary(orchestrator.Gloss.RenderHTML(), renderGlossaryMarkdown(orchestrator.Gloss))
+		book.appendGlossary(orchestrator.Gloss.RenderHTML(), orchestrator.Gloss.RenderMarkdown(glossaryChapterTitle))
 	}
 	return book, nil
 }
@@ -450,30 +449,6 @@ func buildCanceledOr(ctx context.Context, err error) error {
 		return canceled
 	}
 	return err
-}
-
-// renderGlossaryMarkdown renders the glossary appendix as Markdown, one
-// paragraph per term in the alphabetical order Glossary.RenderHTML uses. It
-// opens with a level-1 heading, as authored chapters do, so the Typst outline
-// places the appendix beside the chapters rather than inside the last one.
-func renderGlossaryMarkdown(g *glossary.Glossary) string {
-	if g == nil || len(g.Terms) == 0 {
-		return ""
-	}
-	terms := slices.Clone(g.Terms)
-	slices.SortFunc(terms, func(a, b glossary.Term) int {
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	})
-	var md strings.Builder
-	md.WriteString("# " + glossaryChapterTitle + "\n\n")
-	for _, term := range terms {
-		md.WriteString("**" + strings.TrimSpace(term.Name) + "**")
-		if def := strings.TrimSpace(term.Definition); def != "" {
-			md.WriteString(": " + def)
-		}
-		md.WriteString("\n\n")
-	}
-	return md.String()
 }
 
 // renderBookTOC renders the printed table of contents, or "" when the book
