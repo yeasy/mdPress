@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // writeFile is a small helper for building directory fixtures.
@@ -85,7 +87,7 @@ func TestCacheClearRemovesOnlyMdpressEntries(t *testing.T) {
 	restoreGlobalFlags(t)
 
 	root := filepath.Join(t.TempDir(), "mdpress-cache")
-	writeCacheFixtureFile(t, filepath.Join(root, cacheDirTagName), cacheDirTagContent)
+	writeCacheFixtureFile(t, filepath.Join(root, utils.CacheDirTagName), utils.CacheDirTagContent)
 	writeCacheEntry(t, filepath.Join(root, "parsed-chapters"), "ab", "ab111.json", time.Hour)
 	writeCacheFixtureFile(t, filepath.Join(root, "images", "logo-1a2b3c.png"), "png")
 	writeCacheFixtureFile(t, filepath.Join(root, "chrome-runtime", "run-1", "home", "x"), "x")
@@ -99,7 +101,7 @@ func TestCacheClearRemovesOnlyMdpressEntries(t *testing.T) {
 		assertGone(t, filepath.Join(root, sub))
 	}
 	assertExists(t, keep)
-	assertExists(t, filepath.Join(root, cacheDirTagName))
+	assertExists(t, filepath.Join(root, utils.CacheDirTagName))
 }
 
 // TestCacheClearRemovesEmptiedRoot: a root holding nothing but mdpress's own
@@ -119,7 +121,7 @@ func TestCacheClearRemovesEmptiedRoot(t *testing.T) {
 			writeCacheFixtureFile(t, filepath.Join(root, "images", "a-1.png"), "png")
 			writeCacheFixtureFile(t, filepath.Join(root, ".DS_Store"), "")
 			if tagged {
-				writeCacheFixtureFile(t, filepath.Join(root, cacheDirTagName), cacheDirTagContent)
+				writeCacheFixtureFile(t, filepath.Join(root, utils.CacheDirTagName), utils.CacheDirTagContent)
 			}
 
 			out, err := captureThemesStdout(t, func() error { return executeCacheClear(root) })
@@ -140,7 +142,7 @@ func TestCacheClearIgnoresForeignTag(t *testing.T) {
 	restoreGlobalFlags(t)
 
 	root := t.TempDir()
-	writeCacheFixtureFile(t, filepath.Join(root, cacheDirTagName), cacheDirTagSignature+"\n# This file is a cache directory tag created by someothertool.\n")
+	writeCacheFixtureFile(t, filepath.Join(root, utils.CacheDirTagName), utils.CacheDirTagSignature+"\n# This file is a cache directory tag created by someothertool.\n")
 	other := filepath.Join(root, "someothertool", "blob")
 	writeCacheFixtureFile(t, other, "x")
 	writeCacheFixtureFile(t, filepath.Join(root, "images", "a-1.png"), "png")

@@ -163,16 +163,6 @@ func cacheSubdirUsage(root string) (map[string]cacheUsage, error) {
 	return usage, nil
 }
 
-// cacheOptedOut reports the explicit MDPRESS_DISABLE_CACHE opt-out (which
-// --no-cache sets), using the same truthy values as utils.CacheDisabled.
-func cacheOptedOut() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("MDPRESS_DISABLE_CACHE"))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
 func executeCacheInfo(root string) error {
 	utils.Header("mdpress Cache")
 	fmt.Println()
@@ -185,7 +175,7 @@ func executeCacheInfo(root string) error {
 	_, statErr := os.Stat(root)
 	exists := statErr == nil
 	switch {
-	case cacheOptedOut():
+	case utils.CacheOptedOut():
 		utils.Warning("Caching is disabled for this command (--no-cache / MDPRESS_DISABLE_CACHE)")
 	case exists && utils.CacheDisabled():
 		utils.Warning("Caching is disabled: the cache directory is not private to this user")
@@ -234,19 +224,6 @@ func executeCacheInfo(root string) error {
 //   - build:           written by releases before v0.6.7; no longer created
 var mdpressCacheSubdirs = []string{"parsed-chapters", "images", "chrome-runtime", "build"}
 
-// cacheDirTagName and cacheDirTagSignature come from the Cache Directory
-// Tagging Specification (https://bford.info/cachedir/). A tagged directory is
-// skipped by backup tools (restic, borg, tar --exclude-caches), and mdpress
-// treats a tag that names mdpress as proof that it created the directory.
-const (
-	cacheDirTagName      = "CACHEDIR.TAG"
-	cacheDirTagSignature = "Signature: 8a477f597d28d172789f06886806bc55"
-	// cacheDirTagContent is what mdpress writes when it creates a cache root.
-	cacheDirTagContent = cacheDirTagSignature + "\n" +
-		"# This file is a cache directory tag created by mdpress.\n" +
-		"# For information about cache directory tags, see https://bford.info/cachedir/\n"
-)
-
 // cacheNeutralEntries are files the operating system drops into any directory
 // a file manager has opened. They are not evidence that someone else uses the
 // directory, and they do not keep an otherwise empty cache root alive.
@@ -269,12 +246,12 @@ func isMdpressCacheSubdir(name string) bool {
 // mdpress: the spec's signature followed by a comment naming mdpress. A tag
 // from another tool marks someone else's cache, not ours.
 func hasMdpressCacheTag(root string) bool {
-	data, err := os.ReadFile(filepath.Join(root, cacheDirTagName))
+	data, err := os.ReadFile(filepath.Join(root, utils.CacheDirTagName))
 	if err != nil {
 		return false
 	}
 	content := string(data)
-	return strings.HasPrefix(content, cacheDirTagSignature) && strings.Contains(content, "mdpress")
+	return strings.HasPrefix(content, utils.CacheDirTagSignature) && strings.Contains(content, "mdpress")
 }
 
 // cacheRootContents splits a cache root's entries into what mdpress owns and
@@ -299,7 +276,7 @@ func inspectCacheRoot(root string) (cacheRootContents, error) {
 		switch {
 		case isMdpressCacheSubdir(name) && entry.IsDir():
 			contents.owned = append(contents.owned, name)
-		case name == cacheDirTagName && contents.tagged, cacheNeutralEntries[name]:
+		case name == utils.CacheDirTagName && contents.tagged, cacheNeutralEntries[name]:
 			// Neither ours to report nor someone else's.
 		default:
 			contents.foreign = append(contents.foreign, name)
@@ -389,7 +366,7 @@ func removeEmptiedCacheRoot(root string) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name != cacheDirTagName && !cacheNeutralEntries[name] {
+		if name != utils.CacheDirTagName && !cacheNeutralEntries[name] {
 			return
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // TestCacheInfoIsReadOnly: `cache info` called utils.CacheDisabled(), which
@@ -62,8 +64,8 @@ func TestCacheOptOutParsing(t *testing.T) {
 	} {
 		value, want := tc.value, tc.want
 		t.Setenv("MDPRESS_DISABLE_CACHE", value)
-		if got := cacheOptedOut(); got != want {
-			t.Errorf("cacheOptedOut() with MDPRESS_DISABLE_CACHE=%q = %v, want %v", value, got, want)
+		if got := utils.CacheOptedOut(); got != want {
+			t.Errorf("utils.CacheOptedOut() with MDPRESS_DISABLE_CACHE=%q = %v, want %v", value, got, want)
 		}
 	}
 }
