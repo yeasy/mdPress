@@ -151,9 +151,11 @@
 {{template "standalone.js"}}
     </script>
 
-  <!-- Mermaid loading: version-pinned, integrity-checked, with a visible
-       fallback when the CDN is unreachable or blocked. Math needs none of
-       this — it was already rendered when the file was built. -->
+  {{if .NeedsMermaid}}
+  <!-- Mermaid loading, only for diagrams that were not drawn at build time:
+       version-pinned, integrity-checked, with a visible fallback when the CDN
+       is unreachable or blocked. Math needs none of this — it was already
+       rendered when the file was built. -->
   <style>
   .mermaid[data-mdpress-asset-error] {
     display: block; white-space: pre; overflow-x: auto; text-align: left;
@@ -182,5 +184,6 @@
     document.body.appendChild(s);
   }
   </script>
+  {{end}}
 </body>
 </html>
