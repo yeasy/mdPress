@@ -24,6 +24,10 @@ import (
 // maxTOCPageCacheSize bounds what is read back from the cache file.
 const maxTOCPageCacheSize = 4 * 1024 * 1024
 
+// TOCPageCacheSubdir is the directory under the mdpress cache root that holds
+// remembered TOC page numbers. `mdpress cache clear` deletes it by this name.
+const TOCPageCacheSubdir = "pdf-toc-pages"
+
 // tocPageCachePath returns the cache file that remembers the TOC page numbers
 // of outputPath at the generator's page geometry, or "" when caching is off.
 func (g *Generator) tocPageCachePath(outputPath string) string {
@@ -37,7 +41,7 @@ func (g *Generator) tocPageCachePath(outputPath string) string {
 	key := utils.StableHash("pdf-toc-pages-v1", abs, fmt.Sprintf("%g/%g/%g/%g/%g/%g/%t/%t",
 		g.pageWidth, g.pageHeight, g.marginLeft, g.marginRight, g.marginTop, g.marginBottom,
 		g.displayHeaderFooter, g.coverPage))
-	return filepath.Join(utils.CacheRootDir(), "pdf-toc-pages", key+".json")
+	return filepath.Join(utils.CacheRootDir(), TOCPageCacheSubdir, key+".json")
 }
 
 func loadTOCPages(path string) map[string]int {

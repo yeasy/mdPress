@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/pdf"
+
 	"github.com/spf13/cobra"
 
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -222,8 +224,10 @@ func executeCacheInfo(root string) error {
 //     cmd/chapter_pipeline.go)
 //   - chrome-runtime:  per-run Chrome profiles for PDF output (internal/pdf)
 //   - plantuml:        rendered PlantUML diagrams (cmd/chapter_plantuml.go)
+//   - pdf-toc-pages:   remembered PDF table-of-contents page numbers
+//     (internal/pdf/toc_cache.go)
 //   - build:           written by releases before v0.6.7; no longer created
-var mdpressCacheSubdirs = []string{"parsed-chapters", "images", "chrome-runtime", plantUMLCacheSubdir, "build"}
+var mdpressCacheSubdirs = []string{"parsed-chapters", "images", "chrome-runtime", plantUMLCacheSubdir, pdf.TOCPageCacheSubdir, "build"}
 
 // cacheNeutralEntries are files the operating system drops into any directory
 // a file manager has opened. They are not evidence that someone else uses the

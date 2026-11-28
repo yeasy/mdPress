@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yeasy/mdpress/internal/pdf"
+
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -91,13 +93,15 @@ func TestCacheClearRemovesOnlyMdpressEntries(t *testing.T) {
 	writeCacheEntry(t, filepath.Join(root, "parsed-chapters"), "ab", "ab111.json", time.Hour)
 	writeCacheFixtureFile(t, filepath.Join(root, "images", "logo-1a2b3c.png"), "png")
 	writeCacheFixtureFile(t, filepath.Join(root, "chrome-runtime", "run-1", "home", "x"), "x")
+	writeCacheFixtureFile(t, filepath.Join(root, pdf.TOCPageCacheSubdir, "k.json"), "{}")
+	writeCacheFixtureFile(t, filepath.Join(root, plantUMLCacheSubdir, "d.svg"), "<svg/>")
 	keep := filepath.Join(root, "notes.txt")
 	writeCacheFixtureFile(t, keep, "user file")
 
 	if _, err := captureThemesStdout(t, func() error { return executeCacheClear(root) }); err != nil {
 		t.Fatalf("clearing a tagged cache root should succeed: %v", err)
 	}
-	for _, sub := range []string{"parsed-chapters", "images", "chrome-runtime"} {
+	for _, sub := range []string{"parsed-chapters", "images", "chrome-runtime", pdf.TOCPageCacheSubdir, plantUMLCacheSubdir} {
 		assertGone(t, filepath.Join(root, sub))
 	}
 	assertExists(t, keep)
