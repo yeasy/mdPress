@@ -1,9 +1,3 @@
-package renderer
-
-// standaloneJS contains the embedded JavaScript for interactive features
-// of the standalone HTML renderer, including theme switching, navigation,
-// search, code block enhancements, callouts, tables, lightbox, and more.
-const standaloneJS = `
   'use strict';
 
   // ============================================================
@@ -961,5 +955,3 @@ const standaloneJS = `
   } else {
     init();
   }
-
-  `

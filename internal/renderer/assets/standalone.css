@@ -1,8 +1,4 @@
-package renderer
-
-// standaloneCSS contains the embedded CSS styles for the standalone HTML renderer.
-// This includes color variables, layout styles, typography, callouts, tables, code blocks, and theme support.
-const standaloneCSS = `    /* ============================================================
+    /* ============================================================
        CSS Variables - Light Mode Defaults
        ============================================================ */
     :root {
@@ -1685,63 +1681,3 @@ const standaloneCSS = `    /* ==================================================
     }
     .skip-link:focus { top: 12px; }
     @media print { .skip-link { display: none; } }
-
-    /* ============================================================
-       Custom Theme Overrides
-       ============================================================ */
-    {{.CSS}}
-  `
-
-// standaloneWebReset is appended AFTER theme.ToCSS() (and the syntax-highlight
-// stylesheets) in the CSS bundle assembled by StandaloneHTMLRenderer.Render.
-// ToCSS targets paged/PDF output — page margins in mm, pt font sizing,
-// pre-wrap/break-all code, and framed tables — so this block re-asserts the
-// web app-shell layout values, letting the theme palette apply without the
-// print layout leaking into the standalone document.
-const standaloneWebReset = `
-/* ============================================================
-   Standalone web layout re-assertions (undo PDF-oriented theme rules)
-   ============================================================ */
-body {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.7;
-  background-color: var(--color-bg);
-}
-
-pre {
-  white-space: pre;
-  overflow-wrap: normal;
-  word-break: normal;
-  overflow-x: auto;
-}
-
-/* Tables: the rounded wrapper owns the frame — no outer margin or per-cell
-   borders inside it; keep the theme's accent header underline. */
-.table-wrapper table {
-  margin: 0;
-}
-
-.table-wrapper th,
-.table-wrapper td {
-  border: none;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.table-wrapper th {
-  border-bottom: 2px solid var(--color-accent, #1C5A9E);
-}
-
-/* Zebra striping is owned by the wrapper's row-level rule, which follows the
-   dark-mode palette; neutralize the theme's cell-level stripe. */
-.table-wrapper tbody tr:nth-child(even) td {
-  background-color: transparent;
-}
-
-/* Code blocks: the wrapper supplies the border, radius, and header chrome. */
-.code-block-wrapper pre {
-  margin: 0;
-  border: none;
-  border-radius: 0;
-}
-`

@@ -77,10 +77,7 @@ func NewHTMLRenderer(cfg *config.BookConfig, thm *theme.Theme) (*HTMLRenderer, e
 	if cfg == nil {
 		return nil, errors.New("config must not be nil")
 	}
-	// Substitute CDN URL placeholders so the template does not need to import
-	// the utils package at template execution time.
-	resolvedTemplate := utils.ResolveCDNPlaceholders(htmlTemplate)
-	tmpl, err := template.New("book").Parse(resolvedTemplate)
+	tmpl, err := newPDFTemplate(utils.ResolveCDNPlaceholders)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse HTML template: %w", err)
 	}

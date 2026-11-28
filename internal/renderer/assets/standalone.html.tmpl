@@ -1,7 +1,4 @@
-package renderer
-
-// standaloneHTMLHead contains the opening HTML structure and first script (FOUC prevention).
-const standaloneHTMLHead = `<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="{{if .Language}}{{.Language}}{{else}}en{{end}}">
 <head>
   <meta charset="UTF-8">
@@ -23,10 +20,12 @@ const standaloneHTMLHead = `<!DOCTYPE html>
   })();
   </script>
   <style>
-`
-
-// standaloneHTMLMiddle separates CSS from the main JavaScript section.
-const standaloneHTMLMiddle = `  </style>
+{{template "standalone.css"}}
+    /* ============================================================
+       Custom Theme Overrides
+       ============================================================ */
+    {{.CSS}}
+    </style>
 </head>
 <body>
   <a href="#main-content" class="skip-link">{{.UI.SkipToContent}}</a>
@@ -141,23 +140,9 @@ const standaloneHTMLMiddle = `  </style>
     noResultsHint: "{{.UI.NoResultsHint}}",
     mermaidFailed: "{{.UI.MermaidFailed}}"
   };
-`
 
-// standaloneHTMLTail completes the main JavaScript block and adds CDN-loaded scripts.
-//
-// Math is genuinely offline now: formulas are rendered to KaTeX markup at build
-// time and the stylesheet, fonts and all, is inlined above, so a reader with no
-// network sees typeset formulas rather than raw LaTeX.
-//
-// Diagrams are not, and deliberately so. mermaid.min.js is 3.5 MB minified
-// (4.8 MB once base64-encoded into a data URI), which every portable file would
-// carry — including the overwhelming majority that contain no diagram at all —
-// to spare the minority a network fetch. So Mermaid still comes from a CDN, and
-// the next best thing is to make that dependency honest: the URL is
-// version-pinned and integrity-checked, and a failure produces a visible notice
-// next to the affected diagram instead of a blank gap and a console warning
-// nobody reads.
-const standaloneHTMLTail = `  </script>
+{{template "standalone.js"}}
+    </script>
 
   <!-- Mermaid loading: version-pinned, integrity-checked, with a visible
        fallback when the CDN is unreachable or blocked. Math needs none of
@@ -216,4 +201,3 @@ const standaloneHTMLTail = `  </script>
   </script>
 </body>
 </html>
-`

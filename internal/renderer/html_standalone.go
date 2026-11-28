@@ -64,16 +64,7 @@ type standaloneSidebarChapter struct {
 
 // NewStandaloneHTMLRenderer creates a single-page HTML renderer.
 func NewStandaloneHTMLRenderer(cfg *config.BookConfig, thm *theme.Theme) (*StandaloneHTMLRenderer, error) {
-	// Compose the complete template from separate parts
-	standaloneHTMLTemplate := standaloneHTMLHead + standaloneCSS + standaloneHTMLMiddle + standaloneJS + standaloneHTMLTail
-
-	// Substitute CDN URL placeholders before parsing the template so that the
-	// template engine never needs to evaluate them as Go template expressions.
-	resolved := utils.ResolveCDNPlaceholders(standaloneHTMLTemplate)
-
-	tmpl, err := template.New("standalone").Funcs(template.FuncMap{
-		"safeHTML": func(s template.HTML) template.HTML { return s },
-	}).Parse(resolved)
+	tmpl, err := newStandaloneTemplate(utils.ResolveCDNPlaceholders)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse standalone HTML template: %w", err)
 	}
@@ -188,6 +179,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		cssBuilder.WriteString(markdown.HighlightCSSDark(r.theme.CodeTheme))
 		cssBuilder.WriteString("\n")
 	}
+	cssBuilder.WriteString("\n")
 	cssBuilder.WriteString(standaloneWebReset)
 	cssBuilder.WriteString("\n")
 	// book.cover.background applies to every other format; honor it here too.
