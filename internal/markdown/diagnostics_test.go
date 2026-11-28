@@ -468,3 +468,23 @@ func TestGitBookTagDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+// ER cardinality markers and mind-map shapes use unbalanced brackets by
+// design; the balance check used to flag every such diagram.
+func TestParseWithDiagnosticsMermaidUnbalancedByDesign(t *testing.T) {
+	parser := NewParser()
+	for name, md := range map[string]string{
+		"er":      "```mermaid\nerDiagram\n    CUSTOMER ||--o{ ORDER : places\n    ORDER }|..|{ LINE-ITEM : contains\n```\n",
+		"mindmap": "```mermaid\nmindmap\n  root((mdpress))\n    )Cloud(\n    ))Bang((\n```\n",
+	} {
+		_, _, diagnostics, err := parser.ParseWithDiagnostics([]byte(md))
+		if err != nil {
+			t.Fatalf("%s: parse failed: %v", name, err)
+		}
+		for _, diag := range diagnostics {
+			if diag.Rule == "mermaid-bracket-mismatch" {
+				t.Errorf("%s: false bracket diagnostic: %+v", name, diag)
+			}
+		}
+	}
+}

@@ -380,8 +380,10 @@ func validateMermaidFence(block *mermaidFence) []Diagnostic {
 		})
 	}
 
-	if diag, ok := findMermaidBracketIssue(block); ok {
-		diagnostics = append(diagnostics, diag)
+	if mermaidBracketsBalance(firstContent) {
+		if diag, ok := findMermaidBracketIssue(block); ok {
+			diagnostics = append(diagnostics, diag)
+		}
 	}
 
 	return diagnostics
@@ -410,6 +412,22 @@ func isKnownMermaidDiagram(line string) bool {
 		}
 	}
 	return false
+}
+
+// mermaidBracketsBalance reports whether brackets in this diagram type are
+// expected to pair up. In an entity-relationship diagram the cardinality
+// markers are unbalanced by design (CUSTOMER ||--o{ ORDER : places), and a
+// mind map draws shapes with reversed or doubled ones ()bang(, )cloud(), so
+// the balance check only raised false alarms there. Those diagrams are still
+// checked for real by the Mermaid renderer itself.
+func mermaidBracketsBalance(firstLine string) bool {
+	lower := strings.ToLower(strings.TrimSpace(firstLine))
+	for _, kind := range []string{"erdiagram", "mindmap"} {
+		if lower == kind || strings.HasPrefix(lower, kind+" ") {
+			return false
+		}
+	}
+	return true
 }
 
 type mermaidBracket struct {
