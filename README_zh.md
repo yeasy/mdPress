@@ -200,7 +200,7 @@ mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。零配置发�
 | 格式 | 命令 | 结果 |
 | --- | --- | --- |
 | PDF | `mdpress build --format pdf` | 带封面、目录、页码、页边距和可选水印的可打印书籍 |
-| HTML | `mdpress build --format html` | 单个 `.html` 文件，可邮件发送或上传（Mermaid 图表从 CDN 加载，见下）|
+| HTML | `mdpress build --format html` | 单个自包含的 `.html` 文件，可邮件发送或上传 |
 | 站点 | `mdpress build --format site` | 多页网站，可部署到 GitHub Pages 或 Netlify |
 | ePub | `mdpress build --format epub` | 电子书，支持 Kindle、Apple Books 等 |
 | Typst | `mdpress build --format typst` | 基于 Typst CLI 的 PDF 后端，作为 Chromium-free 替代方案 |
@@ -210,7 +210,7 @@ mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。零配置发�
 
 - **`html`** 生成单个 `.html` 文件，所有章节在同一页面上，带侧边栏导航，图片、样式和脚本均已内联。适用于通过邮件分享或上传到文件托管平台。
 
-  公式在构建时排版完成，既不需要联网也不需要脚本。一点需要说明：如果书里含 Mermaid 图表，读者打开时会从公网 CDN 加载 Mermaid（3.5 MB，太大，不适合内联进每一份文件）。该请求已锁定版本并做完整性校验，读者若访问不到 CDN 会看到说明文字和图表源码而不是一片空白——但页面并非完全离线，打开它会把读者的 IP 暴露给 CDN。不含图表的书完全不发起网络请求。
+  公式在构建时排版完成，Mermaid 图表在构建时绘制成 SVG，因此公式和图表既不需要联网也不需要脚本，页面完全不发起网络请求。绘制图表使用 mdPress 打印 PDF 时本就使用的 Chrome；在没有 Chrome 的机器上，图表会回退为读者打开页面时从公网 CDN 加载 Mermaid（锁定版本并做完整性校验，访问不到 CDN 时显示图表源码），构建时也会给出提示。
 
 - **`site`** 生成一个多页静态网站，每个章节一个 HTML 文件，带有首页和侧边栏导航。适合部署到 GitHub Pages、Netlify 或其他静态托管平台。
 

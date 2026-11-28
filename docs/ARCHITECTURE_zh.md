@@ -178,7 +178,7 @@ graph TB
 | `quickstart.go` | 创建示例项目并立即构建预览 |
 | `validate.go` | 验证 book.yaml 配置正确性 |
 | `validate_orphans.go` | 找出没有被任何章节列表引用的 Markdown 文件 |
-| `validate_mermaid.go` | 通过 Chromium 进行 Mermaid 图表服务端验证 |
+| `validate_mermaid.go` | `validate` 的 Mermaid 渲染检查，使用与构建相同的渲染器（`internal/mermaid`） |
 | `themes.go` | 列出/展示内置主题 |
 | `themes_preview.go` | 生成主题可视化预览图 |
 | `doctor.go` | 验证环境配置（Chromium、字体等） |
@@ -383,6 +383,18 @@ type Generator struct {
 - 将每个 SVG 包装在 div 中以便样式设置
 
 关键方法：`RenderHTML(ctx, html) -> (string, error)` 将所有 PlantUML 代码块替换为 SVG 输出。本地渲染会检测 PATH 中的 `plantuml` 或使用 `PLANTUML_JAR` 环境变量。
+
+### 3.17a internal/mermaid — 构建时 Mermaid 渲染
+
+**职责：** 在构建时把 Mermaid 图表绘制成内联 SVG。
+
+- 内置 `mermaid.min.js`（与锁定的 `MermaidCDNURL` 逐字节相同，测试会用 `MermaidSRI` 校验）
+- 每次构建在一个无头 Chrome 标签页中加载（有共享的 PDF 浏览器时复用它），并屏蔽网络
+- 使用 `securityLevel: 'strict'`、`htmlLabels: false`、固定随机种子并关闭甘特图的“今天”标线，保证输出可复现
+- 经 `utils.SanitizeSVG` 清理，为游离和重复的 id 加命名空间，根据 viewBox 设定尺寸
+- 在内存和缓存目录的 `mermaid/` 中缓存；只有遇到未缓存的图时才启动 Chrome
+
+`cmd/chapter_mermaid.go` 在章节工作协程中与 PlantUML 一起调用它；无法绘制的图保留为 `<div class="mermaid">`，由客户端从 CDN 加载绘制。
 
 ### 3.18 internal/server — 开发服务器
 
@@ -786,7 +798,7 @@ func (o *buildOrchestrator) LoadCustomCSS() string
 |---------|---------|---------|
 | PDF 超时 | 默认 2 分钟 | 移至 `OutputConfig.PDFTimeout`（默认 120s） |
 | Chrome 路径 | 候选路径列表 | 支持 `MDPRESS_CHROME_PATH` 环境变量 |
-| Mermaid CDN | CDN URL | 集中到 `pkg/utils/constants.go` 的 `MermaidCDNURL` |
+| Mermaid CDN | CDN URL | 集中到 `pkg/utils/constants.go` 的 `MermaidCDNURL`；同一文件内置于 `internal/mermaid` 用于构建时渲染 |
 
 #### 6.2.4 错误处理（已完成）
 

@@ -7,7 +7,7 @@
 | Format | What You Get | Notes |
 | --- | --- | --- |
 | `pdf` | `book.pdf` | Default PDF output via Chromium. Honors page size, margins, TOC, cover, headers, and footers. |
-| `html` | `book.html` | Single HTML file with images, styles and scripts inlined. Math is typeset into the file at build time; only Mermaid diagrams still load from a CDN at view time. |
+| `html` | `book.html` | Single HTML file with images, styles and scripts inlined. Math and diagrams are rendered into the file at build time, so it needs no network; Mermaid diagrams fall back to a CDN only when Chrome was unavailable during the build. |
 | `site` | `_book/` | Multi-page static site with `index.html`, chapter pages, search, and sidebar navigation. |
 | `epub` | `book.epub` | EPUB 3 package for e-readers. Self-contained: formulas are typeset at build time, so they need neither a network connection nor a reading system that runs scripts. |
 | `typst` | `book-typst.pdf` | Alternate PDF backend that requires Typst in `PATH`. |

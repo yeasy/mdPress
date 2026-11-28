@@ -164,9 +164,42 @@ pie title Browser Market Share
 ​```
 ```
 
-### Supported Diagram Types
+### How Diagrams Are Drawn
 
-Mermaid diagrams in mdPress support: flowchart, sequence, state, class, entity-relationship, git graph, user journey, and pie charts. Additional diagram types may be available depending on your mdPress version.
+mdPress draws Mermaid diagrams to SVG at build time and embeds them in the
+output, like PlantUML diagrams: the PDF, the portable HTML, the site, the ePub
+and the Typst PDF all carry the finished picture. Nothing is loaded from a CDN
+to show a diagram, the PDF does not wait for a script before printing, and an
+ePub shows the diagram even though reading systems run no JavaScript.
+
+Drawing happens in headless Chrome — the browser the PDF is printed with —
+using the Mermaid release bundled into mdPress (11.16.0, the same file the
+client-side fallback would load), with the network blocked. Mermaid runs with
+its `strict` security level and draws labels as SVG text, and every diagram is
+sanitized before it is inlined. The output is reproducible: the same source
+gives the same SVG on every build. Rendered diagrams are cached in the mdPress
+cache directory (`mermaid/`), so an unchanged diagram costs nothing on the next
+build or `mdpress serve` reload.
+
+Diagram types drawn at build time: flowchart (`graph`), sequence, class,
+state, entity-relationship, Gantt, pie, git graph, mind map, timeline,
+quadrant, XY chart, Sankey, block, kanban, architecture, packet, requirement,
+C4 and radar. In dark mode a diagram sits on a white card, the colors it was
+drawn with.
+
+A few cases are left to the reader's browser, which draws them with Mermaid
+from the jsDelivr CDN (version-pinned and integrity-checked) as before; the
+ePub shows their source:
+
+- **No Chrome.** When Chrome or Chromium is not installed or cannot start, no
+  diagram is drawn at build time and the build says so once. Install Chrome
+  (or set `MDPRESS_CHROME_PATH`) to embed them.
+- **A diagram Mermaid rejects.** The build prints a warning naming the
+  chapter, the diagram and Mermaid's message, for example
+  `diagram 3 (flowchart): Parse error on line 2: … Expecting 'AMP', … got 'PS'`.
+  `mdpress validate` reports the same errors.
+- **User journey diagrams.** Mermaid draws their labels as HTML, which cannot
+  be inlined safely, so they stay in the browser.
 
 ## PlantUML Diagrams
 
