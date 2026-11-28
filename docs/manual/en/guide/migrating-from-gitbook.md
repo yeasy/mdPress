@@ -496,20 +496,19 @@ Convert GitBook tabs to mdPress:
 
 Instead of tabs, use H3 headings for each option:
 
-```markdown
+````markdown
 ## Installation
 
 ### Using npm
 ```bash
 npm install my-package
 ```
-```
 
 ### Using yarn
 ```bash
 yarn add my-package
 ```
-```
+````
 
 ### Callout Blocks
 

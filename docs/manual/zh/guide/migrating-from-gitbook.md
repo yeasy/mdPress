@@ -484,20 +484,19 @@ GitBook 中的自定义 CSS 将不会自动转换。选项：
 
 改为为每个选项使用 H3 标题：
 
-```markdown
+````markdown
 ## Installation
 
 ### Using npm
 ```bash
 npm install my-package
 ```
-```
 
 ### Using yarn
 ```bash
 yarn add my-package
 ```
-```
+````
 
 ### 标注块
 
