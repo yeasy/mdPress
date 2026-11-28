@@ -180,27 +180,41 @@ func (p *chapterPipeline) parseChaptersParallel(
 		}()
 	}
 
-	// Send jobs to workers
+	// workersDone is closed once every worker has returned, normally or by
+	// panicking.
+	workersDone := make(chan struct{})
+
+	// Send jobs to workers. The send gives up when the workers are gone or the
+	// build is canceled: a bare `jobsChan <- job` blocked forever once every
+	// worker had panicked, leaking the producer goroutine for the life of the
+	// process (a long-running `serve` leaked one per failed rebuild).
+	producerDone := make(chan struct{})
 	go func() {
+		defer close(producerDone)
 		defer close(jobsChan)
 		for i, flatChapter := range flatChapters {
 			chDef := flatChapter.Def
-			chapterPath := p.Config.ResolvePath(chDef.File)
-
 			job := &parsedChapterData{
 				flatChapterIndex: i,
 				index:            i,
 				chDef:            chDef,
-				chapterPath:      chapterPath,
+				chapterPath:      p.Config.ResolvePath(chDef.File),
 				depth:            flatChapter.Depth,
 			}
-			jobsChan <- job
+			select {
+			case jobsChan <- job:
+			case <-workersDone:
+				return
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 
 	// Collect results
 	go func() {
 		wg.Wait()
+		close(workersDone)
 		close(resultsChan)
 	}()
 
@@ -214,6 +228,8 @@ func (p *chapterPipeline) parseChaptersParallel(
 		}
 		results[result.index] = *result
 	}
+	// workersDone is closed by now, so the producer is on its way out.
+	<-producerDone
 
 	// Check for context cancellation or errors
 	if err := ctx.Err(); err != nil {
