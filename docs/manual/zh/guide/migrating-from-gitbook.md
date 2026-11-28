@@ -259,7 +259,14 @@ SUMMARY.md 在 GitBook 和 mdPress 之间具有兼容的语法，因此需要最
 - [Chapter Title](path/to/file.md)
 ```
 
-mdPress 自动解析这些链接，因此无需转换。
+mdPress 自动解析这些链接，因此无需转换。链接目标按 CommonMark 的规则解析：
+
+- 链接标题会被忽略：`[Intro](intro.md "Introduction")` 指向 `intro.md`；
+- 百分号编码会被解码，尖括号内允许空格：`[Two](ch%202.md)` 和 `[Two](<ch 2.md>)` 都指向 `ch 2.md`；
+- `#片段` 不属于文件名。指向已列出章节内部的条目（例如 `[Guide](guide.md)` 下的 `[Install](guide.md#install)`）不会再次添加该章节；
+- 指向网页（`https://…`）和仅含锚点（`#intro`）的链接会被跳过。
+
+条目可以使用任意列表标记：`*`、`-`、`+`，或有序的 `1.` / `1)`。
 
 ## 资源文件处理
 

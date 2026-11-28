@@ -266,7 +266,14 @@ Both systems use relative file paths:
 - [Chapter Title](path/to/file.md)
 ```
 
-mdPress automatically resolves these links, so no conversion is necessary.
+mdPress automatically resolves these links, so no conversion is necessary. Link destinations are read the way CommonMark reads them:
+
+- a link title is ignored: `[Intro](intro.md "Introduction")` names `intro.md`;
+- percent-encoding is decoded and angle brackets allow spaces: `[Two](ch%202.md)` and `[Two](<ch 2.md>)` both name `ch 2.md`;
+- a `#fragment` is not part of the file name. An entry that links into a chapter already listed, as in `[Install](guide.md#install)` under `[Guide](guide.md)`, does not add that chapter a second time;
+- links to web pages (`https://…`) and anchor-only links (`#intro`) are skipped.
+
+Entries may use any list marker: `*`, `-`, `+`, or numbered `1.` / `1)`.
 
 ## Asset File Handling
 
