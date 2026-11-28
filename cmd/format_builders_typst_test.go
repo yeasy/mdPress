@@ -7,8 +7,40 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/typst"
 )
+
+// typstChapters hands every chapter to the Typst generator with its source
+// path, so links between chapter files can be resolved inside the PDF, and
+// its images rewritten relative to the book root.
+func TestTypstChaptersKeepFilesAndTitles(t *testing.T) {
+	root, _ := typstImageBook(t)
+	cfg := &config.BookConfig{}
+	cfg.SetBaseDir(root)
+	cfg.Book.Title = "Book"
+	bc := &buildContext{
+		Config:          cfg,
+		ChaptersHTML:    []renderer.ChapterHTML{{Title: "One"}, {Title: "Glossary"}},
+		ChapterFiles:    []string{"chapters/one.md", ""},
+		ChapterMarkdown: []string{"![a](local.png) [two](two.md)", "**API**: x"},
+	}
+	got := typstChapters(bc, root)
+	want := []typst.Chapter{
+		{Markdown: "# Book"},
+		{File: "chapters/one.md", Title: "One", Markdown: "![a](</chapters/local.png>) [two](two.md)"},
+		{Title: "Glossary", Markdown: "**API**: x"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d chapters, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("chapter %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
 
 // typstImageBook lays out a book root with a chapter directory and images:
 //

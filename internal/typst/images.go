@@ -376,6 +376,12 @@ var typstImageMIMEs = map[string]string{
 // stageImages stages every remote and data: image of src. It returns a
 // cleanup function that removes the staged files; call it after compiling.
 func stageImages(src []byte, root string) (*imageStager, func(), error) {
+	return stageBookImages([][]byte{src}, root)
+}
+
+// stageBookImages stages every remote and data: image of the documents docs
+// (the chapters of a book, each parsed on its own).
+func stageBookImages(docs [][]byte, root string) (*imageStager, func(), error) {
 	s := &imageStager{root: root, staged: map[string]string{}}
 	cleanup := func() {
 		if s.dir != "" {
@@ -383,16 +389,18 @@ func stageImages(src []byte, root string) (*imageStager, func(), error) {
 		}
 	}
 
-	spans, _ := findImages(src)
 	seen := map[string]bool{}
 	var pending []string
-	for _, sp := range spans {
-		dest := linkDestination(sp.node.Destination)
-		if !needsStaging(dest) || seen[dest] {
-			continue
+	for _, src := range docs {
+		spans, _ := findImages(src)
+		for _, sp := range spans {
+			dest := linkDestination(sp.node.Destination)
+			if !needsStaging(dest) || seen[dest] {
+				continue
+			}
+			seen[dest] = true
+			pending = append(pending, dest)
 		}
-		seen[dest] = true
-		pending = append(pending, dest)
 	}
 	if len(pending) == 0 {
 		return s, cleanup, nil

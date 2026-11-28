@@ -167,10 +167,27 @@ func WithRootDir(dir string) GeneratorOption {
 // implements the same shape as internal/pdf so `build --format typst` is as
 // interruptible as `--format pdf`.
 func (g *Generator) Generate(ctx context.Context, markdownContent string, outputPath string) error {
+	if markdownContent == "" {
+		return errors.New("markdown content cannot be empty")
+	}
+	return g.GenerateBook(ctx, []Chapter{{Markdown: markdownContent}}, outputPath)
+}
+
+// GenerateBook compiles the chapters of a book into one PDF via Typst. Each
+// chapter keeps its own heading-label namespace, and links between chapters
+// become links inside the PDF; see MarkdownToTypstConverter.ConvertBook.
+func (g *Generator) GenerateBook(ctx context.Context, chapters []Chapter, outputPath string) error {
 	if outputPath == "" {
 		return errors.New("output path cannot be empty")
 	}
-	if markdownContent == "" {
+	empty := true
+	for _, ch := range chapters {
+		if strings.TrimSpace(ch.Markdown) != "" || strings.TrimSpace(ch.Title) != "" {
+			empty = false
+			break
+		}
+	}
+	if empty {
 		return errors.New("markdown content cannot be empty")
 	}
 
@@ -195,7 +212,11 @@ func (g *Generator) Generate(ctx context.Context, markdownContent string, output
 
 	// Typst reads images only from files under its root: download remote
 	// images and decode data: URIs into the root first.
-	images, cleanupImages, err := stageImages([]byte(markdownContent), absRoot)
+	docs := make([][]byte, len(chapters))
+	for i, ch := range chapters {
+		docs[i] = []byte(ch.Markdown)
+	}
+	images, cleanupImages, err := stageBookImages(docs, absRoot)
 	defer cleanupImages()
 	if err != nil {
 		return err
@@ -203,7 +224,7 @@ func (g *Generator) Generate(ctx context.Context, markdownContent string, output
 
 	// Convert Markdown to Typst syntax
 	converter := &MarkdownToTypstConverter{ResolveImage: images.resolve}
-	typstContent := converter.Convert(markdownContent)
+	typstContent := converter.ConvertBook(chapters)
 
 	// Get page dimensions in Typst format
 	width, height := getPageDimensions(g.pageSize)

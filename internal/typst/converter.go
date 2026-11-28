@@ -3,6 +3,7 @@ package typst
 
 import (
 	"html"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -46,6 +47,10 @@ type MarkdownToTypstConverter struct {
 	// with '\' separators normalized) and remote or data: URLs — which Typst
 	// cannot load — fall back to the alt text.
 	ResolveImage func(dest string) (path string, ok bool)
+	// Logger receives warnings about content the PDF cannot reproduce, such
+	// as a link to a heading that does not exist. Each distinct warning is
+	// logged once per conversion. When nil, slog.Default() is used.
+	Logger *slog.Logger
 }
 
 // newMarkdownParser returns a goldmark instance configured with the same
@@ -71,96 +76,81 @@ func parseMarkdown(src []byte) ast.Node {
 	return newMarkdownParser().Parser().Parse(text.NewReader(src))
 }
 
-// Convert takes Markdown text and converts it to Typst markup.
+// Convert converts one Markdown document to Typst markup.
 func (c *MarkdownToTypstConverter) Convert(markdown string) string {
-	src := []byte(strings.ReplaceAll(markdown, "\r\n", "\n"))
-	doc := parseMarkdown(src)
+	return c.ConvertBook([]Chapter{{Markdown: markdown}})
+}
 
+// ConvertBook converts the chapters of a book to the body of one Typst
+// document. Every heading gets a label, namespaced by chapter so that two
+// chapters' "Overview" headings stay distinct, and links between chapters
+// ("other.md", "other.md#id", "#id") become links to those labels.
+func (c *MarkdownToTypstConverter) ConvertBook(chapters []Chapter) string {
+	w := &warner{logger: c.Logger}
 	r := &typstRenderer{
-		src:          src,
+		book:         newBook(chapters, w.warn),
 		resolveImage: c.ResolveImage,
-		footnotes:    map[int]*extast.Footnote{},
-		footnoteUsed: map[int]bool{},
-		labels:       map[string]bool{},
+		warn:         w.warn,
 	}
 	if r.resolveImage == nil {
 		r.resolveImage = defaultImagePath
 	}
-	r.collect(doc)
-	r.renderBlockChildren(doc, false, true)
-	return strings.TrimSpace(r.w.String())
+	bodies := make([]string, len(r.book.chapters))
+	for i, ch := range r.book.chapters {
+		r.ch = ch
+		r.w = typstWriter{}
+		r.renderChapter(ch)
+		bodies[i] = strings.TrimSpace(r.w.String())
+	}
+	parts := make([]string, 0, len(bodies))
+	for i, body := range bodies {
+		if ch := r.book.chapters[i]; ch.anchorElement && ch.anchorLinked {
+			// Nothing else carries the label a link to this chapter file
+			// jumps to, so an invisible element is placed for it. Links may
+			// point forward, which is why this happens after rendering.
+			body = strings.TrimSpace("#metadata(none)" + typstLabelMarkup(ch.anchor) + "\n" + body)
+		}
+		if body != "" {
+			parts = append(parts, body)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // typstRenderer walks a goldmark syntax tree and writes Typst markup.
 type typstRenderer struct {
-	src          []byte
+	book *book
+	ch   *bookChapter // the chapter being rendered
+	src  []byte       // its source
+
 	w            typstWriter
 	resolveImage func(string) (string, bool)
-
-	// footnotes maps a footnote's index to its definition; footnoteUsed
-	// records which ones have already been placed, so later references point
-	// at the first one instead of duplicating it.
-	footnotes    map[int]*extast.Footnote
-	footnoteUsed map[int]bool
-	// labels holds the heading ids that are emitted as Typst labels, so that
-	// a link to "#id" can become a working internal link. A link to an id
-	// that has no label is rendered as plain text: Typst refuses to compile a
-	// reference to a label that does not exist.
-	labels map[string]bool
+	warn         func(key, msg string, args ...any)
 }
 
-// collect records footnote definitions and heading labels before rendering,
-// since references may precede the definitions they point at.
-func (r *typstRenderer) collect(doc ast.Node) {
-	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
+// renderChapter renders one chapter, preceded by its title when it has no
+// heading of its own to open with.
+func (r *typstRenderer) renderChapter(ch *bookChapter) {
+	r.src = ch.src
+	if ch.titled {
+		r.src = ch.titleSrc
+		r.writeHeading(ch.title, true, ch.anchor)
+		r.src = ch.src
+		if r.emitsAnyBlock(ch.doc) {
+			r.w.raw("\n\n")
 		}
-		switch n := n.(type) {
-		case *extast.Footnote:
-			r.footnotes[n.Index] = n
-		case *ast.Heading:
-			if id, ok := headingLabel(n); ok {
-				if r.labels[id] {
-					// A duplicate label makes every reference to it a compile
-					// error, so only the first heading keeps it.
-					n.RemoveAttributes()
-				} else {
-					r.labels[id] = true
-				}
-			}
-		}
-		return ast.WalkContinue, nil
-	})
+	}
+	r.renderBlockChildren(ch.doc, false, true)
 }
 
-// headingLabel returns the author-assigned id of a heading ("{#id}") when it
-// is usable as a Typst label.
-func headingLabel(n *ast.Heading) (string, bool) {
-	v, ok := n.AttributeString("id")
-	if !ok {
-		return "", false
-	}
-	b, ok := v.([]byte)
-	if !ok {
-		return "", false
-	}
-	id := string(b)
-	return id, isTypstLabel(id)
-}
-
-// isTypstLabel reports whether s can be written as a Typst label "<s>": label
-// names consist of identifier characters plus '-', '.', and ':'.
-func isTypstLabel(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '.' && r != ':' {
-			return false
+// emitsAnyBlock reports whether any block child of n produces output.
+func (r *typstRenderer) emitsAnyBlock(n ast.Node) bool {
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		if r.emitsBlock(c) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // ---- Blocks ----
@@ -233,9 +223,25 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 }
 
 func (r *typstRenderer) renderHeading(n *ast.Heading, topLevel bool) {
+	r.writeHeading(n, topLevel, r.ch.headingLabels[n])
+}
+
+// writeHeading writes a heading carrying label (none when empty).
+func (r *typstRenderer) writeHeading(n *ast.Heading, topLevel bool, label string) {
 	if topLevel {
 		r.w.raw(strings.Repeat("=", n.Level) + " ")
 		r.renderInlineChildren(n)
+		if label != "" {
+			markup := typstLabelMarkup(label)
+			if strings.HasPrefix(markup, "<") {
+				// A "<label>" literal ends the heading and attaches to it.
+				r.w.raw(" " + markup)
+				return
+			}
+			// "#label(…)" on the heading's line would label its text; on
+			// the next line it attaches to the heading.
+			r.w.raw("\n")
+		}
 	} else {
 		// Heading markup is only recognized at the start of a line, which a
 		// heading nested in a list item or quote is not guaranteed to be.
@@ -244,9 +250,8 @@ func (r *typstRenderer) renderHeading(n *ast.Heading, topLevel bool) {
 		r.w.raw("]")
 		r.w.afterCall = true
 	}
-	if id, ok := headingLabel(n); ok {
-		r.w.raw(" <" + id + ">")
-		r.w.afterCall = false
+	if label != "" {
+		r.w.call(typstLabelMarkup(label))
 	}
 }
 
@@ -466,25 +471,7 @@ func (r *typstRenderer) renderCodeSpan(n *ast.CodeSpan) {
 }
 
 func (r *typstRenderer) renderLink(n *ast.Link) {
-	dest := linkDestination(n.Destination)
-	target := ""
-	switch {
-	case hasURLScheme(dest):
-		target = typstString(dest)
-	default:
-		// "#id" or "chapter.md#id": every chapter is part of this one
-		// document, so a fragment naming a labeled heading becomes an
-		// internal link. Anything else (a relative file path) means nothing
-		// inside a PDF, so only the link text is kept.
-		if _, frag, ok := strings.Cut(dest, "#"); ok {
-			if decoded, err := url.PathUnescape(frag); err == nil {
-				frag = decoded
-			}
-			if r.labels[frag] {
-				target = "<" + frag + ">"
-			}
-		}
-	}
+	target := r.linkTarget(linkDestination(n.Destination))
 	if target == "" {
 		r.renderInlineChildren(n)
 		return
@@ -496,6 +483,35 @@ func (r *typstRenderer) renderLink(n *ast.Link) {
 		r.w.raw("]")
 	}
 	r.w.afterCall = true
+}
+
+// linkTarget returns the Typst expression a link destination points to, or
+// "" when the destination means nothing inside the PDF and only the link
+// text should be kept.
+//
+// Every chapter is part of this one document, so "#id", "chapter.md" and
+// "chapter.md#id" become links to the labels of that heading or chapter. A
+// reference to a label that does not exist would stop Typst from compiling
+// the book, so a destination that cannot be resolved keeps only its text and
+// is reported. Any other relative path (an image, a PDF next to the book)
+// names nothing inside the PDF either, and keeps its text silently.
+func (r *typstRenderer) linkTarget(dest string) string {
+	if hasURLScheme(dest) {
+		return typstString(dest)
+	}
+	t := r.book.resolveLink(r.ch, dest)
+	switch {
+	case t.label == "" && t.internal:
+		r.warn("link:"+r.ch.File+"\x00"+dest, "Typst: link target not found in the book; keeping the link text",
+			slog.String("chapter", describeChapter(r.ch)), slog.String("link", dest))
+		return ""
+	case t.label == "":
+		return ""
+	case t.partial:
+		r.warn("link:"+r.ch.File+"\x00"+dest, "Typst: linked heading not found; linking to the start of its chapter",
+			slog.String("chapter", describeChapter(r.ch)), slog.String("link", dest))
+	}
+	return typstLabel(t.label)
 }
 
 func (r *typstRenderer) renderImage(n *ast.Image) {
@@ -513,21 +529,23 @@ func (r *typstRenderer) renderImage(n *ast.Image) {
 }
 
 func (r *typstRenderer) renderFootnote(index int) {
-	label := "<mdpress-fn-" + strconv.Itoa(index) + ">"
-	if r.footnoteUsed[index] {
+	// Footnote numbers restart in every chapter, so the label is namespaced
+	// by chapter like heading labels are.
+	label := typstLabel(footnoteLabel(r.ch.index, index))
+	if r.ch.footnoteUsed[index] {
 		// A second reference to the same note shares its number.
 		r.w.call("#footnote(" + label + ")")
 		return
 	}
-	def, ok := r.footnotes[index]
+	def, ok := r.ch.footnotes[index]
 	if !ok {
 		return
 	}
-	r.footnoteUsed[index] = true
+	r.ch.footnoteUsed[index] = true
 	r.w.raw("#footnote[")
 	r.renderBlockChildren(def, false, false)
-	r.w.raw("]" + label)
-	r.w.afterCall = false
+	r.w.raw("]")
+	r.w.call(typstLabelMarkup(footnoteLabel(r.ch.index, index)))
 }
 
 // linkDestination returns a link or image destination as the author meant
