@@ -109,8 +109,9 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
 #pagebreak()
 
 // Table of contents
+// The title is left to Typst, which words it in the language of the document
+// ("Contents", "目录", "目次", "Table des matières", …).
 #outline(
-  title: "Contents",
   depth: 3,
 )
 
