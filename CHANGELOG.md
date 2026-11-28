@@ -6,6 +6,31 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+Every output is now self-contained: Mermaid diagrams are drawn at build time like PlantUML and math. Every ePub passes the W3C validator that bookstores run on upload.
+
+### Added
+
+- **Mermaid diagrams are rendered at build time** to inline SVG, in the PDF, single-file HTML, site, ePub and Typst outputs. mdPress drives the Chrome it already uses for PDFs, with network access blocked. It runs a vendored copy of Mermaid 11.16.0, byte-identical to the pinned CDN file (a test checks its SRI hash).
+  - **Output:** diagrams are sanitized and cached on disk, and identical across builds. A fully rendered book makes no request to jsDelivr. The ePub shows diagrams instead of their source.
+  - **Errors:** a diagram Mermaid rejects gets a warning naming the chapter, diagram number and Mermaid's message, and stays a source block. `validate` checks diagrams with the same renderer, so the two always agree, and no longer needs the network.
+  - **Without Chrome:** output is as before, except for one note explaining why diagrams were not prerendered: the browser renders them from the CDN, and the ePub shows source.
+  - **Cost:** the first diagram in a build costs about a second (starting Chrome), and later ones 5–30 ms each. The single-file HTML grows by about 16 KB per diagram, against the 3.5 MB script readers used to download.
+
+### Fixed
+
+- **ePubs pass epubcheck.** A feature-rich book produced 35 epubcheck errors, each enough for Apple Books, Kobo or Google Play to refuse the upload:
+  - **Obsolete presentational HTML is rewritten to CSS.** Authors write `<div align>`, `<img align hspace>`, `<td valign nowrap>`, `<table border cellspacing bgcolor>`, `<center>`, `<font>`, `<tt>`, `<strike>` and `<a name>` all the time. Your own `style` still wins.
+  - **Unusable remote content becomes a link.** That covers a remote image that could not be downloaded, and remote `<iframe>`, `<embed>`, `<object>` and non-core media. Remote MP3/AAC/Ogg/Opus/MP4/WebM audio and video stay, and are declared in the manifest.
+  - **Links to anchors a chapter does not carry land on the chapter.** The usual case is a chapter's own title heading, which the book's chapter title replaces.
+- **Diagnostics ignore Markdown shown inside code.** The ordered-list and GitBook-tag checks judged fenced examples as content. They now skip exactly what goldmark parses as code.
+- **`validate` warns about GitBook tags outside code,** which reach the reader as literal text. Only the build reported them, so `validate --strict` passed this manual while a mis-nested fence in the GitBook migration guide had left a `{% hint %}` exposed. That fence is fixed too.
+- **The build no longer warns that a SUMMARY label differs from the page heading.** `validate` stopped reporting this in v0.8.3, because a short sidebar label over a longer heading is normal. The build still printed it, 15 times on this manual.
+- **The Mermaid bracket check no longer flags ER diagrams or mind maps,** whose cardinality markers (`||--o{`) and shapes (`)cloud(`) are unbalanced by design.
+
+### Changed
+
+- **CI runs epubcheck.** The Linux job pins epubcheck 5.4.0 by SHA-256. `TestEpubcheckConformance` builds a fixture book of everything that used to fail, plus both manuals and the examples, and fails on any epubcheck error or warning. Locally it runs when `epubcheck` is on `PATH` or `EPUBCHECK_JAR` is set.
+
 ---
 
 ## [0.9.0] - 2026-11-28
