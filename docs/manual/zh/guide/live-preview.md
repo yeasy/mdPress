@@ -32,10 +32,18 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 
 ## 什么会触发重建
 
-- Markdown 源文件
-- `book.yaml`
-- `SUMMARY.md`
+- Markdown 源文件，包括 `SUMMARY.md`、`GLOSSARY.md` 和 `LANGS.md`
+- `book.yaml` / `book.yml` 以及 GitBook 风格的 `book.json`
 - 引用的资源，例如图像和样式
+- 创建、重命名、移动或删除文件和章节目录
+
+如果一次变更只涉及样式表，页面会原地替换 CSS；同一批变更中只要包含其他文件，就会整页重新加载。
+
+## Host 检查
+
+预览服务器只响应发往 `localhost`、`127.0.0.1` 或 `[::1]`（以及 `--host` 指定的地址）的请求，其他主机名的请求会以 `403 Forbidden` 拒绝。这可以防御 DNS 重绑定攻击：你访问的网页把它自己的域名解析到 `127.0.0.1`，借此读取你的预览内容或实时重载通道。
+
+使用 `--host 0.0.0.0` 时，服务器还会接受启动时打印的局域网 IP 地址以及本机主机名（带或不带 `.local`）。请通过这些地址访问预览，而不是自定义的 DNS 名称。
 
 ## 说明
 

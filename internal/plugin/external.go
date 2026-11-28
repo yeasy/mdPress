@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yeasy/mdpress/internal/config"
@@ -41,7 +42,7 @@ const (
 // pluginMetaQueryFn and pluginHooksQueryFn are the functions used to query
 // plugin metadata and supported hooks.  They are variables so tests can
 // replace them with fast stubs to avoid subprocess overhead.
-var pluginMetaQueryFn = queryPluginMeta
+var pluginMetaQueryFn = queryPluginInfo
 var pluginHooksQueryFn = queryPluginHooks
 
 // ExternalPluginRequest is the JSON body sent to the external plugin process.
@@ -93,6 +94,12 @@ type ExternalPlugin struct {
 	hooks []Phase
 	// timeout is the maximum time allowed for a single hook invocation.
 	timeout time.Duration
+	// persistent is set when the plugin advertised "persistent": true in its
+	// --mdpress-info answer (see persistent.go).
+	persistent bool
+
+	persistentMu sync.Mutex
+	proc         *persistentProcess // running persistent process, if any
 }
 
 // NewExternalPlugin creates a new ExternalPlugin.
@@ -110,16 +117,17 @@ func NewExternalPlugin(name, execPath string, pluginCfg map[string]any) (*Extern
 
 	// Query the plugin for its metadata and supported hooks.
 	// Falls back to safe defaults if the plugin does not support the flags.
-	version, description := pluginMetaQueryFn(resolvedPath)
+	info := pluginMetaQueryFn(resolvedPath)
 
 	return &ExternalPlugin{
 		name:         name,
-		version:      version,
-		description:  description,
+		version:      info.Version,
+		description:  info.Description,
 		execPath:     resolvedPath,
 		pluginConfig: pluginCfg,
 		hooks:        pluginHooksQueryFn(resolvedPath),
 		timeout:      defaultPluginTimeout,
+		persistent:   info.Persistent,
 	}, nil
 }
 
@@ -200,6 +208,8 @@ type ProbeResult struct {
 	// Version and Description come from --mdpress-info when it answers.
 	Version     string
 	Description string
+	// Persistent reports that --mdpress-info advertised persistent mode.
+	Persistent bool
 	// Hooks lists the phases reported by --mdpress-hooks.
 	Hooks []Phase
 	// SpeaksProtocol reports whether the executable answered at least one of
@@ -225,27 +235,35 @@ func Probe(execPath string) (ProbeResult, error) {
 	}
 
 	result := ProbeResult{Path: resolvedPath}
-	result.Version, result.Description, result.InfoErr = probePluginMeta(resolvedPath)
+	var info pluginInfo
+	info, result.InfoErr = probePluginMeta(resolvedPath)
+	result.Version, result.Description, result.Persistent = info.Version, info.Description, info.Persistent
 	result.Hooks, result.HooksErr = probePluginHooks(resolvedPath)
 	result.SpeaksProtocol = result.InfoErr == nil || result.HooksErr == nil
 	return result, nil
 }
 
-// probePluginMeta is queryPluginMeta without the "safe defaults" fallback, so
+// pluginInfo is a plugin's --mdpress-info answer.
+type pluginInfo struct {
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	// Persistent opts into one long-running process per build (see
+	// persistent.go).
+	Persistent bool `json:"persistent"`
+}
+
+// probePluginMeta is queryPluginInfo without the "safe defaults" fallback, so
 // callers can distinguish "answered" from "did not answer".
-func probePluginMeta(execPath string) (version, description string, err error) {
+func probePluginMeta(execPath string) (pluginInfo, error) {
 	stdout, err := runPluginQuery(execPath, "--mdpress-info", pluginMetaQueryTimeout)
 	if err != nil {
-		return "", "", err
+		return pluginInfo{}, err
 	}
-	var meta struct {
-		Version     string `json:"version"`
-		Description string `json:"description"`
-	}
+	var meta pluginInfo
 	if err := json.Unmarshal(stdout, &meta); err != nil {
-		return "", "", fmt.Errorf("--mdpress-info did not return JSON metadata: %w", err)
+		return pluginInfo{}, fmt.Errorf("--mdpress-info did not return JSON metadata: %w", err)
 	}
-	return meta.Version, meta.Description, nil
+	return meta, nil
 }
 
 // probePluginHooks is queryPluginHooks without the all-phases fallback.
@@ -292,10 +310,16 @@ func runPluginQuery(execPath, flag string, timeout time.Duration) ([]byte, error
 // malicious or buggy plugins that write excessive output.
 const maxPluginMetaOutput = 1 * 1024 * 1024 // 1 MB
 
-// queryPluginMeta calls the plugin with --mdpress-info and parses the result.
-// Expected stdout: {"version":"1.0.0","description":"..."}
-// Returns safe defaults on any error.
+// queryPluginMeta returns the version and description from queryPluginInfo.
 func queryPluginMeta(execPath string) (version, description string) {
+	info := queryPluginInfo(execPath)
+	return info.Version, info.Description
+}
+
+// queryPluginInfo calls the plugin with --mdpress-info and parses the result.
+// Expected stdout: {"version":"1.0.0","description":"...","persistent":false}
+// Returns safe defaults on any error.
+func queryPluginInfo(execPath string) pluginInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), pluginMetaQueryTimeout)
 	defer cancel()
 
@@ -308,20 +332,17 @@ func queryPluginMeta(execPath string) (version, description string) {
 		// that will not run either, and at Debug the author saw nothing at all.
 		slog.Warn("Failed to query plugin metadata; using defaults",
 			slog.String("path", execPath), slog.Any("error", err))
-		return "0.1.0", ""
+		return pluginInfo{Version: "0.1.0"}
 	}
 
-	var meta struct {
-		Version     string `json:"version"`
-		Description string `json:"description"`
-	}
+	var meta pluginInfo
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &meta); err != nil {
-		return "0.1.0", ""
+		return pluginInfo{Version: "0.1.0"}
 	}
 	if meta.Version == "" {
 		meta.Version = "0.1.0"
 	}
-	return meta.Version, meta.Description
+	return meta
 }
 
 // queryPluginHooks calls the plugin with --mdpress-hooks and parses the result.
@@ -398,7 +419,41 @@ func (p *ExternalPlugin) Execute(hookCtx *HookContext) (*HookResult, error) {
 		return nil, fmt.Errorf("failed to marshal hook request: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(hookCtx.Context, p.timeout)
+	var respBytes []byte
+	if p.persistent {
+		respBytes, err = p.roundTripPersistent(hookCtx.Context, reqJSON)
+	} else {
+		respBytes, err = p.runOnce(hookCtx.Context, reqJSON)
+	}
+	if err != nil {
+		return nil, err
+	}
+	respBytes = bytes.TrimSpace(respBytes)
+	if len(respBytes) == 0 {
+		// No output from the plugin; keep the original content.
+		return &HookResult{}, nil
+	}
+
+	var resp ExternalPluginResponse
+	if err := json.Unmarshal(respBytes, &resp); err != nil {
+		return nil, fmt.Errorf("failed to parse plugin response: %w (output: %s)", err, truncate(string(respBytes), 200))
+	}
+
+	// Treat plugin-reported errors as failures rather than silently storing them.
+	if resp.Error != "" {
+		return nil, fmt.Errorf("plugin %q reported error: %s", p.name, resp.Error)
+	}
+
+	return &HookResult{
+		Content: resp.Content,
+		Stop:    resp.Stop,
+	}, nil
+}
+
+// runOnce runs the plugin as a one-shot process: the request on stdin, the
+// response on stdout.
+func (p *ExternalPlugin) runOnce(parent context.Context, reqJSON []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, p.timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, p.execPath)
@@ -415,14 +470,23 @@ func (p *ExternalPlugin) Execute(hookCtx *HookContext) (*HookResult, error) {
 	// waiting on whatever it left behind.
 	cmd.WaitDelay = pluginOutputDrainDelay
 
-	// Limit plugin output to 10 MB to prevent memory exhaustion from
-	// malicious or buggy plugins that write excessive output.
-	const maxPluginOutput = 10 * 1024 * 1024
+	// Limit plugin output to prevent memory exhaustion from malicious or
+	// buggy plugins that write excessive output.
+	outputLimit := pluginOutputLimit(len(reqJSON))
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &utils.LimitedWriter{W: &stdout, N: maxPluginOutput}
-	cmd.Stderr = &utils.LimitedWriter{W: &stderr, N: maxPluginOutput}
+	stdoutLW := &utils.LimitedWriter{W: &stdout, N: outputLimit}
+	cmd.Stdout = stdoutLW
+	cmd.Stderr = &utils.LimitedWriter{W: &stderr, N: maxPluginStderr}
 
 	runErr := cmd.Run()
+	if stdoutLW.Truncated {
+		// The cut-off response would otherwise surface as a baffling JSON
+		// syntax error ("unexpected end of JSON input") pointing nowhere near
+		// the actual problem.
+		return nil, fmt.Errorf("plugin output exceeded %s and was discarded; "+
+			"a plugin should write one JSON response, with \"content\" left empty to keep the input unchanged",
+			formatByteSize(outputLimit))
+	}
 	if runErr != nil && errors.Is(runErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 		// The plugin ran to completion; only a process it left running in the
 		// background was still holding the pipe. Reporting that as a failed
@@ -446,31 +510,41 @@ func (p *ExternalPlugin) Execute(hookCtx *HookContext) (*HookResult, error) {
 		}
 		return nil, fmt.Errorf("plugin exited with error: %w", runErr)
 	}
-
-	respBytes := bytes.TrimSpace(stdout.Bytes())
-	if len(respBytes) == 0 {
-		// No output from the plugin; keep the original content.
-		return &HookResult{}, nil
-	}
-
-	var resp ExternalPluginResponse
-	if err := json.Unmarshal(respBytes, &resp); err != nil {
-		return nil, fmt.Errorf("failed to parse plugin response: %w (output: %s)", err, truncate(string(respBytes), 200))
-	}
-
-	// Treat plugin-reported errors as failures rather than silently storing them.
-	if resp.Error != "" {
-		return nil, fmt.Errorf("plugin %q reported error: %s", p.name, resp.Error)
-	}
-
-	return &HookResult{
-		Content: resp.Content,
-		Stop:    resp.Stop,
-	}, nil
+	return stdout.Bytes(), nil
 }
 
-// Cleanup is a no-op for external plugins.
-func (p *ExternalPlugin) Cleanup() error { return nil }
+// Cleanup stops a persistent plugin's process by closing its stdin, killing
+// it if it does not exit within a short grace period. One-shot plugins have
+// nothing to clean up.
+func (p *ExternalPlugin) Cleanup() error {
+	p.persistentMu.Lock()
+	defer p.persistentMu.Unlock()
+	p.stopPersistentLocked(true)
+	return nil
+}
+
+const (
+	// maxPluginOutput is the least stdout a hook may produce.
+	maxPluginOutput = 10 * 1024 * 1024
+	// maxPluginStderr caps the diagnostics kept from a hook.
+	maxPluginStderr = 10 * 1024 * 1024
+)
+
+// pluginOutputLimit returns how much stdout a hook may write: 10 MB, or room
+// for a response twice the size of the request for very large chapters, whose
+// rewritten content is legitimately bigger than a fixed cap.
+func pluginOutputLimit(requestSize int) int64 {
+	return max(int64(maxPluginOutput), 2*int64(requestSize)+1024*1024)
+}
+
+// formatByteSize renders n bytes as a short human-readable size.
+func formatByteSize(n int64) string {
+	const mb = 1024 * 1024
+	if n%mb == 0 {
+		return fmt.Sprintf("%d MB", n/mb)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/mb)
+}
 
 // truncate returns s truncated to at most maxLen bytes, with an ellipsis appended.
 func truncate(s string, maxLen int) string {

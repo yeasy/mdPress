@@ -32,10 +32,18 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 
 ## What Triggers A Rebuild
 
-- Markdown source files
-- `book.yaml`
-- `SUMMARY.md`
+- Markdown source files, including `SUMMARY.md`, `GLOSSARY.md` and `LANGS.md`
+- `book.yaml` / `book.yml` and the GitBook-style `book.json`
 - referenced assets such as images and styles
+- creating, renaming, moving or deleting files and chapter directories
+
+A change that touches only stylesheets swaps the CSS in place; any other change in the same burst reloads the page.
+
+## Host Check
+
+The preview server only answers requests addressed to `localhost`, `127.0.0.1` or `[::1]` (plus the address passed with `--host`). Requests for any other host name are refused with `403 Forbidden`. This blocks DNS-rebinding attacks, in which a web page you visit points its own domain at `127.0.0.1` to read your preview or its live-reload channel.
+
+With `--host 0.0.0.0` the server also accepts the network IP addresses it prints and this machine's host name (with or without `.local`). Open the preview through one of those, not through a custom DNS name.
 
 ## Notes
 
