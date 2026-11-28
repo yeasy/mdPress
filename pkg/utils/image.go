@@ -56,8 +56,6 @@ const (
 	maxConcurrentDownloadsLimit = 32
 	// imageDownloadTimeout is the timeout for downloading a single image.
 	imageDownloadTimeout = 30 * time.Second
-	// imageDownloadRetryDelay is the delay before retrying a failed image download.
-	imageDownloadRetryDelay = 1 * time.Second
 	// mimeSniffMaxBytes is the maximum number of bytes used for MIME type detection.
 	mimeSniffMaxBytes = 512
 	// ssrfDNSTimeout is the timeout for DNS resolution in SSRF-safe operations.
@@ -261,148 +259,10 @@ type ImageProcessingOptions struct {
 	// still does not. Empty falls back to the chapter directory, which silently
 	// dropped every parent-relative image.
 	ContainmentRoot string
-}
-
-// DownloadImage downloads an image from a URL and returns the local path.
-func DownloadImage(urlStr string, destDir string) (string, error) {
-	// Validate the URL first.
-	if !IsRemoteURL(urlStr) {
-		return "", fmt.Errorf("invalid URL: %q", urlStr)
-	}
-
-	// Parse the URL.
-	parsedURL, err := url.Parse(urlStr)
-	if err != nil {
-		return "", fmt.Errorf("failed to parse URL %q: %w", urlStr, err)
-	}
-
-	// SSRF prevention: block requests to private/internal network addresses.
-	if ssrfCheckEnabled.Load() {
-		if err := CheckURLNotPrivate(parsedURL); err != nil {
-			return "", fmt.Errorf("blocked image download from %q: %w", urlStr, err)
-		}
-	}
-
-	// Ensure the destination directory exists.
-	if err := EnsureDir(destDir); err != nil {
-		return "", fmt.Errorf("failed to create destination directory: %w", err)
-	}
-
-	// Derive a unique file name from the URL to avoid collisions.
-	fileName := filepath.Base(parsedURL.Path)
-	if fileName == "" || fileName == "/" || fileName == "." {
-		// Use a hash of the full URL to generate a unique filename.
-		fileName = fmt.Sprintf("image-%x.png", fnv32a(urlStr))
-	} else {
-		// Prefix with a URL hash to avoid collisions when multiple URLs share the same basename.
-		ext := filepath.Ext(fileName)
-		base := strings.TrimSuffix(fileName, ext)
-		fileName = fmt.Sprintf("%s-%x%s", base, fnv32a(urlStr), ext)
-	}
-
-	// Build the destination path.
-	destPath := filepath.Join(destDir, fileName)
-	if !CacheDisabled() {
-		if info, err := os.Stat(destPath); err == nil && !info.IsDir() && info.Size() > 0 {
-			return destPath, nil
-		}
-		if matches, err := filepath.Glob(filepath.Join(destDir, strings.TrimSuffix(fileName, filepath.Ext(fileName))+".*")); err == nil {
-			for _, match := range matches {
-				if info, statErr := os.Stat(match); statErr == nil && !info.IsDir() && info.Size() > 0 {
-					return match, nil
-				}
-			}
-		}
-	}
-
-	// Download with a timeout so unresponsive servers do not hang forever.
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, urlStr, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to create request for image download: %w", err)
-	}
-	resp, err := imageHTTPClient.Do(req)
-	if err != nil {
-		// Close response body if there was an error but resp is not nil.
-		if resp != nil {
-			resp.Body.Close() //nolint:errcheck
-		}
-		// Retry once for transient network errors.
-		time.Sleep(imageDownloadRetryDelay)
-		// Create a fresh context for the retry instead of reusing the original one,
-		// which may have consumed its timeout or been canceled during the first attempt.
-		retryCtx, retryCancel := context.WithTimeout(context.Background(), imageDownloadTimeout)
-		defer retryCancel() // cancel runs at function exit, after body is consumed
-		req, err := http.NewRequestWithContext(retryCtx, http.MethodGet, urlStr, nil)
-		if err != nil {
-			return "", fmt.Errorf("failed to create request for image download (retry): %w", err)
-		}
-		resp, err = imageHTTPClient.Do(req)
-		if err != nil {
-			// Close response body if there was an error on retry but resp is not nil.
-			if resp != nil {
-				resp.Body.Close() //nolint:errcheck
-			}
-			return "", fmt.Errorf("failed to download image %q (after retry): %w", urlStr, err)
-		}
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	// Require a successful HTTP status.
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("image download failed with HTTP %d %s for %q", resp.StatusCode, http.StatusText(resp.StatusCode), urlStr)
-	}
-
-	if filepath.Ext(fileName) == "" {
-		if ext := imageExtensionForContentType(resp.Header.Get("Content-Type")); ext != "" {
-			fileName += ext
-			destPath = filepath.Join(destDir, fileName)
-			if !CacheDisabled() {
-				if info, err := os.Stat(destPath); err == nil && !info.IsDir() && info.Size() > 0 {
-					return destPath, nil
-				}
-			}
-		}
-	}
-
-	// Create the destination file.
-	tmpFile, err := os.CreateTemp(destDir, "mdpress-image-*")
-	if err != nil {
-		return "", fmt.Errorf("failed to create file %q: %w", destPath, err)
-	}
-	tmpPath := tmpFile.Name()
-	renamed := false
-	defer func() {
-		tmpFile.Close() //nolint:errcheck
-		if !renamed {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	// Copy the response body into the file with a size limit to prevent disk exhaustion.
-	limitedReader := io.LimitReader(resp.Body, MaxImageSize+1)
-	written, err := io.Copy(tmpFile, limitedReader)
-	if err != nil {
-		return "", fmt.Errorf("failed to save image: %w", err)
-	}
-	if written > MaxImageSize {
-		return "", fmt.Errorf("image exceeds maximum allowed size of %d bytes: %q", MaxImageSize, urlStr)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return "", fmt.Errorf("failed to finalize image download: %w", err)
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		// Another process may have won the race and written the same cache file.
-		// Let defer clean up tmpPath; the winner's file at destPath is valid.
-		if !CacheDisabled() {
-			if info, statErr := os.Stat(destPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
-				return destPath, nil
-			}
-		}
-		return "", fmt.Errorf("failed to move cached image into place: %w", err)
-	}
-	renamed = true
-
-	return destPath, nil
+	// Context, when set, bounds remote image downloads: canceling it (for
+	// example on Ctrl+C) aborts in-flight transfers and pending retries, and
+	// no new download starts. Nil means context.Background().
+	Context context.Context
 }
 
 // ImageToBase64 converts an image file to a base64 data URI.
@@ -805,6 +665,11 @@ func prefetchRemoteImages(matches [][]string, options ImageProcessingOptions) ma
 		return nil
 	}
 
+	ctx := options.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	results := make(map[string]string, len(unique))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -823,12 +688,19 @@ func prefetchRemoteImages(matches [][]string, options ImageProcessingOptions) ma
 					slog.Error("panic in image prefetch goroutine", slog.String("src", src), slog.Any("panic", r))
 				}
 			}()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
 
-			localPath, err := DownloadImage(src, options.CacheDir)
+			localPath, err := DownloadImageContext(ctx, src, options.CacheDir)
 			if err != nil {
-				if logger != nil {
+				if logger != nil && ctx.Err() == nil {
 					logger.Warn("Failed to download remote image, keeping original URL", slog.String("src", src), slog.Any("error", err))
 				}
 				return
