@@ -10,9 +10,10 @@ How the formulas reach the reader depends on the format. The PDF is typeset at
 build time. So are the ePub and the portable HTML file: mdPress runs KaTeX
 during the build and ships finished formulas, so both work with no network
 connection and no scripting — which matters for e-readers, most of which run no
-JavaScript at all. A book that contains no formula carries none of this. Only
-the multi-page site still loads KaTeX from a CDN when a page is opened, which is
-the right trade for something already being read in a browser.
+JavaScript at all. The multi-page site does the same and ships the KaTeX
+stylesheet with only the font families your formulas use, so a published site
+needs no CDN for math either. A book that contains no formula carries none of
+this.
 
 ### Inline Math
 

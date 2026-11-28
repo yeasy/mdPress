@@ -159,22 +159,32 @@ graph TB
 | 文件 | 职责 |
 |------|------|
 | `root.go` | Cobra 根命令，全局 flag（`--config`, `--verbose`） |
-| `build.go` | 构建命令：源解析、配置加载、格式分发 |
-| `build_run.go` | 核心构建执行：渲染流水线、输出生成 |
+| `project.go` | 把源、`--subdir`、`--branch`、`--config`、`--summary` 解析为已加载的配置（`build` 与 `serve` 共用） |
+| `build.go` | 构建命令：flag 处理并分发到构建执行 |
+| `build_run.go` | 核心构建执行：一次组装全书，再渲染所有请求的格式 |
+| `build_multilingual.go` | `LANGS.md` 多语言项目：逐语言构建、落地页、语言切换器 |
 | `build_orchestrator.go` | `buildOrchestrator` 并发章节处理 |
-| `build_manifest.go` | 构建清单，用于增量/缓存构建 |
+| `chapter_source.go` | 读取、规范化、展开变量并解析单个章节（build、serve、validate 共用） |
 | `chapter_pipeline.go` | 并行章节解析与后处理流水线 |
+| `chapter_images.go` | 为自包含输出嵌入以文件引用的图片 |
 | `chapter_cache.go` | 章节级构建缓存 |
+| `chapter_title_checks.go` | 章节编号与标题一致性检查 |
+| `site_output.go` | 章节到站点页面与输出路径的映射 |
+| `markdown_options.go` | 把 `book.yaml` 设置映射为 Markdown 解析选项 |
+| `markdown_scan.go` | Markdown 检查使用的代码感知逐行扫描 |
 | `format_builders.go` | `formatBuilderRegistry` 输出格式分发 |
 | `serve.go` | 构建 HTML 站点并启动 HTTP 服务器 |
-| `init_cmd.go` | 扫描目录，生成 book.yaml 骨架 |
+| `init_cmd.go`、`init_chapters.go` | 扫描目录，生成 book.yaml 骨架 |
 | `quickstart.go` | 创建示例项目并立即构建预览 |
 | `validate.go` | 验证 book.yaml 配置正确性 |
+| `validate_orphans.go` | 找出没有被任何章节列表引用的 Markdown 文件 |
 | `validate_mermaid.go` | 通过 Chromium 进行 Mermaid 图表服务端验证 |
 | `themes.go` | 列出/展示内置主题 |
 | `themes_preview.go` | 生成主题可视化预览图 |
 | `doctor.go` | 验证环境配置（Chromium、字体等） |
 | `migrate.go` | 从 GitBook/HonKit 配置迁移 |
+| `cache.go` | `mdpress cache info` / `cache clear` |
+| `config_show.go`、`config_path.go` | `mdpress config show` 与配置文件定位 |
 | `upgrade.go` | 从 GitHub 自动升级到最新版本 |
 | `navigation.go` | 站点输出的导航辅助（上一页/下一页） |
 | `issues.go` | 项目问题收集与报告 |
@@ -270,11 +280,10 @@ type GeneratorOption func(*Generator)
 
 ### 3.6 internal/output — 输出格式生成
 
-**职责：** 生成 HTML 静态站点和 ePub 电子书。
+**职责：** 生成 HTML 静态站点和 ePub 电子书。（单文件 HTML 由 `internal/renderer.StandaloneHTMLRenderer` 渲染。）
 
 | 组件 | 职责 |
 |------|------|
-| `HTMLGenerator` | 单页 HTML 输出 |
 | `SiteGenerator` | Gitbook 风格多页静态站点 |
 | `EpubGenerator` | ePub 3 电子书 |
 
@@ -618,7 +627,7 @@ type formatBuilder interface {
 | 接口实现 | 对应现有代码 |
 |---------|------------|
 | `pdfBuilder` | `internal/pdf.Generator` |
-| `htmlBuilder` | `internal/output.HTMLGenerator` |
+| `htmlBuilder` | `internal/renderer.StandaloneHTMLRenderer` |
 | `siteBuilder` | `internal/output.SiteGenerator` |
 | `epubBuilder` | `internal/output.EpubGenerator` |
 | `typstBuilder` | `internal/typst.Generator` |
@@ -736,7 +745,6 @@ graph TD
 #### 6.1.1 新增接口定义文件
 
 - **`internal/source/source.go`** — Source 接口 + LocalSource 实现
-- **`internal/output/output.go`** — OutputFormat 接口 + Registry + RenderRequest
 - **`internal/plugin/plugin.go`** — Plugin 接口 + HookContext + Manager（预留）
 
 #### 6.1.2 接口设计原则

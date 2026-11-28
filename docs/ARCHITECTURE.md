@@ -160,22 +160,32 @@ graph TB
 | File | Responsibility |
 | --- | --- |
 | `root.go` | Cobra root command and global flags such as `--config` and `--verbose` |
-| `build.go` | Build command: source resolution, config loading, format dispatch |
-| `build_run.go` | Core build execution: rendering pipeline, output generation |
+| `project.go` | Resolve source, `--subdir`, `--branch`, `--config` and `--summary` into a loaded config (shared by `build` and `serve`) |
+| `build.go` | Build command: flag handling and dispatch to the build run |
+| `build_run.go` | Core build execution: assemble the book once, then render every requested format |
+| `build_multilingual.go` | `LANGS.md` projects: per-language builds, landing page, language switcher |
 | `build_orchestrator.go` | `buildOrchestrator` for concurrent chapter processing |
-| `build_manifest.go` | Build manifest for incremental/cached builds |
+| `chapter_source.go` | Read, normalize, expand variables and parse one chapter (shared by build, serve and validate) |
 | `chapter_pipeline.go` | Parallel chapter parsing and post-processing pipeline |
+| `chapter_images.go` | Embed file-referenced images for self-contained outputs |
 | `chapter_cache.go` | Chapter-level build caching |
+| `chapter_title_checks.go` | Chapter numbering and title consistency checks |
+| `site_output.go` | Map chapters onto site pages and output paths |
+| `markdown_options.go` | Map `book.yaml` settings onto Markdown parser options |
+| `markdown_scan.go` | Code-aware line scanning for the Markdown checks |
 | `format_builders.go` | `formatBuilderRegistry` for output format dispatch |
 | `serve.go` | Build the preview site and start the HTTP server |
-| `init_cmd.go` | Scan a directory and generate a `book.yaml` skeleton |
+| `init_cmd.go`, `init_chapters.go` | Scan a directory and generate a `book.yaml` skeleton |
 | `quickstart.go` | Create a sample project and make it previewable immediately |
 | `validate.go` | Validate `book.yaml` and related project structure |
+| `validate_orphans.go` | Find Markdown files that no chapter list references |
 | `validate_mermaid.go` | Server-side Mermaid diagram validation via Chromium |
 | `themes.go` | List and show built-in themes |
 | `themes_preview.go` | Generate visual theme preview images |
 | `doctor.go` | Verify environment setup (Chromium, fonts, etc.) |
 | `migrate.go` | Migrate from GitBook/HonKit configuration |
+| `cache.go` | `mdpress cache info` / `cache clear` |
+| `config_show.go`, `config_path.go` | `mdpress config show` and config-file resolution |
 | `upgrade.go` | Self-upgrade to the latest release from GitHub |
 | `navigation.go` | Navigation helpers for site output (prev/next) |
 | `issues.go` | Project issue collection and reporting |
@@ -280,11 +290,10 @@ Key methods:
 
 ### 3.6 `internal/output` - Output Generation
 
-Responsibility: produce HTML documents, static sites, and ePub outputs.
+Responsibility: produce static sites and ePub outputs. (The single-file HTML document is rendered by `internal/renderer.StandaloneHTMLRenderer`.)
 
 | Component | Responsibility |
 | --- | --- |
-| `HTMLGenerator` | Single-page HTML output |
 | `SiteGenerator` | GitBook-style multi-page static site |
 | `EpubGenerator` | ePub output |
 
@@ -619,7 +628,7 @@ Mappings:
 | Implementation | Existing Code |
 | --- | --- |
 | `pdfBuilder` | `internal/pdf.Generator` |
-| `htmlBuilder` | `internal/output.HTMLGenerator` |
+| `htmlBuilder` | `internal/renderer.StandaloneHTMLRenderer` |
 | `siteBuilder` | `internal/output.SiteGenerator` |
 | `epubBuilder` | `internal/output.EpubGenerator` |
 | `typstBuilder` | `internal/typst.Generator` |
@@ -736,7 +745,6 @@ Capability matrix:
 #### 6.1.1 New Interface Files
 
 - `internal/source/source.go` for `Source` and `LocalSource`
-- `internal/output/output.go` for `OutputFormat`, `Registry`, and `RenderRequest`
 - `internal/plugin/plugin.go` for plugin interfaces and hook placeholders
 
 #### 6.1.2 Interface Design Principles
