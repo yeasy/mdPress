@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -343,6 +344,8 @@ type Generator struct {
 	generateTaggedPDF       bool // Generate tagged (accessible) PDF.
 	coverPage               bool // Page one is full-bleed cover artwork.
 	metadata                DocumentMetadata
+
+	mermaidWarned atomic.Bool // the unavailable-Mermaid warning was logged
 }
 
 type chromiumRuntimeDirs struct {
@@ -1060,42 +1063,18 @@ func (g *Generator) printOnce(browserCtx context.Context, pageURL string) ([]byt
 			return nil, err
 		}
 
-		// Wait up to 15 s (polling every 200 ms) for Mermaid diagrams to
-		// finish rendering. Mermaid loads async from CDN and replaces
-		// .mermaid divs with SVGs.
-		const mermaidWaitJS = `(function() {
-			var els = document.querySelectorAll('.mermaid');
-			if (els.length === 0) return 'none';
-			var maxWait = 15000, interval = 200, elapsed = 0;
-			return new Promise(function(resolve) {
-				function check() {
-					var done = true;
-					els.forEach(function(el) {
-						if (!el.querySelector('svg')) done = false;
-					});
-					if (done) return resolve('ok');
-					elapsed += interval;
-					if (elapsed >= maxWait) return resolve('timeout');
-					setTimeout(check, interval);
-				}
-				check();
-			});
-		})()`
 		res, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
 			Expression:   mermaidWaitJS,
 			AwaitPromise: new(true),
 		})
-		if res.ExceptionDetails != nil {
-			slog.Warn("mermaid wait exception", slog.String("text", res.ExceptionDetails.Text))
-		}
 		if err != nil {
 			return nil, fmt.Errorf("mermaid wait evaluation: %w", err)
 		}
+		if res.ExceptionDetails != nil {
+			slog.Warn("mermaid wait exception", slog.String("text", res.ExceptionDetails.Text))
+		}
 		if res.Result != nil && res.Result.Value != nil {
-			status := string(res.Result.Value)
-			if status != `"none"` {
-				slog.Debug("mermaid rendering status", slog.String("result", status))
-			}
+			g.reportMermaidStatus(string(res.Result.Value))
 		}
 
 		// Wait for all @font-face sources to finish loading.
