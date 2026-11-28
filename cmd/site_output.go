@@ -1,0 +1,323 @@
+// site_output.go maps chapters onto the pages of the multi-page site and
+// assembles the site generator's input.
+package cmd
+
+import (
+	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/markdown"
+	"github.com/yeasy/mdpress/internal/output"
+	"github.com/yeasy/mdpress/internal/renderer"
+	"github.com/yeasy/mdpress/internal/theme"
+)
+
+// sitePageFilenames derives HTML page filenames from the original markdown
+// source paths while preserving directory hierarchy where possible.
+// Examples:
+//
+//	README.md -> index.html
+//	chapter01/README.md -> chapter01/index.html
+//	chapter01/section1.md -> chapter01/section1.html
+//
+// When the source path is empty or produces a collision, a sequential fallback
+// (ch_NNN.html) is used instead.
+func sitePageFilenames(chapterFiles []string) []string {
+	files := make([]string, len(chapterFiles))
+	seen := make(map[string]bool)
+
+	for i, src := range chapterFiles {
+		name := mdFileToHTMLName(src)
+		if name == "" || seen[name] {
+			// Fallback to sequential naming on collision or empty source.
+			name = fmt.Sprintf("ch_%03d.html", i)
+			for suffix := 2; seen[name]; suffix++ {
+				name = fmt.Sprintf("ch_%03d_%d.html", i, suffix)
+			}
+		}
+		seen[name] = true
+		files[i] = name
+	}
+	return files
+}
+
+// mdFileToHTMLName converts a markdown source path into a site page path while
+// preserving directory structure. README.md becomes the index of its directory.
+func mdFileToHTMLName(src string) string {
+	if src == "" {
+		return ""
+	}
+	src = filepath.ToSlash(src)
+	base := strings.TrimSuffix(src, filepath.Ext(src))
+	parts := strings.Split(base, "/")
+	var cleaned []string
+	for _, p := range parts {
+		if sanitized := sanitizeSitePathSegment(strings.TrimSpace(p)); sanitized != "" {
+			cleaned = append(cleaned, sanitized)
+		}
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+
+	last := cleaned[len(cleaned)-1]
+	if strings.EqualFold(last, "readme") {
+		if len(cleaned) == 1 {
+			return "index.html"
+		}
+		return filepath.ToSlash(filepath.Join(filepath.Join(cleaned[:len(cleaned)-1]...), "index.html"))
+	}
+
+	dir := ""
+	if len(cleaned) > 1 {
+		dir = filepath.Join(cleaned[:len(cleaned)-1]...)
+	}
+	filename := cleaned[len(cleaned)-1] + ".html"
+	if dir == "" {
+		return filepath.ToSlash(filename)
+	}
+	return filepath.ToSlash(filepath.Join(dir, filename))
+}
+
+func sanitizeSitePathSegment(segment string) string {
+	if segment == "" {
+		return ""
+	}
+	var sb strings.Builder
+	for _, r := range segment {
+		// Allow ASCII alphanumeric, common punctuation, and non-ASCII characters
+		// (including CJK) so that filenames remain meaningful for all languages.
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' ||
+			r > 127 {
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
+}
+
+func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string) []renderer.ChapterHTML {
+	if len(chapters) == 0 || len(chapters) != len(chapterFiles) || len(chapters) != len(pageFilenames) {
+		return chapters
+	}
+
+	targets := make(map[string]linkrewrite.Target, len(chapters))
+	for i, ch := range chapters {
+		if chapterFiles[i] == "" || ch.ID == "" {
+			continue
+		}
+		targets[linkrewrite.NormalizePath(chapterFiles[i])] = linkrewrite.Target{
+			ChapterID:    ch.ID,
+			PageFilename: pageFilenames[i],
+		}
+	}
+
+	rewritten := make([]renderer.ChapterHTML, len(chapters))
+	for i, ch := range chapters {
+		rewritten[i] = ch
+		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, linkrewrite.ModeSite)
+	}
+	return rewritten
+}
+
+func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string) error {
+	siteGen := output.NewSiteGenerator(output.SiteMeta{
+		Title:            cfg.Book.Title,
+		Subtitle:         cfg.Book.Subtitle,
+		Description:      cfg.Book.Description,
+		Author:           cfg.Book.Author,
+		Language:         cfg.Book.Language,
+		Theme:            thm.Name,
+		ThemeDescription: theme.GetThemeDescription(thm.Name),
+		SiteURL:          cfg.Output.SiteURL,
+		EditBase:         cfg.Output.EditBase,
+		Favicon:          cfg.Book.Favicon,
+		Logo:             cfg.Book.Logo,
+		Copyright:        cfg.Book.Copyright,
+		FooterHTML:       cfg.Output.FooterHTML,
+		ShowThemeBadge:   cfg.Output.ShowThemeBadge,
+	})
+	// Lets the generator find the project's optional static/ directory.
+	siteGen.BookRoot = cfg.BaseDir()
+	// The screen type profile comes after the theme block (whose print-point
+	// body size it corrects) and before the user's custom CSS (which always
+	// has the last word).
+	screenType := "body { font-size: " + thm.ScreenFontSizeCSS() + "; }"
+	siteGen.SetCSS(thm.ToCSS() + "\n" +
+		screenType + "\n" +
+		markdown.HighlightCSSLight(thm.CodeTheme) + "\n" +
+		markdown.HighlightCSSDark(thm.CodeTheme) + "\n" +
+		customCSS)
+
+	chapters, pageFilenames = resolveSiteGlossaryPage(chapters, chapterFiles, pageFilenames)
+
+	for _, ch := range buildSiteChapterTree(cfg.Chapters, chapters, chapterFiles, pageFilenames, chapterMarkdown) {
+		siteGen.AddChapter(ch)
+	}
+
+	return siteGen.Generate(outputDir)
+}
+
+func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string) []output.SiteChapter {
+	type siteChapterData struct {
+		index    int
+		html     renderer.ChapterHTML
+		filename string
+		markdown string
+	}
+	// Map chapter data by file path using the aligned chapterFiles slice,
+	// which correctly accounts for any chapters skipped during processing.
+	byFile := make(map[string]siteChapterData, len(chapters))
+	toSiteChapter := func(data siteChapterData, def config.ChapterDef, children []output.SiteChapter) output.SiteChapter {
+		return output.SiteChapter{
+			Title:      data.html.Title,
+			ID:         data.html.ID,
+			Filename:   data.filename,
+			SourcePath: def.File,
+			Content:    data.html.Content,
+			Markdown:   data.markdown,
+			Section:    def.Section,
+			Depth:      data.html.Depth,
+			Headings:   rendererHeadingsToSiteHeadings(data.html.Headings),
+			Children:   children,
+		}
+	}
+	for i, ch := range chapters {
+		if i >= len(chapterFiles) {
+			break
+		}
+		filename := ""
+		if i < len(pageFilenames) {
+			filename = pageFilenames[i]
+		}
+		markdown := ""
+		if i < len(chapterMarkdown) {
+			markdown = chapterMarkdown[i]
+		}
+		byFile[linkrewrite.NormalizePath(chapterFiles[i])] = siteChapterData{
+			index:    i,
+			html:     ch,
+			filename: filename,
+			markdown: markdown,
+		}
+	}
+
+	placed := make(map[int]bool, len(chapters))
+	var build func([]config.ChapterDef) []output.SiteChapter
+	build = func(items []config.ChapterDef) []output.SiteChapter {
+		result := make([]output.SiteChapter, 0, len(items))
+		for _, def := range items {
+			data, ok := byFile[linkrewrite.NormalizePath(def.File)]
+			if !ok {
+				continue
+			}
+			placed[data.index] = true
+			result = append(result, toSiteChapter(data, def, build(def.Sections)))
+		}
+		return result
+	}
+
+	tree := build(defs)
+
+	// Chapters synthesized after the config was parsed — today the glossary
+	// appendix — have no ChapterDef, so walking cfg.Chapters alone dropped
+	// them from the site: the build injected a "#glossary-term" link into
+	// every chapter and then never published the page those links point at.
+	// Append them as trailing top-level pages, which is where the other
+	// formats put them.
+	for i, ch := range chapters {
+		if placed[i] || i >= len(chapterFiles) || chapterFiles[i] != "" {
+			continue
+		}
+		filename := ""
+		if i < len(pageFilenames) {
+			filename = pageFilenames[i]
+		}
+		tree = append(tree, toSiteChapter(siteChapterData{
+			index:    i,
+			html:     ch,
+			filename: filename,
+		}, config.ChapterDef{}, nil))
+	}
+
+	return tree
+}
+
+// siteGlossaryPageName is the page the synthesized glossary appendix is
+// published as. sitePageFilenames can only derive a name from a markdown
+// source path, and the glossary has none, so without this it landed on an
+// opaque "ch_007.html".
+const siteGlossaryPageName = "glossary.html"
+
+// glossarySelfLinkPattern matches the same-document links Glossary.ProcessHTML
+// injects into every chapter. They are correct for the PDF and the single-file
+// HTML, where the glossary shares the document, but on a site each chapter is
+// its own page.
+var glossarySelfLinkPattern = regexp.MustCompile(`href="#glossary-`)
+
+// resolveSiteGlossaryPage gives the synthesized glossary a readable page name
+// and re-points the glossary term links at it. Left alone, every linked term
+// on a published site was a link to nowhere: the anchor it names lives on the
+// glossary page, not on the chapter the reader is looking at.
+func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, pageFilenames []string) ([]renderer.ChapterHTML, []string) {
+	glossaryIdx := -1
+	taken := make(map[string]bool, len(pageFilenames))
+	for i, ch := range chapters {
+		if i < len(pageFilenames) {
+			taken[pageFilenames[i]] = true
+		}
+		if i < len(chapterFiles) && chapterFiles[i] == "" && ch.ID == glossaryChapterID {
+			glossaryIdx = i
+		}
+	}
+	if glossaryIdx < 0 || glossaryIdx >= len(pageFilenames) {
+		return chapters, pageFilenames
+	}
+
+	pages := slices.Clone(pageFilenames)
+	if !taken[siteGlossaryPageName] {
+		pages[glossaryIdx] = siteGlossaryPageName
+	}
+
+	rewritten := slices.Clone(chapters)
+	for i := range rewritten {
+		if i == glossaryIdx || i >= len(pages) {
+			continue
+		}
+		href := `href="` + relativeSitePage(pages[i], pages[glossaryIdx]) + `#glossary-`
+		rewritten[i].Content = glossarySelfLinkPattern.ReplaceAllLiteralString(rewritten[i].Content, href)
+	}
+	return rewritten, pages
+}
+
+// relativeSitePage returns the link from one generated page to another, so a
+// chapter published under "guide/intro.html" reaches "../glossary.html". Both
+// arguments are slash-separated paths from the site root, and the result has
+// to stay relative: the site is served from GitHub Pages sub-directories and
+// opened over file:// as well as from a domain root.
+func relativeSitePage(fromPage, toPage string) string {
+	target := path.Clean(toPage)
+	fromDir := path.Dir(path.Clean(fromPage))
+	if fromDir == "." {
+		return target
+	}
+	return strings.Repeat("../", strings.Count(fromDir, "/")+1) + target
+}
+
+func rendererHeadingsToSiteHeadings(items []renderer.NavHeading) []output.SiteNavHeading {
+	result := make([]output.SiteNavHeading, 0, len(items))
+	for _, item := range items {
+		result = append(result, output.SiteNavHeading{
+			Title:    item.Title,
+			ID:       item.ID,
+			Children: rendererHeadingsToSiteHeadings(item.Children),
+		})
+	}
+	return result
+}
