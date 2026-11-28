@@ -46,8 +46,9 @@ var uiStrings = map[string]map[string]string{
 		"nav_toggle":            "切换导航菜单",
 		"breadcrumb":            "面包屑导航",
 		"page_navigation":       "翻页导航",
+		"toggle_section":        "展开或折叠此章节",
+		"theme_switcher":        "主题切换",
 		"assets_mermaid_failed": "图表未渲染：无法加载 Mermaid 库（可能处于离线状态或该 CDN 被拦截），以下为图表源码。",
-		"assets_katex_failed":   "本页部分公式未渲染：无法加载 KaTeX 库（可能处于离线状态或该 CDN 被拦截），公式以 LaTeX 源码形式显示。",
 	},
 	"ja": {
 		"previous":              "前へ",
@@ -84,8 +85,9 @@ var uiStrings = map[string]map[string]string{
 		"nav_toggle":            "ナビゲーションメニューを切り替え",
 		"breadcrumb":            "パンくずリスト",
 		"page_navigation":       "ページナビゲーション",
+		"toggle_section":        "このセクションを展開/折りたたむ",
+		"theme_switcher":        "テーマ切り替え",
 		"assets_mermaid_failed": "図は描画されていません：Mermaid ライブラリを読み込めませんでした（オフラインまたは CDN がブロックされています）。以下はソースです。",
-		"assets_katex_failed":   "このページの一部の数式は描画されていません：KaTeX ライブラリを読み込めませんでした（オフラインまたは CDN がブロックされています）。数式は LaTeX ソースのまま表示されます。",
 	},
 	"ko": {
 		"previous":              "이전",
@@ -122,8 +124,9 @@ var uiStrings = map[string]map[string]string{
 		"nav_toggle":            "탐색 메뉴 전환",
 		"breadcrumb":            "탐색 경로",
 		"page_navigation":       "페이지 탐색",
+		"toggle_section":        "이 섹션 펼치기/접기",
+		"theme_switcher":        "테마 전환",
 		"assets_mermaid_failed": "다이어그램이 렌더링되지 않았습니다. Mermaid 라이브러리를 불러올 수 없습니다(오프라인이거나 CDN이 차단됨). 아래는 소스입니다.",
-		"assets_katex_failed":   "이 페이지의 일부 수식이 렌더링되지 않았습니다. KaTeX 라이브러리를 불러올 수 없습니다(오프라인이거나 CDN이 차단됨). 수식은 LaTeX 소스로 표시됩니다.",
 	},
 	"fr": {
 		"previous":              "Précédent",
@@ -160,8 +163,9 @@ var uiStrings = map[string]map[string]string{
 		"nav_toggle":            "Basculer le menu de navigation",
 		"breadcrumb":            "Fil d'Ariane",
 		"page_navigation":       "Navigation entre pages",
+		"toggle_section":        "Développer ou réduire cette section",
+		"theme_switcher":        "Choix du thème",
 		"assets_mermaid_failed": "Diagramme non rendu : la bibliothèque Mermaid n'a pas pu être chargée (hors ligne, ou CDN bloqué). Sa source est affichée ci-dessous.",
-		"assets_katex_failed":   "Certaines formules de cette page ne sont pas rendues : la bibliothèque KaTeX n'a pas pu être chargée (hors ligne, ou CDN bloqué). Elles sont affichées en source LaTeX.",
 	},
 	// Default (English) is the fallback.
 	"en": {
@@ -199,8 +203,9 @@ var uiStrings = map[string]map[string]string{
 		"nav_toggle":            "Toggle navigation menu",
 		"breadcrumb":            "Breadcrumb",
 		"page_navigation":       "Page navigation",
+		"toggle_section":        "Expand or collapse this section",
+		"theme_switcher":        "Theme",
 		"assets_mermaid_failed": "Diagram not rendered: the Mermaid library could not be loaded (offline, or the CDN is blocked). Its source is shown below.",
-		"assets_katex_failed":   "Some formulas on this page are not rendered: the KaTeX library could not be loaded (offline, or the CDN is blocked). They are shown as LaTeX source.",
 	},
 }
 
@@ -286,6 +291,7 @@ func populateUIStrings(d *pageData) {
 	d.UInavToggle = uiString(lang, "nav_toggle")
 	d.UIbreadcrumb = uiString(lang, "breadcrumb")
 	d.UIpageNavigation = uiString(lang, "page_navigation")
+	d.UIthemeSwitcher = uiString(lang, "theme_switcher")
 	d.UIassetsMermaidFailed = uiString(lang, "assets_mermaid_failed")
 }
 
