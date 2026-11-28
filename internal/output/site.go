@@ -457,7 +457,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	if len(flatPages) > 0 {
 		entries := make([]searchEntry, 0, len(flatPages))
 		for i, page := range flatPages {
-			plainText := htmlTagPattern.ReplaceAllString(extracted[i], " ")
+			plainText := htmlTagPattern.ReplaceAllString(utils.StripNonTextElements(extracted[i]), " ")
 			plainText = html.UnescapeString(plainText)
 			plainText = strings.Join(strings.Fields(plainText), " ")
 			if utf8.RuneCountInString(plainText) > maxSearchTextLength {

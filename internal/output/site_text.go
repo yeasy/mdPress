@@ -21,7 +21,7 @@ const (
 // extractDescription returns the first ~160 characters of plain text from HTML
 // content, suitable for use as a meta description.
 func extractDescription(htmlContent string) string {
-	text := htmlTagPattern.ReplaceAllString(htmlContent, " ")
+	text := htmlTagPattern.ReplaceAllString(utils.StripNonTextElements(htmlContent), " ")
 	text = stdhtml.UnescapeString(text)
 	text = strings.Join(strings.Fields(text), " ")
 	text = strings.TrimSpace(text)

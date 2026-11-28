@@ -910,6 +910,11 @@ func TestExtractDescription(t *testing.T) {
 			expected: "This is HTML content with tags .",
 		},
 		{
+			name:     "Inline SVG style sheet is not text",
+			input:    `<div class="mermaid-diagram"><svg><style>#m{font-family:x;fill:#333}</style><text>Start</text></svg></div><p>Body</p>`,
+			expected: "Start Body",
+		},
+		{
 			name:     "Multiple whitespace collapsed",
 			input:    "This   has    multiple\n\nwhitespace\t\tand\r\nnewlines.",
 			expected: "This has multiple whitespace and newlines.",
