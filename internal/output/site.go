@@ -464,7 +464,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				Text:     plainText,
 				Path:     pathStr,
 			})
-			entries = append(entries, searchEntriesForHeadings(page, plainText)...)
+			entries = append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
 		}
 		indexJSON, err := json.Marshal(entries)
 		if err != nil {
@@ -596,44 +596,81 @@ type pageData struct {
 	UIassetsKatexFailed   string
 }
 
+// searchEntry is one record of search-index.json.
+//
+// A page record carries the page's text (t, f, x, p). A heading record only
+// points into its page's record: i is that record's index, h the heading's
+// fragment, and o/e the UTF-16 offsets of its snippet in the page text (the
+// unit JavaScript strings are indexed in). The browser rebuilds f, p and x
+// from them when the index loads. Heading records used to repeat up to 500
+// characters of page text each, which made them 62% of the file.
 type searchEntry struct {
 	Title    string `json:"t"`
-	Filename string `json:"f"`
-	Text     string `json:"x"`
-	Path     string `json:"p"`
+	Filename string `json:"f,omitempty"`
+	Text     string `json:"x,omitempty"`
+	Path     string `json:"p,omitempty"`
+	// Heading records only.
+	Page     *int   `json:"i,omitempty"`
+	Fragment string `json:"h,omitempty"`
+	Start    int    `json:"o,omitempty"`
+	End      int    `json:"e,omitempty"`
 }
 
-func searchEntriesForHeadings(page SiteChapter, plainText string) []searchEntry {
+// searchEntriesForHeadings returns one compact record per heading of page,
+// whose own record sits at pageIndex in the index and carries plainText.
+//
+// Headings are located in document order, each search starting where the
+// previous heading was found, so a heading whose title also appears earlier
+// in the prose (an introduction that names every section, say) gets the
+// snippet under the heading rather than the mention above it.
+func searchEntriesForHeadings(page SiteChapter, plainText string, pageIndex int) []searchEntry {
 	entries := make([]searchEntry, 0)
-	// Convert to rune slice once for safe UTF-8 slicing across all headings.
-	runeText := []rune(plainText)
+	cursor := 0 // byte offset in plainText
 	var walk func([]SiteNavHeading)
 	walk = func(items []SiteNavHeading) {
 		for _, item := range items {
 			if item.ID != "" {
-				// Include only a short snippet around the heading to avoid
-				// duplicating the entire page text for every heading entry.
-				snippet := item.Title
-				if idx := strings.Index(plainText, item.Title); idx >= 0 {
-					runeIdx := utf8.RuneCountInString(plainText[:idx])
-					end := runeIdx + utf8.RuneCountInString(item.Title) + searchSnippetExtraRunes
-					if end > len(runeText) {
-						end = len(runeText)
+				entry := searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID}
+				idx := -1
+				if item.Title != "" {
+					if rel := strings.Index(plainText[cursor:], item.Title); rel >= 0 {
+						idx = cursor + rel
+					} else {
+						idx = strings.Index(plainText, item.Title)
 					}
-					snippet = string(runeText[runeIdx:end])
 				}
-				entries = append(entries, searchEntry{
-					Title:    item.Title,
-					Filename: page.Filename + "#" + item.ID,
-					Text:     snippet,
-					Path:     page.Title,
-				})
+				if idx >= 0 {
+					// Include only a short snippet after the heading.
+					end := idx + len(item.Title)
+					for n := 0; n < searchSnippetExtraRunes && end < len(plainText); n++ {
+						_, size := utf8.DecodeRuneInString(plainText[end:])
+						end += size
+					}
+					entry.Start = utf16Len(plainText[:idx])
+					entry.End = entry.Start + utf16Len(plainText[idx:end])
+					cursor = idx + len(item.Title)
+				}
+				entries = append(entries, entry)
 			}
 			walk(item.Children)
 		}
 	}
 	walk(page.Headings)
 	return entries
+}
+
+// utf16Len is the length of s in UTF-16 code units, the unit JavaScript's
+// String.prototype.slice counts in.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 func firstNonEmpty(values ...string) string {

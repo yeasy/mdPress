@@ -1823,14 +1823,14 @@ func TestSearchEntriesForHeadingsHTMLEntities(t *testing.T) {
 		},
 	}
 	plainText := "Introduction C++ & Go are popular languages for systems programming"
-	entries := searchEntriesForHeadings(page, plainText)
+	entries := searchEntriesForHeadings(page, plainText, 0)
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(entries))
 	}
-	if !strings.Contains(entries[0].Text, "C++ & Go") {
-		t.Errorf("snippet should contain heading text, got %q", entries[0].Text)
+	if !strings.Contains(jsSnippet(plainText, entries[0]), "C++ & Go") {
+		t.Errorf("snippet should contain heading text, got %q", jsSnippet(plainText, entries[0]))
 	}
-	if entries[0].Text == "C++ & Go" {
+	if jsSnippet(plainText, entries[0]) == "C++ & Go" {
 		t.Errorf("snippet should include context beyond the heading title")
 	}
 }

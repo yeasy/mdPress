@@ -2587,6 +2587,25 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
     var activeIdx = -1;
     var debounceTimer = null;
 
+    // A heading record ships as a pointer into its page's record (i), its
+    // fragment (h) and the [o, e) range of its snippet in the page text, so
+    // the index does not repeat page text once per heading. Rebuild the full
+    // record once, so the search below sees exactly what it always has.
+    function expandSearchIndex(data) {
+      if (!Array.isArray(data)) return [];
+      for (var n = 0; n < data.length; n++) {
+        var rec = data[n];
+        if (typeof rec.i === 'number' && data[rec.i]) {
+          var page = data[rec.i];
+          rec.f = (page.f || '') + '#' + (rec.h || '');
+          rec.p = page.t || '';
+          rec.x = rec.e ? (page.x || '').slice(rec.o || 0, rec.e) : (rec.t || '');
+        }
+        if (typeof rec.x !== 'string') rec.x = '';
+      }
+      return data;
+    }
+
     function loadIndex() {
       if (searchIndex) return Promise.resolve(searchIndex);
       // Remember the failure instead of refetching on every keystroke; under
@@ -2596,8 +2615,8 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       }).then(function(data) {
-        searchIndex = data;
-        return data;
+        searchIndex = expandSearchIndex(data);
+        return searchIndex;
       }).catch(function(err) {
         // Reject rather than resolving with an empty index. Swallowing this
         // meant that opening _book/index.html straight off disk — where the
