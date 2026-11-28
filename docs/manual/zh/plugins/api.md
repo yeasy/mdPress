@@ -98,8 +98,12 @@ $ ./plugins/reading-time --mdpress-hooks
 因为每次调用都是新进程，插件**无法在钩子之间用内存保存状态**。需要跨章节累积任
 何东西，就写到文件里。
 
-单次调用的超时是 **30 秒**，stdout 和 stderr 各自的上限是 10 MB。插件继承
-mdPress 启动时所在的工作目录。
+单次调用的超时是 **30 秒**。stdout 的上限是 10 MB（章节特别大时为请求大小的两倍），
+stderr 的上限是 10 MB。超出上限的输出不会被使用，钩子会以 `plugin output exceeded
+10 MB` 失败。
+
+插件继承 mdPress 启动时所在的工作目录，以及 mdPress 的**全部环境变量**，包括其中的
+任何密钥（`GITHUB_TOKEN`、云服务凭据、`HTTPS_PROXY` 等）。mdPress 不会额外添加变量。
 
 ### 请求
 
@@ -163,6 +167,7 @@ mdPress 启动时所在的工作目录。
 | 非零退出 | `WARN … plugin exited with error: exit status 1`——stderr 会附在消息后面。 |
 | 响应里设置了 `"error"` | `WARN … plugin "name" reported error: <文本>` |
 | 响应不是合法 JSON | `WARN … failed to parse plugin response`，附前 200 个字符。 |
+| stdout 超出上限 | `WARN … plugin output exceeded 10 MB and was discarded` |
 | 超时（30 秒） | 进程被杀掉，并按上面的方式报告失败。 |
 
 失败调用返回的内容会被丢弃；构建继续使用原内容，并继续执行其余插件。
@@ -190,7 +195,8 @@ mdPress 启动时所在的工作目录。
   ——本地项目本来就被视为可信。
 
 [声明插件](#声明插件)里的收敛规则（禁止绝对路径、不得跳出项目目录）限制的是
-*哪个文件*会被运行，而不是*它能做什么*。插件以你的完整用户权限运行。
+*哪个文件*会被运行，而不是*它能做什么*。插件以你的完整用户权限运行，并能看到
+`mdpress` 进程的所有环境变量，因此不要在构建不可信项目的 shell 里导出凭据。
 
 ## 参考实现
 

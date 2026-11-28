@@ -104,8 +104,14 @@ Because every invocation is a new process, a plugin **cannot keep state in
 memory between hooks**. Persist to a file if you need to accumulate anything
 across chapters.
 
-The invocation timeout is **30 seconds**. stdout and stderr are each capped at
-10 MB. The plugin inherits the working directory mdPress was started in.
+The invocation timeout is **30 seconds**. stdout is capped at 10 MB (or twice
+the size of the request, for very large chapters) and stderr at 10 MB. Output
+beyond the cap is not passed on: the hook fails with `plugin output exceeded
+10 MB`.
+
+The plugin inherits the working directory mdPress was started in and mdPress's
+**entire environment**, including any secrets in it (`GITHUB_TOKEN`, cloud
+credentials, `HTTPS_PROXY`, ...). mdPress adds no variables of its own.
 
 ### Request
 
@@ -171,6 +177,7 @@ changes the exit code.
 | Non-zero exit | `WARN … plugin exited with error: exit status 1` — stderr is appended to the message. |
 | `"error"` set in the response | `WARN … plugin "name" reported error: <text>` |
 | Response is not valid JSON | `WARN … failed to parse plugin response` plus the first 200 characters. |
+| stdout over the cap | `WARN … plugin output exceeded 10 MB and was discarded` |
 | Timeout (30 s) | The process is killed and the failure is reported as above. |
 
 Content from a failed invocation is discarded; the build continues with the
@@ -201,7 +208,9 @@ Opening a project therefore runs code that the project ships.
 
 The containment rules in [Declaring A Plugin](#declaring-a-plugin) — no
 absolute paths, nothing outside the project directory — limit *which* file
-runs, not *what* it may do. A plugin runs with your full user privileges.
+runs, not *what* it may do. A plugin runs with your full user privileges and
+sees every environment variable of the `mdpress` process, so do not export
+credentials into a shell you build untrusted projects from.
 
 ## Reference Implementation
 

@@ -415,14 +415,23 @@ func (p *ExternalPlugin) Execute(hookCtx *HookContext) (*HookResult, error) {
 	// waiting on whatever it left behind.
 	cmd.WaitDelay = pluginOutputDrainDelay
 
-	// Limit plugin output to 10 MB to prevent memory exhaustion from
-	// malicious or buggy plugins that write excessive output.
-	const maxPluginOutput = 10 * 1024 * 1024
+	// Limit plugin output to prevent memory exhaustion from malicious or
+	// buggy plugins that write excessive output.
+	outputLimit := pluginOutputLimit(len(reqJSON))
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &utils.LimitedWriter{W: &stdout, N: maxPluginOutput}
-	cmd.Stderr = &utils.LimitedWriter{W: &stderr, N: maxPluginOutput}
+	stdoutLW := &utils.LimitedWriter{W: &stdout, N: outputLimit}
+	cmd.Stdout = stdoutLW
+	cmd.Stderr = &utils.LimitedWriter{W: &stderr, N: maxPluginStderr}
 
 	runErr := cmd.Run()
+	if stdoutLW.Truncated {
+		// The cut-off response would otherwise surface as a baffling JSON
+		// syntax error ("unexpected end of JSON input") pointing nowhere near
+		// the actual problem.
+		return nil, fmt.Errorf("plugin output exceeded %s and was discarded; "+
+			"a plugin should write one JSON response, with \"content\" left empty to keep the input unchanged",
+			formatByteSize(outputLimit))
+	}
 	if runErr != nil && errors.Is(runErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 		// The plugin ran to completion; only a process it left running in the
 		// background was still holding the pipe. Reporting that as a failed
@@ -471,6 +480,29 @@ func (p *ExternalPlugin) Execute(hookCtx *HookContext) (*HookResult, error) {
 
 // Cleanup is a no-op for external plugins.
 func (p *ExternalPlugin) Cleanup() error { return nil }
+
+const (
+	// maxPluginOutput is the least stdout a hook may produce.
+	maxPluginOutput = 10 * 1024 * 1024
+	// maxPluginStderr caps the diagnostics kept from a hook.
+	maxPluginStderr = 10 * 1024 * 1024
+)
+
+// pluginOutputLimit returns how much stdout a hook may write: 10 MB, or room
+// for a response twice the size of the request for very large chapters, whose
+// rewritten content is legitimately bigger than a fixed cap.
+func pluginOutputLimit(requestSize int) int64 {
+	return max(int64(maxPluginOutput), 2*int64(requestSize)+1024*1024)
+}
+
+// formatByteSize renders n bytes as a short human-readable size.
+func formatByteSize(n int64) string {
+	const mb = 1024 * 1024
+	if n%mb == 0 {
+		return fmt.Sprintf("%d MB", n/mb)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/mb)
+}
 
 // truncate returns s truncated to at most maxLen bytes, with an ellipsis appended.
 func truncate(s string, maxLen int) string {
