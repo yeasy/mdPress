@@ -125,6 +125,12 @@ func executeUpgrade(ctx context.Context, checkOnly bool) error {
 	slog.Info("checking for newer version", slog.String("current_version", Version))
 	utils.Success("Current version: %s", Version)
 
+	// On Windows the previous upgrade could not delete the binary it replaced
+	// (it was running); now it is not, so finish the job.
+	if target, err := resolveUpgradeTarget(); err == nil {
+		cleanupStaleUpgradeFiles(target)
+	}
+
 	// Fetch the latest release from GitHub.
 	latestRelease, err := fetchLatestRelease(ctx)
 	if err != nil {
@@ -379,13 +385,50 @@ func resolveUpgradeTarget() (string, error) {
 	return resolved, nil
 }
 
+// upgradeOldSuffix names the previous binary while it is being replaced.
+//
+// The running executable cannot be deleted on Windows, but it can be renamed.
+// So the old binary is moved aside to <name>.old, the new one takes its name,
+// and the .old file is deleted right away where the OS allows it (Unix) or by
+// the next 'mdpress upgrade' (Windows), once it is no longer running.
+const upgradeOldSuffix = ".old"
+
+// upgradeLegacyBackupSuffix is what releases up to v0.8.5 called the moved-aside
+// binary. On Windows it could never be deleted and was left behind for good.
+const upgradeLegacyBackupSuffix = ".backup"
+
+// upgradeRemoveFile deletes a moved-aside binary. A variable so tests can
+// reproduce Windows refusing to delete the image of a running process.
+var upgradeRemoveFile = os.Remove
+
+// cleanupStaleUpgradeFiles deletes the previous binary an earlier upgrade left
+// beside target because it was still running at the time. Best-effort.
+func cleanupStaleUpgradeFiles(target string) {
+	for _, suffix := range []string{upgradeOldSuffix, upgradeLegacyBackupSuffix} {
+		stale := target + suffix
+		info, err := os.Lstat(stale)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := upgradeRemoveFile(stale); err != nil {
+			slog.Debug("failed to remove previous binary", slog.String("path", stale), slog.Any("error", err))
+			continue
+		}
+		slog.Debug("removed previous binary", slog.String("path", stale))
+	}
+}
+
 // replaceExecutable atomically swaps the binary at target for data.
 //
-// The new binary is written to a temp file beside target, the old one is moved
-// aside, and the temp file is renamed into place, so target is never a
-// half-written file. If the new binary fails its smoke test the old one is put
-// back.
+// The new binary is written to a temp file beside target, the old one is
+// renamed to target.old, and the temp file is renamed into place, so target is
+// never a half-written file. If the new binary fails its smoke test the old
+// one is put back.
 func replaceExecutable(ctx context.Context, target string, data []byte) error {
+	// A .old left by an earlier upgrade would make the rename below fail on
+	// Windows.
+	cleanupStaleUpgradeFiles(target)
+
 	tempFile, err := os.CreateTemp(filepath.Dir(target), "mdpress-upgrade-*.tmp")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file: %w", err)
@@ -399,30 +442,33 @@ func replaceExecutable(ctx context.Context, target string, data []byte) error {
 	}
 	slog.Info("wrote temporary binary", slog.String("path", tempPath))
 
-	backupPath := target + ".backup"
-	if err := os.Rename(target, backupPath); err != nil {
+	oldPath := target + upgradeOldSuffix
+	if err := os.Rename(target, oldPath); err != nil {
 		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to create backup: %w", err)
+		return fmt.Errorf("failed to move the current binary aside: %w", err)
 	}
-	slog.Info("created backup", slog.String("path", backupPath))
+	slog.Info("moved current binary aside", slog.String("path", oldPath))
 
 	if err := os.Rename(tempPath, target); err != nil {
-		if restoreErr := os.Rename(backupPath, target); restoreErr != nil {
-			return fmt.Errorf("failed to install binary (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
+		_ = os.Remove(tempPath)
+		if restoreErr := os.Rename(oldPath, target); restoreErr != nil {
+			return fmt.Errorf("failed to install binary (%w), and restore failed (%w); previous binary at %s", err, restoreErr, oldPath)
 		}
-		return fmt.Errorf("failed to install binary (backup restored): %w", err)
+		return fmt.Errorf("failed to install binary (previous binary restored): %w", err)
 	}
 
 	if err := upgradeVerifyBinary(ctx, target); err != nil {
-		if restoreErr := os.Rename(backupPath, target); restoreErr != nil {
-			return fmt.Errorf("new binary verification failed (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
+		if restoreErr := os.Rename(oldPath, target); restoreErr != nil {
+			return fmt.Errorf("new binary verification failed (%w), and restore failed (%w); previous binary at %s", err, restoreErr, oldPath)
 		}
-		return fmt.Errorf("new binary verification failed (backup restored): %w", err)
+		return fmt.Errorf("new binary verification failed (previous binary restored): %w", err)
 	}
 	slog.Info("new binary verified successfully")
 
-	if err := os.Remove(backupPath); err != nil {
-		slog.Debug("failed to remove backup", slog.String("path", backupPath), slog.Any("error", err))
+	if err := upgradeRemoveFile(oldPath); err != nil {
+		// Expected on Windows: oldPath is this very process's image.
+		slog.Debug("previous binary is still in use; the next 'mdpress upgrade' removes it",
+			slog.String("path", oldPath), slog.Any("error", err))
 	}
 	return nil
 }
