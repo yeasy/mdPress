@@ -124,8 +124,6 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	// --quiet promises "only output errors"; the per-format summary printed
 	// after the build survives it deliberately.
 	progress.SetSilent(quiet)
-	needsPDF := containsBuildFormat(formats, "pdf")
-	needsNonPDF := containsAnyNonPDFFormat(formats)
 
 	if err := buildCanceled(ctx); err != nil {
 		return err
@@ -137,29 +135,156 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 		return fmt.Errorf("initialize theme: %w", err)
 	}
 	// Ensure plugin resources are released even on build failure.
-	defer func() {
-		if orchestrator.PluginManager != nil {
-			if cleanupErr := orchestrator.PluginManager.CleanupAll(); cleanupErr != nil {
-				logger.Warn("plugin cleanup failed", slog.Any("error", cleanupErr))
-			}
-		}
-	}()
+	defer orchestrator.cleanupPlugins()
 	progress.DoneWithDetail(orchestrator.Theme.Name)
 
 	customCSS := orchestrator.LoadCustomCSS()
 
 	// Shared metadata map for inter-plugin and inter-phase communication.
 	pluginMeta := make(map[string]any)
+	hook := func(phase plugin.Phase, content string) {
+		runPluginHook(orchestrator.PluginManager, &plugin.HookContext{
+			Context:  ctx,
+			Config:   cfg,
+			Phase:    phase,
+			Content:  content,
+			Metadata: pluginMeta,
+		}, logger)
+	}
 
 	// Invoke the BeforeBuild hook so plugins can do pre-build setup work.
-	runPluginHook(orchestrator.PluginManager, &plugin.HookContext{
-		Context:  ctx,
-		Config:   cfg,
-		Phase:    plugin.PhaseBeforeBuild,
-		Metadata: pluginMeta,
-	}, logger)
+	hook(plugin.PhaseBeforeBuild, "")
 
 	progress.Start(fmt.Sprintf("Parsing chapters (%d top-level)", len(cfg.Chapters)))
+	book, err := processBuildChapters(ctx, orchestrator, formats)
+	if err != nil {
+		progress.Fail()
+		if canceled := buildCanceled(ctx); canceled != nil {
+			return canceled
+		}
+		return err
+	}
+	progress.DoneWithDetail(fmt.Sprintf("%d chapters", len(book.Chapters)))
+	if len(book.Issues) > 0 {
+		reportBuildIssues(logger, book.Issues)
+	}
+
+	if err := buildCanceled(ctx); err != nil {
+		return err
+	}
+
+	progress.Start("Generating cover and TOC")
+	var coverHTML string
+	if cfg.Output.Cover {
+		coverHTML = cover.NewCoverGenerator(cfg.Book, orchestrator.Theme).RenderHTML()
+	}
+	var glossaryHTML string
+	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
+		glossaryHTML = orchestrator.Gloss.RenderHTML()
+	}
+	tocHTML := renderBookTOC(cfg, book.AllHeadings, glossaryHTML != "", logger)
+	warnTOCSettingsIgnored(cfg, formats, logger)
+	progress.Done()
+
+	if err := buildCanceled(ctx); err != nil {
+		return err
+	}
+
+	progress.Start("Assembling HTML")
+	book.appendGlossary(glossaryHTML)
+
+	// Invoke the BeforeRender hook before the final HTML document is assembled.
+	// The cover HTML is passed as the content payload so plugins can inspect it.
+	hook(plugin.PhaseBeforeRender, coverHTML)
+
+	singlePageParts := &renderer.RenderParts{
+		CoverHTML:    coverHTML,
+		TOCHTML:      tocHTML,
+		ChaptersHTML: book.SinglePageChapters,
+		CustomCSS:    customCSS,
+	}
+	var pdfSinglePageParts *renderer.RenderParts
+	if book.PDFSinglePageChapters != nil {
+		pdfSinglePageParts = &renderer.RenderParts{
+			CoverHTML:    coverHTML,
+			TOCHTML:      tocHTML,
+			ChaptersHTML: book.PDFSinglePageChapters,
+			CustomCSS:    customCSS,
+		}
+	}
+
+	// Invoke the AfterRender hook after HTML assembly is complete.
+	// The TOC HTML is passed as the content payload.
+	hook(plugin.PhaseAfterRender, tocHTML)
+
+	progress.Done()
+
+	if err := buildCanceled(ctx); err != nil {
+		return err
+	}
+
+	progress.Start(fmt.Sprintf("Generating output (%s)", strings.Join(formats, ", ")))
+	baseOutput, err := resolveBuildBaseOutput(cfg, outputOverride)
+	if err != nil {
+		return fmt.Errorf("resolve output path: %w", err)
+	}
+
+	buildCtx := &buildContext{
+		Config:             cfg,
+		Theme:              orchestrator.Theme,
+		SinglePageParts:    singlePageParts,
+		PDFSinglePageParts: pdfSinglePageParts,
+		ChaptersHTML:       book.Chapters,
+		ChapterFiles:       book.ChapterFiles,
+		ChapterMarkdown:    book.ChapterMarkdown,
+		CustomCSS:          customCSS,
+		SiteDir:            siteDir,
+		// Any format other than the site itself writes its file into the base
+		// output directory, which is what makes an in-place site build
+		// necessary there.
+		SharesOutputDir: len(formats) > 1,
+		Logger:          logger,
+	}
+	if err := writeBuildOutputs(ctx, buildCtx, baseOutput, formats, progress, logger); err != nil {
+		return err
+	}
+
+	// Invoke the AfterBuild hook after all output formats have been written.
+	hook(plugin.PhaseAfterBuild, "")
+
+	progress.Done()
+	progress.Finish()
+
+	// The generated locations are a build result, not progress chatter, so
+	// they are printed even in --quiet mode.
+	printBuildOutputs(baseOutput, siteDir, formats)
+	return nil
+}
+
+// builtBook is the processed book the output formats are generated from.
+type builtBook struct {
+	// Chapters, ChapterFiles and ChapterMarkdown are aligned by index.
+	Chapters        []renderer.ChapterHTML
+	ChapterFiles    []string
+	ChapterMarkdown []string
+	// SinglePageChapters are Chapters with cross-chapter links rewritten for
+	// a single document (the standalone HTML and the PDF).
+	SinglePageChapters []renderer.ChapterHTML
+	// PDFSinglePageChapters is non-nil only when the PDF needs its own copy
+	// of the single-page chapters.
+	PDFSinglePageChapters []renderer.ChapterHTML
+	pdfChapters           []renderer.ChapterHTML
+	pdfChapterFiles       []string
+	// AllHeadings is every heading of every chapter, for the printed TOC.
+	AllHeadings []toc.HeadingInfo
+	Issues      []projectIssue
+}
+
+// processBuildChapters runs the chapter pipeline with the image handling the
+// requested formats need.
+func processBuildChapters(ctx context.Context, orchestrator *buildOrchestrator, formats []string) (*builtBook, error) {
+	needsPDF := containsBuildFormat(formats, "pdf")
+	needsNonPDF := containsAnyNonPDFFormat(formats)
 	primaryPipelineOptions := chapterPipelineOptions{ImageOptions: func() *utils.ImageProcessingOptions {
 		if needsPDF && !needsNonPDF {
 			opts := pdfChapterImageOptions()
@@ -178,157 +303,68 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	}()}
 	result, err := orchestrator.ProcessChaptersWithOptions(ctx, primaryPipelineOptions)
 	if err != nil {
-		progress.Fail()
-		if canceled := buildCanceled(ctx); canceled != nil {
-			return canceled
-		}
-		return fmt.Errorf("process chapters: %w", err)
+		return nil, fmt.Errorf("process chapters: %w", err)
 	}
-	progress.DoneWithDetail(fmt.Sprintf("%d chapters", len(result.Chapters)))
-	if len(result.Issues) > 0 {
-		reportBuildIssues(logger, result.Issues)
+	book := &builtBook{
+		Chapters:        result.Chapters,
+		ChapterFiles:    result.ChapterFiles,
+		ChapterMarkdown: result.ChapterMarkdown,
+		AllHeadings:     result.AllHeadings,
+		Issues:          result.Issues,
 	}
-
-	chaptersHTML := result.Chapters
-	chapterFiles := result.ChapterFiles
-	chapterMarkdown := result.ChapterMarkdown
-	allHeadings := result.AllHeadings
-	var pdfChaptersHTML []renderer.ChapterHTML
-	var pdfChapterFiles []string
 
 	if needsPDF && needsNonPDF {
 		pdfOpts := pdfChapterImageOptions()
 		pdfResult, pdfErr := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{ImageOptions: &pdfOpts})
 		if pdfErr != nil {
-			progress.Fail()
-			if canceled := buildCanceled(ctx); canceled != nil {
-				return canceled
-			}
-			return pdfErr
+			return nil, pdfErr
 		}
-		pdfChaptersHTML = pdfResult.Chapters
-		pdfChapterFiles = pdfResult.ChapterFiles
+		book.pdfChapters = pdfResult.Chapters
+		book.pdfChapterFiles = pdfResult.ChapterFiles
 	}
+	return book, nil
+}
 
-	if err := buildCanceled(ctx); err != nil {
-		return err
-	}
-
-	progress.Start("Generating cover and TOC")
-	var coverHTML string
-	if cfg.Output.Cover {
-		coverHTML = cover.NewCoverGenerator(cfg.Book, orchestrator.Theme).RenderHTML()
-	}
-
-	var glossaryHTML string
-	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
-		glossaryHTML = orchestrator.Gloss.RenderHTML()
-	}
-
-	var tocHTML string
-	if cfg.Output.TOC {
-		tocHeadings := tocHeadingsForBook(allHeadings, glossaryHTML != "", cfg.Output.TOCMaxDepth)
-		tocGen := toc.NewGeneratorForLanguage(cfg.Book.Language)
-		entries := tocGen.Generate(tocHeadings)
-		tocHTML = tocGen.RenderHTML(entries)
-		logger.Debug("TOC generated", slog.Int("entries", toc.CountEntries(entries)),
-			slog.Int("maxDepth", cfg.Output.TOCMaxDepth))
-	}
-	warnTOCSettingsIgnored(cfg, formats, logger)
-	progress.Done()
-
-	singlePageChapters := rewriteChapterLinks(chaptersHTML, chapterFiles)
-
-	if err := buildCanceled(ctx); err != nil {
-		return err
-	}
-
-	progress.Start("Assembling HTML")
+// appendGlossary adds the synthesized glossary appendix, when there is one,
+// and derives the single-document chapter lists.
+func (b *builtBook) appendGlossary(glossaryHTML string) {
+	b.SinglePageChapters = rewriteChapterLinks(b.Chapters, b.ChapterFiles)
 	if glossaryHTML != "" {
 		glossaryChapter := renderer.ChapterHTML{
 			Title:   glossaryChapterTitle,
 			ID:      glossaryChapterID,
 			Content: glossaryHTML,
 		}
-		chaptersHTML = append(chaptersHTML, glossaryChapter)
-		singlePageChapters = append(singlePageChapters, glossaryChapter)
-		chapterFiles = append(chapterFiles, "")
-		if needsPDF && needsNonPDF {
-			pdfChaptersHTML = append(pdfChaptersHTML, glossaryChapter)
-			pdfChapterFiles = append(pdfChapterFiles, "")
+		b.Chapters = append(b.Chapters, glossaryChapter)
+		b.SinglePageChapters = append(b.SinglePageChapters, glossaryChapter)
+		b.ChapterFiles = append(b.ChapterFiles, "")
+		if b.pdfChapters != nil {
+			b.pdfChapters = append(b.pdfChapters, glossaryChapter)
+			b.pdfChapterFiles = append(b.pdfChapterFiles, "")
 		}
 	}
-
-	pdfSinglePageChapters := singlePageChapters
-	if needsPDF && needsNonPDF {
-		pdfSinglePageChapters = rewriteChapterLinks(pdfChaptersHTML, pdfChapterFiles)
+	if b.pdfChapters != nil {
+		b.PDFSinglePageChapters = rewriteChapterLinks(b.pdfChapters, b.pdfChapterFiles)
 	}
+}
 
-	// Invoke the BeforeRender hook before the final HTML document is assembled.
-	// The cover HTML is passed as the content payload so plugins can inspect it.
-	runPluginHook(orchestrator.PluginManager, &plugin.HookContext{
-		Context:  ctx,
-		Config:   cfg,
-		Phase:    plugin.PhaseBeforeRender,
-		Content:  coverHTML,
-		Metadata: pluginMeta,
-	}, logger)
-
-	singlePageParts := &renderer.RenderParts{
-		CoverHTML:    coverHTML,
-		TOCHTML:      tocHTML,
-		ChaptersHTML: singlePageChapters,
-		CustomCSS:    customCSS,
+// renderBookTOC renders the printed table of contents, or "" when the book
+// turns it off.
+func renderBookTOC(cfg *config.BookConfig, allHeadings []toc.HeadingInfo, hasGlossary bool, logger *slog.Logger) string {
+	if !cfg.Output.TOC {
+		return ""
 	}
-	var pdfSinglePageParts *renderer.RenderParts
-	if needsPDF && needsNonPDF {
-		pdfSinglePageParts = &renderer.RenderParts{
-			CoverHTML:    coverHTML,
-			TOCHTML:      tocHTML,
-			ChaptersHTML: pdfSinglePageChapters,
-			CustomCSS:    customCSS,
-		}
-	}
+	tocHeadings := tocHeadingsForBook(allHeadings, hasGlossary, cfg.Output.TOCMaxDepth)
+	tocGen := toc.NewGeneratorForLanguage(cfg.Book.Language)
+	entries := tocGen.Generate(tocHeadings)
+	logger.Debug("TOC generated", slog.Int("entries", toc.CountEntries(entries)),
+		slog.Int("maxDepth", cfg.Output.TOCMaxDepth))
+	return tocGen.RenderHTML(entries)
+}
 
-	// Invoke the AfterRender hook after HTML assembly is complete.
-	// The TOC HTML is passed as the content payload.
-	runPluginHook(orchestrator.PluginManager, &plugin.HookContext{
-		Context:  ctx,
-		Config:   cfg,
-		Phase:    plugin.PhaseAfterRender,
-		Content:  tocHTML,
-		Metadata: pluginMeta,
-	}, logger)
-
-	progress.Done()
-
-	if err := buildCanceled(ctx); err != nil {
-		return err
-	}
-
-	progress.Start(fmt.Sprintf("Generating output (%s)", strings.Join(formats, ", ")))
-	baseOutput, err := resolveBuildBaseOutput(cfg, outputOverride)
-	if err != nil {
-		return fmt.Errorf("resolve output path: %w", err)
-	}
+// writeBuildOutputs generates every requested format and reports the outcome.
+func writeBuildOutputs(ctx context.Context, buildCtx *buildContext, baseOutput string, formats []string, progress *utils.ProgressTracker, logger *slog.Logger) error {
 	baseName := strings.TrimSuffix(baseOutput, filepath.Ext(baseOutput))
-
-	buildCtx := &buildContext{
-		Config:             cfg,
-		Theme:              orchestrator.Theme,
-		SinglePageParts:    singlePageParts,
-		PDFSinglePageParts: pdfSinglePageParts,
-		ChaptersHTML:       chaptersHTML,
-		ChapterFiles:       chapterFiles,
-		ChapterMarkdown:    chapterMarkdown,
-		CustomCSS:          customCSS,
-		SiteDir:            siteDir,
-		// Any format other than the site itself writes its file into the base
-		// output directory, which is what makes an in-place site build
-		// necessary there.
-		SharesOutputDir: len(formats) > 1,
-		Logger:          logger,
-	}
 	registry := newFormatBuilderRegistry()
 
 	// Build formats in parallel (but not PDF with others, as PDF generation is memory-intensive)
@@ -339,31 +375,16 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	// looking like a finished build.
 	if canceled := buildCanceled(ctx); canceled != nil {
 		progress.Fail()
-		removeCanceledBuildArtifacts(baseOutput, siteDir, outcomes, logger)
+		removeCanceledBuildArtifacts(baseOutput, buildCtx.SiteDir, outcomes, logger)
 		return canceled
 	}
 	if buildErr != nil {
 		// Report what did get built before surfacing the failure: the user
 		// needs to know which artifacts on disk are current.
 		progress.Fail()
-		printBuildOutcomes(baseOutput, siteDir, outcomes)
+		printBuildOutcomes(baseOutput, buildCtx.SiteDir, outcomes)
 		return fmt.Errorf("build output formats: %w", buildErr)
 	}
-
-	// Invoke the AfterBuild hook after all output formats have been written.
-	runPluginHook(orchestrator.PluginManager, &plugin.HookContext{
-		Context:  ctx,
-		Config:   cfg,
-		Phase:    plugin.PhaseAfterBuild,
-		Metadata: pluginMeta,
-	}, logger)
-
-	progress.Done()
-	progress.Finish()
-
-	// The generated locations are a build result, not progress chatter, so
-	// they are printed even in --quiet mode.
-	printBuildOutputs(baseOutput, siteDir, formats)
 	return nil
 }
 
