@@ -485,8 +485,16 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// so having the same h1 in the content creates a duplicate.
 		htmlContent = stripDuplicateLeadingH1(htmlContent, chDef.Title)
 
-		// Build heading tree for navigation.
-		headingTree := buildHeadingTree(headings, chapterID)
+		// Build heading tree for navigation. The chapter root is recognized by
+		// its own heading id, not the book-wide chapterID: when two chapters
+		// share a title the second one's chapterID is "overview-2" while its
+		// heading is still "overview", and comparing the two left a stray
+		// "Overview" entry in its sidebar that linked to the first chapter.
+		rootHeadingID := ""
+		if len(headings) > 0 {
+			rootHeadingID = headings[0].ID
+		}
+		headingTree := buildHeadingTree(headings, rootHeadingID)
 		chaptersHTML = append(chaptersHTML, renderer.ChapterHTML{
 			Title:    chDef.Title,
 			ID:       chapterID,
