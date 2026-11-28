@@ -720,78 +720,31 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 	return nil
 }
 
-// typstImagePattern matches Markdown image syntax ![alt](path).
-var typstImagePattern = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
-
 // rewriteTypstImagePaths rewrites chapter-relative Markdown image paths so they
 // resolve when the document is compiled with "typst compile --root <root>".
 //
-// For each local image reference it:
-//   - resolves the path relative to chapterDir,
-//   - verifies the file exists (missing images are replaced with their alt text
-//     so a single broken image does not abort the whole PDF build), and
-//   - rewrites the path to be root-relative ("/sub/dir/img.png") against root,
-//     which Typst resolves against the --root directory.
-//
-// Remote references (http://, https://, data:) and images that already resolve
-// outside the root are left unchanged.
+// Images are located with the same Markdown parser the Typst converter uses,
+// so an image is rewritten exactly when it will be rendered: examples inside
+// code blocks and code spans are left alone, and a destination's title, angle
+// brackets, escapes and percent-encoding are understood rather than taken as
+// part of the file name. Each local image is resolved relative to chapterDir
+// (see typst.BookImagePath) and rewritten to a root-relative path; one that is
+// missing or outside the root is replaced with its alt text and a warning, so
+// a single broken image does not abort the whole PDF build. Remote and data:
+// images are left for the Typst generator, which downloads or decodes them.
 func rewriteTypstImagePaths(md, chapterDir, root string, logger *slog.Logger) string {
 	if md == "" {
 		return md
 	}
-	return typstImagePattern.ReplaceAllStringFunc(md, func(match string) string {
-		m := typstImagePattern.FindStringSubmatch(match)
-		if m == nil {
-			return match
-		}
-		alt, src := m[1], strings.TrimSpace(m[2])
-
-		// Leave remote/data URIs untouched.
-		lower := strings.ToLower(src)
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
-			strings.HasPrefix(lower, "data:") {
-			return match
-		}
-
-		// Resolve the image to an absolute path.
-		absImg := src
-		if !filepath.IsAbs(absImg) {
-			base := chapterDir
-			if base == "" {
-				base = root
-			}
-			absImg = filepath.Join(base, src)
-		}
-
-		// Warn and drop images that do not exist, replacing them with their
-		// alt text so the build does not abort.
-		if info, err := os.Stat(absImg); err != nil || info.IsDir() {
+	return typst.RewriteImages(md, func(dest string) (string, bool) {
+		path, err := typst.BookImagePath(dest, chapterDir, root)
+		if err != nil {
 			if logger != nil {
-				logger.Warn("Typst: skipping missing image",
-					slog.String("path", src), slog.String("resolved", absImg))
+				logger.Warn("Typst: skipping image, using its alt text",
+					slog.String("path", dest), slog.String("reason", err.Error()))
 			}
-			return imageFallbackText(alt)
+			return "", false
 		}
-
-		// Compute a path relative to the Typst root. If the image lives
-		// outside the root, Typst cannot reference it, so drop it too.
-		rel, err := filepath.Rel(root, absImg)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			if logger != nil {
-				logger.Warn("Typst: image outside project root, skipping",
-					slog.String("path", src), slog.String("resolved", absImg))
-			}
-			return imageFallbackText(alt)
-		}
-
-		// Root-relative path with forward slashes (Typst path separator).
-		rootRel := "/" + filepath.ToSlash(rel)
-		return "![" + alt + "](" + rootRel + ")"
+		return path, true
 	})
-}
-
-// imageFallbackText returns replacement text for an image that cannot be
-// rendered: its alt text if present, otherwise an empty string.
-func imageFallbackText(alt string) string {
-	return strings.TrimSpace(alt)
 }
