@@ -278,7 +278,7 @@ func installNewVersion(ctx context.Context, release *gitHubRelease, newVersion s
 	// Find the appropriate asset for this OS/arch.
 	assetURL, assetName := findAssetForPlatform(release)
 	if assetURL == "" {
-		return fmt.Errorf("no binary found for %s/%s in release assets", runtime.GOOS, runtime.GOARCH)
+		return fmt.Errorf("no binary found for %s/%s in release assets", platformOS, platformArch)
 	}
 
 	slog.Info("found asset", slog.String("asset", assetName))
@@ -321,73 +321,107 @@ func installNewVersion(ctx context.Context, release *gitHubRelease, newVersion s
 		return fmt.Errorf("refusing to install: %w", err)
 	}
 
-	// Find the current mdpress executable.
-	currentPath, err := os.Executable()
+	// Replace the file the running mdpress actually is, not the path it was
+	// started through (see resolveUpgradeTarget).
+	currentPath, err := resolveUpgradeTarget()
 	if err != nil {
-		return fmt.Errorf("cannot determine current executable path: %w", err)
+		return err
 	}
-
-	// Use atomic rename: write to temp file, then rename to target.
-	// This prevents corruption if the process crashes mid-write.
-	tempFile, err := os.CreateTemp(filepath.Dir(currentPath), "mdpress-upgrade-*.tmp")
-	if err != nil {
-		return fmt.Errorf("failed to create temporary file: %w", err)
+	if err := replaceExecutable(ctx, currentPath, binaryData); err != nil {
+		return err
 	}
-	tempPath := tempFile.Name()
-	tempFile.Close() //nolint:errcheck
-
-	// Write the new binary to a temporary file.
-	if err := writeBinaryFile(tempPath, binaryData); err != nil {
-		// Clean up temp file if write failed.
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to write temporary binary: %w", err)
-	}
-
-	slog.Info("wrote temporary binary", slog.String("path", tempPath))
-
-	// Create a backup of the current binary.
-	backupPath := currentPath + ".backup"
-	if err := os.Rename(currentPath, backupPath); err != nil {
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to create backup: %w", err)
-	}
-
-	slog.Info("created backup", slog.String("path", backupPath))
-
-	// Atomically replace the old binary with the new one.
-	if err := os.Rename(tempPath, currentPath); err != nil {
-		// Try to restore from backup on error.
-		if restoreErr := os.Rename(backupPath, currentPath); restoreErr != nil {
-			return fmt.Errorf("failed to install binary (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
-		}
-		return fmt.Errorf("failed to install binary (backup restored): %w", err)
-	}
-
-	// Verify the new binary is functional before removing the backup.
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, binaryVerifyTimeout)
-	defer verifyCancel()
-	if out, err := exec.CommandContext(verifyCtx, currentPath, "version").CombinedOutput(); err != nil {
-		slog.Error("new binary verification failed", slog.String("output", string(out)), slog.Any("error", err))
-		// Restore the backup since the new binary is broken.
-		if restoreErr := os.Rename(backupPath, currentPath); restoreErr != nil {
-			return fmt.Errorf("new binary verification failed (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
-		}
-		return fmt.Errorf("new binary verification failed (backup restored): %w", err)
-	}
-
-	slog.Info("new binary verified successfully")
 	utils.Success("Installed to %s", currentPath)
-
-	// Try to clean up the backup (non-fatal if it fails).
-	if err := os.Remove(backupPath); err != nil {
-		slog.Debug("failed to remove backup", slog.String("path", backupPath), slog.Any("error", err))
-	}
 
 	fmt.Println()
 	utils.Success("Upgrade complete! Version: %s", newVersion)
 	fmt.Println()
 	fmt.Println("Verify the upgrade with: mdpress --version")
 
+	return nil
+}
+
+// upgradeExecutable reports the running executable's path. A variable so tests
+// can point the upgrade at a scratch binary instead of the real mdpress.
+var upgradeExecutable = os.Executable
+
+// upgradeVerifyBinary smoke-tests a freshly installed binary before the
+// previous one is discarded. A variable so tests need not execute a real
+// mdpress.
+var upgradeVerifyBinary = func(ctx context.Context, path string) error {
+	verifyCtx, cancel := context.WithTimeout(ctx, binaryVerifyTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(verifyCtx, path, "version").CombinedOutput()
+	if err != nil {
+		slog.Error("new binary verification failed", slog.String("output", string(out)), slog.Any("error", err))
+	}
+	return err
+}
+
+// resolveUpgradeTarget returns the file to replace: the running executable
+// with every symlink resolved.
+//
+// os.Executable may return the symlink the binary was started through
+// (/opt/homebrew/bin/mdpress -> ../Caskroom/mdpress/X/mdpress, or a
+// ~/bin/mdpress link into a versioned directory). Renaming over that path
+// replaced the symlink with a plain file: the package manager's link was gone
+// and the real binary it pointed to was left stale.
+func resolveUpgradeTarget() (string, error) {
+	exe, err := upgradeExecutable()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine current executable path: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve current executable %s: %w", exe, err)
+	}
+	return resolved, nil
+}
+
+// replaceExecutable atomically swaps the binary at target for data.
+//
+// The new binary is written to a temp file beside target, the old one is moved
+// aside, and the temp file is renamed into place, so target is never a
+// half-written file. If the new binary fails its smoke test the old one is put
+// back.
+func replaceExecutable(ctx context.Context, target string, data []byte) error {
+	tempFile, err := os.CreateTemp(filepath.Dir(target), "mdpress-upgrade-*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary file: %w", err)
+	}
+	tempPath := tempFile.Name()
+	tempFile.Close() //nolint:errcheck
+
+	if err := writeBinaryFile(tempPath, data); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("failed to write temporary binary: %w", err)
+	}
+	slog.Info("wrote temporary binary", slog.String("path", tempPath))
+
+	backupPath := target + ".backup"
+	if err := os.Rename(target, backupPath); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("failed to create backup: %w", err)
+	}
+	slog.Info("created backup", slog.String("path", backupPath))
+
+	if err := os.Rename(tempPath, target); err != nil {
+		if restoreErr := os.Rename(backupPath, target); restoreErr != nil {
+			return fmt.Errorf("failed to install binary (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
+		}
+		return fmt.Errorf("failed to install binary (backup restored): %w", err)
+	}
+
+	if err := upgradeVerifyBinary(ctx, target); err != nil {
+		if restoreErr := os.Rename(backupPath, target); restoreErr != nil {
+			return fmt.Errorf("new binary verification failed (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
+		}
+		return fmt.Errorf("new binary verification failed (backup restored): %w", err)
+	}
+	slog.Info("new binary verified successfully")
+
+	if err := os.Remove(backupPath); err != nil {
+		slog.Debug("failed to remove backup", slog.String("path", backupPath), slog.Any("error", err))
+	}
 	return nil
 }
 
@@ -419,7 +453,7 @@ var upgradeReadBuildInfo = func() (version string, mainPath string, ok bool) {
 // upgradeDetectInstallMethod classifies the current executable's install method
 // and returns human-readable advice when it is package-manager managed.
 func upgradeDetectInstallMethod() (method upgradeInstallMethod, advice string) {
-	exePath, err := os.Executable()
+	exePath, err := upgradeExecutable()
 	if err != nil {
 		// Cannot determine the executable path; fall through to binary replacement.
 		return upgradeInstallBinary, ""
