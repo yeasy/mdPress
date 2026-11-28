@@ -442,9 +442,9 @@ html[data-theme="dark"] .alert-caution { background: #3a0f14; border-left-color:
 html[data-theme="dark"] .alert-caution .alert-title { color: #f47067; }
 
  
-.plantuml-diagram { margin: 1em 0; text-align: center; overflow-x: auto; }
-.plantuml-diagram svg { max-width: 100%; height: auto; }
-html[data-theme="dark"] .plantuml-diagram svg { background: #fff; border-radius: 6px; padding: 8px; }
+.plantuml-diagram, .mermaid-diagram { margin: 1em 0; text-align: center; overflow-x: auto; }
+.plantuml-diagram svg, .mermaid-diagram svg { max-width: 100%; height: auto; box-sizing: border-box; }
+html[data-theme="dark"] .plantuml-diagram svg, html[data-theme="dark"] .mermaid-diagram svg { background: #fff; border-radius: 6px; padding: 8px; }
 
      
     @media print {

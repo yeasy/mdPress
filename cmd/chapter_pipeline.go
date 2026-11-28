@@ -16,6 +16,7 @@ import (
 	"github.com/yeasy/mdpress/internal/glossary"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
+	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/theme"
@@ -30,6 +31,9 @@ type chapterPipelineOptions struct {
 	// If 0, defaults to runtime.NumCPU() (capped at 8).
 	// If negative, sequential processing (concurrency = 1).
 	MaxConcurrency int
+	// Browser, when set, is a running Chrome the build shares; Mermaid
+	// diagrams are drawn in a tab of it instead of a Chrome of their own.
+	Browser *pdf.Browser
 }
 
 // parsedChapterData holds the parsed output of a single chapter.
@@ -70,6 +74,9 @@ type chapterPipeline struct {
 	PluginManager *plugin.Manager
 	// plantUML renders ```plantuml blocks; see chapter_plantuml.go.
 	plantUML plantUMLStage
+	// mermaid renders ```mermaid blocks; see chapter_mermaid.go.
+	mermaid        mermaidStage
+	mermaidBrowser *pdf.Browser
 }
 
 // NewChapterPipeline creates a new chapter pipeline with the given configuration.
@@ -179,6 +186,7 @@ func (p *chapterPipeline) parseChaptersParallel(
 
 				p.parseChapterWorker(job, imageOptions, chapters)
 				p.renderPlantUML(ctx, job)
+				p.renderMermaid(ctx, job)
 				resultsChan <- job
 			}
 		}()
@@ -316,6 +324,11 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		imageOptions.Context = ctx
 	}
 
+	// Mermaid diagrams are drawn in Chrome, started on the first diagram
+	// that is not cached and stopped when the chapters are done.
+	p.mermaidBrowser = options.Browser
+	defer p.mermaid.close()
+
 	resolver := crossref.NewResolverForLanguage(p.Config.Book.Language)
 
 	var allHeadings []toc.HeadingInfo
@@ -330,10 +343,14 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 
 	// Parse chapters in parallel
 	parsedChapters, err := p.parseChaptersParallel(ctx, flatChapters, imageOptions, options.MaxConcurrency)
+	// Every diagram has been drawn by now; the render tab is not needed for
+	// the rest of the build.
+	p.mermaid.close()
 	if err != nil {
 		return nil, err
 	}
 	issues = append(issues, p.plantUMLIssues(parsedChapters)...)
+	issues = append(issues, p.mermaidIssues(parsedChapters)...)
 
 	// Registration pass. Every heading, figure and table in the book is
 	// registered before any {{ref:...}} placeholder is replaced, so a
