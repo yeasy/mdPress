@@ -84,6 +84,29 @@ func TestSearchEntriesForHeadingsUTF16Offsets(t *testing.T) {
 	}
 }
 
+// TestSearchIndexIsNotHTMLEscaped: the index is fetched as JSON, never
+// inlined into a page, so escaping <, > and & as \u003c only inflated it.
+func TestSearchIndexIsNotHTMLEscaped(t *testing.T) {
+	gen := NewSiteGenerator(SiteMeta{Title: "B", Language: "en"})
+	gen.AddChapter(SiteChapter{Title: "Code", Filename: "code.html",
+		Content: `<pre><code>if a &lt; b &amp;&amp; c &gt; d {}</code></pre>`})
+	dir := t.TempDir()
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "search-index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "\\u003c") || !strings.Contains(string(data), "if a < b && c > d") {
+		t.Errorf("search index should carry code text verbatim: %s", data)
+	}
+	var entries []searchEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		t.Fatalf("index must stay valid JSON: %v", err)
+	}
+}
+
 // TestSearchEntriesForHeadingsDocumentOrder: a heading whose title is
 // mentioned earlier in the prose gets the snippet under the heading.
 func TestSearchEntriesForHeadingsDocumentOrder(t *testing.T) {

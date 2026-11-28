@@ -3,6 +3,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -477,11 +478,16 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			})
 			entries = append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
 		}
-		indexJSON, err := json.Marshal(entries)
-		if err != nil {
+		// The index is fetched as JSON and never inlined into HTML, so the
+		// encoder's default \u003c-style escaping of <, > and & only adds
+		// bytes: five per character in an index full of code samples.
+		var indexJSON bytes.Buffer
+		enc := json.NewEncoder(&indexJSON)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(entries); err != nil {
 			return fmt.Errorf("failed to marshal search index: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), indexJSON, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), bytes.TrimSuffix(indexJSON.Bytes(), []byte("\n")), 0o644); err != nil {
 			return fmt.Errorf("failed to write search-index.json: %w", err)
 		}
 	}
