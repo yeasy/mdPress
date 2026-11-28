@@ -84,34 +84,104 @@ func buildCanceled(ctx context.Context) error {
 	}
 }
 
-// removeCanceledBuildArtifacts deletes the single-file outputs a canceled build
-// managed to write. A file left behind looks current to make, to a deploy step
-// and to the reader, so a canceled build must not leave one.
+// outputFileState is what a build output looked like before the formats were
+// written: whether it existed and, if so, which file it was.
+type outputFileState struct {
+	info os.FileInfo // nil when the file did not exist
+}
+
+// outputSnapshot maps each requested format to the state of the file it
+// writes (the site's index.html for "site"), taken before any format runs. It
+// is how a canceled build tells the partial output it wrote itself from a file
+// a previous build left behind.
+type outputSnapshot map[string]outputFileState
+
+// snapshotBuildOutputs records the current state of every output formats
+// would write.
+func snapshotBuildOutputs(baseOutput, siteDir string, formats []string) outputSnapshot {
+	snapshot := make(outputSnapshot, len(formats))
+	for format, path := range predictedOutputLinks(baseOutput, siteDir, formats) {
+		info, err := os.Stat(path)
+		if err != nil {
+			info = nil
+		}
+		snapshot[format] = outputFileState{info: info}
+	}
+	return snapshot
+}
+
+// changedSince reports whether path is no longer the file recorded in before:
+// it was created, replaced or rewritten after the snapshot.
+func (before outputFileState) changedSince(path string) bool {
+	now, err := os.Stat(path)
+	if err != nil {
+		return false // nothing there now, so nothing of ours to remove
+	}
+	if before.info == nil {
+		return true
+	}
+	return !os.SameFile(before.info, now) || !before.info.ModTime().Equal(now.ModTime()) || before.info.Size() != now.Size()
+}
+
+// cleanUpCanceledBuild handles the outputs of a build interrupted during the
+// output stage and returns the formats that finished.
 //
+// A format whose builder completed wrote its output atomically before the
+// interrupt arrived; that file is complete and current, so it is kept and the
+// user is told so. Deleting it, as this used to, threw away finished work and
+// left the user guessing which files on disk were good.
+//
+// A format that did not complete is removed only when the canceled build
+// itself wrote to its path: a partial file looks current to make, to a deploy
+// step and to the reader. A file a previous build left untouched is kept.
 // Directory outputs (the "site" format) are reported instead of deleted: the
-// site generator writes into a directory it does not own and does not clear,
-// so removing the tree could take unrelated files with it.
-func removeCanceledBuildArtifacts(baseOutput, siteDir string, outcomes []formatOutcome, logger *slog.Logger) {
-	written := make([]string, 0, len(outcomes))
+// site may be generated in place in a directory mdpress does not own.
+func cleanUpCanceledBuild(baseOutput, siteDir string, outcomes []formatOutcome, before outputSnapshot, logger *slog.Logger) []string {
+	finished := make(map[string]bool, len(outcomes))
 	for _, outcome := range outcomes {
 		if outcome.Err == nil {
-			written = append(written, outcome.Format)
+			finished[outcome.Format] = true
 		}
 	}
-	links := predictedOutputLinks(baseOutput, siteDir, written)
-	for format, path := range links {
+
+	var completed []string
+	for _, format := range []string{"pdf", "html", "site", "epub", "typst"} {
+		state, requested := before[format]
+		if !requested {
+			continue
+		}
+		if finished[format] {
+			completed = append(completed, format)
+			continue
+		}
+		path := predictedOutputLinks(baseOutput, siteDir, []string{format})[format]
+		if !state.changedSince(path) {
+			continue
+		}
 		if format == "site" {
-			logger.Warn("build canceled after the site was written; it may be incomplete",
+			logger.Warn("build canceled while the site was being written; it may be incomplete",
 				slog.String("dir", filepath.Dir(path)))
 			continue
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			logger.Warn("failed to remove the output of a canceled build",
+			logger.Warn("failed to remove the partial output of a canceled build",
 				slog.String("path", path), slog.Any("error", err))
 			continue
 		}
-		logger.Info("removed the output of a canceled build", slog.String("path", path))
+		logger.Info("removed the partial output of a canceled build", slog.String("path", path))
 	}
+	return completed
+}
+
+// printCanceledBuildOutputs tells the user which outputs a canceled build
+// finished, so they know which files on disk are current.
+func printCanceledBuildOutputs(baseOutput, siteDir string, completed []string) {
+	if len(completed) == 0 {
+		return
+	}
+	fmt.Println()
+	fmt.Println("  Build canceled; these formats had already finished and were kept:")
+	printBuildOutputs(baseOutput, siteDir, completed)
 }
 
 func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
@@ -395,15 +465,17 @@ func writeBuildOutputs(ctx context.Context, buildCtx *buildContext, baseOutput s
 	baseName := strings.TrimSuffix(baseOutput, filepath.Ext(baseOutput))
 	registry := newFormatBuilderRegistry()
 
+	before := snapshotBuildOutputs(baseOutput, buildCtx.SiteDir, formats)
 	// Build formats in parallel (but not PDF with others, as PDF generation is memory-intensive)
 	outcomes, buildErr := buildFormatsInParallel(ctx, registry, buildCtx, baseName, formats, logger)
 	// An interrupt during this stage takes priority over whatever the format
 	// builders reported: some of them were skipped because the build was
-	// canceled, and the artifacts the rest wrote must not be left behind
-	// looking like a finished build.
+	// canceled, and a partial artifact must not be left behind looking like a
+	// finished build. Formats that finished are kept and listed.
 	if canceled := buildCanceled(ctx); canceled != nil {
 		progress.Fail()
-		removeCanceledBuildArtifacts(baseOutput, buildCtx.SiteDir, outcomes, logger)
+		completed := cleanUpCanceledBuild(baseOutput, buildCtx.SiteDir, outcomes, before, logger)
+		printCanceledBuildOutputs(baseOutput, buildCtx.SiteDir, completed)
 		return canceled
 	}
 	if buildErr != nil {
