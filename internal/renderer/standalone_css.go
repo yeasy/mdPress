@@ -1677,6 +1677,15 @@ const standaloneCSS = `    /* ==================================================
       }
     }
 
+    /* Skip link: off-screen until a keyboard user tabs to it. */
+    .skip-link {
+      position: absolute; top: -100px; left: 16px; z-index: 10000;
+      background: var(--color-accent, #0969da); color: #fff;
+      padding: 8px 16px; border-radius: 4px; text-decoration: none;
+    }
+    .skip-link:focus { top: 12px; }
+    @media print { .skip-link { display: none; } }
+
     /* ============================================================
        Custom Theme Overrides
        ============================================================ */

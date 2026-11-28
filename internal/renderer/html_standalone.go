@@ -42,6 +42,7 @@ type standaloneData struct {
 	CSS         template.CSS
 	Chapters    []standaloneChapter
 	SidebarHTML template.HTML
+	UI          standaloneUI
 }
 
 // standaloneChapter stores chapter rendering data (with prev/next navigation).
@@ -230,6 +231,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		CSS:         template.CSS(cssBuilder.String()),
 		Chapters:    chapters,
 		SidebarHTML: template.HTML(r.buildSidebar(navChapters)),
+		UI:          standaloneUIFor(r.config.Book.Language),
 	}
 
 	var result strings.Builder
