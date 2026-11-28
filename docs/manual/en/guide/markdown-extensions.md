@@ -305,7 +305,14 @@ Every level-2 heading is a term, and the text under it is its definition. When t
 - appends a generated **Glossary** chapter listing every term, and
 - turns each occurrence of a term in your chapters into a link to its entry there, with the definition as a tooltip for pointer users.
 
-Matching is case-insensitive and whole-word (`API` also matches `api`, but not `APIs`); CJK terms match without word boundaries. Longer terms win over shorter ones they contain, so `REST API` is linked as one term rather than as `REST` plus `API`. A term inside a link you wrote yourself is left alone.
+Matching follows these rules:
+
+- **Case.** A term with a capital after its first letter, or written entirely in capitals (`API`, `IT`, `C`, `JavaScript`), is treated as an acronym or proper name and matches only exactly as written, so the term `IT` never links the word "it". Any other term (`markdown`, `Markdown`, `container`) matches its lower-case form and the same form with a capital first letter, as at the start of a sentence — but not other casings such as `MARKDOWN`.
+- **Whole words.** The characters on either side of a match must not be letters, digits or underscores (`API` does not match inside `APIs` or `API_KEY`). Boundaries are Unicode-aware, and terms may contain punctuation: `C++`, `C#` and `.NET` are linked, but `.NET` is not found inside `ASP.NET`. CJK characters count as boundaries because CJK text has no spaces, so `API` in `调用API时` and `机器学习` in `机器学习系统` are both linked.
+- **Longest first.** Longer terms win over shorter ones they contain, so `REST API` is linked as one term rather than as `REST` plus `API`.
+- **Skipped regions.** Terms inside code, headings, formulas, scripts and links you wrote yourself are left alone.
+
+Each entry's anchor is `glossary-` plus the term's slug. Terms whose names reduce to the same slug (`C`, `C#` and `C++` all reduce to `c`) get `-2`, `-3`, … suffixes in alphabetical order of their names.
 
 ### Writing the Glossary Chapter Yourself
 

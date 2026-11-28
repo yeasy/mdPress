@@ -5,18 +5,27 @@ package crossref
 import (
 	"fmt"
 	"html"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+
+	nethtml "golang.org/x/net/html"
 
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // Package-level compiled regexps to avoid recompilation per call.
+//
+// A reference ID may use every character a heading id can hold — generated
+// ids keep Unicode letters and digits, '-' and '_', and a custom {#id} may hold
+// more — so the placeholder accepts anything up to the closing braces except
+// whitespace, braces, quotes and angle brackets. In HTML text the ID is
+// entity-escaped ("a&amp;b") and is unescaped before lookup.
 var (
-	refPlaceholderRegexp = regexp.MustCompile(`\{\{ref:([a-zA-Z0-9_\-]+)\}\}`)
+	refPlaceholderRegexp = regexp.MustCompile(`\{\{ref:([^\s{}<>"']+)\}\}`)
 	figureCaptionRegexp  = regexp.MustCompile(`(?s)<figure\s+id="([^"]+)"([^>]*)>(.*?)</figure>`)
 	tableCaptionRegexp   = regexp.MustCompile(`(?s)<table\s+id="([^"]+)"([^>]*)>(.*?)</table>`)
 	figcaptionRegexp     = regexp.MustCompile(`(?s)<figcaption[^>]*>(.*?)</figcaption>`)
@@ -45,14 +54,18 @@ type Reference struct {
 
 // Resolver manages all cross-references and auto-numbering.
 type Resolver struct {
-	mu            sync.RWMutex          // Mutex for concurrent access
-	figures       map[string]*Reference // Figure ID to reference mapping
-	tables        map[string]*Reference // Table ID to reference mapping
-	sections      map[string]*Reference // Section ID to reference mapping
-	figCount      int                   // Figure counter
-	tabCount      int                   // Table counter
-	sectionCounts map[int]int           // Section counters by heading level
-	labels        i18n.CrossRefLabels   // Localized "Figure"/"Table"/"Section" wording
+	mu       sync.RWMutex          // Mutex for concurrent access
+	figures  map[string]*Reference // Figure ID to reference mapping
+	tables   map[string]*Reference // Table ID to reference mapping
+	sections map[string]*Reference // Section ID to its first registration
+	// chapterSections maps a chapter key to its own sections, so a section ID
+	// repeated across chapters ("overview") resolves to the heading in the
+	// chapter that refers to it.
+	chapterSections map[string]map[string]*Reference
+	figCount        int                 // Figure counter
+	tabCount        int                 // Table counter
+	sectionCounts   map[int]int         // Section counters by heading level
+	labels          i18n.CrossRefLabels // Localized "Figure"/"Table"/"Section" wording
 }
 
 // NewResolver creates a new cross-reference resolver instance labeling
@@ -65,11 +78,12 @@ func NewResolver() *Resolver {
 // the book's language code (book.language), e.g. "Figure 1" or "图1".
 func NewResolverForLanguage(lang string) *Resolver {
 	return &Resolver{
-		figures:       make(map[string]*Reference),
-		tables:        make(map[string]*Reference),
-		sections:      make(map[string]*Reference),
-		sectionCounts: make(map[int]int),
-		labels:        i18n.CrossRefLabelsFor(lang),
+		figures:         make(map[string]*Reference),
+		tables:          make(map[string]*Reference),
+		sections:        make(map[string]*Reference),
+		chapterSections: make(map[string]map[string]*Reference),
+		sectionCounts:   make(map[int]int),
+		labels:          i18n.CrossRefLabelsFor(lang),
 	}
 }
 
@@ -123,23 +137,32 @@ func (r *Resolver) RegisterTable(id, title string) int {
 	return r.tabCount
 }
 
-// RegisterSection registers a section.
-// The id parameter is the section's unique identifier.
-// The title parameter is the section heading text.
-// The level parameter is the heading level (1-6), used for hierarchical numbering.
+// RegisterSection registers a section that belongs to no particular chapter;
+// see RegisterChapterSection.
+func (r *Resolver) RegisterSection(id, title string, level int) {
+	r.RegisterChapterSection("", id, title, level)
+}
+
+// RegisterChapterSection registers a section heading of the given chapter.
+// The chapter parameter is any stable key for the chapter (its file path);
+// the id parameter is the heading's anchor id; the title parameter is the
+// heading text; the level parameter is the heading level (1-6), used for
+// hierarchical numbering.
 //
 // Hierarchical numbering example:
 // Level 1: 1. 2. 3. ...
 // Level 2: 1.1. 1.2. 2.1. ...
 // Level 3: 1.1.1. 1.1.2. ...
-func (r *Resolver) RegisterSection(id, title string, level int) {
+//
+// Every call is a heading in the book and advances the numbering, even when
+// its id was registered before: heading ids are unique only within a chapter,
+// so two chapters that both have an "Overview" section register "overview"
+// twice, and skipping the second one shifted the number of every later
+// section. An id resolves to its own chapter's heading first and otherwise to
+// its first registration.
+func (r *Resolver) RegisterChapterSection(chapter, id, title string, level int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-
-	// Check if already registered.
-	if _, exists := r.sections[id]; exists {
-		return
-	}
 
 	// Reset counters for deeper levels.
 	for lv := level + 1; lv <= 6; lv++ {
@@ -159,19 +182,29 @@ func (r *Resolver) RegisterSection(id, title string, level int) {
 		}
 	}
 
-	// Generate number string (e.g. "1.2.3") for display.
-	numberStr := strings.Join(numbers, ".")
-
 	ref := &Reference{
 		Type:      typeSection,
 		ID:        id,
 		Number:    r.sectionCounts[level],
 		Title:     title,
 		Level:     level,
-		NumberStr: numberStr,
+		NumberStr: strings.Join(numbers, "."), // e.g. "1.2.3"
 	}
 
-	r.sections[id] = ref
+	if _, exists := r.sections[id]; !exists {
+		r.sections[id] = ref
+	}
+	if chapter == "" {
+		return
+	}
+	own := r.chapterSections[chapter]
+	if own == nil {
+		own = make(map[string]*Reference)
+		r.chapterSections[chapter] = own
+	}
+	if _, exists := own[id]; !exists {
+		own[id] = ref
+	}
 }
 
 // RegisterFromHTML registers every identified <figure> and <table> found in
@@ -215,15 +248,26 @@ func innerText(pattern *regexp.Regexp, content string) string {
 // Resolve looks up reference information by ID.
 // Returns the found Reference pointer, or an error if not found.
 func (r *Resolver) Resolve(id string) (*Reference, error) {
+	return r.ResolveInChapter("", id)
+}
+
+// ResolveInChapter looks up a reference made from inside the given chapter:
+// figures first, then tables, then the chapter's own section with that id,
+// then the first section registered with it.
+func (r *Resolver) ResolveInChapter(chapter, id string) (*Reference, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	// Look up by priority: figure > table > section.
 	if ref, ok := r.figures[id]; ok {
 		return ref, nil
 	}
 	if ref, ok := r.tables[id]; ok {
 		return ref, nil
+	}
+	if chapter != "" {
+		if ref, ok := r.chapterSections[chapter][id]; ok {
+			return ref, nil
+		}
 	}
 	if ref, ok := r.sections[id]; ok {
 		return ref, nil
@@ -250,45 +294,133 @@ func (r *Resolver) ProcessHTML(html string) string {
 // printed verbatim to the reader, so callers report these rather than
 // shipping "{{ref:fig_x}}" in the book.
 func (r *Resolver) ProcessHTMLWithUnresolved(html string) (string, []string) {
-	var unresolved []string
-	seen := make(map[string]bool)
+	return r.ProcessChapterHTMLWithUnresolved("", html)
+}
 
-	out := refPlaceholderRegexp.ReplaceAllStringFunc(html, func(match string) string {
-		// Extract the ID.
-		parts := refPlaceholderRegexp.FindStringSubmatch(match)
-		if len(parts) < 2 {
-			return match
+// ProcessChapterHTMLWithUnresolved is ProcessHTMLWithUnresolved for the HTML
+// of one chapter: section IDs resolve to that chapter's own headings first
+// (see ResolveInChapter).
+//
+// Placeholders are replaced by context. In text they become links. Inside an
+// attribute value (an image's alt text, a title) they become the plain label,
+// since a link there would break the tag. Inside code (<pre>, <code>, <kbd>,
+// <samp>) and raw-text elements (<script>, <style>, <textarea>) they are a
+// sample of the syntax, not a reference, and are neither replaced nor
+// reported.
+func (r *Resolver) ProcessChapterHTMLWithUnresolved(chapter, htmlStr string) (string, []string) {
+	if !strings.Contains(htmlStr, "{{ref:") {
+		return htmlStr, nil
+	}
+	p := placeholderPass{r: r, chapter: chapter, seen: make(map[string]bool)}
+	var b strings.Builder
+	b.Grow(len(htmlStr) + len(htmlStr)/8)
+	z := nethtml.NewTokenizer(strings.NewReader(htmlStr))
+	var skipTag string // element whose content is left alone
+	skipDepth := 0     // nesting depth of skipTag
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			if z.Err() != io.EOF {
+				return htmlStr, nil
+			}
+			return b.String(), p.unresolved
 		}
+		raw := string(z.Raw())
+		switch tt {
+		case nethtml.TextToken:
+			if skipDepth == 0 {
+				raw = p.replace(raw, true)
+			}
+		case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
+			name, _ := z.TagName()
+			if skipDepth > 0 {
+				if tt == nethtml.StartTagToken && string(name) == skipTag {
+					skipDepth++
+				}
+				break
+			}
+			raw = p.replace(raw, false)
+			if tt == nethtml.StartTagToken && isCodeElement(string(name)) {
+				skipTag, skipDepth = string(name), 1
+			}
+		case nethtml.EndTagToken:
+			if skipDepth > 0 {
+				if name, _ := z.TagName(); string(name) == skipTag {
+					skipDepth--
+				}
+			}
+		}
+		b.WriteString(raw)
+	}
+}
 
-		id := parts[1]
-		ref, err := r.Resolve(id)
+// isCodeElement reports whether an element's content is code or raw text, in
+// which a placeholder is shown, not resolved.
+func isCodeElement(name string) bool {
+	switch name {
+	case "pre", "code", "kbd", "samp", "script", "style", "textarea":
+		return true
+	}
+	return false
+}
+
+// placeholderPass carries the state of one ProcessChapterHTMLWithUnresolved
+// call.
+type placeholderPass struct {
+	r          *Resolver
+	chapter    string
+	seen       map[string]bool
+	unresolved []string
+}
+
+// replace substitutes the placeholders in one text run (asLink) or one tag
+// (plain labels), recording the IDs it cannot resolve.
+func (p *placeholderPass) replace(s string, asLink bool) string {
+	matches := refPlaceholderRegexp.FindAllStringSubmatchIndex(s, -1)
+	if matches == nil {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 32*len(matches))
+	last := 0
+	for _, m := range matches {
+		b.WriteString(s[last:m[0]])
+		last = m[1]
+		id := html.UnescapeString(s[m[2]:m[3]])
+		ref, err := p.r.ResolveInChapter(p.chapter, id)
 		if err != nil {
-			if !seen[id] {
-				seen[id] = true
-				unresolved = append(unresolved, id)
+			if !p.seen[id] {
+				p.seen[id] = true
+				p.unresolved = append(p.unresolved, id)
 			}
-			// If reference not found, return the original placeholder.
-			return match
+			b.WriteString(s[m[0]:m[1]])
+			continue
 		}
-
-		// Generate reference text based on type.
-		switch ref.Type {
-		case typeFigure:
-			return fmt.Sprintf(`<a href="#%s" class="ref-figure">%s</a>`, utils.EscapeAttr(ref.ID), utils.EscapeHTML(r.labels.FigureLabel(ref.Number)))
-		case typeTable:
-			return fmt.Sprintf(`<a href="#%s" class="ref-table">%s</a>`, utils.EscapeAttr(ref.ID), utils.EscapeHTML(r.labels.TableLabel(ref.Number)))
-		case typeSection:
-			label := r.labels.SectionLabel(ref.Number)
-			if ref.NumberStr != "" {
-				label = "§" + ref.NumberStr
-			}
-			return fmt.Sprintf(`<a href="#%s" class="ref-section">%s</a>`, utils.EscapeAttr(ref.ID), utils.EscapeHTML(label))
-		default:
-			return match
+		label, class := p.r.label(ref)
+		if asLink {
+			fmt.Fprintf(&b, `<a href="#%s" class="%s">%s</a>`, utils.EscapeAttr(ref.ID), class, utils.EscapeHTML(label))
+		} else {
+			b.WriteString(utils.EscapeAttr(label))
 		}
-	})
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
 
-	return out, unresolved
+// label returns the reader-facing text of a reference ("Figure 1", "§1.2")
+// and the class of the link that carries it.
+func (r *Resolver) label(ref *Reference) (text, class string) {
+	switch ref.Type {
+	case typeFigure:
+		return r.labels.FigureLabel(ref.Number), "ref-figure"
+	case typeTable:
+		return r.labels.TableLabel(ref.Number), "ref-table"
+	default:
+		if ref.NumberStr != "" {
+			return "§" + ref.NumberStr, "ref-section"
+		}
+		return r.labels.SectionLabel(ref.Number), "ref-section"
+	}
 }
 
 // AddCaptions adds numbered captions to figures and tables.
@@ -322,66 +454,71 @@ func (r *Resolver) AddCaptions(html string) string {
 
 // addFigureCaptions adds captions to figure elements.
 func (r *Resolver) addFigureCaptions(html string, figures map[string]*Reference) string {
-	return figureCaptionRegexp.ReplaceAllStringFunc(html, func(match string) string {
-		parts := figureCaptionRegexp.FindStringSubmatch(match)
-		if len(parts) < 4 {
-			return match
-		}
+	return replaceAllSubmatch(figureCaptionRegexp, html, func(m []string) (string, bool) {
+		id, attrs, content := m[1], m[2], m[3]
 
-		id := parts[1]
-		attrs := parts[2]
-		content := parts[3]
-
-		// Look up the reference for this ID.
+		// Look up the reference for this ID; skip if a figcaption already
+		// exists (avoid duplicates).
 		ref, ok := figures[id]
-		if !ok {
-			return match
+		if !ok || strings.Contains(content, "<figcaption") {
+			return "", false
 		}
 
-		// Skip if a figcaption already exists (avoid duplicates).
-		if strings.Contains(content, "<figcaption") {
-			return match
-		}
-
-		// Build the new figure element with caption.
 		caption := fmt.Sprintf(`<figcaption>%s%s</figcaption>`,
 			utils.EscapeHTML(r.labels.FigureLabel(ref.Number)), captionSuffix(ref.Title))
-
 		return fmt.Sprintf(`<figure id="%s"%s>%s%s</figure>`,
-			utils.EscapeAttr(id), attrs, content, caption)
+			utils.EscapeAttr(id), attrs, content, caption), true
 	})
 }
 
 // addTableCaptions adds captions to table elements.
 func (r *Resolver) addTableCaptions(html string, tables map[string]*Reference) string {
-	return tableCaptionRegexp.ReplaceAllStringFunc(html, func(match string) string {
-		parts := tableCaptionRegexp.FindStringSubmatch(match)
-		if len(parts) < 4 {
-			return match
-		}
+	return replaceAllSubmatch(tableCaptionRegexp, html, func(m []string) (string, bool) {
+		id, attrs, content := m[1], m[2], m[3]
 
-		id := parts[1]
-		attrs := parts[2]
-		content := parts[3]
-
-		// Look up the reference for this ID.
+		// Look up the reference for this ID; skip if a caption already
+		// exists (avoid duplicates).
 		ref, ok := tables[id]
-		if !ok {
-			return match
+		if !ok || strings.Contains(content, "<caption") {
+			return "", false
 		}
 
-		// Skip if a caption already exists (avoid duplicates).
-		if strings.Contains(content, "<caption") {
-			return match
-		}
-
-		// Build the new table element with caption prepended.
 		caption := fmt.Sprintf(`<caption>%s%s</caption>`,
 			utils.EscapeHTML(r.labels.TableLabel(ref.Number)), captionSuffix(ref.Title))
-
 		return fmt.Sprintf(`<table id="%s"%s>%s%s</table>`,
-			utils.EscapeAttr(id), attrs, caption, content)
+			utils.EscapeAttr(id), attrs, caption, content), true
 	})
+}
+
+// replaceAllSubmatch replaces every match of re in s with what fn returns for
+// its submatches, matching once per occurrence. When fn reports false the
+// match is kept as is.
+func replaceAllSubmatch(re *regexp.Regexp, s string, fn func(m []string) (string, bool)) string {
+	locs := re.FindAllStringSubmatchIndex(s, -1)
+	if locs == nil {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 64*len(locs))
+	last := 0
+	sub := make([]string, re.NumSubexp()+1)
+	for _, loc := range locs {
+		for i := range sub {
+			sub[i] = ""
+			if loc[2*i] >= 0 {
+				sub[i] = s[loc[2*i]:loc[2*i+1]]
+			}
+		}
+		b.WriteString(s[last:loc[0]])
+		if out, ok := fn(sub); ok {
+			b.WriteString(out)
+		} else {
+			b.WriteString(sub[0])
+		}
+		last = loc[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // captionSuffix renders the ": Title" part of a caption, omitting it when the
@@ -425,6 +562,7 @@ func (r *Resolver) Reset() {
 	r.figures = make(map[string]*Reference)
 	r.tables = make(map[string]*Reference)
 	r.sections = make(map[string]*Reference)
+	r.chapterSections = make(map[string]map[string]*Reference)
 	r.figCount = 0
 	r.tabCount = 0
 	r.sectionCounts = make(map[int]int)

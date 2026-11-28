@@ -14,6 +14,10 @@ mdPress 迁移命令自动转换：
 插件**不会**被转换：mdPress 没有与 GitBook 插件体系对应的机制，因此 migrate 只会把发现的
 每个插件作为告警报告出来，剩下的交给你处理。
 
+### 不迁移直接构建
+
+`mdpress build` 也可以直接读取 GitBook 项目。它从 `book.json` 读取标题、作者、描述、语言和版本，并遵循 GitBook 的布局设置：`root`（存放 `README.md`、`SUMMARY.md` 和各章节的目录）以及 `structure.readme`、`structure.summary`、`structure.glossary` 和 `structure.languages`（这些文件的自定义文件名）。若 `structure.summary` 指向的文件不存在，会报错。
+
 ## 运行迁移
 
 使用 `mdpress migrate` 命令转换你的 GitBook 文档。
@@ -259,7 +263,14 @@ SUMMARY.md 在 GitBook 和 mdPress 之间具有兼容的语法，因此需要最
 - [Chapter Title](path/to/file.md)
 ```
 
-mdPress 自动解析这些链接，因此无需转换。
+mdPress 自动解析这些链接，因此无需转换。链接目标按 CommonMark 的规则解析：
+
+- 链接标题会被忽略：`[Intro](intro.md "Introduction")` 指向 `intro.md`；
+- 百分号编码会被解码，尖括号内允许空格：`[Two](ch%202.md)` 和 `[Two](<ch 2.md>)` 都指向 `ch 2.md`；
+- `#片段` 不属于文件名。指向已列出章节内部的条目（例如 `[Guide](guide.md)` 下的 `[Install](guide.md#install)`）不会再次添加该章节；
+- 指向网页（`https://…`）和仅含锚点（`#intro`）的链接会被跳过。
+
+条目可以使用任意列表标记：`*`、`-`、`+`，或有序的 `1.` / `1)`。
 
 ## 资源文件处理
 

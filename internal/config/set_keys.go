@@ -34,27 +34,21 @@ func (c *BookConfig) markSet(paths ...string) {
 	}
 }
 
-// collectSetKeys parses data as a generic document and returns every dotted
-// mapping path it contains. Sequence elements are not descended into: the only
-// sequences in book.yaml are chapters and plugins, which are read as whole
-// values and never merged key by key.
-func collectSetKeys(data []byte) map[string]bool {
-	var doc map[string]any
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil // a parse error is reported by the caller's own unmarshal
-	}
+// collectSetKeys returns every dotted mapping path in a parsed document.
+// Sequence elements are not descended into: the only sequences in book.yaml
+// are chapters and plugins, which are read as whole values and never merged
+// key by key.
+func collectSetKeys(doc *yaml.Node) map[string]bool {
 	keys := make(map[string]bool)
 	walkSetKeys(doc, "", keys)
 	return keys
 }
 
 // walkSetKeys adds one mapping level to out and recurses into nested mappings.
-func walkSetKeys(node map[string]any, prefix string, out map[string]bool) {
-	for key, value := range node {
+func walkSetKeys(node *yaml.Node, prefix string, out map[string]bool) {
+	forEachMappingPair(node, func(key string, value *yaml.Node) {
 		path := prefix + key
 		out[path] = true
-		if child, ok := value.(map[string]any); ok {
-			walkSetKeys(child, path+".", out)
-		}
-	}
+		walkSetKeys(value, path+".", out)
+	})
 }
