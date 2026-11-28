@@ -361,8 +361,12 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			parsed.htmlContent = hookCtx.Content
 		}
 
+		// Sections are registered per chapter: heading ids are unique only
+		// within one document, so a {{ref:overview}} written in a chapter
+		// that has its own "Overview" must resolve to that one, not to the
+		// first chapter that happened to use the same title.
 		for _, h := range parsed.headings {
-			resolver.RegisterSection(h.ID, h.Text, h.Level)
+			resolver.RegisterChapterSection(parsed.chDef.File, h.ID, h.Text, h.Level)
 		}
 		resolver.RegisterFromHTML(parsed.htmlContent)
 	}
@@ -467,7 +471,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 
 		// Process cross-references and glossary.
 		var unresolvedRefs []string
-		htmlContent, unresolvedRefs = resolver.ProcessHTMLWithUnresolved(htmlContent)
+		htmlContent, unresolvedRefs = resolver.ProcessChapterHTMLWithUnresolved(chDef.File, htmlContent)
 		for _, id := range unresolvedRefs {
 			issues = append(issues, projectIssue{
 				Rule:    "unresolved-cross-reference",

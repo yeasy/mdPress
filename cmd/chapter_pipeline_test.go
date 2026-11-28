@@ -1368,3 +1368,55 @@ func TestChapterPipelineLoneCRLineEndings(t *testing.T) {
 		t.Error("Expected at least one heading; the TOC and search index would be empty")
 	}
 }
+
+// Heading ids are unique only within a chapter. When two chapters both have a
+// "Setup" section, a {{ref:setup}} written in the second chapter means the
+// second chapter's section, not the first one the book happened to register.
+func TestChapterPipelineCrossReferenceScopedToChapter(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	chapters := map[string]string{
+		"ch1.md": "# Chapter One\n\n## Setup\n\nFirst setup.\n",
+		"ch2.md": "# Chapter Two\n\n## Intro\n\nText.\n\n## Setup\n\nSee {{ref:setup}}.\n",
+	}
+	for name, body := range chapters {
+		if err := os.WriteFile(filepath.Join(tmpDir, name), []byte(body), 0o644); err != nil {
+			t.Fatalf("failed to write %s: %v", name, err)
+		}
+	}
+
+	cfg := &config.BookConfig{
+		Book: config.BookMeta{Title: "Test Book", Language: "en-US"},
+		Chapters: []config.ChapterDef{
+			{Title: "Chapter One", File: "ch1.md"},
+			{Title: "Chapter Two", File: "ch2.md"},
+		},
+	}
+	cfg.SetBaseDir(tmpDir)
+
+	thm, err := theme.NewThemeManager().Get("technical")
+	if err != nil {
+		t.Fatalf("failed to get theme: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	pipeline := newChapterPipeline(cfg, thm, markdown.NewParser(), nil, logger, nil)
+	result, err := pipeline.Process(context.Background())
+	if err != nil {
+		t.Fatalf("pipeline process failed: %v", err)
+	}
+
+	// Numbering: ch1 = 1, its Setup = 1.1; ch2 = 2, Intro = 2.1, Setup = 2.2.
+	second := result.Chapters[1].Content
+	if !strings.Contains(second, `class="ref-section">§2.2</a>`) {
+		t.Errorf("{{ref:setup}} in chapter 2 should resolve to chapter 2's Setup (§2.2):\n%s", second)
+	}
+	if strings.Contains(second, "§1.1") {
+		t.Errorf("{{ref:setup}} in chapter 2 resolved to chapter 1's Setup:\n%s", second)
+	}
+	for _, issue := range result.Issues {
+		if issue.Rule == "unresolved-cross-reference" {
+			t.Errorf("unexpected unresolved reference: %+v", issue)
+		}
+	}
+}
