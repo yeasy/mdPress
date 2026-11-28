@@ -365,20 +365,39 @@ func TestRealPlantUML(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs a JVM")
 	}
-	if _, err := exec.LookPath("plantuml"); err != nil {
-		t.Skip("plantuml is not installed")
-	}
 	r := detect(Options{})
 	if r.Backend() != BackendLocal {
-		t.Fatalf("backend = %v (%s)", r.Backend(), r.Reason())
+		t.Skipf("no local PlantUML (plantuml on PATH or PLANTUML_JAR): %s", r.Reason())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	out, err := r.RenderHTML(ctx, block)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name, block string
+		want        []string
+	}{
+		{"sequence", block, []string{"Alice", "Bob"}},
+		// The bundled C4 standard library and a built-in theme must still load
+		// under PlantUML's SANDBOX security profile, which mdpress runs it in.
+		{"c4 stdlib and theme", "<pre><code class=\"language-plantuml\">!theme plain\n" +
+			"!include &lt;C4/C4_Context&gt;\n" +
+			"Person(user, &quot;Reader&quot;)\n" +
+			"System(sys, &quot;Bookshelf&quot;)\n" +
+			"Rel(user, sys, &quot;Reads&quot;)</code></pre>", []string{"Reader", "Bookshelf", "Reads"}},
 	}
-	if !strings.Contains(out, `<div class="plantuml-diagram"><svg`) || !strings.Contains(out, "Alice") {
-		t.Fatalf("unexpected output: %.400s", out)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			out, err := r.RenderHTML(ctx, tc.block)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, `<div class="plantuml-diagram"><svg`) {
+				t.Fatalf("no inline SVG: %.400s", out)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("rendered diagram lacks %q: %.400s", w, out)
+				}
+			}
+		})
 	}
 }

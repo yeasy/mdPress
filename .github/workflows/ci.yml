@@ -46,6 +46,25 @@ jobs:
     - name: Run go vet
       run: go vet ./...
 
+    # PlantUML renders at build time through a local JVM. Without a real
+    # PlantUML the renderer is only ever exercised against a fake executable,
+    # so the Linux job pins the official jar (by digest) and the guarded
+    # TestRealPlantUML proves real diagrams — including the C4 standard
+    # library under SANDBOX mode — still render.
+    - name: Install PlantUML
+      if: matrix.os == 'ubuntu-latest'
+      env:
+        PLANTUML_VERSION: '1.2026.10'
+        PLANTUML_SHA256: 'e9bc9e6b2eb715e8c0c929f3dcb5fc1923be13f37599b09c293c66d354e88686'
+      run: |
+        set -euo pipefail
+        # Graphviz lays out every diagram type except sequence diagrams (C4 included).
+        sudo apt-get update -qq && sudo apt-get install -y -qq graphviz
+        jar="$RUNNER_TEMP/plantuml.jar"
+        curl -fsSL -o "$jar" "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
+        echo "${PLANTUML_SHA256}  $jar" | sha256sum -c -
+        echo "PLANTUML_JAR=$jar" >> "$GITHUB_ENV"
+
     - name: Run tests (with coverage)
       if: matrix.os == 'ubuntu-latest'
       run: go test -v -race -coverprofile=coverage.txt -covermode=atomic ./...
