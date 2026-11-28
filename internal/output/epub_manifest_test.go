@@ -1,6 +1,7 @@
 package output
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -49,10 +50,6 @@ func TestEpubManifestDeclaresSVGChapter(t *testing.T) {
 // exercises math, inline SVG, footnotes, tables, code, figures and CJK text.
 // It only runs where epubcheck is installed.
 func TestEpubcheckFeatureRichBook(t *testing.T) {
-	epubcheck, err := exec.LookPath("epubcheck")
-	if err != nil {
-		t.Skip("epubcheck not installed")
-	}
 	out := filepath.Join(t.TempDir(), "rich.epub")
 	gen := NewEpubGenerator(EpubMeta{Title: "Rich", Author: "A", Language: "zh-CN", IncludeCover: true})
 	gen.AddChapter(EpubChapter{Title: "数学", ID: "math", Filename: "math.xhtml", HTML: `<h1>数学</h1>` +
@@ -68,7 +65,7 @@ func TestEpubcheckFeatureRichBook(t *testing.T) {
 	if err := gen.Generate(out); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	cmd := exec.CommandContext(t.Context(), epubcheck, out)
+	cmd := epubcheckCmd(t, out)
 	report, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("epubcheck failed: %v\n%s", err, report)
@@ -76,4 +73,18 @@ func TestEpubcheckFeatureRichBook(t *testing.T) {
 	if strings.Contains(string(report), "ERROR") || strings.Contains(string(report), "WARNING") {
 		t.Errorf("epubcheck reported problems:\n%s", report)
 	}
+}
+
+// epubcheckCmd runs the W3C validator on path: `java -jar $EPUBCHECK_JAR` (how
+// CI pins it) or an epubcheck on PATH. The test is skipped without either.
+func epubcheckCmd(t *testing.T, path string) *exec.Cmd {
+	t.Helper()
+	if jar := os.Getenv("EPUBCHECK_JAR"); jar != "" {
+		return exec.CommandContext(t.Context(), "java", "-jar", jar, path)
+	}
+	bin, err := exec.LookPath("epubcheck")
+	if err != nil {
+		t.Skip("epubcheck not installed (set EPUBCHECK_JAR or put epubcheck on PATH)")
+	}
+	return exec.CommandContext(t.Context(), bin, path)
 }

@@ -294,13 +294,20 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 		return fmt.Errorf("failed to write style.css: %w", err)
 	}
 
-	// 9. Chapter XHTML documents.
+	// 9. Chapter XHTML documents. Every document is built before any is
+	// written, so links can be checked against the ids the whole book
+	// actually carries.
+	docs := make(map[string]string, len(chapters))
 	for _, ch := range chapters {
 		// Reject chapter filenames that could escape the OEBPS directory.
 		if strings.Contains(ch.Filename, "..") || filepath.IsAbs(ch.Filename) {
 			return fmt.Errorf("invalid chapter filename: %s", ch.Filename)
 		}
-		xhtml := g.wrapXHTML(ch.Title, ch.HTML)
+		docs[ch.Filename] = g.wrapXHTML(ch.Title, ch.HTML)
+	}
+	docs = repairDanglingFragments(docs)
+	for _, ch := range chapters {
+		xhtml := docs[ch.Filename]
 		if err := validateXHTML("OEBPS/"+ch.Filename, xhtml); err != nil {
 			return err
 		}
@@ -465,6 +472,10 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	}
 
 	b.WriteString("    <item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n")
+	for i, item := range remoteMediaItems(chapters) {
+		fmt.Fprintf(&b, "    <item id=\"remote-media-%d\" href=\"%s\" media-type=\"%s\"/>\n",
+			i+1, utils.EscapeXML(item.href), item.mediaType)
+	}
 
 	for _, asset := range chapterAssets {
 		fmt.Fprintf(&b, "    <item id=\"%s\" href=\"%s\" media-type=\"%s\"/>\n",
@@ -1470,6 +1481,12 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 		}
 		chapters[i].HTML = updated
 		assets = append(assets, chapterAssets...)
+	}
+	// Images whose remote source could not be downloaded become links: a
+	// remote <img> makes the whole book fail epubcheck.
+	for i := range chapters {
+		chapters[i].HTML = degradeFailedRemoteImages(chapters[i].HTML, collector.failedRemote)
+		chapters[i].HTML = degradeRemoteEmbeds(chapters[i].HTML)
 	}
 
 	return chapters, assets, nil
