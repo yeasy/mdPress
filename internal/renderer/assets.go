@@ -4,12 +4,15 @@ import (
 	_ "embed" // the document templates and their stylesheets and scripts
 	"fmt"
 	"html/template"
+
+	"github.com/yeasy/mdpress/internal/webassets"
 )
 
 // The HTML, CSS and JavaScript the renderers emit live in assets/ as ordinary
 // files, so they get an editor's syntax highlighting and linting rather than
 // sitting in Go string literals. A document template pulls its stylesheet and
-// script in by name ({{template "standalone.css"}}); the partials are parsed
+// script in by name ({{template "standalone.css"}}), including the fragments it
+// shares with the site from internal/webassets; the partials are parsed
 // into the same template set, so html/template escapes them in the CSS or JS
 // context they are included in.
 //
@@ -86,7 +89,8 @@ func parseDocumentTemplate(t *template.Template, resolve func(string) string, do
 // newPDFTemplate parses the PDF source document template.
 func newPDFTemplate(resolve func(string) string) (*template.Template, error) {
 	return parseDocumentTemplate(template.New("book"), resolve, pdfDocumentTemplate,
-		templatePartial{"pdf.css", pdfCSS})
+		templatePartial{"pdf.css", pdfCSS},
+		templatePartial{"alerts.css", webassets.AlertsCSS()})
 }
 
 // newStandaloneTemplate parses the single-page HTML document template.
@@ -96,5 +100,7 @@ func newStandaloneTemplate(resolve func(string) string) (*template.Template, err
 	})
 	return parseDocumentTemplate(t, resolve, standaloneDocumentTemplate,
 		templatePartial{"standalone.css", standaloneCSS},
+		templatePartial{"alerts.css", webassets.AlertsCSS()},
+		templatePartial{"common.js", webassets.CommonJS()},
 		templatePartial{"standalone.js", standaloneJS})
 }

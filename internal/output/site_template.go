@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/webassets"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -60,14 +61,17 @@ var (
 	site404Template  = strings.TrimSuffix(site404TemplateFile, "\n")
 )
 
-// siteScriptJS is the site script with its CDN placeholders resolved, written
-// once per build to assets/mdpress-<hash>.js. It carries no per-page state; it
-// reads __mdpressPage, which each page sets inline just before loading it.
-var siteScriptJS = utils.ResolveCDNPlaceholders(siteScriptFile)
+// siteScriptJS is the site script, behind the helpers it shares with the
+// single-file HTML and with its CDN placeholders resolved, written once per
+// build to assets/mdpress-<hash>.js. It carries no per-page state; it reads
+// __mdpressPage, which each page sets inline just before loading it.
+var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile)
 
-// siteStylesheet assembles the single stylesheet every page links to.
+// siteStylesheet assembles the single stylesheet every page links to: the
+// styles shared with the other outputs, the site's own, the theme, and the
+// layout rules that must outrank the theme.
 func siteStylesheet(themeCSS string) string {
-	return siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS
+	return webassets.AlertsCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS
 }
 
 // sharedSiteAssets holds the site-root-relative paths of the stylesheet and

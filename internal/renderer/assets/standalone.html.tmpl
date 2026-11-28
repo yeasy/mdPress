@@ -26,6 +26,7 @@
   </script>
   <style>
 {{template "standalone.css"}}
+{{template "alerts.css"}}
     /* ============================================================
        Custom Theme Overrides
        ============================================================ */
@@ -146,6 +147,7 @@
     mermaidFailed: "{{.UI.MermaidFailed}}"
   };
 
+{{template "common.js"}}
 {{template "standalone.js"}}
     </script>
 
@@ -167,30 +169,6 @@
   @media print { .asset-error { border-left-color: #666; background: none; color: #444; } }
   </style>
   <script>
-  // One notice per node: diagrams are block level and far apart, so a banner
-  // above each affected one reads naturally.
-  function mdpressAssetFailure(selector, message) {
-    function notice() {
-      var note = document.createElement('span');
-      note.className = 'asset-error';
-      note.setAttribute('role', 'status');
-      note.textContent = message;
-      return note;
-    }
-    var nodes = document.querySelectorAll(selector);
-    var flagged = [];
-    for (var i = 0; i < nodes.length; i++) {
-      var node = nodes[i];
-      if (node.getAttribute('data-mdpress-asset-error') === 'true') continue;
-      node.setAttribute('data-mdpress-asset-error', 'true');
-      node.setAttribute('title', message);
-      flagged.push(node);
-    }
-    for (var j = 0; j < flagged.length; j++) {
-      flagged[j].parentNode.insertBefore(notice(), flagged[j]);
-    }
-  }
-
   if (document.querySelector('.mermaid')) {
     var s = document.createElement('script');
     s.src = '{{MERMAID_CDN_URL}}';
@@ -199,7 +177,7 @@
     s.referrerPolicy = 'no-referrer';
     s.addEventListener('load', function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}}); }, { once: true });
     s.addEventListener('error', function() {
-      mdpressAssetFailure('.mermaid', __ui.mermaidFailed);
+      mdpress.markAssetFailure('.mermaid', __ui.mermaidFailed);
     }, { once: true });
     document.body.appendChild(s);
   }

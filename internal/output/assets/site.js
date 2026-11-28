@@ -610,43 +610,6 @@
     scheduleNavigationUpdate();
   });
 
-  // markAssetFailure puts a visible notice on the page when a third-party
-  // library could not be loaded. Offline, air-gapped and strict-CSP readers
-  // used to get a silently blank area and a console warning they never saw;
-  // now the page says what is missing, and the diagram source stays legible
-  // instead of being laid out as if it were a rendered SVG.
-  //
-  // perNode is true for block elements such as diagrams, which are far apart
-  // and each deserve their own notice; it is false for inline math, where one
-  // banner per formula would shred the prose it sits in.
-  function markAssetFailure(selector, message, perNode) {
-    function notice() {
-      var note = document.createElement('span');
-      note.className = 'asset-error';
-      note.setAttribute('role', 'status');
-      note.textContent = message;
-      return note;
-    }
-    var nodes = document.querySelectorAll(selector);
-    var flagged = [];
-    for (var i = 0; i < nodes.length; i++) {
-      var node = nodes[i];
-      if (node.getAttribute('data-mdpress-asset-error') === 'true') continue;
-      node.setAttribute('data-mdpress-asset-error', 'true');
-      node.setAttribute('title', message);
-      flagged.push(node);
-    }
-    if (!flagged.length) return;
-    if (perNode) {
-      for (var j = 0; j < flagged.length; j++) {
-        flagged[j].parentNode.insertBefore(notice(), flagged[j]);
-      }
-      return;
-    }
-    var host = document.querySelector('.content') || document.body;
-    host.insertBefore(notice(), host.firstChild);
-  }
-
   // loadCDNScript is a helper to load a script from CDN only once.
   // tag: data attribute name used to deduplicate; src: CDN URL;
   // integrity: Subresource Integrity digest; onReady: callback;
@@ -720,7 +683,7 @@
 
     if (window.mermaid) { runMermaid(); return; }
     loadCDNScript('mermaid', '{{MERMAID_CDN_URL}}', '{{MERMAID_SRI}}', runMermaid, function() {
-      markAssetFailure('.mermaid', __ui.assetsMermaidFailed, true);
+      mdpress.markAssetFailure('.mermaid', __ui.assetsMermaidFailed);
     });
   }
 
@@ -1427,9 +1390,7 @@
       debounceTimer = setTimeout(doSearch, 80);
     });
 
-    function escapeHTML(s) {
-      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
+    var escapeHTML = mdpress.escapeHTML;
 
     // parseSearchTerms splits a raw query into the terms that must all match.
     // A double-quoted run stays whole, so the exact-phrase syntax the manual
@@ -1487,26 +1448,7 @@
       var start = Math.max(0, idx - 40);
       var end = Math.min(text.length, idx + needle.length + 80);
       var snippet = (start > 0 ? '\u2026' : '') + text.slice(start, end) + (end < text.length ? '\u2026' : '');
-      return highlightText(snippet, needle);
-    }
-
-    // highlightText escapes text for HTML and wraps every case-insensitive
-    // occurrence of needle in <mark>. The match runs on the raw text and each
-    // piece is escaped afterwards: matching the escaped text instead let a
-    // query such as "amp" or "lt" land inside an entity and print
-    // "&<mark>amp</mark>;" as literal garbage.
-    function highlightText(text, needle) {
-      if (!needle) return escapeHTML(text);
-      var re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-      var out = '';
-      var last = 0;
-      var m;
-      while ((m = re.exec(text)) !== null) {
-        if (m[0] === '') { re.lastIndex++; continue; }
-        out += escapeHTML(text.slice(last, m.index)) + '<mark>' + escapeHTML(m[0]) + '</mark>';
-        last = m.index + m[0].length;
-      }
-      return out + escapeHTML(text.slice(last));
+      return mdpress.highlightText(snippet, needle);
     }
 
     function doSearch() {
@@ -1705,27 +1647,7 @@
         btn.classList.add('copied');
         setTimeout(function() { btn.textContent = __ui.copy; btn.classList.remove('copied'); }, 2000);
       }
-      function legacyCopy() {
-        try {
-          var ta = document.createElement('textarea');
-          ta.value = text;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          var ok = document.execCommand('copy');
-          document.body.removeChild(ta);
-          if (ok) markCopied();
-        } catch(err) {}
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        // The API exists but can still refuse — permissions policy, an
-        // unfocused document — so a rejection retries the legacy path
-        // instead of leaving the click silently dead.
-        navigator.clipboard.writeText(text).then(markCopied).catch(legacyCopy);
-      } else {
-        legacyCopy();
-      }
+      mdpress.copyText(text, markCopied);
     });
     addCopyButtons();
     // Wide tables get a horizontal scroll container so a phone-width
@@ -1765,10 +1687,6 @@
         parent.replaceChild(document.createTextNode(mark.textContent), mark);
         parent.normalize();
       }
-    }
-
-    function escapeRegExp(s) {
-      return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
     function highlightInNode(node, regex) {
@@ -1850,7 +1768,7 @@
           var saved = getSelOffset(selPre, sel);
           // Highlight in all code blocks on the page
           var pres = document.querySelectorAll('.content pre');
-          var regex = new RegExp(escapeRegExp(text), 'gi');
+          var regex = new RegExp(mdpress.escapeRegExp(text), 'gi');
           for (var i = 0; i < pres.length; i++) {
             highlightInNode(pres[i], regex);
           }
