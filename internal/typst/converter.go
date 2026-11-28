@@ -466,7 +466,7 @@ func (r *typstRenderer) renderCodeSpan(n *ast.CodeSpan) {
 }
 
 func (r *typstRenderer) renderLink(n *ast.Link) {
-	dest := strings.TrimSpace(string(n.Destination))
+	dest := linkDestination(n.Destination)
 	target := ""
 	switch {
 	case hasURLScheme(dest):
@@ -500,7 +500,7 @@ func (r *typstRenderer) renderLink(n *ast.Link) {
 
 func (r *typstRenderer) renderImage(n *ast.Image) {
 	alt := plainText(n, r.src)
-	path, ok := r.resolveImage(strings.TrimSpace(string(n.Destination)))
+	path, ok := r.resolveImage(linkDestination(n.Destination))
 	if !ok || path == "" {
 		r.w.text(alt)
 		return
@@ -528,6 +528,13 @@ func (r *typstRenderer) renderFootnote(index int) {
 	r.renderBlockChildren(def, false, false)
 	r.w.raw("]" + label)
 	r.w.afterCall = false
+}
+
+// linkDestination returns a link or image destination as the author meant
+// it: goldmark keeps the source spelling, backslash escapes and entity
+// references included ("a\_b.png" names "a_b.png").
+func linkDestination(dest []byte) string {
+	return strings.TrimSpace(unescapeMarkdownText(dest))
 }
 
 // defaultImagePath is the image resolver used when none is configured.

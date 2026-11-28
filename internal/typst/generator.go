@@ -179,8 +179,30 @@ func (g *Generator) Generate(ctx context.Context, markdownContent string, output
 		return fmt.Errorf("check typst: %w", err)
 	}
 
+	// The .typ file is written into the project root when one is configured,
+	// so that "typst compile --root <root>" can resolve root-relative image
+	// paths (e.g. "/images/x.png"); typst forbids referencing files outside
+	// the compilation root. Otherwise it goes to the OS temp directory, which
+	// typst then uses as the root.
+	typstRoot := os.TempDir()
+	if g.rootDir != "" {
+		typstRoot = g.rootDir
+	}
+	absRoot, err := filepath.Abs(typstRoot)
+	if err != nil {
+		return fmt.Errorf("failed to resolve Typst root: %w", err)
+	}
+
+	// Typst reads images only from files under its root: download remote
+	// images and decode data: URIs into the root first.
+	images, cleanupImages, err := stageImages([]byte(markdownContent), absRoot)
+	defer cleanupImages()
+	if err != nil {
+		return err
+	}
+
 	// Convert Markdown to Typst syntax
-	converter := &MarkdownToTypstConverter{}
+	converter := &MarkdownToTypstConverter{ResolveImage: images.resolve}
 	typstContent := converter.Convert(markdownContent)
 
 	// Get page dimensions in Typst format
@@ -213,16 +235,8 @@ func (g *Generator) Generate(ctx context.Context, markdownContent string, output
 		return fmt.Errorf("failed to render Typst document: %w", err)
 	}
 
-	// Write to a temporary .typ file. When a project root is configured, the
-	// file must live inside that root so that "typst compile --root <root>"
-	// can resolve root-relative image paths (e.g. "/images/x.png"); typst
-	// forbids referencing files outside the compilation root. Otherwise fall
-	// back to the OS temp directory.
-	tmpDir := os.TempDir()
-	if g.rootDir != "" {
-		tmpDir = g.rootDir
-	}
-	f, err := os.CreateTemp(tmpDir, "mdpress-*.typ")
+	// Write to a temporary .typ file in the Typst root (see above).
+	f, err := os.CreateTemp(absRoot, "mdpress-*.typ")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary Typst file: %w", err)
 	}
