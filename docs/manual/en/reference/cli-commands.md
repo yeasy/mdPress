@@ -28,10 +28,13 @@ Build documents from the current directory, a local directory, or a GitHub URL.
 Key flags:
 
 - `-f, --format` accepts comma-separated formats such as `pdf,html,epub` or `all`.
-- `--branch` and `--subdir` apply to GitHub sources.
+- `--branch` selects the branch of a GitHub source; it is rejected without one.
+- `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `-o, --output` sets the output target: an existing directory (or a path with a trailing slash) receives the files, and site pages are written into it directly; any other path acts as a filename base (`manual.pdf`, `manual.html`, `manual_site/`). When `site` is the only requested format, the path is used as the site directory as-is (`--format site -o ./dist` writes `dist/index.html`). Without `--output`, the site format goes to `_book/` under the project directory.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--allow-plugins` executes plugins declared by a remote project's `book.yaml` (they are skipped by default because plugins are arbitrary executables; local projects always run plugins).
+
+Interrupting a build (Ctrl+C) stops it at the next stage boundary and exits with status 130. Formats that had already finished are kept and listed; a file the interrupted build had only partly written is removed.
 
 ### `serve`
 
@@ -50,7 +53,8 @@ Key flags:
 - `-o, --output` sets the preview output directory (default `_book/`).
 - `--open` opens the browser automatically.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
-- `--branch` and `--subdir` apply to GitHub sources.
+- `--branch` selects the branch of a GitHub source; it is rejected without one.
+- `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `--allow-plugins` executes plugins declared by a remote project's `book.yaml`.
 
 ### `init`

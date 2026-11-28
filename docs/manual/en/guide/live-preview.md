@@ -17,6 +17,7 @@ By default it listens on `127.0.0.1:9000`, writes preview output to `_book/`, an
 - `--port 3000` picks a specific port. If you do not set it, mdPress starts at `9000` and uses the first free port.
 - `--output ./preview` writes the generated site to a different directory.
 - `--summary SUMMARY.md` forces chapter order from a specific summary file.
+- `--subdir docs` previews the book in a subdirectory of the source (or of the current directory).
 
 Example:
 
@@ -39,5 +40,6 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 
 ## Notes
 
+- The preview is assembled exactly like `mdpress build --format site`, glossary page included. Next to the site, `_book/standalone.html` holds the whole book as one self-contained page; it is written in the background after each rebuild, so the browser reloads as soon as the site is ready and the file follows a moment later.
 - `serve` is a browser preview path. Use `mdpress build --format pdf` or `mdpress build --format html` if you need final pagination checks.
 - If you run from a repo root without `book.yaml` or `SUMMARY.md`, mdPress falls back to auto-discovery and may pick up more Markdown files than you intended.
