@@ -556,44 +556,6 @@ func TestToNavHeadings_RoundTrip(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// buildMermaidValidationHTML
-// ---------------------------------------------------------------------------
-
-func TestBuildMermaidValidationHTML(t *testing.T) {
-	body := `<div class="mermaid">graph TD; A-->B;</div>`
-	html := buildMermaidValidationHTML(body)
-
-	if !strings.Contains(html, "<!DOCTYPE html>") {
-		t.Error("missing DOCTYPE")
-	}
-	if !strings.Contains(html, body) {
-		t.Error("body content not embedded")
-	}
-	if !strings.Contains(html, "__mdpressMermaidStatus") {
-		t.Error("missing status tracking variable")
-	}
-}
-
-func TestBuildMermaidValidationHTML_EmptyBody(t *testing.T) {
-	html := buildMermaidValidationHTML("")
-	if !strings.Contains(html, "<!DOCTYPE html>") {
-		t.Error("missing DOCTYPE")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// validateRenderedMermaidHTML
-// ---------------------------------------------------------------------------
-
-func TestValidateRenderedMermaidHTML_EmptyContent(t *testing.T) {
-	// Empty content is a no-op; chromium is not required.
-	err := validateRenderedMermaidHTML("")
-	if err != nil {
-		t.Errorf("expected nil for empty content, got %v", err)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // getAvailableThemes (extended coverage)
 // ---------------------------------------------------------------------------
 

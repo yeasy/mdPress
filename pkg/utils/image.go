@@ -42,9 +42,25 @@ var ImgSrcRegex = regexp.MustCompile(`<img\s+([^>]*\s+)?src=["']([^"']+)["']([^>
 // plain text.  Shared across cmd and internal/output packages.
 var HTMLTagPattern = regexp.MustCompile(`<(?:[^>"']|"[^"]*"|'[^']*')*>`)
 
-// StripHTMLTags removes all HTML tags from s, returning plain text.
+// nonTextElementPattern matches a <style> or <script> element with its
+// content. Inline SVG diagrams carry a <style> sheet, whose CSS is not text a
+// reader sees.
+var nonTextElementPattern = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style\s*>|<script\b[^>]*>.*?</script\s*>`)
+
+// StripNonTextElements removes <style> and <script> elements, content
+// included, so that stripping the remaining tags leaves only visible text.
+func StripNonTextElements(s string) string {
+	if !strings.Contains(s, "<style") && !strings.Contains(s, "<script") &&
+		!strings.Contains(s, "<STYLE") && !strings.Contains(s, "<SCRIPT") {
+		return s
+	}
+	return nonTextElementPattern.ReplaceAllString(s, " ")
+}
+
+// StripHTMLTags removes all HTML tags from s, returning plain text. The
+// content of <style> and <script> elements is removed with them.
 func StripHTMLTags(s string) string {
-	return HTMLTagPattern.ReplaceAllString(s, "")
+	return HTMLTagPattern.ReplaceAllString(StripNonTextElements(s), "")
 }
 
 const (

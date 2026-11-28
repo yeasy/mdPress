@@ -157,9 +157,32 @@ pie title 浏览器市场份额
 ​```
 ```
 
-### 支持的图表类型
+### 图表如何绘制
 
-mdPress 中的 Mermaid 图表支持：流程图、序列图、状态图、类图、实体关系图、git 图、用户旅程和饼图。根据你的 mdPress 版本，可能还支持其他图表类型。
+与 PlantUML 一样，mdPress 在构建时把 Mermaid 图表绘制成 SVG 并嵌入输出：PDF、
+便携 HTML、站点、ePub 和 Typst PDF 中都是绘制好的图。显示图表不再从 CDN 加载任何
+内容，PDF 打印前也不必等待脚本；ePub 阅读器虽然不运行 JavaScript，也能显示图表。
+
+绘制在无头 Chrome（即打印 PDF 所用的浏览器）中进行，使用 mdPress 内置的 Mermaid
+（11.16.0，与客户端回退方案加载的是同一个文件），并且屏蔽了网络。Mermaid 以 `strict`
+安全级别运行、标签绘制为 SVG 文本，每张图在嵌入前都会经过清理。输出可复现：同样的
+源码每次构建都得到同样的 SVG。绘制结果缓存在 mdPress 缓存目录（`mermaid/`）中，未改动
+的图在下次构建或 `mdpress serve` 刷新时不再重画。
+
+构建时绘制的图表类型：流程图（`graph`）、序列图、类图、状态图、实体关系图、甘特图、
+饼图、git 图、思维导图、时间线、象限图、XY 图、桑基图、块图、看板、架构图、数据包图、
+需求图、C4 和雷达图。深色模式下，图表放在白色卡片上，保持绘制时的配色。
+
+以下情况仍由读者的浏览器绘制（与以前一样，从 jsDelivr CDN 加载锁定版本并做完整性
+校验的 Mermaid），ePub 中则显示图表源码：
+
+- **没有 Chrome。** 未安装 Chrome/Chromium 或无法启动时，构建时不绘制任何图表，构建会
+  提示一次。安装 Chrome（或设置 `MDPRESS_CHROME_PATH`）即可嵌入。
+- **Mermaid 拒绝的图表。** 构建会给出警告，指明章节、第几张图以及 Mermaid 的报错，例如
+  `diagram 3 (flowchart): Parse error on line 2: … Expecting 'AMP', … got 'PS'`。
+  `mdpress validate` 会报告同样的错误。
+- **用户旅程图（journey）。** Mermaid 把它的标签绘制为 HTML，无法安全地内联，因此
+  仍由浏览器绘制。
 
 ## PlantUML 图表
 

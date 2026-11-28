@@ -501,6 +501,7 @@ func TestTemplateWithMinimalData(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "",
 		Author:           "",
@@ -552,6 +553,7 @@ func TestTemplateWithCompleteData(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test Book",
 		Author:    "Test Author",
@@ -624,6 +626,7 @@ func TestTemplateWithEmptyChapters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -675,6 +678,7 @@ func TestTemplateWithNilCoverAndTOC(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test",
 		Author:    "Author",
@@ -729,6 +733,7 @@ func TestTemplateWithSpecialCharacters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test & Book <Title>",
 		Author:    "Author \"Name\" & Co.",
@@ -782,6 +787,7 @@ func TestTemplateWithCJKCharacters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "测试图书",
 		Author:    "测试作者",
@@ -838,6 +844,7 @@ func TestTemplateLongContent(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Long Content Test",
 		Author:    "Author",
@@ -897,6 +904,7 @@ func TestTemplateMultipleChapters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Multi-Chapter Test",
 		Author:           "Author",
@@ -949,6 +957,7 @@ func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test",
 		Author:    "Author",
@@ -997,6 +1006,7 @@ func TestTemplateCSSIsProperlyEscaped(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1040,6 +1050,7 @@ func TestTemplateHTMLInCoverIsNotEscaped(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1086,6 +1097,7 @@ func TestTemplateDefaultLanguageFallback(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1128,6 +1140,7 @@ func TestTemplateZeroWatermarkOpacity(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1172,6 +1185,7 @@ func TestTemplateHighWatermarkOpacity(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1264,6 +1278,7 @@ func BenchmarkTemplateRendering(b *testing.B) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test Book",
 		Author:    "Test Author",

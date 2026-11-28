@@ -179,7 +179,7 @@ graph TB
 | `quickstart.go` | Create a sample project and make it previewable immediately |
 | `validate.go` | Validate `book.yaml` and related project structure |
 | `validate_orphans.go` | Find Markdown files that no chapter list references |
-| `validate_mermaid.go` | Server-side Mermaid diagram validation via Chromium |
+| `validate_mermaid.go` | Mermaid render check for `validate`, using the build's renderer (`internal/mermaid`) |
 | `themes.go` | List and show built-in themes |
 | `themes_preview.go` | Generate visual theme preview images |
 | `doctor.go` | Verify environment setup (Chromium, fonts, etc.) |
@@ -405,6 +405,18 @@ The `Renderer` type:
 - Wraps each SVG in a div for styling
 
 Key method: `RenderHTML(ctx, html) -> (string, error)` replaces all PlantUML blocks with SVG output. Local rendering detects `plantuml` on PATH or uses `PLANTUML_JAR` env var.
+
+### 3.17a `internal/mermaid` - Build-time Mermaid Renderer
+
+Responsibility: draw Mermaid diagrams to inline SVG during the build.
+
+- Vendors `mermaid.min.js` (byte-identical to the pinned `MermaidCDNURL`; a test checks it against `MermaidSRI`)
+- Loads it into one headless Chrome tab per build (a tab of the shared PDF browser when there is one), with the network blocked
+- Renders with `securityLevel: 'strict'`, `htmlLabels: false`, seeded randomness and no Gantt today marker, so output is reproducible
+- Sanitizes with `utils.SanitizeSVG`, namespaces stray and repeated ids, sizes the root from its viewBox
+- Caches in memory and under the cache root's `mermaid/`; Chrome starts only on the first uncached diagram
+
+`cmd/chapter_mermaid.go` runs it in the chapter workers next to PlantUML; a block it cannot draw stays `<div class="mermaid">` for the client-side CDN loader.
 
 ### 3.18 `internal/server` - Development Server
 
@@ -786,7 +798,7 @@ func (o *buildOrchestrator) LoadCustomCSS() string
 | --- | --- |
 | PDF timeout | Moved to `OutputConfig.PDFTimeout` (default 120s) |
 | Chrome path | Supports `MDPRESS_CHROME_PATH` environment variable |
-| Mermaid CDN URL | Centralized in `pkg/utils/constants.go` as `MermaidCDNURL` |
+| Mermaid CDN URL | Centralized in `pkg/utils/constants.go` as `MermaidCDNURL`; the same file is vendored in `internal/mermaid` for build-time rendering |
 
 #### 6.2.4 Error Handling (Completed)
 

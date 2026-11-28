@@ -394,10 +394,14 @@ mdpress build --format typst
 
 ## Mermaid 图表错误
 
-**错误消息：**
+**警告：**
 ```
-[WARN] Failed to render Mermaid diagram: Invalid diagram syntax
+⚠ guide.md: document issue: Mermaid diagram not drawn at build time, published as source:
+  diagram 2 (flowchart): Parse error on line 2: ... Expecting 'AMP', ... got 'PS' (rule: mermaid-render-failed)
 ```
+
+该图会以源码发布，改由读者的浏览器绘制，Mermaid 会在那里显示同样的错误。
+`mdpress validate` 也会报告它。
 
 **原因：**
 - Mermaid 语法不正确
@@ -451,9 +455,15 @@ graph TD
   B["Cost: $1000"]
 ```
 
-### 如果 Mermaid 不可用禁用
+### 图表从 CDN 加载，或在 ePub 中显示为源码
 
-如果 Mermaid 未安装，图表呈现为代码块：
+mdPress 在构建时用无头 Chrome 绘制 Mermaid 图表。缺少 Chrome 或 Chrome 无法启动时，
+构建会给出一条提示（规则 `mermaid-not-prerendered`）说明原因；此时站点、HTML 和 PDF
+改为在浏览器中从 jsDelivr CDN 加载 Mermaid 绘制图表，ePub 显示图表源码。安装 Google
+Chrome 或 Chromium，或把 `MDPRESS_CHROME_PATH` 指向已有的可执行文件后重新构建即可。
+`mdpress doctor` 会显示能否找到 Chrome。
+
+如果无法安装 Chrome，也可以改用预先渲染好的图片：
 
 ```markdown
 对于图表，改用预先渲染好的图片：

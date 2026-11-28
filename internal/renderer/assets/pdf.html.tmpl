@@ -78,9 +78,11 @@
   </div>
   {{end}}
 
-  <!-- Mermaid: loaded only when diagrams are present, version-pinned and
-       integrity-checked. Math needs no script: it is typeset during the
-       build, so the PDF never waits on a CDN for a formula. -->
+  {{if .NeedsMermaid}}
+  <!-- Mermaid: loaded only for diagrams that were not drawn at build time,
+       version-pinned and integrity-checked. Math needs no script: it is
+       typeset during the build, so the PDF never waits on a CDN for a
+       formula. -->
   <script>
   if (document.querySelector('.mermaid')) {
     var s = document.createElement('script');
@@ -92,5 +94,6 @@
     document.body.appendChild(s);
   }
   </script>
+  {{end}}
 </body>
 </html>

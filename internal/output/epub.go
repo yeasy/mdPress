@@ -1079,7 +1079,7 @@ func (g *EpubGenerator) stylesheet() string {
 	// The base rules come first so the theme and the user's CSS still win,
 	// exactly as when they sat in an inline <style> ahead of the link.
 	css := epubBaseCSS + g.epubThemeCSS() + epubMermaidCSS
-	// GFM callouts (> [!NOTE] …) and PlantUML diagrams are emitted as classed
+	// GFM callouts (> [!NOTE] …) and build-time diagrams are emitted as classed
 	// markup and were unstyled in the ePub. Package the shared light rules
 	// only when a chapter uses one; reading systems apply their own night mode.
 	if g.hasContentComponents() {
@@ -1101,7 +1101,8 @@ func (g *EpubGenerator) stylesheet() string {
 // a build-time diagram, the components webassets.ContentLightCSS styles.
 func (g *EpubGenerator) hasContentComponents() bool {
 	for _, ch := range g.chapters {
-		if strings.Contains(ch.HTML, `class="alert `) || strings.Contains(ch.HTML, `class="plantuml-diagram"`) {
+		if strings.Contains(ch.HTML, `class="alert `) || strings.Contains(ch.HTML, `class="plantuml-diagram"`) ||
+			strings.Contains(ch.HTML, `class="mermaid-diagram"`) {
 			return true
 		}
 	}

@@ -394,10 +394,14 @@ mdpress build --format typst
 
 ## Mermaid Diagram Errors
 
-**Error message:**
+**Warning:**
 ```
-[WARN] Failed to render Mermaid diagram: Invalid diagram syntax
+⚠ guide.md: document issue: Mermaid diagram not drawn at build time, published as source:
+  diagram 2 (flowchart): Parse error on line 2: ... Expecting 'AMP', ... got 'PS' (rule: mermaid-render-failed)
 ```
+
+The diagram is published as its source and drawn in the reader's browser
+instead, where Mermaid shows the same error. `mdpress validate` reports it too.
 
 **Causes:**
 - Incorrect Mermaid syntax
@@ -451,14 +455,15 @@ graph TD
   B["Cost: $1000"]
 ```
 
-### Disable Mermaid if Not Available
+### Diagrams Load from a CDN or Show as Source in the ePub
 
-If Mermaid isn't installed, diagrams render as code blocks:
-
-```markdown
-For diagrams, use a pre-rendered image instead:
-![Architecture](../assets/architecture.png)
-```
+mdPress draws Mermaid diagrams at build time in headless Chrome. When Chrome is
+missing or cannot start, the build prints one note (rule
+`mermaid-not-prerendered`) naming the reason; the site, HTML and PDF then draw
+the diagrams in the browser with Mermaid from the jsDelivr CDN, and the ePub
+shows their source. Install Google Chrome or Chromium, or point
+`MDPRESS_CHROME_PATH` at an existing binary, and rebuild. `mdpress doctor`
+shows whether Chrome is found.
 
 ## Images Not Showing
 

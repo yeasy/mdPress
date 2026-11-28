@@ -731,6 +731,10 @@ func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.C
 	// sets it on the title page, and a "# Title" chapter printed it twice,
 	// numbered, as if it were the first chapter.
 	chapters := make([]typst.Chapter, 0, len(bc.ChaptersHTML))
+	// Mermaid diagrams were drawn by the chapter pipeline, so this renderer
+	// serves them from its cache and starts no browser of its own.
+	diagrams := newMermaidRenderer(mermaidOptions(bc.PDFBrowser))
+	defer diagrams.Close()
 	for i, ch := range bc.ChaptersHTML {
 		md, file := "", ""
 		if i < len(bc.ChapterMarkdown) {
@@ -744,6 +748,7 @@ func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.C
 			chapterDir = filepath.Dir(bc.Config.ResolvePath(file))
 		}
 		md = typstPlantUML(ctx, bc.Config, md, bc.Logger)
+		md = typstMermaid(ctx, diagrams, md, mermaidScope(i, file), bc.Logger)
 		md = rewriteTypstImagePaths(md, chapterDir, root, bc.Logger)
 		chapters = append(chapters, typst.Chapter{File: file, Title: ch.Title, Markdown: md})
 	}

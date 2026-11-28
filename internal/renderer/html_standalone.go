@@ -44,6 +44,8 @@ type standaloneData struct {
 	Chapters    []standaloneChapter
 	SidebarHTML template.HTML
 	UI          i18n.UI
+	// NeedsMermaid is set when a diagram was left for the browser to draw.
+	NeedsMermaid bool
 }
 
 // standaloneChapter stores chapter rendering data (with prev/next navigation).
@@ -225,6 +227,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		Chapters:    chapters,
 		SidebarHTML: template.HTML(r.buildSidebar(navChapters)),
 		UI:          i18n.UIFor(r.config.Book.Language),
+
+		NeedsMermaid: chaptersNeedMermaid(parts.ChaptersHTML),
 	}
 
 	var result strings.Builder

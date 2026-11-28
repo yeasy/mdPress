@@ -706,8 +706,10 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 	chapters := newChapterParser(cfg, nil, nil)
 	headingIDs = make(map[string]map[string]struct{})
 	plantUMLDiagrams := 0
+	diagrams := newMermaidValidator()
+	defer diagrams.close()
 
-	for _, flat := range flattenChaptersWithDepth(cfg.Chapters) {
+	for chapterIndex, flat := range flattenChaptersWithDepth(cfg.Chapters) {
 		doc, loadErr := chapters.Load(cfg.ResolvePath(flat.Def.File), flat.Def.File)
 		if loadErr != nil {
 			return issues, warnings, headingIDs, loadErr
@@ -754,13 +756,14 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 			}
 		}
 		if markdown.NeedsMermaid(htmlContent) {
-			if err := validateRenderedMermaidHTML(htmlContent); err != nil {
-				issues = append(issues, fmt.Sprintf("Mermaid render check failed in %s: %v", flat.Def.File, err))
-			}
+			issues = append(issues, diagrams.check(context.Background(), htmlContent, chapterIndex, flat.Def.File)...)
 		}
 		plantUMLDiagrams += plantuml.CountDiagrams(htmlContent)
 	}
 	if msg := plantUMLAvailabilityWarning(cfg, plantUMLDiagrams); msg != "" {
+		warnings = append(warnings, msg)
+	}
+	if msg := diagrams.warning(); msg != "" {
 		warnings = append(warnings, msg)
 	}
 

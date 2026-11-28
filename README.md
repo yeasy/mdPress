@@ -200,7 +200,7 @@ mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. Zero-co
 | Format | Command | Result |
 | --- | --- | --- |
 | PDF | `mdpress build --format pdf` | A printable book with cover, TOC, page numbers, margins, and optional watermarks |
-| HTML | `mdpress build --format html` | A single `.html` file you can email or upload (Mermaid diagrams load from a CDN — see below) |
+| HTML | `mdpress build --format html` | A single self-contained `.html` file you can email or upload |
 | Site | `mdpress build --format site` | A multi-page website ready for GitHub Pages or Netlify |
 | ePub | `mdpress build --format epub` | An ebook for Kindle, Apple Books, etc. |
 | Typst | `mdpress build --format typst` | PDF backend via the Typst CLI as a Chromium-free alternative |
@@ -210,7 +210,7 @@ mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. Zero-co
 
 - **`html`** produces a single `.html` file with all chapters on one page, a sidebar for navigation, and images, styles and scripts inlined. Great for sharing via email or uploading to a file host.
 
-  Math is typeset at build time, so formulas need no network and no scripting. One caveat: a book containing Mermaid diagrams loads Mermaid (3.5 MB, too large to inline into every copy) from a public CDN when the reader opens it. That request is version-pinned and integrity-checked, and a reader who cannot reach the CDN sees an explanatory notice and the diagram source rather than a blank space — but the page is not fully offline, and opening it tells the CDN the reader's IP. A book without diagrams makes no network requests at all.
+  Math is typeset and Mermaid diagrams are drawn to SVG at build time, so formulas and diagrams need no network and no scripting, and the page makes no network requests at all. Drawing diagrams uses the Chrome mdPress already uses for PDF; on a machine without Chrome the diagrams fall back to loading Mermaid from a public CDN when the reader opens the page (version-pinned and integrity-checked, with the diagram source shown if the CDN is unreachable), and the build says so.
 
 - **`site`** produces a multi-page static website with one HTML file per chapter, an index page, and sidebar navigation. Designed for deployment to GitHub Pages, Netlify, or any static hosting platform.
 

@@ -95,13 +95,14 @@ func TestCacheClearRemovesOnlyMdpressEntries(t *testing.T) {
 	writeCacheFixtureFile(t, filepath.Join(root, "chrome-runtime", "run-1", "home", "x"), "x")
 	writeCacheFixtureFile(t, filepath.Join(root, pdf.TOCPageCacheSubdir, "k.json"), "{}")
 	writeCacheFixtureFile(t, filepath.Join(root, plantUMLCacheSubdir, "d.svg"), "<svg/>")
+	writeCacheFixtureFile(t, filepath.Join(root, mermaidCacheSubdir, "e.svg"), "<svg/>")
 	keep := filepath.Join(root, "notes.txt")
 	writeCacheFixtureFile(t, keep, "user file")
 
 	if _, err := captureThemesStdout(t, func() error { return executeCacheClear(root) }); err != nil {
 		t.Fatalf("clearing a tagged cache root should succeed: %v", err)
 	}
-	for _, sub := range []string{"parsed-chapters", "images", "chrome-runtime", pdf.TOCPageCacheSubdir, plantUMLCacheSubdir} {
+	for _, sub := range []string{"parsed-chapters", "images", "chrome-runtime", pdf.TOCPageCacheSubdir, plantUMLCacheSubdir, mermaidCacheSubdir} {
 		assertGone(t, filepath.Join(root, sub))
 	}
 	assertExists(t, keep)

@@ -135,7 +135,7 @@ mdPress 会缓存解析后的章节以及其他构建中间产物，使未改动
 不会删除任何东西。
 
 `cache clear` 只删除 mdPress 自己创建的内容：它的子目录（`parsed-chapters/`、`images/`、
-`chrome-runtime/`），以及清空后的缓存目录本身。如果该目录没有被标记为 mdPress 缓存（即没有注明
+`chrome-runtime/`、已渲染的 `plantuml/` 与 `mermaid/` 图表、`pdf-toc-pages/`），以及清空后的缓存目录本身。如果该目录没有被标记为 mdPress 缓存（即没有注明
 mdPress 的 `CACHEDIR.TAG` 文件），且其中还有其他内容（例如在书籍项目里使用 `--cache-dir .`，
 或指向 `~/.cache` 这样的共享目录），则不会删除任何东西，命令会报错退出。请为缓存使用一个专用目录。
 

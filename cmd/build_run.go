@@ -240,7 +240,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	hook(plugin.PhaseBeforeBuild, "")
 
 	progress.Start(fmt.Sprintf("Parsing chapters (%d top-level)", len(cfg.Chapters)))
-	book, err := assembleBook(ctx, orchestrator)
+	book, err := assembleBookWith(ctx, orchestrator, shared)
 	if err != nil {
 		progress.Fail()
 		return buildCanceledOr(ctx, err)
@@ -382,11 +382,21 @@ type builtBook struct {
 // Only image embedding differs between formats, and that is a cheap
 // post-processing step (singleDocumentChapters).
 func assembleBook(ctx context.Context, orchestrator *buildOrchestrator) (*builtBook, error) {
+	return assembleBookWith(ctx, orchestrator, buildResources{})
+}
+
+// assembleBookWith is assembleBook with resources shared across the books of
+// one build: Mermaid diagrams are drawn in the shared Chrome when there is
+// one.
+func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shared buildResources) (*builtBook, error) {
 	// Local images stay file references here: the site and ePub copy the
 	// files they reference, and inlining them only to decode them again costs
 	// memory proportional to (images x references).
 	imageOptions := fileRefChapterImageOptions()
-	result, err := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{ImageOptions: &imageOptions})
+	result, err := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{
+		ImageOptions: &imageOptions,
+		Browser:      shared.PDFBrowser,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("process chapters: %w", err)
 	}

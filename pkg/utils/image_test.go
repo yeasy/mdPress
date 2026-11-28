@@ -1006,6 +1006,8 @@ func TestStripHTMLTags(t *testing.T) {
 		{"gt in attribute", `<span data-formula="x &gt; 5">math</span>`, "math"},
 		{"empty", "", ""},
 		{"only tags", "<div></div>", ""},
+		{"inline svg style", `<svg><style>#d{fill:red}</style><text>Label</text></svg>`, " Label"},
+		{"script", `a<SCRIPT>x()</SCRIPT>b`, "a b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

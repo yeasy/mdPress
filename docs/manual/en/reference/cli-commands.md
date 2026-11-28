@@ -140,7 +140,7 @@ The location is `--cache-dir` or `MDPRESS_CACHE_DIR`; `--no-cache` bypasses the 
 single command without deleting anything.
 
 `cache clear` only deletes what mdPress created: its own subdirectories (`parsed-chapters/`,
-`images/`, `chrome-runtime/`), then the cache directory itself once it is empty. If the
+`images/`, `chrome-runtime/`, rendered `plantuml/` and `mermaid/` diagrams, `pdf-toc-pages/`), then the cache directory itself once it is empty. If the
 directory is not tagged as an mdPress cache (a `CACHEDIR.TAG` file naming mdPress) and holds
 anything else (for example `--cache-dir .` inside a book project, or a shared directory such
 as `~/.cache`), nothing is deleted and the command exits with an error. Point the cache at a

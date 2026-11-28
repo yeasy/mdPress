@@ -64,6 +64,10 @@ type templateData struct {
 	FooterText       string
 	Watermark        string
 	WatermarkOpacity float64
+	// NeedsMermaid is set when a diagram was left for the browser to draw
+	// (build-time rendering was unavailable or rejected it); only then does
+	// the document load the Mermaid script.
+	NeedsMermaid bool
 }
 
 type templateChapter struct {
@@ -176,6 +180,7 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 		FooterText:       footerText,
 		Watermark:        r.config.Output.Watermark,
 		WatermarkOpacity: opacity,
+		NeedsMermaid:     chaptersNeedMermaid(parts.ChaptersHTML),
 	}
 
 	var result strings.Builder
@@ -303,4 +308,15 @@ func printableImageHeightMM(pageSize string, margins pageMargins) float64 {
 		h = minH
 	}
 	return h
+}
+
+// chaptersNeedMermaid reports whether any chapter still holds a Mermaid source
+// block for the client-side loader; diagrams drawn at build time do not.
+func chaptersNeedMermaid(chapters []ChapterHTML) bool {
+	for _, ch := range chapters {
+		if markdown.NeedsMermaid(ch.Content) {
+			return true
+		}
+	}
+	return false
 }
