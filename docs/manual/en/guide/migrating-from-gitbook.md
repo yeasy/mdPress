@@ -14,6 +14,10 @@ The mdPress migration command automatically converts:
 Plugins are **not** converted: mdPress has no equivalent for the GitBook plugin system, so
 migrate reports each plugin it found as a warning and leaves it to you.
 
+### Building Without Migrating
+
+`mdpress build` also reads a GitBook project as it is. From `book.json` it takes the title, author, description, language and version, and it honors GitBook's layout settings: `root` (the directory that holds `README.md`, `SUMMARY.md` and the chapters) and `structure.readme`, `structure.summary`, `structure.glossary` and `structure.languages` (renamed copies of those files). A `structure.summary` that names a missing file is reported as an error.
+
 ## Running the Migration
 
 Use the `mdpress migrate` command to convert your GitBook documentation.

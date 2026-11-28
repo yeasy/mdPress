@@ -66,6 +66,13 @@ type BookConfig struct {
 
 	// baseDir is the directory that contains the config file.
 	baseDir string `yaml:"-"`
+	// summaryFile and readmeFile locate the table of contents and the README
+	// when book.json renames or relocates them (structure.summary,
+	// structure.readme, root); empty means the defaults in baseDir.
+	// summaryExplicit records that the author named the summary file.
+	summaryFile     string `yaml:"-"`
+	readmeFile      string `yaml:"-"`
+	summaryExplicit bool   `yaml:"-"`
 
 	// setKeys holds the dotted paths the project's own config actually
 	// contained, so "the user chose this" can be told apart from "this is
@@ -412,18 +419,23 @@ func (c *BookConfig) SetBaseDir(dir string) {
 }
 
 // detectAuxFiles auto-detects GLOSSARY.md and LANGS.md in the base directory
-// and sets the corresponding config fields if the files exist.
+// and sets the corresponding config fields if the files exist. A file already
+// chosen (book.json's structure.glossary / structure.languages) is kept.
 func (c *BookConfig) detectAuxFiles() {
 	if c.baseDir == "" {
 		return
 	}
-	glossaryPath := filepath.Join(c.baseDir, "GLOSSARY.md")
-	if _, err := os.Stat(glossaryPath); err == nil {
-		c.GlossaryFile = glossaryPath
+	if c.GlossaryFile == "" {
+		glossaryPath := filepath.Join(c.baseDir, "GLOSSARY.md")
+		if _, err := os.Stat(glossaryPath); err == nil {
+			c.GlossaryFile = glossaryPath
+		}
 	}
-	langsPath := filepath.Join(c.baseDir, "LANGS.md")
-	if _, err := os.Stat(langsPath); err == nil {
-		c.LangsFile = langsPath
+	if c.LangsFile == "" {
+		langsPath := filepath.Join(c.baseDir, "LANGS.md")
+		if _, err := os.Stat(langsPath); err == nil {
+			c.LangsFile = langsPath
+		}
 	}
 }
 

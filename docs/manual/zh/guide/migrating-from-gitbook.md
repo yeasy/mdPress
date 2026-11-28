@@ -14,6 +14,10 @@ mdPress 迁移命令自动转换：
 插件**不会**被转换：mdPress 没有与 GitBook 插件体系对应的机制，因此 migrate 只会把发现的
 每个插件作为告警报告出来，剩下的交给你处理。
 
+### 不迁移直接构建
+
+`mdpress build` 也可以直接读取 GitBook 项目。它从 `book.json` 读取标题、作者、描述、语言和版本，并遵循 GitBook 的布局设置：`root`（存放 `README.md`、`SUMMARY.md` 和各章节的目录）以及 `structure.readme`、`structure.summary`、`structure.glossary` 和 `structure.languages`（这些文件的自定义文件名）。若 `structure.summary` 指向的文件不存在，会报错。
+
 ## 运行迁移
 
 使用 `mdpress migrate` 命令转换你的 GitBook 文档。
