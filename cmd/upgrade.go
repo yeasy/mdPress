@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -73,7 +74,7 @@ var upgradeCheckOnly bool
 // binary-replacement path even for package-manager or container managed installs.
 var upgradeForce bool
 
-// upgradeSkipChecksum bypasses checksum verification. Verification fails hard by
+// upgradeSkipChecksum bypasses checksum and signature verification. Verification fails hard by
 // default (including when the checksum asset is missing or its download fails);
 // this flag exists only as an explicit escape hatch.
 var upgradeSkipChecksum bool
@@ -95,7 +96,8 @@ The upgrade command:
   - Detects managed installs (Homebrew, go install, .deb/.rpm/.apk packages,
     the container image) and prints the command that upgrades them instead
   - Downloads the appropriate binary for your OS/arch
-  - Verifies the download against the published checksums
+  - Verifies the download against the published checksums, and the checksums
+    against the release workflow's cosign signature when cosign is installed
   - Replaces the current mdpress binary
   - Shows progress during the download`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -106,7 +108,7 @@ The upgrade command:
 func init() {
 	upgradeCmd.Flags().BoolVar(&upgradeCheckOnly, "check", false, "Only check for updates, do not install")
 	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "Replace the binary even when a package manager or container image owns it")
-	upgradeCmd.Flags().BoolVar(&upgradeSkipChecksum, "skip-checksum", false, "Skip checksum verification of the downloaded binary (not recommended)")
+	upgradeCmd.Flags().BoolVar(&upgradeSkipChecksum, "skip-checksum", false, "Skip checksum and signature verification of the download (not recommended)")
 }
 
 // gitHubRelease represents a GitHub release from the API.
@@ -1050,6 +1052,17 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 		return fmt.Errorf("failed to download checksum file: %w", err)
 	}
 
+	// The checksum file is only as trustworthy as its origin: anyone able to
+	// replace a release asset can replace checksums.txt too. Check its
+	// signature before believing it.
+	signatureVerified, err := verifyChecksumsSignature(ctx, release, checksumFileName, checksumData)
+	if err != nil {
+		return fmt.Errorf("signature verification failed: %w", err)
+	}
+	if signatureVerified {
+		utils.Success("Signature verified: %s was signed by the mdpress release workflow", checksumFileName)
+	}
+
 	// Parse the checksum file and look for a matching entry.
 	checksumContent := string(checksumData)
 	for _, line := range strings.Split(checksumContent, "\n") {
@@ -1079,6 +1092,9 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 			if strings.EqualFold(actualHashStr, expectedHash) {
 				slog.Info("checksum verified", slog.String("hash", actualHashStr))
 				utils.Success("Checksum verified")
+				if !signatureVerified {
+					printManualSignatureVerification(checksumFileName, release.TagName)
+				}
 				return nil
 			}
 
@@ -1087,6 +1103,133 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 	}
 
 	return fmt.Errorf("%s: %w", assetName, errNoChecksumEntry)
+}
+
+// The release workflow signs checksums.txt with cosign keyless signing
+// (.goreleaser.yml signs:, .github/workflows/release.yml): Fulcio issues a
+// short-lived certificate to the workflow's GitHub OIDC identity, published
+// beside the signature as checksums.txt.pem. Verifying it proves the checksums
+// came from mdpress's own release workflow for that tag, not merely from
+// whoever could upload release assets.
+const (
+	releaseSigningWorkflow = "https://github.com/yeasy/mdpress/.github/workflows/release.yml"
+	releaseSigningIssuer   = "https://token.actions.githubusercontent.com"
+	cosignVerifyTimeout    = 2 * time.Minute
+)
+
+// releaseTagPattern bounds the tag spliced into the expected identity.
+var releaseTagPattern = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+-]*$`)
+
+// upgradeLookPath finds the cosign binary; upgradeRunCosign runs it. Variables
+// so tests can stand in for cosign.
+//
+// Verification shells out to cosign rather than linking sigstore-go: that
+// library brings in TUF, protobuf/gRPC and Rekor client trees several times
+// larger than all of mdpress's current dependencies, for a check that people
+// who care about it can run with the tool they already have.
+var (
+	upgradeLookPath  = exec.LookPath
+	upgradeRunCosign = func(ctx context.Context, cosign string, args []string) ([]byte, error) {
+		return exec.CommandContext(ctx, cosign, args...).CombinedOutput()
+	}
+)
+
+// releaseSigningIdentity is the certificate identity (SAN) the release
+// workflow signs with when run for tag.
+func releaseSigningIdentity(tag string) string {
+	return releaseSigningWorkflow + "@refs/tags/" + tag
+}
+
+// cosignVerifyBlobArgs builds the cosign command line that checks checksumFile
+// was signed by the mdpress release workflow for tag.
+func cosignVerifyBlobArgs(checksumFile, signatureFile, certificateFile, tag string) []string {
+	return []string{
+		"verify-blob",
+		"--certificate", certificateFile,
+		"--signature", signatureFile,
+		"--certificate-identity", releaseSigningIdentity(tag),
+		"--certificate-oidc-issuer", releaseSigningIssuer,
+		checksumFile,
+	}
+}
+
+// findReleaseAssetURL returns the download URL of the asset called name.
+func findReleaseAssetURL(release *gitHubRelease, name string) string {
+	for _, asset := range release.Assets {
+		if asset.Name == name {
+			return asset.URL
+		}
+	}
+	return ""
+}
+
+// verifyChecksumsSignature checks checksumData against its cosign signature
+// when cosign is installed. It reports false with no error when cosign is not
+// available, so the caller can tell the user how to check by hand. With cosign
+// present, a missing or invalid signature is an error: an attacker who can
+// replace checksums.txt can also delete its signature.
+func verifyChecksumsSignature(ctx context.Context, release *gitHubRelease, checksumName string, checksumData []byte) (bool, error) {
+	cosign, err := upgradeLookPath("cosign")
+	if err != nil {
+		slog.Debug("cosign not found; skipping signature verification", slog.Any("error", err))
+		return false, nil
+	}
+	if !releaseTagPattern.MatchString(release.TagName) {
+		return false, fmt.Errorf("unexpected release tag %q", release.TagName)
+	}
+
+	sigName, certName := checksumName+".sig", checksumName+".pem"
+	sigURL, certURL := findReleaseAssetURL(release, sigName), findReleaseAssetURL(release, certName)
+	if sigURL == "" || certURL == "" {
+		return false, fmt.Errorf("release %s publishes no signature for %s (expected %s and %s)", release.TagName, checksumName, sigName, certName)
+	}
+	if !isGitHubDownloadURL(sigURL) || !isGitHubDownloadURL(certURL) {
+		return false, errors.New("signature URL has unexpected host (expected github.com or *.githubusercontent.com)")
+	}
+	sigData, err := downloadBinary(ctx, sigURL)
+	if err != nil {
+		return false, fmt.Errorf("failed to download %s: %w", sigName, err)
+	}
+	certData, err := downloadBinary(ctx, certURL)
+	if err != nil {
+		return false, fmt.Errorf("failed to download %s: %w", certName, err)
+	}
+
+	dir, err := os.MkdirTemp("", "mdpress-upgrade-verify-*")
+	if err != nil {
+		return false, fmt.Errorf("failed to create a directory for signature verification: %w", err)
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck
+	// Fixed local names: the asset names come from the network.
+	checksumFile := filepath.Join(dir, "checksums.txt")
+	sigFile := filepath.Join(dir, "checksums.txt.sig")
+	certFile := filepath.Join(dir, "checksums.txt.pem")
+	for file, data := range map[string][]byte{checksumFile: checksumData, sigFile: sigData, certFile: certData} {
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			return false, fmt.Errorf("failed to stage %s for verification: %w", filepath.Base(file), err)
+		}
+	}
+
+	verifyCtx, cancel := context.WithTimeout(ctx, cosignVerifyTimeout)
+	defer cancel()
+	out, err := upgradeRunCosign(verifyCtx, cosign, cosignVerifyBlobArgs(checksumFile, sigFile, certFile, release.TagName))
+	if err != nil {
+		return false, fmt.Errorf("cosign could not verify that %s was signed by %s: %w\n%s",
+			checksumName, releaseSigningIdentity(release.TagName), err, strings.TrimSpace(string(out)))
+	}
+	slog.Info("checksum file signature verified", slog.String("identity", releaseSigningIdentity(release.TagName)))
+	return true, nil
+}
+
+// printManualSignatureVerification tells a user without cosign how to check
+// the release signature themselves.
+func printManualSignatureVerification(checksumName, tag string) {
+	utils.Warning("cosign not found: the signature on %s was not verified", checksumName)
+	fmt.Println("    To verify it yourself, install cosign (https://docs.sigstore.dev/cosign/system_config/installation/),")
+	fmt.Printf("    download %[1]s, %[1]s.sig and %[1]s.pem from the %[2]s release, and run:\n", checksumName, tag)
+	fmt.Printf("      cosign verify-blob --certificate %[1]s.pem --signature %[1]s.sig \\\n", checksumName)
+	fmt.Printf("        --certificate-identity %s \\\n", releaseSigningIdentity(tag))
+	fmt.Printf("        --certificate-oidc-issuer %s %s\n", releaseSigningIssuer, checksumName)
 }
 
 // writeBinaryFile writes binary data to a file with executable permissions.

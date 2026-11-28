@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -70,7 +71,21 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 		f.verified = append(f.verified, p)
 		return nil
 	}
+	withoutCosign(t)
 	return f
+}
+
+// withoutCosign makes the upgrade behave as if cosign were not installed, so
+// tests do not depend on (or run) a cosign on the developer's PATH.
+func withoutCosign(t *testing.T) {
+	t.Helper()
+	origLook, origRun := upgradeLookPath, upgradeRunCosign
+	t.Cleanup(func() { upgradeLookPath, upgradeRunCosign = origLook, origRun })
+	upgradeLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	upgradeRunCosign = func(context.Context, string, []string) ([]byte, error) {
+		t.Error("cosign must not run when it is not installed")
+		return nil, exec.ErrNotFound
+	}
 }
 
 // buildRelease lists every served asset in the release.
