@@ -633,17 +633,19 @@ mdpress upgrade --verbose
 
 ### 备份恢复
 
-如果升级失败并遗留备份：
+升级时，旧的二进制会以 `mdpress.old` 的名字保留在新文件旁边，直到新的二进制通过冒烟测试；
+若测试失败会自动恢复。在 Windows 上，由于正在运行的程序无法删除，`.old` 文件会保留到下一次
+`mdpress upgrade`（届时会连同 v0.8.5 及更早版本遗留的 `.backup` 一起删除）。如果因崩溃留下了它：
 
 ```bash
-# 列出二进制文件和备份
+# 列出二进制文件和遗留文件
 ls -la $(which mdpress)*
 
-# 如果新的二进制文件能工作，删除备份
-rm $(which mdpress).backup
+# 如果新的二进制文件能工作，删除遗留文件
+rm -f $(which mdpress).old $(which mdpress).backup
 
-# 如果新的二进制文件损坏，恢复
-mv $(which mdpress).backup $(which mdpress)
+# 如果新的二进制文件损坏，恢复旧版本
+mv $(which mdpress).old $(which mdpress)
 mdpress --version
 ```
 

@@ -127,12 +127,20 @@ mdpress cache clear
 ```
 
 mdPress caches parsed chapters and other build intermediates so unchanged chapters are not
-re-rendered. `cache info` prints the location, entry count and size; `cache clear` deletes
-every entry. Entries unused for two weeks are pruned automatically, so this is for
-reclaiming space now or forcing a fully cold rebuild.
+re-rendered. `cache info` prints the location, entry count and size without creating or
+changing anything; `cache clear` deletes the cached entries. Entries unused for two weeks
+are pruned automatically, so this is for reclaiming space now or forcing a fully cold
+rebuild.
 
 The location is `--cache-dir` or `MDPRESS_CACHE_DIR`; `--no-cache` bypasses the cache for a
 single command without deleting anything.
+
+`cache clear` only deletes what mdPress created: its own subdirectories (`parsed-chapters/`,
+`images/`, `chrome-runtime/`), then the cache directory itself once it is empty. If the
+directory is not tagged as an mdPress cache (a `CACHEDIR.TAG` file naming mdPress) and holds
+anything else (for example `--cache-dir .` inside a book project, or a shared directory such
+as `~/.cache`), nothing is deleted and the command exits with an error. Point the cache at a
+directory of its own.
 
 ## doctor
 
@@ -176,8 +184,8 @@ mdpress upgrade [flags]
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `--check` | off | Only check for updates, do not install |
-| `--force` | off | Force binary replacement even for Homebrew/`go install` managed installs |
-| `--skip-checksum` | off | Skip checksum verification of the downloaded binary (not recommended) |
+| `--force` | off | Replace the binary even when a package manager or container image owns it |
+| `--skip-checksum` | off | Skip checksum and signature verification of the download (not recommended) |
 | `-v, --verbose` | off | Enable verbose output |
 | `-q, --quiet` | off | Print errors only |
 
@@ -193,6 +201,29 @@ mdpress --version
 ```
 
 Features: automatic platform detection, backup and restore, semantic version comparison, progress feedback. Supports Linux, macOS, and Windows on x86_64 and ARM64.
+
+**Managed installs.** When mdpress belongs to a package manager, `upgrade` leaves it alone and
+prints the command that upgrades it instead: `brew upgrade --cask mdpress` for Homebrew,
+`go install github.com/yeasy/mdpress@latest` for `go install`, the `apt`/`rpm`/`apk` command
+for the release's `.deb`/`.rpm`/`.apk` packages (anything in `/usr/bin` on Linux), and
+`docker pull` inside the mdpress container image. `--force` replaces the binary anyway.
+A symlinked install (such as `~/bin/mdpress` pointing into a versioned directory) keeps its
+link; the file it points to is the one replaced.
+
+**Verification.** The download is checked against the release's `checksums.txt`. If
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is on `PATH`, the
+signature on `checksums.txt` is verified too, and the upgrade is refused if it is missing or
+was not made by the mdpress release workflow. Without cosign, `upgrade` prints the command to
+verify it yourself:
+
+```bash
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity https://github.com/yeasy/mdpress/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+```
+
+**Windows.** A running program cannot be deleted on Windows, so the previous binary is kept
+as `mdpress.exe.old` and removed the next time `mdpress upgrade` runs.
 
 ## migrate
 

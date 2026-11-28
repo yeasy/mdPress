@@ -124,11 +124,16 @@ mdpress cache clear
 ```
 
 mdPress 会缓存解析后的章节以及其他构建中间产物，使未改动的章节不必重新渲染。`cache info`
-打印缓存位置、条目数和占用大小；`cache clear` 删除全部条目。两周未使用的条目会被自动清理，
-所以这个命令用于立刻回收空间，或强制一次完全冷启动的重建。
+打印缓存位置、条目数和占用大小，不会创建或改动任何东西；`cache clear` 删除缓存条目。两周未使用的
+条目会被自动清理，所以这个命令用于立刻回收空间，或强制一次完全冷启动的重建。
 
 缓存位置由 `--cache-dir` 或 `MDPRESS_CACHE_DIR` 决定；`--no-cache` 只让单次命令绕过缓存，
 不会删除任何东西。
+
+`cache clear` 只删除 mdPress 自己创建的内容：它的子目录（`parsed-chapters/`、`images/`、
+`chrome-runtime/`），以及清空后的缓存目录本身。如果该目录没有被标记为 mdPress 缓存（即没有注明
+mdPress 的 `CACHEDIR.TAG` 文件），且其中还有其他内容（例如在书籍项目里使用 `--cache-dir .`，
+或指向 `~/.cache` 这样的共享目录），则不会删除任何东西，命令会报错退出。请为缓存使用一个专用目录。
 
 ## doctor
 
@@ -172,8 +177,8 @@ mdpress upgrade [flags]
 | 标志 | 默认值 | 用途 |
 | --- | --- | --- |
 | `--check` | off | 仅检查更新，不安装 |
-| `--force` | off | 强制替换二进制，即使安装来源是 Homebrew/`go install` |
-| `--skip-checksum` | off | 跳过对下载二进制的校验和验证（不推荐） |
+| `--force` | off | 即使二进制归包管理器或容器镜像所有，也强制替换 |
+| `--skip-checksum` | off | 跳过对下载内容的校验和与签名验证（不推荐） |
 | `-v, --verbose` | off | 启用详细输出 |
 | `-q, --quiet` | off | 仅打印错误 |
 
@@ -189,6 +194,26 @@ mdpress --version
 ```
 
 特性：自动平台检测、备份与恢复、语义化版本比较、进度反馈。支持 Linux、macOS 和 Windows 上的 x86_64 与 ARM64。
+
+**包管理器安装。** 当 mdpress 归某个包管理器所有时，`upgrade` 不会改动它，而是打印应当执行的升级命令：
+Homebrew 为 `brew upgrade --cask mdpress`，`go install` 为 `go install github.com/yeasy/mdpress@latest`，
+发布页的 `.deb`/`.rpm`/`.apk` 包（Linux 上位于 `/usr/bin` 的安装）对应 `apt`/`rpm`/`apk` 命令，
+在 mdpress 容器镜像中则为 `docker pull`。`--force` 会无视这一点强制替换。通过符号链接安装的
+（例如 `~/bin/mdpress` 指向某个带版本号的目录）会保留链接，被替换的是链接指向的文件。
+
+**验证。** 下载内容会与发布页的 `checksums.txt` 比对。如果 `PATH` 中有
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/)，还会验证 `checksums.txt`
+的签名；签名缺失或并非由 mdpress 发布工作流生成时，升级会被拒绝。没有 cosign 时，`upgrade`
+会打印手动验证的命令：
+
+```bash
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity https://github.com/yeasy/mdpress/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+```
+
+**Windows。** Windows 上无法删除正在运行的程序，因此旧的二进制会保留为 `mdpress.exe.old`，
+并在下一次运行 `mdpress upgrade` 时被删除。
 
 ## migrate
 

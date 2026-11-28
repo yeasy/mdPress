@@ -85,4 +85,6 @@ Update an existing install to the latest release in place:
 mdpress upgrade
 ```
 
-(Homebrew users can also run `brew upgrade --cask mdpress`.)
+Installs owned by a package manager (Homebrew, `go install`, the `.deb`/`.rpm`/`.apk`
+packages) or the container image are left to their owner: `mdpress upgrade` prints the
+command to run instead, such as `brew upgrade --cask mdpress`.

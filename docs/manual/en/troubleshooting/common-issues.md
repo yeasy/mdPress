@@ -633,17 +633,21 @@ mdpress upgrade --verbose
 
 ### Backup Recovery
 
-If upgrade failed and left a backup:
+The upgrade keeps the previous binary beside the new one as `mdpress.old` until the new one
+has passed a smoke test, and restores it automatically if it fails. On Windows the `.old`
+file stays until the next `mdpress upgrade` (which removes it, along with a `.backup` left by
+releases up to v0.8.5), because a running program cannot be deleted there. If a crash left
+one behind:
 
 ```bash
-# List the binary and backup
+# List the binary and any leftover
 ls -la $(which mdpress)*
 
-# If new binary works, remove backup
-rm $(which mdpress).backup
+# If the new binary works, remove the leftover
+rm -f $(which mdpress).old $(which mdpress).backup
 
-# If new binary is broken, restore
-mv $(which mdpress).backup $(which mdpress)
+# If the new binary is broken, restore the previous one
+mv $(which mdpress).old $(which mdpress)
 mdpress --version
 ```
 
