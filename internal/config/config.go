@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,6 +55,8 @@ type BookConfig struct {
 	Style    StyleConfig    `yaml:"style"`
 	Output   OutputConfig   `yaml:"output"`
 	Markdown MarkdownConfig `yaml:"markdown"`
+	// PlantUML controls how ```plantuml blocks are rendered.
+	PlantUML PlantUMLConfig `yaml:"plantuml"`
 	// Plugins lists the plugins to run during the build, in declaration order.
 	Plugins []PluginConfig `yaml:"plugins"`
 	// Variables are user-defined template variables, usable in Markdown as
@@ -103,6 +106,33 @@ type MarkdownConfig struct {
 	// AllowHTML controls whether raw HTML written in Markdown reaches the
 	// output. A nil pointer means "not configured" and keeps the default.
 	AllowHTML *bool `yaml:"allow_html"`
+}
+
+// PlantUMLConfig controls build-time rendering of ```plantuml blocks.
+//
+// Diagrams are rendered by a local PlantUML installation by default, so their
+// source never leaves the machine. A server is used only when one is named
+// here, because the server receives every diagram's source.
+type PlantUMLConfig struct {
+	// Server is the base URL of a PlantUML server, e.g.
+	// "http://localhost:8080" for the plantuml/plantuml-server Docker image.
+	// Empty (the default) disables remote rendering. When set, it is used
+	// instead of a local installation.
+	Server string `yaml:"server"`
+	// Jar is the path to plantuml.jar (relative to book.yaml), run with
+	// `java -jar`. Empty falls back to the PLANTUML_JAR environment variable,
+	// then to the `plantuml` command on PATH.
+	Jar string `yaml:"jar"`
+}
+
+// PlantUMLJarPath returns plantuml.jar resolved against the project
+// directory, or "" when it is not configured.
+func (c *BookConfig) PlantUMLJarPath() string {
+	jar := strings.TrimSpace(c.PlantUML.Jar)
+	if jar == "" {
+		return ""
+	}
+	return c.ResolvePath(jar)
 }
 
 // AllowRawHTML reports whether raw HTML embedded in Markdown should be
@@ -604,6 +634,12 @@ func (c *BookConfig) Validate() error {
 		}
 		if _, err := utils.SafeJoin(c.baseDir, ref.value); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", ref.key, err))
+		}
+	}
+
+	if server := strings.TrimSpace(c.PlantUML.Server); server != "" {
+		if u, err := url.Parse(server); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("plantuml.server %q must be an http:// or https:// URL", server))
 		}
 	}
 
