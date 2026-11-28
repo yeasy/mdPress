@@ -60,6 +60,12 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 // programs.
 func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger) error {
 	summaries := make([]languageBuildSummary, 0, len(langs))
+	// Every language prints its own PDF; print them all in one Chrome.
+	var shared buildResources
+	if containsBuildFormat(formats, "pdf") {
+		shared.PDFBrowser = startSharedPDFBrowser(ctx, len(langs), logger)
+		defer shared.PDFBrowser.Close()
+	}
 	for _, lang := range langs {
 		langDir := filepath.Join(rootDir, lang.Dir)
 		logger.Info("building language variant", slog.String("name", lang.Name), slog.String("dir", langDir))
@@ -94,7 +100,7 @@ func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.Lan
 		if err != nil {
 			return fmt.Errorf("resolve output for language %s: %w", lang.Dir, err)
 		}
-		if err := executeBuildForConfig(ctx, langCfg, formats, langOutputOverride, langSiteDir, logger); err != nil {
+		if err := executeBuildWithResources(ctx, langCfg, formats, langOutputOverride, langSiteDir, logger, shared); err != nil {
 			return fmt.Errorf("failed to build language %s: %w", lang.Dir, err)
 		}
 		summaries = append(summaries, languageBuildSummary{

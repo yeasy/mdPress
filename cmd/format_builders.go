@@ -62,6 +62,9 @@ type buildContext struct {
 	// sibling format's files alone).
 	SharesOutputDir bool
 	Logger          *slog.Logger
+	// PDFBrowser, when set, is a running Chrome shared by every PDF of the
+	// build (see startSharedPDFBrowser). Nil starts one per PDF.
+	PDFBrowser *pdf.Browser
 }
 
 // formatBuilder generates output in a specific format.
@@ -200,12 +203,38 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	taggedPDF := bc.Config.Output.TaggedPDF == nil || *bc.Config.Output.TaggedPDF
 	marginOpts = append(marginOpts, pdf.WithTaggedPDF(taggedPDF))
 
+	if bc.PDFBrowser != nil {
+		bc.Logger.Debug("printing PDF in the shared Chrome")
+		marginOpts = append(marginOpts, pdf.WithBrowser(bc.PDFBrowser))
+	}
+
 	pdfGen := pdf.NewGenerator(marginOpts...)
 	if err := pdfGen.Generate(ctx, fullHTML, outputPath); err != nil {
 		return fmt.Errorf("failed to generate PDF: %w", err)
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "PDF"), slog.String("path", outputPath))
 	return nil
+}
+
+// startPDFBrowser starts Chrome; a variable so tests can observe it.
+var startPDFBrowser = pdf.StartBrowser
+
+// startSharedPDFBrowser starts one Chrome for a build that prints n PDFs, so
+// it is paid for once instead of n times (about a second and a few hundred
+// MB each). It returns nil when one PDF or none is printed, or when Chrome
+// cannot be started: each PDF then starts its own browser as usual, and that
+// is where a missing or broken Chrome is reported. The caller must Close a
+// non-nil result.
+func startSharedPDFBrowser(ctx context.Context, n int, logger *slog.Logger) *pdf.Browser {
+	if n < 2 {
+		return nil
+	}
+	b, err := startPDFBrowser(ctx, defaultPDFTimeout)
+	if err != nil {
+		logger.Debug("could not start a shared Chrome; each PDF starts its own", slog.Any("error", err))
+		return nil
+	}
+	return b
 }
 
 // pdfDocumentMetadata maps book metadata onto the PDF /Info dictionary.

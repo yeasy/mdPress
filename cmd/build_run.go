@@ -15,6 +15,7 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/internal/glossary"
+	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/toc"
@@ -185,6 +186,19 @@ func printCanceledBuildOutputs(baseOutput, siteDir string, completed []string) {
 }
 
 func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
+	return executeBuildWithResources(ctx, cfg, formats, outputOverride, siteDir, logger, buildResources{})
+}
+
+// buildResources are expensive helpers a caller building several books in a
+// row (one per language) shares between them. The zero value shares nothing.
+type buildResources struct {
+	// PDFBrowser, when set, is the Chrome every PDF is printed in instead of
+	// one started per PDF. The caller owns it.
+	PDFBrowser *pdf.Browser
+}
+
+// executeBuildWithResources is executeBuildForConfig with shared resources.
+func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger, shared buildResources) error {
 	logger.Info("configuration loaded",
 		slog.String("title", cfg.Book.Title),
 		slog.String("author", cfg.Book.Author),
@@ -321,6 +335,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 		// necessary there.
 		SharesOutputDir: len(formats) > 1,
 		Logger:          logger,
+		PDFBrowser:      shared.PDFBrowser,
 	}
 	if err := writeBuildOutputs(ctx, buildCtx, baseOutput, formats, progress, logger); err != nil {
 		return err
