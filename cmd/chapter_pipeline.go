@@ -589,41 +589,50 @@ func fileRefChapterImageOptions() utils.ImageProcessingOptions {
 // Currently identical to defaultEmbeddedChapterImageOptions.
 var pdfChapterImageOptions = defaultEmbeddedChapterImageOptions
 
-// firstHeadingPatterns matches the first heading (<h1>–<h6>) anywhere in
-// the content. Each pattern ensures the closing tag matches the opening
-// level (e.g. <h2> is closed by </h2>, not </h3>). Go's RE2 engine does
-// not support backreferences, so we use one pattern per level.
+// headingOpenTagPattern matches an opening <h1>–<h6> tag, with or without
+// attributes.
+var headingOpenTagPattern = regexp.MustCompile(`(?i)<h([1-6])(?:\s[^>]*)?>`)
+
+// firstHeadingMatch finds the first complete heading in htmlContent, returning
+// the full-match start/end indices, the heading level (1–6), and the inner
+// HTML. A heading counts only when it is closed at its own level: Go's RE2 has
+// no backreferences, so the closing tag is located separately. Returns
+// found=false if there is no heading.
+//
 // Many README files start with non-heading HTML (e.g. <div align="center">,
-// badge images) before the title heading, so we cannot require the heading
-// to be at the very start.
-var firstHeadingPatterns = [6]*regexp.Regexp{
-	regexp.MustCompile(`(?is)<h1[^>]*>(.*?)</h1>`),
-	regexp.MustCompile(`(?is)<h2[^>]*>(.*?)</h2>`),
-	regexp.MustCompile(`(?is)<h3[^>]*>(.*?)</h3>`),
-	regexp.MustCompile(`(?is)<h4[^>]*>(.*?)</h4>`),
-	regexp.MustCompile(`(?is)<h5[^>]*>(.*?)</h5>`),
-	regexp.MustCompile(`(?is)<h6[^>]*>(.*?)</h6>`),
+// badge images) before the title heading, so the heading need not be at the
+// very start; stripDuplicateLeadingH1 decides whether what precedes it matters.
+func firstHeadingMatch(htmlContent string) (fullMatch [2]int, level int, innerHTML string, found bool) {
+	offset := 0
+	for offset < len(htmlContent) {
+		loc := headingOpenTagPattern.FindStringSubmatchIndex(htmlContent[offset:])
+		if loc == nil {
+			return fullMatch, 0, "", false
+		}
+		start, contentStart := offset+loc[0], offset+loc[1]
+		tagLevel := htmlContent[offset+loc[2]]
+		closing := "</h" + string(tagLevel) + ">"
+		if end := indexASCIIFold(htmlContent[contentStart:], closing); end >= 0 {
+			closeStart := contentStart + end
+			return [2]int{start, closeStart + len(closing)}, int(tagLevel - '0'),
+				htmlContent[contentStart:closeStart], true
+		}
+		// Unclosed at its own level (e.g. "<h2>…</h3>"): not a heading.
+		offset = contentStart
+	}
+	return fullMatch, 0, "", false
 }
 
-// firstHeadingMatch finds the first heading in htmlContent, returning the
-// full-match start/end indices, the heading level (1–6), and the inner HTML.
-// Returns found=false if no heading is found.
-func firstHeadingMatch(htmlContent string) (fullMatch [2]int, level int, innerHTML string, found bool) {
-	bestStart := -1
-	for i, pat := range firstHeadingPatterns {
-		loc := pat.FindStringSubmatchIndex(htmlContent)
-		if loc == nil {
-			continue
-		}
-		if bestStart == -1 || loc[0] < bestStart {
-			bestStart = loc[0]
-			fullMatch = [2]int{loc[0], loc[1]}
-			level = i + 1
-			innerHTML = htmlContent[loc[2]:loc[3]]
-			found = true
+// indexASCIIFold is strings.Index for an ASCII needle, ignoring ASCII case. It
+// compares in place rather than lowercasing the haystack, whose byte offsets
+// would shift for characters whose lower case has a different UTF-8 length.
+func indexASCIIFold(s, needle string) int {
+	for i := 0; i+len(needle) <= len(s); i++ {
+		if strings.EqualFold(s[i:i+len(needle)], needle) {
+			return i
 		}
 	}
-	return
+	return -1
 }
 
 // stripDuplicateLeadingH1 removes the leading h1 from htmlContent to prevent
@@ -637,13 +646,15 @@ func firstHeadingMatch(htmlContent string) (fullMatch [2]int, level int, innerHT
 //   - If the first heading is h1 and its text differs → remove
 //     (title mismatch, e.g. SUMMARY "前言" vs file H1 "区块链技术指南";
 //     the SUMMARY title takes precedence via the template's chapter-title)
-//   - If the first heading is h2–h6 and matches summaryTitle → remove
-//     (sub-chapter whose Markdown heading echoes the SUMMARY title)
-//   - If the first heading is h2–h6 and differs → keep
-//     (genuine sub-heading that is part of the chapter content)
+//   - If the first heading is h2–h6, leads the chapter and matches
+//     summaryTitle → remove (sub-chapter whose Markdown heading echoes the
+//     SUMMARY title)
+//   - Otherwise an h2–h6 is kept: a heading that differs from the title, or
+//     that follows prose, is part of the chapter content
 //
-// The heading is considered "leading" if only non-heading HTML elements appear
-// before it (e.g. <div>, <p>, <img>, badge links).
+// An h2–h6 "leads" the chapter when nothing but markup without visible text
+// precedes it (e.g. <div align="center">, badge images). An h2 deep in the
+// body that happened to repeat the chapter title used to be deleted.
 func stripDuplicateLeadingH1(htmlContent, summaryTitle string) string {
 	if summaryTitle == "" {
 		return htmlContent
@@ -654,24 +665,15 @@ func stripDuplicateLeadingH1(htmlContent, summaryTitle string) string {
 		return htmlContent
 	}
 
-	// firstHeadingMatch already returns the earliest heading, so no
-	// separate prefix check is needed — nothing can precede it.
-
-	// Extract inner text for comparison.
-	innerText := strings.TrimSpace(utils.StripHTMLTags(inner))
-	summaryText := strings.TrimSpace(summaryTitle)
-
-	shouldStrip := false
-	if headingLevel == 1 {
-		// Always strip leading h1 — the template already renders the chapter
-		// title as <h1 class="chapter-title">. A second h1 in the content
-		// creates a duplicate (or misleading) PDF bookmark entry regardless
-		// of whether the text matches.
-		shouldStrip = true
-	} else if innerText == summaryText {
-		// Strip h2–h6 only when the text matches the SUMMARY title (sub-chapter
-		// whose Markdown heading echoes the parent title).
-		shouldStrip = true
+	// Always strip the first h1 — the template already renders the chapter
+	// title as <h1 class="chapter-title">. A second h1 in the content creates
+	// a duplicate (or misleading) PDF bookmark entry regardless of whether the
+	// text matches.
+	shouldStrip := headingLevel == 1
+	if !shouldStrip {
+		leading := strings.TrimSpace(utils.StripHTMLTags(htmlContent[:fullMatch[0]])) == ""
+		innerText := strings.TrimSpace(utils.StripHTMLTags(inner))
+		shouldStrip = leading && innerText == strings.TrimSpace(summaryTitle)
 	}
 
 	if shouldStrip {
