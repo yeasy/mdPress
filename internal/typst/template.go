@@ -3,6 +3,7 @@ package typst
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,6 +43,9 @@ type TypstTemplateData struct {
 	// by renderTypstDocument so the template never interpolates a raw CSS
 	// font stack (which is invalid Typst).
 	FontLine string
+	// Leading is the Typst paragraph leading that yields LineHeight; it is
+	// computed by renderTypstDocument.
+	Leading string
 	// DocumentLine is the fully-rendered Typst "#set document(...)" call
 	// (including a trailing newline), or empty when there is no metadata to
 	// record. Typst maps it onto the PDF document information dictionary.
@@ -67,7 +71,7 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
   lang: "{{ .Language }}",
 )
 
-#set par(leading: {{ .LineHeight }}em)
+#set par(leading: {{ .Leading }})
 
 // Heading styles
 #set heading(numbering: "1.1.1")
@@ -224,6 +228,7 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 	if data.LineHeight < 0.5 || data.LineHeight > 5.0 {
 		data.LineHeight = 1.6
 	}
+	data.Leading = typstLeading(data.LineHeight)
 
 	// Save content before template execution — it is injected via string
 	// replacement afterwards to avoid text/template interpreting any
@@ -244,6 +249,24 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 	// Inject the body content safely outside the template engine.
 	result := strings.Replace(buf.String(), contentPlaceholder, content, 1)
 	return result, nil
+}
+
+// typstCapHeight approximates the height, in em, of the line box Typst
+// measures leading from: by default a line's box runs from the baseline to
+// the cap height.
+const typstCapHeight = 0.7
+
+// typstLeading converts a line height — CSS's line-height, the distance from
+// one baseline to the next as a multiple of the font size, which is what the
+// theme specifies — to Typst's paragraph leading, the gap between one line's
+// box and the next. Using the line height itself as the leading, as the
+// template used to, spaced a theme's 1.6 lines about 2.3em apart.
+func typstLeading(lineHeight float64) string {
+	leading := lineHeight - typstCapHeight
+	if leading < 0.2 {
+		leading = 0.2
+	}
+	return strconv.FormatFloat(math.Round(leading*100)/100, 'f', -1, 64) + "em"
 }
 
 // writeTypstFile writes Typst content to a file.
