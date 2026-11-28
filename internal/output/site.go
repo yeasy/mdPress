@@ -235,6 +235,15 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// must run after the static/ copy, which is where a favicon may live.
 	branding := g.resolveBranding(assets)
 
+	// Typeset every formula now, as the ePub and single-file HTML do. The site
+	// used to fetch KaTeX from a CDN in the reader's browser: offline and
+	// strict-CSP readers got raw LaTeX, everyone else a reflow once it ran.
+	// The stylesheet and the fonts the formulas use ship as site assets.
+	katexStylesheet, err := renderSiteMath(flatPages, outputDir)
+	if err != nil {
+		return err
+	}
+
 	// The stylesheet and the site script are written once and linked, so a
 	// reader downloads them for the first page and the browser serves the rest
 	// from cache.
@@ -259,7 +268,9 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		// them inlined) are published here, resolved against the chapter that
 		// wrote them and contained within the project.
 		pageContent = assets.ExtractLocalFiles(pageContent, page.Filename, g.BookRoot, chapterSourceDir(page))
-		extracted[i] = pageContent
+		// Formulas are left out of the search index: KaTeX markup is the
+		// glyphs, a MathML twin and the LaTeX source, none of it words.
+		extracted[i] = stripKaTeX(pageContent)
 		var prevLink, nextLink, prevTitle, nextTitle string
 		if i > 0 {
 			prevLink = flatPages[i-1].Filename
@@ -291,7 +302,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
-			Description:      extractDescription(pageContent),
+			Description:      extractDescription(stripKaTeX(pageContent)),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
 			SidebarHTML:      sidebarHTML,
@@ -303,6 +314,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			NextTitle:        nextTitle,
 			EditLink:         g.editPageLink(page),
 			StylesheetLink:   relativeSiteHref(page.Filename, shared.stylesheet),
+			KaTeXStylesheet:  relativeSiteHref(page.Filename, katexStylesheet),
 			ScriptLink:       relativeSiteHref(page.Filename, shared.script),
 			ActiveFile:       page.Filename,
 			HeadTitle:        siteHeadTitle(page.Title, g.Meta.Title),
@@ -364,7 +376,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
-			Description:      firstNonEmpty(g.Meta.Description, extractDescription(firstContent)),
+			Description:      firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent))),
 			Breadcrumbs:      nil,
 			Content:          firstContent,
 			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
@@ -374,6 +386,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			NextTitle:        nextTitle,
 			EditLink:         g.editPageLink(firstPage),
 			StylesheetLink:   shared.stylesheet,
+			KaTeXStylesheet:  katexStylesheet,
 			ScriptLink:       shared.script,
 			ActiveFile:       "index.html",
 			NavFile:          firstPage.Filename,
@@ -522,7 +535,11 @@ type pageData struct {
 	// to this page.
 	StylesheetLink string
 	ScriptLink     string
-	ActiveFile     string
+	// KaTeXStylesheet links the packaged KaTeX stylesheet when the book has
+	// a formula anywhere; every page links it so client-side navigation into
+	// a page with math finds it already loaded.
+	KaTeXStylesheet string
+	ActiveFile      string
 	// NavFile is the chapter filename the sidebar should highlight. It differs
 	// from ActiveFile only on index.html, which re-serves the first chapter.
 	NavFile string
@@ -590,7 +607,6 @@ type pageData struct {
 	// Shown in place of a diagram or formula when its third-party library
 	// could not be fetched (offline reader, blocked CDN, failed SRI check).
 	UIassetsMermaidFailed string
-	UIassetsKatexFailed   string
 }
 
 // searchEntry is one record of search-index.json.

@@ -39,6 +39,7 @@ var sitePageHead = `<!DOCTYPE html>
 {{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='75' font-size='75' font-weight='bold' fill='%234285f4'>📚</text></svg>">{{end}}
 {{if .SitemapLink}}<link rel="sitemap" type="application/xml" href="{{.SitemapLink}}">{{end}}
 <link rel="stylesheet" href="{{.StylesheetLink}}">
+{{if .KaTeXStylesheet}}<link rel="stylesheet" href="{{.KaTeXStylesheet}}">{{end}}
 `
 
 // siteBaseCSS is the site-wide stylesheet, written once per build to
@@ -465,9 +466,6 @@ html.dark .content p:has(> a:only-child > img:only-child) + p:has(> em:only-chil
   border: 1px solid #e1e4e8;
   border-radius: 4px;
   padding: 12px 14px;
-}
-.content .math[data-mdpress-asset-error] {
-  border-bottom: 1px dotted #b26a00;
 }
 .content .asset-error {
   display: block;
@@ -1308,8 +1306,7 @@ var sitePageBody = `<script>
     searchMatched: "{{.UIsearchMatched}}",
     copy: "{{.UIcopy}}",
     copied: "{{.UIcopied}}",
-    assetsMermaidFailed: "{{.UIassetsMermaidFailed}}",
-    assetsKatexFailed: "{{.UIassetsKatexFailed}}"
+    assetsMermaidFailed: "{{.UIassetsMermaidFailed}}"
   };
   /* The only genuinely per-page state.  It stays inline — and is read by the
      shared script below — so that the ~55 KB of behavior can be one cached
@@ -2035,55 +2032,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
     });
   }
 
-  // ensureKaTeX loads KaTeX and triggers auto-render when math elements are found.
-  // Called on initial load and after each client-side navigation.
-  function ensureKaTeX() {
-    if (!document.querySelector('.math')) return;
-
-    function runKaTeX() {
-      if (typeof renderMathInElement !== 'function') return;
-      try {
-        // Render only the spans the Markdown stage marked as math, so literal
-        // dollars in prose (a price such as "$8/$40") are never paired up.
-        var katexRoot = document.querySelector('.content') || document.body;
-        katexRoot.querySelectorAll('.math').forEach(function(el) {
-          renderMathInElement(el, {
-            delimiters: [
-              {left: '$$', right: '$$', display: true},
-              {left: '$',  right: '$',  display: false}
-            ],
-            throwOnError: false
-          });
-        });
-      } catch (e) {
-        console.warn('[mdpress] KaTeX render failed', e);
-      }
-    }
-
-    if (typeof renderMathInElement === 'function') { runKaTeX(); return; }
-
-    function mathFailed() {
-      markAssetFailure('.math', __ui.assetsKatexFailed, false);
-    }
-
-    // Load KaTeX CSS if not already loaded.
-    if (!document.querySelector('link[data-mdpress-katex-css]')) {
-      var link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = '` + utils.KaTeXCSSURL + `';
-      link.integrity = '` + utils.KaTeXCSSSRI + `';
-      link.crossOrigin = 'anonymous';
-      link.referrerPolicy = 'no-referrer';
-      link.dataset.mdpressKatexCss = 'true';
-      link.addEventListener('error', mathFailed, { once: true });
-      document.head.appendChild(link);
-    }
-
-    loadCDNScript('katex', '` + utils.KaTeXJSURL + `', '` + utils.KaTeXJSSRI + `', function() {
-      loadCDNScript('katexAutoRender', '` + utils.KaTeXAutoRenderURL + `', '` + utils.KaTeXAutoRenderSRI + `', runKaTeX, mathFailed);
-    }, mathFailed);
-  }
-
   function getClientNavigation(anchor) {
     if (!anchor || !anchor.href) return null;
     try {
@@ -2175,7 +2123,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
     // run before the new frame is painted (inside startViewTransition).
     updateActiveNavigation();
     ensureMermaid();
-    ensureKaTeX();
 
     if (window.innerWidth <= 768) {
       sidebar.classList.remove('open');
@@ -2284,7 +2231,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
   if (window.__wrapTables) window.__wrapTables(mainContent);
   updateActiveNavigation();
   ensureMermaid();
-  ensureKaTeX();
 
   // Bring the active sidebar item into view once layout is final. The pass
   // above runs before the external stylesheet has necessarily applied, so
@@ -2328,7 +2274,6 @@ var siteScriptJS = `  /* ===== Theme Management ===== */
         setupHeadingObserver();
         updateActiveNavigation();
         ensureMermaid();
-        ensureKaTeX();
         // Restore scroll position so the reader stays where they were.
         window.scrollTo({ top: savedScroll, behavior: 'auto' });
       })

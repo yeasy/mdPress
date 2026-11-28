@@ -287,7 +287,6 @@ func populateUIStrings(d *pageData) {
 	d.UIbreadcrumb = uiString(lang, "breadcrumb")
 	d.UIpageNavigation = uiString(lang, "page_navigation")
 	d.UIassetsMermaidFailed = uiString(lang, "assets_mermaid_failed")
-	d.UIassetsKatexFailed = uiString(lang, "assets_katex_failed")
 }
 
 // Meta description length limits (in runes).
