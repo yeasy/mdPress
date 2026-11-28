@@ -9,12 +9,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/server"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 const (
@@ -170,8 +172,15 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		}
 	}()
 
+	// standalone.html is written in the background after each build; see
+	// standaloneWriter.
+	standalone := &standaloneWriter{logger: logger}
+	defer standalone.Cancel()
+
 	// Register the rebuild callback with atomic directory swap for safety.
 	srv.BuildFunc = func() error {
+		// Nothing may write into the output directory while it is swapped.
+		standalone.Cancel()
 		// Reload the config on every rebuild.
 		newCfg, err := loadConfig()
 		if err != nil {
@@ -182,7 +191,8 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err != nil {
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
-		if buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger); buildErr != nil {
+		render, buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger)
+		if buildErr != nil {
 			// Clean up the failed temp build, keep the previous good output.
 			staging.Discard(logger)
 			return buildErr
@@ -193,16 +203,21 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err := swapSiteDir(staging, outputDir, logger); err != nil {
 			// Rename can fail across devices; fall back to building in place.
 			logger.Debug("Atomic site swap failed, rebuilding in place", slog.Any("error", err))
-			return buildServeOutput(ctx, newCfg, outputDir, logger)
+			if render, err = buildServeOutput(ctx, newCfg, outputDir, logger); err != nil {
+				return err
+			}
 		}
+		standalone.Start(ctx, render, outputDir)
 		return nil
 	}
 
 	// Initial build.
 	logger.Info("Running initial site build", slog.String("title", cfg.Book.Title))
-	if err := buildServeOutput(ctx, cfg, outputDir, logger); err != nil {
+	render, err := buildServeOutput(ctx, cfg, outputDir, logger)
+	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
+	standalone.Start(ctx, render, outputDir)
 
 	listenerOwned = false
 	return srv.StartWithListener(ctx, ln)
@@ -235,71 +250,138 @@ func cleanupServeLeftovers(outputDir string, logger *slog.Logger) {
 // entirely, auto-discovering the root as one book — 60 mixed-language sidebar
 // links, no sections, no switcher — while the identical directory built
 // correctly, so what the author previewed was not what they would ship.
-func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) error {
+//
+// The returned function renders the preview's standalone.html; it is nil when
+// the preview has none (a multi-language tree).
+func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) (standaloneRender, error) {
 	if cfg.LangsFile != "" {
 		langs, err := i18n.ParseLangsFile(cfg.LangsFile)
 		if err != nil {
 			logger.Warn("failed to parse LANGS.md, previewing as a single-language project", slog.Any("error", err))
 		} else if len(langs) > 0 {
-			return buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger)
+			return nil, buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger)
 		}
 	}
 	return buildSiteForServe(ctx, cfg, outputDir, logger)
 }
 
-// buildSiteForServe builds the single-language preview HTML site.
-func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) error {
+// standaloneRender renders the single-file standalone.html the preview offers
+// beside the site.
+type standaloneRender func(ctx context.Context) ([]byte, error)
+
+// buildSiteForServe builds the single-language preview site. It assembles the
+// book with the same assembleBook the build uses — the preview used to run its
+// own chapter loop, which had no glossary page, so every glossary link in the
+// preview was dead — and writes the site with file-referenced images.
+//
+// The standalone HTML needs every image embedded, which used to be done for
+// the whole book on every save even though the site itself does not need it.
+// It is returned as a function instead, so the caller can produce it off the
+// save-to-reload path.
+func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) (standaloneRender, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	// Initialize the orchestrator.
 	orchestrator, err := newBuildOrchestrator(cfg, logger)
 	if err != nil {
-		return fmt.Errorf("failed to create build orchestrator: %w", err)
+		return nil, fmt.Errorf("failed to create build orchestrator: %w", err)
 	}
 	// Ensure plugin cleanup runs when the build finishes, matching the build command.
 	defer orchestrator.cleanupPlugins()
 
-	// Use the chapter pipeline for consistent processing.
-	// Note: Pipeline always uses ParseWithDiagnostics and performs full validation.
-	// For serve, we ignore the issues but benefit from consistent processing.
-	result, err := orchestrator.ProcessChapters(ctx)
+	book, err := assembleBook(ctx, orchestrator)
 	if err != nil {
-		return fmt.Errorf("failed to process chapters: %w", err)
+		return nil, fmt.Errorf("failed to process chapters: %w", err)
 	}
-
-	chaptersHTML := result.Chapters
-	chapterFiles := result.ChapterFiles
-	chapterMarkdown := result.ChapterMarkdown
-
+	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	sitePages := sitePageFilenames(chapterFiles)
-	siteChapters := rewriteChapterLinksForSite(chaptersHTML, chapterFiles, sitePages)
-	if err := generateSiteOutput(cfg, orchestrator.Theme, customCSS, outputDir, siteChapters, chapterFiles, sitePages, chapterMarkdown); err != nil {
-		return fmt.Errorf("failed to generate site output: %w", err)
+	if err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown); err != nil {
+		return nil, fmt.Errorf("failed to generate site output: %w", err)
 	}
-
-	// Also generate a standalone HTML file for convenient reading.
-	standaloneRenderer, err := renderer.NewStandaloneHTMLRenderer(cfg, orchestrator.Theme)
-	if err != nil {
-		return fmt.Errorf("failed to create standalone HTML renderer: %w", err)
-	}
-	standaloneHTML, err := standaloneRenderer.Render(&renderer.RenderParts{
-		ChaptersHTML: rewriteChapterLinks(chaptersHTML, chapterFiles),
-		CustomCSS:    customCSS,
-	})
-	if err != nil {
-		logger.Warn("Failed to generate standalone HTML", slog.Any("error", err))
-	} else {
-		standalonePath := filepath.Join(outputDir, "standalone.html")
-		if writeErr := os.WriteFile(standalonePath, []byte(standaloneHTML), 0o644); writeErr != nil {
-			logger.Warn("Failed to write standalone HTML", slog.Any("error", writeErr))
-		}
-	}
-
 	logger.Info("Site build completed", slog.String("output", outputDir))
 
-	return nil
+	return func(ctx context.Context) ([]byte, error) {
+		chapters, err := book.singleDocumentChapters(ctx, cfg, logger)
+		if err != nil {
+			return nil, err
+		}
+		standaloneRenderer, err := renderer.NewStandaloneHTMLRenderer(cfg, thm)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create standalone HTML renderer: %w", err)
+		}
+		html, err := standaloneRenderer.Render(&renderer.RenderParts{ChaptersHTML: chapters, CustomCSS: customCSS})
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate standalone HTML: %w", err)
+		}
+		return []byte(html), nil
+	}, nil
+}
+
+// standaloneWriter produces the preview's standalone.html in the background,
+// so a save reloads the browser as soon as the site is ready instead of after
+// every image in the book has been base64-encoded. A rebuild cancels the
+// pending write before it touches the output directory, and at most one
+// write runs at a time.
+type standaloneWriter struct {
+	logger *slog.Logger
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Start renders and writes outputDir/standalone.html in the background,
+// replacing any write still pending. A nil render does nothing.
+func (w *standaloneWriter) Start(parent context.Context, render standaloneRender, outputDir string) {
+	w.Cancel()
+	if render == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	w.mu.Lock()
+	w.cancel, w.done = cancel, done
+	w.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		html, err := render(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				w.logger.Warn("Failed to generate standalone HTML", slog.Any("error", err))
+			}
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err := utils.WriteFileAtomic(filepath.Join(outputDir, "standalone.html"), html, 0o644); err != nil {
+			w.logger.Warn("Failed to write standalone HTML", slog.Any("error", err))
+		}
+	}()
+}
+
+// Cancel stops a pending write and waits until it has exited.
+func (w *standaloneWriter) Cancel() {
+	w.mu.Lock()
+	cancel, done := w.cancel, w.done
+	w.cancel, w.done = nil, nil
+	w.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	<-done
+}
+
+// Wait blocks until the pending write, if any, has finished.
+func (w *standaloneWriter) Wait() {
+	w.mu.Lock()
+	done := w.done
+	w.mu.Unlock()
+	if done != nil {
+		<-done
+	}
 }

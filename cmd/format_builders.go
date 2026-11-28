@@ -399,10 +399,8 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		}
 	}
 
-	pageNames := sitePageFilenames(bc.ChapterFiles)
-	siteChapters := rewriteChapterLinksForSite(bc.ChaptersHTML, bc.ChapterFiles, pageNames)
 	generate := func(dir string) error {
-		return generateSiteOutput(bc.Config, bc.Theme, bc.CustomCSS, dir, siteChapters, bc.ChapterFiles, pageNames, bc.ChapterMarkdown)
+		return generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown)
 	}
 
 	// When the site shares its directory with other output files (an explicit

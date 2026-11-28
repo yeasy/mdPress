@@ -126,6 +126,16 @@ func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []
 	return rewritten
 }
 
+// generateBookSite writes the multi-page site for a book's chapters into
+// outputDir: it names the pages, re-points cross-chapter links at them and
+// hands everything to the site generator. `build --format site` and `serve`
+// both publish through it.
+func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles, chapterMarkdown []string) error {
+	pageFilenames := sitePageFilenames(chapterFiles)
+	siteChapters := rewriteChapterLinksForSite(chapters, chapterFiles, pageFilenames)
+	return generateSiteOutput(cfg, thm, customCSS, outputDir, siteChapters, chapterFiles, pageFilenames, chapterMarkdown)
+}
+
 func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string) error {
 	siteGen := output.NewSiteGenerator(output.SiteMeta{
 		Title:            cfg.Book.Title,
