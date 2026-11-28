@@ -40,6 +40,8 @@ type bookChapter struct {
 	index int
 	src   []byte
 	doc   ast.Node
+	// formulas are the chapter's math, which src carries as placeholders.
+	formulas []mathFormula
 
 	// anchor is the label of the chapter itself, the target of a link that
 	// names the chapter file without a fragment.
@@ -148,8 +150,10 @@ func newBook(chapters []Chapter, warn func(key, msg string, args ...any)) *book 
 		// strips it before parsing, and so must this one, or the heading
 		// list below would not line up with the parsed document.
 		src, _ := markdown.StripLeadingMetadata(raw)
-		ch.src = src
-		ch.doc = parseMarkdown(src)
+		// Formulas are taken out before parsing, as the HTML pipeline does,
+		// so "_" and "*" inside them are not read as emphasis.
+		ch.src, ch.formulas = extractMath(src)
+		ch.doc = parseMarkdown(ch.src)
 		ch.collect()
 		ch.assignHeadingLabels(ids, raw, warn)
 		ch.placeAnchor()

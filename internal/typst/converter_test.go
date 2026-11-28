@@ -156,7 +156,7 @@ func TestConvertProseIsLiteral(t *testing.T) {
 		{"enum marker in a list item", "- 2\\. inner", "#list(tight: true,\n  [2\\. inner],\n)"},
 		{"unpaired asterisk", "2 * 3 = 6", `2 \* 3 \= 6`},
 		{"unpaired underscores", "x _y_z", `x \_y\_z`},
-		{"math, code, reference", "$x$ #y @z", `\$x\$ \#y \@z`},
+		{"dollars that are not math, code, reference", "$ x $ and $5 #y @z", `\$ x \$ and \$5 \#y \@z`},
 		{"angle brackets", "3 < 4 > 2", `3 \< 4 \> 2`},
 		{"backslash escapes", `\$5 \*not\* \# C:\dir`, `\$5 \*not\* \# C:\\dir`},
 		{"escaped backtick", "a \\` b", "a \\` b"},

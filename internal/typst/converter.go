@@ -2,6 +2,7 @@
 package typst
 
 import (
+	"errors"
 	"html"
 	"log/slog"
 	"net/url"
@@ -201,10 +202,10 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 		if n.Info != nil {
 			lang = string(n.Info.Segment.Value(r.src))
 		}
-		r.w.raw(convertCodeBlock(blockLines(n, r.src), lang))
+		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), lang))
 		r.w.afterCall = false
 	case *ast.CodeBlock:
-		r.w.raw(convertCodeBlock(blockLines(n, r.src), ""))
+		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), ""))
 	case *ast.Blockquote:
 		r.w.raw("#quote(block: true)[")
 		r.renderBlockChildren(n, false, false)
@@ -214,7 +215,7 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 		r.renderList(n)
 	case *ast.HTMLBlock:
 		// Raw HTML has no Typst equivalent; keep its text, drop the tags.
-		r.w.text(htmlBlockText(n, r.src))
+		r.prose(htmlBlockText(n, r.src))
 	case *extast.Table:
 		r.renderTable(n)
 	default:
@@ -368,9 +369,9 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 	case *ast.Text:
 		v := n.Segment.Value(r.src)
 		if n.IsRaw() {
-			r.w.text(string(v))
+			r.prose(string(v))
 		} else {
-			r.w.text(unescapeMarkdownText(v))
+			r.prose(unescapeMarkdownText(v))
 		}
 		switch {
 		case n.HardLineBreak():
@@ -380,9 +381,9 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 		}
 	case *ast.String:
 		if n.IsCode() || n.IsRaw() {
-			r.w.text(string(n.Value))
+			r.prose(string(n.Value))
 		} else {
-			r.w.text(unescapeMarkdownText(n.Value))
+			r.prose(unescapeMarkdownText(n.Value))
 		}
 	case *ast.CodeSpan:
 		r.renderCodeSpan(n)
@@ -405,12 +406,12 @@ func (r *typstRenderer) renderInline(n ast.Node) {
 	case *ast.Image:
 		r.renderImage(n)
 	case *ast.AutoLink:
-		u := string(n.URL(r.src))
+		u := r.source(string(n.URL(r.src)))
 		if n.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(u), "mailto:") {
 			u = "mailto:" + u
 		}
 		r.w.raw("#link(" + typstString(u) + ")[")
-		r.w.text(string(n.Label(r.src)))
+		r.w.text(r.source(string(n.Label(r.src))))
 		r.w.raw("]")
 		r.w.afterCall = true
 	case *ast.RawHTML:
@@ -460,7 +461,7 @@ func (r *typstRenderer) renderCodeSpan(n *ast.CodeSpan) {
 			b.Write(c.Value)
 		}
 	}
-	code := strings.ReplaceAll(b.String(), "\n", " ")
+	code := strings.ReplaceAll(r.source(b.String()), "\n", " ")
 	if code != "" && !strings.Contains(code, "`") {
 		// Typst inline raw text is verbatim up to the next backtick.
 		r.w.raw("`" + code + "`")
@@ -471,7 +472,7 @@ func (r *typstRenderer) renderCodeSpan(n *ast.CodeSpan) {
 }
 
 func (r *typstRenderer) renderLink(n *ast.Link) {
-	target := r.linkTarget(linkDestination(n.Destination))
+	target := r.linkTarget(r.source(linkDestination(n.Destination)))
 	if target == "" {
 		r.renderInlineChildren(n)
 		return
@@ -515,8 +516,8 @@ func (r *typstRenderer) linkTarget(dest string) string {
 }
 
 func (r *typstRenderer) renderImage(n *ast.Image) {
-	alt := plainText(n, r.src)
-	path, ok := r.resolveImage(linkDestination(n.Destination))
+	alt := r.source(plainText(n, r.src))
+	path, ok := r.resolveImage(r.source(linkDestination(n.Destination)))
 	if !ok || path == "" {
 		r.w.text(alt)
 		return
@@ -546,6 +547,78 @@ func (r *typstRenderer) renderFootnote(index int) {
 	r.renderBlockChildren(def, false, false)
 	r.w.raw("]")
 	r.w.call(typstLabelMarkup(footnoteLabel(r.ch.index, index)))
+}
+
+// source restores the formulas in s to their LaTeX source: in code, link
+// destinations and alt text a formula is not typeset.
+func (r *typstRenderer) source(s string) string {
+	return restoreMathSource(s, r.ch.formulas)
+}
+
+// prose writes literal text, typesetting the formulas in it.
+func (r *typstRenderer) prose(s string) {
+	if len(r.ch.formulas) == 0 {
+		r.w.text(s)
+		return
+	}
+	for {
+		k := strings.Index(s, mathPlaceholderPrefix)
+		if k < 0 {
+			r.w.text(s)
+			return
+		}
+		idx, ok := mathPlaceholderAt(s[k:], len(r.ch.formulas))
+		if !ok {
+			r.w.text(s[:k+len(mathPlaceholderPrefix)])
+			s = s[k+len(mathPlaceholderPrefix):]
+			continue
+		}
+		r.w.text(s[:k])
+		r.renderMath(r.ch.formulas[idx])
+		s = s[k+mathPlaceholderLen:]
+	}
+}
+
+// renderMath typesets one formula as Typst math. A formula outside the
+// supported LaTeX subset is shown as its source, in a raw block, with a
+// warning naming what is not supported — never as Typst that might not
+// compile.
+func (r *typstRenderer) renderMath(f mathFormula) {
+	body, err := convertLaTeXMath(f.src, f.display)
+	if err != nil {
+		var u *errMathUnsupported
+		key, reason := "math-syntax", err.Error()
+		if errors.As(err, &u) {
+			key = "math:" + u.construct
+		}
+		r.warn(key, "Typst: formula not converted to Typst math; showing its LaTeX source",
+			slog.String("chapter", describeChapter(r.ch)), slog.String("reason", reason),
+			slog.String("formula", truncateFormula(f.src)))
+		if f.display {
+			r.w.call("#raw(block: true, lang: \"latex\", " + typstString(strings.TrimSpace(f.src)) + ")")
+		} else {
+			r.w.call("#raw(lang: \"latex\", " + typstString(f.src) + ")")
+		}
+		return
+	}
+	if strings.TrimSpace(body) == "" {
+		return
+	}
+	if f.display {
+		// Spaces inside the dollars make a block equation.
+		r.w.raw("$ " + body + " $")
+	} else {
+		r.w.raw("$" + body + "$")
+	}
+}
+
+// truncateFormula shortens a formula for a log message.
+func truncateFormula(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > 80 {
+		return string([]rune(s)[:80]) + "…"
+	}
+	return s
 }
 
 // linkDestination returns a link or image destination as the author meant
