@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
+
+	"github.com/yeasy/mdpress/internal/i18n"
 )
 
 // buildSidebar renders the sidebar navigation HTML.
@@ -68,7 +70,7 @@ func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteCh
 				expanded = "true"
 			}
 			fmt.Fprintf(b, `<button class="nav-toggle" type="button" aria-label="%s" aria-expanded="%s"></button>`,
-				template.HTMLEscapeString(uiString(g.Meta.Language, "toggle_section")), expanded)
+				template.HTMLEscapeString(i18n.UIFor(g.Meta.Language).ToggleSection), expanded)
 		}
 		escapedFilename := template.HTMLEscapeString(filename)
 		escapedHref := template.HTMLEscapeString(href)

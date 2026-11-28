@@ -26,30 +26,30 @@
 </script>
 </head>
 <body>
-  <a href="#main-content" class="skip-link">{{.UIskipToContent}}</a>
+  <a href="#main-content" class="skip-link">{{.UI.SkipToContent}}</a>
 
   <div class="search-backdrop" id="search-backdrop"></div>
-  <div class="search-inline" id="search-overlay" role="search" aria-label="{{.UIsearchButton}}">
+  <div class="search-inline" id="search-overlay" role="search" aria-label="{{.UI.Search}}">
     <div class="search-header">
       <span class="search-icon">&#128269;</span>
-      <input type="text" class="search-input" id="search-input" placeholder="{{.UIsearchPlaceholder}}" autocomplete="off" spellcheck="false">
+      <input type="text" class="search-input" id="search-input" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
       <span class="search-esc">ESC</span>
     </div>
     <div class="search-status" id="search-status" aria-live="polite"></div>
     <div class="search-results" id="search-results">
-      <div class="search-empty">{{.UIsearchPlaceholder}}</div>
+      <div class="search-empty">{{.UI.SearchPlaceholder}}</div>
     </div>
     <div class="search-footer">
-      <span><kbd>↑</kbd><kbd>↓</kbd> {{.UIsearchNavigate}}</span>
-      <span><kbd>↵</kbd> {{.UIsearchOpen}}</span>
-      <span><kbd>esc</kbd> {{.UIsearchClose}}</span>
+      <span><kbd>↑</kbd><kbd>↓</kbd> {{.UI.SearchNavigate}}</span>
+      <span><kbd>↵</kbd> {{.UI.SearchOpen}}</span>
+      <span><kbd>esc</kbd> {{.UI.SearchClose}}</span>
     </div>
   </div>
 
   <div class="route-progress" id="route-progress" aria-hidden="true">
     <div class="route-progress-bar"></div>
   </div>
-  <button class="sidebar-toggle" aria-label="{{.UInavToggle}}" aria-controls="sidebar-nav" aria-expanded="false">
+  <button class="sidebar-toggle" aria-label="{{.UI.NavToggle}}" aria-controls="sidebar-nav" aria-expanded="false">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <line x1="3" y1="6" x2="21" y2="6"></line>
       <line x1="3" y1="12" x2="21" y2="12"></line>
@@ -63,7 +63,7 @@
       {{if .LogoHref}}<a class="sidebar-logo-link" href="{{.HomeLink}}"><img class="sidebar-logo" src="{{.LogoHref}}" alt="{{.SiteTitle}}"></a>{{end}}
       <div class="sidebar-title-row">
         <h1><a class="sidebar-home-link" href="{{.HomeLink}}">{{.SiteTitle}}</a></h1>
-        <button class="sidebar-close" aria-label="{{.UIhideSidebar}}" title="{{.UIhideSidebar}}">✕</button>
+        <button class="sidebar-close" aria-label="{{.UI.HideSidebar}}" title="{{.UI.HideSidebar}}">✕</button>
       </div>
       {{if .SiteSubtitle}}<div class="sidebar-subtitle">{{.SiteSubtitle}}</div>{{end}}
       {{$badge := and .ShowThemeBadge .ThemeName}}
@@ -80,20 +80,20 @@
 
   <main class="main">
     <header class="page-header">
-      <nav class="page-breadcrumb" aria-label="{{.UIbreadcrumb}}">
+      <nav class="page-breadcrumb" aria-label="{{.UI.Breadcrumb}}">
         <a href="{{.HomeLink}}">{{.SiteTitle}}</a>
         {{range .Breadcrumbs}}<span class="bc-sep">›</span><a href="{{.Filename}}">{{.Title}}</a>{{end}}
       </nav>
       <div class="header-right">
-        <button class="header-search-btn" id="header-search-btn" type="button" aria-label="{{.UIsearchButton}}">
+        <button class="header-search-btn" id="header-search-btn" type="button" aria-label="{{.UI.Search}}">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-          <span>{{.UIsearchPlaceholder}}</span>
-          <kbd>{{.UIsearchKbd}}</kbd>
+          <span>{{.UI.SearchPlaceholder}}</span>
+          <kbd>{{.UI.SearchKbd}}</kbd>
         </button>
-        <div class="theme-toggle" role="group" aria-label="{{.UIthemeSwitcher}}">
-          <button type="button" data-theme="light" title="{{.UIlightMode}}" aria-label="{{.UIlightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
-          <button type="button" data-theme="system" title="{{.UIsystemDefault}}" aria-label="{{.UIsystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
-          <button type="button" data-theme="dark" title="{{.UIdarkMode}}" aria-label="{{.UIdarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
+        <div class="theme-toggle" role="group" aria-label="{{.UI.ThemeSwitcher}}">
+          <button type="button" data-theme="light" title="{{.UI.LightMode}}" aria-label="{{.UI.LightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
+          <button type="button" data-theme="system" title="{{.UI.SystemDefault}}" aria-label="{{.UI.SystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
+          <button type="button" data-theme="dark" title="{{.UI.DarkMode}}" aria-label="{{.UI.DarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
         </div>
       </div>
     </header>
@@ -102,24 +102,24 @@
         {{if .ShowTitle}}<h1>{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}
 
-        <nav class="page-nav" aria-label="{{.UIpageNavigation}}">
-          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label">{{.UIprevious}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{else}}<span></span>{{end}}
-          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label">{{.UInext}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{else}}<span></span>{{end}}
+        <nav class="page-nav" aria-label="{{.UI.PageNavigation}}">
+          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label">{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{else}}<span></span>{{end}}
+          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label">{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{else}}<span></span>{{end}}
         </nav>
 
         <div class="page-meta">
-          <span>{{printf .UIpageOf .CurrentPage .TotalPages}}</span>{{if .EditLink}}
+          <span>{{printf .UI.PageOf .CurrentPage .TotalPages}}</span>{{if .EditLink}}
           <span class="page-meta-sep">·</span>
-          <a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UIeditPage}}</a>{{end}}
+          <a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a>{{end}}
         </div>
 
         {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
           {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}
-          {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text">{{printf .UIbuiltWith "mdPress"}}</span>{{end}}
+          {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text">{{printf .UI.BuiltWith "mdPress"}}</span>{{end}}
         </div>{{end}}
       </div>
-      <aside class="page-toc" id="page-toc" role="navigation" aria-label="{{.UIonThisPage}}">
-        <div class="page-toc-header">{{.UIonThisPage}}</div>
+      <aside class="page-toc" id="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
+        <div class="page-toc-header">{{.UI.OnThisPage}}</div>
         <nav class="page-toc-nav" id="page-toc-nav"></nav>
       </aside>
     </div>
@@ -128,20 +128,20 @@
   <script>
   /* ===== Localized UI Strings ===== */
   var __ui = {
-    searchPlaceholder: "{{.UIsearchPlaceholder}}",
-    noResults: "{{.UInoResults}}",
-    searchUnavailable: "{{.UIsearchUnavailable}}",
-    searchResultsOne: "{{.UIsearchResultsOne}}",
-    searchResults: "{{.UIsearchResults}}",
-    recentPages: "{{.UIrecentPages}}",
-    recentEmpty: "{{.UIrecentEmpty}}",
-    searchMatchTitle: "{{.UIsearchMatchTitle}}",
-    searchMatchPath: "{{.UIsearchMatchPath}}",
-    searchMatchText: "{{.UIsearchMatchText}}",
-    searchMatched: "{{.UIsearchMatched}}",
-    copy: "{{.UIcopy}}",
-    copied: "{{.UIcopied}}",
-    assetsMermaidFailed: "{{.UIassetsMermaidFailed}}"
+    searchPlaceholder: "{{.UI.SearchPlaceholder}}",
+    noResults: "{{.UI.NoResultsFor}}",
+    searchUnavailable: "{{.UI.SearchUnavailable}}",
+    searchResultsOne: "{{.UI.SearchResultsOne}}",
+    searchResults: "{{.UI.SearchResults}}",
+    recentPages: "{{.UI.RecentPages}}",
+    recentEmpty: "{{.UI.RecentEmpty}}",
+    searchMatchTitle: "{{.UI.SearchMatchTitle}}",
+    searchMatchPath: "{{.UI.SearchMatchPath}}",
+    searchMatchText: "{{.UI.SearchMatchText}}",
+    searchMatched: "{{.UI.SearchMatched}}",
+    copy: "{{.UI.Copy}}",
+    copied: "{{.UI.Copied}}",
+    assetsMermaidFailed: "{{.UI.MermaidFailed}}"
   };
   /* The only genuinely per-page state.  It stays inline — and is read by the
      shared script below — so that the ~55 KB of behavior can be one cached

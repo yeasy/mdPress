@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
@@ -42,7 +43,7 @@ type standaloneData struct {
 	CSS         template.CSS
 	Chapters    []standaloneChapter
 	SidebarHTML template.HTML
-	UI          standaloneUI
+	UI          i18n.UI
 }
 
 // standaloneChapter stores chapter rendering data (with prev/next navigation).
@@ -223,7 +224,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		CSS:         template.CSS(cssBuilder.String()),
 		Chapters:    chapters,
 		SidebarHTML: template.HTML(r.buildSidebar(navChapters)),
-		UI:          standaloneUIFor(r.config.Book.Language),
+		UI:          i18n.UIFor(r.config.Book.Language),
 	}
 
 	var result strings.Builder
