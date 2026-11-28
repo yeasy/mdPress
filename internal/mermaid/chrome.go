@@ -232,15 +232,28 @@ func evaluate(ctx context.Context, t *chromedp.Target, expr string, await bool) 
 	return s, nil
 }
 
-// cleanErrorMessage trims Mermaid's multi-line parser messages to what an
-// author needs: the parser's first lines without trailing noise.
+// cleanErrorMessage turns Mermaid's multi-line parser message into one line:
+//
+//	Parse error on line 2:
+//	...lowchart LR  A --> (
+//	----------------------^
+//	Expecting 'AMP', 'COLON', …, got 'PS'
+//
+// The caret line only makes sense under the excerpt in a monospaced block,
+// so it is dropped; what remains is joined with spaces and capped.
 func cleanErrorMessage(msg string) string {
-	msg = strings.TrimSpace(msg)
-	lines := strings.Split(msg, "\n")
-	if len(lines) > 4 {
-		lines = lines[:4]
+	var kept []string
+	for line := range strings.SplitSeq(strings.TrimSpace(msg), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.Trim(line, "-^") == "" {
+			continue
+		}
+		kept = append(kept, line)
+		if len(kept) == 4 {
+			break
+		}
 	}
-	out := strings.Join(lines, " ")
+	out := strings.Join(kept, " ")
 	const maxLen = 300
 	if len(out) > maxLen {
 		cut := maxLen

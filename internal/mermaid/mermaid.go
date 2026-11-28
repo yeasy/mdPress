@@ -253,7 +253,7 @@ func (r *Renderer) RenderHTML(ctx context.Context, htmlContent, scope string) (H
 				res.Unavailable = err
 				continue
 			}
-			res.Failures = append(res.Failures, fmt.Errorf("diagram %d: %w", i+1, err))
+			res.Failures = append(res.Failures, fmt.Errorf("diagram %d%s: %w", i+1, diagramKind(source), err))
 			continue
 		}
 		b.WriteString(Wrap(svg))
@@ -262,6 +262,27 @@ func (r *Renderer) RenderHTML(ctx context.Context, htmlContent, scope string) (H
 	b.WriteString(htmlContent[last:])
 	res.HTML = b.String()
 	return res, nil
+}
+
+// diagramKind returns " (<keyword>)" naming the diagram type from the first
+// statement of source ("flowchart", "sequenceDiagram"), skipping front matter,
+// %% comments and %%{init}%% directives, or "" when there is none.
+func diagramKind(source string) string {
+	inFrontMatter := false
+	for i, line := range strings.Split(source, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "---" && (i == 0 || inFrontMatter) {
+			inFrontMatter = !inFrontMatter
+			continue
+		}
+		if inFrontMatter || line == "" || strings.HasPrefix(line, "%%") {
+			continue
+		}
+		if f := strings.Fields(line); len(f) > 0 {
+			return " (" + f[0] + ")"
+		}
+	}
+	return ""
 }
 
 // Wrap returns the markup a rendered diagram is published as.

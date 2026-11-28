@@ -17,7 +17,8 @@ import (
 // was drawn with.
 func finishSVG(raw, canonical string) (string, error) {
 	if strings.Contains(strings.ToLower(raw), "<foreignobject") {
-		return "", &DiagramError{Message: "this diagram type draws its labels as HTML, which cannot be inlined safely; it is drawn in the browser instead"}
+		return "", &DiagramError{Message: "Mermaid draws the labels of this diagram type as HTML, which cannot be inlined safely; " +
+			"it is drawn in the reader's browser instead (the ePub shows its source)"}
 	}
 	clean, err := utils.SanitizeSVG(raw)
 	if err != nil {

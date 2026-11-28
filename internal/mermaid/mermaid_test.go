@@ -200,7 +200,7 @@ func TestRenderHTMLReportsFailuresAndKeepsSource(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	var de *DiagramError
-	if !errors.As(res.Failures[0], &de) || !strings.Contains(res.Failures[0].Error(), "diagram 2: Parse error") {
+	if !errors.As(res.Failures[0], &de) || !strings.Contains(res.Failures[0].Error(), "diagram 2 (graph): Parse error") {
 		t.Errorf("failure = %v", res.Failures[0])
 	}
 	if CountDiagrams(res.HTML) != 1 || !strings.Contains(res.HTML, "BAD --&gt;") {
@@ -386,5 +386,22 @@ func TestClosedRendererServesCacheOnly(t *testing.T) {
 	}
 	if _, err := r.RenderSVG(context.Background(), "graph TD\n  X-->Y", ""); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("new diagram after Close: %v", err)
+	}
+}
+
+func TestErrorMessageAndKind(t *testing.T) {
+	msg := "Parse error on line 2:\n...lowchart LR  A --> (\n----------------------^\nExpecting 'AMP', got 'PS'"
+	if got, want := cleanErrorMessage(msg), "Parse error on line 2: ...lowchart LR  A --> ( Expecting 'AMP', got 'PS'"; got != want {
+		t.Errorf("cleanErrorMessage = %q, want %q", got, want)
+	}
+	for src, want := range map[string]string{
+		"flowchart LR\n  A-->B":                          " (flowchart)",
+		"%%{init: {}}%%\nsequenceDiagram\n  A->>B: x":    " (sequenceDiagram)",
+		"---\ntitle: T\n---\n%% note\nclassDiagram\n  A": " (classDiagram)",
+		"": "",
+	} {
+		if got := diagramKind(src); got != want {
+			t.Errorf("diagramKind(%q) = %q, want %q", src, got, want)
+		}
 	}
 }

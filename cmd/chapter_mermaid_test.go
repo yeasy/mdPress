@@ -164,7 +164,7 @@ func TestPipelineReportsEachRejectedMermaidDiagram(t *testing.T) {
 		t.Fatalf("issues = %+v, want one", issues)
 	}
 	if issues[0].File != "three.md" || issues[0].Rule != "mermaid-render-failed" ||
-		!strings.Contains(issues[0].Message, "diagram 2: Parse error on line 2") {
+		!strings.Contains(issues[0].Message, "diagram 2 (graph): Parse error on line 2") {
 		t.Errorf("issue = %+v", issues[0])
 	}
 	three := result.Chapters[2].Content
