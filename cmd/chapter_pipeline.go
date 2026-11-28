@@ -498,15 +498,18 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		})
 	}
 
-	// Check for unresolved markdown links.
-	if unresolvedLinks, unresolvedErr := findUnresolvedMarkdownLinks(p.Config); unresolvedErr == nil {
-		for _, item := range unresolvedLinks {
-			issues = append(issues, projectIssue{
-				Rule:    "unresolved-markdown-link",
-				File:    item.Source,
-				Message: fmt.Sprintf("Markdown link target is outside the build graph: %s", item.Target),
-			})
-		}
+	// Check for unresolved markdown links. A failed check is reported, not
+	// swallowed: silently skipping it disabled the warning for the whole book.
+	unresolvedLinks, unresolvedErr := findUnresolvedMarkdownLinks(p.Config)
+	if unresolvedErr != nil {
+		p.Logger.Warn("could not check Markdown links", slog.Any("error", unresolvedErr))
+	}
+	for _, item := range unresolvedLinks {
+		issues = append(issues, projectIssue{
+			Rule:    "unresolved-markdown-link",
+			File:    item.Source,
+			Message: fmt.Sprintf("Markdown link target is outside the build graph: %s", item.Target),
+		})
 	}
 
 	return &chapterPipelineResult{

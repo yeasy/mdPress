@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -409,11 +408,10 @@ func printResults(results []validateResult, skipFirst ...int) {
 
 // extractImagePaths extracts image references from a Markdown file.
 func extractImagePaths(filePath string) ([]string, error) {
-	f, err := os.Open(filePath)
+	lines, err := readMarkdownLines(filePath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open image path file: %w", err)
+		return nil, fmt.Errorf("failed to read image path file: %w", err)
 	}
-	defer f.Close() //nolint:errcheck
 
 	// Match Markdown image syntax: ![alt](path)
 	imgRegex := mdImagePattern
@@ -422,10 +420,9 @@ func extractImagePaths(filePath string) ([]string, error) {
 
 	var images []string
 	var fences fenceTracker
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
+	for _, rawLine := range lines {
 		// Examples inside code fences are not real references.
-		line := scannableLine(scanner.Text(), &fences)
+		line := scannableLine(rawLine, &fences)
 		if line == "" {
 			continue
 		}
@@ -461,7 +458,22 @@ func extractImagePaths(filePath string) ([]string, error) {
 		}
 	}
 
-	return images, scanner.Err()
+	return images, nil
+}
+
+// readMarkdownLines returns the lines of a Markdown file, with CRLF and lone-CR
+// line endings normalized the way the parser sees them.
+//
+// It deliberately does not use bufio.Scanner: the scanner's 64 KiB token
+// limit made a single long line — a minified HTML block, a data URI, a long
+// table row — abort the whole link and image check with "token too long".
+// Chapters are already bounded by utils.ReadFile's size cap.
+func readMarkdownLines(filePath string) ([]string, error) {
+	content, err := utils.ReadFile(filePath)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(string(normalizeLineEndings(content)), "\n"), nil
 }
 
 type unresolvedMarkdownLink struct {
@@ -592,18 +604,16 @@ type markdownRefs struct {
 // and its hand-written HTML anchors, skipping fenced code and inline code so
 // examples in a book about Markdown are not mistaken for real references.
 func scanMarkdownRefs(filePath string) (markdownRefs, error) {
-	f, err := os.Open(filePath)
+	lines, err := readMarkdownLines(filePath)
 	if err != nil {
-		return markdownRefs{}, fmt.Errorf("failed to open markdown link file: %w", err)
+		return markdownRefs{}, fmt.Errorf("failed to read markdown link file: %w", err)
 	}
-	defer f.Close() //nolint:errcheck
 
 	var refs markdownRefs
 	var fences fenceTracker
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
+	for _, rawLine := range lines {
 		// Examples inside code fences are not real references.
-		line := scannableLine(scanner.Text(), &fences)
+		line := scannableLine(rawLine, &fences)
 		if line == "" {
 			continue
 		}
@@ -638,7 +648,7 @@ func scanMarkdownRefs(filePath string) (markdownRefs, error) {
 		}
 	}
 
-	return refs, scanner.Err()
+	return refs, nil
 }
 
 // parseMarkdownLinkRef splits a link destination into the chapter path and the
