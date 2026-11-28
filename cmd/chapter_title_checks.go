@@ -129,27 +129,13 @@ func validateBookTitleConsistency(records []chapterHeadingRecord) []chapterHeadi
 		}
 	}
 
-	// SUMMARY vs file heading mismatch: warn when the SUMMARY.md title
-	// differs from the first heading in the Markdown file.
-	for _, record := range records {
-		if record.SummaryTitle == "" || record.Heading.Text == "" {
-			continue
-		}
-		summaryNorm := normalizeChapterTitle(record.SummaryTitle)
-		headingNorm := normalizeChapterTitle(record.Heading.Text)
-		if summaryNorm != "" && headingNorm != "" && summaryNorm != headingNorm {
-			warnings = append(warnings, chapterHeadingWarning{
-				File: record.File,
-				Diagnostic: markdown.Diagnostic{
-					Rule:   "book-title-mismatch",
-					Line:   max(record.Heading.Line, 1),
-					Column: max(record.Heading.Column, 1),
-					Message: fmt.Sprintf("SUMMARY title %q differs from file heading %q (SUMMARY title takes precedence)",
-						record.SummaryTitle, record.Heading.Text),
-				},
-			})
-		}
-	}
+	// A SUMMARY title differing from the file's first heading is not
+	// reported. A short sidebar label over a longer page heading ("FAQ" over
+	// "Frequently Asked Questions") is the normal shape of a docs site,
+	// GitBook defines the link text as independent of the page, and the
+	// SUMMARY title wins by a documented rule. validate dropped this warning
+	// in v0.8.3 for that reason; the build kept printing it, 15 times on this
+	// project's own manual, burying the warnings that mattered.
 
 	// Duplicate title detection: use directory-scoped keys so that
 	// "chapter01/Chapter Summary" and "chapter02/Chapter Summary" are treated as distinct.

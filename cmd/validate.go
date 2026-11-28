@@ -753,6 +753,11 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 				// Silently swallows the rest of the chapter, so it belongs in
 				// the report a user runs precisely to catch that.
 				issues = append(issues, fmt.Sprintf("Unclosed code block in %s at %d:%d: %s", flat.Def.File, diag.Line, diag.Column, diag.Message))
+			case diag.Rule == "gitbook-tag":
+				// The tag reaches the reader as literal text. The build warned
+				// about it while validate stayed silent, so the CI gate passed
+				// a manual whose mis-nested fences had left one exposed.
+				warnings = append(warnings, fmt.Sprintf("GitBook tag in %s at %d:%d: %s", flat.Def.File, diag.Line, diag.Column, diag.Message))
 			}
 		}
 		if markdown.NeedsMermaid(htmlContent) {
