@@ -78,13 +78,13 @@ func TestDebouncedRebuild_ClearsBuildErrorOnSuccess(t *testing.T) {
 
 	buildErr = errors.New("chapter-2.md:14: unexpected end of input")
 	srv.debouncedRebuild(context.Background(), "intro.md", ".md")
-	waitForCondition(t, 5*time.Second, func() bool {
+	waitForCondition(t, eventTimeout, func() bool {
 		return srv.LastBuildError() != ""
 	}, "failed build to be recorded")
 
 	buildErr = nil
 	srv.debouncedRebuild(context.Background(), "intro.md", ".md")
-	waitForCondition(t, 5*time.Second, func() bool {
+	waitForCondition(t, eventTimeout, func() bool {
 		return srv.LastBuildError() == ""
 	}, "successful build to clear the recorded failure")
 }

@@ -1,5 +1,6 @@
 // chapter_images.go turns the file-referenced chapter images the pipeline
-// produces into the embedded form a single self-contained document needs.
+// produces into the form a single document needs: embedded for the
+// self-contained HTML, served from the book root for the PDF.
 package cmd
 
 import (
@@ -10,14 +11,10 @@ import (
 	"sync"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
-
-// unresolvedImageMessage is the warning utils.ProcessImagesWithOptions logs
-// for an image it cannot find. The chapter pipeline already reported each
-// one, so the embedding pass suppresses it rather than repeating it.
-const unresolvedImageMessage = "Image reference could not be resolved; it will be broken in the output"
 
 // embedChapterImages returns a copy of chapters with every local image
 // embedded as a data URI, resolved against the chapter's own directory and
@@ -25,16 +22,41 @@ const unresolvedImageMessage = "Image reference could not be resolved; it will b
 // were already inlined by the pipeline, and chapters without a source file
 // (the glossary appendix) are left alone.
 func embedChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []renderer.ChapterHTML, chapterFiles []string, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
-	options := defaultEmbeddedChapterImageOptions()
-	options.ContainmentRoot = cfg.BaseDir()
-	if logger != nil {
-		options.Logger = slog.New(dropMessagesHandler{Handler: logger.Handler(), drop: unresolvedImageMessage})
-	}
+	return rewriteChapterImages(ctx, cfg, chapters, chapterFiles, defaultEmbeddedChapterImageOptions(), logger)
+}
 
-	embedded := slices.Clone(chapters)
+// pdfAssetChapterImages returns a copy of chapters whose local images point
+// at the PDF generator's local server (pdf.AssetURLPrefix, served from the
+// book root with pdf.WithAssetRoot) instead of being embedded.
+//
+// Chrome then loads each file once. Embedding made every reference carry its
+// own base64 copy, 4/3 the size of the file, through the chapter HTML, the
+// assembled document, the served page and Chrome's DOM. SVGs with CJK text
+// are still inlined so they pick up the PDF's fonts, and remote images were
+// already inlined by the pipeline.
+func pdfAssetChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []renderer.ChapterHTML, chapterFiles []string, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
+	options := defaultEmbeddedChapterImageOptions()
+	options.EmbedLocalAsBase64 = false
+	options.LocalURLPrefix = pdf.AssetURLPrefix
+	return rewriteChapterImages(ctx, cfg, chapters, chapterFiles, options, logger)
+}
+
+// rewriteChapterImages runs one image pass over a copy of chapters with the
+// given options, resolving each chapter's images against its own directory
+// and bounding them by the book root, exactly as the pipeline resolved them.
+// Chapters without a source file (the glossary appendix) are left alone.
+func rewriteChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []renderer.ChapterHTML, chapterFiles []string, options utils.ImageProcessingOptions, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
+	options.ContainmentRoot = cfg.BaseDir()
+	options.Context = ctx
+	options.Logger = logger
+	// The chapter pipeline already reported every image it could not find;
+	// this pass must not report each one again.
+	options.QuietUnresolved = true
+
+	out := slices.Clone(chapters)
 	sem := make(chan struct{}, computeMaxConcurrency(0))
 	var wg sync.WaitGroup
-	for i := range embedded {
+	for i := range out {
 		if i >= len(chapterFiles) || chapterFiles[i] == "" {
 			continue
 		}
@@ -45,41 +67,19 @@ func embedChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []
 		wg.Go(func() {
 			defer func() { <-sem }()
 			chapterDir := filepath.Dir(cfg.ResolvePath(chapterFiles[i]))
-			content, err := utils.ProcessImagesWithOptions(embedded[i].Content, chapterDir, options)
+			content, err := utils.ProcessImagesWithOptions(out[i].Content, chapterDir, options)
 			if err != nil {
 				if logger != nil {
-					logger.Warn("failed to embed chapter images", slog.String("file", chapterFiles[i]), slog.Any("error", err))
+					logger.Warn("failed to process chapter images", slog.String("file", chapterFiles[i]), slog.Any("error", err))
 				}
 				return
 			}
-			embedded[i].Content = content
+			out[i].Content = content
 		})
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return embedded, nil
-}
-
-// dropMessagesHandler is a slog.Handler that discards records with one
-// specific message and passes everything else through.
-type dropMessagesHandler struct {
-	slog.Handler
-	drop string
-}
-
-func (h dropMessagesHandler) Handle(ctx context.Context, r slog.Record) error {
-	if r.Message == h.drop {
-		return nil
-	}
-	return h.Handler.Handle(ctx, r)
-}
-
-func (h dropMessagesHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return dropMessagesHandler{Handler: h.Handler.WithAttrs(attrs), drop: h.drop}
-}
-
-func (h dropMessagesHandler) WithGroup(name string) slog.Handler {
-	return dropMessagesHandler{Handler: h.Handler.WithGroup(name), drop: h.drop}
+	return out, nil
 }

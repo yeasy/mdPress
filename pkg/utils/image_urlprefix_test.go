@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,5 +67,34 @@ func TestProcessImagesLocalURLPrefix(t *testing.T) {
 	}
 	if !strings.Contains(out, `src="/p/local.png"`) {
 		t.Errorf("expected chapter-relative asset URL: %s", out)
+	}
+}
+
+// QuietUnresolved silences only the missing-image warning: a second pass over
+// HTML an earlier pass already checked must not report each broken image
+// again, but a new problem (an image that exists and cannot be embedded) is
+// still reported.
+func TestProcessImagesQuietUnresolved(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "empty.png"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := `<img src="missing.png"><img src="empty.png">`
+	for _, quiet := range []bool{false, true} {
+		var logs strings.Builder
+		logger := slog.New(slog.NewTextHandler(&logs, nil))
+		if _, err := ProcessImagesWithOptions(in, dir, ImageProcessingOptions{
+			EmbedLocalAsBase64: true,
+			Logger:             logger,
+			QuietUnresolved:    quiet,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(logs.String(), "missing.png"); got == quiet {
+			t.Errorf("QuietUnresolved=%v: missing-image warning logged = %v\n%s", quiet, got, logs.String())
+		}
+		if !strings.Contains(logs.String(), "empty.png") {
+			t.Errorf("QuietUnresolved=%v: the embed failure must still be reported\n%s", quiet, logs.String())
+		}
 	}
 }

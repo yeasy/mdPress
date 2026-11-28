@@ -272,6 +272,12 @@ type ImageProcessingOptions struct {
 	// example on Ctrl+C) aborts in-flight transfers and pending retries, and
 	// no new download starts. Nil means context.Background().
 	Context context.Context
+	// QuietUnresolved suppresses the warning for a local image that cannot be
+	// found or resolves outside ContainmentRoot. It is meant for a second pass
+	// over HTML whose images an earlier pass already reported, so each broken
+	// reference is reported once rather than once per pass. Other warnings
+	// (an image that exists but cannot be embedded) are still logged.
+	QuietUnresolved bool
 }
 
 // ImageToBase64 converts an image file to a base64 data URI.
@@ -611,7 +617,7 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 			// Silence here is how a broken image reaches the reader: the <img>
 			// tag looks right in view-source and nothing in the build says
 			// otherwise.
-			if options.Logger != nil {
+			if options.Logger != nil && !options.QuietUnresolved {
 				reason := "file not found"
 				switch {
 				case targetPath == "" && isRootedImagePath(decodedSrc):

@@ -363,15 +363,7 @@ func (g *Glossary) RenderHTML() string {
 		return ""
 	}
 	g.prepare()
-
-	// Sort terms alphabetically.
-	order := make([]int, len(g.Terms))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		return compareNames(g.Terms[a].Name, g.Terms[b].Name)
-	})
+	order := g.sortedOrder()
 
 	// No <h1> here: every consumer renders the chapter title itself (the
 	// PDF/HTML templates from ChapterHTML.Title, ePub and the site by
@@ -390,6 +382,41 @@ func (g *Glossary) RenderHTML() string {
 	b.WriteString("</div>\n")
 
 	return b.String()
+}
+
+// RenderMarkdown renders the glossary appendix as Markdown, for backends that
+// build from each chapter's Markdown (Typst): a level-1 heading with the
+// given title, as authored chapters open with, so an outline places the
+// appendix beside the chapters rather than inside the last one; then one
+// paragraph per term, "**Name**: definition", in the order RenderHTML uses.
+// It returns "" when there are no terms.
+func (g *Glossary) RenderMarkdown(title string) string {
+	if g == nil || len(g.Terms) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("# " + title + "\n\n")
+	for _, i := range g.sortedOrder() {
+		term := g.Terms[i]
+		b.WriteString("**" + strings.TrimSpace(term.Name) + "**")
+		if def := strings.TrimSpace(term.Definition); def != "" {
+			b.WriteString(": " + def)
+		}
+		b.WriteString("\n\n")
+	}
+	return b.String()
+}
+
+// sortedOrder returns the indexes of g.Terms in alphabetical order.
+func (g *Glossary) sortedOrder() []int {
+	order := make([]int, len(g.Terms))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return compareNames(g.Terms[a].Name, g.Terms[b].Name)
+	})
+	return order
 }
 
 // compareNames orders term names case-insensitively, then byte-wise, so the

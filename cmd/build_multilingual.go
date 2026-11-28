@@ -60,6 +60,12 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 // programs.
 func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger) error {
 	summaries := make([]languageBuildSummary, 0, len(langs))
+	// Every language prints its own PDF; print them all in one Chrome.
+	var shared buildResources
+	if containsBuildFormat(formats, "pdf") {
+		shared.PDFBrowser = startSharedPDFBrowser(ctx, len(langs), logger)
+		defer shared.PDFBrowser.Close()
+	}
 	for _, lang := range langs {
 		langDir := filepath.Join(rootDir, lang.Dir)
 		logger.Info("building language variant", slog.String("name", lang.Name), slog.String("dir", langDir))
@@ -94,7 +100,7 @@ func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.Lan
 		if err != nil {
 			return fmt.Errorf("resolve output for language %s: %w", lang.Dir, err)
 		}
-		if err := executeBuildForConfig(ctx, langCfg, formats, langOutputOverride, langSiteDir, logger); err != nil {
+		if err := executeBuildWithResources(ctx, langCfg, formats, langOutputOverride, langSiteDir, logger, shared); err != nil {
 			return fmt.Errorf("failed to build language %s: %w", lang.Dir, err)
 		}
 		summaries = append(summaries, languageBuildSummary{
@@ -226,12 +232,22 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	return nil
 }
 
+// defaultLanguageTarget is where the landing page sends a visitor: the first
+// language's site when one was built, otherwise its single-file HTML.
+//
+// The landing page is the root of the output tree, so it is what a web
+// server or `mdpress serve` shows first. The site is the browsable edition —
+// per-page navigation, search, the language switcher on every page — while
+// the single-file HTML is an offline/download artifact with every image
+// inlined. Preferring the single-file HTML whenever it existed sent everyone
+// who opened a deployed `--format site,html` build to a multi-megabyte page
+// instead of the site.
 func defaultLanguageTarget(landingDir string, summaries []languageBuildSummary) string {
 	if len(summaries) == 0 {
 		return ""
 	}
 	for _, summary := range summaries {
-		for _, key := range singleFileOutputPreference {
+		for _, key := range siteOutputPreference {
 			if target, ok := summary.Outputs[key]; ok {
 				rel, err := filepath.Rel(landingDir, target)
 				if err == nil {

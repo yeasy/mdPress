@@ -66,7 +66,7 @@ $ ./plugins/reading-time --mdpress-info
 可选的布尔字段 `persistent` 用于启用[常驻模式](#常驻模式)：
 
 ```
-✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s))
+✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s), one process per hook call)
 ```
 
 如果调用失败、超时或没有输出 JSON，mdPress 会回退到版本 `0.1.0` 和空描述。

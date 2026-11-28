@@ -14,7 +14,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
-	"github.com/yeasy/mdpress/internal/glossary"
+	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/toc"
@@ -185,6 +185,19 @@ func printCanceledBuildOutputs(baseOutput, siteDir string, completed []string) {
 }
 
 func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
+	return executeBuildWithResources(ctx, cfg, formats, outputOverride, siteDir, logger, buildResources{})
+}
+
+// buildResources are expensive helpers a caller building several books in a
+// row (one per language) shares between them. The zero value shares nothing.
+type buildResources struct {
+	// PDFBrowser, when set, is the Chrome every PDF is printed in instead of
+	// one started per PDF. The caller owns it.
+	PDFBrowser *pdf.Browser
+}
+
+// executeBuildWithResources is executeBuildForConfig with shared resources.
+func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger, shared buildResources) error {
 	logger.Info("configuration loaded",
 		slog.String("title", cfg.Book.Title),
 		slog.String("author", cfg.Book.Author),
@@ -260,22 +273,34 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	// The cover HTML is passed as the content payload so plugins can inspect it.
 	hook(plugin.PhaseBeforeRender, coverHTML)
 
-	// The PDF and the standalone HTML are single self-contained documents;
-	// they share one copy of the chapters with links and images resolved for
-	// that. The other formats take the chapters as processed.
-	var singlePageParts *renderer.RenderParts
-	if needsSingleDocument(formats) {
-		singlePageChapters, err := book.singleDocumentChapters(ctx, cfg, logger)
+	// The PDF and the standalone HTML are single documents: cross-chapter
+	// links point inside the document. The standalone HTML embeds its local
+	// images; the PDF has Chrome load them from the book root. The other
+	// formats take the chapters as processed.
+	var singlePageParts, pdfParts *renderer.RenderParts
+	singleDocParts := func(chapters []renderer.ChapterHTML) *renderer.RenderParts {
+		return &renderer.RenderParts{
+			CoverHTML:    coverHTML,
+			TOCHTML:      tocHTML,
+			ChaptersHTML: chapters,
+			CustomCSS:    customCSS,
+		}
+	}
+	if containsBuildFormat(formats, "html") {
+		chapters, err := book.singleDocumentChapters(ctx, cfg, logger)
 		if err != nil {
 			progress.Fail()
 			return buildCanceledOr(ctx, err)
 		}
-		singlePageParts = &renderer.RenderParts{
-			CoverHTML:    coverHTML,
-			TOCHTML:      tocHTML,
-			ChaptersHTML: singlePageChapters,
-			CustomCSS:    customCSS,
+		singlePageParts = singleDocParts(chapters)
+	}
+	if containsBuildFormat(formats, "pdf") {
+		chapters, err := book.pdfDocumentChapters(ctx, cfg, logger)
+		if err != nil {
+			progress.Fail()
+			return buildCanceledOr(ctx, err)
 		}
+		pdfParts = singleDocParts(chapters)
 	}
 
 	// Invoke the AfterRender hook after HTML assembly is complete.
@@ -298,6 +323,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 		Config:          cfg,
 		Theme:           orchestrator.Theme,
 		SinglePageParts: singlePageParts,
+		PDFParts:        pdfParts,
 		ChaptersHTML:    book.Chapters,
 		ChapterFiles:    book.ChapterFiles,
 		ChapterMarkdown: book.ChapterMarkdown,
@@ -308,6 +334,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 		// necessary there.
 		SharesOutputDir: len(formats) > 1,
 		Logger:          logger,
+		PDFBrowser:      shared.PDFBrowser,
 	}
 	if err := writeBuildOutputs(ctx, buildCtx, baseOutput, formats, progress, logger); err != nil {
 		return err
@@ -371,7 +398,7 @@ func assembleBook(ctx context.Context, orchestrator *buildOrchestrator) (*builtB
 		Issues:          result.Issues,
 	}
 	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
-		book.appendGlossary(orchestrator.Gloss.RenderHTML(), renderGlossaryMarkdown(orchestrator.Gloss))
+		book.appendGlossary(orchestrator.Gloss.RenderHTML(), orchestrator.Gloss.RenderMarkdown(glossaryChapterTitle))
 	}
 	return book, nil
 }
@@ -401,16 +428,18 @@ func (b *builtBook) appendGlossary(glossaryHTML, glossaryMarkdown string) {
 }
 
 // singleDocumentChapters returns the chapters as one self-contained document
-// (the standalone HTML and the PDF) needs them: cross-chapter links point
-// inside the document and local images are embedded as data URIs.
+// (the standalone HTML) needs them: cross-chapter links point inside the
+// document and local images are embedded as data URIs.
 func (b *builtBook) singleDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
 	return embedChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
 }
 
-// needsSingleDocument reports whether any requested format is built from the
-// single self-contained document.
-func needsSingleDocument(formats []string) bool {
-	return containsBuildFormat(formats, "pdf") || containsBuildFormat(formats, "html")
+// pdfDocumentChapters returns the chapters as the PDF's single document needs
+// them: cross-chapter links point inside the document and local images are
+// URLs on the PDF generator's local server, which serves the book root (see
+// pdfAssetChapterImages).
+func (b *builtBook) pdfDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
+	return pdfAssetChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
 }
 
 // buildCanceledOr reports the cancellation when ctx is done, and err otherwise:
@@ -420,30 +449,6 @@ func buildCanceledOr(ctx context.Context, err error) error {
 		return canceled
 	}
 	return err
-}
-
-// renderGlossaryMarkdown renders the glossary appendix as Markdown, one
-// paragraph per term in the alphabetical order Glossary.RenderHTML uses. It
-// opens with a level-1 heading, as authored chapters do, so the Typst outline
-// places the appendix beside the chapters rather than inside the last one.
-func renderGlossaryMarkdown(g *glossary.Glossary) string {
-	if g == nil || len(g.Terms) == 0 {
-		return ""
-	}
-	terms := slices.Clone(g.Terms)
-	slices.SortFunc(terms, func(a, b glossary.Term) int {
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	})
-	var md strings.Builder
-	md.WriteString("# " + glossaryChapterTitle + "\n\n")
-	for _, term := range terms {
-		md.WriteString("**" + strings.TrimSpace(term.Name) + "**")
-		if def := strings.TrimSpace(term.Definition); def != "" {
-			md.WriteString(": " + def)
-		}
-		md.WriteString("\n\n")
-	}
-	return md.String()
 }
 
 // renderBookTOC renders the printed table of contents, or "" when the book

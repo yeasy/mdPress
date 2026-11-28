@@ -34,10 +34,15 @@ const (
 type buildContext struct {
 	Config *config.BookConfig
 	Theme  *theme.Theme
-	// SinglePageParts is the single self-contained document the PDF and the
-	// standalone HTML are rendered from, with images embedded. It is nil when
-	// neither format was requested.
+	// SinglePageParts is the single self-contained document the standalone
+	// HTML is rendered from, with images embedded. It is nil when html was
+	// not requested.
 	SinglePageParts *renderer.RenderParts
+	// PDFParts is the single document the PDF is rendered from. Its local
+	// images are pdf.AssetURLPrefix URLs that the PDF generator serves from
+	// the book root rather than embedded copies. It is nil when pdf was not
+	// requested.
+	PDFParts *renderer.RenderParts
 	// ChaptersHTML, ChapterFiles and ChapterMarkdown are aligned by index.
 	// Local images in ChaptersHTML are file references.
 	ChaptersHTML    []renderer.ChapterHTML
@@ -57,6 +62,9 @@ type buildContext struct {
 	// sibling format's files alone).
 	SharesOutputDir bool
 	Logger          *slog.Logger
+	// PDFBrowser, when set, is a running Chrome shared by every PDF of the
+	// build (see startSharedPDFBrowser). Nil starts one per PDF.
+	PDFBrowser *pdf.Browser
 }
 
 // formatBuilder generates output in a specific format.
@@ -107,7 +115,7 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	if err != nil {
 		return fmt.Errorf("failed to create HTML renderer: %w", err)
 	}
-	parts := bc.SinglePageParts
+	parts := bc.PDFParts
 	fullHTML, err := htmlRenderer.Render(parts)
 	if err != nil {
 		return fmt.Errorf("failed to assemble HTML: %w", err)
@@ -149,6 +157,8 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		pdf.WithPageSize(pageWidth, pageHeight),
 		pdf.WithPrintBackground(true),
 		pdf.WithMetadata(pdfDocumentMetadata(bc.Config)),
+		// Local images are served from the book root (see PDFParts).
+		pdf.WithAssetRoot(bc.Config.BaseDir()),
 	}
 	if headerTmpl != "" {
 		marginOpts = append(marginOpts, pdf.WithHeaderTemplate(headerTmpl))
@@ -193,12 +203,38 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	taggedPDF := bc.Config.Output.TaggedPDF == nil || *bc.Config.Output.TaggedPDF
 	marginOpts = append(marginOpts, pdf.WithTaggedPDF(taggedPDF))
 
+	if bc.PDFBrowser != nil {
+		bc.Logger.Debug("printing PDF in the shared Chrome")
+		marginOpts = append(marginOpts, pdf.WithBrowser(bc.PDFBrowser))
+	}
+
 	pdfGen := pdf.NewGenerator(marginOpts...)
 	if err := pdfGen.Generate(ctx, fullHTML, outputPath); err != nil {
 		return fmt.Errorf("failed to generate PDF: %w", err)
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "PDF"), slog.String("path", outputPath))
 	return nil
+}
+
+// startPDFBrowser starts Chrome; a variable so tests can observe it.
+var startPDFBrowser = pdf.StartBrowser
+
+// startSharedPDFBrowser starts one Chrome for a build that prints n PDFs, so
+// it is paid for once instead of n times (about a second and a few hundred
+// MB each). It returns nil when one PDF or none is printed, or when Chrome
+// cannot be started: each PDF then starts its own browser as usual, and that
+// is where a missing or broken Chrome is reported. The caller must Close a
+// non-nil result.
+func startSharedPDFBrowser(ctx context.Context, n int, logger *slog.Logger) *pdf.Browser {
+	if n < 2 {
+		return nil
+	}
+	b, err := startPDFBrowser(ctx, defaultPDFTimeout)
+	if err != nil {
+		logger.Debug("could not start a shared Chrome; each PDF starts its own", slog.Any("error", err))
+		return nil
+	}
+	return b
 }
 
 // pdfDocumentMetadata maps book metadata onto the PDF /Info dictionary.
@@ -589,6 +625,9 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// generator derives its own reader-friendly stylesheet from the theme.
 	epubGen.SetCSS(bc.CustomCSS)
 	epubGen.SetTheme(bc.Theme)
+	// Remote images are downloaded while packaging; an interrupted build
+	// must not keep waiting on them.
+	epubGen.SetContext(ctx)
 	// Cross-chapter .md links must point at the packaged .xhtml documents;
 	// the raw chapter HTML still carries the Markdown hrefs.
 	epubChapters := rewriteChapterLinksForEpub(bc.ChaptersHTML, bc.ChapterFiles)

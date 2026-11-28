@@ -5,6 +5,7 @@ package output
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -85,6 +86,8 @@ type EpubGenerator struct {
 	// thm is the active document theme; when set the generator can derive
 	// EPUB-appropriate CSS from it (reader-friendly, literal values).
 	thm *theme.Theme
+	// ctx bounds remote image downloads; nil means context.Background().
+	ctx context.Context
 }
 
 type epubAsset struct {
@@ -105,6 +108,8 @@ type epubAssetCollector struct {
 	// across chapters otherwise paid DownloadImage's retry delay once per
 	// reference.
 	failedRemote map[string]bool
+	// ctx bounds remote image downloads.
+	ctx context.Context
 }
 
 // NewEpubGenerator creates an ePub generator.
@@ -133,6 +138,13 @@ func (g *EpubGenerator) SetTheme(thm *theme.Theme) {
 // directories is used as the containment base.
 func (g *EpubGenerator) SetBookRoot(root string) {
 	g.bookRoot = root
+}
+
+// SetContext bounds the remote image downloads Generate performs: once ctx
+// is canceled (for example on Ctrl+C) in-flight transfers and pending retries
+// stop and Generate returns ctx's error instead of waiting on the network.
+func (g *EpubGenerator) SetContext(ctx context.Context) {
+	g.ctx = ctx
 }
 
 // AddChapter appends a chapter.
@@ -1416,7 +1428,12 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 		return nil, nil, fmt.Errorf("create temporary EPUB asset directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(remoteTempDir) }()
+	ctx := g.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	collector := &epubAssetCollector{
+		ctx:          ctx,
 		cache:        make(map[string]*epubAsset),
 		failedRemote: make(map[string]bool),
 	}
@@ -1540,7 +1557,7 @@ func (c *epubAssetCollector) assetForSource(src string, sourceDir string, contai
 	if c.failedRemote[src] {
 		return nil, false, nil
 	}
-	key, asset, err := buildImageAssetFromSource(src, sourceDir, containBase, remoteTempDir, c.nextIndex)
+	key, asset, err := buildImageAssetFromSource(c.ctx, src, sourceDir, containBase, remoteTempDir, c.nextIndex)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1558,14 +1575,19 @@ func (c *epubAssetCollector) assetForSource(src string, sourceDir string, contai
 	return asset, true, nil
 }
 
-func buildImageAssetFromSource(src string, sourceDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
+func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
 	if strings.HasPrefix(src, "data:") {
 		asset, err := buildDataURIImageAsset(src, index)
 		return "data:" + src, asset, err
 	}
 	if utils.IsRemoteURL(src) {
-		asset, err := buildRemoteImageAsset(src, remoteTempDir, index)
+		asset, err := buildRemoteImageAsset(ctx, src, remoteTempDir, index)
 		if err != nil {
+			// A canceled build is not a missing image: stop instead of
+			// warning about every remaining one.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", nil, ctxErr
+			}
 			// An unreachable host, a proxy, an offline CI runner or a hotlinked
 			// image whose server is down used to fail the whole ePub build while
 			// pdf/html/site built the same sources fine. Degrade like the local
@@ -1754,12 +1776,12 @@ func buildFileImageAsset(src string, index int) (*epubAsset, error) {
 	return buildImageAssetFromBytes(data, src, mediaType, index), nil
 }
 
-func buildRemoteImageAsset(src string, remoteTempDir string, index int) (*epubAsset, error) {
+func buildRemoteImageAsset(ctx context.Context, src string, remoteTempDir string, index int) (*epubAsset, error) {
 	if remoteTempDir == "" {
 		return nil, errors.New("temporary directory for remote EPUB assets is not available")
 	}
 
-	localPath, err := utils.DownloadImage(src, remoteTempDir)
+	localPath, err := utils.DownloadImageContext(ctx, src, remoteTempDir)
 	if err != nil {
 		return nil, fmt.Errorf("download remote image %q: %w", src, err)
 	}

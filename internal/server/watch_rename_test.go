@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // startWatchedProject starts the fsnotify watcher on a fresh project and
@@ -31,8 +30,8 @@ func startWatchedProject(t *testing.T, setup func(dir string)) (string, *atomic.
 	t.Cleanup(cancel)
 	go srv.watchFilesWithFsnotify(ctx)
 
-	editUntilRebuild(t, mdPath, &builds, 0)
-	time.Sleep(2 * debounceInterval)
+	editUntilRebuild(t, srv, mdPath, &builds, 0)
+	waitBuildsSettled(t, &builds)
 	return watchDir, &builds
 }
 
@@ -62,7 +61,7 @@ func TestWatchFsnotify_DirectoryRenameTriggersRebuild(t *testing.T) {
 			if err := os.Rename(filepath.Join(watchDir, name), outside); err != nil {
 				t.Fatalf("rename failed: %v", err)
 			}
-			waitForCondition(t, 5*time.Second, func() bool { return builds.Load() > prev }, "rebuild after moving a chapter directory")
+			waitForCondition(t, eventTimeout, func() bool { return builds.Load() > prev }, "rebuild after moving a chapter directory")
 		})
 	}
 }
@@ -100,5 +99,5 @@ func TestWatchFsnotify_BookJSONTriggersRebuild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(watchDir, "book.json"), []byte(`{"title":"b"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	waitForCondition(t, 5*time.Second, func() bool { return builds.Load() > prev }, "rebuild after editing book.json")
+	waitForCondition(t, eventTimeout, func() bool { return builds.Load() > prev }, "rebuild after editing book.json")
 }

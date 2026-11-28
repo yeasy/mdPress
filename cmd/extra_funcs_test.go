@@ -189,6 +189,18 @@ func TestDefaultLanguageTarget(t *testing.T) {
 	if got == "" {
 		t.Error("expected non-empty target when html output present")
 	}
+
+	// With both, the landing page (the root of a deployed tree) opens the
+	// site, the browsable edition, rather than the single-file download.
+	both := []languageBuildSummary{
+		{Name: "English", Dir: "en", Outputs: map[string]string{
+			"html": filepath.Join("/landing", "en", "book.html"),
+			"site": filepath.Join("/landing", "en", "index.html"),
+		}},
+	}
+	if got := defaultLanguageTarget("/landing", both); got != "en/index.html" {
+		t.Errorf("defaultLanguageTarget with site and html = %q, want the site en/index.html", got)
+	}
 }
 
 // ---------------------------------------------------------------------------
