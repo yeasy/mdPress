@@ -13,7 +13,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -407,21 +406,21 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// requires fully-qualified URLs, so the file is only written when the
 	// public base URL of the site is configured via output.site_url.
 	if len(flatPages) > 0 && hasSitemap {
-		lastMod := time.Now().Format("2006-01-02")
 		var sm strings.Builder
 		sm.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 		sm.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
 		// <loc> is the same string the page declares as canonical and og:url.
-		fmt.Fprintf(&sm, "  <url><loc>%s</loc><lastmod>%s</lastmod><priority>1.0</priority></url>\n",
-			template.HTMLEscapeString(g.canonicalURL("")), lastMod)
+		// The root serves the first chapter, so it shares that page's date.
+		fmt.Fprintf(&sm, "  <url><loc>%s</loc>%s<priority>1.0</priority></url>\n",
+			template.HTMLEscapeString(g.canonicalURL("")), g.sitemapLastMod(flatPages[0]))
 		for i, page := range flatPages {
 			// The first chapter is what index.html serves, so listing its own
 			// URL as well would submit the same page to crawlers twice.
 			if i == 0 {
 				continue
 			}
-			fmt.Fprintf(&sm, "  <url><loc>%s</loc><lastmod>%s</lastmod></url>\n",
-				template.HTMLEscapeString(g.canonicalURL(page.Filename)), lastMod)
+			fmt.Fprintf(&sm, "  <url><loc>%s</loc>%s</url>\n",
+				template.HTMLEscapeString(g.canonicalURL(page.Filename)), g.sitemapLastMod(page))
 		}
 		sm.WriteString("</urlset>\n")
 		if err := os.WriteFile(filepath.Join(outputDir, "sitemap.xml"), []byte(sm.String()), 0o644); err != nil {
@@ -848,6 +847,33 @@ func (g *SiteGenerator) canonicalURL(filename string) string {
 		return base + "/"
 	}
 	return base + "/" + escapeURLPath(filename)
+}
+
+// sitemapLastMod returns the <lastmod> element for a page, or "" to omit it.
+//
+// It used to be the build date for every page, so each rebuild told crawlers
+// the whole site had changed and two builds of the same sources differed.
+// SOURCE_DATE_EPOCH wins when set (reproducible builds); otherwise the date is
+// when the page's Markdown source last changed. A page with no source on disk
+// (the generated glossary) gets no <lastmod>, which the protocol allows,
+// rather than a date that is not true.
+func (g *SiteGenerator) sitemapLastMod(page SiteChapter) string {
+	const element = "<lastmod>%s</lastmod>"
+	if t, ok := sourceDateEpoch(); ok {
+		return fmt.Sprintf(element, t.Format("2006-01-02"))
+	}
+	src := strings.TrimSpace(page.SourcePath)
+	if src == "" || g.BookRoot == "" {
+		return ""
+	}
+	if !filepath.IsAbs(src) {
+		src = filepath.Join(g.BookRoot, filepath.FromSlash(src))
+	}
+	info, err := os.Stat(src)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return fmt.Sprintf(element, info.ModTime().UTC().Format("2006-01-02"))
 }
 
 // escapeURLPath percent-encodes each segment of a slash-separated path the

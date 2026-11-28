@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/yeasy/mdpress/internal/colorutil"
 	"github.com/yeasy/mdpress/internal/katex"
@@ -435,7 +434,7 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	if g.meta.Description != "" {
 		fmt.Fprintf(&b, "    <dc:description>%s</dc:description>\n", utils.EscapeXML(g.meta.Description))
 	}
-	fmt.Fprintf(&b, "    <meta property=\"dcterms:modified\">%s</meta>\n", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
+	fmt.Fprintf(&b, "    <meta property=\"dcterms:modified\">%s</meta>\n", buildTime().Format("2006-01-02T15:04:05Z"))
 	if coverAsset != nil {
 		b.WriteString("    <meta name=\"cover\" content=\"cover-image\"/>\n")
 	}

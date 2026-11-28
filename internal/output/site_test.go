@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestSiteGeneratorIndexPage verifies that index.html renders the first chapter
@@ -1109,9 +1108,10 @@ func TestSiteGeneratorSitemapAndSearchIndex(t *testing.T) {
 	if strings.Contains(sitemapContent, `<loc>ch1.html</loc>`) {
 		t.Error("sitemap.xml must not contain relative <loc> entries")
 	}
-	lastMod := fmt.Sprintf("<lastmod>%s</lastmod>", time.Now().Format("2006-01-02"))
-	if !strings.Contains(sitemapContent, lastMod) {
-		t.Errorf("sitemap.xml should contain %s", lastMod)
+	// No chapter has a source file on disk, so no page has a true
+	// modification date to report; the build date is not one.
+	if strings.Contains(sitemapContent, "<lastmod>") {
+		t.Errorf("sitemap.xml must not invent a <lastmod> for pages without a source:\n%s", sitemapContent)
 	}
 	if !strings.Contains(sitemapContent, `</urlset>`) {
 		t.Error("sitemap.xml should close with </urlset>")
