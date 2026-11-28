@@ -87,3 +87,13 @@ both via `style.header`/`style.footer` (see the
 [configuration reference](../reference/configuration.md)). The new `output.tagged_pdf`
 option defaults to `true` (accessible tagged PDF); set it to `false` for noticeably
 smaller files.
+
+## ePub Validity
+
+Bookstores (Apple Books, Kobo, Google Play Books) run the W3C validator, [epubcheck](https://www.w3.org/publishing/epubcheck/), on every upload, and markup that browsers accept is not all valid EPUB. mdPress rewrites what EPUB 3 rejects, so the book you write for the web also passes as an ePub:
+
+- **Obsolete presentational HTML becomes CSS.** `<div align="center">`, `<img align="right" hspace="8">`, `<td valign="top" nowrap>`, `<table border="1" cellspacing="0" bgcolor="#eee">`, `<center>`, `<font color="red">`, `<tt>`, `<strike>` and `<a name="…">` are converted to equivalent styles and elements. Any `style` you wrote yourself still wins.
+- **Remote content is packaged or turned into a link.** Remote images are downloaded into the book. One that cannot be downloaded becomes a link to it, because EPUB forbids remote images. Remote `<audio>`/`<video>` in an EPUB core format (MP3, AAC, Ogg, Opus, MP4, WebM) stays and is declared in the manifest. Remote `<iframe>`, `<embed>`, `<object>` and other media formats become links.
+- **Links never point at missing anchors.** A link to an anchor that does not exist in the target chapter (most often the chapter's own `# Title`, which the book's chapter title replaces) lands at the top of that chapter instead.
+
+The project's CI builds a fixture book full of these constructs, plus this manual, and fails on any epubcheck error or warning. To check your own book, run `epubcheck book.epub`. Install it with `brew install epubcheck`, or download it from the [W3C releases page](https://github.com/w3c/epubcheck/releases).

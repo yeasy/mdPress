@@ -1,0 +1,21 @@
+book:
+  title: "Torture Test & <Edge> Cases"
+  subtitle: "C++ // Go"
+  author: "Ann O'Neil & 张三"
+  version: "1.0"
+  language: "zh-CN"
+  description: "Every ePub feature at once"
+  cover:
+    image: images/cover.png
+chapters:
+  - title: 引言
+    file: README.md
+  - title: 第一章 基础
+    file: 第一章/basics.md
+    sections:
+      - title: Nested deep
+        file: 第一章/deep.md
+  - title: Part Two
+    file: part2/README.md
+  - title: Legacy
+    file: part2/legacy.md

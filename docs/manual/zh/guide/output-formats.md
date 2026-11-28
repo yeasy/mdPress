@@ -81,3 +81,13 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 默认情况下 PDF 页脚是居中页码，且没有页眉；可通过 `style.header`/`style.footer`
 自定义（见[配置参考](../reference/configuration.md)）。新的 `output.tagged_pdf`
 选项默认 `true`（生成可访问的带标签 PDF）；设为 `false` 可显著减小文件体积。
+
+## ePub 合规性
+
+各大书店（Apple Books、Kobo、Google Play 图书）会对每次上传运行 W3C 校验器 [epubcheck](https://www.w3.org/publishing/epubcheck/)，而浏览器能接受的标记并不都是合法的 EPUB。mdPress 会改写 EPUB 3 拒绝的内容，让你为网页写的书同样能作为 ePub 通过校验：
+
+- **过时的表现型 HTML 转为 CSS。** `<div align="center">`、`<img align="right" hspace="8">`、`<td valign="top" nowrap>`、`<table border="1" cellspacing="0" bgcolor="#eee">`、`<center>`、`<font color="red">`、`<tt>`、`<strike>` 和 `<a name="…">` 会被转换为等效的样式和元素。你自己写的 `style` 依然优先。
+- **远程内容会被打包，或转为链接。** 远程图片会下载进书中。无法下载的图片会变成指向原地址的链接，因为 EPUB 禁止远程图片。EPUB 核心格式（MP3、AAC、Ogg、Opus、MP4、WebM）的远程 `<audio>`/`<video>` 会保留，并在 manifest 中声明。远程的 `<iframe>`、`<embed>`、`<object>` 以及其他媒体格式会转为链接。
+- **链接不会指向不存在的锚点。** 如果链接指向目标章节中不存在的锚点（最常见的是该章自己的 `# 标题`，它会被书中的章节标题取代），会改为跳到该章开头。
+
+项目 CI 会构建一本包含上述所有写法的测试书以及本手册，只要 epubcheck 报出任何错误或警告就判为失败。要检查你自己的书，运行 `epubcheck book.epub`。可以用 `brew install epubcheck` 安装，或从 [W3C 发布页](https://github.com/w3c/epubcheck/releases) 下载。
