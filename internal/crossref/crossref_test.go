@@ -392,37 +392,26 @@ func TestRegisterSectionDeepNesting(t *testing.T) {
 	}
 }
 
-// TestRegisterDuplicateSection tests idempotency of registering the same section ID twice
+// TestRegisterDuplicateSection pins that a repeated section ID is a distinct
+// heading elsewhere in the book: it is numbered like any other heading (so the
+// sections after it keep their numbers), while the ID keeps resolving to its
+// first registration when no chapter is given.
 func TestRegisterDuplicateSection(t *testing.T) {
 	r := NewResolver()
 
-	// First registration
 	r.RegisterSection("intro", "简介", 1)
 	ref1, _ := r.Resolve("intro")
 
-	// Second registration with same ID (should be ignored)
 	r.RegisterSection("intro", "修改后的简介", 1)
 	ref2, _ := r.Resolve("intro")
 
-	// ID and number should remain unchanged
-	if ref1.ID != ref2.ID {
-		t.Error("duplicate registration should keep the same ID")
+	if ref1 != ref2 || ref2.Title != "简介" || ref2.Number != 1 {
+		t.Errorf("repeated ID should keep resolving to the first section, got %+v", ref2)
 	}
 
-	if ref1.Number != ref2.Number {
-		t.Errorf("duplicate registration should keep the same number: got %d, then %d", ref1.Number, ref2.Number)
-	}
-
-	// Title should retain the original value (not updated)
-	if ref2.Title != "简介" {
-		t.Errorf("duplicate registration should not update title: got %q, want %q", ref2.Title, "简介")
-	}
-
-	// Total count should only increment once
 	r.RegisterSection("ch2", "第二章", 1)
-	ref3, _ := r.Resolve("ch2")
-	if ref3.Number != 2 {
-		t.Errorf("new section number should be 2, got %d", ref3.Number)
+	if ref3, _ := r.Resolve("ch2"); ref3.Number != 3 {
+		t.Errorf("third level-1 heading should be number 3, got %d", ref3.Number)
 	}
 }
 
