@@ -158,61 +158,46 @@ func processAlerts(html string) string {
 var mermaidPattern = regexp.MustCompile(
 	`<pre[^>]*><code[^>]*class="[^"]*language-mermaid[^"]*"[^>]*>([\s\S]*?)</code></pre>`)
 
+// htmlTagPattern matches one HTML tag. Inside rendered code every literal '<'
+// is escaped, so any tag there is highlighting markup, not diagram text.
+var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
+
 // processMermaid converts mermaid code blocks to <div class="mermaid"> elements
 // for client-side rendering by the Mermaid JS library.
+//
+// The diagram source is recovered as plain text (highlighting markup removed,
+// entities decoded) and written back HTML-escaped. Mermaid reads the
+// element's textContent, which the browser has already decoded, so escaped
+// markup parses correctly; emitting raw text instead corrupts the DOM — a
+// class diagram's `<<interface>>` is parsed as an HTML tag and swallowed.
+//
+// Escaping is also the whole of the safety story, and it is complete: escaped
+// text is inert, so if Mermaid fails to load the reader sees the diagram
+// source, never markup. When Mermaid does load, every initialization in
+// mdpress uses securityLevel:'strict', which sanitizes labels and disables
+// click handlers. The regex "sanitizer" that used to run here protected
+// nothing beyond that and corrupted diagrams: its event-handler pattern read
+// "Note over A: set online = true" as an onfoo= attribute and cut it to
+// "set".
 func processMermaid(html string) string {
-	return mermaidPattern.ReplaceAllStringFunc(html, func(match string) string {
-		parts := mermaidPattern.FindStringSubmatch(match)
-		if len(parts) < 2 {
-			return match
-		}
-		// Unescape to normalize and sanitize the diagram source, then escape it
-		// again on the way out.
-		//
-		// Mermaid reads the element's textContent, which the browser has
-		// already decoded from entities, so escaped markup parses correctly.
-		// Emitting the raw text instead corrupts the DOM: a class diagram's
-		// `<<interface>>` is parsed as an HTML tag and swallowed, taking the
-		// annotation — and the diagram's validity — with it.
-		//
-		// Primary XSS protection is Mermaid's securityLevel:'strict' mode.
-		// As defense-in-depth (e.g. if Mermaid CDN fails to load), strip
-		// <script> tags and event handler attributes from the unescaped content.
-		code := parts[1]
-		code = htmlpkg.UnescapeString(code)
-		code = strings.TrimSpace(code)
-		code = sanitizeMermaidCode(code)
-
-		return "<div class=\"mermaid\">\n" + htmlpkg.EscapeString(code) + "\n</div>"
-	})
-}
-
-// dangerousTagPattern matches HTML tags that can execute code, load external
-// resources, or inject styles: <script>, <iframe>, <object>, <embed>, <form>,
-// <base>, <link>, <meta>, <style>. Mermaid diagrams never need these tags;
-// stripping them prevents XSS/CSS-injection when Mermaid JS fails to load and
-// the browser renders the raw HTML.
-// The pattern handles '>' inside quoted attribute values to avoid premature
-// match termination (e.g. <script data-x="a>b">).
-var dangerousTagPattern = regexp.MustCompile(
-	`(?i)</?(?:script|iframe|object|embed|form|base|link|meta|style)\b(?:[^>"']|"[^"]*"|'[^']*')*>`)
-
-// eventHandlerPattern matches HTML event handler attributes like onclick, onload, etc.
-var eventHandlerPattern = regexp.MustCompile(`(?i)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]*)`)
-
-// jsURIPattern matches href or src attributes with javascript:, vbscript:,
-// or data: URIs. The full match covers the attribute name + value (including
-// quotes), so ReplaceAllString replaces the entire attribute cleanly.
-var jsURIPattern = regexp.MustCompile(`(?i)(?:href|src)\s*=\s*(?:"[^"]*(?:javascript|vbscript|data)\s*:[^"]*"|'[^']*(?:javascript|vbscript|data)\s*:[^']*'|[^\s>]*(?:javascript|vbscript|data)\s*:[^\s>]*)`)
-
-// sanitizeMermaidCode strips dangerous HTML tags, event handler attributes,
-// and javascript:/data: URIs from Mermaid diagram code as defense-in-depth
-// against XSS if Mermaid JS fails to load.
-func sanitizeMermaidCode(code string) string {
-	code = dangerousTagPattern.ReplaceAllString(code, "")
-	code = eventHandlerPattern.ReplaceAllString(code, "")
-	code = jsURIPattern.ReplaceAllString(code, "data-blocked-uri=\"removed\"")
-	return code
+	locs := mermaidPattern.FindAllStringSubmatchIndex(html, -1)
+	if locs == nil {
+		return html
+	}
+	var b strings.Builder
+	b.Grow(len(html))
+	last := 0
+	for _, loc := range locs {
+		b.WriteString(html[last:loc[0]])
+		code := htmlTagPattern.ReplaceAllString(html[loc[2]:loc[3]], "")
+		code = strings.TrimSpace(htmlpkg.UnescapeString(code))
+		b.WriteString("<div class=\"mermaid\">\n")
+		b.WriteString(htmlpkg.EscapeString(code))
+		b.WriteString("\n</div>")
+		last = loc[1]
+	}
+	b.WriteString(html[last:])
+	return b.String()
 }
 
 // mermaidScript returns the <script> tags needed to load and initialize Mermaid.

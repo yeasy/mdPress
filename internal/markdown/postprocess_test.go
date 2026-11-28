@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	htmlpkg "html"
 	"regexp"
 	"strings"
 	"testing"
@@ -178,49 +179,60 @@ func TestNeedsMermaid(t *testing.T) {
 	}
 }
 
-func TestSanitizeMermaidCode(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		contains string // must be absent after sanitization
-	}{
-		{"strips script tags", `<script>alert(1)</script>`, "<script"},
-		{"strips iframe", `<iframe src="javascript:alert(1)">`, "<iframe"},
-		{"strips object", `<object data="javascript:alert(1)">`, "<object"},
-		{"strips embed", `<embed src="evil.swf">`, "<embed"},
-		{"strips form", `<form action="javascript:void(0)">`, "<form"},
-		{"strips base", `<base href="https://evil.com">`, "<base"},
-		{"strips link", `<link rel="stylesheet" href="evil.css">`, "<link"},
-		{"strips meta", `<meta http-equiv="refresh" content="0;url=evil">`, "<meta"},
-		{"strips style", `<style>body{background:url(//evil.com/exfil)}</style>`, "<style"},
-		{"strips closing style", `</style><div>`, "</style"},
-		{"strips closing tags", `</iframe></object></embed>`, "</iframe"},
-		{"strips onclick", `<div onclick="alert(1)">`, "onclick"},
-		{"strips onload", `<img onload="alert(1)" src=x>`, "onload"},
-		{"strips javascript URI in href", `<a href="javascript:alert(1)">click</a>`, "javascript:"},
-		{"strips javascript URI case insensitive", `<a HREF="JavaScript:void(0)">`, "javascript:"},
-		{"strips data URI in src", `<img src="data:text/html,<script>alert(1)</script>">`, "data:"},
-		{"strips vbscript URI in href", `<a href="vbscript:MsgBox(1)">click</a>`, "vbscript:"},
-		{"combined attack payload", `<iframe src="javascript:alert(1)" onclick="alert(2)"><script>x</script>`, "<iframe"},
-		{"case insensitive", `<IFRAME SRC="x"><SCRIPT>x</SCRIPT>`, "<IFRAME"},
-		{"handles > in attribute value", `<script data-x="a>b">alert(1)</script>`, "<script"},
-		{"strips unquoted javascript URI", `<a href=javascript:alert(1)>click</a>`, "javascript:"},
-		{"strips single-quoted javascript URI", `<a href='javascript:alert(1)'>click</a>`, "javascript:"},
+// TestProcessMermaidKeepsDiagramText pins that diagram text survives
+// verbatim. A regex sanitizer used to run here, and its event-handler pattern
+// read "set online = true" as an onfoo= attribute, cutting the note to "set".
+func TestProcessMermaidKeepsDiagramText(t *testing.T) {
+	diagrams := []string{
+		"sequenceDiagram\n    Note over A: set online = true",
+		"graph LR\n    A -->|onload = start| B\n    B -->|data: x| C",
+		"graph TD\n    A[\"href = javascript: docs\"] --> B",
+		"graph TD\n    A[style sheet] --> B[form fields]",
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := sanitizeMermaidCode(tt.input)
-			if strings.Contains(strings.ToLower(result), strings.ToLower(tt.contains)) {
-				t.Errorf("sanitizeMermaidCode(%q) still contains %q: got %q",
-					tt.input, tt.contains, result)
-			}
-		})
+	for _, d := range diagrams {
+		in := `<pre><code class="language-mermaid">` + htmlpkg.EscapeString(d) + "\n</code></pre>"
+		got := processMermaid(in)
+		want := "<div class=\"mermaid\">\n" + htmlpkg.EscapeString(d) + "\n</div>"
+		if got != want {
+			t.Errorf("processMermaid changed the diagram:\n got %s\nwant %s", got, want)
+		}
 	}
+}
 
-	// Verify that legitimate Mermaid content is preserved.
-	diagram := "graph TD\n    A-->B\n    B-->C"
-	if result := sanitizeMermaidCode(diagram); result != diagram {
-		t.Errorf("sanitizeMermaidCode should preserve diagram content, got %q", result)
+// TestProcessMermaidOutputIsInert pins the real safety property: whatever the
+// diagram source holds, the output carries it only as escaped text, so no
+// markup reaches the DOM even when Mermaid fails to load.
+func TestProcessMermaidOutputIsInert(t *testing.T) {
+	payloads := []string{
+		`<script>alert(1)</script>`,
+		`<iframe src="javascript:alert(1)">`,
+		`<img onload="alert(1)" src=x>`,
+		`<a href="javascript:alert(1)">click</a>`,
+		`</div><script>alert(1)</script>`,
+		`<style>body{background:url(//evil.example/x)}</style>`,
+	}
+	for _, p := range payloads {
+		in := "<pre><code class=\"language-mermaid\">graph TD\nA[" + htmlpkg.EscapeString(p) + "]</code></pre>"
+		got := processMermaid(in)
+		body := strings.TrimSuffix(strings.TrimPrefix(got, "<div class=\"mermaid\">"), "</div>")
+		if strings.ContainsAny(body, "<>") {
+			t.Errorf("markup leaked from %q: %s", p, got)
+		}
+		if htmlpkg.UnescapeString(body) != "\ngraph TD\nA["+p+"]\n" {
+			t.Errorf("payload text not preserved for %q: %s", p, got)
+		}
+	}
+}
+
+// TestProcessMermaidHighlightedVariant pins that highlighting markup inside a
+// mermaid block is removed rather than escaped into visible tags.
+func TestProcessMermaidHighlightedVariant(t *testing.T) {
+	in := `<pre class="chroma"><code class="language-mermaid"><span class="line"><span class="cl">graph TD
+</span></span><span class="line"><span class="cl">A --&gt; B
+</span></span></code></pre>`
+	want := "<div class=\"mermaid\">\ngraph TD\nA --&gt; B\n</div>"
+	if got := processMermaid(in); got != want {
+		t.Errorf("got %s\nwant %s", got, want)
 	}
 }
 
