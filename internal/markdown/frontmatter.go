@@ -11,6 +11,8 @@ package markdown
 import (
 	"bytes"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // utf8BOM is the byte order mark some editors and exporters prepend.
@@ -28,7 +30,12 @@ type FrontMatter struct {
 // block, returning the remaining source and whatever metadata was recognized.
 //
 // Only a block that starts on the document's very first line counts, per the
-// usual convention — a "---" later in the file is a thematic break.
+// usual convention — a "---" later in the file is a thematic break. Even
+// then, "---" on the first line is just as often a thematic break that opens
+// a chapter, so the block counts as front matter only when it is one: its
+// first line is not blank and its content is a YAML mapping (or it is empty,
+// "---" immediately closed). Otherwise everything up to the next "---" was
+// silently dropped from the chapter.
 func StripLeadingMetadata(source []byte) ([]byte, FrontMatter) {
 	source = bytes.TrimPrefix(source, utf8BOM)
 
@@ -36,7 +43,33 @@ func StripLeadingMetadata(source []byte) ([]byte, FrontMatter) {
 	if !found {
 		return source, FrontMatter{}
 	}
-	return body, parseFrontMatter(block)
+	mapping, ok := frontMatterMapping(block)
+	if !ok {
+		return source, FrontMatter{}
+	}
+	return body, parseFrontMatter(mapping)
+}
+
+// frontMatterMapping parses a candidate front matter block and returns its
+// top-level mapping, or ok=false when the block is not front matter. An empty
+// block is front matter with no fields.
+func frontMatterMapping(block []byte) (*yaml.Node, bool) {
+	if len(block) == 0 {
+		return nil, true
+	}
+	firstLine, _, _ := bytes.Cut(block, []byte("\n"))
+	if len(bytes.TrimSpace(firstLine)) == 0 {
+		return nil, false
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(block, &doc); err != nil || len(doc.Content) == 0 {
+		return nil, false
+	}
+	mapping := doc.Content[0]
+	if mapping.Kind != yaml.MappingNode {
+		return nil, false
+	}
+	return mapping, true
 }
 
 // splitFrontMatter separates a leading "---" delimited block from the body.
@@ -68,27 +101,24 @@ func splitFrontMatter(source []byte) (body, block []byte, found bool) {
 	}
 }
 
-// parseFrontMatter reads the handful of scalar keys mdpress uses. It is
-// deliberately not a general YAML parse: the block belongs to the wider
+// parseFrontMatter reads the handful of scalar keys mdpress uses from the
+// block's mapping. Every other key is ignored: the block belongs to the wider
 // ecosystem, and failing on a key meant for another tool would be wrong.
-func parseFrontMatter(block []byte) FrontMatter {
+func parseFrontMatter(mapping *yaml.Node) FrontMatter {
 	var fm FrontMatter
-	for _, raw := range strings.Split(string(block), "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+	if mapping == nil {
+		return fm
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		key, value := mapping.Content[i], mapping.Content[i+1]
+		if value.Kind != yaml.ScalarNode {
 			continue
 		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		value = strings.Trim(value, `"'`)
-		switch strings.ToLower(strings.TrimSpace(key)) {
+		switch strings.ToLower(strings.TrimSpace(key.Value)) {
 		case "title":
-			fm.Title = value
+			fm.Title = strings.TrimSpace(value.Value)
 		case "description":
-			fm.Description = value
+			fm.Description = strings.TrimSpace(value.Value)
 		}
 	}
 	return fm
