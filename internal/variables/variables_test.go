@@ -192,3 +192,13 @@ func TestExpandCustomVariables(t *testing.T) {
 		t.Errorf("got %q; user-defined variables should work and should win over built-ins", got)
 	}
 }
+
+// BenchmarkExpand expands 5000 variables in a ~250 KB chapter.
+func BenchmarkExpand(b *testing.B) {
+	cfg := newTestConfig()
+	src := []byte(strings.Repeat("Prose about {{ book.title }} by {{book.author}} and {{ book.missing }} with more words here.\n\n", 2500))
+	b.SetBytes(int64(len(src)))
+	for i := 0; i < b.N; i++ {
+		_, _ = ExpandWithUnknown(src, cfg)
+	}
+}
