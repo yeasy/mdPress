@@ -163,16 +163,35 @@ func cacheSubdirUsage(root string) (map[string]cacheUsage, error) {
 	return usage, nil
 }
 
+// cacheOptedOut reports the explicit MDPRESS_DISABLE_CACHE opt-out (which
+// --no-cache sets), using the same truthy values as utils.CacheDisabled.
+func cacheOptedOut() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MDPRESS_DISABLE_CACHE"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 func executeCacheInfo(root string) error {
 	utils.Header("mdpress Cache")
 	fmt.Println()
 	fmt.Printf("  Location: %s\n", root)
 
-	if utils.CacheDisabled() {
+	// Inspecting the cache must not change it. utils.CacheDisabled() creates a
+	// missing cache root (it vets the directory by making it), so consult it
+	// only once the root is known to exist; before that, the explicit opt-out
+	// is the only reason caching could be off.
+	_, statErr := os.Stat(root)
+	exists := statErr == nil
+	switch {
+	case cacheOptedOut():
 		utils.Warning("Caching is disabled for this command (--no-cache / MDPRESS_DISABLE_CACHE)")
+	case exists && utils.CacheDisabled():
+		utils.Warning("Caching is disabled: the cache directory is not private to this user")
 	}
 
-	if _, err := os.Stat(root); os.IsNotExist(err) {
+	if os.IsNotExist(statErr) {
 		fmt.Println("  Entries:  0 (cache directory does not exist yet)")
 		return nil
 	}
