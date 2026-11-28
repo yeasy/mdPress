@@ -186,7 +186,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// book.cover.background applies to every other format; honor it here too.
 	// It has to override the dark-mode palette as well, hence both selectors.
 	if bg := coverBackgroundColor(r.config); bg != "" {
-		fmt.Fprintf(&cssBuilder, ":root, :root[data-theme=\"dark\"] {\n  --color-cover-bg: %s;\n}\n", bg)
+		fmt.Fprintf(&cssBuilder, ":root, html[data-theme=\"dark\"] {\n  --color-cover-bg: %s;\n}\n", bg)
 	}
 	// The KaTeX stylesheet carries ~390 KB of base64 fonts, so it is only
 	// worth its weight when the book has a formula to typeset.

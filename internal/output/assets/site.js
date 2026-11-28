@@ -1,17 +1,27 @@
   /* ===== Theme Management ===== */
+  function isDarkTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark';
+  }
+
   (function() {
     var stored = localStorage.getItem('mdpress-theme');
     var prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
 
+    // Dark mode is data-theme="dark" on <html>, the convention the
+    // single-file HTML uses too. The "dark" class rides along as a
+    // deprecated alias for custom CSS written against the site's former
+    // html.dark selector.
     function applyTheme(mode) {
-      var wasDark = document.documentElement.classList.contains('dark');
-      if (mode === 'dark' || (mode !== 'light' && prefersDark.matches)) {
-        document.documentElement.classList.add('dark');
+      var root = document.documentElement;
+      var wasDark = isDarkTheme();
+      var dark = mode === 'dark' || (mode !== 'light' && prefersDark.matches);
+      if (dark) {
+        root.setAttribute('data-theme', 'dark');
       } else {
-        document.documentElement.classList.remove('dark');
+        root.removeAttribute('data-theme');
       }
-      var isDark = document.documentElement.classList.contains('dark');
-      if (wasDark !== isDark) { reRenderMermaid(); }
+      root.classList.toggle('dark', dark);
+      if (wasDark !== dark) { reRenderMermaid(); }
     }
 
     function reRenderMermaid() {
@@ -24,7 +34,7 @@
         if (src) { nodes[i].removeAttribute('data-processed'); nodes[i].textContent = src; }
       }
       try {
-        window.mermaid.initialize({ startOnLoad: false, theme: document.documentElement.classList.contains('dark') ? 'dark' : 'default', securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif' } });
+        window.mermaid.initialize({ startOnLoad: false, theme: getMermaidTheme(), securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif' } });
         if (window.mermaid.run) { window.mermaid.run({ nodes: nodes }); }
         else if (window.mermaid.init) { window.mermaid.init(undefined, nodes); }
       } catch (e) { console.warn('[mdpress] Mermaid re-render failed', e); }
@@ -681,7 +691,7 @@
   }
 
   function getMermaidTheme() {
-    return document.documentElement.classList.contains('dark') ? 'dark' : 'default';
+    return isDarkTheme() ? 'dark' : 'default';
   }
 
   function ensureMermaid() {

@@ -15,7 +15,12 @@
     try {
       var t = localStorage.getItem('mdpress-theme') || 'system';
       var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+      // Dark mode is data-theme="dark" on <html>; the "dark" class is a
+      // deprecated alias for custom CSS written against html.dark.
+      if (dark) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.classList.add('dark');
+      }
     } catch(e) {}
   })();
   </script>

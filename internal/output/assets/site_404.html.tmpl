@@ -25,13 +25,13 @@ body {
   background: var(--color-accent, #4285f4); color: #fff; text-decoration: none; font-weight: 500;
 }
 .notfound-home:hover { opacity: 0.9; }
-html.dark body { background: #1e1e2e; color: #cdd6f4; }
-html.dark .notfound-site { color: #9399b2; }
+html[data-theme="dark"] body { background: #1e1e2e; color: #cdd6f4; }
+html[data-theme="dark"] .notfound-site { color: #9399b2; }
 </style>
 <script>
 /* Same theme bootstrap as the content pages, so a reader who picked dark mode
    does not get a white flash on the one page they did not ask for. */
-(function(){var t=localStorage.getItem('mdpress-theme');if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){document.documentElement.classList.add('dark')}})();
+(function(){var t=localStorage.getItem('mdpress-theme');if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
 </script>
 </head>
 <body>

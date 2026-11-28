@@ -410,7 +410,7 @@ func TestSiteDarkModeHeadingContrast(t *testing.T) {
 	defer srv.Close()
 
 	const probeJS = `(function() {
-      document.documentElement.classList.add('dark');
+      document.documentElement.setAttribute('data-theme', 'dark');
       var out = {};
       ['h1','h2','h3','h4','h5','h6'].forEach(function(tag) {
         var el = document.querySelector('.content ' + tag);

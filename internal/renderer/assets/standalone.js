@@ -26,6 +26,8 @@
     try { localStorage.setItem(THEME_KEY, t); } catch(e) {}
     var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : '');
+    // Deprecated alias for custom CSS written against html.dark.
+    document.documentElement.classList.toggle('dark', dark);
     themeBtn.innerHTML = themeSvgs[t];
     themeBtn.title = __ui.themeTitle.replace('%s', themeLabels[t]);
     themeBtn.classList.add('icon-rotating');

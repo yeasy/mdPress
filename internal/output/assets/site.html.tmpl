@@ -21,8 +21,10 @@
 <link rel="stylesheet" href="{{.StylesheetLink}}">
 {{if .KaTeXStylesheet}}<link rel="stylesheet" href="{{.KaTeXStylesheet}}">{{end}}
 <script>
-/* Prevent flash of wrong theme */
-(function(){var t=localStorage.getItem('mdpress-theme');if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){document.documentElement.classList.add('dark')}})();
+/* Prevent flash of wrong theme. Dark mode is data-theme="dark" on <html>;
+   the "dark" class is a deprecated alias kept for custom CSS written
+   against html.dark. */
+(function(){var t=localStorage.getItem('mdpress-theme');if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
 </script>
 </head>
 <body>

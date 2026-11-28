@@ -156,7 +156,7 @@ func TestSiteSearchIndexFailureJSKeepsErrorPath(t *testing.T) {
 func TestSiteDarkModeCoversEveryHeadingLevel(t *testing.T) {
 	rules := parseCSSRules(siteCSSSource())
 	for _, level := range []string{"h1", "h2", "h3", "h4", "h5", "h6"} {
-		selector := "html.dark .content " + level
+		selector := `html[data-theme="dark"] .content ` + level
 		var found bool
 		for _, rule := range rules {
 			if strings.Contains(rule.AtRule, "print") || !ruleHasSelector(rule, selector) {
@@ -264,5 +264,31 @@ func TestSiteSharedAssetNamesTrackContent(t *testing.T) {
 	}
 	if first == name(t, "body { color: #222; }") {
 		t.Error("a changed stylesheet must get a new name, or caches serve the old one")
+	}
+}
+
+// darkSelectorPattern finds a data-theme="dark" attribute selector together
+// with whatever immediately precedes it.
+var darkSelectorPattern = regexp.MustCompile(`(\S*)\[data-theme="dark"\]`)
+
+// TestSiteDarkModeConvention: dark mode is data-theme="dark" on <html>, as in
+// the single-file HTML. A bare [data-theme="dark"] would also match the theme
+// toggle's own "dark" button, and an html.dark rule would only work through
+// the deprecated class alias.
+func TestSiteDarkModeConvention(t *testing.T) {
+	for name, src := range map[string]string{"site stylesheet": siteStylesheet(""), "404 page": site404Template} {
+		if strings.Contains(src, "html.dark") {
+			t.Errorf("%s still styles dark mode through html.dark", name)
+		}
+		for _, m := range darkSelectorPattern.FindAllStringSubmatch(src, -1) {
+			if m[1] != "html" {
+				t.Errorf("%s: dark selector %q is not qualified with html", name, m[0])
+			}
+		}
+	}
+	for _, want := range []string{"setAttribute('data-theme', 'dark')", "classList.toggle('dark', dark)"} {
+		if !strings.Contains(siteScriptJS, want) {
+			t.Errorf("site script should contain %q", want)
+		}
 	}
 }

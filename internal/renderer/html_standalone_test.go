@@ -865,8 +865,13 @@ func TestStandaloneDarkModeSpecificity(t *testing.T) {
 		t.Fatalf("Render failed: %v", err)
 	}
 
-	if !strings.Contains(html, `:root[data-theme="dark"]`) {
-		t.Error(`dark overrides should use :root[data-theme="dark"] for higher specificity`)
+	if !strings.Contains(html, `html[data-theme="dark"] {`) {
+		t.Error(`dark overrides should use html[data-theme="dark"], which outranks the theme's :root palette`)
+	}
+	// The manual documents html.dark for custom CSS; the class rides along
+	// with the attribute so such rules keep working.
+	if !strings.Contains(html, "classList.toggle('dark', dark)") || !strings.Contains(html, "classList.add('dark')") {
+		t.Error(`dark mode should also set the deprecated "dark" class on <html>`)
 	}
 	// The theme :root palette must still be present (it wins the light-mode cascade).
 	if !strings.Contains(html, "/* Auto-generated theme CSS */") {

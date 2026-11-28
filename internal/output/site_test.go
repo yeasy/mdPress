@@ -1758,10 +1758,10 @@ func TestSiteGeneratorDarkModeTableOverrides(t *testing.T) {
 		t.Fatalf("Generate failed: %v", err)
 	}
 	html := readSiteBundle(t, dir, "ch1.html")
-	if !strings.Contains(html, "html.dark .content table tbody tr:nth-child(even) td") {
+	if !strings.Contains(html, `html[data-theme="dark"] .content table tbody tr:nth-child(even) td`) {
 		t.Error("dark mode CSS should override zebra-row TD backgrounds set by theme CSS")
 	}
-	if !strings.Contains(html, "html.dark .content table th { background-color: #262637;") {
+	if !strings.Contains(html, `html[data-theme="dark"] .content table th { background-color: #262637;`) {
 		t.Error("dark mode CSS should override table header backgrounds")
 	}
 }
