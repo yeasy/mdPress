@@ -168,34 +168,77 @@ pie title Browser Market Share
 
 Mermaid diagrams in mdPress support: flowchart, sequence, state, class, entity-relationship, git graph, user journey, and pie charts. Additional diagram types may be available depending on your mdPress version.
 
-## PlantUML Is Not Supported
+## PlantUML Diagrams
 
-mdPress does not render PlantUML. A ```plantuml block is published as a plain
-code block in every output format, so readers see the diagram's source instead
-of a diagram.
-
-Reach for one of these:
-
-**Mermaid**, which mdPress does render:
+mdPress renders ```plantuml blocks to SVG at build time, so the diagram is part
+of the output itself — in the PDF, the portable HTML, the site, the ePub and the
+Typst PDF alike — with no JavaScript in the reader's browser.
 
 ```markdown
-​```mermaid
-sequenceDiagram
-    User->>WebApp: Click button
-    WebApp->>Server: Send request
-    Server-->>WebApp: Response
+​```plantuml
+Alice -> Bob: Request
+Bob --> Alice: Response
 ​```
 ```
 
-**A pre-rendered image**, if you need PlantUML's UML coverage — run it yourself
-as a build step and reference the output:
+The `@startuml` / `@enduml` markers are optional; mdPress adds them when they are
+missing. The bundled standard library (`!include <C4/C4_Container>`) and
+built-in themes (`!theme plain`) are available.
 
-```markdown
-![Component diagram](images/components.svg)
+### Rendering Locally (Default)
+
+Diagrams are drawn by a PlantUML installation on the machine running the build,
+so their source never leaves it. mdPress looks for, in order:
+
+1. `plantuml.jar` in `book.yaml`, run with `java -jar`
+2. the `PLANTUML_JAR` environment variable, run with `java -jar`
+3. the `plantuml` command on `PATH`
+
+Install PlantUML with your package manager (`brew install plantuml`,
+`apt install plantuml`) or download `plantuml.jar` from plantuml.com (it needs Java,
+and Graphviz for most diagram types other than sequence diagrams):
+
+```yaml
+plantuml:
+  jar: tools/plantuml.jar   # relative to book.yaml
 ```
 
-`mdpress build` warns once per PlantUML block, and `mdpress doctor` reports
-their presence, so a book that still contains them is easy to find.
+Rendered diagrams are cached (see `mdpress cache info`), so only new or changed
+diagrams cost a PlantUML run on the next build or `mdpress serve` reload.
+
+### Rendering on a Server (Opt-In)
+
+A PlantUML server is used only when you name one. **The server receives the source
+of every diagram in the book**, so do not point it at a public service such as
+plantuml.com for a book that is not public. The private way to use a server is to
+run one yourself, for example with Docker:
+
+```yaml
+plantuml:
+  server: http://localhost:8080   # docker run -p 8080:8080 plantuml/plantuml-server
+```
+
+A server on `localhost` is allowed; other private and link-local addresses are
+refused, and redirects to them are not followed. When `plantuml.server` is set,
+it is used instead of a local installation.
+
+### When Nothing Can Render
+
+Without a local PlantUML or a configured server, each block is published as a
+plain code block and `mdpress build` prints one warning for the whole book, with
+the number of diagrams and how to install PlantUML. `mdpress validate` and
+`mdpress doctor` report the same. A diagram PlantUML rejects (a syntax error) is
+also kept as code, with its own warning naming the chapter and PlantUML's message.
+
+### Security
+
+Diagram sources are treated as untrusted. Preprocessor directives that can read
+files, fetch URLs or read environment variables are replaced with a comment before
+rendering: `!include` of a path or URL, `!includeurl`, `!import`, `!theme … from`,
+`!define`, `!function`, `!procedure`, `!pragma`, `%getenv`, `%load_json` and
+similar. Conditionals and loops (`!if`, `!foreach`, …) are kept. PlantUML runs with
+its `SANDBOX` security profile, and the SVG it returns is sanitized like any other
+inlined SVG before it reaches the book.
 
 ## Callouts (GFM Alerts)
 
@@ -400,7 +443,8 @@ Test: $x + y = z$
 
 ### Diagrams Not Displaying
 
-- Verify the code block language identifier is `mermaid` (`plantuml` is not rendered)
+- Verify the code block language identifier is `mermaid` or `plantuml`
+- For PlantUML, run `mdpress doctor` to see which renderer (if any) will draw it
 - Check the syntax against official documentation
 - Test with simpler diagrams first
 - Check browser console for error messages

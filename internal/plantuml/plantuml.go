@@ -1,7 +1,17 @@
-// Package plantuml provides rendering of PlantUML diagrams in Markdown content.
+// Package plantuml renders ```plantuml code blocks to inline SVG at build time.
 //
-// It detects ```plantuml code blocks in HTML content and converts them to SVG
-// using either the PlantUML online server or a local plantuml command.
+// Rendering is private by default: diagrams are drawn by a local PlantUML
+// installation (the `plantuml` command, or plantuml.jar run with Java), so the
+// diagram source never leaves the machine. A PlantUML server is used only when
+// the book configures one explicitly (plantuml.server in book.yaml), because
+// sending the source to a third-party service such as plantuml.com discloses
+// it. When neither is available, blocks stay code blocks and the caller says
+// so once per book.
+//
+// Every diagram is cleaned with the shared SVG sanitizer before it is inlined,
+// so a compromised server or renderer cannot inject script into the book.
+// Rendered diagrams are cached in memory for the life of the process and, when
+// a cache directory is given, on disk across builds.
 package plantuml
 
 import (
@@ -11,189 +21,463 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 const (
-	// defaultPlantUMLServer is the base URL for the public PlantUML rendering service.
-	defaultPlantUMLServer = "https://www.plantuml.com/plantuml"
-	// maxResponseSize limits PlantUML server responses to 10 MB to prevent DoS.
+	// maxResponseSize limits a rendered diagram (server response or local
+	// stdout) to 10 MB to prevent memory exhaustion.
 	maxResponseSize = 10 * 1024 * 1024
-	// maxErrorBodySize caps how much of an error response body we read for logging.
+	// maxErrorBodySize caps how much of an error response body is reported.
 	maxErrorBodySize = 1024
 	// maxStderrSize caps captured stderr from local PlantUML to 1 MB.
 	maxStderrSize = 1024 * 1024
-	// plantumlHTTPTimeout is the timeout for HTTP requests to the PlantUML server.
+	// maxErrorDetail caps the renderer output quoted in an error message.
+	maxErrorDetail = 300
+	// plantumlHTTPTimeout is the timeout for HTTP requests to a PlantUML server.
 	plantumlHTTPTimeout = 30 * time.Second
-	// localPlantumlTimeout caps local PlantUML execution to prevent hangs
-	// when the caller's context has no deadline (e.g. context.Background).
+	// localPlantumlTimeout caps one local PlantUML run so a pathological
+	// diagram cannot hang a build whose context has no deadline.
 	localPlantumlTimeout = 120 * time.Second
+	// localWaitDelay bounds how long Wait blocks on the child's output pipes
+	// after it was killed, in case a grandchild (the JVM a wrapper script
+	// started) still holds them open.
+	localWaitDelay = 5 * time.Second
+	// maxMemoryEntries bounds the in-process cache; it is dropped wholesale
+	// when exceeded, which only costs a disk-cache read or a re-render.
+	maxMemoryEntries = 2048
+	// cacheVersion invalidates cached diagrams when post-processing changes.
+	cacheVersion = "plantuml-v1"
 )
 
-// Renderer handles the detection and conversion of PlantUML diagrams.
+// Backend identifies how a Renderer draws diagrams.
+type Backend int
+
+const (
+	// BackendNone means no renderer is available; diagrams stay code blocks.
+	BackendNone Backend = iota
+	// BackendLocal runs a local PlantUML installation.
+	BackendLocal
+	// BackendServer sends the diagram source to a configured PlantUML server.
+	BackendServer
+)
+
+// InstallHint tells the user how to get diagrams rendered. It is shared by
+// build, validate and doctor so all three say the same thing.
+const InstallHint = "install PlantUML (brew install plantuml, apt install plantuml, " +
+	"or download plantuml.jar and set plantuml.jar in book.yaml or PLANTUML_JAR) and rebuild; " +
+	"or set plantuml.server to a PlantUML server you trust, which receives the diagram source"
+
+// Options configures renderer discovery.
+type Options struct {
+	// Server is the base URL of a PlantUML server, e.g.
+	// "http://localhost:8080". Empty (the default) disables remote rendering
+	// entirely. When set, it takes precedence over a local installation.
+	Server string
+	// Jar is the path to plantuml.jar, run with `java -jar`. Empty falls back
+	// to the PLANTUML_JAR environment variable, then to `plantuml` on PATH.
+	Jar string
+	// CacheDir is where rendered diagrams are kept between builds. Empty
+	// disables the disk cache.
+	CacheDir string
+}
+
+// Renderer converts PlantUML blocks to SVG. It is safe for concurrent use.
 type Renderer struct {
-	// serverURL is the base URL for the PlantUML server (e.g. "https://www.plantuml.com/plantuml")
-	serverURL string
-	// useLocal determines whether to use a local plantuml command instead of the server
-	useLocal bool
-	// cache stores rendered SVGs to avoid repeated network calls
-	cache sync.Map // map[string]string - key is plantuml code, value is SVG HTML
-	// httpClient is used for making requests to the PlantUML server
+	backend  Backend
+	describe string // human-readable description of the backend
+	reason   string // why the backend is BackendNone
+
+	// Local backend: the command and the arguments that precede the
+	// rendering flags.
+	command string
+	args    []string
+
+	// Server backend.
+	serverURL  string
 	httpClient *http.Client
+
+	// identity distinguishes renderers whose output may differ; it is part
+	// of every cache key.
+	identity string
+	cacheDir string
+
+	mem      sync.Map // cache key -> rendered <div class="plantuml-diagram">
+	memCount atomic.Int64
 }
 
-// NewRenderer creates a new PlantUML renderer.
-// serverURL should be the base URL without the /svg path (e.g. "https://www.plantuml.com/plantuml")
-func NewRenderer(serverURL string, useLocal bool) (*Renderer, error) {
-	if serverURL == "" {
-		serverURL = defaultPlantUMLServer
-	}
-	serverURL = strings.TrimSuffix(serverURL, "/")
+// shared holds one Renderer per backend identity so the in-memory cache
+// survives across the builds of a long-running `mdpress serve`.
+var shared sync.Map // identity+cacheDir -> *Renderer
 
-	// Validate the server URL to prevent SSRF via crafted book.yaml.
-	if err := validatePlantUMLServer(serverURL); err != nil {
-		return nil, fmt.Errorf("invalid plantuml server URL: %w", err)
-	}
+// localSlots bounds how many local PlantUML processes run at once. Each one is
+// a JVM; the chapter pipeline's parallel workers would otherwise start up to
+// eight at a time, and more when several languages build concurrently.
+var localSlots = make(chan struct{}, max(1, min(4, runtime.NumCPU())))
 
-	return &Renderer{
-		serverURL: serverURL,
-		useLocal:  useLocal,
-		// HTTP timeout for PlantUML server requests. This balances network
-		// latency and rendering time for typical diagrams while preventing indefinite hangs.
-		httpClient: &http.Client{
-			Timeout: plantumlHTTPTimeout,
-			// Use SSRF-safe transport that validates resolved IPs at dial time
-			// to prevent DNS rebinding attacks against custom PlantUML servers.
-			Transport: utils.SSRFSafeTransport(),
-			// Validate redirect targets to prevent SSRF via 302 to internal IPs.
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= utils.MaxHTTPRedirects {
-					return errors.New("too many redirects")
-				}
-				return utils.CheckURLNotPrivate(req.URL)
-			},
-		},
-	}, nil
+// New discovers a renderer for opts. It never fails: when nothing can render,
+// it returns a Renderer whose Backend is BackendNone and whose Reason says why.
+// Renderers with the same backend are shared, so their caches are reused.
+func New(opts Options) *Renderer {
+	r := detect(opts)
+	if r.backend == BackendNone {
+		return r
+	}
+	key := r.identity + "\x00" + r.cacheDir
+	if existing, ok := shared.Load(key); ok {
+		if er, ok := existing.(*Renderer); ok {
+			return er
+		}
+	}
+	actual, _ := shared.LoadOrStore(key, r)
+	if ar, ok := actual.(*Renderer); ok {
+		return ar
+	}
+	return r
 }
 
-// ClearCache removes all cached PlantUML renderings, freeing memory.
-// This should be called between rebuild cycles in long-running processes.
-func (r *Renderer) ClearCache() {
-	r.cache.Clear()
+func detect(opts Options) *Renderer {
+	r := &Renderer{cacheDir: opts.CacheDir}
+	if server := strings.TrimSpace(opts.Server); server != "" {
+		if err := r.configureServer(server); err != nil {
+			return &Renderer{reason: fmt.Sprintf("plantuml.server %q cannot be used: %v", server, err)}
+		}
+		return r
+	}
+	if err := r.configureLocal(opts.Jar); err != nil {
+		return &Renderer{reason: err.Error()}
+	}
+	return r
 }
 
-// newRendererNoValidation creates a Renderer without SSRF validation.
-// This is intended for tests that use local mock servers.
-func newRendererNoValidation(serverURL string, useLocal bool) *Renderer {
-	if serverURL == "" {
-		serverURL = defaultPlantUMLServer
-	}
-	return &Renderer{
-		serverURL:  strings.TrimSuffix(serverURL, "/"),
-		useLocal:   useLocal,
-		httpClient: &http.Client{Timeout: plantumlHTTPTimeout},
-	}
-}
-
-// validatePlantUMLServer checks that the PlantUML server URL uses HTTPS and
-// does not resolve to a private/internal address.
-func validatePlantUMLServer(serverURL string) error {
-	u, err := url.Parse(serverURL)
+// configureServer sets up the server backend after validating the URL.
+func (r *Renderer) configureServer(server string) error {
+	u, err := url.Parse(strings.TrimSuffix(server, "/"))
 	if err != nil {
 		return fmt.Errorf("malformed URL: %w", err)
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return fmt.Errorf("scheme %q not allowed; use http or https", u.Scheme)
 	}
-	return utils.CheckURLNotPrivate(u)
+	if u.Host == "" {
+		return errors.New("URL has no host")
+	}
+	client := &http.Client{Timeout: plantumlHTTPTimeout}
+	if isLoopbackHost(u.Hostname()) {
+		// A server on this machine (e.g. the plantuml/plantuml-server Docker
+		// image) is the private way to use a server; allow it, but never
+		// follow a redirect that could lead elsewhere.
+		client.Transport = &http.Transport{Proxy: nil}
+		client.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	} else {
+		// Anything else must be a public address, checked again at dial
+		// time (DNS rebinding) and on every redirect.
+		if err := utils.CheckURLNotPrivate(u); err != nil {
+			return err
+		}
+		client.Transport = utils.SSRFSafeTransport()
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= utils.MaxHTTPRedirects {
+				return errors.New("too many redirects")
+			}
+			return utils.CheckURLNotPrivate(req.URL)
+		}
+	}
+	r.backend = BackendServer
+	r.serverURL = u.String()
+	r.httpClient = client
+	r.describe = "PlantUML server " + r.serverURL
+	r.identity = "server:" + r.serverURL
+	return nil
 }
 
-// plantumlPattern matches <pre><code class="language-plantuml">...</code></pre>
+// isLoopbackHost reports whether host names this machine.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// configureLocal finds a local PlantUML installation. Detection order:
+//  1. jar (plantuml.jar in book.yaml), run with java
+//  2. the PLANTUML_JAR environment variable, run with java
+//  3. `plantuml` on PATH
+func (r *Renderer) configureLocal(jar string) error {
+	source := "plantuml.jar"
+	if jar == "" {
+		jar = strings.TrimSpace(os.Getenv("PLANTUML_JAR"))
+		source = "PLANTUML_JAR"
+	}
+	if jar != "" {
+		info, err := os.Stat(jar)
+		if err != nil || info.IsDir() {
+			return fmt.Errorf("%s points to %q, which is not a file", source, jar)
+		}
+		javaPath, err := exec.LookPath("java")
+		if err != nil {
+			return fmt.Errorf("%s is set but java is not on PATH", source)
+		}
+		r.backend = BackendLocal
+		r.command = javaPath
+		// headless keeps the JVM from creating a Dock icon or needing a
+		// display; the SANDBOX profile denies file and network access.
+		r.args = []string{"-Djava.awt.headless=true", "-DPLANTUML_SECURITY_PROFILE=SANDBOX", "-jar", jar}
+		r.describe = "plantuml.jar (" + jar + ")"
+		r.identity = "jar:" + fileIdentity(jar)
+		return nil
+	}
+	path, err := exec.LookPath("plantuml")
+	if err != nil {
+		return errors.New("no PlantUML renderer found (no plantuml command on PATH, plantuml.jar or PLANTUML_JAR)")
+	}
+	r.backend = BackendLocal
+	r.command = path
+	r.describe = "plantuml (" + path + ")"
+	r.identity = "cmd:" + fileIdentity(path)
+	return nil
+}
+
+// fileIdentity names a file by its resolved path, size and modification time,
+// so upgrading PlantUML (a new versioned Homebrew path, a replaced jar)
+// invalidates cached diagrams.
+func fileIdentity(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return path
+	}
+	return path + ":" + strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+}
+
+// Backend reports how this renderer draws diagrams.
+func (r *Renderer) Backend() Backend { return r.backend }
+
+// Available reports whether diagrams can be rendered.
+func (r *Renderer) Available() bool { return r.backend != BackendNone }
+
+// Describe names the backend, e.g. "plantuml (/opt/homebrew/bin/plantuml)".
+func (r *Renderer) Describe() string { return r.describe }
+
+// Reason explains why no renderer is available ("" when one is).
+func (r *Renderer) Reason() string { return r.reason }
+
+// plantumlPattern matches <pre><code class="language-plantuml">...</code></pre>,
+// the shape the Markdown parser gives a ```plantuml fence.
 var plantumlPattern = regexp.MustCompile(
 	`<pre[^>]*><code[^>]*class="[^"]*language-plantuml[^"]*"[^>]*>([\s\S]*?)</code></pre>`)
 
-// RenderHTML processes HTML content and replaces PlantUML code blocks with SVG output.
+// CountDiagrams returns the number of PlantUML blocks in chapter HTML.
+func CountDiagrams(html string) int {
+	if !strings.Contains(html, "language-plantuml") {
+		return 0
+	}
+	return len(plantumlPattern.FindAllStringIndex(html, -1))
+}
+
+// RenderHTML replaces each PlantUML block in html with its rendered diagram,
+// wrapped in <div class="plantuml-diagram">. A block that fails to render is
+// left as code and its error is included in the returned error (a join of one
+// error per failed block). If ctx is canceled, rendering stops and ctx's error
+// is returned on its own.
 func (r *Renderer) RenderHTML(ctx context.Context, html string) (string, error) {
+	if r.backend == BackendNone || CountDiagrams(html) == 0 {
+		return html, nil
+	}
+	matches := plantumlPattern.FindAllStringSubmatchIndex(html, -1)
+	var b strings.Builder
+	b.Grow(len(html))
 	var errs []error
-	result := plantumlPattern.ReplaceAllStringFunc(html, func(match string) string {
-		parts := plantumlPattern.FindStringSubmatch(match)
-		if len(parts) < 2 {
-			return match
+	last := 0
+	for i, m := range matches {
+		if err := ctx.Err(); err != nil {
+			return html, err
 		}
-
-		// Unescape HTML entities (goldmark escapes < > &, etc.)
-		code := parts[1]
-		code = unescapeHTML(code)
-		code = strings.TrimSpace(code)
-
-		// Try to get SVG (from cache or by rendering)
-		svg, cacheErr := r.getSVG(ctx, code)
-		if cacheErr != nil {
-			errs = append(errs, cacheErr)
-			return match // Return original on error
+		b.WriteString(html[last:m[0]])
+		last = m[1]
+		code := strings.TrimSpace(unescapeHTML(stripTags(html[m[2]:m[3]])))
+		rendered, err := r.render(ctx, code)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return html, ctxErr
+			}
+			errs = append(errs, fmt.Errorf("diagram %d: %w", i+1, err))
+			b.WriteString(html[m[0]:m[1]])
+			continue
 		}
-
-		// Sanitize SVG to prevent script injection from compromised servers.
-		svg = sanitizeSVG(svg)
-		// Return the SVG wrapped in a div for consistency
-		return fmt.Sprintf(`<div class="plantuml-diagram">%s</div>`, svg)
-	})
-	return result, errors.Join(errs...)
+		b.WriteString(rendered)
+	}
+	b.WriteString(html[last:])
+	return b.String(), errors.Join(errs...)
 }
 
-// getSVG returns the SVG for the given PlantUML code, using cache when available.
-func (r *Renderer) getSVG(ctx context.Context, code string) (string, error) {
-	// Sanitize before caching or rendering — applies to both local and server paths.
-	code = sanitizePlantUMLCode(code)
+// RenderSVG renders one diagram and returns the sanitized <svg> element.
+func (r *Renderer) RenderSVG(ctx context.Context, code string) (string, error) {
+	if r.backend == BackendNone {
+		return "", errors.New(r.reason)
+	}
+	_, svg, err := r.renderParts(ctx, strings.TrimSpace(code))
+	return svg, err
+}
 
-	// Check cache first
-	if cached, ok := r.cache.Load(code); ok {
+// render returns the wrapped diagram HTML for code.
+func (r *Renderer) render(ctx context.Context, code string) (string, error) {
+	wrapped, _, err := r.renderParts(ctx, code)
+	return wrapped, err
+}
+
+// renderParts renders code through the memory cache, the disk cache and the
+// backend, returning the wrapped HTML and the bare SVG.
+func (r *Renderer) renderParts(ctx context.Context, code string) (wrapped, svg string, err error) {
+	source := prepareSource(code)
+	key := utils.StableHash(cacheVersion, r.identity, source)
+	if cached, ok := r.mem.Load(key); ok {
 		if s, ok := cached.(string); ok {
-			return s, nil
+			return wrapDiagram(s), s, nil
 		}
 	}
 
-	var svg string
-	var err error
-
-	if r.useLocal {
-		svg, err = r.renderLocal(ctx, code)
-	} else {
-		svg, err = r.renderServer(ctx, code)
+	raw, fromDisk := r.loadDisk(key)
+	if !fromDisk {
+		raw, err = r.renderBackend(ctx, source)
+		if err != nil {
+			return "", "", err
+		}
 	}
-
+	svg, err = finishSVG(raw, key)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-
-	// Cache the result
-	r.cache.Store(code, svg)
-	return svg, nil
+	if !fromDisk {
+		r.storeDisk(key, raw)
+	}
+	if r.memCount.Add(1) > maxMemoryEntries {
+		r.mem.Clear()
+		r.memCount.Store(1)
+	}
+	r.mem.Store(key, svg)
+	return wrapDiagram(svg), svg, nil
 }
 
-// renderServer renders PlantUML using the online server.
+func wrapDiagram(svg string) string {
+	return `<div class="plantuml-diagram">` + svg + `</div>`
+}
+
+// prepareSource neutralizes dangerous directives and adds the @startuml /
+// @enduml markers PlantUML's -pipe mode needs when the author left them out
+// (as GitLab, MkDocs and most Markdown renderers allow).
+func prepareSource(code string) string {
+	code = sanitizePlantUMLCode(code)
+	for line := range strings.SplitSeq(code, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "@start") {
+			return code
+		}
+	}
+	return "@startuml\n" + code + "\n@enduml"
+}
+
+func (r *Renderer) renderBackend(ctx context.Context, source string) (string, error) {
+	if r.backend == BackendServer {
+		return r.renderServer(ctx, source)
+	}
+	return r.renderLocal(ctx, source)
+}
+
+// cachePath returns the disk cache file for key, or "" without a cache.
+func (r *Renderer) cachePath(key string) string {
+	if r.cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(r.cacheDir, key[:2], key+".svg")
+}
+
+// loadDisk reads a cached rendering. Entries are sanitized again on load, so
+// a tampered cache cannot inject script.
+func (r *Renderer) loadDisk(key string) (string, bool) {
+	path := r.cachePath(key)
+	if path == "" {
+		return "", false
+	}
+	sweepOnce(r.cacheDir)
+	data, err := utils.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	now := time.Now()
+	_ = os.Chtimes(path, now, now) // keep recently used entries out of the sweep
+	return string(data), true
+}
+
+func (r *Renderer) storeDisk(key, raw string) {
+	path := r.cachePath(key)
+	if path == "" {
+		return
+	}
+	if err := utils.EnsureDir(filepath.Dir(path)); err != nil {
+		return
+	}
+	_ = utils.WriteFileAtomic(path, []byte(raw), 0o644)
+}
+
+// cacheMaxAge is how long an unused disk cache entry is kept.
+const cacheMaxAge = 30 * 24 * time.Hour
+
+var sweptDirs sync.Map // cache dir -> struct{}
+
+// sweepOnce deletes disk cache entries unused for cacheMaxAge, at most once
+// per directory per process. Best-effort: errors are ignored.
+func sweepOnce(dir string) {
+	if _, done := sweptDirs.LoadOrStore(dir, struct{}{}); done {
+		return
+	}
+	cutoff := time.Now().Add(-cacheMaxAge)
+	shards, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, shard := range shards {
+		if !shard.IsDir() {
+			continue
+		}
+		shardDir := filepath.Join(dir, shard.Name())
+		files, err := os.ReadDir(shardDir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if info, err := f.Info(); err == nil && !info.IsDir() && info.ModTime().Before(cutoff) {
+				_ = os.Remove(filepath.Join(shardDir, f.Name()))
+			}
+		}
+	}
+}
+
+// renderServer renders PlantUML using the configured server.
 func (r *Renderer) renderServer(ctx context.Context, code string) (string, error) {
-	// Encode the PlantUML code using deflate + base64 encoding
-	// PlantUML uses a custom encoding alphabet
 	encoded, err := encodeForServer(code)
 	if err != nil {
 		return "", fmt.Errorf("failed to encode plantuml code: %w", err)
 	}
-
-	// Construct the URL
-	url := fmt.Sprintf("%s/svg/%s", r.serverURL, encoded)
-
-	// Fetch the SVG
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.serverURL+"/svg/"+encoded, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request for plantuml diagram: %w", err)
 	}
@@ -204,17 +488,16 @@ func (r *Renderer) renderServer(ctx context.Context, code string) (string, error
 	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
-		// Read error response body (capped to prevent excessive logging)
 		var errBuf bytes.Buffer
 		_, _ = io.Copy(&errBuf, io.LimitReader(resp.Body, maxErrorBodySize))
-		errMsg := errBuf.String()
-		if errMsg != "" {
-			return "", fmt.Errorf("plantuml server returned status %d: %s", resp.StatusCode, errMsg)
+		// PlantUML servers answer a syntax error with status 400 and an SVG
+		// picture of the error; quote its text rather than markup.
+		if msg := diagramErrorText(errBuf.String()); msg != "" {
+			return "", fmt.Errorf("plantuml server returned status %d: %s", resp.StatusCode, msg)
 		}
 		return "", fmt.Errorf("plantuml server returned status %d", resp.StatusCode)
 	}
 
-	// Read the SVG content (capped at maxResponseSize to prevent DoS)
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, io.LimitReader(resp.Body, maxResponseSize+1)); err != nil {
 		return "", fmt.Errorf("failed to read plantuml response: %w", err)
@@ -222,20 +505,95 @@ func (r *Renderer) renderServer(ctx context.Context, code string) (string, error
 	if buf.Len() > maxResponseSize {
 		return "", fmt.Errorf("plantuml response exceeds maximum size (%d bytes)", maxResponseSize)
 	}
-
 	return buf.String(), nil
 }
 
-// sanitizePlantUMLCode strips potentially dangerous PlantUML directives
-// that could read arbitrary local files, fetch remote resources, or leak
-// environment variables when running a local PlantUML process.
+// renderLocal renders PlantUML with the local installation.
+func (r *Renderer) renderLocal(ctx context.Context, code string) (string, error) {
+	select {
+	case localSlots <- struct{}{}:
+		defer func() { <-localSlots }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	// Bound each run even if the caller passes context.Background().
+	runCtx, cancel := context.WithTimeout(ctx, localPlantumlTimeout)
+	defer cancel()
+
+	args := append(append([]string{}, r.args...), "-tsvg", "-pipe", "-charset", "UTF-8")
+	cmd := exec.CommandContext(runCtx, r.command, args...)
+	cmd.WaitDelay = localWaitDelay
+	cmd.Stdin = strings.NewReader(code)
+	// PlantUML's own sandbox: no local file or network access from a diagram
+	// (the java -jar path also passes it as a system property).
+	cmd.Env = append(os.Environ(), "PLANTUML_SECURITY_PROFILE=SANDBOX")
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &utils.LimitedWriter{W: &stdout, N: maxResponseSize}
+	cmd.Stderr = &utils.LimitedWriter{W: &stderr, N: maxStderrSize}
+
+	if err := cmd.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if runCtx.Err() != nil {
+			return "", fmt.Errorf("plantuml timed out after %s", localPlantumlTimeout)
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = diagramErrorText(stdout.String())
+		}
+		if msg != "" {
+			return "", fmt.Errorf("plantuml failed: %s", truncate(msg, maxErrorDetail))
+		}
+		return "", fmt.Errorf("plantuml failed: %w", err)
+	}
+	if stdout.Len() == 0 {
+		return "", errors.New("plantuml produced no output")
+	}
+	return stdout.String(), nil
+}
+
+// diagramErrorText extracts readable text from an error diagram PlantUML drew
+// instead of the requested one.
+func diagramErrorText(out string) string {
+	if !strings.Contains(out, "<svg") {
+		return truncate(strings.TrimSpace(out), maxErrorDetail)
+	}
+	var parts []string
+	for _, m := range svgTextPattern.FindAllStringSubmatch(out, -1) {
+		if t := strings.TrimSpace(unescapeHTML(m[1])); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return truncate(strings.Join(parts, " "), maxErrorDetail)
+}
+
+var svgTextPattern = regexp.MustCompile(`<text[^>]*>([^<]*)</text>`)
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+// sanitizePlantUMLCode neutralizes PlantUML directives that could read local
+// files, fetch remote resources or leak environment variables. The standard
+// library (`!include <C4/C4_Container>`) and built-in themes (`!theme plain`)
+// ship inside PlantUML itself and stay allowed.
 func sanitizePlantUMLCode(code string) string {
 	lines := strings.Split(code, "\n")
 	var sb strings.Builder
 	sb.Grow(len(code))
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		lower := strings.ToLower(trimmed)
+		lower := strings.ToLower(strings.TrimSpace(line))
 		if isDangerousPlantUMLDirective(lower) {
 			sb.WriteString("' [directive removed for security]")
 		} else {
@@ -248,10 +606,23 @@ func sanitizePlantUMLCode(code string) string {
 	return sb.String()
 }
 
-// isDangerousPlantUMLDirective returns true if the lowercased, trimmed line
-// starts with a PlantUML preprocessor directive that could access the
-// filesystem, network, or environment.
+// stdlibIncludePattern matches `!include <path>` naming a standard-library
+// file bundled with PlantUML (e.g. <C4/C4_Container>, <awslib/AWSCommon>).
+var stdlibIncludePattern = regexp.MustCompile(`^!include\s+<[a-z0-9_./-]+>$`)
+
+// builtinThemePattern matches `!theme name` without a `from` location.
+var builtinThemePattern = regexp.MustCompile(`^!theme\s+[a-z0-9_-]+$`)
+
+// isDangerousPlantUMLDirective reports whether the lowercased, trimmed line
+// is a preprocessor directive that could access the filesystem, network, or
+// environment.
 func isDangerousPlantUMLDirective(lower string) bool {
+	if stdlibIncludePattern.MatchString(lower) && !strings.Contains(lower, "..") {
+		return false
+	}
+	if builtinThemePattern.MatchString(lower) {
+		return false
+	}
 	// File inclusion and imports
 	if strings.HasPrefix(lower, "!include") || strings.HasPrefix(lower, "!import") {
 		return true
@@ -260,7 +631,7 @@ func isDangerousPlantUMLDirective(lower string) bool {
 	if strings.HasPrefix(lower, "!define") {
 		return true
 	}
-	// Theme loading (can load external files)
+	// Theme loading from a file or URL
 	if strings.HasPrefix(lower, "!theme") {
 		return true
 	}
@@ -285,10 +656,9 @@ func isDangerousPlantUMLDirective(lower string) bool {
 		strings.Contains(lower, "%file_exists") || strings.Contains(lower, "%fileexists") {
 		return true
 	}
-	// Allow safe control-flow directives that do not access the
-	// filesystem, network, or environment. These must be checked before
-	// the catch-all below so that legitimate conditional/loop syntax
-	// in PlantUML diagrams is preserved.
+	// Allow safe control-flow directives that do not access the filesystem,
+	// network, or environment. These are checked before the catch-all below
+	// so that legitimate conditional/loop syntax is preserved.
 	safeControlFlow := []string{
 		"!if", "!ifdef", "!ifndef", "!elseif", "!else", "!endif",
 		"!while", "!endwhile", "!foreach", "!endfor", "!endforeach",
@@ -307,81 +677,9 @@ func isDangerousPlantUMLDirective(lower string) bool {
 	return false
 }
 
-// renderLocal renders PlantUML using a local plantuml installation.
-//
-// Detection order:
-//  1. PLANTUML_JAR env var — runs "java -jar $PLANTUML_JAR -tsvg -pipe"
-//  2. "plantuml" on PATH   — runs "plantuml -tsvg -pipe"
-//
-// If neither is available the error message includes install instructions.
-func (r *Renderer) renderLocal(ctx context.Context, code string) (string, error) {
-	// Ensure a deadline exists even if the caller passes context.Background(),
-	// preventing a malicious diagram from hanging indefinitely.
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, localPlantumlTimeout)
-		defer cancel()
-	}
-	cmd, err := localPlantumlCmd(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	cmd.Stdin = strings.NewReader(code)
-
-	// Limit captured output to maxResponseSize to prevent memory exhaustion
-	// from malicious or runaway local PlantUML processes.
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &utils.LimitedWriter{W: &stdout, N: maxResponseSize}
-	cmd.Stderr = &utils.LimitedWriter{W: &stderr, N: maxStderrSize}
-
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
-			return "", fmt.Errorf("plantuml execution failed (%s): %w", msg, err)
-		}
-		return "", fmt.Errorf("plantuml execution failed: %w", err)
-	}
-
-	svg := stdout.String()
-	if svg == "" {
-		return "", errors.New("plantuml produced no output")
-	}
-
-	return svg, nil
-}
-
-// localPlantumlCmd builds an exec.Cmd for the local PlantUML renderer.
-// It checks PLANTUML_JAR first, then falls back to "plantuml" on PATH.
-func localPlantumlCmd(ctx context.Context) (*exec.Cmd, error) {
-	// Prefer an explicit jar path from the environment.
-	if jar := os.Getenv("PLANTUML_JAR"); jar != "" {
-		if _, err := os.Stat(jar); err != nil {
-			return nil, fmt.Errorf("PLANTUML_JAR points to %q but the file does not exist: %w", jar, err)
-		}
-		javaPath, err := exec.LookPath("java")
-		if err != nil {
-			return nil, fmt.Errorf("PLANTUML_JAR is set but java is not in PATH: %w", err)
-		}
-		return exec.CommandContext(ctx, javaPath, "-jar", jar, "-tsvg", "-pipe", "-charset", "UTF-8"), nil
-	}
-
-	// Fall back to the plantuml wrapper script / binary.
-	path, err := exec.LookPath("plantuml")
-	if err != nil {
-		return nil, errors.New(
-			"plantuml not found: install plantuml (e.g. brew install plantuml) " +
-				"or set PLANTUML_JAR=/path/to/plantuml.jar",
-		)
-	}
-	return exec.CommandContext(ctx, path, "-tsvg", "-pipe", "-charset", "UTF-8"), nil
-}
-
-// encodeForServer encodes PlantUML code for the online server.
-// PlantUML uses raw deflate (not zlib) followed by a custom base64 encoding
-// with the alphabet: 0-9, A-Z, a-z, -, _ (different order from standard base64).
+// encodeForServer encodes PlantUML code for the server URL: raw deflate (no
+// zlib header) followed by PlantUML's own base64 alphabet (0-9 A-Z a-z - _).
 func encodeForServer(code string) (string, error) {
-	// Compress with raw deflate (no zlib header/checksum).
 	var buf bytes.Buffer
 	w, err := flate.NewWriter(&buf, flate.BestCompression)
 	if err != nil {
@@ -395,8 +693,6 @@ func encodeForServer(code string) (string, error) {
 	}
 
 	compressed := buf.Bytes()
-
-	// Encode using PlantUML's custom base64 alphabet.
 	var sb strings.Builder
 	for i := 0; i < len(compressed); i += 3 {
 		switch {
@@ -409,20 +705,15 @@ func encodeForServer(code string) (string, error) {
 			sb.WriteByte(plantumlEncode6bit(compressed[i] >> 2))
 			sb.WriteByte(plantumlEncode6bit(((compressed[i] & 0x3) << 4) | (compressed[i+1] >> 4)))
 			sb.WriteByte(plantumlEncode6bit((compressed[i+1] & 0xF) << 2))
-			sb.WriteByte('=')
 		default:
 			sb.WriteByte(plantumlEncode6bit(compressed[i] >> 2))
 			sb.WriteByte(plantumlEncode6bit((compressed[i] & 0x3) << 4))
-			sb.WriteByte('=')
-			sb.WriteByte('=')
 		}
 	}
-
-	return strings.TrimRight(sb.String(), "="), nil
+	return sb.String(), nil
 }
 
 // plantumlEncode6bit maps a 6-bit value to the PlantUML base64 alphabet.
-// Alphabet order: 0-9 A-Z a-z - _
 func plantumlEncode6bit(b byte) byte {
 	b &= 0x3F
 	switch {
@@ -439,27 +730,25 @@ func plantumlEncode6bit(b byte) byte {
 	}
 }
 
-// unescapeHTML reverses HTML entity escaping done by goldmark.
-// Order matters: &amp; must be processed last to avoid double-unescaping
-// (e.g., "&amp;lt;" -> "&lt;" -> "<" if &amp; were processed first).
+// tagPattern matches an HTML tag; used to drop any highlighting spans a code
+// block may carry around its text.
+var tagPattern = regexp.MustCompile(`<[^>]*>`)
+
+func stripTags(s string) string {
+	if !strings.Contains(s, "<") {
+		return s
+	}
+	return tagPattern.ReplaceAllString(s, "")
+}
+
+// unescapeHTML reverses the entity escaping of code block text. &amp; is
+// processed last so "&amp;lt;" becomes "&lt;", not "<".
 func unescapeHTML(s string) string {
 	s = strings.ReplaceAll(s, "&lt;", "<")
 	s = strings.ReplaceAll(s, "&gt;", ">")
 	s = strings.ReplaceAll(s, "&quot;", `"`)
 	s = strings.ReplaceAll(s, "&#39;", "'")
-	s = strings.ReplaceAll(s, "&amp;", "&") // must be last
+	s = strings.ReplaceAll(s, "&#34;", `"`)
+	s = strings.ReplaceAll(s, "&amp;", "&")
 	return s
-}
-
-// sanitizeSVG strips potentially dangerous elements from SVG content to
-// prevent XSS from compromised or malicious PlantUML servers. It delegates to
-// the parser-based allowlist sanitizer shared with inlined book images, so a
-// diagram is held to the same rules as any other SVG mdpress inlines. Markup
-// the sanitizer cannot parse is dropped rather than passed through.
-func sanitizeSVG(svg string) string {
-	clean, err := utils.SanitizeSVG(svg)
-	if err != nil {
-		return ""
-	}
-	return clean
 }
