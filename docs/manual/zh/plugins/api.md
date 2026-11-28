@@ -62,8 +62,8 @@ $ ./plugins/reading-time --mdpress-info
 {"version":"1.0.0","description":"Prepends an estimated reading time to each chapter."}
 ```
 
-只有 `version` 和 `description` 会被读取，且都只是展示用，出现在
-`mdpress doctor --verbose` 里：
+`version` 和 `description` 只是展示用，出现在 `mdpress doctor --verbose` 里。
+可选的布尔字段 `persistent` 用于启用[常驻模式](#常驻模式)：
 
 ```
 ✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s))
@@ -95,8 +95,8 @@ $ ./plugins/reading-time --mdpress-hooks
 个 JSON 对象并关闭 stdin，然后从它的 stdout 读取一个 JSON 对象。插件处理完后应
 当自行退出。
 
-因为每次调用都是新进程，插件**无法在钩子之间用内存保存状态**。需要跨章节累积任
-何东西，就写到文件里。
+因为每次调用都是新进程，插件**无法在钩子之间用内存保存状态**——除非启用了
+[常驻模式](#常驻模式)。否则需要跨章节累积任何东西，就写到文件里。
 
 单次调用的超时是 **30 秒**。stdout 的上限是 10 MB（章节特别大时为请求大小的两倍），
 stderr 的上限是 10 MB。超出上限的输出不会被使用，钩子会以 `plugin output exceeded
@@ -157,6 +157,35 @@ stderr 的上限是 10 MB。超出上限的输出不会被使用，钩子会以 
 由这些键组成的响应能被正常解析，被读作"没有变化"，于是插件静默地什么也没做。
 
 什么都不输出也是合法的，同样表示"没有变化"。
+
+## 常驻模式
+
+每个钩子启动一个进程，对编译型插件来说很便宜，但对解释型语言会累积成可观的开销：
+一本 300 章的书配一个 `after_parse` 插件，就要启动 300 次 Python 或 Node。如果插件
+对 `--mdpress-info` 的回答里包含 `"persistent": true`，mdPress 会在它的钩子第一次
+触发时以 `plugin --mdpress-persistent` 的方式**只启动一次**，之后每个请求写成
+stdin 上的一行，每个响应从 stdout 读取一行（换行分隔的 JSON，请求和响应对象与上文
+完全相同；空行表示"没有变化"）。构建结束时，mdPress 关闭插件的 stdin，给它 2 秒
+退出，超时则强制结束。
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+if sys.argv[1:] == ["--mdpress-info"]:
+    print(json.dumps({"version": "1.0.0", "persistent": True}))
+elif sys.argv[1:] == ["--mdpress-hooks"]:
+    print(json.dumps(["after_parse"]))
+elif sys.argv[1:] == ["--mdpress-persistent"]:
+    for line in sys.stdin:
+        req = json.loads(line)
+        print(json.dumps({"content": req["content"]}), flush=True)
+```
+
+每写完一个响应都要刷新 stdout，否则 mdPress 会一直等待仍在缓冲区里的回答。30 秒
+超时和输出上限对每个响应分别生效。超时、崩溃或格式错误的行会像其他钩子失败一样被
+报告，进程被结束，下一个钩子会启动新的进程。因此内存里只适合放缓存：不要假设同一个
+进程能看到一次构建的所有章节。
 
 ## 失败处理
 

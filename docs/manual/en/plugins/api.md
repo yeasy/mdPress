@@ -65,8 +65,9 @@ $ ./plugins/reading-time --mdpress-info
 {"version":"1.0.0","description":"Prepends an estimated reading time to each chapter."}
 ```
 
-Only `version` and `description` are read, and both are cosmetic — they show up
-in `mdpress doctor --verbose`:
+`version` and `description` are cosmetic — they show up in
+`mdpress doctor --verbose`. The optional boolean `persistent` opts into
+[Persistent Mode](#persistent-mode):
 
 ```
 ✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s))
@@ -101,8 +102,8 @@ JSON object to its stdin, closes stdin, and reads one JSON object from its
 stdout. The process is expected to exit when it is done.
 
 Because every invocation is a new process, a plugin **cannot keep state in
-memory between hooks**. Persist to a file if you need to accumulate anything
-across chapters.
+memory between hooks** — unless it opts into [Persistent Mode](#persistent-mode).
+Otherwise persist to a file if you need to accumulate anything across chapters.
 
 The invocation timeout is **30 seconds**. stdout is capped at 10 MB (or twice
 the size of the request, for very large chapters) and stderr at 10 MB. Output
@@ -166,6 +167,39 @@ are **not part of the protocol**: a response made only of those keys parses
 fine, is read as "no change", and the plugin silently does nothing.
 
 Printing nothing at all is legal and also means "no change".
+
+## Persistent Mode
+
+Starting a process per hook is cheap for a compiled plugin but adds up for an
+interpreter: a 300-chapter book with one `after_parse` plugin starts Python or
+Node 300 times. A plugin whose `--mdpress-info` answer includes
+`"persistent": true` is instead started **once**, as
+`plugin --mdpress-persistent`, the first time one of its hooks fires. mdPress
+then writes one request per line to its stdin and reads one response per line
+from its stdout (newline-delimited JSON, using exactly the request and response
+objects above; an empty line means "no change"). When the build ends, mdPress
+closes the plugin's stdin and gives it 2 seconds to exit before killing it.
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+if sys.argv[1:] == ["--mdpress-info"]:
+    print(json.dumps({"version": "1.0.0", "persistent": True}))
+elif sys.argv[1:] == ["--mdpress-hooks"]:
+    print(json.dumps(["after_parse"]))
+elif sys.argv[1:] == ["--mdpress-persistent"]:
+    for line in sys.stdin:
+        req = json.loads(line)
+        print(json.dumps({"content": req["content"]}), flush=True)
+```
+
+Flush stdout after every response, or mdPress waits for an answer that is
+still in your buffer. The 30 second timeout and the output cap apply to each
+response. A timeout, a crash or a malformed line is reported like any other
+hook failure, the process is killed, and the next hook starts a fresh one, so
+keep only caches in memory: do not assume one process sees every chapter of a
+build.
 
 ## Failure Handling
 
