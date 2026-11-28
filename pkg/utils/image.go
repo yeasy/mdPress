@@ -422,8 +422,8 @@ var svgTextLengthPattern = regexp.MustCompile(` textLength="[^"]*"`)
 // imgWidthPattern extracts width from an <img> tag's attributes.
 var imgWidthPattern = regexp.MustCompile(`width=["'](\d+)["']`)
 
-// tryInlineCJKSVG reads an SVG file and, if it contains CJK characters,
-// returns the SVG content inlined directly into the HTML (replacing the <img>
+// tryInlineCJKSVG reads a local SVG file and, if it contains CJK characters,
+// returns the sanitized SVG content inlined directly into the HTML (replacing the <img>
 // tag).  Inlining allows the SVG to inherit the page's CJK @font-face rules
 // which are inaccessible when the SVG is isolated inside <img src="data:...">.
 // Returns "" if the file is not an SVG or contains no CJK text.
@@ -440,6 +440,13 @@ func tryInlineCJKSVG(path string, originalImgTag string) string {
 	}
 	content := string(data)
 	if !ContainsCJK(content) {
+		return ""
+	}
+	// Inline markup executes with the page's privileges, unlike an SVG
+	// loaded through <img>. Strip script, event handlers and external
+	// references with a parser-based allowlist before it reaches the page.
+	content, err = SanitizeSVG(content)
+	if err != nil {
 		return ""
 	}
 	// Remove textLength constraints that cause CJK text to be compressed
@@ -618,9 +625,9 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 			}
 			switch {
 			case options.EmbedRemoteAsBase64:
-				if inlined := tryInlineCJKSVG(localPath, match); inlined != "" {
-					return inlined
-				}
+				// Remote SVGs are never inlined: third-party markup inside the
+				// page runs with the page's privileges, while the same SVG in an
+				// <img src="data:..."> is a static picture.
 				dataURI, err := ImageToBase64(localPath)
 				if err != nil {
 					if options.Logger != nil {
