@@ -399,13 +399,10 @@ func (m *mathPreprocessor) restorePlainText(s string) string {
 	if !strings.Contains(s, "MDPMATH") {
 		return s
 	}
-	for i, content := range m.blocks {
-		s = strings.ReplaceAll(s, fmt.Sprintf(mathBlockFmt, i), "$$"+content+"$$")
-	}
-	for i, content := range m.inlines {
-		s = strings.ReplaceAll(s, fmt.Sprintf(mathInlineFmt, i), "$"+content+"$")
-	}
-	return s
+	var b strings.Builder
+	b.Grow(len(s))
+	m.restoreRegion(&b, s, mathRestoreRaw)
+	return b.String()
 }
 
 // splitLinesKeepEndings splits s into lines, keeping each line's trailing "\n"
@@ -465,78 +462,242 @@ func mathFenceHasInfo(line string) bool {
 	return strings.TrimSpace(rest) != ""
 }
 
-// postprocess restores placeholders to HTML elements that KaTeX auto-render
-// can recognize and render.
+// mathRestoreMode says how a placeholder is written back, by HTML context.
+type mathRestoreMode int
+
+const (
+	// mathRestoreSpan writes a KaTeX-recognizable span (normal text content).
+	mathRestoreSpan mathRestoreMode = iota
+	// mathRestoreEscaped writes the original source, HTML-escaped: for code
+	// (<pre>, <code>) and attribute values, where markup is not allowed.
+	mathRestoreEscaped
+	// mathRestoreRaw writes the original source byte-for-byte: for raw-text
+	// elements (<script>, <style>), comments, and plain text.
+	mathRestoreRaw
+)
+
+// postprocess restores math placeholders in the rendered HTML in one linear
+// pass, choosing the replacement by where each placeholder sits:
 //
-// Display math placeholder → <span class="math math-display">$$...$$</span>
-// Inline math placeholder  → <span class="math math-inline">$...$</span>
+//   - in ordinary text it becomes <span class="math math-display">$$…$$</span>
+//     or <span class="math math-inline">$…$</span>, which KaTeX auto-render
+//     (configured with $$ and $ delimiters) finds and renders;
+//   - inside <pre> or <code> it becomes the original, HTML-escaped source:
+//     goldmark turns a CommonMark indented code block into <pre><code>, and a
+//     code sample must show the characters the author typed;
+//   - inside a tag — an image's alt text, a link's title — it becomes the
+//     escaped source too, since a <span> there breaks the surrounding markup;
+//   - inside <script>, <style> or a comment it becomes the raw source.
 //
-// KaTeX auto-render is configured with $$ and $ delimiters, so it scans the
-// text nodes inside these spans and renders the LaTeX.
-// postprocess restores math placeholders in the rendered HTML.
-//
-// Restoration is split by context. Outside code, a placeholder becomes the
-// KaTeX-recognizable span. Inside a <pre> block it becomes the ORIGINAL source
-// text instead: goldmark turns a CommonMark indented (4-space) code block into
-// <pre><code>, and the preprocessor — which only knows about fenced blocks —
-// had already tokenized any $...$ on those lines, so a blind replacement
-// injected a rendered formula into a code sample that is supposed to be
-// verbatim. Deciding this here, after goldmark has classified the blocks, is
-// what keeps a list-continuation paragraph (also indented, but not code) from
-// losing its math.
+// Deciding this here, after goldmark has classified the blocks, is what keeps
+// a list-continuation paragraph (indented, but not code) from losing its math.
 func (m *mathPreprocessor) postprocess(htmlStr string) string {
-	if len(m.blocks) == 0 && len(m.inlines) == 0 {
+	if (len(m.blocks) == 0 && len(m.inlines) == 0) || !strings.Contains(htmlStr, "MDPMATH") {
 		return htmlStr
 	}
-	var out strings.Builder
-	out.Grow(len(htmlStr))
-	rest := htmlStr
-	for {
-		open := strings.Index(rest, "<pre")
-		if open < 0 {
-			out.WriteString(m.restoreHTML(rest, false))
-			break
+	var b strings.Builder
+	b.Grow(len(htmlStr) + len(htmlStr)/4)
+	verbatim := 0 // depth of open <pre>/<code> elements
+	textMode := func() mathRestoreMode {
+		if verbatim > 0 {
+			return mathRestoreEscaped
 		}
-		closeIdx := strings.Index(rest[open:], "</pre>")
-		if closeIdx < 0 {
-			out.WriteString(m.restoreHTML(rest, false))
-			break
-		}
-		end := open + closeIdx + len("</pre>")
-		out.WriteString(m.restoreHTML(rest[:open], false))
-		out.WriteString(m.restoreHTML(rest[open:end], true))
-		rest = rest[end:]
+		return mathRestoreSpan
 	}
-	return out.String()
+	i := 0
+	for i < len(htmlStr) {
+		lt := strings.IndexByte(htmlStr[i:], '<')
+		if lt < 0 {
+			m.restoreRegion(&b, htmlStr[i:], textMode())
+			break
+		}
+		lt += i
+		m.restoreRegion(&b, htmlStr[i:lt], textMode())
+		tag := scanHTMLTag(htmlStr, lt)
+		if tag.end < 0 {
+			b.WriteByte('<')
+			i = lt + 1
+			continue
+		}
+		mode := mathRestoreEscaped
+		if tag.comment {
+			mode = mathRestoreRaw
+		}
+		m.restoreRegion(&b, htmlStr[lt:tag.end], mode)
+		i = tag.end
+		switch tag.name {
+		case "pre", "code":
+			if tag.closing {
+				if verbatim > 0 {
+					verbatim--
+				}
+			} else if !tag.selfClosing {
+				verbatim++
+			}
+		case "script", "style":
+			if tag.closing || tag.selfClosing {
+				break
+			}
+			rawEnd := indexClosingTag(htmlStr, i, tag.name)
+			m.restoreRegion(&b, htmlStr[i:rawEnd], mathRestoreRaw)
+			i = rawEnd
+		}
+	}
+	return b.String()
 }
 
-// restoreHTML swaps placeholders in one region. When inCode is true the
-// original "$...$" source is written back verbatim (HTML-escaped) rather than a
-// math span, so a code sample keeps showing the characters the author typed.
-func (m *mathPreprocessor) restoreHTML(region string, inCode bool) string {
-	if !strings.Contains(region, "MDPMATH") {
-		return region
-	}
-	for i, content := range m.blocks {
-		placeholder := fmt.Sprintf(mathBlockFmt, i)
-		// HTML-escape the formula content to prevent XSS injection.
-		// KaTeX auto-render reads textContent from DOM nodes, so the
-		// browser-decoded text still contains the original LaTeX.
-		escaped := html.EscapeString(content)
-		replacement := `<span class="math math-display">$$` + escaped + `$$</span>`
-		if inCode {
-			replacement = "$$" + escaped + "$$"
+// htmlTag describes one tag found by scanHTMLTag. end is -1 when the '<' does
+// not start a tag.
+type htmlTag struct {
+	end         int
+	name        string // lower-case element name; empty for <!...> and <?...>
+	closing     bool
+	selfClosing bool
+	comment     bool
+}
+
+// scanHTMLTag scans the tag starting at s[lt] == '<', honoring quoted
+// attribute values so a '>' inside one does not end the tag.
+func scanHTMLTag(s string, lt int) htmlTag {
+	if strings.HasPrefix(s[lt:], "<!--") {
+		end := strings.Index(s[lt+4:], "-->")
+		if end < 0 {
+			return htmlTag{end: len(s), comment: true}
 		}
-		region = strings.ReplaceAll(region, placeholder, replacement)
+		return htmlTag{end: lt + 4 + end + 3, comment: true}
 	}
-	for i, content := range m.inlines {
-		placeholder := fmt.Sprintf(mathInlineFmt, i)
-		escaped := html.EscapeString(content)
-		replacement := `<span class="math math-inline">$` + escaped + `$</span>`
-		if inCode {
-			replacement = "$" + escaped + "$"
+	j := lt + 1
+	if j >= len(s) {
+		return htmlTag{end: -1}
+	}
+	tag := htmlTag{}
+	switch c := s[j]; {
+	case c == '/':
+		tag.closing = true
+		j++
+	case c == '!' || c == '?':
+	case isASCIILetter(c):
+	default:
+		return htmlTag{end: -1}
+	}
+	nameStart := j
+	for j < len(s) && (isASCIILetter(s[j]) || (j > nameStart && s[j] >= '0' && s[j] <= '9')) {
+		j++
+	}
+	tag.name = strings.ToLower(s[nameStart:j])
+	var quote byte
+	for ; j < len(s); j++ {
+		c := s[j]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '>':
+			tag.end = j + 1
+			tag.selfClosing = j > lt && s[j-1] == '/'
+			return tag
 		}
-		region = strings.ReplaceAll(region, placeholder, replacement)
 	}
-	return region
+	return htmlTag{end: -1}
+}
+
+func isASCIILetter(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// indexClosingTag returns the index of the "</name" that ends the raw-text
+// element whose content starts at from, or len(s) if it is never closed.
+func indexClosingTag(s string, from int, name string) int {
+	for i := from; ; {
+		k := strings.Index(s[i:], "</")
+		if k < 0 {
+			return len(s)
+		}
+		k += i
+		if end := k + 2 + len(name); end <= len(s) && strings.EqualFold(s[k+2:end], name) {
+			return k
+		}
+		i = k + 2
+	}
+}
+
+// restoreRegion writes region to b with every placeholder replaced as mode
+// directs. Text that only resembles a placeholder is copied unchanged.
+func (m *mathPreprocessor) restoreRegion(b *strings.Builder, region string, mode mathRestoreMode) {
+	for {
+		k := strings.Index(region, "MDPMATH")
+		if k < 0 {
+			b.WriteString(region)
+			return
+		}
+		b.WriteString(region[:k])
+		display, content, n, ok := m.parsePlaceholder(region[k:])
+		if !ok {
+			b.WriteString("MDPMATH")
+			region = region[k+len("MDPMATH"):]
+			continue
+		}
+		delim := "$"
+		if display {
+			delim = "$$"
+		}
+		switch mode {
+		case mathRestoreSpan:
+			// HTML-escape the formula content to prevent XSS injection. KaTeX
+			// auto-render reads textContent from DOM nodes, so the
+			// browser-decoded text still contains the original LaTeX.
+			if display {
+				b.WriteString(`<span class="math math-display">`)
+			} else {
+				b.WriteString(`<span class="math math-inline">`)
+			}
+			b.WriteString(delim)
+			b.WriteString(html.EscapeString(content))
+			b.WriteString(delim)
+			b.WriteString(`</span>`)
+		case mathRestoreEscaped:
+			b.WriteString(delim)
+			b.WriteString(html.EscapeString(content))
+			b.WriteString(delim)
+		default:
+			b.WriteString(delim)
+			b.WriteString(content)
+			b.WriteString(delim)
+		}
+		region = region[k+n:]
+	}
+}
+
+// parsePlaceholder decodes the placeholder at the start of s. It returns the
+// formula it stands for and the token's length, or ok=false when s does not
+// start with a placeholder issued by this preprocessor.
+func (m *mathPreprocessor) parsePlaceholder(s string) (display bool, content string, n int, ok bool) {
+	var list []string
+	var prefixLen int
+	switch {
+	case strings.HasPrefix(s, mathBlockPrefix):
+		display, list, prefixLen = true, m.blocks, len(mathBlockPrefix)
+	case strings.HasPrefix(s, mathInlinePrefix):
+		list, prefixLen = m.inlines, len(mathInlinePrefix)
+	default:
+		return false, "", 0, false
+	}
+	n = prefixLen + mathPlaceholderDigits
+	if len(s) < n {
+		return false, "", 0, false
+	}
+	idx := 0
+	for _, c := range []byte(s[prefixLen:n]) {
+		if c < '0' || c > '9' {
+			return false, "", 0, false
+		}
+		idx = idx*10 + int(c-'0')
+	}
+	if idx >= len(list) {
+		return false, "", 0, false
+	}
+	return display, list[idx], n, true
 }

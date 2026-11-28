@@ -65,3 +65,75 @@ func TestDollarDelimiterPandocRules(t *testing.T) {
 		}
 	}
 }
+
+// TestMathInAttributeRestoresAsText pins that a formula inside an attribute
+// value (image alt text, link title) is restored as plain text: a <span> there
+// broke the markup of the surrounding tag.
+func TestMathInAttributeRestoresAsText(t *testing.T) {
+	p := NewParser()
+	cases := []struct {
+		in, want string
+	}{
+		{"![E $E=mc^2$](a.png)", `alt="E $E=mc^2$"`},
+		{`[link](u.html "the $x<y$ case")`, `title="the $x&lt;y$ case"`},
+	}
+	for _, tc := range cases {
+		out, _, err := p.Parse([]byte(tc.in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("Parse(%q) = %s; want it to contain %s", tc.in, out, tc.want)
+		}
+		if strings.Contains(out, "<span") {
+			t.Errorf("Parse(%q) put a span inside an attribute: %s", tc.in, out)
+		}
+	}
+}
+
+// TestMathRestoreRawTextVerbatim pins that a placeholder inside a raw-text
+// element (<script>, <style>) is restored byte-for-byte, unescaped.
+func TestMathRestoreRawTextVerbatim(t *testing.T) {
+	m := newMathPreprocessor()
+	src := "<script>var s = \"$a<b$\";</script>\n\nText $c$.\n"
+	out := m.postprocess(m.preprocess(src))
+	if !strings.Contains(out, `var s = "$a<b$";`) {
+		t.Errorf("script content altered: %s", out)
+	}
+	if !strings.Contains(out, `<span class="math math-inline">$c$</span>`) {
+		t.Errorf("text math not restored: %s", out)
+	}
+}
+
+// TestMathRestoreUnknownPlaceholderLiteral pins that text that merely looks
+// like a placeholder survives unchanged.
+func TestMathRestoreUnknownPlaceholderLiteral(t *testing.T) {
+	m := newMathPreprocessor()
+	m.inlines = []string{"x"}
+	in := "<p>MDPMATHINLINE000000 MDPMATHINLINE000007 MDPMATH MDPMATHBLOCK12</p>"
+	want := `<p><span class="math math-inline">$x$</span> MDPMATHINLINE000007 MDPMATH MDPMATHBLOCK12</p>`
+	if got := m.postprocess(in); got != want {
+		t.Errorf("postprocess = %s\nwant %s", got, want)
+	}
+}
+
+func mathRestoreBenchInput(n int) (*mathPreprocessor, string) {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "Formula %d is $x_{%d}^2$ and display:\n\n$$\ny_{%d}\n$$\n\n", i, i, i)
+	}
+	m := newMathPreprocessor()
+	html := "<p>" + m.preprocess(b.String()) + "</p>"
+	return m, html
+}
+
+// BenchmarkMathRestore measures placeholder restoration for a chapter with
+// 3000 formulas (1500 inline + 1500 display).
+func BenchmarkMathRestore(b *testing.B) {
+	m, html := mathRestoreBenchInput(1500)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = m.postprocess(html)
+	}
+}
