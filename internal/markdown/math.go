@@ -8,32 +8,44 @@
 // $...$ with placeholder tokens (e.g. MDPMATHBLOCK000000) that contain no
 // Markdown special characters. After goldmark renders HTML, replace the
 // placeholders back with HTML span elements that KaTeX auto-render can find.
+//
+// Delimiters follow Pandoc's tex_math_dollars extension, the de-facto standard
+// for dollar math in Markdown:
+//
+//   - $$...$$ is a formula; it is display math when it stands on its own
+//     line(s) and inline math when it shares a line with other text (GitBook).
+//   - $...$ is inline math when the opening $ is not followed by whitespace,
+//     the closing $ is not preceded by whitespace, and the closing $ is not
+//     followed by a digit. So "$5/$10" and "$20,000 and $30,000" stay prices.
+//   - \$ is a literal dollar sign and never opens or closes a formula.
+//   - Inline code spans and fenced code blocks are opaque: no delimiter inside
+//     them counts, and no formula spans across them.
+//
+// One deliberate divergence from Pandoc: a single-dollar formula must fit on
+// one source line. The preprocessor runs before block parsing, so allowing a
+// newline would let a stray $ pair across list items or table rows.
 package markdown
 
 import (
 	"fmt"
 	"html"
-	"regexp"
 	"strings"
 )
 
 const (
+	// mathBlockPrefix and mathInlinePrefix start every placeholder token; a
+	// fixed-width decimal index (mathPlaceholderDigits wide) follows.
+	mathBlockPrefix       = "MDPMATHBLOCK"
+	mathInlinePrefix      = "MDPMATHINLINE"
+	mathPlaceholderDigits = 6
 	// mathBlockFmt is the format string for display math placeholder tokens.
-	mathBlockFmt = "MDPMATHBLOCK%06d"
+	mathBlockFmt = mathBlockPrefix + "%06d"
 	// mathInlineFmt is the format string for inline math placeholder tokens.
-	mathInlineFmt = "MDPMATHINLINE%06d"
+	mathInlineFmt = mathInlinePrefix + "%06d"
+	// mathMaxFormulas bounds each formula list so every index fits the fixed
+	// placeholder width; formulas past it are left as literal source.
+	mathMaxFormulas = 1_000_000
 )
-
-// blockMathPattern matches display math delimited by $$...$$ (multiline).
-// Non-greedy to avoid spanning multiple formula blocks.
-var blockMathPattern = regexp.MustCompile(`(?s)\$\$(.*?)\$\$`)
-
-// inlineMathPattern matches inline math delimited by $...$.
-// Constraints:
-//   - Does not overlap with $$ (block math is handled first)
-//   - Content must not contain newlines
-//   - Content must not start or end with a space (avoids matching currency like $5)
-var inlineMathPattern = regexp.MustCompile(`\$([^$\n\t ][^$\n]*?[^$\n\t ]|[^$\n\t ])\$`)
 
 // mathPreprocessor stores extracted math formulas so they can be restored after
 // goldmark has finished processing the Markdown source.
@@ -56,14 +68,9 @@ func newMathPreprocessor() *mathPreprocessor {
 //	MDPMATHBLOCK000000   for display math
 //	MDPMATHINLINE000000  for inline math
 func (m *mathPreprocessor) preprocess(md string) string {
-	// Split the source into fenced-code and non-fenced segments so that math
-	// substitution is never applied inside fenced code blocks (``` or ~~~).
-	// Code samples routinely contain '$' characters (shell "$HOME", "$$" for a
-	// PID, Makefile/awk "$$", etc.) that must not be mangled into math spans.
-	//
-	// Block math ($$...$$) can legitimately span multiple lines, so it is
-	// applied to each non-fenced segment as a whole. Inline math ($...$) is
-	// applied per line while skipping inline code spans (`...`).
+	// Math substitution is never applied inside fenced code blocks (``` or
+	// ~~~). Code samples routinely contain '$' characters (shell "$HOME", "$$"
+	// for a PID, Makefile/awk "$$", etc.) that must not be mangled into math.
 	return ProcessOutsideCode(md, m.substituteMath)
 }
 
@@ -121,74 +128,250 @@ func ProcessOutsideCode(md string, fn func(string) string) string {
 }
 
 // ProcessOutsideCodeSpans applies fn outside backtick-delimited inline code
-// spans, leaving their contents unchanged.
+// spans, leaving their contents unchanged. Code spans are found with
+// CommonMark's rules; see codeSpanRanges.
 func ProcessOutsideCodeSpans(text string, fn func(string) string) string {
-	return mathProcessOutsideCodeSpans(text, fn)
-}
-
-// substituteMath applies block-math and inline-math substitution to a chunk of
-// non-fenced Markdown source. Block math is handled first (it may span multiple
-// lines); inline math is then applied line-by-line, only outside inline code
-// spans.
-func (m *mathPreprocessor) substituteMath(src string) string {
-	// Handle block math ($$...$$) first to avoid the inline pattern matching
-	// against the inner $ of a $$ delimiter.
-	//
-	// A $$...$$ that shares its line with other text is inline math, not display
-	// math. This follows GitBook, where "rate is $$10^{-7}$$ per day" renders the
-	// formula in the running text; books written for GitBook use $$ for all inline
-	// math because GitBook does not recognize single-dollar delimiters. Rendering
-	// such a span as display math split one sentence into several paragraphs.
+	spans := codeSpanRanges(text)
+	if len(spans) == 0 {
+		return fn(text)
+	}
 	var b strings.Builder
+	b.Grow(len(text))
 	last := 0
-	for _, loc := range blockMathPattern.FindAllStringSubmatchIndex(src, -1) {
-		start, end := loc[0], loc[1]
-		content := src[loc[2]:loc[3]]
-		b.WriteString(src[last:start])
-		if blockMathStandsAlone(src, start, end) {
-			fmt.Fprintf(&b, mathBlockFmt, len(m.blocks))
-			m.blocks = append(m.blocks, content)
-		} else {
-			fmt.Fprintf(&b, mathInlineFmt, len(m.inlines))
-			m.inlines = append(m.inlines, strings.TrimSpace(content))
+	for _, sp := range spans {
+		if sp[0] > last {
+			b.WriteString(fn(text[last:sp[0]]))
 		}
-		last = end
+		b.WriteString(text[sp[0]:sp[1]])
+		last = sp[1]
 	}
-	b.WriteString(src[last:])
-	src = b.String()
-
-	// Handle inline math ($...$), skipping inline code spans so that '$'
-	// characters inside `...` are left untouched.
-	return mathProcessOutsideCodeSpans(src, m.substituteInlineMath)
+	if last < len(text) {
+		b.WriteString(fn(text[last:]))
+	}
+	return b.String()
 }
 
-// substituteInlineMath replaces $...$ in one code-free segment. A dollar sign
-// escaped as \$ is a literal dollar (as in a price, "\$8/\$40"), so it neither
-// opens nor closes a formula; it is left for goldmark to unescape.
-func (m *mathPreprocessor) substituteInlineMath(segment string) string {
-	var b strings.Builder
-	pos := 0
-	for pos < len(segment) {
-		loc := inlineMathPattern.FindStringSubmatchIndex(segment[pos:])
-		if loc == nil {
-			break
+// codeSpanRanges returns the [start, end) byte ranges of the inline code spans
+// in text, following CommonMark: a run of n backticks opens a span that the
+// next run of exactly n backticks closes. A backslash-escaped backtick does not
+// open a span, and an opening run with no closer is literal text. A span never
+// crosses a blank line, because a code span lives inside one paragraph; without
+// that bound one stray backtick paired with another paragraphs later and hid
+// everything in between.
+func codeSpanRanges(text string) [][2]int {
+	var spans [][2]int
+	i := 0
+	for i < len(text) {
+		switch text[i] {
+		case '\\':
+			i += 2 // an escaped character, possibly a backtick
+		case '`':
+			n := byteRunLen(text, i, '`')
+			closeAt := findBacktickRun(text, i+n, n)
+			if closeAt < 0 {
+				i += n
+				continue
+			}
+			spans = append(spans, [2]int{i, closeAt + n})
+			i = closeAt + n
+		default:
+			i++
 		}
-		start, end := pos+loc[0], pos+loc[1]
-		content := segment[pos+loc[2] : pos+loc[3]]
-		if (start > 0 && segment[start-1] == '\\') || strings.HasSuffix(content, `\`) {
-			// Escaped delimiter: keep the opening '$' as text and rescan after it,
-			// so a real formula later on the line is still found.
-			b.WriteString(segment[pos : start+1])
-			pos = start + 1
-			continue
-		}
-		b.WriteString(segment[pos:start])
-		fmt.Fprintf(&b, mathInlineFmt, len(m.inlines))
-		m.inlines = append(m.inlines, content)
-		pos = end
 	}
-	b.WriteString(segment[pos:])
+	return spans
+}
+
+// findBacktickRun returns the index of the next run of exactly n backticks at
+// or after from, or -1 when a blank line or the end of text comes first.
+func findBacktickRun(text string, from, n int) int {
+	j := from
+	for j < len(text) {
+		switch text[j] {
+		case '`':
+			run := byteRunLen(text, j, '`')
+			if run == n {
+				return j
+			}
+			j += run
+		case '\n':
+			if isBlankLineAt(text, j+1) {
+				return -1
+			}
+			j++
+		default:
+			j++
+		}
+	}
+	return -1
+}
+
+// byteRunLen returns how many consecutive c bytes start at text[i].
+func byteRunLen(text string, i int, c byte) int {
+	n := 0
+	for i+n < len(text) && text[i+n] == c {
+		n++
+	}
+	return n
+}
+
+// isBlankLineAt reports whether the line starting at text[i] holds only
+// whitespace.
+func isBlankLineAt(text string, i int) bool {
+	for i < len(text) {
+		switch text[i] {
+		case ' ', '\t', '\r':
+			i++
+		case '\n':
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// substituteMath replaces the formulas in a chunk of non-fenced Markdown
+// source. Code spans are found first and copied verbatim — CommonMark gives
+// them precedence over every other inline construct — and delimiters are then
+// matched left to right within each code-free segment, so neither a $ nor a
+// $$ inside `...` can open or close a formula.
+func (m *mathPreprocessor) substituteMath(src string) string {
+	var b strings.Builder
+	b.Grow(len(src))
+	last := 0
+	for _, sp := range codeSpanRanges(src) {
+		m.substituteSegment(&b, src, last, sp[0])
+		b.WriteString(src[sp[0]:sp[1]])
+		last = sp[1]
+	}
+	m.substituteSegment(&b, src, last, len(src))
 	return b.String()
+}
+
+// substituteSegment writes src[start:end] to b with its formulas replaced by
+// placeholders. src is the whole chunk so that a $$...$$ can be classified by
+// the rest of its line, which may lie outside this segment.
+func (m *mathPreprocessor) substituteSegment(b *strings.Builder, src string, start, end int) {
+	emitted := start
+	i := start
+	for i < end {
+		switch src[i] {
+		case '\\':
+			// \$ is a literal dollar for goldmark to unescape, and \\ is a
+			// literal backslash; neither may take part in a delimiter.
+			i += 2
+		case '$':
+			if i+1 < end && src[i+1] == '$' {
+				closeAt := findDisplayMathClose(src, i+2, end)
+				if closeAt < 0 {
+					// Unmatched $$: the first $ is text; the second may still
+					// open an inline formula, as in Pandoc.
+					i++
+					continue
+				}
+				// A $$...$$ that shares its line with other text is inline
+				// math, not display math. This follows GitBook, where "rate is
+				// $$10^{-7}$$ per day" renders the formula in the running text;
+				// books written for GitBook use $$ for all inline math because
+				// GitBook does not recognize single-dollar delimiters.
+				content := src[i+2 : closeAt]
+				display := blockMathStandsAlone(src, i, closeAt+2)
+				if !display {
+					content = strings.TrimSpace(content)
+				}
+				if !m.add(b, display, content, src[emitted:i]) {
+					i++
+					continue
+				}
+				i = closeAt + 2
+				emitted = i
+				continue
+			}
+			closeAt := findInlineMathClose(src, i, end)
+			if closeAt < 0 || !m.add(b, false, src[i+1:closeAt], src[emitted:i]) {
+				i++
+				continue
+			}
+			i = closeAt + 1
+			emitted = i
+		default:
+			i++
+		}
+	}
+	if emitted < end {
+		b.WriteString(src[emitted:end])
+	}
+}
+
+// add writes pending text followed by a placeholder for one formula. It
+// reports false, writing nothing, when the formula list is full.
+func (m *mathPreprocessor) add(b *strings.Builder, display bool, content, pending string) bool {
+	list, format := &m.inlines, mathInlineFmt
+	if display {
+		list, format = &m.blocks, mathBlockFmt
+	}
+	if len(*list) >= mathMaxFormulas {
+		return false
+	}
+	b.WriteString(pending)
+	fmt.Fprintf(b, format, len(*list))
+	*list = append(*list, content)
+	return true
+}
+
+// findDisplayMathClose returns the index of the $$ closing a display formula
+// whose content starts at from, or -1 if src[from:end] has none. Escaped
+// characters (\$, \\) are skipped.
+func findDisplayMathClose(src string, from, end int) int {
+	for j := from; j < end; j++ {
+		switch src[j] {
+		case '\\':
+			j++
+		case '$':
+			if j+1 < end && src[j+1] == '$' {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+// findInlineMathClose returns the index of the $ closing the inline formula
+// opened at src[open], or -1 if that $ does not open one. Pandoc's rules apply:
+// the opener is not followed by whitespace, and the first unescaped $ after it
+// closes the formula only if it is not preceded by whitespace and not followed
+// by a digit; otherwise the opener is a literal dollar.
+func findInlineMathClose(src string, open, end int) int {
+	j := open + 1
+	if j >= end || isMathSpace(src[j]) || src[j] == '$' {
+		return -1
+	}
+	afterSpace := false
+	for j < end {
+		switch c := src[j]; c {
+		case '\n':
+			return -1
+		case '\\':
+			if j+1 < end && src[j+1] == '\n' {
+				return -1
+			}
+			afterSpace = false
+			j += 2
+		case '$':
+			if afterSpace || (j+1 < len(src) && src[j+1] >= '0' && src[j+1] <= '9') {
+				return -1
+			}
+			return j
+		default:
+			afterSpace = isMathSpace(c)
+			j++
+		}
+	}
+	return -1
+}
+
+func isMathSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // blockMathStandsAlone reports whether the $$...$$ at src[start:end] is a
@@ -280,44 +463,6 @@ func mathFenceHasInfo(line string) bool {
 	}
 	rest := strings.TrimRight(line[i:], "\r\n")
 	return strings.TrimSpace(rest) != ""
-}
-
-// mathProcessOutsideCodeSpans splits text on backtick-delimited inline code
-// spans (any number of consecutive backticks), applies fn only to non-code
-// regions, and preserves code span content unchanged. Unmatched backticks are
-// treated as regular text and passed through fn. This mirrors the approach used
-// in internal/typst so that '$' inside `...` is never treated as math.
-func mathProcessOutsideCodeSpans(text string, fn func(string) string) string {
-	var result strings.Builder
-	i := 0
-	for i < len(text) {
-		backtickLen := 0
-		for i+backtickLen < len(text) && text[i+backtickLen] == '`' {
-			backtickLen++
-		}
-
-		if backtickLen == 0 {
-			start := i
-			for i < len(text) && text[i] != '`' {
-				i++
-			}
-			result.WriteString(fn(text[start:i]))
-			continue
-		}
-
-		delimiter := text[i : i+backtickLen]
-		closeIdx := strings.Index(text[i+backtickLen:], delimiter)
-		if closeIdx == -1 {
-			// No matching close — treat the rest as regular text.
-			result.WriteString(fn(text[i:]))
-			return result.String()
-		}
-
-		spanEnd := i + backtickLen + closeIdx + backtickLen
-		result.WriteString(text[i:spanEnd])
-		i = spanEnd
-	}
-	return result.String()
 }
 
 // postprocess restores placeholders to HTML elements that KaTeX auto-render
