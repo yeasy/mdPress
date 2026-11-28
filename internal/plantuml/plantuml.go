@@ -451,31 +451,15 @@ func unescapeHTML(s string) string {
 	return s
 }
 
-// SVG sanitization patterns to strip dangerous content from PlantUML output.
-var (
-	svgScriptPattern        = regexp.MustCompile(`(?i)<script[\s>][\s\S]*?</script>`)
-	svgEventHandlerPattern  = regexp.MustCompile(`(?i)\s+on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]*)`)
-	svgJavascriptURLPattern = regexp.MustCompile(`(?i)(href|xlink:href)\s*=\s*(?:"(?:javascript|data|vbscript):[^"]*"|'(?:javascript|data|vbscript):[^']*')`)
-	svgForeignObjectPattern = regexp.MustCompile(`(?i)<foreignObject[\s>][\s\S]*?</foreignObject>`)
-	svgUsePattern           = regexp.MustCompile(`(?i)<use[^>]+(?:xlink:)?href\s*=\s*(?:"[^"#][^"]*"|'[^'#][^']*')[^>]*>`)
-	// Strip <style> blocks that could exfiltrate data via @import/url().
-	svgStylePattern = regexp.MustCompile(`(?i)<style[\s>][\s\S]*?</style>`)
-	// Strip SVG animation elements that could alter attributes post-sanitization.
-	svgAnimatePattern = regexp.MustCompile(`(?i)<(?:animate|set|animateTransform|animateMotion)[\s>][\s\S]*?</(?:animate|set|animateTransform|animateMotion)>`)
-	// Self-closing animation/iframe elements.
-	svgAnimateSCPattern = regexp.MustCompile(`(?i)<(?:animate|set|animateTransform|animateMotion|iframe)\b[^>]*/?>`)
-)
-
-// sanitizeSVG strips potentially dangerous elements from SVG content
-// to prevent XSS from compromised or malicious PlantUML servers.
+// sanitizeSVG strips potentially dangerous elements from SVG content to
+// prevent XSS from compromised or malicious PlantUML servers. It delegates to
+// the parser-based allowlist sanitizer shared with inlined book images, so a
+// diagram is held to the same rules as any other SVG mdpress inlines. Markup
+// the sanitizer cannot parse is dropped rather than passed through.
 func sanitizeSVG(svg string) string {
-	svg = svgScriptPattern.ReplaceAllString(svg, "")
-	svg = svgForeignObjectPattern.ReplaceAllString(svg, "")
-	svg = svgStylePattern.ReplaceAllString(svg, "")
-	svg = svgAnimatePattern.ReplaceAllString(svg, "")
-	svg = svgAnimateSCPattern.ReplaceAllString(svg, "")
-	svg = svgEventHandlerPattern.ReplaceAllString(svg, "")
-	svg = svgJavascriptURLPattern.ReplaceAllString(svg, "")
-	svg = svgUsePattern.ReplaceAllString(svg, "")
-	return svg
+	clean, err := utils.SanitizeSVG(svg)
+	if err != nil {
+		return ""
+	}
+	return clean
 }

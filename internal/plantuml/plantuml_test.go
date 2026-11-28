@@ -483,6 +483,7 @@ func TestSanitizeSVG(t *testing.T) {
 		name        string
 		input       string
 		shouldStrip string // substring that must NOT appear in output
+		keep        string // substring that must survive (safe markup is re-serialized)
 	}{
 		{
 			name:        "script tag",
@@ -548,11 +549,13 @@ func TestSanitizeSVG(t *testing.T) {
 			name:        "preserves local use xlink:href",
 			input:       `<svg><use xlink:href="#myGlyph"/></svg>`,
 			shouldStrip: "",
+			keep:        `<use xlink:href="#myGlyph">`,
 		},
 		{
 			name:        "preserves local use href SVG2",
 			input:       `<svg><use href="#gradient1"/></svg>`,
 			shouldStrip: "",
+			keep:        `<use href="#gradient1">`,
 		},
 		{
 			name:        "external use href single-quoted",
@@ -563,6 +566,7 @@ func TestSanitizeSVG(t *testing.T) {
 			name:        "preserves safe SVG",
 			input:       `<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="blue"/></svg>`,
 			shouldStrip: "",
+			keep:        `<rect width="100" height="100" fill="blue">`,
 		},
 	}
 
@@ -572,7 +576,7 @@ func TestSanitizeSVG(t *testing.T) {
 			if tt.shouldStrip != "" && strings.Contains(result, tt.shouldStrip) {
 				t.Errorf("sanitizeSVG should strip %q, got: %s", tt.shouldStrip, result)
 			}
-			if tt.shouldStrip == "" && result != tt.input {
+			if tt.keep != "" && !strings.Contains(result, tt.keep) {
 				t.Errorf("sanitizeSVG should preserve safe SVG, got: %s", result)
 			}
 		})
