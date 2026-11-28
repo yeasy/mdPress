@@ -166,14 +166,28 @@ func TestEpubWithMathIsSelfContained(t *testing.T) {
 			t.Errorf("%s is packaged, but the book runs no JavaScript", name)
 		}
 	}
-	var fonts int
+	// Only the families these formulas draw with ship: upright KaTeX_Main and
+	// italic KaTeX_Math. Every formula used to pull in all twenty faces.
+	var fonts []string
 	for name := range entries {
 		if strings.HasPrefix(name, "OEBPS/katex/fonts/") {
-			fonts++
+			fonts = append(fonts, strings.TrimPrefix(name, "OEBPS/katex/fonts/"))
 		}
 	}
-	if fonts < 20 {
-		t.Errorf("packaged %d KaTeX fonts, want the full set", fonts)
+	if len(fonts) != 6 {
+		t.Errorf("packaged %d KaTeX fonts %v, want the 4 KaTeX_Main and 2 KaTeX_Math faces", len(fonts), fonts)
+	}
+	for _, f := range fonts {
+		if !strings.HasPrefix(f, "KaTeX_Main-") && !strings.HasPrefix(f, "KaTeX_Math-") {
+			t.Errorf("packaged unused font %s", f)
+		}
+	}
+	// And the stylesheet names no font that is not packaged.
+	css := string(entries["OEBPS/katex/katex.min.css"])
+	for _, m := range regexp.MustCompile(`url\((fonts/[^)]+)\)`).FindAllStringSubmatch(css, -1) {
+		if _, ok := entries["OEBPS/katex/"+m[1]]; !ok {
+			t.Errorf("katex.min.css references %s, which is not packaged", m[1])
+		}
 	}
 
 	chapter := string(entries["OEBPS/math.xhtml"])

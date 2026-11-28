@@ -122,7 +122,7 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// Cross-chapter links can only be resolved once every chapter's ids are
 	// known: a link may point forward into a chapter not yet namespaced.
 	chapters := make([]templateChapter, len(parts.ChaptersHTML))
-	hasMath := false
+	var mathMarkup strings.Builder
 	for i, ch := range parts.ChaptersHTML {
 		content := namespacer.ResolveLinks(contents[i])
 		// Typeset math now, in Go, the way the ePub and single-file HTML do.
@@ -136,7 +136,7 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			hasMath = true
+			mathMarkup.WriteString(content)
 		}
 		chapters[i] = templateChapter{
 			Title:   ch.Title,
@@ -146,8 +146,8 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 	// The KaTeX stylesheet carries its fonts as data URIs, so only a book
 	// with a formula pays for it.
-	if hasMath {
-		mathCSS, err := katexInlineStylesheet()
+	if mathMarkup.Len() > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}

@@ -718,33 +718,28 @@ const epubKaTeXDir = "katex/"
 // epubKaTeXAssets returns the KaTeX files to package, or nil when no chapter
 // contains math.
 //
-// Only the presentation half ships: the stylesheet, the WOFF2 fonts it names,
-// and the MIT license that travels with them. katex.Assets also offers the two
-// scripts, for callers that render in a browser; an EPUB renders its formulas
-// during the build, so shipping them would be 275 KB of code no reading system
-// is required to run. Filtering here rather than in internal/katex keeps that
-// package usable by both kinds of caller.
+// Only the presentation half ships: the stylesheet, the WOFF2 faces of the
+// font families the book's formulas actually use, and the MIT license that
+// travels with them. Every formula used to pull in all twenty faces (~260 KB);
+// a book of ordinary algebra needs KaTeX_Main and KaTeX_Math only. The
+// formulas are rendered during the build, so KaTeX's scripts never ship.
 func epubKaTeXAssets(chapters []EpubChapter) ([]*epubAsset, error) {
-	var hasMath bool
+	var markup strings.Builder
 	for _, ch := range chapters {
 		if epubChapterHasRenderedMath(ch.HTML) {
-			hasMath = true
-			break
+			markup.WriteString(ch.HTML)
 		}
 	}
-	if !hasMath {
+	if markup.Len() == 0 {
 		return nil, nil
 	}
 
-	files, err := katex.Assets()
+	files, err := katex.SubsetAssets(markup.String())
 	if err != nil {
 		return nil, err
 	}
 	assets := make([]*epubAsset, 0, len(files))
 	for i, f := range files {
-		if strings.HasSuffix(f.Path, ".js") {
-			continue
-		}
 		assets = append(assets, &epubAsset{
 			// A distinct prefix from the image collector's "asset-img-%03d",
 			// so a manifest id can never be claimed twice.
@@ -790,14 +785,9 @@ func (g *EpubGenerator) wrapXHTML(title, body string) string {
   <meta charset="UTF-8" />
 `)
 	fmt.Fprintf(&b, "  <title>%s</title>\n", utils.EscapeXML(title))
-	// Base styles for images and captions. These act as fallback when no
-	// external stylesheet is provided; the user's style.css can override them.
-	b.WriteString("  <style>\n")
-	b.WriteString("    img { max-width: 100%; height: auto; }\n")
-	b.WriteString("    figure { margin: 1rem 0; text-align: center; }\n")
-	b.WriteString("    figcaption { text-align: center; font-size: 0.9em; color: #666; margin-top: 0.5rem; font-style: italic; }\n")
-	b.WriteString("  </style>\n")
-	// style.css is always packaged (theme-derived or minimal fallback).
+	// style.css is always packaged (theme-derived or minimal fallback) and
+	// starts with the image and caption base rules every chapter used to
+	// repeat in its own <style> block.
 	b.WriteString("  <link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/>\n")
 	// The formulas are pre-rendered spans whose layout is entirely CSS; without
 	// this stylesheet and the fonts it names they collapse into stacked glyphs.
@@ -1035,6 +1025,15 @@ table th, table td { border: 1px solid #cccccc; padding: 0.55em 0.85em; text-ali
 blockquote { border-left: 3px solid #cccccc; margin: 1.2em 0; padding: 0.2em 0 0.2em 1.1em; }
 `
 
+// epubBaseCSS keeps images inside the page and centers figures and their
+// captions. It used to be an identical inline <style> in every chapter.
+const epubBaseCSS = `/* Images and figures. */
+img { max-width: 100%; height: auto; }
+figure { margin: 1rem 0; text-align: center; }
+figcaption { text-align: center; font-size: 0.9em; color: #666; margin-top: 0.5rem; font-style: italic; }
+
+`
+
 // epubMermaidCSS styles the Mermaid source blocks that EPUB ships instead of
 // rendered diagrams. Without it a reader's default <pre> styling still applies,
 // but the block is indistinguishable from prose in themes that reset <pre>.
@@ -1052,7 +1051,9 @@ const epubMermaidCSS = `
 // stylesheet returns the full content of OEBPS/style.css: the theme-derived
 // reader stylesheet followed by the user's custom CSS so custom rules win.
 func (g *EpubGenerator) stylesheet() string {
-	css := g.epubThemeCSS() + epubMermaidCSS
+	// The base rules come first so the theme and the user's CSS still win,
+	// exactly as when they sat in an inline <style> ahead of the link.
+	css := epubBaseCSS + g.epubThemeCSS() + epubMermaidCSS
 	// Chapters carry chroma class markup, so without these rules every code
 	// block in the book renders as undifferentiated plain text. Only the light
 	// palette is packaged: reading systems apply their own night mode over it.

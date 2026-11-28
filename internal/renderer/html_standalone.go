@@ -121,7 +121,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 
 	// Convert chapter data and pre-compute prev/next navigation info.
 	chapters := make([]standaloneChapter, 0, len(navChapters))
-	hasMath := false
+	var mathMarkup strings.Builder
 	for i, ch := range navChapters {
 		chID := ch.ID
 		if chID == "" {
@@ -159,7 +159,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			hasMath = true
+			mathMarkup.WriteString(content)
 		}
 
 		chapters = append(chapters, standaloneChapter{
@@ -196,8 +196,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 	// The KaTeX stylesheet carries ~390 KB of base64 fonts, so it is only
 	// worth its weight when the book has a formula to typeset.
-	if hasMath {
-		mathCSS, err := katexInlineStylesheet()
+	if mathMarkup.Len() > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}

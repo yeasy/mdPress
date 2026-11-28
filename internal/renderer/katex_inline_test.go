@@ -20,7 +20,11 @@ var fontFaceBlock = regexp.MustCompile(`(?s)@font-face\{.*?\}`)
 // browser to fetch. A surviving url(fonts/…) is a glyph that silently falls
 // back to the system serif in every copy of the document.
 func TestInlineKaTeXFontsLeavesNoRelativeReference(t *testing.T) {
-	css, err := katexInlineStylesheet()
+	markup, mathErrs := katex.RenderMathSpans(mathSpanFixture)
+	if len(mathErrs) > 0 {
+		t.Fatalf("render fixture: %v", mathErrs)
+	}
+	css, err := katexInlineStylesheet(markup)
 	if err != nil {
 		t.Fatalf("katexInlineStylesheet: %v", err)
 	}
@@ -33,11 +37,11 @@ func TestInlineKaTeXFontsLeavesNoRelativeReference(t *testing.T) {
 	}
 
 	// Every @font-face must resolve, and the count must match the fonts that
-	// actually ship — a rewrite that quietly dropped half the faces would pass
-	// the two checks above.
-	assets, err := katex.Assets()
+	// ship for this markup — a rewrite that quietly dropped half the faces
+	// would pass the two checks above.
+	assets, err := katex.SubsetAssets(markup)
 	if err != nil {
-		t.Fatalf("katex.Assets: %v", err)
+		t.Fatalf("katex.SubsetAssets: %v", err)
 	}
 	wantFonts := 0
 	for _, a := range assets {
@@ -115,8 +119,15 @@ func TestStandaloneWithoutMathCarriesNoKaTeX(t *testing.T) {
 		t.Fatalf("sanity: the math document (%d bytes) should be larger than the plain one (%d bytes)",
 			len(withMath), len(withoutMath))
 	}
-	// A few KB of slack would mean the fonts did not actually make it in.
-	if grew := len(withMath) - len(withoutMath); grew < 300*1024 {
+	// A few KB of slack would mean the fonts did not actually make it in;
+	// the fixture draws on KaTeX_Main, KaTeX_Math and KaTeX_Size fonts, so
+	// well over 100 KB of base64 must be there — but not all twenty faces,
+	// which a fixture with no blackboard, script or fraktur letters never uses.
+	grew := len(withMath) - len(withoutMath)
+	if grew < 100*1024 {
 		t.Errorf("math added only %d bytes; the embedded fonts are missing", grew)
+	}
+	if grew > 300*1024 {
+		t.Errorf("math added %d bytes; unused KaTeX font families are being embedded", grew)
 	}
 }
