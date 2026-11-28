@@ -98,59 +98,70 @@ func stripChromaPreStyle(html string) string {
 //	<p class="alert-title">ℹ️ Note</p>
 //	<p>This is a note.</p>
 //	</div>
+//
+// The page is scanned once: each alert is converted in place and the scan
+// resumes after it, and an alert's own content is converted recursively, so
+// alerts nested in alerts are handled without rescanning from the start.
 func processAlerts(html string) string {
-	// Find all alert blockquote start positions.
-	for {
-		loc := alertPattern.FindStringSubmatchIndex(html)
-		if loc == nil {
-			break
+	locs := alertPattern.FindAllStringSubmatchIndex(html, -1)
+	if locs == nil {
+		return html
+	}
+	var b strings.Builder
+	b.Grow(len(html) + 64*len(locs))
+	const openTag, closeTag = "<blockquote", "</blockquote>"
+	pos := 0
+	for _, loc := range locs {
+		// loc[0]:loc[1] = full match, loc[2]:loc[3] = alert type name.
+		// A match that lies inside an alert already converted was handled by
+		// the recursive call for that alert's content.
+		if loc[0] < pos {
+			continue
 		}
-
-		// loc[0]:loc[1] = full match
-		// loc[2]:loc[3] = alert type name (NOTE/TIP/...)
-		alertType := html[loc[2]:loc[3]]
-		style, ok := alertTypes[alertType]
-		if !ok {
-			break
-		}
-
-		// Find the matching </blockquote>, accounting for nested blockquotes.
-		startIdx := loc[0]
-		closeTag := "</blockquote>"
-		openTag := "<blockquote"
-		closeIdx := findMatchingClose(html[startIdx:], openTag, closeTag)
+		closeIdx := findMatchingClose(html[loc[0]:], openTag, closeTag)
 		if closeIdx == -1 {
 			break
 		}
-		closeIdx += startIdx
+		closeIdx += loc[0]
+		alertType := html[loc[2]:loc[3]]
+		b.WriteString(html[pos:loc[0]])
+		writeAlert(&b, alertType, processAlerts(html[loc[1]:closeIdx]))
+		pos = closeIdx + len(closeTag)
+	}
+	b.WriteString(html[pos:])
+	return b.String()
+}
 
-		// Extract inner content of the blockquote.
-		inner := html[loc[1]:closeIdx]
+// writeAlert writes one converted alert. inner is the blockquote's content
+// after the [!TYPE] marker.
+func writeAlert(b *strings.Builder, alertType, inner string) {
+	style := alertTypes[alertType]
 
-		// Strip any leading newline/whitespace after the [!TYPE] marker.
-		inner = strings.TrimPrefix(inner, "\n")
+	// Strip any leading newline/whitespace after the [!TYPE] marker.
+	inner = strings.TrimPrefix(inner, "\n")
 
-		// The pattern consumed the first paragraph's opening <p> along with
-		// the marker, so it must be restored — otherwise the first body
-		// paragraph ships as bare text with an orphaned </p>. When the marker
-		// had a paragraph to itself ("> [!TIP]" followed by a blank quote
-		// line), what remains starts with that paragraph's own </p>; dropping
-		// it is the counterpart move, since its <p> is gone the same way.
-		if rest, ok := strings.CutPrefix(inner, "</p>"); ok {
-			inner = strings.TrimPrefix(rest, "\n")
-		} else if inner != "" {
-			inner = "<p>" + inner
-		}
-
-		// Build the alert div. Styling is by class only — see alertTypes.
-		alertHTML := "<div class=\"alert alert-" + strings.ToLower(alertType) + "\">\n" +
-			"<p class=\"alert-title\">" + style.icon + " " + style.label + "</p>\n" +
-			inner + "\n</div>"
-
-		html = html[:startIdx] + alertHTML + html[closeIdx+len(closeTag):]
+	// The pattern consumed the first paragraph's opening <p> along with the
+	// marker, so it must be restored — otherwise the first body paragraph
+	// ships as bare text with an orphaned </p>. When the marker had a
+	// paragraph to itself ("> [!TIP]" followed by a blank quote line), what
+	// remains starts with that paragraph's own </p>; dropping it is the
+	// counterpart move, since its <p> is gone the same way.
+	if rest, ok := strings.CutPrefix(inner, "</p>"); ok {
+		inner = strings.TrimPrefix(rest, "\n")
+	} else if inner != "" {
+		inner = "<p>" + inner
 	}
 
-	return html
+	// Styling is by class only — see alertTypes.
+	b.WriteString("<div class=\"alert alert-")
+	b.WriteString(strings.ToLower(alertType))
+	b.WriteString("\">\n<p class=\"alert-title\">")
+	b.WriteString(style.icon)
+	b.WriteString(" ")
+	b.WriteString(style.label)
+	b.WriteString("</p>\n")
+	b.WriteString(inner)
+	b.WriteString("\n</div>")
 }
 
 // mermaidPattern matches <pre><code class="language-mermaid">...</code></pre>
@@ -215,28 +226,35 @@ func NeedsMermaid(html string) bool {
 // findMatchingClose finds the position of the closing tag that matches the
 // first opening tag in s, correctly handling nested tags of the same type.
 // s is expected to start at or before the first opening tag.
-// Returns -1 if no matching close tag is found.
+// Returns -1 if no matching close tag is found. Each tag is located once, so
+// the cost is linear in the length of the matched element.
 func findMatchingClose(s, openTag, closeTag string) int {
 	depth := 0
 	i := 0
+	nextOpen := -2 // absolute index of the next opening tag; -2 = not searched
 	for i < len(s) {
-		openIdx := strings.Index(s[i:], openTag)
 		closeIdx := strings.Index(s[i:], closeTag)
-
 		if closeIdx == -1 {
 			return -1
 		}
+		closeIdx += i
+		if nextOpen == -2 || (nextOpen >= 0 && nextOpen < i) {
+			nextOpen = strings.Index(s[i:], openTag)
+			if nextOpen >= 0 {
+				nextOpen += i
+			}
+		}
 
 		// If there's no more open tags, or close comes first.
-		if openIdx == -1 || closeIdx < openIdx {
+		if nextOpen == -1 || closeIdx < nextOpen {
 			depth--
 			if depth <= 0 {
-				return i + closeIdx
+				return closeIdx
 			}
-			i += closeIdx + len(closeTag)
+			i = closeIdx + len(closeTag)
 		} else {
 			depth++
-			i += openIdx + len(openTag)
+			i = nextOpen + len(openTag)
 		}
 	}
 	return -1
