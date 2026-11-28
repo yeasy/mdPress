@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +20,6 @@ import (
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/internal/toc"
-	"github.com/yeasy/mdpress/internal/variables"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -140,7 +138,7 @@ func (p *chapterPipeline) parseChaptersParallel(
 	var wg sync.WaitGroup
 	for i := 0; i < maxConcurrency; i++ {
 		wg.Add(1)
-		workerParser := markdown.NewParser(markdownParserOptions(p.Config, p.parserCodeTheme())...)
+		workerParser := newChapterParser(p.Config, p.Theme, p.Logger)
 		go func() {
 			defer wg.Done()
 			defer func() {
@@ -176,7 +174,7 @@ func (p *chapterPipeline) parseChaptersParallel(
 				mu.Unlock()
 
 				// Parse this chapter with the worker-local parser
-				p.parseChapterWorker(ctx, job, imageOptions, workerParser)
+				p.parseChapterWorker(job, imageOptions, workerParser)
 				resultsChan <- job
 			}
 		}()
@@ -228,104 +226,29 @@ func (p *chapterPipeline) parseChaptersParallel(
 	return results, nil
 }
 
-// parseChapterWorker performs the parsing for a single chapter.
-// It's designed to be run in a worker goroutine.
-// Returns with job.err != nil if the chapter could not be read or parsed.
-// Returns with job.err == nil on success.
-// parserCodeTheme returns the code highlighting theme from config or theme.
-func (p *chapterPipeline) parserCodeTheme() string {
-	codeTheme := p.Config.Style.CodeTheme
-	if codeTheme == "" && p.Theme != nil {
-		codeTheme = p.Theme.CodeTheme
-	}
-	if codeTheme == "" {
-		codeTheme = "github"
-	}
-	return codeTheme
-}
-
-// normalizeLineEndings converts CRLF and lone CR line endings to LF, as
-// CommonMark requires. Returns the input untouched when it has no CR at all,
-// which is the common case.
-func normalizeLineEndings(content []byte) []byte {
-	if !bytes.ContainsRune(content, '\r') {
-		return content
-	}
-	content = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
-	return bytes.ReplaceAll(content, []byte("\r"), []byte("\n"))
-}
-
+// parseChapterWorker reads, parses and image-processes a single chapter. It
+// runs in a worker goroutine and reports failure through job.err.
 func (p *chapterPipeline) parseChapterWorker(
-	ctx context.Context,
 	job *parsedChapterData,
 	imageOptions utils.ImageProcessingOptions,
-	workerParser *markdown.Parser,
+	chapters *chapterParser,
 ) {
 	chDef := job.chDef
 	chapterPath := job.chapterPath
 
 	p.Logger.Debug("Processing chapter", slog.Int("index", job.flatChapterIndex+1), slog.String("file", chDef.File))
 
-	// Read file
-	content, err := utils.ReadFile(chapterPath)
+	doc, err := chapters.Load(chapterPath, chDef.File)
 	if err != nil {
-		p.Logger.Warn("failed to read chapter", slog.String("file", chDef.File), slog.Any("error", err))
-		job.err = fmt.Errorf("failed to read chapter %q: %w", chDef.File, err)
+		p.Logger.Warn("failed to load chapter", slog.String("file", chDef.File), slog.Any("error", err))
+		job.err = err
 		return
 	}
-
-	// CommonMark counts a lone CR as a line ending, but goldmark only splits on
-	// LF. A chapter saved with classic-Mac CR endings therefore arrives as one
-	// giant line: everything after "# Title" is swallowed into the heading and
-	// the published page ships blank apart from its title, with no warning and a
-	// green build. Normalize once here so the parser, the search index and the
-	// Typst source all see the same LF-terminated text.
-	content = normalizeLineEndings(content)
-
-	// Expand variables. Unrecognized ones are left as-is but reported: a typo
-	// that renders as a literal "{{ book.autor }}" reads as a mdpress bug to
-	// the reader, and gives the author nothing to search for.
-	expanded, unknownVars := variables.ExpandWithUnknown(content, p.Config)
-	content = expanded
-	job.expandedContent = string(content)
-	job.unknownVars = unknownVars
-
-	// Check cache
-	codeTheme := parserVariantKey(p.Config, p.parserCodeTheme())
-	cached, cacheHit, cacheErr := loadParsedChapterCache(chapterPath, job.expandedContent, codeTheme)
-
-	var htmlContent string
-	var headings []markdown.HeadingInfo
-	var diagnostics []markdown.Diagnostic
-
-	switch {
-	case cacheErr != nil:
-		p.Logger.Debug("Parsed chapter cache read failed", slog.String("file", chDef.File), slog.Any("error", cacheErr))
-		fallthrough
-	case !cacheHit:
-		// Parse markdown
-		var parseErr error
-		htmlContent, headings, diagnostics, parseErr = workerParser.ParseWithDiagnostics(content)
-		if parseErr != nil {
-			p.Logger.Warn("failed to parse Markdown", slog.String("file", chDef.File), slog.Any("error", parseErr))
-			job.err = fmt.Errorf("failed to parse chapter %q: %w", chDef.File, parseErr)
-			return
-		}
-		if storeErr := storeParsedChapterCache(chapterPath, job.expandedContent, codeTheme, &cachedParsedChapter{
-			HTML:        htmlContent,
-			Headings:    headings,
-			Diagnostics: diagnostics,
-		}); storeErr != nil {
-			p.Logger.Debug("Parsed chapter cache write failed", slog.String("file", chDef.File), slog.Any("error", storeErr))
-		}
-	default:
-		// Cache hit
-		htmlContent = cached.HTML
-		headings = cached.Headings
-		diagnostics = cached.Diagnostics
-	}
+	job.expandedContent = string(doc.Markdown)
+	job.unknownVars = doc.UnknownVars
 
 	// Process images
+	htmlContent := doc.HTML
 	chapterDir := filepath.Dir(chapterPath)
 	imageOptions.Logger = p.Logger
 	processedHTML, err := utils.ProcessImagesWithOptions(htmlContent, chapterDir, imageOptions)
@@ -337,8 +260,8 @@ func (p *chapterPipeline) parseChapterWorker(
 	}
 
 	job.htmlContent = htmlContent
-	job.headings = headings
-	job.diagnostics = diagnostics
+	job.headings = doc.Headings
+	job.diagnostics = doc.Diagnostics
 }
 
 // Process executes the complete chapter processing pipeline.

@@ -688,20 +688,19 @@ func parseMarkdownLinkRef(raw string) (markdownLinkRef, bool) {
 // live #fragment from a dead one without parsing the book a second time.
 func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string, warnings []string, headingIDs map[string]map[string]struct{}, err error) {
 	issues = validateChapterSequence(cfg.Chapters)
-	parser := markdown.NewParser()
+	// The same reader and parser the build uses: a chapter validate parsed
+	// differently (raw CR line endings, unexpanded {{ book.version }}, other
+	// parser options) produced heading ids the published page does not have,
+	// and the link check then reported live anchors as dead.
+	chapters := newChapterParser(cfg, nil, nil)
 	headingIDs = make(map[string]map[string]struct{})
 
 	for _, flat := range flattenChaptersWithDepth(cfg.Chapters) {
-		filePath := cfg.ResolvePath(flat.Def.File)
-		content, readErr := utils.ReadFile(filePath)
-		if readErr != nil {
-			return issues, warnings, headingIDs, fmt.Errorf("failed to read chapter file %s: %w", flat.Def.File, readErr)
+		doc, loadErr := chapters.Load(cfg.ResolvePath(flat.Def.File), flat.Def.File)
+		if loadErr != nil {
+			return issues, warnings, headingIDs, loadErr
 		}
-
-		htmlContent, headings, diagnostics, parseErr := parser.ParseWithDiagnostics(content)
-		if parseErr != nil {
-			return issues, warnings, headingIDs, fmt.Errorf("failed to parse chapter %s: %w", flat.Def.File, parseErr)
-		}
+		htmlContent, headings, diagnostics := doc.HTML, doc.Headings, doc.Diagnostics
 
 		ids := make(map[string]struct{}, len(headings))
 		for _, h := range headings {

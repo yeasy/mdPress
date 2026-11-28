@@ -1,0 +1,140 @@
+// chapter_source.go is the one place a chapter file is turned into parsed
+// Markdown. build, serve and validate all go through it, so what validate
+// checks is exactly what the build publishes: the same line endings, the same
+// expanded variables and the same parser settings.
+package cmd
+
+import (
+	"bytes"
+	"fmt"
+	"log/slog"
+
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/markdown"
+	"github.com/yeasy/mdpress/internal/theme"
+	"github.com/yeasy/mdpress/internal/variables"
+	"github.com/yeasy/mdpress/pkg/utils"
+)
+
+// chapterDocument is one chapter after reading, preprocessing and parsing.
+type chapterDocument struct {
+	// Markdown is the preprocessed source: line endings normalized and
+	// template variables expanded. It is what the parser saw, and what the
+	// search index and the Typst backend consume.
+	Markdown []byte
+	// UnknownVars lists {{ ... }} variables that were left unexpanded.
+	UnknownVars []string
+	HTML        string
+	Headings    []markdown.HeadingInfo
+	Diagnostics []markdown.Diagnostic
+}
+
+// chapterParser reads and parses chapter files with one shared configuration.
+type chapterParser struct {
+	cfg    *config.BookConfig
+	parser *markdown.Parser
+	// cacheKey identifies the parser configuration in the parsed-chapter
+	// cache; see parserVariantKey.
+	cacheKey string
+	logger   *slog.Logger
+}
+
+// newChapterParser returns the parser the build uses for cfg. thm may be nil
+// when the caller has not loaded a theme (validate); the code theme then falls
+// back to the configured one, which only affects highlighting colors.
+func newChapterParser(cfg *config.BookConfig, thm *theme.Theme, logger *slog.Logger) *chapterParser {
+	codeTheme := chapterCodeTheme(cfg, thm)
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &chapterParser{
+		cfg:      cfg,
+		parser:   markdown.NewParser(markdownParserOptions(cfg, codeTheme)...),
+		cacheKey: parserVariantKey(cfg, codeTheme),
+		logger:   logger,
+	}
+}
+
+// chapterCodeTheme returns the syntax highlighting theme chapters are parsed
+// with: style.code_theme, else the theme's own, else "github".
+func chapterCodeTheme(cfg *config.BookConfig, thm *theme.Theme) string {
+	codeTheme := ""
+	if cfg != nil {
+		codeTheme = cfg.Style.CodeTheme
+	}
+	if codeTheme == "" && thm != nil {
+		codeTheme = thm.CodeTheme
+	}
+	if codeTheme == "" {
+		codeTheme = "github"
+	}
+	return codeTheme
+}
+
+// readChapterSource reads a chapter file and preprocesses it: line endings are
+// normalized and template variables expanded.
+func readChapterSource(cfg *config.BookConfig, path string) (content []byte, unknownVars []string, err error) {
+	raw, err := utils.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	// CommonMark counts a lone CR as a line ending, but goldmark only splits on
+	// LF. A chapter saved with classic-Mac CR endings therefore arrives as one
+	// giant line: everything after "# Title" is swallowed into the heading and
+	// the published page ships blank apart from its title, with no warning and a
+	// green build. Normalize once here so the parser, the search index and the
+	// Typst source all see the same LF-terminated text.
+	content = normalizeLineEndings(raw)
+
+	// Expand variables. Unrecognized ones are left as-is but reported: a typo
+	// that renders as a literal "{{ book.autor }}" reads as a mdpress bug to
+	// the reader, and gives the author nothing to search for.
+	content, unknownVars = variables.ExpandWithUnknown(content, cfg)
+	return content, unknownVars, nil
+}
+
+// Load reads, preprocesses and parses the chapter at path. name is the
+// chapter as the author wrote it in the chapter list, for error messages.
+// Parsed results are cached by content, so an unchanged chapter is parsed
+// once across build, serve and validate runs.
+func (p *chapterParser) Load(path, name string) (*chapterDocument, error) {
+	content, unknownVars, err := readChapterSource(p.cfg, path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read chapter %q: %w", name, err)
+	}
+	doc := &chapterDocument{Markdown: content, UnknownVars: unknownVars}
+
+	expanded := string(content)
+	cached, hit, cacheErr := loadParsedChapterCache(path, expanded, p.cacheKey)
+	if cacheErr != nil {
+		p.logger.Debug("Parsed chapter cache read failed", slog.String("file", name), slog.Any("error", cacheErr))
+	}
+	if hit && cacheErr == nil {
+		doc.HTML, doc.Headings, doc.Diagnostics = cached.HTML, cached.Headings, cached.Diagnostics
+		return doc, nil
+	}
+
+	doc.HTML, doc.Headings, doc.Diagnostics, err = p.parser.ParseWithDiagnostics(content)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse chapter %q: %w", name, err)
+	}
+	if storeErr := storeParsedChapterCache(path, expanded, p.cacheKey, &cachedParsedChapter{
+		HTML:        doc.HTML,
+		Headings:    doc.Headings,
+		Diagnostics: doc.Diagnostics,
+	}); storeErr != nil {
+		p.logger.Debug("Parsed chapter cache write failed", slog.String("file", name), slog.Any("error", storeErr))
+	}
+	return doc, nil
+}
+
+// normalizeLineEndings converts CRLF and lone CR line endings to LF, as
+// CommonMark requires. Returns the input untouched when it has no CR at all,
+// which is the common case.
+func normalizeLineEndings(content []byte) []byte {
+	if !bytes.ContainsRune(content, '\r') {
+		return content
+	}
+	content = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(content, []byte("\r"), []byte("\n"))
+}
