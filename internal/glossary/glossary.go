@@ -9,17 +9,47 @@
 //
 //	## Markdown
 //	A lightweight markup language.
+//
+// # Matching rules
+//
+// Every occurrence of a term in a chapter's body text becomes a link to the
+// term's entry on the glossary page. A term matches when:
+//
+//   - its case fits. A term with a capital letter after its first letter, or
+//     written entirely in capitals ("API", "IT", "C", "JavaScript", "Cloud
+//     Native"), is an acronym or a proper name and matches only exactly as
+//     written, so "IT" never links "it". Any other term ("markdown",
+//     "Markdown", "container") matches its all-lower-case form and the same
+//     form with the first letter capitalized, as at the start of a sentence —
+//     not arbitrary casing such as "MARKDOWN".
+//   - it is a whole word: the characters on either side of it are not letters,
+//     digits or underscores. Boundaries are Unicode-aware, so "Caf" does not
+//     match inside "Café", while "C++", "C#" and ".NET" match ("ASP.NET" does
+//     not contain the term ".NET"). CJK characters are self-delimiting: CJK
+//     text has no spaces, so "API" in "调用API时" and "机器学习" in "机器学习系统"
+//     both match.
+//   - it is not inside code, a heading, a link, a formula, a script or style
+//     sheet, a tag or a comment.
+//
+// Where terms overlap, the leftmost one wins, and of the terms starting there
+// the longest wins, so "REST API" is one link rather than "REST" plus "API".
 package glossary
 
 import (
 	"bufio"
 	"cmp"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/net/html"
 
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -27,23 +57,7 @@ import (
 // maxGlossaryLineSize is the maximum line size (in bytes) for the glossary scanner.
 const maxGlossaryLineSize = 1024 * 1024
 
-// Package-level compiled regexps to avoid recompilation in hot paths.
-// The skip pattern covers every region a term must not be rewritten in:
-//
-//   - code, block and inline: a sample is meant to be read verbatim, and
-//     splicing an <a> into it changes the very text the page is displaying;
-//   - headings: the heading is already a link target, and nesting an anchor
-//     inside it makes the rendered heading disagree with the table of contents
-//     entry derived from the same text;
-//   - an existing anchor (a term already linked, or a term appearing inside the
-//     author's own link — nesting <a> there would be invalid HTML);
-//   - any tag, so terms are never matched inside attribute values.
-//
-// The container alternatives come first so they win over the bare-tag branch.
-var (
-	slugifyRegexp       = regexp.MustCompile(`[^a-z0-9\-\p{L}]`)
-	glossarySkipPattern = regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre>|<code\b[^>]*>.*?</code>|<h[1-6]\b[^>]*>.*?</h[1-6]>|<a\b[^>]*>.*?</a>|<[^>]+>`)
-)
+var slugifyRegexp = regexp.MustCompile(`[^a-z0-9\-\p{L}]`)
 
 // Term represents a single glossary entry.
 type Term struct {
@@ -55,9 +69,17 @@ type Term struct {
 type Glossary struct {
 	Terms []Term
 
-	prepareOnce  sync.Once
-	sortedTerms  []Term
-	termPatterns map[string]*regexp.Regexp
+	prepareOnce sync.Once
+	slugs       []string             // slugs[i] is the anchor slug of Terms[i]
+	linkOpen    []string             // linkOpen[i] is the opening <a> tag for Terms[i]
+	candidates  map[rune][]candidate // match forms by first rune, longest first
+}
+
+// candidate is one exact string, as it appears in escaped HTML text, that
+// stands for a term.
+type candidate struct {
+	text string
+	term int // index into Glossary.Terms
 }
 
 // ParseFile parses a glossary from GLOSSARY.md.
@@ -121,40 +143,218 @@ func ParseFile(path string) (*Glossary, error) {
 	return g, nil
 }
 
-// prepare sorts terms and pre-compiles regex patterns once.
+// prepare assigns slugs and builds the matcher once.
 func (g *Glossary) prepare() {
 	g.prepareOnce.Do(func() {
-		g.sortedTerms = make([]Term, len(g.Terms))
-		copy(g.sortedTerms, g.Terms)
-		slices.SortFunc(g.sortedTerms, func(a, b Term) int {
-			return cmp.Compare(len(b.Name), len(a.Name))
-		})
-
-		g.termPatterns = make(map[string]*regexp.Regexp, len(g.sortedTerms))
-		for _, term := range g.sortedTerms {
-			escapedName := regexp.QuoteMeta(term.Name)
-			if utils.ContainsCJK(term.Name) {
-				g.termPatterns[term.Name] = regexp.MustCompile(`(?i)` + escapedName)
-			} else {
-				g.termPatterns[term.Name] = regexp.MustCompile(`(?i)\b` + escapedName + `\b`)
+		g.slugs = uniqueSlugs(g.Terms)
+		g.linkOpen = make([]string, len(g.Terms))
+		g.candidates = make(map[rune][]candidate)
+		seen := make(map[string]bool)
+		for i, term := range g.Terms {
+			// The occurrence becomes a link to the glossary entry, not just a
+			// title tooltip: a tooltip needs a mouse, so on paper, on e-ink
+			// readers and on touch screens the definition was unreachable.
+			// The tooltip is kept for pointer users.
+			g.linkOpen[i] = fmt.Sprintf(`<a href="#glossary-%s" class="glossary-term" title="%s">`,
+				g.slugs[i], utils.EscapeAttr(term.Definition))
+			for _, form := range matchForms(term.Name) {
+				// Match against the text as it appears in the HTML, where
+				// "AT&T" reads "AT&amp;T". The first term to claim a form keeps it.
+				text := escapeText(form)
+				if text == "" || seen[text] {
+					continue
+				}
+				seen[text] = true
+				r, _ := utf8.DecodeRuneInString(text)
+				g.candidates[r] = append(g.candidates[r], candidate{text: text, term: i})
 			}
+		}
+		for r, list := range g.candidates {
+			slices.SortStableFunc(list, func(a, b candidate) int {
+				return cmp.Compare(len(b.text), len(a.text))
+			})
+			g.candidates[r] = list
 		}
 	})
 }
 
-// ProcessHTML highlights glossary terms in HTML body text.
-func (g *Glossary) ProcessHTML(html string) string {
-	if len(g.Terms) == 0 {
-		return html
+// matchForms returns the spellings that count as an occurrence of name; see
+// the package documentation for the rule.
+func matchForms(name string) []string {
+	if name == "" || caseSensitive(name) {
+		return []string{name}
 	}
+	lower := strings.ToLower(name)
+	return []string{lower, capitalizeFirstLetter(lower)}
+}
 
+// caseSensitive reports whether name is an acronym or a proper name: it has
+// an upper-case letter after its first letter, or all its letters are upper
+// case.
+func caseSensitive(name string) bool {
+	letters, upper := 0, 0
+	for _, r := range name {
+		if !unicode.IsLetter(r) {
+			continue
+		}
+		letters++
+		if unicode.IsUpper(r) {
+			if letters > 1 {
+				return true
+			}
+			upper++
+		}
+	}
+	return letters > 0 && upper == letters
+}
+
+// capitalizeFirstLetter upper-cases the first letter of s.
+func capitalizeFirstLetter(s string) string {
+	for i, r := range s {
+		if unicode.IsLetter(r) {
+			return s[:i] + string(unicode.ToUpper(r)) + s[i+utf8.RuneLen(r):]
+		}
+	}
+	return s
+}
+
+// escapeText escapes s the way goldmark escapes text content.
+func escapeText(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
+}
+
+// ProcessHTML links glossary terms in HTML body text. It makes one pass over
+// the document: the HTML is tokenized once, and each text run outside the
+// skipped elements is scanned once for all terms together. Everything other
+// than the inserted links is copied byte for byte.
+func (g *Glossary) ProcessHTML(htmlStr string) string {
+	if len(g.Terms) == 0 {
+		return htmlStr
+	}
 	g.prepare()
 
-	for _, term := range g.sortedTerms {
-		html = highlightTerm(html, term, g.termPatterns[term.Name])
+	var b strings.Builder
+	b.Grow(len(htmlStr) + len(htmlStr)/8)
+	z := html.NewTokenizer(strings.NewReader(htmlStr))
+	var skipTag string // element whose content is being skipped
+	skipDepth := 0     // nesting depth of skipTag
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			if z.Err() != io.EOF {
+				// The tokenizer never fails on a string reader except at EOF;
+				// keep the document intact if it ever does.
+				return htmlStr
+			}
+			return b.String()
+		}
+		raw := z.Raw()
+		switch tt {
+		case html.TextToken:
+			if skipDepth == 0 {
+				g.linkTerms(&b, string(raw))
+				continue
+			}
+		case html.StartTagToken:
+			name, hasAttr := z.TagName()
+			switch {
+			case skipDepth > 0:
+				if string(name) == skipTag {
+					skipDepth++
+				}
+			case skipsContent(string(name), hasAttr, z):
+				skipTag, skipDepth = string(name), 1
+			}
+		case html.EndTagToken:
+			if skipDepth > 0 {
+				if name, _ := z.TagName(); string(name) == skipTag {
+					skipDepth--
+				}
+			}
+		}
+		b.Write(raw)
 	}
+}
 
-	return html
+// skipsContent reports whether the content of the element that has just been
+// tokenized as a start tag must never be rewritten:
+//
+//   - code, block and inline: a sample is meant to be read verbatim;
+//   - headings: the heading is already a link target, and an anchor inside it
+//     makes the heading disagree with its table of contents entry;
+//   - links: nesting <a> inside the author's own link is invalid HTML;
+//   - formulas (<span class="math …">): a link inside one breaks the TeX;
+//   - script, style, svg and textarea, whose text is not prose.
+//
+// Tags and comments are separate tokens and never reach the term scanner.
+func skipsContent(name string, hasAttr bool, z *html.Tokenizer) bool {
+	switch name {
+	case "pre", "code", "kbd", "samp", "a", "script", "style", "svg", "math", "textarea",
+		"h1", "h2", "h3", "h4", "h5", "h6":
+		return true
+	case "span":
+		for hasAttr {
+			var key, val []byte
+			key, val, hasAttr = z.TagAttr()
+			if string(key) == "class" && slices.Contains(strings.Fields(string(val)), "math") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// linkTerms writes text (escaped HTML text content) to b with every term
+// occurrence wrapped in a link to its glossary entry.
+func (g *Glossary) linkTerms(b *strings.Builder, text string) {
+	emitted := 0
+	prev := rune(-1) // rune before position i; -1 at the start of the run
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if !isWordRune(prev) {
+			if c, ok := g.matchAt(text, i, r); ok {
+				b.WriteString(text[emitted:i])
+				b.WriteString(g.linkOpen[c.term])
+				b.WriteString(c.text)
+				b.WriteString("</a>")
+				i += len(c.text)
+				emitted = i
+				prev, _ = utf8.DecodeLastRuneInString(c.text)
+				continue
+			}
+		}
+		prev = r
+		i += size
+	}
+	b.WriteString(text[emitted:])
+}
+
+// matchAt returns the longest term form starting at text[i] (whose first rune
+// is r) that ends on a word boundary. The left boundary is the caller's.
+func (g *Glossary) matchAt(text string, i int, r rune) (candidate, bool) {
+	for _, c := range g.candidates[r] {
+		if !strings.HasPrefix(text[i:], c.text) {
+			continue
+		}
+		next, _ := utf8.DecodeRuneInString(text[i+len(c.text):])
+		if i+len(c.text) == len(text) || !isWordRune(next) {
+			return c, true
+		}
+	}
+	return candidate{}, false
+}
+
+// isWordRune reports whether r continues a word: a letter, number, combining
+// mark or underscore that is not CJK. CJK characters delimit words because CJK text has no
+// spaces. -1 (no rune) is not a word rune.
+func isWordRune(r rune) bool {
+	if r == '_' {
+		return true
+	}
+	if r < 0 || utils.IsCJKRune(r) {
+		return false
+	}
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
 }
 
 // RenderHTML renders the glossary as an HTML page.
@@ -162,12 +362,15 @@ func (g *Glossary) RenderHTML() string {
 	if len(g.Terms) == 0 {
 		return ""
 	}
+	g.prepare()
 
 	// Sort terms alphabetically.
-	sorted := make([]Term, len(g.Terms))
-	copy(sorted, g.Terms)
-	slices.SortFunc(sorted, func(a, b Term) int {
-		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	order := make([]int, len(g.Terms))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return compareNames(g.Terms[a].Name, g.Terms[b].Name)
 	})
 
 	// No <h1> here: every consumer renders the chapter title itself (the
@@ -177,9 +380,10 @@ func (g *Glossary) RenderHTML() string {
 	var b strings.Builder
 	b.WriteString("<div class=\"glossary-page\">\n")
 	b.WriteString("<dl class=\"glossary-list\">\n")
-	for _, term := range sorted {
+	for _, i := range order {
+		term := g.Terms[i]
 		fmt.Fprintf(&b, "  <dt id=\"glossary-%s\"><strong>%s</strong></dt>\n",
-			slugify(term.Name), utils.EscapeHTML(term.Name))
+			g.slugs[i], utils.EscapeHTML(term.Name))
 		fmt.Fprintf(&b, "  <dd>%s</dd>\n", utils.EscapeHTML(term.Definition))
 	}
 	b.WriteString("</dl>\n")
@@ -188,47 +392,49 @@ func (g *Glossary) RenderHTML() string {
 	return b.String()
 }
 
-// linkTerm returns the replacement function for one term. The occurrence
-// becomes a link to the glossary entry, not just a title tooltip: a tooltip
-// needs a mouse, so on paper, on e-ink readers and on touch screens the
-// definition was unreachable even though the docs promised terms were linked.
-// The tooltip is kept for pointer users.
-func linkTerm(term Term) func(string) string {
-	return func(match string) string {
-		return fmt.Sprintf(`<a href="#glossary-%s" class="glossary-term" title="%s">%s</a>`,
-			slugify(term.Name), utils.EscapeAttr(term.Definition), match)
+// compareNames orders term names case-insensitively, then byte-wise, so the
+// order is total and does not depend on the order terms were defined in.
+func compareNames(a, b string) int {
+	if c := cmp.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+		return c
 	}
+	return cmp.Compare(a, b)
 }
 
-// highlightTerm highlights a single term while avoiding tag replacement.
-func highlightTerm(html string, term Term, pattern *regexp.Regexp) string {
-	skipPattern := glossarySkipPattern
-	skipPositions := skipPattern.FindAllStringIndex(html, -1)
-
-	// Build safe replacement segments outside tags and existing spans.
-	var result strings.Builder
-	lastEnd := 0
-
-	for _, pos := range skipPositions {
-		// Replace terms in text before the skipped region.
-		if pos[0] > lastEnd {
-			textSegment := html[lastEnd:pos[0]]
-			textSegment = pattern.ReplaceAllStringFunc(textSegment, linkTerm(term))
-			result.WriteString(textSegment)
+// uniqueSlugs returns an anchor slug for every term. Names that slugify alike
+// ("C", "C#" and "C++" all reduce to "c") get "-2", "-3", … suffixes, assigned
+// in name order rather than file order so reordering GLOSSARY.md does not
+// move anchors.
+func uniqueSlugs(terms []Term) []string {
+	order := make([]int, len(terms))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return compareNames(terms[a].Name, terms[b].Name)
+	})
+	bases := make([]string, len(terms))
+	isBase := make(map[string]bool, len(terms))
+	for i, term := range terms {
+		bases[i] = slugify(term.Name)
+		if bases[i] == "" {
+			bases[i] = "term"
 		}
-		// Preserve the skipped region as-is.
-		result.WriteString(html[pos[0]:pos[1]])
-		lastEnd = pos[1]
+		isBase[bases[i]] = true
 	}
-
-	// Replace terms in the trailing text segment.
-	if lastEnd < len(html) {
-		textSegment := html[lastEnd:]
-		textSegment = pattern.ReplaceAllStringFunc(textSegment, linkTerm(term))
-		result.WriteString(textSegment)
+	// A suffixed slug never takes another term's plain slug, so a term
+	// literally named "c-2" keeps "c-2".
+	taken := make(map[string]bool, len(terms))
+	slugs := make([]string, len(terms))
+	for _, i := range order {
+		slug := bases[i]
+		for n := 2; taken[slug] || (slug != bases[i] && isBase[slug]); n++ {
+			slug = bases[i] + "-" + strconv.Itoa(n)
+		}
+		taken[slug] = true
+		slugs[i] = slug
 	}
-
-	return result.String()
+	return slugs
 }
 
 func slugify(s string) string {
