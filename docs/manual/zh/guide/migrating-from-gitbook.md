@@ -31,6 +31,12 @@ mdpress migrate ./gitbook-project
 这会**就地**转换项目：`book.json` 转为 `book.yaml`，GitBook 模板标签在你现有的
 Markdown 文件中被直接改写。migrate 没有 `--output` 参数，也不会把项目复制到新目录。
 
+`book.yaml` 写在 `book.json` 旁边。若 `book.json` 用 `root` 把内容放到子目录，或用
+`structure.summary` 重命名了目录文件，migrate 会读取该目录文件，把章节显式写入
+`book.yaml`（路径相对于项目目录），从而迁移后构建出的章节与之前一致。`root` 指向项目之外，
+或 `structure.summary` 指向不存在的文件时，迁移会报错终止。被重命名或位于 `root` 下的
+术语表或 `LANGS.md` 会以告警提示：请把它移到 `book.yaml` 旁边并命名为 `GLOSSARY.md` / `LANGS.md`。
+
 > **先备份。** 由于转换会改写源文件，请在运行前提交代码（或复制一份目录），
 > 并且始终先用 `--dry-run` 预览。
 

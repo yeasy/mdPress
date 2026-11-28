@@ -33,6 +33,15 @@ GitBook template tags are rewritten inside your existing Markdown files.
 There is no `--output` flag — migrate does not copy the project to a new
 directory.
 
+`book.yaml` is written next to `book.json`. When `book.json` moves the content
+with `root` or renames the table of contents with `structure.summary`, migrate
+reads that summary and writes the chapters into `book.yaml` explicitly (paths
+relative to the project directory), so the migrated book builds the same
+chapters as before. A `root` outside the project, or a `structure.summary` that
+names a missing file, stops the migration with an error. A glossary or
+`LANGS.md` that is renamed or lives under `root` is reported as a warning: move
+it next to `book.yaml` as `GLOSSARY.md` / `LANGS.md`.
+
 > **Back up first.** Because the conversion rewrites your source files,
 > commit your work (or copy the directory) before running it, and always
 > preview with `--dry-run`.
