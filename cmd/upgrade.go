@@ -70,7 +70,7 @@ const (
 var upgradeCheckOnly bool
 
 // upgradeForce bypasses the package-manager install-method guard and forces the
-// binary-replacement path even for Homebrew/go-install managed installs.
+// binary-replacement path even for package-manager or container managed installs.
 var upgradeForce bool
 
 // upgradeSkipChecksum bypasses checksum verification. Verification fails hard by
@@ -92,7 +92,8 @@ To only check without installing:
 The upgrade command:
   - Fetches the latest release from the GitHub API
   - Compares with the current version
-  - Detects package-manager installs (Homebrew, go install) and defers to them
+  - Detects managed installs (Homebrew, go install, .deb/.rpm/.apk packages,
+    the container image) and prints the command that upgrades them instead
   - Downloads the appropriate binary for your OS/arch
   - Verifies the download against the published checksums
   - Replaces the current mdpress binary
@@ -104,7 +105,7 @@ The upgrade command:
 
 func init() {
 	upgradeCmd.Flags().BoolVar(&upgradeCheckOnly, "check", false, "Only check for updates, do not install")
-	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "Force binary replacement even for Homebrew/go-install managed installs")
+	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "Replace the binary even when a package manager or container image owns it")
 	upgradeCmd.Flags().BoolVar(&upgradeSkipChecksum, "skip-checksum", false, "Skip checksum verification of the downloaded binary (not recommended)")
 }
 
@@ -261,11 +262,12 @@ func parseVersion(version string) []int {
 // installNewVersion downloads and installs the new binary.
 // Uses atomic file replacement to prevent corruption if the process crashes mid-write.
 func installNewVersion(ctx context.Context, release *gitHubRelease, newVersion string) error {
-	// Classify how mdpress was installed. Overwriting a Homebrew keg or a
-	// go-install binary desyncs from the package manager, so defer to it unless
-	// the user explicitly forces a binary replacement with --force.
+	// Classify how mdpress was installed. Overwriting a binary that a package
+	// manager (Homebrew, dpkg/rpm/apk, go install) or a container image owns
+	// desyncs it from its owner, so defer to it unless the user explicitly
+	// forces a binary replacement with --force.
 	if !upgradeForce {
-		if method, advice := upgradeDetectInstallMethod(); method != upgradeInstallBinary {
+		if method, advice := upgradeDetectInstallMethod(release.TagName); method != upgradeInstallBinary {
 			fmt.Println()
 			utils.Warning("%s", advice)
 			fmt.Println()
@@ -438,6 +440,13 @@ const (
 	// upgradeInstallGoInstall means mdpress was placed by `go install`; the Go
 	// tooling and module cache own it.
 	upgradeInstallGoInstall
+	// upgradeInstallSystemPackage means mdpress lives in a directory the Linux
+	// distribution's package manager owns (/usr/bin), normally because it was
+	// installed from the release's .deb/.rpm/.apk; dpkg/rpm/apk own it.
+	upgradeInstallSystemPackage
+	// upgradeInstallContainer means mdpress is the binary baked into the
+	// mdpress container image; replacing it dies with the container.
+	upgradeInstallContainer
 )
 
 // upgradeReadBuildInfo is a hook allowing tests to inject build info. It returns
@@ -451,8 +460,9 @@ var upgradeReadBuildInfo = func() (version string, mainPath string, ok bool) {
 }
 
 // upgradeDetectInstallMethod classifies the current executable's install method
-// and returns human-readable advice when it is package-manager managed.
-func upgradeDetectInstallMethod() (method upgradeInstallMethod, advice string) {
+// and returns human-readable advice when it is package-manager managed. tag is
+// the release being installed, used to name the exact package to fetch.
+func upgradeDetectInstallMethod(tag string) (method upgradeInstallMethod, advice string) {
 	exePath, err := upgradeExecutable()
 	if err != nil {
 		// Cannot determine the executable path; fall through to binary replacement.
@@ -469,7 +479,10 @@ func upgradeDetectInstallMethod() (method upgradeInstallMethod, advice string) {
 	goBinDirs := upgradeGoBinDirs()
 	version, mainPath, hasBuildInfo := upgradeReadBuildInfo()
 
-	return upgradeClassifyInstallPath(exePath, resolvedPath, upgradeHomebrewPrefixes(), goBinDirs, version, mainPath, hasBuildInfo)
+	if method, advice := upgradeClassifyInstallPath(exePath, resolvedPath, upgradeHomebrewPrefixes(), goBinDirs, version, mainPath, hasBuildInfo); method != upgradeInstallBinary {
+		return method, advice
+	}
+	return upgradeClassifySystemInstall(resolvedPath, upgradeSystemRoot, tag)
 }
 
 // upgradeClassifyInstallPath is the path-based core of install-method detection,
@@ -522,6 +535,110 @@ func upgradeIsBrewManaged(path string, brewPrefixes []string) bool {
 			continue
 		}
 		if upgradePathUnderAny(path, []string{filepath.Join(prefix, "Caskroom"), filepath.Join(prefix, "Cellar")}) {
+			return true
+		}
+	}
+	return false
+}
+
+// upgradeSystemRoot is the filesystem root the system-install probes look
+// under. Tests point it at a scratch tree that mimics /usr/bin, dpkg's
+// database or a container marker.
+var upgradeSystemRoot = string(filepath.Separator)
+
+// upgradeContainerImageBinary is where the mdpress container image (see
+// Dockerfile) installs the binary.
+const upgradeContainerImageBinary = "usr/local/bin/mdpress"
+
+// upgradeSystemBinDirs are the Linux directories that belong to the
+// distribution's package manager under the FHS. The release's .deb/.rpm/.apk
+// install into /usr/bin; nothing else should be writing there.
+var upgradeSystemBinDirs = []string{"usr/bin", "bin", "usr/sbin", "sbin"}
+
+// upgradeClassifySystemInstall recognizes Linux installs that a package
+// manager or a container image owns. sysRoot is normally "/"; every probe is
+// relative to it so the classification is testable on a fake tree.
+func upgradeClassifySystemInstall(resolvedPath, sysRoot, tag string) (upgradeInstallMethod, string) {
+	if !strings.EqualFold(platformOS, "linux") || resolvedPath == "" {
+		return upgradeInstallBinary, ""
+	}
+	clean := filepath.Clean(resolvedPath)
+	version := strings.TrimPrefix(tag, "v")
+
+	if upgradeInContainer(sysRoot) && clean == filepath.Join(sysRoot, upgradeContainerImageBinary) {
+		image := "ghcr.io/yeasy/mdpress:latest"
+		if version != "" {
+			image = "ghcr.io/yeasy/mdpress:" + version
+		}
+		return upgradeInstallContainer, fmt.Sprintf(
+			"mdpress is running from the mdpress container image; a replaced binary would be lost with the container.\n"+
+				"    Pull the new image instead: docker pull %s (append -full to the tag for the image with Chromium)", image)
+	}
+
+	dir := filepath.Dir(clean)
+	for _, sysDir := range upgradeSystemBinDirs {
+		if dir == filepath.Join(sysRoot, sysDir) {
+			return upgradeInstallSystemPackage, upgradeSystemPackageAdvice(clean, upgradeLinuxPackageFormat(sysRoot), tag, version)
+		}
+	}
+	return upgradeInstallBinary, ""
+}
+
+// upgradeSystemPackageAdvice names the package-manager command that upgrades
+// mdpress, down to the release asset to install when the format is known.
+func upgradeSystemPackageAdvice(exePath, format, tag, version string) string {
+	var install string
+	switch format {
+	case "deb":
+		install = "sudo apt install ./%s"
+	case "rpm":
+		install = "sudo rpm -U ./%s"
+	case "apk":
+		install = "sudo apk add --allow-untrusted ./%s"
+	default:
+		return fmt.Sprintf("mdpress is installed in %s, which belongs to the system package manager.\n"+
+			"    Upgrade it with the package manager that installed it (the release publishes .deb, .rpm and .apk packages)", filepath.Dir(exePath))
+	}
+	if version == "" || tag == "" {
+		return fmt.Sprintf("mdpress was installed from the .%s package -- upgrade it with the newer .%s from https://github.com/yeasy/mdpress/releases", format, format)
+	}
+	file := fmt.Sprintf("mdpress_%s_linux_%s.%s", version, platformArch, format)
+	return fmt.Sprintf("mdpress was installed from the .%s package -- upgrade it with the package manager:\n"+
+		"    curl -fLO https://github.com/yeasy/mdpress/releases/download/%s/%s\n"+
+		"    "+install, format, tag, file, file)
+}
+
+// upgradeLinuxPackageFormat reports which package format installed mdpress:
+// "deb" when dpkg has a file list for it, "apk" when apk's database lists it,
+// "rpm" on an rpm-based system, or "" when none can be told.
+func upgradeLinuxPackageFormat(sysRoot string) string {
+	if matches, _ := filepath.Glob(filepath.Join(sysRoot, "var", "lib", "dpkg", "info", "mdpress*.list")); len(matches) > 0 {
+		for _, m := range matches {
+			if base := filepath.Base(m); base == "mdpress.list" || strings.HasPrefix(base, "mdpress:") {
+				return "deb"
+			}
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(sysRoot, "lib", "apk", "db", "installed")); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.TrimSpace(line) == "P:mdpress" {
+				return "apk"
+			}
+		}
+	}
+	for _, db := range []string{filepath.Join("var", "lib", "rpm"), filepath.Join("usr", "lib", "sysimage", "rpm")} {
+		if info, err := os.Stat(filepath.Join(sysRoot, db)); err == nil && info.IsDir() {
+			return "rpm"
+		}
+	}
+	return ""
+}
+
+// upgradeInContainer reports whether mdpress runs inside a Docker or Podman
+// container, by the marker files each runtime creates.
+func upgradeInContainer(sysRoot string) bool {
+	for _, marker := range []string{".dockerenv", filepath.Join("run", ".containerenv")} {
+		if _, err := os.Stat(filepath.Join(sysRoot, marker)); err == nil {
 			return true
 		}
 	}
