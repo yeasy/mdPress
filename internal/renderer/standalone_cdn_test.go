@@ -41,7 +41,7 @@ func TestStandaloneCDNFailureIsVisibleToTheReader(t *testing.T) {
 	html := renderStandalone(t, `<div class="mermaid">graph TD; A--&gt;B;</div>`)
 
 	for _, want := range []string{
-		"mdpressAssetFailure('.mermaid'",
+		"mdpress.markAssetFailure('.mermaid'",
 		"图表未渲染：无法加载 Mermaid 库", // the test book is zh-CN; the notice is localized
 		".asset-error {",
 	} {

@@ -21,6 +21,10 @@ func resolveTemplatePlaceholders(tmpl string) string {
 	return r.Replace(tmpl)
 }
 
+// htmlTemplate is the PDF document template's source — the document and the
+// stylesheet partial it includes — for assertions about what it contains.
+var htmlTemplate = pdfDocumentTemplate + pdfCSS
+
 // TestTemplateConstantExists verifies the htmlTemplate constant is defined and non-empty
 func TestTemplateConstantExists(t *testing.T) {
 	if htmlTemplate == "" {
@@ -33,7 +37,7 @@ func TestTemplateConstantExists(t *testing.T) {
 
 // TestTemplateParseable verifies the template string can be parsed by Go's template engine
 func TestTemplateParseable(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse htmlTemplate: %v", err)
 	}
@@ -480,7 +484,7 @@ func TestRender_MathTypesetAtBuildTime(t *testing.T) {
 
 // TestTemplateWithMinimalData tests rendering with minimal data
 func TestTemplateWithMinimalData(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -525,7 +529,7 @@ func TestTemplateWithMinimalData(t *testing.T) {
 
 // TestTemplateWithCompleteData tests rendering with complete data
 func TestTemplateWithCompleteData(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -603,7 +607,7 @@ func TestTemplateWithCompleteData(t *testing.T) {
 
 // TestTemplateWithEmptyChapters tests rendering with empty chapters list
 func TestTemplateWithEmptyChapters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -648,7 +652,7 @@ func TestTemplateWithEmptyChapters(t *testing.T) {
 
 // TestTemplateWithNilCoverAndTOC tests rendering with nil cover and TOC
 func TestTemplateWithNilCoverAndTOC(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -702,7 +706,7 @@ func TestTemplateWithNilCoverAndTOC(t *testing.T) {
 
 // TestTemplateWithSpecialCharacters tests rendering with special HTML characters
 func TestTemplateWithSpecialCharacters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -755,7 +759,7 @@ func TestTemplateWithSpecialCharacters(t *testing.T) {
 
 // TestTemplateWithCJKCharacters tests rendering with CJK (Chinese/Japanese/Korean) characters
 func TestTemplateWithCJKCharacters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -808,7 +812,7 @@ func TestTemplateWithCJKCharacters(t *testing.T) {
 
 // TestTemplateLongContent tests rendering with very long content
 func TestTemplateLongContent(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -861,7 +865,7 @@ func TestTemplateLongContent(t *testing.T) {
 
 // TestTemplateMultipleChapters tests rendering with multiple chapters
 func TestTemplateMultipleChapters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -922,7 +926,7 @@ func TestTemplateMultipleChapters(t *testing.T) {
 
 // TestTemplateChapterIDAsPoundAnchor tests chapter IDs work as anchor links
 func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -976,7 +980,7 @@ func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
 
 // TestTemplateCSSIsProperlyEscaped tests CSS content is not over-escaped
 func TestTemplateCSSIsProperlyEscaped(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1019,7 +1023,7 @@ func TestTemplateCSSIsProperlyEscaped(t *testing.T) {
 
 // TestTemplateHTMLInCoverIsNotEscaped tests HTML in cover is rendered properly
 func TestTemplateHTMLInCoverIsNotEscaped(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1065,7 +1069,7 @@ func TestTemplateHTMLInCoverIsNotEscaped(t *testing.T) {
 
 // TestTemplateDefaultLanguageFallback tests language defaults to English
 func TestTemplateDefaultLanguageFallback(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1107,7 +1111,7 @@ func TestTemplateDefaultLanguageFallback(t *testing.T) {
 
 // TestTemplateZeroWatermarkOpacity tests watermark opacity of 0
 func TestTemplateZeroWatermarkOpacity(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1151,7 +1155,7 @@ func TestTemplateZeroWatermarkOpacity(t *testing.T) {
 
 // TestTemplateHighWatermarkOpacity tests watermark opacity of 1.0
 func TestTemplateHighWatermarkOpacity(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1240,7 +1244,7 @@ func TestTemplateClassNamesConsistency(t *testing.T) {
 
 // BenchmarkTemplateRendering benchmarks basic template rendering
 func BenchmarkTemplateRendering(b *testing.B) {
-	tmpl, _ := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, _ := newPDFTemplate(resolveTemplatePlaceholders)
 
 	type chapter struct {
 		Title   string
@@ -1285,7 +1289,7 @@ func BenchmarkTemplateRendering(b *testing.B) {
 func BenchmarkTemplateParsing(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+		_, _ = newPDFTemplate(resolveTemplatePlaceholders)
 	}
 }
 

@@ -3,6 +3,8 @@ package renderer
 import (
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/i18n"
 )
 
 func renderStandaloneLang(t *testing.T, lang string) string {
@@ -41,7 +43,7 @@ func TestStandaloneUIIsLocalized(t *testing.T) {
 	if !strings.Contains(en, "Next chapter →") || !strings.Contains(en, "On this page") {
 		t.Error("English book should keep the English labels")
 	}
-	if got := standaloneUIFor("pt-BR"); got.Search != "Search" {
+	if got := i18n.UIFor("pt-BR"); got.Search != "Search" {
 		t.Error("an untranslated language falls back to English")
 	}
 }

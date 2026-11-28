@@ -1,7 +1,4 @@
-package renderer
-
-// standaloneHTMLHead contains the opening HTML structure and first script (FOUC prevention).
-const standaloneHTMLHead = `<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="{{if .Language}}{{.Language}}{{else}}en{{end}}">
 <head>
   <meta charset="UTF-8">
@@ -18,15 +15,23 @@ const standaloneHTMLHead = `<!DOCTYPE html>
     try {
       var t = localStorage.getItem('mdpress-theme') || 'system';
       var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+      // Dark mode is data-theme="dark" on <html>; the "dark" class is a
+      // deprecated alias for custom CSS written against html.dark.
+      if (dark) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.classList.add('dark');
+      }
     } catch(e) {}
   })();
   </script>
   <style>
-`
-
-// standaloneHTMLMiddle separates CSS from the main JavaScript section.
-const standaloneHTMLMiddle = `  </style>
+{{template "standalone.css"}}
+{{template "alerts.css"}}
+    /* ============================================================
+       Custom Theme Overrides
+       ============================================================ */
+    {{.CSS}}
+    </style>
 </head>
 <body>
   <a href="#main-content" class="skip-link">{{.UI.SkipToContent}}</a>
@@ -109,7 +114,7 @@ const standaloneHTMLMiddle = `  </style>
         id="search-input"
         type="text"
         class="search-input"
-        placeholder="{{.UI.SearchPlaceholder}}"
+        placeholder="{{.UI.SearchDialogPlaceholder}}"
         aria-label="{{.UI.Search}}"
         autocomplete="off"
       >
@@ -141,23 +146,10 @@ const standaloneHTMLMiddle = `  </style>
     noResultsHint: "{{.UI.NoResultsHint}}",
     mermaidFailed: "{{.UI.MermaidFailed}}"
   };
-`
 
-// standaloneHTMLTail completes the main JavaScript block and adds CDN-loaded scripts.
-//
-// Math is genuinely offline now: formulas are rendered to KaTeX markup at build
-// time and the stylesheet, fonts and all, is inlined above, so a reader with no
-// network sees typeset formulas rather than raw LaTeX.
-//
-// Diagrams are not, and deliberately so. mermaid.min.js is 3.5 MB minified
-// (4.8 MB once base64-encoded into a data URI), which every portable file would
-// carry — including the overwhelming majority that contain no diagram at all —
-// to spare the minority a network fetch. So Mermaid still comes from a CDN, and
-// the next best thing is to make that dependency honest: the URL is
-// version-pinned and integrity-checked, and a failure produces a visible notice
-// next to the affected diagram instead of a blank gap and a console warning
-// nobody reads.
-const standaloneHTMLTail = `  </script>
+{{template "common.js"}}
+{{template "standalone.js"}}
+    </script>
 
   <!-- Mermaid loading: version-pinned, integrity-checked, with a visible
        fallback when the CDN is unreachable or blocked. Math needs none of
@@ -177,30 +169,6 @@ const standaloneHTMLTail = `  </script>
   @media print { .asset-error { border-left-color: #666; background: none; color: #444; } }
   </style>
   <script>
-  // One notice per node: diagrams are block level and far apart, so a banner
-  // above each affected one reads naturally.
-  function mdpressAssetFailure(selector, message) {
-    function notice() {
-      var note = document.createElement('span');
-      note.className = 'asset-error';
-      note.setAttribute('role', 'status');
-      note.textContent = message;
-      return note;
-    }
-    var nodes = document.querySelectorAll(selector);
-    var flagged = [];
-    for (var i = 0; i < nodes.length; i++) {
-      var node = nodes[i];
-      if (node.getAttribute('data-mdpress-asset-error') === 'true') continue;
-      node.setAttribute('data-mdpress-asset-error', 'true');
-      node.setAttribute('title', message);
-      flagged.push(node);
-    }
-    for (var j = 0; j < flagged.length; j++) {
-      flagged[j].parentNode.insertBefore(notice(), flagged[j]);
-    }
-  }
-
   if (document.querySelector('.mermaid')) {
     var s = document.createElement('script');
     s.src = '{{MERMAID_CDN_URL}}';
@@ -209,11 +177,10 @@ const standaloneHTMLTail = `  </script>
     s.referrerPolicy = 'no-referrer';
     s.addEventListener('load', function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}}); }, { once: true });
     s.addEventListener('error', function() {
-      mdpressAssetFailure('.mermaid', __ui.mermaidFailed);
+      mdpress.markAssetFailure('.mermaid', __ui.mermaidFailed);
     }, { once: true });
     document.body.appendChild(s);
   }
   </script>
 </body>
 </html>
-`

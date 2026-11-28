@@ -1,9 +1,6 @@
 package i18n
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // CrossRefLabels holds the wording used for figure, table and section
 // cross-references and for auto-generated captions. Keeping it here rather
@@ -33,8 +30,7 @@ var (
 // "en-US" or "zh-CN". Unknown languages fall back to English, matching the
 // default language in book.yaml.
 func CrossRefLabelsFor(lang string) CrossRefLabels {
-	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(lang)), "-")
-	switch base {
+	switch primarySubtag(lang) {
 	case "zh":
 		return chineseCrossRefLabels
 	default:

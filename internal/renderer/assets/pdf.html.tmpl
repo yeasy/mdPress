@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="{{if .Language}}{{.Language}}{{else}}en{{end}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="author" content="{{.Author}}">
+  <meta name="description" content="{{.Title}}">
+  <title>{{.Title}}</title>
+
+  <!-- Embedded CSS -->
+  <style>
+{{template "pdf.css"}}
+{{template "alerts.css"}}
+    /* ============================================
+       Watermark styles
+       ============================================ */
+    @media print {
+      .watermark {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) rotate(-45deg);
+        font-size: 80px;
+        font-weight: bold;
+        color: rgba(0, 0, 0, {{.WatermarkOpacity}});
+        pointer-events: none;
+        z-index: 9999;
+        white-space: nowrap;
+      }
+    }
+
+    /* ============================================
+       Page rules
+       ============================================ */
+    @page {
+      size: A4;
+      margin: 2cm;
+    }
+
+    @page :first {
+      margin: 0;
+    }
+
+    /* ============================================
+       Custom styles
+       ============================================ */
+    {{.CSS}}
+  </style>
+</head>
+<body>
+  <!-- Watermark -->
+  {{if .Watermark}}
+  <div class="watermark">{{.Watermark}}</div>
+  {{end}}
+
+  <!-- Cover -->
+  {{if .CoverHTML}}
+  <div class="cover-page">
+    {{.CoverHTML}}
+  </div>
+  {{end}}
+
+  <!-- Table of contents -->
+  {{if .TOCHTML}}
+  <div class="toc-page">
+    {{.TOCHTML}}
+  </div>
+  {{end}}
+
+  <!-- Chapter content -->
+  {{range .Chapters}}
+  <div class="chapter" id="{{.ID}}">
+    <h1 class="chapter-title">{{.Title}}</h1>
+    <div class="chapter-content">
+      {{.Content}}
+    </div>
+  </div>
+  {{end}}
+
+  <!-- Mermaid: loaded only when diagrams are present, version-pinned and
+       integrity-checked. Math needs no script: it is typeset during the
+       build, so the PDF never waits on a CDN for a formula. -->
+  <script>
+  if (document.querySelector('.mermaid')) {
+    var s = document.createElement('script');
+    s.src = '{{MERMAID_CDN_URL}}';
+    s.integrity = '{{MERMAID_SRI}}';
+    s.crossOrigin = 'anonymous';
+    s.referrerPolicy = 'no-referrer';
+    s.onload = function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}}); };
+    document.body.appendChild(s);
+  }
+  </script>
+</body>
+</html>

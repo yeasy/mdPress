@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -184,7 +185,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// The reader should hear about an untranslated UI from the build, not
 	// from a Korean book shipping "Type to search…" in its search box.
-	if !uiLocalized(g.Meta.Language) {
+	if !i18n.HasUI(g.Meta.Language) {
 		slog.Warn("site UI is not translated for this language; interface labels fall back to English",
 			slog.String("language", g.Meta.Language))
 	}
@@ -325,7 +326,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ShowTitle:        !contentStartsWithTitle(pageContent, page.Title),
 		}
 		g.applyBranding(&data, branding, page.Filename)
-		populateUIStrings(&data)
+		data.UI = i18n.UIFor(data.Language)
 
 		var buf strings.Builder
 		if err := tmpl.Execute(&buf, data); err != nil {
@@ -400,7 +401,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ShowTitle:    !contentStartsWithTitle(firstContent, firstPage.Title),
 		}
 		g.applyBranding(&idxData, branding, "index.html")
-		populateUIStrings(&idxData)
+		idxData.UI = i18n.UIFor(idxData.Language)
 		var buf strings.Builder
 		if err := tmpl.Execute(&buf, idxData); err != nil {
 			return fmt.Errorf("failed to render index.html: %w", err)
@@ -575,45 +576,8 @@ type pageData struct {
 	ShowDefaultFooter bool
 	ShowThemeBadge    bool
 
-	// Localized UI strings.
-	UIprevious          string
-	UInext              string
-	UIsearchPlaceholder string
-	UIsearchButton      string
-	UInoResults         string
-	UIsearchUnavailable string
-	UIsearchResultsOne  string
-	UIsearchResults     string
-	UIrecentPages       string
-	UIrecentEmpty       string
-	UIsearchNavigate    string
-	UIsearchOpen        string
-	UIsearchClose       string
-	UIsearchMatchTitle  string
-	UIsearchMatchPath   string
-	UIsearchMatchText   string
-	UIsearchMatched     string
-	UIonThisPage        string
-	UIeditPage          string
-	UIcopy              string
-	UIcopied            string
-	UIhideSidebar       string
-	UIlightMode         string
-	UIdarkMode          string
-	UIsystemDefault     string
-	UIsearchKbd         string
-	UIpageOf            string
-	UIbuiltWith         string
-	// Accessibility labels: the skip link and the aria-labels a screen reader
-	// announces for the first controls a keyboard user reaches.
-	UIskipToContent  string
-	UInavToggle      string
-	UIbreadcrumb     string
-	UIpageNavigation string
-	UIthemeSwitcher  string
-	// Shown in place of a diagram or formula when its third-party library
-	// could not be fetched (offline reader, blocked CDN, failed SRI check).
-	UIassetsMermaidFailed string
+	// UI is the interface wording in the book's language.
+	UI i18n.UI
 }
 
 // searchEntry is one record of search-index.json.
@@ -968,9 +932,9 @@ func (g *SiteGenerator) generate404(outputDir string) error {
 	}{
 		Language:  g.Meta.Language,
 		SiteTitle: g.Meta.Title,
-		Title:     uiString(g.Meta.Language, "not_found_title"),
+		Title:     i18n.UIFor(g.Meta.Language).NotFoundTitle,
 		HomeLink:  homeLink,
-		HomeLabel: uiString(g.Meta.Language, "not_found_home"),
+		HomeLabel: i18n.UIFor(g.Meta.Language).NotFoundHome,
 		ThemeVars: themeRootVars(g.CSS),
 	}
 	var buf strings.Builder

@@ -1,9 +1,3 @@
-package renderer
-
-// standaloneJS contains the embedded JavaScript for interactive features
-// of the standalone HTML renderer, including theme switching, navigation,
-// search, code block enhancements, callouts, tables, lightbox, and more.
-const standaloneJS = `
   'use strict';
 
   // ============================================================
@@ -32,6 +26,8 @@ const standaloneJS = `
     try { localStorage.setItem(THEME_KEY, t); } catch(e) {}
     var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : '');
+    // Deprecated alias for custom CSS written against html.dark.
+    document.documentElement.classList.toggle('dark', dark);
     themeBtn.innerHTML = themeSvgs[t];
     themeBtn.title = __ui.themeTitle.replace('%s', themeLabels[t]);
     themeBtn.classList.add('icon-rotating');
@@ -458,13 +454,7 @@ const standaloneJS = `
             copyBtn.classList.remove('flash-success');
           }, 2000);
         };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(doFeedback).catch(function() {
-            fallbackCopy(text, doFeedback);
-          });
-        } else {
-          fallbackCopy(text, doFeedback);
-        }
+        mdpress.copyText(text, doFeedback);
       });
 
       header.appendChild(langLabel);
@@ -475,18 +465,6 @@ const standaloneJS = `
       pre.parentNode.insertBefore(wrapper, pre);
       wrapper.appendChild(pre);
     });
-  }
-
-  // execCommand fallback copy (for environments without Clipboard API)
-  function fallbackCopy(text, cb) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.cssText = 'position:fixed;top:-9999px;opacity:0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch(e) {}
-    document.body.removeChild(ta);
-    if (cb) cb();
   }
 
   // ============================================================
@@ -800,30 +778,9 @@ const standaloneJS = `
     window.scrollTo({ top: elementPosition, behavior: 'smooth' });
   }
 
-  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-
-  function escapeText(s) {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-
-  // highlightText escapes text for HTML and wraps every case-insensitive
-  // occurrence of needle in <mark>. The match runs on the raw text and each
-  // piece is escaped afterwards: matching the escaped text instead let a
-  // query such as "amp" or "lt" land inside an entity and print
-  // "&<mark>amp</mark>;" as literal garbage.
-  function highlightText(text, needle) {
-    if (!needle) return escapeText(text);
-    var re = new RegExp(escapeRe(needle), 'gi');
-    var out = '';
-    var last = 0;
-    var m;
-    while ((m = re.exec(text)) !== null) {
-      if (m[0] === '') { re.lastIndex++; continue; }
-      out += escapeText(text.slice(last, m.index)) + '<mark>' + escapeText(m[0]) + '</mark>';
-      last = m.index + m[0].length;
-    }
-    return out + escapeText(text.slice(last));
-  }
+  var escapeRe = mdpress.escapeRegExp;
+  var escapeText = mdpress.escapeHTML;
+  var highlightText = mdpress.highlightText;
 
   var searchTimer = null;
   searchInput.addEventListener('input', function() {
@@ -961,5 +918,3 @@ const standaloneJS = `
   } else {
     init();
   }
-
-  `
