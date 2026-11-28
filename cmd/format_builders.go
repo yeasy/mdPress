@@ -32,14 +32,18 @@ const (
 
 // buildContext carries all data needed by format builders.
 type buildContext struct {
-	Config             *config.BookConfig
-	Theme              *theme.Theme
-	SinglePageParts    *renderer.RenderParts
-	PDFSinglePageParts *renderer.RenderParts
-	ChaptersHTML       []renderer.ChapterHTML
-	ChapterFiles       []string
-	ChapterMarkdown    []string
-	CustomCSS          string
+	Config *config.BookConfig
+	Theme  *theme.Theme
+	// SinglePageParts is the single self-contained document the PDF and the
+	// standalone HTML are rendered from, with images embedded. It is nil when
+	// neither format was requested.
+	SinglePageParts *renderer.RenderParts
+	// ChaptersHTML, ChapterFiles and ChapterMarkdown are aligned by index.
+	// Local images in ChaptersHTML are file references.
+	ChaptersHTML    []renderer.ChapterHTML
+	ChapterFiles    []string
+	ChapterMarkdown []string
+	CustomCSS       string
 	// SiteDir is the directory the "site" format writes into. When empty the
 	// site builder falls back to "<baseName>_site" (used for multi-language
 	// builds, where each language needs a distinct directory). Single-language
@@ -104,9 +108,6 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		return fmt.Errorf("failed to create HTML renderer: %w", err)
 	}
 	parts := bc.SinglePageParts
-	if bc.PDFSinglePageParts != nil {
-		parts = bc.PDFSinglePageParts
-	}
 	fullHTML, err := htmlRenderer.Render(parts)
 	if err != nil {
 		return fmt.Errorf("failed to assemble HTML: %w", err)

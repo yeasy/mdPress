@@ -548,6 +548,10 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	}, nil
 }
 
+// defaultEmbeddedChapterImageOptions embeds every image as a base64 data URI,
+// which is what a single self-contained document needs. The PDF in particular
+// cannot use file references: its HTML is served to Chrome over a local HTTP
+// server for font loading, and Chrome blocks file:// URLs from HTTP pages.
 func defaultEmbeddedChapterImageOptions() utils.ImageProcessingOptions {
 	return utils.ImageProcessingOptions{
 		EmbedLocalAsBase64:     true,
@@ -581,13 +585,6 @@ func fileRefChapterImageOptions() utils.ImageProcessingOptions {
 		MaxConcurrentDownloads: utils.DefaultMaxConcurrentDownloads,
 	}
 }
-
-// pdfChapterImageOptions returns image options for PDF output.
-// PDF HTML is served via a local HTTP server for font loading.
-// Chrome blocks file:// URLs from HTTP pages, so images must be
-// embedded as base64 data URIs instead of rewritten to file:// URLs.
-// Currently identical to defaultEmbeddedChapterImageOptions.
-var pdfChapterImageOptions = defaultEmbeddedChapterImageOptions
 
 // headingOpenTagPattern matches an opening <h1>–<h6> tag, with or without
 // attributes.

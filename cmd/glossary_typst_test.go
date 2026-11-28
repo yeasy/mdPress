@@ -44,7 +44,7 @@ func TestGlossaryAppendixHasMarkdownForTypst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	book, err := assembleBook(context.Background(), orchestrator, []string{"typst"})
+	book, err := assembleBook(context.Background(), orchestrator)
 	if err != nil {
 		t.Fatalf("assemble book: %v", err)
 	}

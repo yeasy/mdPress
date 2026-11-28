@@ -157,13 +157,10 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	hook(plugin.PhaseBeforeBuild, "")
 
 	progress.Start(fmt.Sprintf("Parsing chapters (%d top-level)", len(cfg.Chapters)))
-	book, err := assembleBook(ctx, orchestrator, formats)
+	book, err := assembleBook(ctx, orchestrator)
 	if err != nil {
 		progress.Fail()
-		if canceled := buildCanceled(ctx); canceled != nil {
-			return canceled
-		}
-		return err
+		return buildCanceledOr(ctx, err)
 	}
 	progress.DoneWithDetail(fmt.Sprintf("%d chapters", book.authoredChapterCount()))
 	if len(book.Issues) > 0 {
@@ -193,18 +190,20 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	// The cover HTML is passed as the content payload so plugins can inspect it.
 	hook(plugin.PhaseBeforeRender, coverHTML)
 
-	singlePageParts := &renderer.RenderParts{
-		CoverHTML:    coverHTML,
-		TOCHTML:      tocHTML,
-		ChaptersHTML: book.SinglePageChapters,
-		CustomCSS:    customCSS,
-	}
-	var pdfSinglePageParts *renderer.RenderParts
-	if book.PDFSinglePageChapters != nil {
-		pdfSinglePageParts = &renderer.RenderParts{
+	// The PDF and the standalone HTML are single self-contained documents;
+	// they share one copy of the chapters with links and images resolved for
+	// that. The other formats take the chapters as processed.
+	var singlePageParts *renderer.RenderParts
+	if needsSingleDocument(formats) {
+		singlePageChapters, err := book.singleDocumentChapters(ctx, cfg, logger)
+		if err != nil {
+			progress.Fail()
+			return buildCanceledOr(ctx, err)
+		}
+		singlePageParts = &renderer.RenderParts{
 			CoverHTML:    coverHTML,
 			TOCHTML:      tocHTML,
-			ChaptersHTML: book.PDFSinglePageChapters,
+			ChaptersHTML: singlePageChapters,
 			CustomCSS:    customCSS,
 		}
 	}
@@ -226,15 +225,14 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	}
 
 	buildCtx := &buildContext{
-		Config:             cfg,
-		Theme:              orchestrator.Theme,
-		SinglePageParts:    singlePageParts,
-		PDFSinglePageParts: pdfSinglePageParts,
-		ChaptersHTML:       book.Chapters,
-		ChapterFiles:       book.ChapterFiles,
-		ChapterMarkdown:    book.ChapterMarkdown,
-		CustomCSS:          customCSS,
-		SiteDir:            siteDir,
+		Config:          cfg,
+		Theme:           orchestrator.Theme,
+		SinglePageParts: singlePageParts,
+		ChaptersHTML:    book.Chapters,
+		ChapterFiles:    book.ChapterFiles,
+		ChapterMarkdown: book.ChapterMarkdown,
+		CustomCSS:       customCSS,
+		SiteDir:         siteDir,
 		// Any format other than the site itself writes its file into the base
 		// output directory, which is what makes an in-place site build
 		// necessary there.
@@ -257,20 +255,16 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	return nil
 }
 
-// builtBook is the processed book the output formats are generated from.
+// builtBook is the processed book every output format is generated from: the
+// authored chapters in reading order followed by the synthesized glossary
+// appendix. Local images are still file references; see
+// singleDocumentChapters for the self-contained form.
 type builtBook struct {
-	// Chapters, ChapterFiles and ChapterMarkdown are aligned by index.
+	// Chapters, ChapterFiles and ChapterMarkdown are aligned by index. The
+	// glossary appendix has no source file, so its ChapterFiles entry is "".
 	Chapters        []renderer.ChapterHTML
 	ChapterFiles    []string
 	ChapterMarkdown []string
-	// SinglePageChapters are Chapters with cross-chapter links rewritten for
-	// a single document (the standalone HTML and the PDF).
-	SinglePageChapters []renderer.ChapterHTML
-	// PDFSinglePageChapters is non-nil only when the PDF needs its own copy
-	// of the single-page chapters.
-	PDFSinglePageChapters []renderer.ChapterHTML
-	pdfChapters           []renderer.ChapterHTML
-	pdfChapterFiles       []string
 	// AllHeadings is every heading of every chapter, for the printed TOC. The
 	// glossary appendix is not in it; see tocHeadingsForBook.
 	AllHeadings []toc.HeadingInfo
@@ -280,18 +274,35 @@ type builtBook struct {
 	HasGlossary bool
 }
 
-// assembleBook processes the chapters and appends the glossary appendix: the
-// complete, ordered chapter list every output format is built from.
-func assembleBook(ctx context.Context, orchestrator *buildOrchestrator, formats []string) (*builtBook, error) {
-	book, err := processBuildChapters(ctx, orchestrator, formats)
+// assembleBook runs the chapter pipeline once and appends the glossary
+// appendix. build and serve both use it, so the preview publishes the same
+// chapters as the build.
+//
+// The pipeline runs exactly once whatever formats are requested. It used to
+// run a second time for the PDF whenever the PDF was built together with
+// another format — with image options identical to the first pass — which
+// doubled the chapter stage and fired every plugin's AfterParse hook twice.
+// Only image embedding differs between formats, and that is a cheap
+// post-processing step (singleDocumentChapters).
+func assembleBook(ctx context.Context, orchestrator *buildOrchestrator) (*builtBook, error) {
+	// Local images stay file references here: the site and ePub copy the
+	// files they reference, and inlining them only to decode them again costs
+	// memory proportional to (images x references).
+	imageOptions := fileRefChapterImageOptions()
+	result, err := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{ImageOptions: &imageOptions})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("process chapters: %w", err)
 	}
-	var glossaryHTML string
+	book := &builtBook{
+		Chapters:        result.Chapters,
+		ChapterFiles:    result.ChapterFiles,
+		ChapterMarkdown: result.ChapterMarkdown,
+		AllHeadings:     result.AllHeadings,
+		Issues:          result.Issues,
+	}
 	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
-		glossaryHTML = orchestrator.Gloss.RenderHTML()
+		book.appendGlossary(orchestrator.Gloss.RenderHTML(), renderGlossaryMarkdown(orchestrator.Gloss))
 	}
-	book.appendGlossary(glossaryHTML, renderGlossaryMarkdown(orchestrator.Gloss))
 	return book, nil
 }
 
@@ -304,77 +315,41 @@ func (b *builtBook) authoredChapterCount() int {
 	return len(b.Chapters)
 }
 
-// processBuildChapters runs the chapter pipeline with the image handling the
-// requested formats need.
-func processBuildChapters(ctx context.Context, orchestrator *buildOrchestrator, formats []string) (*builtBook, error) {
-	needsPDF := containsBuildFormat(formats, "pdf")
-	needsNonPDF := containsAnyNonPDFFormat(formats)
-	primaryPipelineOptions := chapterPipelineOptions{ImageOptions: func() *utils.ImageProcessingOptions {
-		if needsPDF && !needsNonPDF {
-			opts := pdfChapterImageOptions()
-			return &opts
-		}
-		// Portable HTML is the one format that genuinely needs the bytes
-		// inlined -- it is a single self-contained file. The site and ePub
-		// write images out as files, so inlining them only to decode them
-		// again costs memory proportional to (images x references).
-		if !containsBuildFormat(formats, "html") {
-			opts := fileRefChapterImageOptions()
-			return &opts
-		}
-		opts := defaultEmbeddedChapterImageOptions()
-		return &opts
-	}()}
-	result, err := orchestrator.ProcessChaptersWithOptions(ctx, primaryPipelineOptions)
-	if err != nil {
-		return nil, fmt.Errorf("process chapters: %w", err)
-	}
-	book := &builtBook{
-		Chapters:        result.Chapters,
-		ChapterFiles:    result.ChapterFiles,
-		ChapterMarkdown: result.ChapterMarkdown,
-		AllHeadings:     result.AllHeadings,
-		Issues:          result.Issues,
-	}
-
-	if needsPDF && needsNonPDF {
-		pdfOpts := pdfChapterImageOptions()
-		pdfResult, pdfErr := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{ImageOptions: &pdfOpts})
-		if pdfErr != nil {
-			return nil, pdfErr
-		}
-		book.pdfChapters = pdfResult.Chapters
-		book.pdfChapterFiles = pdfResult.ChapterFiles
-	}
-	return book, nil
+// appendGlossary adds the synthesized glossary appendix. It needs both forms:
+// the HTML formats render glossaryHTML, while the Typst backend works from
+// each chapter's Markdown and printed an empty "Glossary" heading when the
+// appendix had none.
+func (b *builtBook) appendGlossary(glossaryHTML, glossaryMarkdown string) {
+	b.Chapters = append(b.Chapters, renderer.ChapterHTML{
+		Title:   glossaryChapterTitle,
+		ID:      glossaryChapterID,
+		Content: glossaryHTML,
+	})
+	b.ChapterFiles = append(b.ChapterFiles, "")
+	b.ChapterMarkdown = append(b.ChapterMarkdown, glossaryMarkdown)
+	b.HasGlossary = true
 }
 
-// appendGlossary adds the synthesized glossary appendix, when there is one,
-// and derives the single-document chapter lists. The appendix needs both
-// forms: the HTML formats render glossaryHTML, while the Typst backend works
-// from each chapter's Markdown and printed an empty "Glossary" heading when
-// the appendix had none.
-func (b *builtBook) appendGlossary(glossaryHTML, glossaryMarkdown string) {
-	b.SinglePageChapters = rewriteChapterLinks(b.Chapters, b.ChapterFiles)
-	if glossaryHTML != "" {
-		glossaryChapter := renderer.ChapterHTML{
-			Title:   glossaryChapterTitle,
-			ID:      glossaryChapterID,
-			Content: glossaryHTML,
-		}
-		b.Chapters = append(b.Chapters, glossaryChapter)
-		b.SinglePageChapters = append(b.SinglePageChapters, glossaryChapter)
-		b.ChapterFiles = append(b.ChapterFiles, "")
-		b.ChapterMarkdown = append(b.ChapterMarkdown, glossaryMarkdown)
-		b.HasGlossary = true
-		if b.pdfChapters != nil {
-			b.pdfChapters = append(b.pdfChapters, glossaryChapter)
-			b.pdfChapterFiles = append(b.pdfChapterFiles, "")
-		}
+// singleDocumentChapters returns the chapters as one self-contained document
+// (the standalone HTML and the PDF) needs them: cross-chapter links point
+// inside the document and local images are embedded as data URIs.
+func (b *builtBook) singleDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
+	return embedChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
+}
+
+// needsSingleDocument reports whether any requested format is built from the
+// single self-contained document.
+func needsSingleDocument(formats []string) bool {
+	return containsBuildFormat(formats, "pdf") || containsBuildFormat(formats, "html")
+}
+
+// buildCanceledOr reports the cancellation when ctx is done, and err otherwise:
+// a stage that failed because the user interrupted the build should say so.
+func buildCanceledOr(ctx context.Context, err error) error {
+	if canceled := buildCanceled(ctx); canceled != nil {
+		return canceled
 	}
-	if b.pdfChapters != nil {
-		b.PDFSinglePageChapters = rewriteChapterLinks(b.pdfChapters, b.pdfChapterFiles)
-	}
+	return err
 }
 
 // renderGlossaryMarkdown renders the glossary appendix as Markdown, one
