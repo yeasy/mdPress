@@ -4,6 +4,7 @@
 package linkrewrite
 
 import (
+	"html"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -46,6 +47,12 @@ var titleAttrPattern = regexp.MustCompile(`(?i)\stitle\s*=`)
 // unresolvedMarker is appended to a link whose .md target is not part of the
 // build, so validate and the browser can surface it.
 const unresolvedMarker = ` data-mdpress-link="unresolved-markdown"`
+
+// SingleTargetAttr marks a ModeSingle link with the chapter it points into
+// ("chapterID") or the fragment inside that chapter ("chapterID#fragment").
+// The single-document renderers resolve it against the chapter's namespaced
+// ids and remove it; the plain "#fragment" href is the fallback.
+const SingleTargetAttr = "data-mdpress-target"
 
 // unresolvedTitle explains the marker on hover, unless the author already gave
 // the link a title of their own.
@@ -117,9 +124,9 @@ func rewriteTag(tag, currentFile, currentDir string, targets map[string]Target, 
 		href = tag[m[4]:m[5]]
 	}
 
-	rewritten, ok, unresolvedMarkdown := rewriteHref(href, currentFile, currentDir, targets, mode)
-	if !ok {
-		if !unresolvedMarkdown {
+	res := rewriteHref(href, currentFile, currentDir, targets, mode)
+	if !res.ok {
+		if !res.unresolved {
 			return tag
 		}
 		extra := unresolvedMarker
@@ -128,7 +135,11 @@ func rewriteTag(tag, currentFile, currentDir string, targets map[string]Target, 
 		}
 		return tag[:m[1]] + extra + tag[m[1]:]
 	}
-	return tag[:m[0]] + ` href=` + quote + rewritten + quote + tag[m[1]:]
+	extra := ""
+	if res.singleTarget != "" {
+		extra = ` ` + SingleTargetAttr + `="` + html.EscapeString(res.singleTarget) + `"`
+	}
+	return tag[:m[0]] + ` href=` + quote + res.href + quote + extra + tag[m[1]:]
 }
 
 // NormalizePath normalizes a chapter file path for consistent map lookups.
@@ -147,20 +158,20 @@ func NormalizePath(path string) string {
 }
 
 // rewriteHref processes a single href value.
-// Returns (rewritten, ok, unresolvedMarkdown).
-func rewriteHref(href string, currentFile string, currentDir string, targets map[string]Target, mode Mode) (string, bool, bool) {
+// ok reports a rewrite; unresolved reports a .md link with no target.
+func rewriteHref(href string, currentFile string, currentDir string, targets map[string]Target, mode Mode) hrefResult {
 	if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "/") {
-		return "", false, false
+		return hrefResult{}
 	}
 
 	lowerHref := strings.ToLower(href)
 	for _, prefix := range []string{"http://", "https://", "mailto:", "tel:", "javascript:", "data:"} {
 		if strings.HasPrefix(lowerHref, prefix) {
-			return "", false, false
+			return hrefResult{}
 		}
 	}
 	if strings.HasPrefix(href, "//") {
-		return "", false, false
+		return hrefResult{}
 	}
 
 	pathPart := href
@@ -189,43 +200,63 @@ func rewriteHref(href string, currentFile string, currentDir string, targets map
 	}
 
 	if pathPart == "" || strings.ToLower(filepath.Ext(pathPart)) != ".md" {
-		return "", false, false
+		return hrefResult{}
 	}
 
 	targetPath := NormalizePath(filepath.Join(currentDir, pathPart))
 	target, ok := targets[targetPath]
 	if !ok {
-		return "", false, true
+		return hrefResult{unresolved: true}
 	}
 
 	switch mode {
 	case ModeSite:
 		if target.PageFilename == "" {
-			return "", false, true
+			return hrefResult{unresolved: true}
 		}
 		// The query is only carried over for the site, where pages are served over
 		// HTTP and "install.html?os=linux" still means something. In an ePub or a
 		// single HTML file the target is a packaged document or an in-page anchor,
 		// so a query would just be noise appended to a local resource name.
-		return withSuffix(relativeSiteTarget(currentFile, target.PageFilename), query, fragment), true, false
+		return hrefResult{href: withSuffix(relativeSiteTarget(currentFile, target.PageFilename), query, fragment), ok: true}
 	case ModeEpub:
 		// ePub chapters are flat siblings in OEBPS/, so the target is just the
 		// chapter's own document name regardless of the source directory.
 		if target.ChapterID == "" {
-			return "", false, true
+			return hrefResult{unresolved: true}
 		}
-		return withSuffix(target.ChapterID+".xhtml", "", fragment), true, false
+		return hrefResult{href: withSuffix(target.ChapterID+".xhtml", "", fragment), ok: true}
 	case ModeSingle: // also handles unknown modes via default
 		fallthrough
 	default:
-		if fragment != "" {
-			return "#" + fragment, true, false
-		}
+		// Every chapter shares one document, so a fragment alone cannot say
+		// which chapter's "#overview" is meant once two chapters have one.
+		// The href keeps the bare fragment as a fallback and the marker names
+		// the chapter, so the renderer's anchor namespacer can point the link
+		// at the id that chapter's heading ends up carrying.
 		if target.ChapterID == "" {
-			return "", false, true
+			if fragment != "" {
+				return hrefResult{href: "#" + fragment, ok: true}
+			}
+			return hrefResult{unresolved: true}
 		}
-		return "#" + target.ChapterID, true, false
+		if fragment != "" {
+			return hrefResult{href: "#" + fragment, ok: true, singleTarget: target.ChapterID + "#" + fragment}
+		}
+		return hrefResult{href: "#" + target.ChapterID, ok: true, singleTarget: target.ChapterID}
 	}
+}
+
+// hrefResult is the outcome of rewriting one href.
+type hrefResult struct {
+	href string
+	// ok reports that href replaces the original value.
+	ok bool
+	// unresolved reports a .md link whose target is not part of the build.
+	unresolved bool
+	// singleTarget is the "chapterID" or "chapterID#fragment" the link points
+	// into, emitted as SingleTargetAttr in ModeSingle.
+	singleTarget string
 }
 
 // withSuffix reattaches the query and fragment that were split off the href

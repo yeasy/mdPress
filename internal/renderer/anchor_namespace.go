@@ -1,4 +1,4 @@
-// anchor_namespace.go makes heading anchors unique across a whole book.
+// anchor_namespace.go makes element ids unique across a whole book.
 //
 // Heading ids are minted per document, so they are only unique within one
 // chapter. That is fine for the multi-page site, where each chapter is its own
@@ -13,17 +13,37 @@ package renderer
 
 import (
 	"fmt"
+	stdhtml "html"
+	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/toc"
 )
 
-// headingIDPattern matches the id attribute of a heading tag.
-var headingIDPattern = regexp.MustCompile(`(?i)(<h([1-6])\b[^>]*\sid=")([^"]+)(")`)
+// tagPattern matches one start tag. Text the Markdown renderer emitted as
+// content, code samples included, has its "<" escaped, so it never matches:
+// ids and links are only ever rewritten in real markup.
+var tagPattern = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9:-]*)\b[^>]*>`)
 
-// inPageHrefPattern matches a same-document link.
-var inPageHrefPattern = regexp.MustCompile(`(?i)(href=")#([^"]+)(")`)
+// idAttrPattern matches an element's id attribute inside one tag. The leading
+// whitespace keeps it from matching data-id or aria-describedby.
+var idAttrPattern = regexp.MustCompile(`(?i)(\sid=")([^"]+)(")`)
+
+// inPageHrefPattern matches a same-document link inside one tag, in either
+// quote style, including SVG's xlink:href.
+var inPageHrefPattern = regexp.MustCompile(`(?i)(href=")#([^"]+)(")|(href=')#([^']+)(')`)
+
+// urlRefPattern matches an SVG paint or filter reference such as
+// fill="url(#gradient)", which names an id just like an href does.
+var urlRefPattern = regexp.MustCompile(`(url\(#)([^)\s"']+)(\))`)
+
+// targetAttrPattern matches the marker linkrewrite.ModeSingle puts on a
+// cross-chapter link: the chapter the link points into, and optionally the
+// fragment inside it.
+var targetAttrPattern = regexp.MustCompile(`\s` + linkrewrite.SingleTargetAttr + `="([^"]*)"`)
 
 // documentAnchor is one destination the assembled document offers: either a
 // chapter's own <div id> or a heading inside it. They are recorded in document
@@ -35,17 +55,21 @@ type documentAnchor struct {
 	level    int    // heading level, so the TOC's depth filter can be replayed
 }
 
-// anchorNamespacer rewrites heading ids and same-document links so that every
+// anchorNamespacer rewrites element ids and same-document links so that every
 // anchor in the assembled document is unique.
 type anchorNamespacer struct {
 	// used tracks every id handed out across the whole book.
 	used map[string]bool
-	// anchors records every destination in document order, for RemapTOC.
+	// anchors records every heading destination in document order, for RemapTOC.
 	anchors []documentAnchor
+	// chapters maps each chapter id to its own original→unique id mapping,
+	// keyed by the decoded id, so a link that names the chapter it points
+	// into can be resolved once every chapter has been namespaced.
+	chapters map[string]map[string]string
 }
 
 func newAnchorNamespacer() *anchorNamespacer {
-	return &anchorNamespacer{used: map[string]bool{}}
+	return &anchorNamespacer{used: map[string]bool{}, chapters: map[string]map[string]string{}}
 }
 
 // Reserve claims an id verbatim (used for chapter ids, which the pipeline has
@@ -67,47 +91,167 @@ func (a *anchorNamespacer) MarkChapter(id string) {
 	a.anchors = append(a.anchors, documentAnchor{original: id, unique: id, level: 1})
 }
 
-// Rewrite returns chapter HTML whose heading ids are unique document-wide,
-// along with the mapping from the chapter's original ids to the new ones so
-// the sidebar and page TOC can be rewritten to match.
+// Rewrite returns chapter HTML whose ids are unique document-wide, along with
+// the mapping from the chapter's original ids to the new ones so the sidebar
+// and page TOC can be rewritten to match.
+//
+// Every id is namespaced, not only headings': footnotes are the common case —
+// two chapters that both use [^1] each mint id="fn:1" and id="fnref:1", and
+// every footnote link in the book then jumps to the first chapter's note.
 //
 // Ids that are already unique keep their original spelling, so the common case
 // produces the same anchors as before and existing external links still work.
+//
+// Links that linkrewrite marked as pointing into a named chapter are left for
+// ResolveLinks, which must run after every chapter has been through Rewrite.
 func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]string) {
 	mapping := map[string]string{}
+	decoded := map[string]string{}
 
-	rewritten := headingIDPattern.ReplaceAllStringFunc(html, func(match string) string {
-		parts := headingIDPattern.FindStringSubmatch(match)
-		if len(parts) != 5 {
-			return match
+	rewritten := replaceTags(html, func(tag, name string) string {
+		m := idAttrPattern.FindStringSubmatchIndex(tag)
+		if m == nil {
+			return tag
 		}
-		original := parts[3]
+		original := tag[m[4]:m[5]]
 		unique, ok := mapping[original]
 		if !ok {
 			unique = a.claim(chapterID, original)
 			mapping[original] = unique
-			level, err := strconv.Atoi(parts[2])
-			if err != nil {
-				level = 1
+			decoded[anchorKey(original)] = unique
+			if level := headingLevel(name); level > 0 {
+				a.anchors = append(a.anchors, documentAnchor{original: original, unique: unique, level: level})
 			}
-			a.anchors = append(a.anchors, documentAnchor{original: original, unique: unique, level: level})
 		}
-		return parts[1] + unique + parts[4]
+		if unique == original {
+			return tag
+		}
+		return tag[:m[4]] + unique + tag[m[5]:]
 	})
+	a.chapters[chapterID] = decoded
 
-	// Links inside the chapter must follow its own headings.
-	rewritten = inPageHrefPattern.ReplaceAllStringFunc(rewritten, func(match string) string {
-		parts := inPageHrefPattern.FindStringSubmatch(match)
-		if len(parts) != 4 {
-			return match
+	// Links inside the chapter must follow its own ids, footnote references
+	// and SVG paint servers included.
+	rewritten = replaceTags(rewritten, func(tag, _ string) string {
+		if targetAttrPattern.MatchString(tag) {
+			return tag
 		}
-		if target, ok := mapping[parts[2]]; ok {
-			return parts[1] + "#" + target + parts[3]
-		}
-		return match
+		return remapTagRefs(tag, decoded)
 	})
 
 	return rewritten, mapping
+}
+
+// ResolveLinks points every cross-chapter link in html at the id its target
+// chapter's element actually carries, and drops the marker linkrewrite left
+// on it. A link to "part2/README.md#overview" means part two's Overview, not
+// whichever chapter's Overview kept the bare id.
+//
+// A link that names only a chapter goes to that chapter's own anchor, even if
+// the chapter containing the link has a heading with the same slug.
+//
+// Call it once every chapter has been through Rewrite: a link may point
+// forward into a chapter that has not been namespaced yet.
+func (a *anchorNamespacer) ResolveLinks(html string) string {
+	if !strings.Contains(html, linkrewrite.SingleTargetAttr) {
+		return html
+	}
+	return replaceTags(html, func(tag, _ string) string {
+		m := targetAttrPattern.FindStringSubmatchIndex(tag)
+		if m == nil {
+			return tag
+		}
+		target := stdhtml.UnescapeString(tag[m[2]:m[3]])
+		tag = tag[:m[0]] + tag[m[1]:]
+		chapter, fragment, hasFragment := strings.Cut(target, "#")
+		dest := chapter
+		if hasFragment {
+			dest = fragment
+			if unique, ok := a.chapters[chapter][anchorKey(fragment)]; ok {
+				dest = unique
+			}
+		}
+		h := inPageHrefPattern.FindStringSubmatchIndex(tag)
+		if h == nil {
+			return tag
+		}
+		start, end := h[4], h[5]
+		if start < 0 {
+			start, end = h[10], h[11]
+		}
+		return tag[:start] + stdhtml.EscapeString(dest) + tag[end:]
+	})
+}
+
+// remapTagRefs rewrites the same-document references inside one tag through
+// the chapter's decoded id mapping.
+func remapTagRefs(tag string, decoded map[string]string) string {
+	if len(decoded) == 0 {
+		return tag
+	}
+	tag = inPageHrefPattern.ReplaceAllStringFunc(tag, func(attr string) string {
+		quote := attr[len(attr)-1:]
+		prefix, _, _ := strings.Cut(attr, "#")
+		ref := attr[len(prefix)+1 : len(attr)-1]
+		if unique, ok := decoded[anchorKey(ref)]; ok {
+			return prefix + "#" + stdhtml.EscapeString(unique) + quote
+		}
+		return attr
+	})
+	return urlRefPattern.ReplaceAllStringFunc(tag, func(ref string) string {
+		id := ref[len("url(#") : len(ref)-1]
+		if unique, ok := decoded[anchorKey(id)]; ok {
+			return "url(#" + unique + ")"
+		}
+		return ref
+	})
+}
+
+// replaceTags runs fn over every start tag in html and splices in the result.
+func replaceTags(html string, fn func(tag, name string) string) string {
+	var out strings.Builder
+	last := 0
+	for _, loc := range tagPattern.FindAllStringSubmatchIndex(html, -1) {
+		tag := html[loc[0]:loc[1]]
+		replaced := fn(tag, html[loc[2]:loc[3]])
+		if replaced == tag {
+			continue
+		}
+		if last == 0 {
+			out.Grow(len(html))
+		}
+		out.WriteString(html[last:loc[0]])
+		out.WriteString(replaced)
+		last = loc[1]
+	}
+	if last == 0 {
+		return html
+	}
+	out.WriteString(html[last:])
+	return out.String()
+}
+
+// headingLevel returns 1–6 for h1–h6 and 0 for any other element.
+func headingLevel(name string) int {
+	if len(name) != 2 || (name[0] != 'h' && name[0] != 'H') {
+		return 0
+	}
+	level, err := strconv.Atoi(name[1:])
+	if err != nil || level < 1 || level > 6 {
+		return 0
+	}
+	return level
+}
+
+// anchorKey normalizes an id or fragment for comparison: attribute values are
+// entity-escaped, and goldmark percent-encodes link destinations, so a CJK
+// heading's id and a link to it otherwise never compare equal.
+func anchorKey(s string) string {
+	s = stdhtml.UnescapeString(s)
+	if decoded, err := url.PathUnescape(s); err == nil {
+		return decoded
+	}
+	return s
 }
 
 // tocEntryPattern matches one rendered table-of-contents entry: the link and

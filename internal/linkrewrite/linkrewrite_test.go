@@ -44,13 +44,13 @@ func TestRewriteLinks_SingleMode(t *testing.T) {
 			name:        "rewrite relative .md link",
 			html:        `<a href="chapter01/README.md">Chapter 1</a>`,
 			currentFile: "README.md",
-			want:        `<a href="#ch01">Chapter 1</a>`,
+			want:        `<a href="#ch01" data-mdpress-target="ch01">Chapter 1</a>`,
 		},
 		{
 			name:        "rewrite .md link with fragment",
 			html:        `<a href="chapter02/README.md#section">Section</a>`,
 			currentFile: "README.md",
-			want:        `<a href="#section">Section</a>`,
+			want:        `<a href="#section" data-mdpress-target="ch02#section">Section</a>`,
 		},
 		{
 			name:        "leave http links unchanged",
@@ -80,7 +80,7 @@ func TestRewriteLinks_SingleMode(t *testing.T) {
 			name:        "rewrite sibling link from subdirectory",
 			html:        `<a href="../appendix.md">Appendix</a>`,
 			currentFile: "chapter01/README.md",
-			want:        `<a href="#appendix">Appendix</a>`,
+			want:        `<a href="#appendix" data-mdpress-target="appendix">Appendix</a>`,
 		},
 		{
 			name:        "leave mailto links unchanged",
@@ -98,7 +98,7 @@ func TestRewriteLinks_SingleMode(t *testing.T) {
 			name:        "single quote href",
 			html:        `<a href='chapter01/README.md'>Ch1</a>`,
 			currentFile: "README.md",
-			want:        `<a href='#ch01'>Ch1</a>`,
+			want:        `<a href='#ch01' data-mdpress-target="ch01">Ch1</a>`,
 		},
 	}
 
@@ -183,13 +183,13 @@ func TestRewriteLinks_EdgeCases(t *testing.T) {
 			name:        "multiple links in content",
 			html:        `<a href="docs/chapter.md">Ch1</a> and <a href="https://example.com">Example</a>`,
 			currentFile: "README.md",
-			want:        `<a href="#ch01">Ch1</a> and <a href="https://example.com">Example</a>`,
+			want:        `<a href="#ch01" data-mdpress-target="ch01">Ch1</a> and <a href="https://example.com">Example</a>`,
 		},
 		{
 			name:        "mixed quote styles",
 			html:        `<a href="docs/chapter.md">A</a><b href='docs/chapter.md'>B</b>`,
 			currentFile: "README.md",
-			want:        `<a href="#ch01">A</a><b href='#ch01'>B</b>`,
+			want:        `<a href="#ch01" data-mdpress-target="ch01">A</a><b href='#ch01' data-mdpress-target="ch01">B</b>`,
 		},
 		{
 			name:        "link with leading and trailing whitespace",
@@ -201,7 +201,7 @@ func TestRewriteLinks_EdgeCases(t *testing.T) {
 			name:        "uppercase .MD extension",
 			html:        `<a href="docs/chapter.MD">Link</a>`,
 			currentFile: "README.md",
-			want:        `<a href="#ch01">Link</a>`,
+			want:        `<a href="#ch01" data-mdpress-target="ch01">Link</a>`,
 		},
 		{
 			name:        "protocol-relative URL unchanged",
@@ -262,31 +262,31 @@ func TestRewriteLinks_DeepPaths(t *testing.T) {
 			name:        "same directory relative link",
 			html:        `<a href="section2.md">S2</a>`,
 			currentFile: "part1/chapter1/section1.md",
-			want:        `<a href="#s2">S2</a>`,
+			want:        `<a href="#s2" data-mdpress-target="s2">S2</a>`,
 		},
 		{
 			name:        "parent directory relative link",
 			html:        `<a href="../chapter2/section1.md">S3</a>`,
 			currentFile: "part1/chapter1/section1.md",
-			want:        `<a href="#s3">S3</a>`,
+			want:        `<a href="#s3" data-mdpress-target="s3">S3</a>`,
 		},
 		{
 			name:        "multi-level parent directory link",
 			html:        `<a href="../../part2/chapter1/subsection.md">S4</a>`,
 			currentFile: "part1/chapter1/section1.md",
-			want:        `<a href="#s4">S4</a>`,
+			want:        `<a href="#s4" data-mdpress-target="s4">S4</a>`,
 		},
 		{
 			name:        "shared resource from deep directory",
 			html:        `<a href="../../shared/resource.md">Resource</a>`,
 			currentFile: "part1/chapter1/section1.md",
-			want:        `<a href="#res">Resource</a>`,
+			want:        `<a href="#res" data-mdpress-target="res">Resource</a>`,
 		},
 		{
 			name:        "fragment preservation in deep paths",
 			html:        `<a href="../chapter2/section1.md#intro">Intro</a>`,
 			currentFile: "part1/chapter1/section1.md",
-			want:        `<a href="#intro">Intro</a>`,
+			want:        `<a href="#intro" data-mdpress-target="s3#intro">Intro</a>`,
 		},
 	}
 
@@ -351,7 +351,7 @@ func TestRewriteLinks_ModeVariations(t *testing.T) {
 			mode:        Mode("invalid"),
 			html:        `<a href="chapter.md">Link</a>`,
 			currentFile: "README.md",
-			want:        `<a href="#ch1">Link</a>`,
+			want:        `<a href="#ch1" data-mdpress-target="ch1">Link</a>`,
 		},
 		{
 			name:        "site mode without PageFilename",
@@ -414,7 +414,7 @@ func TestRewriteLinks_PercentEncodedPaths(t *testing.T) {
 			mode:        ModeSingle,
 			html:        `<a href="user%20guide/README.md">Guide</a>`,
 			currentFile: "intro.md",
-			want:        `<a href="#user-guide">Guide</a>`,
+			want:        `<a href="#user-guide" data-mdpress-target="user-guide">Guide</a>`,
 		},
 		{
 			name:        "site mode resolves a percent-encoded non-ASCII path",
@@ -483,7 +483,7 @@ func TestRewriteLinks_QueryString(t *testing.T) {
 			mode:        ModeSingle,
 			html:        `<a href="install.md?os=linux">Linux setup</a>`,
 			currentFile: "README.md",
-			want:        `<a href="#install">Linux setup</a>`,
+			want:        `<a href="#install" data-mdpress-target="install">Linux setup</a>`,
 		},
 		{
 			name:        "an unknown .md target with a query is reported as unresolved",

@@ -112,14 +112,19 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 
 	// Convert chapter data.
-	chapters := make([]templateChapter, len(parts.ChaptersHTML))
+	contents := make([]string, len(parts.ChaptersHTML))
 	for i, ch := range parts.ChaptersHTML {
 		namespacer.MarkChapter(ch.ID)
-		content, _ := namespacer.Rewrite(ch.ID, ch.Content)
+		contents[i], _ = namespacer.Rewrite(ch.ID, ch.Content)
+	}
+	// Cross-chapter links can only be resolved once every chapter's ids are
+	// known: a link may point forward into a chapter not yet namespaced.
+	chapters := make([]templateChapter, len(parts.ChaptersHTML))
+	for i, ch := range parts.ChaptersHTML {
 		chapters[i] = templateChapter{
 			Title:   ch.Title,
 			ID:      ch.ID,
-			Content: template.HTML(content),
+			Content: template.HTML(namespacer.ResolveLinks(contents[i])),
 		}
 	}
 	tocHTML := namespacer.RemapTOC(parts.TOCHTML, r.config.Output.TOCMaxDepth)

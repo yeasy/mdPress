@@ -113,6 +113,11 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		navChapters[i].Content = content
 		navChapters[i].Headings = remapHeadings(navChapters[i].Headings, mapping)
 	}
+	// Cross-chapter links can only be resolved once every chapter's ids are
+	// known: a link may point forward into a chapter not yet namespaced.
+	for i := range navChapters {
+		navChapters[i].Content = namespacer.ResolveLinks(navChapters[i].Content)
+	}
 
 	// Convert chapter data and pre-compute prev/next navigation info.
 	chapters := make([]standaloneChapter, 0, len(navChapters))
