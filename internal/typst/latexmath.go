@@ -560,9 +560,7 @@ func isASCIIDigit(s string) bool { return len(s) == 1 && s[0] >= '0' && s[0] <= 
 
 // skipOptionalArg skips a "[…]" optional argument, if present.
 func (p *texParser) skipOptionalArg() {
-	if _, ok := p.optionalArgTokens(); ok {
-		return
-	}
+	_, _ = p.optionalArgTokens()
 }
 
 // optionalArgTokens consumes a "[…]" optional argument and returns its

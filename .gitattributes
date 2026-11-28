@@ -1,0 +1,7 @@
+# Check every text file out with LF line endings on every platform.
+#
+# The page templates, CSS and JS under internal/**/assets are compiled into the
+# binary with go:embed and compared byte-for-byte by tests and golden files. A
+# Windows checkout with core.autocrlf=true rewrote them to CRLF, so a binary
+# built there shipped CRLF assets and the renderer tests failed on Windows.
+* text=auto eol=lf

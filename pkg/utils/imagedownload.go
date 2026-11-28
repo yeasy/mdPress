@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -102,11 +103,13 @@ func parseImageURL(urlStr string) (*url.URL, error) {
 // imageCacheFileName derives a collision-free cache file name from the URL:
 // the path's base name prefixed onto a hash of the full URL.
 func imageCacheFileName(parsedURL *url.URL, urlStr string) string {
-	fileName := filepath.Base(parsedURL.Path)
+	// A URL path is slash-separated on every OS: filepath.Base would turn
+	// "/" into "\\" on Windows and name the cache file "\\-<hash>".
+	fileName := path.Base(parsedURL.Path)
 	if fileName == "" || fileName == "/" || fileName == "." {
 		return fmt.Sprintf("image-%x.png", fnv32a(urlStr))
 	}
-	ext := filepath.Ext(fileName)
+	ext := path.Ext(fileName)
 	base := strings.TrimSuffix(fileName, ext)
 	return fmt.Sprintf("%s-%x%s", base, fnv32a(urlStr), ext)
 }

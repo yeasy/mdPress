@@ -386,6 +386,8 @@ func BookImagePath(dest, chapterDir, root string) (string, error) {
 		dest = u.EscapedPath()
 		if len(dest) > 2 && dest[0] == '/' && dest[2] == ':' { // file:///C:/x.png
 			dest = dest[1:]
+		} else if len(u.Host) == 2 && u.Host[1] == ':' { // file://C:/x.png, a common malformed form
+			dest = u.Host + dest
 		}
 	}
 	if i := strings.IndexAny(dest, "?#"); i >= 0 {

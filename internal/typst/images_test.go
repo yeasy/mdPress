@@ -249,7 +249,7 @@ func TestBookImagePath(t *testing.T) {
 	ok := []struct{ dest, want string }{
 		{"a%20b/c%23d.png", "/a%20b/c%23d.png"},
 		{"../" + filepath.Base(root) + "/a%20b/c%23d.png", "/a%20b/c%23d.png"},
-		{(&url.URL{Scheme: "file", Path: filepath.ToSlash(img)}).String(), "/a%20b/c%23d.png"},
+		{fileURL(img), "/a%20b/c%23d.png"},
 		{"https://e.com/x.png", "https://e.com/x.png"},
 	}
 	for _, tt := range ok {
@@ -278,4 +278,14 @@ func TestBookImagePath(t *testing.T) {
 	if _, err := BookImagePath(outside, root, root); !errors.Is(err, ErrImageOutsideRoot) {
 		t.Errorf("image outside root: error = %v, want ErrImageOutsideRoot", err)
 	}
+}
+
+// fileURL is the RFC 8089 file URL of an absolute native path: file:///tmp/x
+// on Unix and file:///C:/x on Windows, where the drive needs its own slash.
+func fileURL(path string) string {
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
 }
