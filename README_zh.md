@@ -122,14 +122,20 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 
 #### 校验下载内容
 
-每个 Release 都会发布 `checksums.txt`，其中包含每个产物的 SHA-256。运行之前请先校验下载到的文件——用 `curl` 安装 mdPress 的 CI 步骤同样应该加上这一步：
+使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过后再使用该文件。
 
 ```bash
 VERSION=0.10.0
-BASE=https://github.com/yeasy/mdpress/releases/download/v${VERSION}
+BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
+curl -fsSLO "${BASE}/checksums.txt.pem"
+curl -fsSLO "${BASE}/checksums.txt.sig"
+
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 
 # Linux
 sha256sum --ignore-missing -c checksums.txt
@@ -138,8 +144,6 @@ shasum -a 256 --ignore-missing -c checksums.txt
 ```
 
 对你下载的文件，命令必须输出 `OK`。`--ignore-missing` 让你只用清单中的一条记录校验单个产物。
-
-> Release 目前没有签名，macOS 二进制也尚未公证，因此 `checksums.txt` 只能防止下载损坏或被截断，无法防御被攻陷的发布。若需要更强的保证，请从源码构建。
 
 > **macOS Gatekeeper 提示：** 二进制目前尚未公证。通过 Homebrew cask 安装会自动移除隔离标记；如果你直接下载二进制且被 macOS 阻止，手动清除一次即可：
 >

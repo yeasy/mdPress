@@ -1112,7 +1112,7 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 // came from mdpress's own release workflow for that tag, not merely from
 // whoever could upload release assets.
 const (
-	releaseSigningWorkflow = "https://github.com/yeasy/mdpress/.github/workflows/release.yml"
+	releaseSigningWorkflow = "https://github.com/yeasy/mdPress/.github/workflows/release.yml"
 	releaseSigningIssuer   = "https://token.actions.githubusercontent.com"
 	cosignVerifyTimeout    = 2 * time.Minute
 )

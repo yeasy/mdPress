@@ -76,7 +76,7 @@ func TestUpgradeVerifiesChecksumsSignatureWithCosign(t *testing.T) {
 		t.Errorf("expected cosign verify-blob, got %v", args)
 	}
 	wantPairs := map[string]string{
-		"--certificate-identity":    "https://github.com/yeasy/mdpress/.github/workflows/release.yml@refs/tags/" + upgradeFixtureTag,
+		"--certificate-identity":    "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/" + upgradeFixtureTag,
 		"--certificate-oidc-issuer": "https://token.actions.githubusercontent.com",
 	}
 	for flag, want := range wantPairs {
@@ -155,7 +155,7 @@ func TestUpgradeWithoutCosignExplainsManualVerification(t *testing.T) {
 	for _, want := range []string{
 		"cosign not found",
 		"cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig",
-		"--certificate-identity https://github.com/yeasy/mdpress/.github/workflows/release.yml@refs/tags/v9.9.9",
+		"--certificate-identity https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v9.9.9",
 		"--certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt",
 	} {
 		if !strings.Contains(out, want) {

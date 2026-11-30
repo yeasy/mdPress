@@ -222,7 +222,7 @@ verify it yourself:
 
 ```bash
 cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity https://github.com/yeasy/mdpress/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-identity https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/vX.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 ```
 

@@ -122,14 +122,20 @@ Since v0.7.12, releases also ship Linux packages (`.deb`, `.rpm`, `.apk`) and a 
 
 #### Verify Your Download
 
-Every release publishes a `checksums.txt` with a SHA-256 for each asset. Verify what you downloaded before running it — this is also the check to add to any CI step that installs mdPress with `curl`:
+Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass before using the file.
 
 ```bash
 VERSION=0.10.0
-BASE=https://github.com/yeasy/mdpress/releases/download/v${VERSION}
+BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
+curl -fsSLO "${BASE}/checksums.txt.pem"
+curl -fsSLO "${BASE}/checksums.txt.sig"
+
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 
 # Linux
 sha256sum --ignore-missing -c checksums.txt
@@ -138,8 +144,6 @@ shasum -a 256 --ignore-missing -c checksums.txt
 ```
 
 The command must print `OK` for the file you downloaded. `--ignore-missing` lets you verify a single asset against the full list.
-
-> Releases are not signed and the macOS binaries are not notarized yet, so `checksums.txt` protects against a corrupted or truncated download, not against a compromised release. Build from source if you need a stronger guarantee.
 
 > **macOS Gatekeeper note:** binaries are not notarized yet. The Homebrew cask clears the quarantine flag for you; if you download the binary directly and macOS blocks it, clear the flag once:
 >
