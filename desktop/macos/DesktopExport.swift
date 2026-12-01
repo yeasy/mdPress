@@ -46,7 +46,8 @@ final class DesktopExport {
         do {
             try checkManuscript(book)
             try await run(["build", book.path, "--format", "site", "--output", site.path,
-                           "--quiet", "--no-plugins", "--reading-preview"], in: folder)
+                           "--quiet", "--no-plugins", "--reading-preview"], in: folder,
+                          readerLanguage: words("en", "zh-Hans"))
             return site
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -86,7 +87,7 @@ final class DesktopExport {
         }
     }
 
-    private func run(_ arguments: [String], in folder: URL) async throws {
+    private func run(_ arguments: [String], in folder: URL, readerLanguage: String? = nil) async throws {
         try Task.checkCancellation()
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw DesktopError.missingEngine
@@ -101,6 +102,11 @@ final class DesktopExport {
         process.executableURL = executable
         process.currentDirectoryURL = folder
         process.arguments = arguments
+        if let readerLanguage {
+            var environment = ProcessInfo.processInfo.environment
+            environment["MDPRESS_READER_UI_LANGUAGE"] = readerLanguage
+            process.environment = environment
+        }
         process.standardOutput = logHandle
         process.standardError = logHandle
         activeProcess = process

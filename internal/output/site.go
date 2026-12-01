@@ -103,6 +103,15 @@ type SiteGenerator struct {
 	BookRoot string
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
 	ReadingPreview bool
+	// ReaderUILanguage sets the desktop controls' language independently of the book.
+	ReaderUILanguage string
+}
+
+func (g *SiteGenerator) uiLanguage() string {
+	if g.ReadingPreview && g.ReaderUILanguage != "" && i18n.HasUI(g.ReaderUILanguage) {
+		return g.ReaderUILanguage
+	}
+	return g.Meta.Language
 }
 
 // NewSiteGenerator creates a site generator.
@@ -188,9 +197,15 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// The reader should hear about an untranslated UI from the build, not
 	// from a Korean book shipping "Type to search…" in its search box.
-	if !i18n.HasUI(g.Meta.Language) {
+	uiLanguage := g.uiLanguage()
+	ui := i18n.UIFor(uiLanguage)
+	var uiLanguageOverride string
+	if uiLanguage != g.Meta.Language {
+		uiLanguageOverride = uiLanguage
+	}
+	if !i18n.HasUI(uiLanguage) {
 		slog.Warn("site UI is not translated for this language; interface labels fall back to English",
-			slog.String("language", g.Meta.Language))
+			slog.String("language", uiLanguage))
 	}
 
 	// Flatten nested chapters for previous/next navigation.
@@ -307,13 +322,15 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			SiteDescription:  g.Meta.Description,
 			Author:           g.Meta.Author,
 			Language:         g.Meta.Language,
+			UILanguage:       uiLanguageOverride,
+			UI:               ui,
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
 			Description:      extractDescription(extracted[i]),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
-			Backlinks:        backlinks.render(page.Filename, page.Filename, g.Meta.Language),
+			Backlinks:        backlinks.render(page.Filename, page.Filename, uiLanguage),
 			SidebarHTML:      sidebarHTML,
 			HomeLink:         relativeSiteHref(page.Filename, "index.html"),
 			SitemapLink:      sitemapLink,
@@ -333,7 +350,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ShowTitle:        !contentStartsWithTitle(pageContent, page.Title),
 		}
 		g.applyBranding(&data, branding, page.Filename)
-		data.UI = i18n.UIFor(data.Language)
 
 		var buf strings.Builder
 		if err := tmpl.Execute(&buf, data); err != nil {
@@ -382,13 +398,15 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			SiteDescription:  g.Meta.Description,
 			Author:           g.Meta.Author,
 			Language:         g.Meta.Language,
+			UILanguage:       uiLanguageOverride,
+			UI:               ui,
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
 			Description:      firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent))),
 			Breadcrumbs:      nil,
 			Content:          firstContent,
-			Backlinks:        backlinks.render(firstPage.Filename, "index.html", g.Meta.Language),
+			Backlinks:        backlinks.render(firstPage.Filename, "index.html", uiLanguage),
 			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
@@ -409,7 +427,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ShowTitle:    !contentStartsWithTitle(firstContent, firstPage.Title),
 		}
 		g.applyBranding(&idxData, branding, "index.html")
-		idxData.UI = i18n.UIFor(idxData.Language)
 		var buf strings.Builder
 		if err := tmpl.Execute(&buf, idxData); err != nil {
 			return fmt.Errorf("failed to render index.html: %w", err)
@@ -587,8 +604,9 @@ type pageData struct {
 	ShowDefaultFooter bool
 	ShowThemeBadge    bool
 
-	// UI is the interface wording in the book's language.
-	UI i18n.UI
+	// UILanguage is set when the interface uses a different language from the book.
+	UILanguage string
+	UI         i18n.UI
 }
 
 // searchEntry is one record of search-index.json.
@@ -934,6 +952,8 @@ func (g *SiteGenerator) generate404(outputDir string) error {
 	if err != nil {
 		return fmt.Errorf("failed to parse 404 template: %w", err)
 	}
+	uiLanguage := g.uiLanguage()
+	ui := i18n.UIFor(uiLanguage)
 	data := struct {
 		Language  string
 		SiteTitle string
@@ -942,11 +962,11 @@ func (g *SiteGenerator) generate404(outputDir string) error {
 		HomeLabel string
 		ThemeVars string
 	}{
-		Language:  g.Meta.Language,
+		Language:  uiLanguage,
 		SiteTitle: g.Meta.Title,
-		Title:     i18n.UIFor(g.Meta.Language).NotFoundTitle,
+		Title:     ui.NotFoundTitle,
 		HomeLink:  homeLink,
-		HomeLabel: i18n.UIFor(g.Meta.Language).NotFoundHome,
+		HomeLabel: ui.NotFoundHome,
 		ThemeVars: themeRootVars(g.CSS),
 	}
 	var buf strings.Builder

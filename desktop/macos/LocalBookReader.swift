@@ -28,8 +28,10 @@ struct LocalBookReader: NSViewRepresentable {
     let directory: URL
     let actions: ReaderActions
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
+    @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
+    @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
 
-    func makeCoordinator() -> Navigation { Navigation(directory: directory) }
+    func makeCoordinator() -> Navigation { Navigation(directory: directory, appearance: appearance, accent: accent) }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -45,12 +47,41 @@ struct LocalBookReader: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         if view.pageZoom != zoom { view.pageZoom = zoom }
+        context.coordinator.updateAppearance(appearance, accent: accent, in: view)
     }
 
     final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         private let directory: URL
+        private var appearance: ReaderAppearance
+        private var accent: ReaderAccent
 
-        init(directory: URL) { self.directory = directory.resolvingSymlinksInPath() }
+        init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent) {
+            self.directory = directory.resolvingSymlinksInPath()
+            self.appearance = appearance
+            self.accent = accent
+        }
+
+        func updateAppearance(_ appearance: ReaderAppearance, accent: ReaderAccent, in view: WKWebView) {
+            guard self.appearance != appearance || self.accent != accent else { return }
+            self.appearance = appearance
+            self.accent = accent
+            applyAppearance(to: view)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            applyAppearance(to: webView)
+        }
+
+        private func applyAppearance(to view: WKWebView) {
+            let script = """
+                (() => {
+                    const root = document.documentElement;
+                    \(accent.pageStyles)
+                    window.__setTheme?.('\(appearance.rawValue)');
+                })()
+                """
+            view.evaluateJavaScript(script, completionHandler: nil)
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -90,11 +121,27 @@ struct LocalBookReader: NSViewRepresentable {
 }
 
 struct ReaderSettings: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
+    @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     var body: some View {
         Form {
+            Section(words("Interface", "界面")) {
+                LanguageSettingsRow()
+                Picker(words("Appearance", "外观"), selection: $appearance) {
+                    ForEach(ReaderAppearance.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                Picker(words("Accent Color", "强调色"), selection: $accent) {
+                    ForEach(ReaderAccent.allCases, id: \.self) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+            }
             Section(words("Reading", "阅读")) {
                 Picker(words("Page Zoom", "阅读缩放"), selection: $zoom) {
                     ForEach(ReadingZoom.levels, id: \.self) { level in
@@ -109,6 +156,8 @@ struct ReaderSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 390, height: 185)
+        .frame(width: 430, height: 412)
+        .preferredColorScheme(appearance.colorScheme)
+        .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
     }
 }

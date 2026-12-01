@@ -72,6 +72,55 @@ func TestBuildReportsUnlistedChapters(t *testing.T) {
 	}
 }
 
+func TestDesktopReaderLanguageKeepsBookLanguage(t *testing.T) {
+	for _, tt := range []struct {
+		name, bookLanguage, readerLanguage, chapter, readerSearch, publishedSearch string
+	}{
+		{"Chinese controls for an English book", "en-US", "zh-Hans", "The English chapter", "输入关键词搜索…", "Type to search…"},
+		{"English controls for a Chinese book", "zh-Hans", "en", "中文书稿章节", "Type to search…", "输入关键词搜索…"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			book := t.TempDir()
+			writeTestFile(t, filepath.Join(book, "book.yaml"), "book:\n  title: Reading test\n  language: "+tt.bookLanguage+"\nchapters:\n  - file: chapter.md\n")
+			writeTestFile(t, filepath.Join(book, "chapter.md"), "# "+tt.chapter+"\n")
+			t.Setenv("MDPRESS_READER_UI_LANGUAGE", tt.readerLanguage)
+
+			for _, mode := range []struct {
+				name, search string
+				flags        []string
+			}{
+				{"reader", tt.readerSearch, []string{"--reading-preview"}},
+				{"published site", tt.publishedSearch, nil},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					restoreGlobalFlags(t)
+					defer suppressOutput(t)()
+					output := t.TempDir()
+					rootCmd.SetArgs(append([]string{"build", book, "--format", "site", "--output", output}, mode.flags...))
+					if err := rootCmd.Execute(); err != nil {
+						t.Fatal(err)
+					}
+					for _, file := range []string{"index.html", "chapter.html"} {
+						page, err := os.ReadFile(filepath.Join(output, file))
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, want := range []string{`<html lang="` + tt.bookLanguage + `">`, tt.chapter, `placeholder="` + mode.search + `"`} {
+							if !strings.Contains(string(page), want) {
+								t.Errorf("%s is missing %q", file, want)
+							}
+						}
+						got := strings.Contains(string(page), `id="search-overlay" lang="`+tt.readerLanguage+`"`)
+						if got != (len(mode.flags) > 0) {
+							t.Errorf("%s reader controls language tag present = %v", file, got)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestReadingPreviewKeepsChaptersWithUnavailableAttachments(t *testing.T) {
 	tmp := t.TempDir()
 	book := filepath.Join(tmp, "book")

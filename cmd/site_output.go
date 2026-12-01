@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -157,6 +158,9 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()
 	siteGen.ReadingPreview = readingPreview
+	if readingPreview {
+		siteGen.ReaderUILanguage = os.Getenv("MDPRESS_READER_UI_LANGUAGE")
+	}
 	// The screen type profile comes after the theme block (whose print-point
 	// body size it corrects) and before the user's custom CSS (which always
 	// has the last word).

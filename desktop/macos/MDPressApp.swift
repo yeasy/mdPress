@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 func words(_ english: String, _ chinese: String) -> String {
-    Locale.preferredLanguages.first?.hasPrefix("zh") == true ? chinese : english
+    InterfaceLanguage.usesChinese ? chinese : english
 }
 
 extension BookFormat {
@@ -281,7 +281,10 @@ extension FocusedValues {
 
 private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
+    @Environment(\.colorScheme) private var colorScheme
 
+    @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
+    @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     var body: some View {
@@ -303,7 +306,8 @@ private struct WorkspaceView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 480)
-        .tint(Color(red: 0.16, green: 0.36, blue: 0.65))
+        .preferredColorScheme(appearance.colorScheme)
+        .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
         .toolbar { readerToolbar }
         .focusedSceneValue(\.readerMenuState, ReaderMenuState(
             canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader
@@ -494,6 +498,7 @@ private struct WorkspaceView: View {
 private struct ReaderCommands: Commands {
     let workspace: Workspace
     @FocusedValue(\.readerMenuState) private var menuState
+    @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
@@ -541,6 +546,14 @@ private struct ReaderCommands: Commands {
             Button(words("Actual Size", "实际大小")) { zoom = ReadingZoom.normal }
                 .keyboardShortcut("0")
                 .disabled(menuState?.canUseReader != true || zoom == ReadingZoom.normal)
+
+            Divider()
+
+            Picker(words("Appearance", "外观"), selection: $appearance) {
+                ForEach(ReaderAppearance.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
         }
 
         CommandGroup(replacing: .help) {

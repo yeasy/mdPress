@@ -28,10 +28,10 @@
 </script>
 </head>
 <body{{if .ReadingPreview}} data-reading-preview{{end}}>
-  <a href="#main-content" class="skip-link">{{.UI.SkipToContent}}</a>
+  <a href="#main-content" class="skip-link"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.SkipToContent}}</a>
 
   <div class="search-backdrop" id="search-backdrop"></div>
-  <div class="search-inline" id="search-overlay" role="search" aria-label="{{.UI.Search}}">
+  <div class="search-inline" id="search-overlay"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} role="search" aria-label="{{.UI.Search}}">
     <div class="search-header">
       <span class="search-icon">&#128269;</span>
       <input type="text" class="search-input" id="search-input" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
@@ -51,7 +51,7 @@
   <div class="route-progress" id="route-progress" aria-hidden="true">
     <div class="route-progress-bar"></div>
   </div>
-  <button class="sidebar-toggle" aria-label="{{.UI.NavToggle}}" aria-controls="sidebar-nav" aria-expanded="false">
+  <button class="sidebar-toggle"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.NavToggle}}" aria-controls="sidebar-nav" aria-expanded="false">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <line x1="3" y1="6" x2="21" y2="6"></line>
       <line x1="3" y1="12" x2="21" y2="12"></line>
@@ -65,7 +65,7 @@
       {{if .LogoHref}}<a class="sidebar-logo-link" href="{{.HomeLink}}"><img class="sidebar-logo" src="{{.LogoHref}}" alt="{{.SiteTitle}}"></a>{{end}}
       <div class="sidebar-title-row">
         <h1><a class="sidebar-home-link" href="{{.HomeLink}}">{{.SiteTitle}}</a></h1>
-        <button class="sidebar-close" aria-label="{{.UI.HideSidebar}}" title="{{.UI.HideSidebar}}">✕</button>
+        <button class="sidebar-close"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.HideSidebar}}" title="{{.UI.HideSidebar}}">✕</button>
       </div>
       {{if .SiteSubtitle}}<div class="sidebar-subtitle">{{.SiteSubtitle}}</div>{{end}}
       {{$badge := and .ShowThemeBadge .ThemeName}}
@@ -108,11 +108,11 @@
         {{safeHTML .Backlinks}}
 
         <nav class="page-nav" aria-label="{{.UI.PageNavigation}}">
-          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label">{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{else}}<span></span>{{end}}
-          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label">{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{else}}<span></span>{{end}}
+          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{else}}<span></span>{{end}}
+          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{else}}<span></span>{{end}}
         </nav>
 
-        <div class="page-meta">
+        <div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>
           <span>{{printf .UI.PageOf .CurrentPage .TotalPages}}</span>{{if .EditLink}}
           <span class="page-meta-sep">·</span>
           <a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a>{{end}}
@@ -124,7 +124,7 @@
         </div>{{end}}
       </div>
       <aside class="page-toc" id="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
-        <div class="page-toc-header">{{.UI.OnThisPage}}</div>
+        <div class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.OnThisPage}}</div>
         <nav class="page-toc-nav" id="page-toc-nav"></nav>
       </aside>
     </div>

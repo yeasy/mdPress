@@ -260,9 +260,10 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 60rem; }
   margin-left: -1px; transition: color 0.15s, border-color 0.15s;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* Desktop search and the contents toggle live in the native toolbar. */
+/* Desktop commands and appearance live in native menus and settings. */
 body[data-reading-preview] .header-search-btn,
 body[data-reading-preview] .sidebar-toggle,
+body[data-reading-preview] .theme-toggle,
 body[data-reading-preview] .sidebar-description {
   display: none;
 }
@@ -1073,3 +1074,23 @@ html[data-theme="dark"] .theme-toggle button.active { background: #89b4fa; color
 }
 
 /* ===== Custom Theme CSS ===== */
+
+/* Browsers receive these properties only from the desktop reader. */
+html[data-reader-accent] {
+  --color-accent: var(--reader-accent-light);
+  --color-link: var(--reader-accent-light);
+}
+html[data-theme="dark"][data-reader-accent] {
+  --color-accent: var(--reader-accent-dark);
+  --color-link: var(--reader-accent-dark);
+}
+html[data-theme="dark"][data-reader-accent] :is(.page-breadcrumb a, .content a, .page-toc-nav a.toc-active) {
+  color: var(--color-link);
+}
+html[data-theme="dark"][data-reader-accent] :is(.content h1, .content blockquote, .page-toc-nav a.toc-active) {
+  border-color: var(--color-accent);
+}
+html[data-theme="dark"][data-reader-accent] .nav-item.active {
+  color: var(--color-link);
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}

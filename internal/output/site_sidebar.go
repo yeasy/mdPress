@@ -70,7 +70,7 @@ func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteCh
 				expanded = "true"
 			}
 			fmt.Fprintf(b, `<button class="nav-toggle" type="button" aria-label="%s" aria-expanded="%s"></button>`,
-				template.HTMLEscapeString(i18n.UIFor(g.Meta.Language).ToggleSection), expanded)
+				template.HTMLEscapeString(i18n.UIFor(g.uiLanguage()).ToggleSection), expanded)
 		}
 		escapedFilename := template.HTMLEscapeString(filename)
 		escapedHref := template.HTMLEscapeString(href)
