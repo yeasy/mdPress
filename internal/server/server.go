@@ -118,6 +118,9 @@ type Server struct {
 	// BuildFunc is provided by the caller and rebuilds the project output.
 	BuildFunc func() error
 
+	// Editor adds authoring routes to an explicitly enabled local preview.
+	Editor *SourceEditor
+
 	// Internal state
 	clients   map[*wsClient]struct{} // Connected WebSocket clients.
 	clientsMu sync.RWMutex
@@ -286,6 +289,10 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	// WebSocket endpoint for reload notifications.
 	mux.HandleFunc("/__mdpress_ws", s.handleWebSocket)
+
+	if s.Editor != nil {
+		s.Editor.register(mux)
+	}
 
 	// Start file watching.
 	go s.watchFilesWithFsnotify(ctx)
@@ -631,7 +638,15 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 
 		// Inject the reload script before </body>.
 		html := string(content)
-		injected := strings.Replace(html, "</body>", reloadScript+"</body>", 1)
+		scripts := reloadScript
+		if s.Editor != nil && editorLocalRequest(r) {
+			var chapter bool
+			html, chapter = s.Editor.markPage(html)
+			if chapter {
+				scripts += editorAssets
+			}
+		}
+		injected := strings.Replace(html, "</body>", scripts+"</body>", 1)
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")

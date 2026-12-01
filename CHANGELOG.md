@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- Opt in to in-place Markdown editing with `mdpress serve --edit`. Save a section and review the rebuilt preview at the same heading. Draft recovery and revision checks protect edits when another editor changes the source file.
+
 - Generated reading sites preview internal links and answer citations in place. Chapters list incoming references with the source section and surrounding text.
 
 - Readers of generated sites can highlight passages, write private margin notes, bookmark chapters, revisit highlights in book order, and export their notes as Markdown.

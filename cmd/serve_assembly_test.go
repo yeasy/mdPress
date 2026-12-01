@@ -19,7 +19,7 @@ import (
 func TestServeSitePublishesTheGlossaryPage(t *testing.T) {
 	cfg := writeGlossaryBook(t)
 	out := filepath.Join(t.TempDir(), "_book")
-	if _, err := buildSiteForServe(context.Background(), cfg, out, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := buildSiteForServe(context.Background(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatalf("buildSiteForServe: %v", err)
 	}
 
@@ -59,7 +59,7 @@ func TestServeSiteBuildLeavesImagesAsFiles(t *testing.T) {
 
 	handler := &recordingHandler{counts: map[string]int{}}
 	out := filepath.Join(t.TempDir(), "_book")
-	render, err := buildSiteForServe(context.Background(), cfg, out, slog.New(handler))
+	render, err := buildSiteForServe(context.Background(), cfg, out, slog.New(handler), nil)
 	if err != nil {
 		t.Fatalf("buildSiteForServe: %v", err)
 	}

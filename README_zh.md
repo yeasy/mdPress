@@ -178,6 +178,8 @@ mdpress serve
 
 在浏览器中打开 `http://127.0.0.1:9000`，编辑 `preface.md` 即可看到预览更新。也可以用 `mdpress serve --open` 自动打开浏览器。
 
+运行 `mdpress serve --edit --open` 后可以在本机预览中编辑当前小节。[预览中编辑](docs/manual/zh/guide/live-preview.md#在预览中编辑小节)
+
 要加入自己的章节，在 `book.yaml` 同目录新建 `field-notes.md`，首行写 `# 现场笔记`，下面写正文。在 `book.yaml` 现有的 `chapters` 列表末尾加入以下两行，保留缩进：
 
 ```yaml

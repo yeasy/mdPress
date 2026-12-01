@@ -50,8 +50,10 @@ const (
 // mathPreprocessor stores extracted math formulas so they can be restored after
 // goldmark has finished processing the Markdown source.
 type mathPreprocessor struct {
-	blocks  []string // display math formula contents (without $$ delimiters)
-	inlines []string // inline math formula contents (without $ delimiters)
+	blocks      []string // display math formula contents (without $$ delimiters)
+	inlines     []string // inline math formula contents (without $ delimiters)
+	chunkStart  int
+	onMultiline func(start, end int) // optional source mapping for an editor
 }
 
 // newMathPreprocessor creates a new math preprocessor.
@@ -72,7 +74,10 @@ func (m *mathPreprocessor) preprocess(md string) string {
 	// indented. Code samples routinely contain '$' characters (shell "$HOME",
 	// "$$" for a PID, Makefile/awk "$$", etc.) that must not be mangled into
 	// math.
-	return ProcessOutsideCode(md, m.substituteMath)
+	return processOutsideCode(md, func(start int, chunk string) string {
+		m.chunkStart = start
+		return m.substituteMath(chunk)
+	})
 }
 
 // ProcessOutsideCodeSpans applies fn outside backtick-delimited inline code
@@ -230,6 +235,9 @@ func (m *mathPreprocessor) substituteSegment(b *strings.Builder, src string, sta
 				if !m.add(b, display, content, src[emitted:i]) {
 					i++
 					continue
+				}
+				if m.onMultiline != nil && strings.Contains(src[i:closeAt+2], "\n") {
+					m.onMultiline(m.chunkStart+i, m.chunkStart+closeAt+2)
 				}
 				i = closeAt + 2
 				emitted = i

@@ -27,6 +27,8 @@ type projectRequest struct {
 	SubDir string
 	// Summary overrides the chapter list with a SUMMARY.md file.
 	Summary string
+	// LocalOnly rejects remote sources before preparing a checkout.
+	LocalOnly bool
 }
 
 // errBranchWithoutSource rejects --branch for a local build: it only means
@@ -70,6 +72,10 @@ func openProject(req projectRequest, logger *slog.Logger) (*project, error) {
 		}
 		src = detected
 		logger.Info("preparing build source", slog.String("type", src.Type()), slog.String("source", req.Source))
+	}
+
+	if req.LocalOnly && src.Type() != "local" {
+		return nil, errors.New("this operation requires a local book directory")
 	}
 
 	dir, err := src.Prepare()

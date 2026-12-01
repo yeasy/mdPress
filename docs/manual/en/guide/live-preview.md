@@ -31,6 +31,25 @@ When previewing a GitHub repository, `--branch` selects the branch:
 mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 ```
 
+## Edit a section in the preview
+
+From the folder containing your book, start the preview with editing enabled.
+
+```bash
+mdpress serve --edit --open
+```
+
+1. Choose **Edit section** beside a heading to open its Markdown, including the heading and any subsections up to the next heading of the same or higher level. **Edit chapter** opens the entire chapter file. **Alt+Shift+E** opens the editor at your current reading position.
+2. Choose **Save source** or press **Ctrl+S** (**⌘S** on macOS) to write your changes to the chapter’s `.md` file. mdPress reports the rebuild result in the preview. To set the work aside, press **Esc**. Reopen the same editor in this tab to resume your draft. Save to disk before closing the tab if you need to keep it.
+
+If the chapter file changes in another tab or text editor, the revision check covers the whole file. Compare the current source shown in the editor with your draft, merge the changes you want to keep, then choose **I have reviewed the current source** and **Save source**. If the section can no longer be found, choose **Copy draft** and use **Edit chapter** to apply the changes.
+
+Use **Edit chapter** if mdPress cannot match a rendered heading to the source, for example in a chapter that expands template variables. For files larger than 4 MiB, use your usual text editor and keep the preview open.
+
+Editing requires a trusted local copy of a single-language book. Open the loopback address printed at startup. Clone a remote book before editing it. For a multilingual project with an `en/` edition, run `mdpress serve --edit --subdir en --open` from the directory containing `LANGS.md`.
+
+Use ordinary `mdpress serve` for LAN or tunnel previews that need `--host 0.0.0.0` or `--allowed-host`. Published sites and standalone HTML files have no source editor.
+
 ## What Triggers A Rebuild
 
 - Markdown source files, including `SUMMARY.md`, `GLOSSARY.md` and `LANGS.md`
@@ -38,7 +57,7 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 - referenced assets such as images and styles
 - creating, renaming, moving or deleting files and chapter directories
 
-A change that touches only stylesheets swaps the CSS in place; any other change in the same burst reloads the page.
+Stylesheet-only changes update the CSS in place. Other changes refresh the preview. If the inline editor is open when an external change arrives, you can finish your draft before the preview refreshes.
 
 ## Host Check
 

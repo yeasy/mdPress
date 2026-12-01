@@ -141,16 +141,7 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	// Pre-process math formulas: replace $$...$$ and $...$ with safe placeholder
 	// tokens to prevent goldmark from treating _ inside formulas as emphasis.
 	mathProc := newMathPreprocessor()
-	processedSource := []byte(mathProc.preprocess(string(source)))
-
-	// Parse the pre-processed source into an AST. The math preprocessor is put
-	// on the parse context so headingIDTransformer can restore math placeholders
-	// before deriving a heading's anchor id — otherwise a heading containing
-	// math ("## Energy $E=mc^2$ formula") slugs to the raw MDPMATH… token.
-	reader := text.NewReader(processedSource)
-	pc := parser.NewContext()
-	pc.Set(mathProcContextKey, mathProc)
-	document := p.md.Parser().Parse(reader, parser.WithContext(pc))
+	document, processedSource := p.parseDocument(source, mathProc)
 	diagnostics := collectDiagnostics(document, processedSource)
 
 	// Walk the AST to collect heading information using local state
@@ -178,6 +169,19 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	htmlResult = mathProc.postprocess(htmlResult)
 
 	return htmlResult, headings, diagnostics, nil
+}
+
+func (p *Parser) parseDocument(source []byte, mathProc *mathPreprocessor) (ast.Node, []byte) {
+	processedSource := []byte(mathProc.preprocess(string(source)))
+
+	// Parse the pre-processed source into an AST. The math preprocessor is put
+	// on the parse context so headingIDTransformer can restore math placeholders
+	// before deriving a heading's anchor id — otherwise a heading containing
+	// math ("## Energy $E=mc^2$ formula") slugs to the raw MDPMATH… token.
+	reader := text.NewReader(processedSource)
+	pc := parser.NewContext()
+	pc.Set(mathProcContextKey, mathProc)
+	return p.md.Parser().Parse(reader, parser.WithContext(pc)), processedSource
 }
 
 // collectHeadings recursively walks the AST to collect heading information.

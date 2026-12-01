@@ -1,0 +1,130 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSourceEditorRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "chapter.md")
+	original := "# 交付\r\n\r\n## 预览 {#preview}\r\n\r\n校正一个错子。\r\n\r\n## 发布\r\n\r\n表格   |  原样\r\n"
+	if err := os.WriteFile(file, []byte(original), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	editor := new(SourceEditor)
+	editor.SetPages(dir, map[string]string{"chapter.html": "chapter.md"})
+	call := func(method, page, section, origin string, body []byte) (int, sourceResponse) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:9000"+editorPath, bytes.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:9123"
+		v := req.URL.Query()
+		v.Set("page", page)
+		v.Set("section", section)
+		req.URL.RawQuery = v.Encode()
+		req.Header.Set("X-Mdpress-Editor", "1")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		editor.serveSource(w, req)
+		var result sourceResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return w.Code, result
+	}
+	status, base := call(http.MethodGet, "chapter.html", "preview", "", nil)
+	if status != 200 || base.Text == nil || !strings.Contains(*base.Text, "错子") || strings.Contains(*base.Text, "## 发布") {
+		t.Fatalf("read status=%d body=%+v", status, base)
+	}
+	payload, err := json.Marshal(map[string]string{"text": strings.ReplaceAll(strings.ReplaceAll(*base.Text, "\r\n", "\n"), "错子", "错字"), "revision": base.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := call(http.MethodPut, "chapter.html", "preview", "https://example.com", payload); status != 403 {
+		t.Fatalf("cross-site status %d", status)
+	}
+	if status, _ := call(http.MethodGet, "../chapter.md", "", "", nil); status != 404 {
+		t.Fatalf("unlisted page status %d", status)
+	}
+	status, saved := call(http.MethodPut, "chapter.html", "preview", "http://127.0.0.1:9000", payload)
+	if status != 200 || !saved.Changed {
+		t.Fatalf("save status=%d body=%+v", status, saved)
+	}
+	want := strings.ReplaceAll(original, "错子", "错字")
+	actual, err := os.ReadFile(file)
+	if err != nil || string(actual) != want {
+		t.Fatalf("saved %q, want %q: %v", actual, want, err)
+	}
+	status, conflict := call(http.MethodPut, "chapter.html", "preview", "http://127.0.0.1:9000", payload)
+	if status != 409 || conflict.Text == nil || !strings.Contains(*conflict.Text, "错字") || conflict.Revision != saved.Revision {
+		t.Fatalf("stale save status=%d body=%+v", status, conflict)
+	}
+}
+
+func TestSourceEditorRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "chapter.md")); err != nil {
+		t.Skipf("symlink not available: %v", err)
+	}
+	editor := new(SourceEditor)
+	editor.SetPages(dir, map[string]string{"chapter.html": "chapter.md"})
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://localhost:9000"+editorPath+"?page=chapter.html", nil)
+	req.RemoteAddr = "127.0.0.1:9123"
+	req.Header.Set("X-Mdpress-Editor", "1")
+	w := httptest.NewRecorder()
+	editor.serveSource(w, req)
+	if w.Code != 422 || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("status=%d, body=%q", w.Code, w.Body.String())
+	}
+}
+
+// Editing mode is injected into local responses. Generated reading sites
+// and ordinary preview requests never carry the editor or its capability.
+func TestSourceEditorOnlyMarksEditablePreviewChapters(t *testing.T) {
+	const chapter = `<html><body><span hidden data-reader-chapter="intro.html"></span></body></html>`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "intro.html"), []byte(chapter), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "glossary.html"), []byte(strings.ReplaceAll(chapter, "intro.html", "glossary.html")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer("127.0.0.1", 9000, dir, dir, nil)
+	request := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1:9000"+path, nil)
+		req.RemoteAddr = "127.0.0.1:9123"
+		srv.injectLiveReload(http.FileServer(http.Dir(dir))).ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("unexpected preview status %d for %s", w.Code, path)
+		}
+		return w.Body.String()
+	}
+	if body := request("/intro.html"); strings.Contains(body, editorAssets) || strings.Contains(body, "data-mdpress-editable") {
+		t.Fatal("ordinary preview received authoring controls")
+	}
+	srv.Editor = new(SourceEditor)
+	srv.Editor.SetPages(dir, map[string]string{"intro.html": "source.md"})
+	if body := request("/intro.html"); !strings.Contains(body, editorAssets) || !strings.Contains(body, "data-mdpress-editable") {
+		t.Fatal("editing preview did not receive authoring controls")
+	}
+	if body := request("/glossary.html"); strings.Contains(body, "data-mdpress-editable") {
+		t.Fatal("generated glossary received editing capability")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "intro.html")); err != nil || string(data) != chapter {
+		t.Fatalf("site output was modified: %q, %v", data, err)
+	}
+}

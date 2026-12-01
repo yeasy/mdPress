@@ -120,7 +120,17 @@
   // (site output), re-fetch and swap only the page content so the reader
   // keeps their scroll position and reading flow is not disrupted.  Falls
   // back to a full page reload otherwise.
+  function editorPreviewEvent(type, message) {
+    if (!window.__mdpressEditorActive?.()) return false;
+    document.dispatchEvent(new CustomEvent('editor-preview-reload', {detail: {type: type, message: message}}));
+    return true;
+  }
+
   function doReload() {
+    if (editorPreviewEvent('reload')) {
+      setServeStatus('success', 'Content updated', '', false);
+      return;
+    }
     if (typeof window.__mdpressLiveReload === 'function') {
       window.__mdpressLiveReload();
       setServeStatus('success', 'Content updated', '', false);
@@ -178,6 +188,7 @@
         } else if (msg.type === 'build-error') {
           console.error('[mdpress] Build error:', msg.error);
           setServeStatus('error', 'Build failed', msg.error, true);
+          editorPreviewEvent('error', msg.error);
         }
       } catch(err) {
         // Unknown message format, ignore.

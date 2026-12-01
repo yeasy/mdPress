@@ -35,6 +35,11 @@ var blockStructureParser = goldmark.New(
 // continues a paragraph. (Inline `code` spans are a separate, narrower
 // concern — see ProcessOutsideCodeSpans.)
 func ProcessOutsideCode(md string, fn func(string) string) string {
+	return processOutsideCode(md, func(_ int, chunk string) string { return fn(chunk) })
+}
+
+// processOutsideCode also provides the original byte offset of each prose chunk.
+func processOutsideCode(md string, fn func(int, string) string) string {
 	lines := splitLinesKeepEndings(md)
 	if len(lines) == 0 {
 		return md
@@ -43,22 +48,20 @@ func ProcessOutsideCode(md string, fn func(string) string) string {
 
 	var out strings.Builder
 	out.Grow(len(md))
-	var pending strings.Builder // consecutive non-code lines
-	flush := func() {
-		if pending.Len() > 0 {
-			out.WriteString(fn(pending.String()))
-			pending.Reset()
-		}
-	}
+	start, pos := 0, 0
 	for i, line := range lines {
 		if isCode[i] {
-			flush()
+			if start < pos {
+				out.WriteString(fn(start, md[start:pos]))
+			}
 			out.WriteString(line)
-			continue
+			start = pos + len(line)
 		}
-		pending.WriteString(line)
+		pos += len(line)
 	}
-	flush()
+	if start < pos {
+		out.WriteString(fn(start, md[start:pos]))
+	}
 	return out.String()
 }
 

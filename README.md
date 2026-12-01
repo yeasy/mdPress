@@ -178,6 +178,8 @@ mdpress serve
 
 Open `http://127.0.0.1:9000` and edit `preface.md` to see the preview update. Use `mdpress serve --open` to open the browser automatically.
 
+Use `mdpress serve --edit --open` to edit a section directly in your local preview. [Editing in preview](docs/manual/en/guide/live-preview.md#edit-a-section-in-the-preview)
+
 To add your own chapter, create `field-notes.md` beside `book.yaml`. Start it with `# Field Notes` and add your text below the heading. Append this entry to the existing `chapters` list in `book.yaml`, keeping the indentation:
 
 ```yaml

@@ -34,6 +34,7 @@ var (
 	serveHost string
 	serveDir  string
 	serveOpen bool
+	serveEdit bool
 	// serveAllowedHosts are extra Host header names the preview answers to,
 	// for a tunnel or reverse proxy in front of it.
 	serveAllowedHosts []string
@@ -45,6 +46,7 @@ type serveOptions struct {
 	Host        string
 	OutputDir   string
 	AutoOpen    bool
+	Edit        bool
 	PortChanged bool
 	// AllowedHosts are extra Host header names (port optional) the server
 	// accepts on top of loopback names and the --host address.
@@ -66,6 +68,7 @@ Examples:
   mdpress serve --port 9000
   mdpress serve --host 0.0.0.0
   mdpress serve --open
+  mdpress serve --edit --open
   mdpress serve --allowed-host preview.example.com
   mdpress serve --config path/to/book.yaml
   mdpress serve https://github.com/yeasy/agentic_ai_guide
@@ -80,6 +83,7 @@ Examples:
 			Host:         serveHost,
 			OutputDir:    serveDir,
 			AutoOpen:     serveOpen,
+			Edit:         serveEdit,
 			PortChanged:  cmd.Flags().Changed("port"),
 			AllowedHosts: serveAllowedHosts,
 		}
@@ -91,6 +95,7 @@ func init() {
 	serveCmd.Flags().IntVar(&servePort, "port", defaultServePort, "HTTP server port")
 	serveCmd.Flags().StringVar(&serveHost, "host", defaultServeHost, "HTTP listen address")
 	serveCmd.Flags().StringVarP(&serveDir, "output", "o", "", "Directory to write the generated site (default _book)")
+	serveCmd.Flags().BoolVar(&serveEdit, "edit", false, "Edit local Markdown from the preview (loopback only)")
 	serveCmd.Flags().BoolVar(&serveOpen, "open", false, "Open the browser automatically (default false)")
 	serveCmd.Flags().StringSliceVar(&serveAllowedHosts, "allowed-host", nil, "Extra host name the preview answers to, e.g. a tunnel or reverse proxy (repeatable; localhost and the --host address are always allowed)")
 	serveCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
@@ -105,12 +110,15 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	}
 
 	logger := initLogger()
+	if opts.Edit && (len(opts.AllowedHosts) != 0 || !loopbackEditorHost(opts.Host)) {
+		return fmt.Errorf("--edit requires a loopback listen address and cannot be combined with --allowed-host")
+	}
 
 	// ========== 1. Resolve the source and load its config ==========
 	// Exactly as `build` does: the preview used to resolve the source on its
 	// own, ignored --subdir for a local project (previewing the parent
 	// directory instead) and silently accepted --branch without a source.
-	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
+	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary, LocalOnly: opts.Edit}
 	proj, err := openProject(req, logger)
 	if err != nil {
 		return err
@@ -162,6 +170,9 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	srv := server.NewServer(opts.Host, opts.Port, workDir, outputDir, logger)
 	srv.AutoOpen = opts.AutoOpen
 	srv.AllowedHosts = opts.AllowedHosts
+	if opts.Edit {
+		srv.Editor = &server.SourceEditor{}
+	}
 
 	var ln net.Listener
 	if opts.PortChanged {
@@ -201,7 +212,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err != nil {
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
-		render, buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger)
+		render, buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger, srv.Editor)
 		if buildErr != nil {
 			// Clean up the failed temp build, keep the previous good output.
 			staging.Discard(logger)
@@ -213,7 +224,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err := swapSiteDir(staging, outputDir, logger); err != nil {
 			// Rename can fail across devices; fall back to building in place.
 			logger.Debug("Atomic site swap failed, rebuilding in place", slog.Any("error", err))
-			if render, err = buildServeOutput(ctx, newCfg, outputDir, logger); err != nil {
+			if render, err = buildServeOutput(ctx, newCfg, outputDir, logger, srv.Editor); err != nil {
 				return err
 			}
 		}
@@ -223,7 +234,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	// Initial build.
 	logger.Info("Running initial site build", slog.String("title", cfg.Book.Title))
-	render, err := buildServeOutput(ctx, cfg, outputDir, logger)
+	render, err := buildServeOutput(ctx, cfg, outputDir, logger, srv.Editor)
 	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
@@ -254,6 +265,14 @@ func cleanupServeLeftovers(outputDir string, logger *slog.Logger) {
 	}
 }
 
+func loopbackEditorHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // buildServeOutput builds what serve should preview into outputDir: the same
 // multi-language tree `build` produces when LANGS.md is present, and the
 // ordinary single site otherwise. The preview used to ignore LANGS.md
@@ -263,16 +282,19 @@ func cleanupServeLeftovers(outputDir string, logger *slog.Logger) {
 //
 // The returned function renders the preview's standalone.html; it is nil when
 // the preview has none (a multi-language tree).
-func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) (standaloneRender, error) {
+func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger, editor *server.SourceEditor) (standaloneRender, error) {
 	if cfg.LangsFile != "" {
 		langs, err := i18n.ParseLangsFile(cfg.LangsFile)
 		if err != nil {
 			logger.Warn("failed to parse LANGS.md, previewing as a single-language project", slog.Any("error", err))
 		} else if len(langs) > 0 {
+			if editor != nil {
+				return nil, fmt.Errorf("--edit supports one volume at a time. Preview a language directory directly or select it with --subdir")
+			}
 			return nil, buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger)
 		}
 	}
-	return buildSiteForServe(ctx, cfg, outputDir, logger)
+	return buildSiteForServe(ctx, cfg, outputDir, logger, editor)
 }
 
 // standaloneRender renders the single-file standalone.html the preview offers
@@ -288,7 +310,7 @@ type standaloneRender func(ctx context.Context) ([]byte, error)
 // the whole book on every save even though the site itself does not need it.
 // It is returned as a function instead, so the caller can produce it off the
 // save-to-reload path.
-func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) (standaloneRender, error) {
+func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger, editor *server.SourceEditor) (standaloneRender, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -309,6 +331,15 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 
 	if err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown); err != nil {
 		return nil, fmt.Errorf("failed to generate site output: %w", err)
+	}
+	if editor != nil {
+		pages := make(map[string]string)
+		for i, page := range sitePageFilenames(book.ChapterFiles) {
+			if file := book.ChapterFiles[i]; file != "" {
+				pages[page] = filepath.FromSlash(file)
+			}
+		}
+		editor.SetPages(cfg.BaseDir(), pages)
 	}
 	logger.Info("Site build completed", slog.String("output", outputDir))
 
