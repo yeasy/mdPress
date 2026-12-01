@@ -235,7 +235,7 @@ func TestEpubGeneratorBasic(t *testing.T) {
 	if !strings.Contains(nav, "Chapter 1") || !strings.Contains(nav, "Chapter 2") {
 		t.Error("nav.xhtml should link all chapters")
 	}
-	if !strings.Contains(nav, "Cover") {
+	if !strings.Contains(nav, `href="cover.xhtml"`) {
 		t.Error("nav.xhtml should include the generated cover page")
 	}
 

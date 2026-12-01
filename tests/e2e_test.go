@@ -469,7 +469,7 @@ func TestE2E_EPubOutput(t *testing.T) {
 	}
 
 	nav := readEpubEntry(t, reader.File, "OEBPS/nav.xhtml")
-	if !strings.Contains(nav, "Contents") {
+	if !strings.Contains(nav, `<nav epub:type="toc"`) {
 		t.Error("ePub output should contain nav.xhtml navigation document")
 	}
 

@@ -607,7 +607,7 @@ func TestGenerateNavDocument(t *testing.T) {
 	if !strings.Contains(navContent, `<nav epub:type="toc"`) {
 		t.Error("navigation with epub:type=\"toc\" not found")
 	}
-	if !strings.Contains(navContent, `<a href="cover.xhtml">Cover</a>`) {
+	if !strings.Contains(navContent, `<a href="cover.xhtml">Book cover</a>`) {
 		t.Error("cover link not found in nav")
 	}
 	if !strings.Contains(navContent, "Chapter 1") {
@@ -615,6 +615,28 @@ func TestGenerateNavDocument(t *testing.T) {
 	}
 	if !strings.Contains(navContent, "Chapter 2") {
 		t.Error("Chapter 2 not found in nav")
+	}
+}
+
+func TestEpubLocalizesNavigationAndCoverLabels(t *testing.T) {
+	outputPath := filepath.Join(t.TempDir(), "localized.epub")
+	gen := NewEpubGenerator(EpubMeta{Title: "示例书", Language: "zh-Hans", IncludeCover: true})
+	gen.AddChapter(EpubChapter{Title: "第一章", Filename: "chapter.xhtml", HTML: "<p>正文</p>"})
+	if err := gen.Generate(outputPath); err != nil {
+		t.Fatalf("Generate() failed: %v", err)
+	}
+
+	for name, expected := range map[string][]string{
+		"nav.xhtml":   {"<title>目录</title>", "<h1>目录</h1>", `<a href="cover.xhtml">封面</a>`},
+		"toc.ncx":     {"<navLabel><text>封面</text></navLabel>"},
+		"cover.xhtml": {"<title>封面</title>"},
+	} {
+		content := readEpubFile(t, outputPath, "OEBPS/"+name)
+		for _, label := range expected {
+			if !strings.Contains(content, label) {
+				t.Errorf("%s missing %q", name, label)
+			}
+		}
 	}
 }
 
@@ -1283,12 +1305,14 @@ func TestEpubCoverPageDefaultNavy(t *testing.T) {
 	gen := NewEpubGenerator(EpubMeta{Title: "Navy Book"})
 
 	page := gen.generateCoverPage(nil)
+	_, cover, _ := strings.Cut(page, ".cover {")
+	coverStyle, _, _ := strings.Cut(cover, "}")
 
-	if !strings.Contains(page, "background-color: #102a43") {
-		t.Errorf("expected default navy cover background, got: %s", page)
-	}
-	if !strings.Contains(page, "color: #f6f8fc") {
-		t.Errorf("expected light text on dark default background, got: %s", page)
+	// Readers can override the page colors. Keep both declarations on the
+	// same cover element so the two colors do not get separated.
+	if !strings.Contains(coverStyle, "background-color: #102a43") ||
+		!strings.Contains(coverStyle, "color: #f6f8fc") {
+		t.Errorf("expected the cover panel to pair light text and a navy background, got: %s", coverStyle)
 	}
 }
 

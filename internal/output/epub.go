@@ -25,6 +25,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/colorutil"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
@@ -554,7 +555,8 @@ func (g *EpubGenerator) generateNCX(chapters []EpubChapter) string {
 	playOrder := 1
 	if g.meta.IncludeCover {
 		fmt.Fprintf(&b, "    <navPoint id=\"nav-cover\" playOrder=\"%d\">\n", playOrder)
-		b.WriteString("      <navLabel><text>Cover</text></navLabel>\n")
+		fmt.Fprintf(&b, "      <navLabel><text>%s</text></navLabel>\n",
+			utils.EscapeXML(i18n.UIFor(languageOrDefault(g.meta.Language)).BookCover))
 		b.WriteString("      <content src=\"cover.xhtml\"/>\n")
 		b.WriteString("    </navPoint>\n")
 		playOrder++
@@ -724,23 +726,24 @@ func writeNavItemsAtDepth(b *strings.Builder, chapters []EpubChapter, depth int,
 
 // generateNavDocument builds the EPUB 3 navigation document.
 func (g *EpubGenerator) generateNavDocument(chapters []EpubChapter) string {
+	lang := languageOrDefault(g.meta.Language)
+	ui := i18n.UIFor(lang)
+	title := utils.EscapeXML(ui.TableOfContents)
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="`)
-	b.WriteString(utils.EscapeXML(languageOrDefault(g.meta.Language)))
-	b.WriteString(`">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="%s">
 <head>
-  <title>Table of Contents</title>
+  <title>%s</title>
   <meta charset="UTF-8" />
 </head>
 <body>
   <nav epub:type="toc" id="toc">
-    <h1>Contents</h1>
+    <h1>%s</h1>
     <ol>
-`)
+`, utils.EscapeXML(lang), title, title)
 	if g.meta.IncludeCover {
-		b.WriteString(`      <li><a href="cover.xhtml">Cover</a></li>` + "\n")
+		fmt.Fprintf(&b, "      <li><a href=\"cover.xhtml\">%s</a></li>\n", utils.EscapeXML(ui.BookCover))
 	}
 	writeGroupedNavItems(&b, chapters, "      ")
 	b.WriteString(`    </ol>
@@ -845,47 +848,50 @@ func (g *EpubGenerator) wrapXHTML(title, body string) string {
 // match the premium default book cover: a deep navy background (or the
 // configured book.cover.background) with text colors adapted to it.
 func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
+	// Reading apps can override the page palette. Pair the panel's ink and
+	// background and let its text inherit the same ink.
 	bg := epubCoverBackground(g.meta.CoverBackground)
 	// Light text on dark backgrounds, deep navy ink on light ones — the same
 	// adaptive logic internal/cover applies to the PDF/HTML cover.
 	titleColor := "#f6f8fc"
-	subtitleColor := "rgba(255, 255, 255, 0.85)"
-	metaColor := "rgba(255, 255, 255, 0.9)"
-	versionColor := "rgba(255, 255, 255, 0.7)"
 	imageShadow := "0 18px 50px rgba(0, 0, 0, 0.45)"
 	if colorutil.IsLight(bg) {
 		titleColor = "#14304a"
-		subtitleColor = "#475569"
-		metaColor = "#334155"
-		versionColor = "#64748b"
 		imageShadow = "0 18px 50px rgba(15, 23, 42, 0.22)"
 	}
 
+	lang := languageOrDefault(g.meta.Language)
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="`)
-	b.WriteString(utils.EscapeXML(languageOrDefault(g.meta.Language)))
-	b.WriteString(`">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="%s">
 <head>
-  <title>Cover</title>
+  <title>%s</title>
   <meta charset="UTF-8" />
   <style>
-    html, body { height: 100%; margin: 0; }
+    html, body { height: 100%%; margin: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
       display: flex;
       align-items: center;
       justify-content: center;
-`)
-	fmt.Fprintf(&b, "      background-color: %s;\n", bg)
-	fmt.Fprintf(&b, "      color: %s;\n", titleColor)
-	b.WriteString(`      text-align: center;
-      padding: 8vh 8vw;
+      padding: 1em;
       box-sizing: border-box;
     }
-    .cover { max-width: 42rem; }
-    .cover-image-wrap { margin-bottom: 2rem; }
+    .cover {
+      background-color: %s;
+      color: %s;
+      box-sizing: border-box;
+      width: 100%%;
+      max-width: 34rem;
+      margin: auto;
+      padding: 2.4em 1.5em;
+      text-align: center;
+      overflow-wrap: break-word;
+    }
+    .cover-image-wrap { margin-bottom: 2rem; }`,
+		utils.EscapeXML(lang), utils.EscapeXML(i18n.UIFor(lang).BookCover), bg, titleColor)
+	b.WriteString(`
     .cover-image {
       display: block;
       max-width: min(100%, 24rem);
@@ -897,12 +903,11 @@ func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
       background: #fff;
     }
     .title { font-size: 2.2rem; font-weight: 700; line-height: 1.2; margin: 0; letter-spacing: 0.02em; }
-`)
-	fmt.Fprintf(&b, "    .subtitle { font-size: 1.1rem; color: %s; margin: 1rem 0 0; }\n", subtitleColor)
-	fmt.Fprintf(&b, "    .meta { margin-top: 2.5rem; color: %s; }\n", metaColor)
-	b.WriteString("    .meta div + div { margin-top: 0.45rem; }\n")
-	fmt.Fprintf(&b, "    .version { color: %s; }\n", versionColor)
-	b.WriteString(`  </style>
+    .subtitle { font-size: 1.1rem; margin: 1rem 0 0; opacity: 0.88; }
+    .meta { margin-top: 2rem; }
+    .meta div + div { margin-top: 0.45rem; }
+    .version { font-size: 0.86em; opacity: 0.84; }
+  </style>
 </head>
 <body>
   <section class="cover" epub:type="cover">
@@ -919,14 +924,16 @@ func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
 	if g.meta.Subtitle != "" {
 		fmt.Fprintf(&b, "    <p class=\"subtitle\">%s</p>\n", utils.EscapeXML(g.meta.Subtitle))
 	}
-	b.WriteString("    <div class=\"meta\">\n")
-	if g.meta.Author != "" {
-		fmt.Fprintf(&b, "      <div>%s</div>\n", utils.EscapeXML(g.meta.Author))
+	if g.meta.Author != "" || g.meta.Version != "" {
+		b.WriteString("    <div class=\"meta\">\n")
+		if g.meta.Author != "" {
+			fmt.Fprintf(&b, "      <div>%s</div>\n", utils.EscapeXML(g.meta.Author))
+		}
+		if g.meta.Version != "" {
+			fmt.Fprintf(&b, "      <div class=\"version\">Version %s</div>\n", utils.EscapeXML(g.meta.Version))
+		}
+		b.WriteString("    </div>\n")
 	}
-	if g.meta.Version != "" {
-		fmt.Fprintf(&b, "      <div class=\"version\">Version %s</div>\n", utils.EscapeXML(g.meta.Version))
-	}
-	b.WriteString("    </div>\n")
 	b.WriteString("  </section>\n</body>\n</html>\n")
 	return b.String()
 }
