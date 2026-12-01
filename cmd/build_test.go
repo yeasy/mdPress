@@ -131,6 +131,11 @@ Finish the following exercises.
 			t.Fatal(err)
 		}
 		body := string(chapter)
+		for _, page := range []string{string(index), body} {
+			if !strings.Contains(page, "<body data-reading-preview>") {
+				t.Error("reader pages should use the desktop presentation")
+			}
+		}
 		for _, label := range []string{"Python <strong>lab</strong>", "Missing worksheet", "Blocked file", "File URL"} {
 			if !strings.Contains(body, `<span class="attachment-unavailable">`+label+`</span>`) {
 				t.Errorf("unavailable attachment should retain its label without a link: %s", label)

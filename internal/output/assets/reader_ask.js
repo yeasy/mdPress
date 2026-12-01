@@ -2,6 +2,8 @@
 // sites: loading it must never probe the reader's machine or disclose text.
 (function () {
   'use strict';
+  // The desktop uses disposable pages and native reading settings.
+  if (document.body.hasAttribute('data-reading-preview')) return;
 
   const endpoint = 'http://127.0.0.1:11434';
   const reader = () => window.mdpressReader;

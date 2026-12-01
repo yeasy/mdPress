@@ -527,6 +527,7 @@ type breadcrumb struct {
 // pageData contains all the information needed to render a single page of the site,
 // including site metadata, page content, navigation elements, and styling.
 type pageData struct {
+	ReadingPreview   bool
 	Backlinks        string
 	BookVersion      string
 	SiteTitle        string
@@ -723,6 +724,7 @@ func (g *SiteGenerator) resolveBranding(assets *assetExtractor) siteBranding {
 
 // applyBranding fills the branding fields of one page's data.
 func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename string) {
+	d.ReadingPreview = g.ReadingPreview
 	d.FaviconHref = brandingHref(b.favicon, pageFilename)
 	d.LogoHref = brandingHref(b.logo, pageFilename)
 	d.OGImageURL = g.ogImageURL(b.logo)

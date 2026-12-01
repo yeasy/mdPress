@@ -260,6 +260,14 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 60rem; }
   margin-left: -1px; transition: color 0.15s, border-color 0.15s;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* Library titles should remain identifiable at the reader's minimum width. */
+body[data-reading-preview] .nav-item,
+body[data-reading-preview] .page-toc-nav a {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
 .page-toc-nav a:hover { color: #333; }
 .page-toc-nav a.toc-active { color: var(--color-link, #4285f4); border-left-color: var(--color-accent, #4285f4); font-weight: 500; }
 .page-toc-nav a.toc-depth-2 { padding-left: 28px; font-size: 0.78rem; }

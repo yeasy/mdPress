@@ -1,6 +1,8 @@
 // Reader controls live outside the chapter so the site router can replace its contents.
 (function () {
   'use strict';
+  // The desktop uses disposable pages and native reading settings.
+  if (document.body.hasAttribute('data-reading-preview')) return;
   const article = document.getElementById('main-content');
   if (!article || !article.querySelector('[data-reader-chapter]')) return;
   const root = new URL('../', document.currentScript.src).href;

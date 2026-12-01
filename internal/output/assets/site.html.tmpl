@@ -27,7 +27,7 @@
 (function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
 </script>
 </head>
-<body>
+<body{{if .ReadingPreview}} data-reading-preview{{end}}>
   <a href="#main-content" class="skip-link">{{.UI.SkipToContent}}</a>
 
   <div class="search-backdrop" id="search-backdrop"></div>
