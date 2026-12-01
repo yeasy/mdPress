@@ -104,6 +104,7 @@
         <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"></span>
         {{if .ShowTitle}}<h1>{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}
+        {{safeHTML .Backlinks}}
 
         <nav class="page-nav" aria-label="{{.UI.PageNavigation}}">
           {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label">{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{else}}<span></span>{{end}}

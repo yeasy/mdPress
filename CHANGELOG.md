@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- Generated reading sites preview internal links and answer citations in place. Chapters list incoming references with the source section and surrounding text.
+
 - Readers of generated sites can highlight passages, write private margin notes, bookmark chapters, revisit highlights in book order, and export their notes as Markdown.
 - Readers can optionally connect a local Ollama model to ask about a selection or the book. Answers link to cited passages, and readers can return to the answer with their draft intact.
 

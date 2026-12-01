@@ -1,0 +1,159 @@
+// Use one card for prose, glossary entries and verified answer citations.
+(function () {
+  'use strict';
+  const reader = window.mdpressReader;
+  if (!reader) return;
+  const {article,t} = reader;
+  const files = new Set([...document.querySelectorAll('.sidebar-nav a.nav-chapter')].map(a=>new URL(a.href).pathname));
+  files.add(new URL('index.html',reader.root).pathname);
+  const card = document.createElement('section');
+  card.className = 'reader-preview-popover';
+  card.id = 'reader-preview';
+  card.hidden = true;
+  card.setAttribute('aria-label',t('Link preview','链接预览'));
+  document.body.append(card);
+  let anchor, trigger, hoverTimer, hideTimer, generation = 0, pinned = false;
+  function target(a) {
+    if (!(a instanceof HTMLAnchorElement) || !a.matches('#main-content a[href],a.reader-ask-citation') || a.closest('.page-nav,.page-meta,.build-meta,.reader-backlinks') ||
+        a.matches('[download],.header-anchor,[role="doc-backlink"],[role="doc-noteref"]')) return null;
+    let u;
+    try { u = new URL(a.href,location.href); } catch { return null; }
+    if (u.origin !== location.origin || u.protocol !== location.protocol || !files.has(u.pathname) && u.pathname !== location.pathname) return null;
+    if (u.pathname === location.pathname && !u.hash) return null;
+    return u;
+  }
+  function part(tag, cls, text) {
+    const el = document.createElement(tag);
+    el.className = 'reader-preview-' + cls;
+    el.textContent = text;
+    return el;
+  }
+  function close(restore = false) {
+    clearTimeout(hoverTimer); clearTimeout(hideTimer); generation++;
+    card.hidden = true;
+    if (trigger) trigger.setAttribute('aria-expanded','false');
+    if (restore) (trigger || anchor)?.focus({preventScroll:true});
+    anchor = trigger = null; pinned = false;
+  }
+  function position() {
+    if (card.hidden || !anchor) return;
+    const r = (trigger || anchor).getBoundingClientRect();
+    card.style.left = Math.max(12,Math.min(innerWidth-card.offsetWidth-12,r.left))+'px';
+    const top = r.bottom+8+card.offsetHeight <= innerHeight ? r.bottom+8 : r.top-8-card.offsetHeight;
+    card.style.top = Math.max(12,Math.min(innerHeight-card.offsetHeight-12,top))+'px';
+  }
+  async function open(a, button) {
+    const u = target(a);
+    if (!u) return;
+    close(); const token = generation;
+    anchor = a; trigger = button || a.nextElementSibling?.closest('.reader-preview-toggle');
+    pinned = !!button;
+    trigger?.setAttribute('aria-expanded','true');
+    const title = part('h3','title',a.textContent.trim());
+    const header = part('div','head','');
+    const dismiss = part('button','close','×');
+    dismiss.type = 'button'; dismiss.setAttribute('aria-label',t('Close preview','关闭预览'));
+    dismiss.onclick = ()=>close(true);
+    header.append(title,dismiss);
+    const summary = part('p','summary',t('Loading passage…','正在读取原文…'));
+    const jump = part('a','open',t('Open passage','打开原文')); jump.href = a.href;
+    jump.addEventListener('click',e=>{
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      e.preventDefault(); close(); a.click();
+    });
+    const actions = part('div','actions',''); actions.append(jump);
+    card.replaceChildren(header,summary,actions); card.hidden = false; position();
+    if (button) dismiss.focus({preventScroll:true});
+    try {
+      const same = u.pathname === location.pathname || u.pathname === new URL(reader.chapterUrl).pathname;
+      let content = article;
+      if (!same) {
+        if (location.protocol === 'file:') throw Error();
+        const page = await window.__mdpressPreviewPage(u);
+        if (generation !== token) return;
+        const fragment = document.createElement('template'); fragment.innerHTML = page.contentHTML;
+        content = fragment.content;
+      }
+      const id = decodeURIComponent(u.hash.slice(1));
+      const item = id ? content.querySelector('#'+CSS.escape(id)) : content.querySelector('h1,h2');
+      if (id && !item) throw Error();
+      const heading = item?.matches('h1,h2,h3,h4,h5,h6') ? item : null;
+      if (heading) title.textContent = heading.textContent.replace(/#\s*$/,'').trim();
+      const blocks = [];
+      for (const el of content.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,blockquote,li')) {
+        if (el.closest('aside,nav,.build-meta,.page-meta')) continue;
+        if (item && !(item.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        if (heading && /^H[1-6]$/.test(el.tagName)) break;
+        if (!/^H[1-6]$/.test(el.tagName)) blocks.push(el);
+        if (blocks.length === 5) break;
+      }
+      const quote = a.matches('.reader-ask-citation') && a.previousElementSibling?.matches('blockquote') ? a.previousElementSibling.textContent : '';
+      const desc = quote || (a.matches('.glossary-term') && a.title) || (!heading && item?.textContent) || blocks[0]?.textContent || title.textContent;
+      summary.textContent = desc.trim().slice(0,320);
+      const example = blocks.find(el=>el.matches('pre,blockquote') && el!==blocks[0]);
+      if (example && !quote) {
+        const lines = example.textContent.trim().split('\n');
+        const alert = /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.exec(lines[0]);
+        if (alert && /^>/.test(lines[1] || '')) {
+          const sample = part('div','example','');
+          sample.classList.add('reader-preview-alert');
+          const labels = {NOTE:t('Note','备注'),TIP:t('Tip','提示'),IMPORTANT:t('Important','重要'),WARNING:t('Warning','警告'),CAUTION:t('Caution','注意')};
+          sample.append(part('strong','alert-label',labels[alert[1].toUpperCase()]),document.createTextNode(lines[1].replace(/^>\s*/, '').slice(0,250)));
+          summary.after(sample);
+        } else {
+          summary.after(part('pre','example',lines.slice(0,4).join('\n').slice(0,250)));
+        }
+      }
+    } catch {
+      if (generation !== token) return;
+      summary.textContent = a.matches('.glossary-term') && a.title || t('Open the passage to read it in context.','打开原文即可阅读此处内容。');
+    }
+    position();
+  }
+  function decorate(root) {
+    for (const a of root.querySelectorAll('a[href]')) {
+      // The landing page repeats chapter one, sometimes from a deeper directory.
+      // Resolve its authored chapter links from the chapter's canonical location.
+      if (root === article && new URL(reader.chapterUrl).pathname !== location.pathname && !a.closest('aside,nav,.page-meta,.build-meta')) {
+        const raw = a.getAttribute('href');
+        if (raw && !/^[#/?]|^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+          try {
+            const canonical = new URL(raw,reader.chapterUrl);
+            if (files.has(canonical.pathname)) a.href = canonical.href;
+          } catch { /* Leave malformed authored links alone. */ }
+        }
+      }
+      if (!target(a) || a.nextElementSibling?.matches('.reader-preview-toggle') || a.parentElement?.closest('button')) continue;
+      const b = part('button','toggle','');
+      b.type = 'button'; b.title = t('Preview','预览');
+      b.setAttribute('aria-label',b.title+' · '+a.textContent.trim());
+      b.setAttribute('aria-controls',card.id); b.setAttribute('aria-expanded','false');
+      b.onclick = ()=>{ if (!card.hidden && anchor===a && pinned) close(true); else open(a,b); };
+      a.after(b);
+    }
+  }
+  function leave() {
+    clearTimeout(hoverTimer); clearTimeout(hideTimer);
+    if (!pinned) hideTimer=setTimeout(()=>close(),230);
+  }
+  document.addEventListener('pointerover',e=>{
+    if (e.pointerType!=='mouse' || pinned) return;
+    const a = e.target.closest('a[href]');
+    if (!target(a) || a.contains(e.relatedTarget)) return;
+    clearTimeout(hoverTimer); clearTimeout(hideTimer); hoverTimer=setTimeout(()=>open(a),400);
+  });
+  document.addEventListener('pointerout',e=>{ if(e.target.closest('a[href]') && !e.target.closest('a[href]').contains(e.relatedTarget)) leave(); });
+  card.onpointerenter = ()=>clearTimeout(hideTimer);
+  card.onpointerleave = leave;
+  document.addEventListener('pointerdown',e=>{ if (!card.hidden && !card.contains(e.target) && e.target!==trigger && !anchor?.contains(e.target)) close(); });
+  document.addEventListener('keydown',e=>{ if (!card.hidden && e.key==='Escape') {e.preventDefault();e.stopImmediatePropagation();close(pinned);} },true);
+  card.addEventListener('focusout',e=>{if(pinned && e.relatedTarget && !card.contains(e.relatedTarget)) close();});
+  window.addEventListener('resize',position);
+  window.addEventListener('scroll',position,true);
+  function refresh() {close(); decorate(article);}
+  document.addEventListener('reader-page-change',refresh);
+  document.addEventListener('reader-panel-close',()=>close());
+  const panel = document.querySelector('#reader-panel-body');
+  if (panel) new MutationObserver(()=>decorate(panel)).observe(panel,{childList:true,subtree:true});
+  refresh();
+})();

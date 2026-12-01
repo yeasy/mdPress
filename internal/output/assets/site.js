@@ -745,6 +745,7 @@
     if (cached) return Promise.resolve(cached);
 
     return fetch(cacheKey, {
+      mode: 'same-origin',
       credentials: 'same-origin',
       signal: signal
     }).then(function(response) {
@@ -757,6 +758,9 @@
       });
     });
   }
+
+  // Preview cards reuse the same chapter cache as navigation.
+  window.__mdpressPreviewPage = fetchPagePayload;
 
   function finalizeNavigation(targetURL, options) {
     currentFile = getFileFromPathname(targetURL.pathname);

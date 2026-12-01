@@ -269,6 +269,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		}
 		// Formulas are left out of the search index: KaTeX markup is the
 		// glyphs, a MathML twin and the LaTeX source, none of it words.
+		extracted[i] = pageContent
+	}
+	backlinks := buildReaderBacklinks(flatPages, extracted)
+	for i, page := range flatPages {
+		pageContent := extracted[i]
 		extracted[i] = stripKaTeX(pageContent)
 		var prevLink, nextLink, prevTitle, nextTitle string
 		if i > 0 {
@@ -302,9 +307,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
-			Description:      extractDescription(stripKaTeX(pageContent)),
+			Description:      extractDescription(extracted[i]),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
+			Backlinks:        backlinks.render(page.Filename, page.Filename, g.Meta.Language),
 			SidebarHTML:      sidebarHTML,
 			HomeLink:         relativeSiteHref(page.Filename, "index.html"),
 			SitemapLink:      sitemapLink,
@@ -379,6 +385,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent))),
 			Breadcrumbs:      nil,
 			Content:          firstContent,
+			Backlinks:        backlinks.render(firstPage.Filename, "index.html", g.Meta.Language),
 			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
@@ -517,6 +524,7 @@ type breadcrumb struct {
 // pageData contains all the information needed to render a single page of the site,
 // including site metadata, page content, navigation elements, and styling.
 type pageData struct {
+	Backlinks        string
 	BookVersion      string
 	SiteTitle        string
 	SiteSubtitle     string

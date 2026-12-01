@@ -11,7 +11,7 @@
     const items = new Map(), drafts = new Map();
     const excluded = '.page-meta,.page-nav,.build-meta,nav,aside,pre,form,[aria-hidden="true"]';
     const interactive = 'a,button,input,select,textarea,summary,[contenteditable="true"]';
-    const widgets = 'script,style,svg,math,.katex,button,input,select,textarea,[contenteditable="true"]';
+    const widgets = 'script,style,svg,math,.katex,button:not(.reader-preview-toggle),input,select,textarea,[contenteditable="true"]';
     let paragraphs = [], selected = null, frame = 0, volatile = false, reading = null;
 
     function el(tag, cls, text) {

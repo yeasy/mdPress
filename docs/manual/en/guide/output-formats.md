@@ -82,6 +82,8 @@ Two `output` config fields extend the site:
 
 ### Reading tools
 
+Hover over an internal link to preview the passage and a nearby example. On touchscreens, tap the preview button beside the link. Keyboard users can focus that button and press Enter. Open the passage to navigate, or press Escape to dismiss the preview. Answer citations also offer previews. Expand **Referenced from** at the end of a chapter to see the referring sections and their context. These backlinks also work in a site opened from disk.
+
 Open the generated site over HTTP, for example with `mdpress serve --open`. Select text within a paragraph to highlight it or add a note. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown.
 
 These records are kept in this browser for this book and version. Export them before clearing the site's browser storage.
