@@ -95,8 +95,8 @@ func renderWikiLink(w util.BufWriter, _ []byte, node ast.Node, entering bool) (a
 		return ast.WalkContinue, nil
 	}
 	n := node.(*wikiLink)
-	if name := n.imageName(); name != "" {
-		_, err := w.WriteString(wikiImageMarker(name))
+	if spec := n.imageSpec(); spec != "" {
+		_, err := w.WriteString(wikiImageMarker(spec))
 		return ast.WalkContinue, err
 	}
 	if n.isLiteral() {
@@ -123,19 +123,51 @@ func (n *wikiLink) inLinkLabel() bool {
 	return false
 }
 
-func (n *wikiLink) imageName() string {
-	if !n.embed || n.inLinkLabel() || n.literal != "![["+n.destination+"]]" || strings.ContainsAny(n.destination, "#?|:\\") {
+func (n *wikiLink) imageSpec() string {
+	if !n.embed || n.inLinkLabel() {
 		return ""
 	}
-	switch strings.ToLower(path.Ext(n.destination)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
-		return n.destination
+	spec := n.literal[3 : len(n.literal)-2]
+	if name, _ := wikiImageAttributes(spec); name == "" {
+		return ""
 	}
-	return ""
+	return spec
 }
 
-func wikiImageMarker(name string) string {
-	return `<span data-mdpress-wiki-image="` + html.EscapeString(name) + `"></span>`
+var wikiImageSize = regexp.MustCompile(`^([1-9][0-9]*)(?:x([1-9][0-9]*))?$`)
+
+// Obsidian accepts width or width x height in pixels. Only numeric captures
+// become attributes. Other modifiers stay visible with their source diagnostic.
+func wikiImageAttributes(spec string) (name, dimensions string) {
+	name, size, sized := strings.Cut(spec, "|")
+	if sized {
+		name = strings.TrimSuffix(name, "\\") // escaped table separator
+	}
+	if name != strings.TrimSpace(name) || strings.ContainsAny(name, "#?:\\") {
+		return "", ""
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+	default:
+		return "", ""
+	}
+	if sized {
+		match := wikiImageSize.FindStringSubmatch(size)
+		if match == nil {
+			return "", ""
+		}
+		dimensions = ` width="` + match[1] + `"`
+		if match[2] != "" {
+			// Reader themes use height:auto to fit small screens. Retain
+			// the requested proportions when their available width shrinks.
+			dimensions += ` height="` + match[2] + `" style="aspect-ratio:` + match[1] + "/" + match[2] + `"`
+		}
+	}
+	return name, dimensions
+}
+
+func wikiImageMarker(spec string) string {
+	return `<span data-mdpress-wiki-image="` + html.EscapeString(spec) + `"></span>`
 }
 
 // ResolveWikiImages checks local files after loading the cached parse so adding
@@ -147,15 +179,15 @@ func ResolveWikiImages(content string, diagnostics []Diagnostic, resolve func(st
 	var replacements []string
 	warnings := make([]Diagnostic, 0, len(diagnostics))
 	for _, diag := range diagnostics {
-		name := diag.WikiImage
-		if name != "" {
-			replacement := html.EscapeString("![[" + name + "]]")
+		spec := diag.WikiImage
+		if name, dimensions := wikiImageAttributes(spec); name != "" {
+			replacement := html.EscapeString("![[" + spec + "]]")
 			if href := resolve(name); href != "" {
-				replacement = `<img src="` + html.EscapeString(href) + `" alt="` + html.EscapeString(path.Base(name)) + `">`
-				replacements = append(replacements, wikiImageMarker(name), replacement)
+				replacement = `<img src="` + html.EscapeString(href) + `" alt="` + html.EscapeString(path.Base(name)) + `"` + dimensions + `>`
+				replacements = append(replacements, wikiImageMarker(spec), replacement)
 				continue
 			}
-			replacements = append(replacements, wikiImageMarker(name), replacement)
+			replacements = append(replacements, wikiImageMarker(spec), replacement)
 		}
 		warnings = append(warnings, diag)
 	}
@@ -191,7 +223,7 @@ func wikiEmbedDiagnostics(document ast.Node, index *sourceIndex) []Diagnostic {
 		if link, ok := node.(*wikiLink); ok && link.embed {
 			line, column := index.lineCol(link.offset)
 			diagnostics = append(diagnostics, Diagnostic{Rule: "unsupported-wiki-embed", Line: line, Column: column,
-				WikiImage: link.imageName(),
+				WikiImage: link.imageSpec(),
 				Message:   fmt.Sprintf("Obsidian embed %s is published as text. Use ![description](relative/image.png) for images or [label](relative/file) for other files.", link.literal)})
 		}
 		return ast.WalkContinue, nil

@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/pkg/utils"
 	"gopkg.in/yaml.v3"
 )
@@ -504,7 +505,22 @@ var (
 
 // rewriteGitBookSyntax converts known GitBook template tags to standard Markdown.
 func rewriteGitBookSyntax(content string) (string, bool) {
+	if !strings.Contains(content, "{%") {
+		return content, false
+	}
 	original := content
+	// A real GitBook block can wrap a Markdown fence. Protect only literal
+	// tag openers so the surrounding block can still be converted as a whole.
+	marker := "\x00"
+	for strings.Contains(original, marker) {
+		marker += marker
+	}
+	literal := "{" + marker + "%"
+	content = markdown.ProcessOutsideCode(strings.ReplaceAll(content, "{%", literal), func(prose string) string {
+		return markdown.ProcessOutsideCodeSpans(prose, func(text string) string {
+			return strings.ReplaceAll(text, literal, "{%")
+		})
+	})
 
 	// {% hint style="TYPE" %}BODY{% endhint %} → GFM alert. mdpress renders
 	// alerts as styled callouts in every format, so migrating to a plain
@@ -565,6 +581,7 @@ func rewriteGitBookSyntax(content string) (string, bool) {
 		return strings.TrimSpace(result)
 	})
 
+	content = strings.ReplaceAll(content, literal, "{%")
 	return content, content != original
 }
 

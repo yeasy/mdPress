@@ -50,12 +50,15 @@ func discoverMkDocs(ctx context.Context, dir string) (*BookConfig, error) {
 
 func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, error) {
 	var spec struct {
-		Title   string    `yaml:"site_name"`
-		DocsDir string    `yaml:"docs_dir"`
-		Nav     yaml.Node `yaml:"nav"`
-		Inherit yaml.Node `yaml:"INHERIT"`
-		Exclude yaml.Node `yaml:"exclude_docs"`
-		Drafts  yaml.Node `yaml:"draft_docs"`
+		Title       string    `yaml:"site_name"`
+		Author      string    `yaml:"site_author"`
+		Description string    `yaml:"site_description"`
+		Copyright   string    `yaml:"copyright"`
+		DocsDir     string    `yaml:"docs_dir"`
+		Nav         yaml.Node `yaml:"nav"`
+		Inherit     yaml.Node `yaml:"INHERIT"`
+		Exclude     yaml.Node `yaml:"exclude_docs"`
+		Drafts      yaml.Node `yaml:"draft_docs"`
 	}
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		return nil, err
@@ -104,6 +107,12 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 	} else {
 		cfg.Book.Title = TitleFromDirName(dir)
 	}
+	if spec.Author != "" {
+		cfg.Book.Author = spec.Author
+		cfg.markSet("book.author")
+	}
+	cfg.Book.Description = spec.Description
+	cfg.Book.Copyright = spec.Copyright
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

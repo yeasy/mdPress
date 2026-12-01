@@ -39,6 +39,23 @@ func TestDiscoverMkDocsKeepsNavigationAndContentRoot(t *testing.T) {
 	}
 }
 
+func TestMkDocsPublicationMetadata(t *testing.T) {
+	for _, nav := range []string{"", "nav: [index.md]\n"} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"mkdocs.yml":    "site_name: Handbook\nsite_author: R&D Team\nsite_description: Field guide\ncopyright: © Field Lab\n" + nav,
+			"docs/index.md": "# Start\n",
+		})
+		cfg, err := Discover(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Book.Author != "R&D Team" || cfg.Book.Description != "Field guide" || cfg.Book.Copyright != "© Field Lab" {
+			t.Errorf("nav %q lost publication metadata: %+v", nav, cfg.Book)
+		}
+	}
+}
+
 func TestDiscoverUnsupportedMkDocsNavExplainsOutline(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"mkdocs.yml": "nav: [https://example.org/help]\n", "docs/index.md": "# Home\n"})

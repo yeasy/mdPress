@@ -13,6 +13,23 @@ import (
 
 // ---- rewriteGitBookSyntax tests ----
 
+func TestRewriteGitBookSyntaxPreservesLiteralExamples(t *testing.T) {
+	const example = `{% hint style="info" %}Try this{% endhint %}`
+	fenced := "~~~markdown\n" + example + "\n~~~"
+	inline := "Use `" + example + "`."
+	indented := "    " + example
+	source := "{% code title=\"example.md\" %}\n" + fenced + "\n{% endcode %}\n\n" + inline + "\n\n" + indented +
+		"\n\n{% hint style=\"warning\" %}\n" + inline + "\n{% endhint %}\n"
+	want := fenced + "\n\n" + inline + "\n\n" + indented + "\n\n> [!WARNING]\n> " + inline + "\n"
+	got, changed := rewriteGitBookSyntax(source)
+	if !changed || got != want {
+		t.Fatalf("migrated source:\n%s\nwant:\n%s", got, want)
+	}
+	if got, changed = rewriteGitBookSyntax(got); changed || got != want {
+		t.Fatalf("repeat migration modified literal examples:\n%s", got)
+	}
+}
+
 func TestRewriteGitBookSyntax_HintBlock(t *testing.T) {
 	input := `{% hint style="info" %}
 This is an informational note.
