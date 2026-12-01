@@ -1,0 +1,165 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func localPublishRequest(ctx context.Context, method, path string) *http.Request {
+	r := httptest.NewRequestWithContext(ctx, method, "http://127.0.0.1:9000"+path, nil)
+	r.RemoteAddr = "127.0.0.1:9123"
+	r.Header.Set("X-Mdpress-Publish-Check", "1")
+	return r
+}
+
+func TestPublishCheckRoutes(t *testing.T) {
+	s := NewServer("127.0.0.1", 9000, "", "", discardLogger())
+	calls := 0
+	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
+		calls++
+		return nil, nil
+	}
+	mux := http.NewServeMux()
+	s.registerPublishCheck(mux)
+	for _, tt := range []struct {
+		name   string
+		method string
+		change func(*http.Request)
+		want   int
+	}{
+		{name: "local", method: http.MethodGet, want: http.StatusOK},
+		{name: "no check header", method: http.MethodGet, change: func(r *http.Request) {
+			r.Header.Del("X-Mdpress-Publish-Check")
+		}, want: http.StatusForbidden},
+		{name: "non-loopback peer", method: http.MethodGet, change: func(r *http.Request) {
+			r.RemoteAddr = "192.0.2.10:9123"
+		}, want: http.StatusForbidden},
+		{name: "non-loopback host", method: http.MethodGet, change: func(r *http.Request) {
+			r.Host = "preview.example.com"
+		}, want: http.StatusForbidden},
+		{name: "forwarded", method: http.MethodGet, change: func(r *http.Request) {
+			r.Header.Set("X-Forwarded-For", "192.0.2.10")
+		}, want: http.StatusForbidden},
+		{name: "cross-origin", method: http.MethodGet, change: func(r *http.Request) {
+			r.Header.Set("Origin", "http://127.0.0.1:9123")
+		}, want: http.StatusForbidden},
+		{name: "cross-site", method: http.MethodGet, change: func(r *http.Request) {
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+		}, want: http.StatusForbidden},
+		{name: "write", method: http.MethodPut, want: http.StatusMethodNotAllowed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := localPublishRequest(t.Context(), tt.method, publishCheckPath)
+			if tt.change != nil {
+				tt.change(req)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if w.Code != tt.want || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("status %d, headers %v, response %q", w.Code, w.Header(), w.Body.String())
+			}
+			if tt.want == http.StatusOK && strings.TrimSpace(w.Body.String()) != `{"issues":[]}` {
+				t.Fatalf("empty findings should be a JSON list, got %q", w.Body.String())
+			}
+		})
+	}
+	if calls != 1 {
+		t.Fatalf("called publish check %d times, want 1", calls)
+	}
+
+	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
+		return nil, errors.New("could not load book.yaml")
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, localPublishRequest(t.Context(), http.MethodGet, publishCheckPath))
+	if w.Code != http.StatusInternalServerError || strings.TrimSpace(w.Body.String()) != `{"error":"could not load book.yaml"}` {
+		t.Fatalf("failed check status %d, response %q", w.Code, w.Body.String())
+	}
+
+	for _, suffix := range []string{".js", ".css"} {
+		req := localPublishRequest(t.Context(), http.MethodGet, publishCheckPath+suffix)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Body.Len() == 0 || w.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
+			t.Fatalf("local %s request status %d, headers %v", suffix, w.Code, w.Header())
+		}
+		req.Header.Set("Forwarded", "for=192.0.2.10")
+		w = httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("forwarded %s request status %d", suffix, w.Code)
+		}
+	}
+}
+
+func TestPublishCheckRejectsConcurrentRequests(t *testing.T) {
+	s := NewServer("127.0.0.1", 9000, "", "", discardLogger())
+	started := make(chan struct{}, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.PublishCheck = func(ctx context.Context) ([]PublishIssue, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.servePublishCheck(httptest.NewRecorder(), localPublishRequest(ctx, http.MethodGet, publishCheckPath))
+	}()
+	<-started
+
+	w := httptest.NewRecorder()
+	second, cancelSecond := context.WithCancel(t.Context())
+	cancelSecond()
+	s.servePublishCheck(w, localPublishRequest(second, http.MethodGet, publishCheckPath))
+	if w.Code != http.StatusTooManyRequests {
+		t.Errorf("concurrent check status %d, response %q", w.Code, w.Body.String())
+	}
+	cancel()
+	<-done
+}
+
+func TestPublishCheckOnlyInjectedIntoLocalPreviewPages(t *testing.T) {
+	const chapter = `<html><body><span hidden data-reader-chapter="intro.html"></span></body></html>`
+	const standalone = `<html><body>Standalone copy</body></html>`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(chapter), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "standalone.html"), []byte(standalone), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer("127.0.0.1", 9000, dir, dir, discardLogger())
+	renderPreview := s.injectLiveReload(http.FileServer(http.Dir(dir)))
+	hasAssets := func(path, peer string) bool {
+		t.Helper()
+		r := localPublishRequest(t.Context(), http.MethodGet, path)
+		r.RemoteAddr = peer
+		w := httptest.NewRecorder()
+		renderPreview.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("preview status %d for %s", w.Code, path)
+		}
+		return strings.Contains(w.Body.String(), publishCheckAssets)
+	}
+	if hasAssets("/", "127.0.0.1:9123") {
+		t.Fatal("disabled preview contains publish check assets")
+	}
+	s.PublishCheck = func(context.Context) ([]PublishIssue, error) { return nil, nil }
+	if !hasAssets("/", "127.0.0.1:9123") {
+		t.Fatal("local preview is missing publish check assets")
+	}
+	if hasAssets("/", "192.0.2.10:9123") || hasAssets("/standalone.html", "127.0.0.1:9123") {
+		t.Fatal("network preview or standalone export contains publish check assets")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "index.html")); err != nil || string(data) != chapter {
+		t.Fatalf("site output was modified: %q, %v", data, err)
+	}
+}

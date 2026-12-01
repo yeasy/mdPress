@@ -121,11 +121,17 @@ type Server struct {
 	// Editor adds authoring routes to an explicitly enabled local preview.
 	Editor *SourceEditor
 
+	// PublishCheck reads the saved project and reports publishing issues.
+	// Configure it before starting the server to enable the local preview tool.
+	PublishCheck func(context.Context) ([]PublishIssue, error)
+
 	// Internal state
 	clients   map[*wsClient]struct{} // Connected WebSocket clients.
 	clientsMu sync.RWMutex
 	logger    *slog.Logger
 	upgrader  websocket.Upgrader // WebSocket upgrader.
+
+	publishCheckMu sync.Mutex
 
 	// Debounce state for file-change rebuilds.
 	debounceTimer *time.Timer
@@ -292,6 +298,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	if s.Editor != nil {
 		s.Editor.register(mux)
+	}
+	if s.PublishCheck != nil {
+		s.registerPublishCheck(mux)
 	}
 
 	// Start file watching.
@@ -645,6 +654,9 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			if chapter {
 				scripts += editorAssets
 			}
+		}
+		if s.PublishCheck != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
+			scripts += publishCheckAssets
 		}
 		injected := strings.Replace(html, "</body>", scripts+"</body>", 1)
 

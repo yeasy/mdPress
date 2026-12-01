@@ -59,7 +59,7 @@ func TestServeSiteBuildLeavesImagesAsFiles(t *testing.T) {
 
 	handler := &recordingHandler{counts: map[string]int{}}
 	out := filepath.Join(t.TempDir(), "_book")
-	render, err := buildSiteForServe(context.Background(), cfg, out, slog.New(handler), nil)
+	built, err := buildSiteForServe(context.Background(), cfg, out, slog.New(handler), nil)
 	if err != nil {
 		t.Fatalf("buildSiteForServe: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestServeSiteBuildLeavesImagesAsFiles(t *testing.T) {
 		t.Error("standalone.html was written synchronously, on the save-to-reload path")
 	}
 
-	html, err := render(context.Background())
+	html, err := built.standalone(context.Background())
 	if err != nil {
 		t.Fatalf("render standalone: %v", err)
 	}

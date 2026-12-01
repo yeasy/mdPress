@@ -106,15 +106,19 @@ func (p *project) Close(logger *slog.Logger) {
 	}
 }
 
+// configLocation resolves the same YAML path for loading and validating.
+func (p *project) configLocation() (string, bool) {
+	if p.named {
+		return resolveConfigPath(p.Dir)
+	}
+	return resolveConfigPath("")
+}
+
 // loadConfig loads the book configuration: an explicit --config first, then
 // the project directory's book.yaml, then zero-config discovery of the
 // project directory. A --summary file replaces the chapter list.
 func (p *project) loadConfig(ctx context.Context, req projectRequest, logger *slog.Logger) (*config.BookConfig, error) {
-	sourceDir := ""
-	if p.named {
-		sourceDir = p.Dir
-	}
-	configPath, allowDiscovery := resolveConfigPath(sourceDir)
+	configPath, allowDiscovery := p.configLocation()
 	if !allowDiscovery && !utils.FileExists(configPath) {
 		return nil, errExplicitConfigMissing(configPath)
 	}

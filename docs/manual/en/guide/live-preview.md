@@ -50,6 +50,12 @@ Editing requires a trusted local copy of a single-language book. Open the loopba
 
 Use ordinary `mdpress serve` for LAN or tunnel previews that need `--host 0.0.0.0` or `--allowed-host`. Published sites and standalone HTML files have no source editor.
 
+## Check before publishing
+
+In a local preview, choose **Publish check** in the page header. It checks saved source for problems such as unlisted chapters, missing images, and broken chapter links and heading anchors. When the affected chapter has a preview page, its filename opens that page. Save your fixes and choose **Check again** in the dialog.
+
+Publish check works when `mdpress serve` previews a local book on the loopback address. For a multilingual book, preview one volume with a command such as `mdpress serve --subdir en`. Review layout in the exported files and use `mdpress validate --strict` to run source checks in CI.
+
 ## What Triggers A Rebuild
 
 - Markdown source files, including `SUMMARY.md`, `GLOSSARY.md` and `LANGS.md`

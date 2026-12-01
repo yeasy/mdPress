@@ -187,10 +187,9 @@ To add your own chapter, create `field-notes.md` beside `book.yaml`. Start it wi
     file: field-notes.md
 ```
 
-Save the config and open **Field Notes** in the preview sidebar. Press Ctrl+C to stop the server, then check for unlisted chapters and build the portable HTML:
+Save the config and open **Field Notes** in the preview sidebar. Use **Publish check** in the preview to catch unlisted chapters, missing images, and broken chapter links. Fix the issues and check again before building the portable HTML. [Publish check guide](docs/manual/en/guide/live-preview.md#check-before-publishing)
 
 ```bash
-mdpress validate --strict
 mdpress build --format html
 ```
 

@@ -1,0 +1,149 @@
+// Loaded only by the local preview server.
+(function () {
+  'use strict';
+  const zh = /^zh\b/i.test(document.documentElement.lang);
+  const t = (english, chinese) => zh ? chinese : english;
+  const label = t('Publish check', '发布检查');
+  const dialog = document.createElement('dialog');
+  dialog.id = 'mdpress-publish-check-dialog';
+  dialog.setAttribute('aria-labelledby', 'mdpress-publish-check-title');
+  dialog.setAttribute('aria-describedby', 'mdpress-publish-check-scope');
+  dialog.innerHTML = '<header><h2 id="mdpress-publish-check-title"></h2><button type="button" class="publish-check-close" autofocus>×</button></header>' +
+    '<p id="mdpress-publish-check-scope"></p>' +
+    '<div class="publish-check-results"><p role="status" id="mdpress-publish-check-status"></p><ul id="mdpress-publish-check-issues"></ul></div>' +
+    '<footer><button type="button" class="publish-check-rerun"></button></footer>';
+  document.body.append(dialog);
+
+  const close = dialog.querySelector('.publish-check-close');
+  const rerun = dialog.querySelector('.publish-check-rerun');
+  const status = dialog.querySelector('#mdpress-publish-check-status');
+  const list = dialog.querySelector('#mdpress-publish-check-issues');
+  dialog.querySelector('h2').textContent = label;
+  dialog.querySelector('#mdpress-publish-check-scope').textContent = t(
+    'Checks saved source files. Check layout in the exported files.',
+    '检查已保存的源文件。排版效果请在导出的文件中查看。'
+  );
+  close.setAttribute('aria-label', t('Close publish check', '关闭发布检查'));
+  close.addEventListener('click', () => dialog.close());
+  rerun.addEventListener('click', runCheck);
+  // Keep the book's navigation and search shortcuts outside the modal.
+  dialog.addEventListener('keydown', event => event.stopPropagation());
+
+  const trigger = document.createElement('button');
+  trigger.id = 'mdpress-publish-check-trigger';
+  trigger.type = 'button';
+  trigger.setAttribute('aria-label', label);
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  trigger.setAttribute('aria-controls', dialog.id);
+  trigger.title = label;
+  trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 2 2 4-4m3 3h8M3 12l2 2 4-4m3 3h8M3 18l2 2 4-4m3 3h8"/></svg><span></span>';
+  trigger.querySelector('span').textContent = label;
+  const header = document.querySelector('.header-right');
+  if (header) header.prepend(trigger);
+  else {
+    trigger.classList.add('publish-check-floating');
+    document.body.append(trigger);
+  }
+  trigger.addEventListener('click', () => {
+    dialog.showModal();
+    runCheck();
+  });
+
+  let request;
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    request?.abort();
+    request = null;
+  });
+
+  function chapterPath(page) {
+    if (typeof page !== 'string' || !page.endsWith('.html')) return '';
+    try {
+      for (const part of page.split('/')) {
+        const name = decodeURIComponent(part);
+        if (!name || name === '.' || name === '..' || /[\\/:?#\u0000-\u001f\u007f]/.test(name)) return '';
+      }
+      const url = new URL('/' + page, location.origin);
+      return url.origin === location.origin ? url.href : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function showResult(issues) {
+    const errors = issues.filter(issue => issue.severity === 'error');
+    const warnings = issues.filter(issue => issue.severity === 'warning');
+    status.dataset.state = errors.length ? 'error' : warnings.length ? 'warning' : 'clean';
+    status.textContent = issues.length ? t(
+      `${errors.length} ${errors.length === 1 ? 'error' : 'errors'} · ${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'}`,
+      `${errors.length} 个错误 · ${warnings.length} 个警告`
+    ) : t('No source issues found.', '未发现源文件问题。');
+
+    for (const issue of [...errors, ...warnings]) {
+      const row = document.createElement('li');
+      row.dataset.severity = issue.severity;
+      const severity = document.createElement('span');
+      severity.className = 'publish-check-severity';
+      severity.textContent = issue.severity === 'error' ? t('Error', '错误') : t('Warning', '警告');
+      const message = document.createElement('p');
+      message.textContent = issue.message;
+      row.append(severity, message);
+
+      const href = chapterPath(issue.page);
+      if (href || issue.file) {
+        const source = document.createElement(href ? 'a' : 'span');
+        source.className = 'publish-check-source';
+        source.textContent = (issue.file || t('Open chapter', '打开章节')) + (issue.line > 0 ? ':' + issue.line : '');
+        if (href) {
+          source.href = href;
+          source.target = '_self';
+          source.addEventListener('click', () => dialog.close());
+        }
+        row.append(source);
+      }
+      list.append(row);
+    }
+  }
+
+  async function runCheck() {
+    if (request) return;
+    const controller = request = new AbortController();
+    rerun.setAttribute('aria-disabled', 'true');
+    rerun.textContent = t('Check again', '重新检查');
+    status.dataset.state = 'pending';
+    status.textContent = t('Checking saved source…', '正在检查已保存的源文件…');
+    list.replaceChildren();
+    dialog.querySelector('.publish-check-results').scrollTop = 0;
+    let failure = t('Could not check the saved source.', '无法检查已保存的源文件。');
+    try {
+      const response = await fetch(new URL('/__mdpress_publish_check', location.origin), {
+        headers: {'X-Mdpress-Publish-Check': '1'},
+        redirect: 'error',
+        signal: controller.signal
+      });
+      if (response.status === 429) {
+        failure = t('A check is already running. Try again in a moment.', '已有检查在运行，请稍后重试。');
+        throw new Error();
+      }
+      const payload = await response.json();
+      if (!response.ok) {
+        if (typeof payload?.error === 'string' && payload.error) failure = payload.error;
+        throw new Error();
+      }
+      if (!Array.isArray(payload?.issues) || payload.issues.some(issue =>
+        !issue || !['error', 'warning'].includes(issue.severity) || typeof issue.message !== 'string'
+      )) throw new Error();
+      if (request === controller && dialog.open) showResult(payload.issues);
+    } catch (_) {
+      if (request !== controller || !dialog.open || controller.signal.aborted) return;
+      status.dataset.state = 'error';
+      status.textContent = failure;
+      rerun.textContent = t('Retry', '重试');
+    } finally {
+      if (request === controller) {
+        request = null;
+        rerun.removeAttribute('aria-disabled');
+      }
+    }
+  }
+})();

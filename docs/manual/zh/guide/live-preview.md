@@ -50,6 +50,12 @@ mdpress serve --edit --open
 
 通过局域网或隧道分享时，使用普通的 `mdpress serve` 配合 `--host 0.0.0.0` 或 `--allowed-host`。发布后的站点和单文件 HTML 均无源码编辑入口。
 
+## 发布前检查
+
+在本机预览中，点击页面顶部的 **发布检查**。它会检查已保存的源文件，找出漏登的章节、缺失的图片、失效的章节链接和标题锚点等问题。如果出问题的章节已有预览页，点击文件名即可打开该页。保存修改后，在窗口中点击 **重新检查**。
+
+用 `mdpress serve` 预览本地书籍时，通过本机回环地址打开即可使用。多语项目可用 `mdpress serve --subdir zh` 等命令单独预览一个语种。排版请在导出的文件中查看，持续集成中可用 `mdpress validate --strict` 检查源文件。
+
 ## 什么会触发重建
 
 - Markdown 源文件，包括 `SUMMARY.md`、`GLOSSARY.md` 和 `LANGS.md`

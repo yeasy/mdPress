@@ -166,7 +166,7 @@ func executeQuickstart(dir string) error {
 	fmt.Printf("    %s\n", utils.Cyan("mdpress serve"))
 	fmt.Println()
 	fmt.Println("  To add a chapter, list its .md file under chapters in book.yaml. See README.md for an example.")
-	fmt.Println("  Before publishing, run mdpress validate --strict to catch unlisted chapters.")
+	fmt.Println("  Before publishing, open Publish check in the local preview to catch unlisted chapters and broken references.")
 	fmt.Println()
 
 	return nil
@@ -237,10 +237,9 @@ Append this entry to the existing `+"`chapters`"+` list in `+"`book.yaml`"+`, ke
     file: field-notes.md
 `+"```"+`
 
-The chapter appears in the preview sidebar. Press Ctrl+C to stop the server, then check the chapter list and export a single HTML file:
+The chapter appears in the preview sidebar. Open **Publish check** in the browser to find unlisted chapters and broken references. After you fix and recheck the saved source, export a single HTML file from another terminal.
 
 `+"```bash"+`
-mdpress validate --strict
 mdpress build --format html
 `+"```"+`
 

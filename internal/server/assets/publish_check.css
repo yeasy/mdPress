@@ -1,0 +1,147 @@
+/* Local preview controls inherit the book's reader colors. */
+#mdpress-publish-check-trigger,
+#mdpress-publish-check-dialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 32px;
+  padding: .35rem .65rem;
+  border: 1px solid var(--reader-line, #d8dfe6);
+  border-radius: 7px;
+  background: var(--reader-paper, #fff);
+  color: var(--reader-link, #2b5388);
+  cursor: pointer;
+  font: 600 .82rem/1.35 system-ui, sans-serif;
+}
+
+#mdpress-publish-check-trigger {
+  flex: none;
+  white-space: nowrap;
+}
+
+#mdpress-publish-check-trigger:hover,
+#mdpress-publish-check-dialog button:not([aria-disabled="true"]):hover {
+  border-color: var(--reader-link, #2b5388);
+  background: var(--reader-soft, #f5f7fa);
+}
+
+#mdpress-publish-check-trigger:focus-visible,
+#mdpress-publish-check-dialog :is(button, a):focus-visible {
+  outline: 2px solid var(--reader-link, #2b5388);
+  outline-offset: 2px;
+}
+
+#mdpress-publish-check-trigger svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#mdpress-publish-check-trigger.publish-check-floating {
+  position: fixed;
+  right: 65px;
+  bottom: 16px;
+  z-index: 99995;
+  box-shadow: 0 3px 12px #12203326;
+}
+
+#mdpress-publish-check-dialog {
+  box-sizing: border-box;
+  width: min(38rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--reader-line, #d8dfe6);
+  border-radius: 12px;
+  background: var(--reader-paper, #fff);
+  color: var(--reader-ink, #263342);
+  box-shadow: 0 18px 55px #1220334d;
+  font: .92rem/1.55 system-ui, sans-serif;
+  --publish-check-error: #a72d38;
+  --publish-check-warning: #875708;
+  --publish-check-clean: #1d6b4a;
+}
+
+html[data-theme="dark"] #mdpress-publish-check-dialog {
+  --publish-check-error: #ffabb1;
+  --publish-check-warning: #f3cb84;
+  --publish-check-clean: #9addb9;
+}
+
+#mdpress-publish-check-dialog[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+#mdpress-publish-check-dialog::backdrop { background: #16233380; }
+
+#mdpress-publish-check-dialog header,
+#mdpress-publish-check-dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .85rem 1.1rem;
+}
+
+#mdpress-publish-check-dialog h2 { margin: 0; font-size: 1.2rem; }
+#mdpress-publish-check-dialog .publish-check-close { min-width: 32px; font-size: 1.2rem; line-height: 1; }
+
+#mdpress-publish-check-scope {
+  margin: -.25rem 1.1rem .85rem;
+  color: var(--reader-muted, #566575);
+  font-size: .85rem;
+}
+
+#mdpress-publish-check-dialog .publish-check-results {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--reader-line, #d8dfe6);
+}
+
+#mdpress-publish-check-status {
+  margin: 0;
+  padding: .8rem 1.1rem;
+  background: var(--reader-soft, #f5f7fa);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+#mdpress-publish-check-status[data-state="clean"] { color: var(--publish-check-clean); }
+#mdpress-publish-check-status[data-state="error"],
+#mdpress-publish-check-issues [data-severity="error"] .publish-check-severity { color: var(--publish-check-error); }
+#mdpress-publish-check-status[data-state="warning"],
+#mdpress-publish-check-issues [data-severity="warning"] .publish-check-severity { color: var(--publish-check-warning); }
+
+#mdpress-publish-check-issues { list-style: none; margin: 0; padding: 0; }
+
+#mdpress-publish-check-issues li {
+  border-top: 1px solid var(--reader-line, #d8dfe6);
+  padding: .7rem 1.1rem;
+  overflow-wrap: anywhere;
+}
+
+#mdpress-publish-check-issues p { margin: .1rem 0; }
+#mdpress-publish-check-issues .publish-check-severity { font-size: .78rem; font-weight: 650; }
+#mdpress-publish-check-issues .publish-check-source { font: .78rem/1.55 ui-monospace, monospace; }
+#mdpress-publish-check-issues a { color: var(--reader-link, #2b5388); text-decoration: underline; }
+#mdpress-publish-check-issues span.publish-check-source { color: var(--reader-muted, #566575); }
+
+#mdpress-publish-check-dialog footer { justify-content: flex-end; }
+#mdpress-publish-check-dialog button[aria-disabled="true"] { opacity: .55; cursor: default; }
+
+@media (max-width: 600px) {
+  #mdpress-publish-check-trigger:not(.publish-check-floating) { padding-inline: .4rem; }
+  #mdpress-publish-check-trigger:not(.publish-check-floating) span { display: none; }
+  #mdpress-publish-check-trigger, #mdpress-publish-check-dialog button { min-height: 36px; }
+}
+
+@media print {
+  #mdpress-publish-check-trigger, #mdpress-publish-check-dialog { display: none !important; }
+  #mdpress-publish-check-dialog::backdrop { display: none; }
+}

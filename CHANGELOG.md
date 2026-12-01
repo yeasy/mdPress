@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- Check saved Markdown for missing images, broken chapter references, and unlisted chapters from the local preview. Open affected chapters from the results and run the check again after saving fixes.
+
 - Opt in to in-place Markdown editing with `mdpress serve --edit`. Save a section and review the rebuilt preview at the same heading. Draft recovery and revision checks protect edits when another editor changes the source file.
 
 - Generated reading sites preview internal links and answer citations in place. Chapters list incoming references with the source section and surrounding text.

@@ -73,6 +73,9 @@ type validateResult struct {
 	OK      bool   `json:"ok"`                // Whether the check passed.
 	Warning bool   `json:"warning,omitempty"` // True for non-fatal warnings (OK is also true).
 	Message string `json:"message"`           // Human-readable description.
+
+	file string
+	line int
 }
 
 // executeValidate runs the full validation flow.
@@ -89,23 +92,19 @@ func executeValidate(ctx context.Context, targetDir string) error {
 		return finalizeValidate(run.results, true, 0)
 	}
 
-	flatChapters := config.FlattenChapters(cfg.Chapters)
-	run.checkRequiredFields(cfg)
-	run.checkChapterFiles(cfg, flatChapters)
-	run.checkReferencedAssets(cfg)
-	run.checkImageReferences(cfg, flatChapters)
+	chapterCount := run.checkConfiguredFiles(cfg)
 
 	// Print progress so far before the slow content validation step.
 	printedSoFar := 0
 	if !quiet {
 		printResults(run.results)
 		printedSoFar = len(run.results)
-		fmt.Printf("\n  Validating chapter content (%d files)...\n", len(flatChapters))
+		fmt.Printf("\n  Validating chapter content (%d files)...\n", chapterCount)
 	}
 
-	chapterAnchors := run.checkChapterContent(cfg)
-	run.checkMarkdownLinks(cfg, chapterAnchors)
-	run.checkOrphanFiles(cfg)
+	if err := run.checkConfiguredContent(ctx, cfg); err != nil {
+		return err
+	}
 	run.detectSpecialFiles(configPath)
 
 	return finalizeValidate(run.results, run.hasError, printedSoFar)
@@ -122,12 +121,47 @@ func (v *validationRun) pass(format string, args ...any) {
 }
 
 func (v *validationRun) warn(format string, args ...any) {
-	v.results = append(v.results, validateResult{OK: true, Warning: true, Message: fmt.Sprintf(format, args...)})
+	v.warnAt("", 0, format, args...)
+}
+
+func (v *validationRun) warnAt(file string, line int, format string, args ...any) {
+	v.results = append(v.results, validateResult{OK: true, Warning: true, Message: fmt.Sprintf(format, args...), file: file, line: line})
 }
 
 func (v *validationRun) fail(format string, args ...any) {
-	v.results = append(v.results, validateResult{OK: false, Message: fmt.Sprintf(format, args...)})
+	v.failAt("", 0, format, args...)
+}
+
+func (v *validationRun) failAt(file string, line int, format string, args ...any) {
+	v.results = append(v.results, validateResult{Message: fmt.Sprintf(format, args...), file: file, line: line})
 	v.hasError = true
+}
+
+// The CLI prints progress between the two phases; the preview runs both
+// without printing or writing a report.
+func (v *validationRun) checkConfiguredFiles(cfg *config.BookConfig) int {
+	flatChapters := config.FlattenChapters(cfg.Chapters)
+	v.checkRequiredFields(cfg)
+	v.checkChapterFiles(cfg, flatChapters)
+	v.checkReferencedAssets(cfg)
+	v.checkImageReferences(cfg, flatChapters)
+	return len(flatChapters)
+}
+
+func (v *validationRun) checkConfiguredContent(ctx context.Context, cfg *config.BookConfig) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	chapterAnchors := v.checkChapterContent(ctx, cfg)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.checkMarkdownLinks(cfg, chapterAnchors)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	v.checkOrphanFiles(cfg)
+	return ctx.Err()
 }
 
 // loadConfig resolves the project the way build does — an explicit --config
@@ -172,14 +206,20 @@ func (v *validationRun) loadConfig(ctx context.Context, targetDir string) (*conf
 		return nil, "", nil
 	}
 	v.pass("Config syntax is valid")
-	// Unknown keys parse fine but are dropped on load, so without this the
-	// report says the project is healthy while the setting does nothing.
-	if data, readErr := os.ReadFile(configPath); readErr == nil { //nolint:gosec // G304: path the user asked us to validate
+	v.checkUnknownConfigKeys(configPath)
+	return cfg, configPath, nil
+}
+
+// Unknown keys parse fine but are dropped on load.
+func (v *validationRun) checkUnknownConfigKeys(configPath string) {
+	if configPath == "" {
+		return
+	}
+	if data, err := utils.ReadFile(configPath); err == nil {
 		for _, key := range config.FindUnknownKeys(data) {
-			v.warn("Unknown config key %q — ignored (%s)", key.Path, key.Hint())
+			v.warnAt(filepath.Base(configPath), 0, "Unknown config key %q — ignored (%s)", key.Path, key.Hint())
 		}
 	}
-	return cfg, configPath, nil
 }
 
 // checkRequiredFields reports the book title, author and chapter list.
@@ -218,7 +258,7 @@ func (v *validationRun) checkChapterFiles(cfg *config.BookConfig, flatChapters [
 	for _, ch := range flatChapters {
 		key := linkrewrite.NormalizePath(ch.File)
 		if previous, seen := firstListing[key]; seen {
-			v.warn("Duplicate chapter entry: %s is listed more than once (as %q and %q) — only one of them will be built", ch.File, previous, ch.Title)
+			v.warnAt(ch.File, 0, "Duplicate chapter entry: %s is listed more than once (as %q and %q) — only one of them will be built", ch.File, previous, ch.Title)
 		} else {
 			firstListing[key] = ch.Title
 		}
@@ -226,7 +266,7 @@ func (v *validationRun) checkChapterFiles(cfg *config.BookConfig, flatChapters [
 		if utils.FileExists(cfg.ResolvePath(ch.File)) {
 			v.pass("Chapter file found: %s", ch.File)
 		} else {
-			v.fail("Chapter file not found: %s", ch.File)
+			v.failAt(ch.File, 0, "Chapter file not found: %s", ch.File)
 		}
 	}
 }
@@ -237,7 +277,7 @@ func (v *validationRun) checkReferencedAssets(cfg *config.BookConfig) {
 		if utils.FileExists(cfg.ResolvePath(cfg.Book.Cover.Image)) {
 			v.pass("Cover image found: %s", cfg.Book.Cover.Image)
 		} else {
-			v.fail("Cover image not found: %s", cfg.Book.Cover.Image)
+			v.failAt(cfg.Book.Cover.Image, 0, "Cover image not found: %s", cfg.Book.Cover.Image)
 		}
 	}
 
@@ -245,7 +285,7 @@ func (v *validationRun) checkReferencedAssets(cfg *config.BookConfig) {
 		if utils.FileExists(cfg.ResolvePath(cfg.Style.CustomCSS)) {
 			v.pass("Custom CSS found: %s", cfg.Style.CustomCSS)
 		} else {
-			v.fail("Custom CSS not found: %s", cfg.Style.CustomCSS)
+			v.failAt(cfg.Style.CustomCSS, 0, "Custom CSS not found: %s", cfg.Style.CustomCSS)
 		}
 	}
 }
@@ -260,12 +300,13 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 		if !utils.FileExists(filePath) {
 			continue
 		}
-		images, err := extractImagePaths(filePath)
+		images, err := scanImageReferences(filePath)
 		if err != nil {
 			continue
 		}
 		chapterDir := filepath.Dir(filePath)
-		for _, img := range images {
+		for _, image := range images {
+			img := image.path
 			// Skip remote URLs.
 			if utils.IsRemoteURL(img) {
 				continue
@@ -278,7 +319,7 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 				imgPath = cfg.ResolvePath(img)
 			}
 			if !utils.FileExists(imgPath) {
-				v.fail("Image not found: %s (referenced from %s)", img, ch.File)
+				v.failAt(ch.File, image.line, "Image not found: %s (referenced from %s)", img, ch.File)
 				imageErrors++
 			}
 		}
@@ -291,8 +332,8 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 // checkChapterContent parses every chapter and reports numbering, title and
 // Mermaid problems. It returns the heading ids each chapter publishes, for the
 // link check.
-func (v *validationRun) checkChapterContent(cfg *config.BookConfig) map[string]map[string]struct{} {
-	contentIssues, contentWarnings, chapterAnchors, contentErr := validateChapterContentAndSequence(cfg)
+func (v *validationRun) checkChapterContent(ctx context.Context, cfg *config.BookConfig) map[string]map[string]struct{} {
+	contentIssues, contentWarnings, chapterAnchors, contentErr := inspectChapterContent(ctx, cfg)
 	switch {
 	case contentErr != nil:
 		v.fail("Content validation failed: %v", contentErr)
@@ -303,10 +344,10 @@ func (v *validationRun) checkChapterContent(cfg *config.BookConfig) map[string]m
 			v.pass("Chapter numbering and Mermaid checks passed")
 		}
 		for _, issue := range contentIssues {
-			v.fail("%s", issue)
+			v.failAt(issue.file, issue.line, "%s", issue.message)
 		}
 		for _, warning := range contentWarnings {
-			v.warn("%s", warning)
+			v.warnAt(warning.file, warning.line, "%s", warning.message)
 		}
 	}
 	return chapterAnchors
@@ -323,13 +364,13 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 		v.pass("Markdown chapter link and anchor check passed")
 	default:
 		for _, item := range unresolvedLinks {
-			v.fail("Markdown link target is outside the build graph: %s (referenced from %s)", item.Target, item.Source)
+			v.failAt(item.Source, item.Line, "Markdown link target is outside the build graph: %s (referenced from %s)", item.Target, item.Source)
 		}
 		// A dead #fragment still renders as a working-looking link; it just
 		// lands the reader at the top of the page. Report it, but as a
 		// warning: raw HTML and plugins can inject ids mdpress cannot see.
 		for _, item := range deadAnchors {
-			v.warn("Link anchor not found in %s: %s (referenced from %s)", item.Target, item.Link, item.Source)
+			v.warnAt(item.Source, item.Line, "Link anchor not found in %s: %s (referenced from %s)", item.Target, item.Link, item.Source)
 		}
 	}
 }
@@ -348,7 +389,7 @@ func (v *validationRun) checkOrphanFiles(cfg *config.BookConfig) {
 		shown = shown[:orphanListLimit]
 	}
 	for _, orphan := range shown {
-		v.warn("Markdown file is in no chapter list and will not be built: %s", orphan)
+		v.warnAt(orphan, 0, "Markdown file is in no chapter list and will not be built: %s", orphan)
 	}
 	if len(orphans) > len(shown) {
 		v.warn("... and %d more Markdown file(s) in no chapter list", len(orphans)-len(shown))
@@ -410,6 +451,20 @@ func printResults(results []validateResult, skipFirst ...int) {
 
 // extractImagePaths extracts image references from a Markdown file.
 func extractImagePaths(filePath string) ([]string, error) {
+	images, err := scanImageReferences(filePath)
+	var paths []string
+	for _, image := range images {
+		paths = append(paths, image.path)
+	}
+	return paths, err
+}
+
+type imageReference struct {
+	path string
+	line int
+}
+
+func scanImageReferences(filePath string) ([]imageReference, error) {
 	lines, err := readMarkdownLines(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read image path file: %w", err)
@@ -420,9 +475,9 @@ func extractImagePaths(filePath string) ([]string, error) {
 	// Match HTML img tags: <img src="path">
 	htmlImgRegex := htmlImgSrcPattern
 
-	var images []string
+	var images []imageReference
 	var fences fenceTracker
-	for _, rawLine := range lines {
+	for i, rawLine := range lines {
 		// Examples inside code fences are not real references.
 		line := scannableLine(rawLine, &fences)
 		if line == "" {
@@ -442,7 +497,7 @@ func extractImagePaths(filePath string) ([]string, error) {
 				if decoded, err := url.PathUnescape(imgPath); err == nil {
 					imgPath = decoded
 				}
-				images = append(images, imgPath)
+				images = append(images, imageReference{path: imgPath, line: i + 1})
 			}
 		}
 
@@ -455,7 +510,7 @@ func extractImagePaths(filePath string) ([]string, error) {
 				if decoded, err := url.PathUnescape(imgPath); err == nil {
 					imgPath = decoded
 				}
-				images = append(images, imgPath)
+				images = append(images, imageReference{path: imgPath, line: i + 1})
 			}
 		}
 	}
@@ -481,6 +536,7 @@ func readMarkdownLines(filePath string) ([]string, error) {
 type unresolvedMarkdownLink struct {
 	Source string
 	Target string
+	Line   int `json:"-"` // Used by preview; keep the doctor JSON format stable.
 }
 
 // deadAnchorLink is a link whose file resolves but whose #fragment does not
@@ -489,6 +545,7 @@ type deadAnchorLink struct {
 	Source string // chapter the link was written in
 	Link   string // the link exactly as written, e.g. "guide.md#setup" or "#setup"
 	Target string // chapter the fragment was looked up in
+	Line   int
 }
 
 // findUnresolvedMarkdownLinks reports only the link-target half of the check.
@@ -557,6 +614,7 @@ func findMarkdownLinkIssues(cfg *config.BookConfig, anchorsByChapter map[string]
 					unresolved = append(unresolved, unresolvedMarkdownLink{
 						Source: ch.File,
 						Target: link.Target,
+						Line:   link.Line,
 					})
 					continue
 				}
@@ -575,6 +633,7 @@ func findMarkdownLinkIssues(cfg *config.BookConfig, anchorsByChapter map[string]
 				Source: ch.File,
 				Link:   link.Raw,
 				Target: targetPath,
+				Line:   link.Line,
 			})
 		}
 	}
@@ -590,7 +649,8 @@ type markdownLinkRef struct {
 	// Fragment is the anchor id without the leading "#", or "" when absent.
 	Fragment string
 	// Raw is the link as it appears in the source, for diagnostics.
-	Raw string
+	Raw  string
+	Line int
 }
 
 // markdownRefs is everything one pass over a chapter file collects: the links
@@ -613,7 +673,7 @@ func scanMarkdownRefs(filePath string) (markdownRefs, error) {
 
 	var refs markdownRefs
 	var fences fenceTracker
-	for _, rawLine := range lines {
+	for i, rawLine := range lines {
 		// Examples inside code fences are not real references.
 		line := scannableLine(rawLine, &fences)
 		if line == "" {
@@ -629,6 +689,7 @@ func scanMarkdownRefs(filePath string) (markdownRefs, error) {
 				continue
 			}
 			if ref, ok := parseMarkdownLinkRef(line[m[4]:m[5]]); ok {
+				ref.Line = i + 1
 				refs.Links = append(refs.Links, ref)
 			}
 		}
@@ -639,6 +700,7 @@ func scanMarkdownRefs(filePath string) (markdownRefs, error) {
 				continue
 			}
 			if ref, ok := parseMarkdownLinkRef(m[1]); ok {
+				ref.Line = i + 1
 				refs.Links = append(refs.Links, ref)
 			}
 		}
@@ -694,12 +756,33 @@ func parseMarkdownLinkRef(raw string) (markdownLinkRef, bool) {
 	return markdownLinkRef{Target: target, Fragment: fragment, Raw: trimmed}, true
 }
 
-// validateChapterContentAndSequence parses every chapter once. Besides the
-// issues and warnings it reports, it hands back the heading ids each chapter
-// will publish, keyed by normalized chapter path, so the link check can tell a
-// live #fragment from a dead one without parsing the book a second time.
-func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string, warnings []string, headingIDs map[string]map[string]struct{}, err error) {
-	issues = validateChapterSequence(cfg.Chapters)
+type chapterValidationFinding struct {
+	file    string
+	line    int
+	message string
+}
+
+func chapterFindingAt(file string, line int, format string, args ...any) chapterValidationFinding {
+	return chapterValidationFinding{file: file, line: line, message: fmt.Sprintf(format, args...)}
+}
+
+func validationMessages(findings []chapterValidationFinding) []string {
+	var messages []string
+	for _, item := range findings {
+		messages = append(messages, item.message)
+	}
+	return messages
+}
+
+func validateChapterContentAndSequence(cfg *config.BookConfig) ([]string, []string, map[string]map[string]struct{}, error) {
+	issues, warnings, headingIDs, err := inspectChapterContent(context.Background(), cfg)
+	return validationMessages(issues), validationMessages(warnings), headingIDs, err
+}
+
+// inspectChapterContent parses every chapter once and collects its published
+// heading IDs, so the link check can verify fragments without parsing it again.
+func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues []chapterValidationFinding, warnings []chapterValidationFinding, headingIDs map[string]map[string]struct{}, err error) {
+	issues = inspectChapterSequence(cfg.Chapters)
 	// The same reader and parser the build uses: a chapter validate parsed
 	// differently (raw CR line endings, unexpanded {{ book.version }}, other
 	// parser options) produced heading ids the published page does not have,
@@ -717,13 +800,17 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 	defer diagrams.close()
 
 	for chapterIndex, flat := range flattenChaptersWithDepth(cfg.Chapters) {
-		doc, loadErr := chapters.Load(cfg.ResolvePath(flat.Def.File), flat.Def.File)
+		if err := ctx.Err(); err != nil {
+			return issues, warnings, headingIDs, err
+		}
+		file := flat.Def.File
+		doc, loadErr := chapters.Load(cfg.ResolvePath(file), file)
 		if loadErr != nil {
 			return issues, warnings, headingIDs, loadErr
 		}
 		htmlContent, headings, diagnostics := doc.HTML, doc.Headings, doc.Diagnostics
-		if _, err := attachment.Rewrite(htmlContent, cfg.BaseDir(), filepath.Dir(flat.Def.File), attachmentFormat, nil); err != nil {
-			issues = append(issues, fmt.Sprintf("%s: %v", flat.Def.File, err))
+		if _, err := attachment.Rewrite(htmlContent, cfg.BaseDir(), filepath.Dir(file), attachmentFormat, nil); err != nil {
+			issues = append(issues, chapterFindingAt(file, 0, "%s: %v", file, err))
 		}
 
 		ids := make(map[string]struct{}, len(headings))
@@ -732,7 +819,7 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 				ids[h.ID] = struct{}{}
 			}
 		}
-		headingIDs[linkrewrite.NormalizePath(flat.Def.File)] = ids
+		headingIDs[linkrewrite.NormalizePath(file)] = ids
 
 		// The build silently drops a chapter that renders to nothing — no
 		// page, no sidebar entry — and the only trace is a WARN in the build
@@ -741,11 +828,11 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 		// has to read build logs. Test emptiness exactly the way
 		// cmd/chapter_pipeline.go does so the two cannot drift apart.
 		if htmlContent == "" {
-			issues = append(issues, fmt.Sprintf("Empty chapter %s: it has no content, so it produces no page and no navigation entry", flat.Def.File))
+			issues = append(issues, chapterFindingAt(file, 0, "Empty chapter %s: it has no content, so it produces no page and no navigation entry", file))
 		}
 
 		if diag := validateChapterTitleSequence(flat.Def.Title, headings); diag != nil {
-			issues = append(issues, fmt.Sprintf("Chapter title numbering mismatch: %s (rule=%s)", flat.Def.File, diag.Rule))
+			issues = append(issues, chapterFindingAt(file, diag.Line, "Chapter title numbering mismatch: %s (rule=%s)", file, diag.Rule))
 		}
 
 		// A SUMMARY title differing from the file's first heading is not
@@ -758,35 +845,44 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 		for _, diag := range diagnostics {
 			switch {
 			case strings.HasPrefix(diag.Rule, "mermaid-"):
-				issues = append(issues, fmt.Sprintf("Mermaid issue in %s at %d:%d: %s", flat.Def.File, diag.Line, diag.Column, diag.Message))
+				issues = append(issues, chapterFindingAt(file, diag.Line, "Mermaid issue in %s at %d:%d: %s", file, diag.Line, diag.Column, diag.Message))
 			case diag.Rule == "unclosed-code-fence":
 				// Silently swallows the rest of the chapter, so it belongs in
 				// the report a user runs precisely to catch that.
-				issues = append(issues, fmt.Sprintf("Unclosed code block in %s at %d:%d: %s", flat.Def.File, diag.Line, diag.Column, diag.Message))
+				issues = append(issues, chapterFindingAt(file, diag.Line, "Unclosed code block in %s at %d:%d: %s", file, diag.Line, diag.Column, diag.Message))
 			case diag.Rule == "gitbook-tag":
 				// The tag reaches the reader as literal text. The build warned
 				// about it while validate stayed silent, so the CI gate passed
 				// a manual whose mis-nested fences had left one exposed.
-				warnings = append(warnings, fmt.Sprintf("GitBook tag in %s at %d:%d: %s", flat.Def.File, diag.Line, diag.Column, diag.Message))
+				warnings = append(warnings, chapterFindingAt(file, diag.Line, "GitBook tag in %s at %d:%d: %s", file, diag.Line, diag.Column, diag.Message))
 			}
 		}
 		if markdown.NeedsMermaid(htmlContent) {
-			issues = append(issues, diagrams.check(context.Background(), htmlContent, chapterIndex, flat.Def.File)...)
+			for _, issue := range diagrams.check(ctx, htmlContent, chapterIndex, file) {
+				issues = append(issues, chapterValidationFinding{file: file, message: issue})
+			}
 		}
 		plantUMLDiagrams += plantuml.CountDiagrams(htmlContent)
 	}
+	if err := ctx.Err(); err != nil {
+		return issues, warnings, headingIDs, err
+	}
 	if msg := plantUMLAvailabilityWarning(cfg, plantUMLDiagrams); msg != "" {
-		warnings = append(warnings, msg)
+		warnings = append(warnings, chapterValidationFinding{message: msg})
 	}
 	if msg := diagrams.warning(); msg != "" {
-		warnings = append(warnings, msg)
+		warnings = append(warnings, chapterValidationFinding{message: msg})
 	}
 
 	return issues, warnings, headingIDs, nil
 }
 
 func validateChapterSequence(chapters []config.ChapterDef) []string {
-	var issues []string
+	return validationMessages(inspectChapterSequence(chapters))
+}
+
+func inspectChapterSequence(chapters []config.ChapterDef) []chapterValidationFinding {
+	var issues []chapterValidationFinding
 	var walk func([]config.ChapterDef, int)
 	walk = func(items []config.ChapterDef, depth int) {
 		prevSeq := []int(nil)
@@ -800,7 +896,7 @@ func validateChapterSequence(chapters []config.ChapterDef) []string {
 					expected := append([]int(nil), prevSeq...)
 					expected[len(expected)-1]++
 					if !slices.Equal(expected, seq) {
-						issues = append(issues, fmt.Sprintf("Chapter sequence gap or mismatch at depth %d: expected %s after %q, got %q",
+						issues = append(issues, chapterFindingAt(ch.File, 0, "Chapter sequence gap or mismatch at depth %d: expected %s after %q, got %q",
 							depth, formatSequenceParts(expected), prevTitle, ch.Title))
 					}
 				}

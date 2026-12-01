@@ -460,7 +460,8 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	}
 
 	generate := func(dir string) error {
-		return generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown)
+		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown)
+		return err
 	}
 
 	// When the site shares its directory with other output files (an explicit

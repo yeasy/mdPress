@@ -187,10 +187,9 @@ mdpress serve
     file: field-notes.md
 ```
 
-保存配置后，在预览侧栏打开「现场笔记」。按 Ctrl+C 停止预览，然后检查是否有遗漏的章节，再导出单文件 HTML：
+保存配置后，在预览侧栏打开「现场笔记」。点击页面顶部的 **发布检查**，查看是否有漏登的章节、缺失的图片或失效的章节链接。修复后可在预览中复查，再导出单文件 HTML。[发布检查用法](docs/manual/zh/guide/live-preview.md#发布前检查)
 
 ```bash
-mdpress validate --strict
 mdpress build --format html
 ```
 
