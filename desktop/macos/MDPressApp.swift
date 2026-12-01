@@ -93,6 +93,14 @@ private final class Workspace: ObservableObject {
     @Published private(set) var activity: String?
     @Published private(set) var problem: Problem?
     @Published private(set) var output: URL?
+    @Published private(set) var recentBooks: [RecentBook] = []
+    @Published private(set) var missingBook: RecentBook?
+    @Published var confirmingClearHistory = false
+
+    private(set) var readingPosition: ReadingPosition?
+    private var history = ReadingHistory()
+    private var activeBookID: UUID?
+    private var didCheckLaunch = false
 
     let readerActions = ReaderActions()
 
@@ -105,7 +113,12 @@ private final class Workspace: ObservableObject {
     private var operationTask: Task<Void, Never>?
     private var whenFinished: (() -> Void)?
 
+    init() {
+        recentBooks = history.books
+    }
+
     var canChooseBook: Bool { activity == nil && !choosingFormat }
+    var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
     var canExport: Bool { preview != nil && canChooseBook }
     var canUseReader: Bool { preview != nil && !choosingFormat }
 
@@ -118,28 +131,79 @@ private final class Workspace: ObservableObject {
         return words("No folder selected", "尚未选择文件夹")
     }
 
+    func resumeOnLaunch() {
+        guard !didCheckLaunch else { return }
+        didCheckLaunch = true
+        guard preview == nil, let last = history.latest,
+              UserDefaults.standard.object(forKey: "resumeLastBook") as? Bool ?? true else { return }
+        openRecent(last)
+    }
+
     func chooseManuscript() {
+        if let url = chooseFolder(relocating: nil) { openManuscript(url) }
+    }
+
+    func openRecent(_ book: RecentBook) {
+        guard canChooseBook, book.id != activeBookID else { return }
+        if let url = history.resolve(book) {
+            openManuscript(url, replacing: book.id)
+        } else {
+            output = nil
+            problem = nil
+            missingBook = book
+        }
+    }
+
+    func locateRecent(_ book: RecentBook) {
+        if let url = chooseFolder(relocating: book) { openManuscript(url, replacing: book.id) }
+    }
+
+    func removeRecent(_ book: RecentBook) {
+        history.remove(book.id)
+        recentBooks = history.books
+        if activeBookID == book.id { activeBookID = nil }
+        if missingBook?.id == book.id { missingBook = nil }
+    }
+
+    func clearRecent() {
+        history.clear()
+        activeBookID = nil
+        recentBooks = history.books
+        missingBook = nil
+    }
+
+    func rememberPosition(_ position: ReadingPosition, in directory: URL) {
+        guard directory == preview, let activeBookID else { return }
+        history.savePosition(position, for: activeBookID)
+    }
+
+    private func chooseFolder(relocating book: RecentBook?) -> URL? {
+        guard canChooseBook else { return nil }
         let panel = NSOpenPanel()
         panel.title = words("Choose your manuscript folder", "选择书稿文件夹")
-        panel.message = words("Choose the folder that contains your Markdown (.md) files.", "请选择存放 Markdown（.md）文件的文件夹。")
+        if let book {
+            panel.message = words("Choose the new folder for “\(book.name)”.", "请选择《\(book.name)》的新位置。")
+        } else {
+            panel.message = words("Choose the folder that contains your Markdown (.md) files.", "请选择存放 Markdown（.md）文件的文件夹。")
+        }
         panel.prompt = words("Choose Folder", "选择文件夹")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         if let manuscript, !isUsingSample { panel.directoryURL = manuscript.deletingLastPathComponent() }
-        if panel.runModal() == .OK, let url = panel.url { openManuscript(url) }
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
     func useSample() {
         if let sample {
-            openManuscript(sample)
+            openManuscript(sample, remember: false)
             return
         }
         perform(words("Preparing the sample book…", "正在准备示例书…"), reading: true) {
             let folder = try DesktopExport.scratchFolder()
             do {
                 let sample = try await self.engine.makeSample(in: folder)
-                try await self.loadPreview(for: sample)
+                try await self.loadPreview(for: sample, remember: false, replacing: nil)
                 self.sampleFolder = folder
                 self.sample = sample
             } catch {
@@ -187,6 +251,7 @@ private final class Workspace: ObservableObject {
     func dismissNotice() {
         problem = nil
         output = nil
+        missingBook = nil
     }
 
     var canCancel: Bool { operationTask?.isCancelled == false }
@@ -199,8 +264,22 @@ private final class Workspace: ObservableObject {
     }
 
     func finishBeforeQuitting(_ action: @escaping () -> Void) {
-        whenFinished = action
-        cancel()
+        let finish: () -> Void = {
+            guard let directory = self.preview, self.activeBookID != nil else {
+                action()
+                return
+            }
+            self.readerActions.capturePosition { position in
+                if let position { self.rememberPosition(position, in: directory) }
+                action()
+            }
+        }
+        if activity == nil {
+            finish()
+        } else {
+            whenFinished = finish
+            cancel()
+        }
     }
 
     func removeTemporaryBooks() {
@@ -208,17 +287,37 @@ private final class Workspace: ObservableObject {
         if let preview { removePreview(preview) }
     }
 
-    private func openManuscript(_ url: URL) {
-        perform(words("Opening the book…", "正在打开书稿…"), reading: true) {
-            try await self.loadPreview(for: url)
+    private func openManuscript(_ url: URL, remember: Bool = true, replacing bookID: UUID? = nil) {
+        guard canChooseBook else { return }
+        let status = bookID == nil ? words("Opening the book…", "正在打开书稿…")
+            : words("Resuming reading…", "正在恢复阅读…")
+        perform(status, reading: true) {
+            try await self.loadPreview(for: url, remember: remember, replacing: bookID)
         }
     }
 
-    private func loadPreview(for manuscript: URL) async throws {
+    private func loadPreview(for manuscript: URL, remember: Bool, replacing bookID: UUID?) async throws {
+        let rendered = try await engine.makePreview(book: manuscript)
+        var installed = false
+        defer { if !installed { removePreview(rendered) } }
+        await saveCurrentPosition()
+        try Task.checkCancellation()
+
         let previous = preview
-        preview = try await engine.makePreview(book: manuscript)
+        let book = remember ? history.recordOpening(manuscript, replacing: bookID) : nil
+        activeBookID = book?.id
+        readingPosition = book?.position
+        recentBooks = history.books
         self.manuscript = manuscript
+        preview = rendered
+        installed = true
         if let previous { removePreview(previous) }
+    }
+
+    private func saveCurrentPosition() async {
+        guard let directory = preview, activeBookID != nil,
+              let position = await readerActions.capturePosition() else { return }
+        rememberPosition(position, in: directory)
     }
 
     private func removePreview(_ url: URL) {
@@ -230,6 +329,7 @@ private final class Workspace: ObservableObject {
         activity = status
         output = nil
         problem = nil
+        missingBook = nil
         operationTask = Task {
             do {
                 try await operation()
@@ -250,13 +350,31 @@ private final class Workspace: ObservableObject {
 @MainActor
 private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace?
+    private var quitDeadline: Timer?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let workspace, workspace.activity != nil else { return .terminateNow }
-        workspace.finishBeforeQuitting { sender.reply(toApplicationShouldTerminate: true) }
+        guard let workspace, workspace.shouldFinishBeforeQuitting else { return .terminateNow }
+        // AppKit waits in modal mode. A stalled WebKit process must never prevent Quit.
+        let deadline = Timer(timeInterval: 0.75, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.completeQuit(sender) }
+        }
+        quitDeadline = deadline
+        RunLoop.main.add(deadline, forMode: .modalPanel)
+        workspace.finishBeforeQuitting { [weak self] in
+            RunLoop.main.perform(inModes: [.modalPanel]) {
+                MainActor.assumeIsolated { self?.completeQuit(sender) }
+            }
+        }
         return .terminateLater
+    }
+
+    private func completeQuit(_ sender: NSApplication) {
+        guard let quitDeadline else { return }
+        quitDeadline.invalidate()
+        self.quitDeadline = nil
+        sender.reply(toApplicationShouldTerminate: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -270,6 +388,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canChooseBook: Bool
     let canExport: Bool
     let canUseReader: Bool
+    let recentBooks: [RecentBook]
 }
 
 extension FocusedValues {
@@ -290,16 +409,16 @@ private struct WorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let preview = workspace.preview {
-                LocalBookReader(directory: preview, actions: workspace.readerActions).id(preview)
-                if workspace.activity != nil || workspace.problem != nil || workspace.output != nil {
+                LocalBookReader(directory: preview, actions: workspace.readerActions,
+                                position: workspace.readingPosition,
+                                onPositionChange: { workspace.rememberPosition($0, in: preview) })
+                    .id(preview)
+                if workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
                     Divider()
                     notice.padding(.horizontal, 20).padding(.vertical, 13)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 24) {
-                    welcomeView
-                    notice
-                }
+                welcomeView
                 .padding(28)
                 .frame(maxWidth: 510, alignment: .leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -310,10 +429,18 @@ private struct WorkspaceView: View {
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
         .toolbar { readerToolbar }
         .focusedSceneValue(\.readerMenuState, ReaderMenuState(
-            canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader
+            canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader,
+            recentBooks: workspace.recentBooks
         ))
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
             exportOptions
+        }
+        .alert(words("Clear Reading History?", "清空阅读记录？"), isPresented: $workspace.confirmingClearHistory) {
+            Button(words("Cancel", "取消"), role: .cancel) {}
+            Button(words("Clear History", "清空记录"), role: .destructive, action: workspace.clearRecent)
+        } message: {
+            Text(words("This removes the recent books list and their saved reading positions.",
+                       "这会清空最近打开的书目及其保存的阅读位置。"))
         }
     }
 
@@ -389,6 +516,8 @@ private struct WorkspaceView: View {
                 Button(words("Cancel", "取消"), action: workspace.cancel)
                     .disabled(!workspace.canCancel)
             }
+        } else if let missingBook = workspace.missingBook {
+            missingBookNotice(missingBook)
         } else if let problem = workspace.problem {
             problemView(problem)
         } else if let output = workspace.output {
@@ -407,24 +536,97 @@ private struct WorkspaceView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    heading(words("Open a Manuscript", "打开书稿"))
-                    Text(words("Choose a folder with Markdown (.md) files and start reading here.",
-                               "选择存放 Markdown（.md）文件的文件夹，在这里开始阅读。"))
-                        .foregroundStyle(.primary.opacity(0.78))
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let book = workspace.recentBooks.first {
+                        heading(book.name)
+                            .lineLimit(2)
+                        if let chapter = book.position?.chapterTitle {
+                            Text(chapter)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    } else {
+                        heading(words("Open a Manuscript", "打开书稿"))
+                        Text(words("Choose a folder with Markdown (.md) files and start reading here.",
+                                   "选择存放 Markdown（.md）文件的文件夹，在这里开始阅读。"))
+                            .foregroundStyle(.primary.opacity(0.78))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
+            if workspace.missingBook != nil { notice }
+
             HStack(spacing: 12) {
-                Button(words("Choose Manuscript Folder…", "选择书稿文件夹…"), action: workspace.chooseManuscript)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                sampleButton
-                    .buttonStyle(.borderless)
-                    .tint(Color(nsColor: .linkColor))
+                if let book = workspace.recentBooks.first, workspace.missingBook?.id != book.id {
+                    Button(words("Continue Reading", "继续阅读")) { workspace.openRecent(book) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+                if workspace.recentBooks.isEmpty {
+                    chooseManuscriptButton
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                    sampleButton
+                        .buttonStyle(.borderless)
+                        .tint(Color(nsColor: .linkColor))
+                } else {
+                    chooseManuscriptButton
+                }
             }
             .controlSize(.large)
-            .disabled(workspace.activity != nil)
+            .disabled(!workspace.canChooseBook)
+
+            if workspace.missingBook == nil { notice }
+
+            if workspace.recentBooks.count > 1 {
+                Divider()
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(words("Recently Opened", "最近打开"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(workspace.recentBooks.dropFirst().prefix(3)) { book in
+                        Button { workspace.openRecent(book) } label: {
+                            Label(recentBookLabel(book, among: workspace.recentBooks), systemImage: "book")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .disabled(!workspace.canChooseBook)
+            }
+        }
+    }
+
+    private var chooseManuscriptButton: some View {
+        Button(words("Choose Manuscript Folder…", "选择书稿文件夹…"), action: workspace.chooseManuscript)
+    }
+
+    private func missingBookNotice(_ book: RecentBook) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(words("Couldn’t find “\(book.name)”", "找不到《\(book.name)》"), systemImage: "folder.badge.questionmark")
+                    .font(.headline)
+                if workspace.preview != nil {
+                    Spacer()
+                    Button(action: workspace.dismissNotice) {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(words("Dismiss", "关闭提示"))
+                }
+            }
+            Text(words("If the folder moved or its drive is disconnected, you can locate it and continue reading.",
+                       "书稿移位或所在磁盘断开时，可以定位文件夹后继续阅读。"))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(words("Locate Manuscript…", "定位书稿…")) { workspace.locateRecent(book) }
+                    .buttonStyle(.borderedProminent)
+                Button(words("Remove from History", "移除记录")) { workspace.removeRecent(book) }
+                    .buttonStyle(.borderless)
+            }
         }
     }
 
@@ -495,6 +697,11 @@ private struct WorkspaceView: View {
 
 }
 
+private func recentBookLabel(_ book: RecentBook, among books: [RecentBook]) -> String {
+    books.contains { $0.id != book.id && $0.name == book.name }
+        ? "\(book.name) (\(book.parentName))" : book.name
+}
+
 private struct ReaderCommands: Commands {
     let workspace: Workspace
     @FocusedValue(\.readerMenuState) private var menuState
@@ -507,6 +714,24 @@ private struct ReaderCommands: Commands {
             Button(words("Open Manuscript…", "打开书稿…")) { workspace.chooseManuscript() }
                 .keyboardShortcut("o")
                 .disabled(menuState?.canChooseBook != true)
+
+            if let recentBooks = menuState?.recentBooks, !recentBooks.isEmpty {
+                Menu(words("Open Recent", "最近打开")) {
+                    ForEach(recentBooks) { book in
+                        Button(recentBookLabel(book, among: recentBooks)) {
+                            workspace.openRecent(book)
+                        }
+                    }
+                    Divider()
+                    Button(words("Clear Reading History…", "清空阅读记录…")) { workspace.confirmingClearHistory = true }
+                }
+                .disabled(menuState?.canChooseBook != true)
+            } else {
+                Menu(words("Open Recent", "最近打开")) {
+                    Text(words("No Recent Books", "没有最近打开的书稿"))
+                }
+                .disabled(true)
+            }
 
             Button(words("Open Sample Book", "打开示例书")) { workspace.useSample() }
                 .disabled(menuState?.canChooseBook != true)
@@ -574,7 +799,10 @@ struct MDPressApp: App {
     var body: some Scene {
         Window("mdPress", id: "book") {
             WorkspaceView(workspace: workspace)
-                .onAppear { lifecycle.workspace = workspace }
+                .onAppear {
+                    lifecycle.workspace = workspace
+                    workspace.resumeOnLaunch()
+                }
         }
         .defaultSize(width: 1000, height: 720)
         .windowToolbarStyle(.unified(showsTitle: true))

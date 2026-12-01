@@ -12,6 +12,7 @@ enum ReadingZoom {
 @MainActor
 final class ReaderActions {
     weak var webView: WKWebView?
+    fileprivate weak var navigation: LocalBookReader.Navigation?
 
     func toggleContents() {
         webView?.evaluateJavaScript("document.querySelector('.sidebar-toggle')?.click()", completionHandler: nil)
@@ -22,27 +23,65 @@ final class ReaderActions {
         webView.window?.makeFirstResponder(webView)
         webView.evaluateJavaScript("window.openSearch?.('')", completionHandler: nil)
     }
+
+    func capturePosition() async -> ReadingPosition? {
+        await withCheckedContinuation { continuation in
+            capturePosition { continuation.resume(returning: $0) }
+        }
+    }
+
+    func capturePosition(_ completion: @escaping (ReadingPosition?) -> Void) {
+        guard let webView, let navigation else {
+            completion(nil)
+            return
+        }
+        navigation.capturePosition(in: webView, completion)
+    }
 }
 
 struct LocalBookReader: NSViewRepresentable {
     let directory: URL
     let actions: ReaderActions
+    private let position: ReadingPosition?
+    private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
 
-    func makeCoordinator() -> Navigation { Navigation(directory: directory, appearance: appearance, accent: accent) }
+    init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil,
+         onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
+        self.directory = directory
+        self.actions = actions
+        self.position = position
+        self.onPositionChange = onPositionChange
+    }
+
+    func makeCoordinator() -> Navigation {
+        Navigation(directory: directory, appearance: appearance, accent: accent,
+                   actions: actions, onPositionChange: onPositionChange)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
                                                                     name: "mdpressSearchIndex")
+        configuration.userContentController.addUserScript(ReaderPositionBridge.script)
+        configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
+                                                name: ReaderPositionBridge.messageName)
         let view = WKWebView(frame: .zero, configuration: configuration)
         actions.webView = view
+        actions.navigation = context.coordinator
         view.navigationDelegate = context.coordinator
-        view.loadFileURL(directory.appendingPathComponent("index.html"), allowingReadAccessTo: directory)
+        context.coordinator.openBook(at: position, in: view)
         return view
+    }
+
+    static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
+        let controller = view.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: ReaderPositionBridge.messageName, contentWorld: ReaderPositionBridge.world)
+        controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
+        coordinator.detach(from: view)
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
@@ -50,15 +89,56 @@ struct LocalBookReader: NSViewRepresentable {
         context.coordinator.updateAppearance(appearance, accent: accent, in: view)
     }
 
-    final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+    final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
         private let directory: URL
         private var appearance: ReaderAppearance
         private var accent: ReaderAccent
+        private weak var actions: ReaderActions?
+        private let onPositionChange: (ReadingPosition) -> Void
+        private var openingPosition: ReadingPosition?
+        private var openingNavigation: WKNavigation?
+        private var positionSession: String?
 
-        init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent) {
+        init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
+             actions: ReaderActions, onPositionChange: @escaping (ReadingPosition) -> Void) {
             self.directory = directory.resolvingSymlinksInPath()
             self.appearance = appearance
             self.accent = accent
+            self.actions = actions
+            self.onPositionChange = onPositionChange
+        }
+
+        func openBook(at position: ReadingPosition?, in view: WKWebView) {
+            let chapter = position.flatMap { chapterURL($0.chapter) ?? renamedChapter(titled: $0.chapterTitle) }
+            openingPosition = chapter == nil ? nil : position
+            openingNavigation = view.loadFileURL(chapter ?? directory.appendingPathComponent("index.html"),
+                                                 allowingReadAccessTo: directory)
+        }
+
+        func detach(from view: WKWebView) {
+            positionSession = nil
+            if actions?.webView === view {
+                actions?.webView = nil
+                actions?.navigation = nil
+            }
+        }
+
+        func capturePosition(in view: WKWebView, _ completion: @escaping (ReadingPosition?) -> Void) {
+            guard actions?.webView === view, positionSession != nil else {
+                completion(nil)
+                return
+            }
+            view.callAsyncJavaScript(
+                "return window.__mdpressCapturePosition?.()", arguments: [:], in: nil,
+                in: ReaderPositionBridge.world,
+                completionHandler: { [weak self, weak view] result in
+                    guard let self, let view else {
+                        completion(nil)
+                        return
+                    }
+                    completion(self.readingPosition(from: try? result.get(), in: view))
+                }
+            )
         }
 
         func updateAppearance(_ appearance: ReaderAppearance, accent: ReaderAccent, in view: WKWebView) {
@@ -68,8 +148,23 @@ struct LocalBookReader: NSViewRepresentable {
             applyAppearance(to: view)
         }
 
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            positionSession = nil
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard actions?.webView === webView else { return }
             applyAppearance(to: webView)
+            let saved = navigation === openingNavigation ? openingPosition : nil
+            openingPosition = nil
+            openingNavigation = nil
+            let session = UUID().uuidString
+            positionSession = session
+            webView.callAsyncJavaScript(
+                "window.__mdpressStartPosition?.(session, saved)",
+                arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(saved)],
+                in: nil, in: ReaderPositionBridge.world, completionHandler: nil
+            )
         }
 
         private func applyAppearance(to view: WKWebView) {
@@ -114,6 +209,54 @@ struct LocalBookReader: NSViewRepresentable {
             }
         }
 
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let view = message.webView,
+                  let position = readingPosition(from: message.body, in: view) else { return }
+            onPositionChange(position)
+        }
+
+        private func readingPosition(from value: Any?, in view: WKWebView) -> ReadingPosition? {
+            guard actions?.webView === view, let session = positionSession,
+                  let data = value as? [String: Any], data["session"] as? String == session,
+                  let address = data["url"] as? String, let page = URL(string: address), contains(page),
+                  let current = view.url, page.resolvingSymlinksInPath().path == current.resolvingSymlinksInPath().path,
+                  let offset = data["offset"] as? Double, offset.isFinite, offset >= 0,
+                  let fraction = data["fraction"] as? Double, fraction.isFinite, (0...1).contains(fraction) else {
+                return nil
+            }
+            let chapter = data["chapter"] as? String ?? ""
+            let path = chapterURL(chapter) == nil
+                ? String(page.resolvingSymlinksInPath().path.dropFirst(directory.path.count + 1))
+                : chapter
+            guard chapterURL(path) != nil else { return nil }
+            return ReadingPosition(chapter: path, anchor: data["anchor"] as? String, offset: offset,
+                                   fraction: fraction, chapterTitle: data["chapterTitle"] as? String)
+        }
+
+        private func chapterURL(_ path: String) -> URL? {
+            guard !path.contains("\\"), path.split(separator: "/", omittingEmptySubsequences: false)
+                .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+            let url = directory.appendingPathComponent(path)
+            guard url.pathExtension.lowercased() == "html", contains(url),
+                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+            return url
+        }
+
+        private struct ChapterEntry: Decodable {
+            let t: String
+            let f: String?
+        }
+
+        private func renamedChapter(titled title: String?) -> URL? {
+            let index = directory.appendingPathComponent("search-index.json")
+            guard let title, !title.isEmpty, contains(index),
+                  let data = try? Data(contentsOf: index),
+                  let entries = try? JSONDecoder().decode([ChapterEntry].self, from: data) else { return nil }
+            let paths = entries.filter { $0.t == title }.compactMap(\.f)
+            guard paths.count == 1 else { return nil }
+            return chapterURL(paths[0])
+        }
+
         private func contains(_ url: URL) -> Bool {
             url.isFileURL && url.resolvingSymlinksInPath().path.hasPrefix(directory.path + "/")
         }
@@ -125,6 +268,7 @@ struct ReaderSettings: View {
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
+    @AppStorage("resumeLastBook") private var resumeLastBook = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     var body: some View {
@@ -148,6 +292,7 @@ struct ReaderSettings: View {
                         Text(level.formatted(.percent.precision(.fractionLength(0)))).tag(level)
                     }
                 }
+                Toggle(words("Continue Reading on Launch", "启动时继续阅读"), isOn: $resumeLastBook)
             }
             Section(words("Export", "导出")) {
                 Picker(words("Default Format", "默认导出格式"), selection: $defaultExportFormat) {
@@ -156,7 +301,7 @@ struct ReaderSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 430, height: 412)
+        .frame(width: 430, height: 450)
         .preferredColorScheme(appearance.colorScheme)
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
     }
