@@ -4,6 +4,12 @@ The desktop preview runs on macOS 13 or later. Open the app, try the included sa
 
 Instructions for opening a trusted preview on your own Mac are in the user manual. [简体中文](../../docs/manual/zh/getting-started/installation.md#macos-桌面预览版) · [English](../../docs/manual/en/getting-started/installation.md#macos-desktop-preview)
 
+## Download a commit preview
+
+Sign in to GitHub and open [macOS Desktop Preview](https://github.com/yeasy/mdPress/actions/workflows/macos-preview.yml). Choose a successful run for the commit you want and download its preview from **Artifacts**. Open the outer archive to get `mdPress-macOS-preview-<commit>.zip` and its SHA-256 file, then open the preview ZIP. No Go or Xcode installation is needed to try the app.
+
+Each push to `main` builds the latest commit in that push. A maintainer can use **Run workflow** with the full SHA to build a specific commit that has the desktop packaging scripts. Artifacts expire after 30 days. These previews use an ad-hoc signature for testing. For stable command-line builds and Homebrew updates, see [Releases](https://github.com/yeasy/mdPress/releases).
+
 ## Build a local preview
 
 From a macOS checkout with Go and the Xcode command-line tools installed, run:

@@ -1,0 +1,80 @@
+name: macOS Desktop Preview
+run-name: macOS preview for ${{ inputs.commit || github.sha }}
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA to build (defaults to the selected ref)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: macos-26-intel
+    steps:
+      - name: Check out the preview revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+
+      - name: Identify the source
+        id: source
+        env:
+          REQUESTED_COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          if [[ "$commit" != "$REQUESTED_COMMIT" ]]; then
+            echo "::error::Enter the full commit SHA shown on GitHub."
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${commit:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26'
+
+      - name: Build and verify the preview
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+          SHORT_SHA: ${{ steps.source.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/mdPress.app"
+          output="$RUNNER_TEMP/mdpress-preview"
+          archive="mdPress-macOS-preview-$SHORT_SHA.zip"
+          ./scripts/build-macos-app.sh "$app"
+          ./scripts/package-macos-preview.sh "$app" "$output/$archive"
+
+          cd "$output"
+          shasum -a 256 -c "$archive.sha256"
+          verified="$RUNNER_TEMP/mdpress-verified"
+          mkdir "$verified"
+          ditto -x -k "$archive" "$verified"
+          app="$verified/mdPress Preview/mdPress.app"
+          engine="$app/Contents/Helpers/mdpress"
+          for executable in "$app/Contents/MacOS/MDPress" "$engine"; do
+            lipo -verify_arch x86_64 "$executable"
+            lipo -verify_arch arm64 "$executable"
+          done
+          "$engine" version --json | jq -e --arg commit "$COMMIT" '.commit == $commit'
+          "$engine" quickstart "$verified/Sample Book"
+          "$engine" build "$verified/Sample Book" --format html --output "$verified/Sample.html" --quiet --no-plugins
+          test -s "$verified/Sample.html"
+
+      - name: Upload the preview ZIP and SHA-256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdPress-macOS-preview-${{ steps.source.outputs.short_sha }}
+          path: ${{ runner.temp }}/mdpress-preview/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
