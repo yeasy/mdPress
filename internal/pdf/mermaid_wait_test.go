@@ -1,12 +1,71 @@
 package pdf
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/dop251/goja"
 )
+
+// Use the browser's wait expression with a virtual clock. Measuring Generate
+// also includes starting Chrome, loading the page and writing the PDF.
+func TestMermaidWaitGracePeriod(t *testing.T) {
+	const fakePage = `
+var window = globalThis, rendered = false, now = 0, timer;
+var diagram = {
+	querySelector: function() { return rendered ? {} : null; },
+	getAttribute: function() { return null; }
+};
+var document = { querySelectorAll: function() { return [diagram]; } };
+function setTimeout(callback, delay) {
+	if (!(delay > 0) || timer) throw new Error('unexpected timer');
+	timer = { callback: callback, at: now + delay };
+}
+function advanceTo(deadline) {
+	while (timer && timer.at <= deadline) {
+		var next = timer;
+		timer = null;
+		now = next.at;
+		next.callback();
+	}
+	now = deadline;
+}`
+	for _, tc := range []struct {
+		name, setup, before, finish, want string
+	}{
+		{"missing", "", "advanceTo(999)", "advanceTo(1000)", "unavailable"},
+		{"loaded", "window.mermaid = {}", "advanceTo(1700)", "rendered = true; advanceTo(1800)", "ok"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vm := goja.New()
+			run := func(js string) goja.Value {
+				t.Helper()
+				v, err := vm.RunString(js)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			run(fakePage + "\n" + tc.setup)
+			wait, ok := run(mermaidWaitJS).Export().(*goja.Promise)
+			if !ok {
+				t.Fatal("expected a Promise for a pending diagram")
+			}
+			run(tc.before)
+			if wait.State() != goja.PromiseStatePending {
+				t.Fatalf("wait completed early: %v", wait.Result())
+			}
+			run(tc.finish)
+			if wait.State() != goja.PromiseStateFulfilled || wait.Result().String() != tc.want {
+				t.Errorf("wait state = %v, result = %v; want fulfilled with %q", wait.State(), wait.Result(), tc.want)
+			}
+		})
+	}
+}
 
 // When the Mermaid CDN is unreachable the library never defines
 // window.mermaid, so no diagram will ever turn into an SVG. The wait used to
@@ -26,12 +85,11 @@ document.body.appendChild(s);
 	out := filepath.Join(t.TempDir(), "out.pdf")
 	g := NewGenerator(WithTimeout(60 * time.Second))
 
-	start := time.Now()
 	if err := g.Generate(context.Background(), html, out); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Errorf("Generate took %s with an unreachable Mermaid CDN; it should give up within about a second", elapsed)
+	if !g.mermaidWarned.Load() {
+		t.Error("an unreachable Mermaid CDN was not reported as unavailable")
 	}
 	if info, err := os.Stat(out); err != nil || info.Size() == 0 {
 		t.Fatalf("no PDF written: %v", err)
@@ -47,20 +105,25 @@ func TestGenerateWaitsForLoadedMermaidToRender(t *testing.T) {
 <script>
 window.mermaid = {};
 setTimeout(function() {
-  document.querySelector('.mermaid').innerHTML = '<svg width="10" height="10"></svg>';
-  document.title = 'rendered';
+  document.querySelector('.mermaid').innerHTML = '<svg width="10" height="10"></svg>' +
+    '<a href="https://example.test/mermaid-rendered">rendered</a>';
 }, 1800);
 </script>
 </body></html>`
 	out := filepath.Join(t.TempDir(), "out.pdf")
 	g := NewGenerator(WithTimeout(60 * time.Second))
 
-	start := time.Now()
 	if err := g.Generate(context.Background(), html, out); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed < 1800*time.Millisecond {
-		t.Errorf("Generate returned after %s, before the loaded Mermaid finished rendering", elapsed)
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The render callback adds the link, so its PDF annotation proves printing
+	// waited for the callback even when Chrome was already slow to start.
+	if !bytes.Contains(data, []byte("https://example.test/mermaid-rendered")) {
+		t.Error("PDF printed before the Mermaid render callback added its link")
 	}
 	if g.mermaidWarned.Load() {
 		t.Error("a loaded Mermaid library was reported as unavailable")

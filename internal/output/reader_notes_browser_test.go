@@ -39,6 +39,15 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		}
 		t.Fatalf("the browser did not focus %s", selector)
 	}
+	clickToChapter := func(buttonSelector, markSelector string) {
+		t.Helper()
+		// A cross-chapter click destroys the JavaScript execution context.
+		// Dispatch browser input separately so the probe can return first.
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(buttonSelector))); err != nil {
+			t.Fatalf("click %s: %v", buttonSelector, err)
+		}
+		waitForFocusedMark(markSelector)
+	}
 	navigate := func(path string) {
 		t.Helper()
 		if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+path), chromedp.WaitReady(chromedp.CSS(".reader-selection-tools"))); err != nil {
@@ -103,15 +112,13 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		click('Export Markdown');
 		const md = await download.text();
 		assert(md.includes('Start with this line.') && md.includes('Carry this annotation.') && md.includes('guide/first.html#install') && md.includes('Chapter bookmark'), 'incomplete Markdown export: '+md);
-		click('Reread highlights');
 	`)
-	waitForFocusedMark("#one mark")
+	clickToChapter("#reader-panel-body button.reader-primary", "#one mark")
 	probe(`
 		assert(window.mdpressNotes.isBookmarked(), 'canonical chapter and first-page alias diverged');
 		assert(document.querySelector('.reader-reread-progress').textContent === 'Highlight 1 / 2', 'incorrect reading order');
-		document.querySelectorAll('.reader-reread-bar button')[1].click();
 	`)
-	waitForFocusedMark("#two mark")
+	clickToChapter(".reader-reread-bar button:nth-of-type(2)", "#two mark")
 	probe(`
 		assert(document.querySelector('.reader-reread-progress').textContent === 'Highlight 2 / 2', 'incorrect next highlight');
 		document.querySelectorAll('.reader-reread-bar button')[2].click();
