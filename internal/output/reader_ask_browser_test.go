@@ -57,6 +57,7 @@ func TestReaderAskLocalConsentAndCitations(t *testing.T) {
 		const link=document.querySelector('.reader-ask-citation');
 		if(link.href !== location.origin+'/two.html#delivery' || !link.textContent.includes('Chapter 2') ||
 		   !document.querySelector('.reader-ask-quote').textContent.includes('incident checklist')) throw Error('incorrect citation');
+		if([...document.querySelectorAll('.reader-ask-answer p')].some(p=>p.textContent==='Where is the incident checklist?')) throw Error('echoed question displayed as an answer');
 		if(document.querySelector('.reader-ask-answer').textContent.includes('invented')) throw Error('accepted an ungrounded claim');
 		const chat=calls.find(c=>c.route==='chat');
 		if(chat.body.model!=='my-model:1b:local' || chat.body.stream!==false || !chat.body.format ||
@@ -104,6 +105,7 @@ window.fetch=async(url,options)=>{
   const result=route==='tags'?{models:[{name:'my-model:1b'},{name:'my-model:cloud'},{name:'innocent:latest',remote_host:'cloud'}]}:
     route==='show'?{model_info:{'general.architecture':'gemma'},capabilities:['completion'],remote_host:cloudNow?'cloud':''}:
     {message:{content:JSON.stringify({claims:[{text:'Readers get the incident checklist.',source:1,quote:'The incident checklist travels with the book.'},
+      {text:'Where is the incident checklist?',source:1,quote:'incident checklist'},
       {text:'invented',source:1,quote:'A quote that never existed'}]})}};
   return {ok:true,status:200,json:async()=>result};
 };
