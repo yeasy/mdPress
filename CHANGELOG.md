@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+- Add unlisted Markdown chapters to a book outline from the editable preview and choose their position.
+- Review the destination of each format before exporting in the CLI or macOS app. Use `mdpress build --plan` to inspect paths without rendering.
+
 - Create a manuscript from the macOS sample, open and export an individual Markdown document, and search text in CSV and TSV files. The CLI also accepts a Markdown file as the build source.
 - Create a Chinese starter book with `mdpress quickstart my-book --lang zh-CN`.
 - Keep local MkDocs navigation when importing a project, migrate GitBook spaces with custom content roots, and publish links between Obsidian notes.

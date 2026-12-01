@@ -31,6 +31,14 @@ A failed or timed-out build leaves the previous `book-typst.pdf` in place; raise
 
 ## Output Path
 
+A multi-format build prints a `Planned` line with each absolute output path before rendering. The site entry points to `index.html`. To inspect the paths on their own, run:
+
+```bash
+mdpress build --format html,epub,site --output release/manual --plan
+```
+
+`--plan` reads the project configuration and exits before rendering chapters, running book plugins, or writing artifacts. Remote sources still have to be fetched. A `LANGS.md` project lists every language edition and the language landing page. Remove `--plan` to build. Normal `--quiet` builds keep their final generated paths and errors. Explicit `--plan --quiet` still prints the requested plan.
+
 For file formats, `--output` sets the base path and mdPress adds the format suffix:
 
 - `book.pdf`

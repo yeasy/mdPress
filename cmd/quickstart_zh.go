@@ -4,9 +4,9 @@ func chineseQuickstartBook(name string) quickstartBook {
 	return quickstartBook{
 		language: "zh-CN", subtitle: "用 Markdown 写一本手册", author: "示例作者",
 		description: "从写第一段正文，到添加章节、检查链接和分享成品。",
-		readme: "# " + name + "\n\n" + "在本目录运行 `mdpress serve`，打开终端显示的网址。编辑 `preface.md` 并保存，预览会随之更新。\n\n" +
+		readme: "# " + name + "\n\n" + "在本目录运行 `mdpress serve --edit --open`，打开终端显示的网址。编辑 `preface.md` 并保存，预览会随之更新。\n\n" +
 			"## 添加章节\n\n在 `book.yaml` 同目录新建 `field-notes.md`，写下标题 `# 现场笔记` 和正文。" +
-			"把下面两行加到 `book.yaml` 现有的 `chapters` 列表末尾。\n\n" +
+			"打开 **发布检查**，点击 **加入目录…**，选择位置并 **确认加入**。也可以手动把下面两行写入 `book.yaml` 的 `chapters` 列表。\n\n" +
 			"```yaml\n  - title: \"现场笔记\"\n    file: field-notes.md\n```\n\n" +
 			"打开预览中的 **发布检查**。确认内容后，在另一个终端进入本目录运行 `mdpress build --format html`，即可导出整本书。\n",
 		imageGuide: "# 图片\n\n把书中用到的图片放在此目录。Markdown 中的图片路径从当前章节文件算起。\n",

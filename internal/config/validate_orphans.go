@@ -6,7 +6,7 @@
 // that was renamed on disk but not in book.yaml, and a chapter someone wrote
 // and forgot to register. Both look like a working project until a reader
 // asks where the page went.
-package cmd
+package config
 
 import (
 	"io/fs"
@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 )
 
@@ -58,11 +57,11 @@ var orphanSkipDirs = map[string]struct{}{
 	"media":        {},
 }
 
-// findOrphanMarkdownFiles returns the project-relative paths of Markdown files
+// UnlistedMarkdownFiles returns the project-relative paths of Markdown files
 // under the config directory that no chapter entry points at, sorted for a
 // stable report. Paths are relative to the project root, matching how chapters
 // are written in book.yaml.
-func findOrphanMarkdownFiles(cfg *config.BookConfig) ([]string, error) {
+func UnlistedMarkdownFiles(cfg *BookConfig) ([]string, error) {
 	root := cfg.BaseDir()
 	if root == "" {
 		return nil, nil
@@ -81,7 +80,7 @@ func findOrphanMarkdownFiles(cfg *config.BookConfig) ([]string, error) {
 	}
 
 	referenced := make(map[string]struct{})
-	for _, ch := range config.FlattenChapters(cfg.Chapters) {
+	for _, ch := range FlattenChapters(cfg.Chapters) {
 		referenced[linkrewrite.NormalizePath(ch.File)] = struct{}{}
 	}
 	if len(referenced) == 0 {
@@ -126,7 +125,7 @@ func findOrphanMarkdownFiles(cfg *config.BookConfig) ([]string, error) {
 			}
 			return nil
 		}
-		if !strings.EqualFold(filepath.Ext(path), ".md") {
+		if !d.Type().IsRegular() || !isChapterMarkdown(path) {
 			return nil
 		}
 
@@ -134,8 +133,8 @@ func findOrphanMarkdownFiles(cfg *config.BookConfig) ([]string, error) {
 		if relErr != nil {
 			return nil
 		}
-		rel = linkrewrite.NormalizePath(rel)
-		if _, ok := referenced[rel]; ok {
+		rel = filepath.ToSlash(rel)
+		if _, ok := referenced[linkrewrite.NormalizePath(rel)]; ok {
 			return nil
 		}
 		if _, exempt := orphanExemptNames[strings.ToUpper(filepath.Base(rel))]; exempt {
@@ -157,4 +156,9 @@ func findOrphanMarkdownFiles(cfg *config.BookConfig) ([]string, error) {
 
 	sort.Strings(orphans)
 	return orphans, nil
+}
+
+func isChapterMarkdown(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".md" || ext == ".markdown"
 }

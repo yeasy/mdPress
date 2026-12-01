@@ -8,6 +8,35 @@ enum BookFormat: String, CaseIterable, Identifiable {
     var title: String { rawValue.uppercased() }
 }
 
+// Multi-format builds use a fresh folder. The choices shown in the sheet
+// are also the paths checked before the completed folder is installed.
+struct ExportCollection {
+    let directory: URL
+    let name: String
+    let formats: [BookFormat]
+
+    init(parent: URL, name: String, formats: Set<BookFormat>) {
+        self.name = name.isEmpty || name == "/" ? "Book" : name
+        self.formats = BookFormat.allCases.filter { formats.contains($0) }
+        let base = words("\(self.name) Exports", "\(self.name) 导出")
+        var candidate = parent.appendingPathComponent(base, isDirectory: true)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = parent.appendingPathComponent("\(base) \(suffix)", isDirectory: true)
+            suffix += 1
+        }
+        directory = candidate
+    }
+
+    func entry(_ format: BookFormat, in root: URL? = nil) -> URL {
+        let folder = root ?? directory
+        if format == .site {
+            return folder.appendingPathComponent("\(name)_site/index.html")
+        }
+        return folder.appendingPathComponent("\(name).\(format.rawValue)")
+    }
+}
+
 enum DesktopError: Error {
     case missingEngine
     case unreadableManuscript
@@ -103,6 +132,29 @@ final class DesktopExport {
             guard !contents.isEmpty else { throw DesktopError.saveFailed }
             try contents.write(to: destination, options: .atomic)
         } catch {
+            throw DesktopError.saveFailed
+        }
+    }
+
+    func export(book: URL, file: String? = nil, collection: ExportCollection) async throws {
+        if file == nil { try checkManuscript(book) }
+        let files = FileManager.default
+        let stage = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                  appropriateFor: collection.directory.deletingLastPathComponent(), create: true)
+        defer { try? files.removeItem(at: stage) }
+        let artifacts = stage.appendingPathComponent("Artifacts", isDirectory: true)
+        try files.createDirectory(at: artifacts, withIntermediateDirectories: false)
+        var args = ["build", book.path, "--format", collection.formats.map(\.rawValue).joined(separator: ","),
+                    "--output", collection.entry(.html, in: artifacts).path, "--quiet", "--no-plugins"]
+        if let file { args += ["--file", file] }
+        try await run(args, in: stage)
+        for format in collection.formats {
+            let values = try collection.entry(format, in: artifacts).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { throw DesktopError.saveFailed }
+        }
+        try Task.checkCancellation()
+        if renamex_np(artifacts.path, collection.directory.path, UInt32(RENAME_EXCL)) != 0 {
+            if errno == EEXIST { throw DesktopError.websiteDestinationExists }
             throw DesktopError.saveFailed
         }
     }

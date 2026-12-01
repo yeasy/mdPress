@@ -342,7 +342,7 @@ chapters:
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	orphans, err := findOrphanMarkdownFiles(cfg)
+	orphans, err := config.UnlistedMarkdownFiles(cfg)
 	if err != nil {
 		t.Fatalf("findOrphanMarkdownFiles: %v", err)
 	}
@@ -375,7 +375,7 @@ chapters:
 	if cfg.LangsFile == "" {
 		t.Fatal("fixture should be detected as multi-language")
 	}
-	orphans, err := findOrphanMarkdownFiles(cfg)
+	orphans, err := config.UnlistedMarkdownFiles(cfg)
 	if err != nil {
 		t.Fatalf("findOrphanMarkdownFiles: %v", err)
 	}
@@ -412,7 +412,7 @@ func TestOrphanScanSkipsAssetDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orphans, err := findOrphanMarkdownFiles(cfg)
+	orphans, err := config.UnlistedMarkdownFiles(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

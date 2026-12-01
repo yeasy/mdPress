@@ -13,7 +13,7 @@ func collectPublishIssues(ctx context.Context, cfg *config.BookConfig, configPat
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	run := &validationRun{}
+	run := &validationRun{showAllOrphans: true}
 	run.checkUnknownConfigKeys(configPath)
 	run.checkConfiguredFiles(cfg)
 	if err := run.checkConfiguredContent(ctx, cfg); err != nil {
@@ -29,12 +29,17 @@ func collectPublishIssues(ctx context.Context, cfg *config.BookConfig, configPat
 		if result.Warning {
 			severity = "warning"
 		}
-		issues = append(issues, server.PublishIssue{
+		issue := server.PublishIssue{
+			Kind:     result.kind,
 			Severity: severity,
 			Message:  result.Message,
 			File:     result.file,
 			Line:     result.line,
-		})
+		}
+		if result.kind == "unlisted-chapter" && cfg.OutlineFile != "" {
+			issue.OutlineSource = cfg.OutlineSourceName()
+		}
+		issues = append(issues, issue)
 	}
 	return issues, nil
 }

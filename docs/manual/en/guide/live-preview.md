@@ -54,6 +54,8 @@ Use ordinary `mdpress serve` for LAN or tunnel previews that need `--host 0.0.0.
 
 In a local preview, choose **Publish check** in the page header. It checks saved source for problems such as unlisted chapters, missing images, and broken chapter links and heading anchors. When the affected chapter has a preview page, its filename opens that page. Save your fixes and choose **Check again** in the dialog.
 
+Start the local preview with `mdpress serve --edit`. Beside an unlisted file, choose **Add to outline…**, review the chapter title, then select the start or end of the book or a position before or after another chapter. Outlines that support child chapters also offer a parent picker. Choose **Add chapter** to save to the displayed outline file, rerun the check and refresh the sidebar. If someone changed the outline, choose **Reload positions** and check the placement again.
+
 Publish check works when `mdpress serve` previews a local book on the loopback address. For a multilingual book, preview one volume with a command such as `mdpress serve --subdir en`. Review layout in the exported files and use `mdpress validate --strict` to run source checks in CI.
 
 ## What Triggers A Rebuild

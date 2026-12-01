@@ -10,7 +10,7 @@
   dialog.setAttribute('aria-describedby', 'mdpress-publish-check-scope');
   dialog.innerHTML = '<header><h2 id="mdpress-publish-check-title"></h2><button type="button" class="publish-check-close" autofocus>×</button></header>' +
     '<p id="mdpress-publish-check-scope"></p>' +
-    '<div class="publish-check-results"><p role="status" id="mdpress-publish-check-status"></p><ul id="mdpress-publish-check-issues"></ul></div>' +
+    '<div class="publish-check-results"><p role="status" id="mdpress-publish-check-feedback" hidden></p><p role="status" id="mdpress-publish-check-status"></p><ul id="mdpress-publish-check-issues"></ul></div>' +
     '<footer><button type="button" class="publish-check-rerun"></button></footer>';
   document.body.append(dialog);
 
@@ -18,6 +18,7 @@
   const rerun = dialog.querySelector('.publish-check-rerun');
   const status = dialog.querySelector('#mdpress-publish-check-status');
   const list = dialog.querySelector('#mdpress-publish-check-issues');
+  const feedback = dialog.querySelector('#mdpress-publish-check-feedback');
   dialog.querySelector('h2').textContent = label;
   dialog.querySelector('#mdpress-publish-check-scope').textContent = t(
     'Checks saved source files. Check layout in the exported files.',
@@ -50,10 +51,39 @@
   });
 
   let request;
+  let refreshNavigation = false;
+  const flashKey = 'mdpress-outline-saved';
+  function chapterAdded(file, source) {
+    refreshNavigation = true;
+    if (!dialog.open) return;
+    const text = t(`${file} was added to ${source}.`, `已将 ${file} 加入 ${source}。`);
+    feedback.textContent = text;
+    feedback.hidden = false;
+    try { sessionStorage.setItem(flashKey, JSON.stringify({text, page: location.pathname, at: Date.now()})); } catch (_) {}
+    rerun.focus();
+    runCheck();
+  }
+  // A chapter insertion changes navigation for the whole book. The normal
+  // preview rebuild swaps only the article and keeps the previous sidebar.
+  document.addEventListener('reader-book-rebuild', () => {
+    if (refreshNavigation) location.reload();
+  });
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(flashKey));
+    sessionStorage.removeItem(flashKey);
+    if (saved?.page === location.pathname && Date.now() - saved.at < 60000) {
+      dialog.showModal();
+      feedback.textContent = saved.text;
+      feedback.hidden = false;
+      runCheck();
+    }
+  } catch (_) {}
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     request?.abort();
     request = null;
+    feedback.hidden = true;
+    try { sessionStorage.removeItem(flashKey); } catch (_) {}
   });
 
   function chapterPath(page) {
@@ -70,7 +100,7 @@
     }
   }
 
-  function showResult(issues) {
+  function showResult({issues, editMode, outlineEditable}) {
     const errors = issues.filter(issue => issue.severity === 'error');
     const warnings = issues.filter(issue => issue.severity === 'warning');
     status.dataset.state = errors.length ? 'error' : warnings.length ? 'warning' : 'clean';
@@ -86,7 +116,9 @@
       severity.className = 'publish-check-severity';
       severity.textContent = issue.severity === 'error' ? t('Error', '错误') : t('Warning', '警告');
       const message = document.createElement('p');
-      message.textContent = issue.message;
+      message.textContent = issue.kind === 'unlisted-chapter'
+        ? t(issue.message, '此 Markdown 文件未列入目录，构建时会跳过。')
+        : issue.message;
       row.append(severity, message);
 
       const href = chapterPath(issue.page);
@@ -100,6 +132,37 @@
           source.addEventListener('click', () => dialog.close());
         }
         row.append(source);
+      }
+      if (issue.kind === 'unlisted-chapter' && issue.file) {
+        const source = issue.outlineSource || t('the active chapter list', '当前项目目录文件');
+        if (outlineEditable) {
+          const action = document.createElement('button');
+          action.type = 'button';
+          action.className = 'publish-check-add';
+          action.textContent = t('Add to outline…', '加入目录…');
+          action.addEventListener('click', async () => {
+            action.disabled = true;
+            try {
+              const {editOutline} = await import('/__mdpress_publish_check.outline.js');
+              await editOutline(row, action, issue.file, source, t, chapterAdded);
+            } catch (_) {
+              feedback.hidden = false;
+              feedback.textContent = t('Could not open the chapter form. Try again.', '无法打开章节表单，请重试。');
+            } finally {
+              action.disabled = false;
+            }
+          });
+          row.append(action);
+        } else {
+          const hint = document.createElement('p');
+          hint.textContent = t(`Add this file to ${source} at its intended position, then check again.`,
+            `在 ${source} 的目标位置加入此文件，再点「重新检查」。`);
+          if (!editMode) {
+            hint.append(t(' To choose a position here, restart the local preview with --edit.',
+              ' 如需在此选择位置，请用 --edit 重新启动本机预览。'));
+          }
+          row.append(hint);
+        }
       }
       list.append(row);
     }
@@ -133,7 +196,7 @@
       if (!Array.isArray(payload?.issues) || payload.issues.some(issue =>
         !issue || !['error', 'warning'].includes(issue.severity) || typeof issue.message !== 'string'
       )) throw new Error();
-      if (request === controller && dialog.open) showResult(payload.issues);
+      if (request === controller && dialog.open) showResult(payload);
     } catch (_) {
       if (request !== controller || !dialog.open || controller.signal.aborted) return;
       status.dataset.state = 'error';

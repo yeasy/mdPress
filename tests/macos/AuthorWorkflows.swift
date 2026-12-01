@@ -45,5 +45,19 @@ struct AuthorWorkflows {
         try await engine.export(book: manuscript, file: "preface.md", format: .html, to: output)
         let html = try String(contentsOf: output, encoding: .utf8)
         precondition(html.contains("Lecture") && html.contains("data:text/csv;base64,") && !html.contains("Private draft marker"))
+
+        let collection = ExportCollection(parent: root, name: "交流 v1.2", formats: [.epub, .site, .html])
+        precondition(!files.fileExists(atPath: collection.directory.path))
+        let expected = collection.formats.map { collection.entry($0) }
+        try await engine.export(book: manuscript, file: "preface.md", collection: collection)
+        precondition(expected.allSatisfy { files.fileExists(atPath: $0.path) })
+        let page = try String(contentsOf: collection.entry(.site), encoding: .utf8)
+        precondition(page.contains("Lecture") && !page.contains("Private draft marker"))
+        do {
+            try await engine.export(book: manuscript, file: "preface.md", collection: collection)
+            preconditionFailure("An export replaced an existing collection")
+        } catch DesktopError.websiteDestinationExists {}
+        let next = ExportCollection(parent: root, name: collection.name, formats: Set(collection.formats))
+        precondition(next.directory != collection.directory)
     }
 }

@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -21,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 //go:embed assets/editor.js
@@ -86,6 +87,22 @@ func editorLocalRequest(r *http.Request) bool {
 		r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-Host") == "" && r.Header.Get("X-Forwarded-For") == ""
 }
 
+func editorPageRequest(r *http.Request) bool {
+	return editorLocalRequest(r) && r.Header.Get("X-Mdpress-Editor") == "1"
+}
+
+func validateEditorWriteHeaders(r *http.Request) (int, string) {
+	expected := (&url.URL{Scheme: "http", Host: r.Host}).String()
+	if r.Header.Get("Origin") != expected {
+		return http.StatusForbidden, "Save from the preview page that opened the editor."
+	}
+	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if kind != "application/json" {
+		return http.StatusUnsupportedMediaType, "Expected JSON."
+	}
+	return 0, ""
+}
+
 func (e *SourceEditor) register(mux *http.ServeMux) {
 	mux.HandleFunc(editorPath, e.serveSource)
 	for _, asset := range []struct{ suffix, kind, body string }{
@@ -111,7 +128,7 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	reply := func(status int, v sourceResponse) { w.WriteHeader(status); _ = json.NewEncoder(w).Encode(v) }
 	fail := func(status int, msg string) { reply(status, sourceResponse{Error: msg}) }
-	if !editorLocalRequest(r) || r.Header.Get("X-Mdpress-Editor") != "1" {
+	if !editorPageRequest(r) {
 		fail(http.StatusForbidden, "The editor is available from the local preview page.")
 		return
 	}
@@ -125,14 +142,8 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		Revision string
 	}
 	if r.Method == http.MethodPut {
-		expected := (&url.URL{Scheme: "http", Host: r.Host}).String()
-		if r.Header.Get("Origin") != expected {
-			fail(http.StatusForbidden, "Save from the preview page that opened the editor.")
-			return
-		}
-		kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if kind != "application/json" {
-			fail(http.StatusUnsupportedMediaType, "Expected JSON.")
+		if status, message := validateEditorWriteHeaders(r); status != 0 {
+			fail(status, message)
 			return
 		}
 		var trailing json.RawMessage
@@ -248,27 +259,13 @@ func readEditorSource(dir *os.Root, name string) ([]byte, os.FileInfo, error) {
 var errEditorChanged = errors.New("source changed")
 
 func writeEditorSource(dir *os.Root, name string, mode os.FileMode, original, updated []byte) error {
-	temp := ".mdpress-tmp-" + rand.Text()
-	f, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer dir.Remove(temp) //nolint:errcheck
-	_, err = f.Write(updated)
-	if err == nil {
-		err = f.Chmod(mode)
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	current, _, err := readEditorSource(dir, name)
-	if err != nil || !bytes.Equal(current, original) {
-		return errEditorChanged
-	}
-	return dir.Rename(temp, name)
+	return utils.ReplaceRootFile(dir, name, mode, updated, func() error {
+		current, _, err := readEditorSource(dir, name)
+		if err != nil || !bytes.Equal(current, original) {
+			return errEditorChanged
+		}
+		return nil
+	})
 }
 
 // A textarea normalizes CRLF to LF. Keep the original endings on unchanged

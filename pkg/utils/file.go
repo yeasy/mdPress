@@ -2,6 +2,7 @@ package utils
 
 import (
 	"bufio"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -57,6 +58,35 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	return nil
 }
+
+// ReplaceRootFile stages a replacement within dir and rechecks the original
+// immediately before renaming. Concurrent local preview writers share the lock.
+func ReplaceRootFile(dir *os.Root, name string, mode os.FileMode, updated []byte, check func() error) error {
+	temp := ".mdpress-tmp-" + rand.Text()
+	f, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer dir.Remove(temp) //nolint:errcheck
+	_, err = f.Write(updated)
+	if err == nil {
+		err = f.Chmod(mode.Perm())
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	previewWriteMu.Lock()
+	defer previewWriteMu.Unlock()
+	if err := check(); err != nil {
+		return err
+	}
+	return dir.Rename(temp, name)
+}
+
+var previewWriteMu sync.Mutex
 
 // EnsureDir creates a directory when it does not already exist.
 // MkdirAll is idempotent, so we call it directly to avoid a TOCTOU race.
@@ -370,7 +400,12 @@ func ExtractTitleFromFile(path string) string {
 	}
 	defer f.Close() //nolint:errcheck
 
-	scanner := bufio.NewScanner(f)
+	return ExtractTitle(f)
+}
+
+// ExtractTitle returns the first H1 in a bounded prefix of Markdown source.
+func ExtractTitle(r io.Reader) string {
+	scanner := bufio.NewScanner(r)
 	lineCount := 0
 	const maxLines = 50
 

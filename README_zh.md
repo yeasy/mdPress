@@ -173,21 +173,10 @@ go install github.com/yeasy/mdpress@latest
 # 2. 创建中文示例书并预览
 mdpress quickstart my-book --lang zh-CN
 cd my-book
-mdpress serve
+mdpress serve --edit --open
 ```
 
-在浏览器中打开 `http://127.0.0.1:9000`，编辑 `preface.md` 即可看到预览更新。也可以用 `mdpress serve --open` 自动打开浏览器。
-
-运行 `mdpress serve --edit --open` 后可以在本机预览中编辑当前小节。[预览中编辑](docs/manual/zh/guide/live-preview.md#在预览中编辑小节)
-
-要加入自己的章节，在 `book.yaml` 同目录新建 `field-notes.md`，首行写 `# 现场笔记`，下面写正文。在 `book.yaml` 现有的 `chapters` 列表末尾加入以下两行，保留缩进：
-
-```yaml
-  - title: "现场笔记"
-    file: field-notes.md
-```
-
-保存配置后，在预览侧栏打开「现场笔记」。点击页面顶部的 **发布检查**，查看是否有漏登的章节、缺失的图片或失效的章节链接。修复后可在预览中复查，再导出单文件 HTML。[发布检查用法](docs/manual/zh/guide/live-preview.md#发布前检查)
+编辑 `preface.md` 并保存即可看到预览更新。要添加自己的章节，在书稿中创建 `field-notes.md`，写上标题 `# 现场笔记` 和正文。在预览里打开**发布检查**，找到该文件，点击**加入目录**，选择它在已有章节之前或之后的位置。保存后就能从侧栏打开「现场笔记」。[发布检查用法](docs/manual/zh/guide/live-preview.md#发布前检查)
 
 ```bash
 mdpress build --format html

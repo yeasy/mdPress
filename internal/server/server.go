@@ -26,6 +26,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/gorilla/websocket"
 	"github.com/yeasy/mdpress/internal/attachment"
+	"github.com/yeasy/mdpress/internal/config"
 )
 
 // WebSocket message type constants and timing
@@ -124,6 +125,9 @@ type Server struct {
 	// PublishCheck reads the saved project and reports publishing issues.
 	// Configure it before starting the server to enable the local preview tool.
 	PublishCheck func(context.Context) ([]PublishIssue, error)
+	// The CLI binds these to the active source of the local editable book.
+	ReadOutline       func(context.Context) (*config.EditableOutline, error)
+	AddOutlineChapter func(context.Context, config.AddOutlineChapterRequest) error
 
 	// Internal state
 	clients   map[*wsClient]struct{} // Connected WebSocket clients.
@@ -961,7 +965,7 @@ func (s *Server) isIgnoredPath(path string) bool {
 // isWatchedExtension reports whether ext is a file extension we monitor for changes.
 func isWatchedExtension(ext string) bool {
 	switch ext {
-	case ".md", ".yaml", ".yml", ".css":
+	case ".md", ".markdown", ".yaml", ".yml", ".css":
 		return true
 	// book.json is the GitBook-compatible configuration the loader reads
 	// alongside book.yaml, SUMMARY.md, GLOSSARY.md and LANGS.md.

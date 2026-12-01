@@ -72,6 +72,7 @@ output:
 	write("two.md", "# File Heading Two\n\nStart.\n\n"+filler+"## Section Two\n\nEnd.\n")
 
 	t.Chdir(dir)
+	restoreGlobalFlags(t)
 	cfgFile = "book.yaml"
 	buildFormat = "pdf"
 	buildOutput = ""

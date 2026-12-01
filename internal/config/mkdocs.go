@@ -41,6 +41,8 @@ func discoverMkDocs(ctx context.Context, dir string) (*BookConfig, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w; to set your own navigation, create SUMMARY.md beside %s with local pages in order, e.g. '* [Home](docs/index.md)'", name, err, name)
 		}
+		cfg.OutlineFile = filepath.Join(dir, name)
+		cfg.mkdocsFile = cfg.OutlineFile
 		return cfg, nil
 	}
 	return nil, nil
@@ -84,7 +86,7 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 		}
 	} else {
 		var previousGroup string
-		if err := appendMkDocsNav(cfg, &spec.Nav, "", &previousGroup); err != nil {
+		if err := appendMkDocsNav(cfg, &spec.Nav, "", &previousGroup, nil); err != nil {
 			return nil, err
 		}
 		cfg.Book.Language = detectContentLanguage(sampleChapterText(root, cfg.Chapters))
@@ -110,11 +112,11 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 
 // Section labels have no source page in MkDocs. Keep the full group path on
 // the first page after a transition, using mdPress's existing section labels.
-func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup *string) error {
+func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup *string, visit func(*yaml.Node, int, string)) error {
 	if nav.Kind != yaml.SequenceNode || len(nav.Content) == 0 {
 		return fmt.Errorf("expected a nonempty page list at line %d", nav.Line)
 	}
-	for _, item := range nav.Content {
+	for i, item := range nav.Content {
 		var title string
 		if item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].ShortTag() == "!!str" {
 			title, item = item.Content[0].Value, item.Content[1]
@@ -124,12 +126,12 @@ func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGrou
 			if group != "" {
 				label = group + " / " + title
 			}
-			if err := appendMkDocsNav(cfg, item, label, previousGroup); err != nil {
+			if err := appendMkDocsNav(cfg, item, label, previousGroup, visit); err != nil {
 				return err
 			}
 			continue
 		}
-		if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" || !strings.EqualFold(filepath.Ext(item.Value), ".md") || uriSchemePattern.MatchString(item.Value) {
+		if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" || !isChapterMarkdown(item.Value) || uriSchemePattern.MatchString(item.Value) {
 			return fmt.Errorf("nav entry at line %d must refer to a local .md page", item.Line)
 		}
 		file := filepath.Clean(filepath.FromSlash(item.Value))
@@ -152,6 +154,9 @@ func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGrou
 			ch.Section, *previousGroup = group, group
 		}
 		cfg.Chapters = append(cfg.Chapters, ch)
+		if visit != nil {
+			visit(nav, i, group)
+		}
 	}
 	return nil
 }

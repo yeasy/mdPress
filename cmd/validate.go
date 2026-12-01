@@ -74,6 +74,7 @@ type validateResult struct {
 	Warning bool   `json:"warning,omitempty"` // True for non-fatal warnings (OK is also true).
 	Message string `json:"message"`           // Human-readable description.
 
+	kind string
 	file string
 	line int
 }
@@ -112,8 +113,9 @@ func executeValidate(ctx context.Context, targetDir string) error {
 
 // validationRun accumulates the results of one `mdpress validate` run.
 type validationRun struct {
-	results  []validateResult
-	hasError bool
+	results        []validateResult
+	hasError       bool
+	showAllOrphans bool // Interactive checks offer an action for each file.
 }
 
 func (v *validationRun) pass(format string, args ...any) {
@@ -377,7 +379,7 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 
 // checkOrphanFiles reports Markdown files no chapter list points at.
 func (v *validationRun) checkOrphanFiles(cfg *config.BookConfig) {
-	orphans, orphanErr := findOrphanMarkdownFiles(cfg)
+	orphans, orphanErr := config.UnlistedMarkdownFiles(cfg)
 	if orphanErr != nil || len(orphans) == 0 {
 		return
 	}
@@ -385,11 +387,12 @@ func (v *validationRun) checkOrphanFiles(cfg *config.BookConfig) {
 	// registered), so show enough to recognize it and then summarize.
 	const orphanListLimit = 10
 	shown := orphans
-	if len(shown) > orphanListLimit {
+	if !v.showAllOrphans && len(shown) > orphanListLimit {
 		shown = shown[:orphanListLimit]
 	}
 	for _, orphan := range shown {
-		v.warnAt(orphan, 0, "Markdown file is in no chapter list and will not be built: %s", orphan)
+		v.results = append(v.results, validateResult{OK: true, Warning: true, kind: "unlisted-chapter", file: orphan,
+			Message: "Markdown file is in no chapter list and will not be built: " + orphan})
 	}
 	if len(orphans) > len(shown) {
 		v.warn("... and %d more Markdown file(s) in no chapter list", len(orphans)-len(shown))

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,5 +49,76 @@ func TestDiscoverUnsupportedMkDocsNavExplainsOutline(t *testing.T) {
 	cfg, err := Discover(t.Context(), dir)
 	if err != nil || len(cfg.Chapters) != 1 || cfg.Chapters[0].Title != "Home" {
 		t.Fatalf("suggested workaround failed: %+v, %v", cfg, err)
+	}
+}
+
+func TestEditMkDocsNavigationPositions(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+		end                 bool
+		order               []string
+		inGroup             bool
+	}{
+		{"before grouped page", "middle.md", "", false, []string{"home.md", "draft.markdown", "middle.md"}, true},
+		{"after grouped page", "", "middle.md", false, []string{"home.md", "middle.md", "draft.markdown"}, true},
+		{"end at root", "", "", true, []string{"home.md", "middle.md", "draft.markdown"}, false},
+		{"start at root", "", "", false, []string{"draft.markdown", "home.md", "middle.md"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{
+				"mkdocs.yml":         "site_name: Example\ndocs_dir: manuscript\nnav:\n  - 'home.md'  # home\n  - Part One:\n      - 'Overview' :  \"middle.md\" # page\n# Theme settings\ntheme: readthedocs\n",
+				"manuscript/home.md": "# Home\n", "manuscript/middle.md": "# Overview\n", "manuscript/draft.markdown": "# Field notes\n",
+			})
+			cfg, err := Discover(t.Context(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outline, err := ReadEditableOutline(cfg, cfg.OutlineFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !outline.FlatPagesOnly || outline.Source != "mkdocs.yml" || outline.Chapters[1].Group != "Part One" {
+				t.Fatalf("wrong choices: %+v", outline)
+			}
+			err = AddOutlineChapter(cfg, cfg.OutlineFile, AddOutlineChapterRequest{Revision: outline.Revision, File: "draft.markdown", Before: tc.before, After: tc.after, AtEnd: tc.end})
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := Discover(t.Context(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := ReadEditableOutline(next, next.OutlineFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(saved.Chapters) != 3 || len(saved.Unlisted) != 0 {
+				t.Fatalf("incorrect saved outline: %+v", saved)
+			}
+			for i, want := range tc.order {
+				ch := saved.Chapters[i]
+				if ch.File != want || ch.File == "draft.markdown" && (ch.Group == "Part One") != tc.inGroup {
+					t.Fatalf("wrong position: %+v", saved.Chapters)
+				}
+			}
+			raw, err := os.ReadFile(next.OutlineFile)
+			if err != nil || !strings.HasSuffix(string(raw), "# Theme settings\ntheme: readthedocs\n") || !strings.Contains(string(raw), "  - 'home.md'  # home\n") || !strings.Contains(string(raw), "      - 'Overview' :  \"middle.md\" # page\n") {
+				t.Fatalf("surrounding source changed: %s, %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestMkDocsNavReferencedByAnotherSettingIsReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	const source = "site_name: Demo\nnav: &published\n  - index.md\nextra:\n  sample: *published\n"
+	writeFiles(t, dir, map[string]string{"mkdocs.yml": source, "docs/index.md": "# Home", "docs/new.md": "# Extra"})
+	cfg, err := Discover(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadEditableOutline(cfg, cfg.OutlineFile); !errors.Is(err, ErrOutlineUnsupported) {
+		t.Fatalf("shared nav is writable: %v", err)
 	}
 }

@@ -102,7 +102,10 @@ private final class Workspace: ObservableObject {
     @Published private(set) var preview: URL?
     @Published private(set) var folder: FolderSession?
     @Published private(set) var showsProjectFiles = false
-    @Published var format: BookFormat = .html
+    @Published var exportFormats: Set<BookFormat> = [.html]
+    @Published private(set) var batchParent: URL?
+    private var pendingCollection: ExportCollection?
+    private(set) var exportedCollection = false
     @Published var choosingFormat = false
     @Published private(set) var activity: String?
     @Published private(set) var problem: Problem?
@@ -398,11 +401,29 @@ private final class Workspace: ObservableObject {
 
     func chooseExportFormat(_ format: BookFormat) {
         guard canExport else { return }
-        self.format = format
+        exportFormats = [format]
+        batchParent = exportLocation
+        pendingCollection = nil
         choosingFormat = true
     }
 
-    func chooseSaveLocation() {
+    var collection: ExportCollection? {
+        guard exportFormats.count > 1, let batchParent else { return nil }
+        return ExportCollection(parent: batchParent, name: exportName, formats: exportFormats)
+    }
+
+    func changeCollectionLocation() {
+        let panel = NSOpenPanel()
+        panel.title = words("Choose an Export Location", "选择成品保存位置")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = batchParent
+        if panel.runModal() == .OK, let parent = panel.url { batchParent = parent }
+    }
+
+    func chooseSaveLocation(collection: ExportCollection?) {
+        pendingCollection = collection
         choosingDestination = true
         choosingFormat = false
     }
@@ -416,13 +437,24 @@ private final class Workspace: ObservableObject {
     private func export() {
         guard let manuscript, canExport else { return }
         let file = selectedExportFile
-        let selectedFormat = format
+        if let collection = pendingCollection {
+            pendingCollection = nil
+            saveFolder = collection.directory.deletingLastPathComponent()
+            perform(words("Exporting your book…", "正在导出…")) {
+                try await self.engine.export(book: manuscript, file: file, collection: collection)
+                self.exportedCollection = true
+                self.output = collection.directory
+            }
+            return
+        }
+        guard exportFormats.count == 1, let selectedFormat = exportFormats.first else { return }
         let destination = selectedFormat == .site ? chooseWebsiteDestination() : chooseFileDestination(for: selectedFormat)
         guard let destination else { return }
         saveFolder = destination.deletingLastPathComponent()
 
         perform(words("Exporting your book…", "正在导出…")) {
             try await self.engine.export(book: manuscript, file: file, format: selectedFormat, to: destination)
+            self.exportedCollection = false
             self.output = destination
         }
     }
@@ -963,34 +995,68 @@ private struct WorkspaceView: View {
 
     private var exportOptions: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(words("Export a Copy", "导出一份成品"))
+            Text(words("Export", "导出"))
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             if let file = workspace.selectedExportFile {
                 Text(words("Only \(file) and its referenced assets will be included.", "仅包含 \(file) 及其引用的资源。"))
                     .font(.callout)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Picker(words("Export Format", "导出格式"), selection: $workspace.format) {
-                    ForEach(BookFormat.allCases) { Text($0.displayName).tag($0) }
+            ForEach(BookFormat.allCases) { format in
+                Toggle(format.displayName, isOn: Binding(
+                    get: { workspace.exportFormats.contains(format) },
+                    set: { selected in
+                        if selected { workspace.exportFormats.insert(format) }
+                        else { workspace.exportFormats.remove(format) }
+                    }))
+                    .toggleStyle(.checkbox)
+                    .help(format.explanation)
+            }
+            let plan = workspace.collection
+            if workspace.exportFormats.count > 1 {
+                Divider()
+                HStack {
+                    Text(words("Export destinations", "最终保存位置")).font(.headline)
+                    Spacer()
+                    Button(words("Change Location…", "更改位置…"), action: workspace.changeCollectionLocation)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(workspace.format.explanation)
-                    .foregroundStyle(.primary.opacity(0.78))
-                    .fixedSize(horizontal: false, vertical: true)
+                if let plan {
+                    ViewThatFits(in: .vertical) {
+                        exportPaths(plan)
+                        ScrollView { exportPaths(plan) }.frame(maxHeight: 220)
+                    }
+                    .frame(maxHeight: 220)
+                }
+            } else if let format = workspace.exportFormats.first {
+                Text(format.explanation).foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
                 Button(words("Cancel", "取消")) { workspace.choosingFormat = false }
                     .keyboardShortcut(.cancelAction)
-                Button(words("Choose Save Location…", "选择保存位置…"), action: workspace.chooseSaveLocation)
+                Button(plan == nil ? words("Choose Save Location…", "选择保存位置…") : words("Export", "导出")) {
+                    workspace.chooseSaveLocation(collection: plan)
+                }
+                .disabled(workspace.exportFormats.isEmpty || (workspace.exportFormats.count > 1 && plan == nil))
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
-        .frame(width: 420)
+        .frame(width: 480)
+    }
+
+    private func exportPaths(_ plan: ExportCollection) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(plan.formats) { format in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(format.displayName).font(.caption)
+                    Text(plan.entry(format).path).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -1156,14 +1222,15 @@ private struct WorkspaceView: View {
     }
 
     private func outputView(_ output: URL) -> some View {
-        let isWebsite = output.hasDirectoryPath
+        let collection = workspace.exportedCollection
+        let isWebsite = output.hasDirectoryPath && !collection
         let openURL = isWebsite ? output.appendingPathComponent("index.html") : output
         return HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(isWebsite ? words("Website Saved", "网站已保存") : words("Copy Saved", "成品已保存"))
+                Text(collection ? words("Exports Saved", "多格式成品已保存") : isWebsite ? words("Website Saved", "网站已保存") : words("Copy Saved", "成品已保存"))
                     .font(.headline)
                 Text(output.lastPathComponent)
                     .lineLimit(1)
@@ -1171,7 +1238,7 @@ private struct WorkspaceView: View {
                     .help(output.path)
             }
             Spacer()
-            Button(isWebsite ? words("Preview Website", "预览网站") : words("Open Copy", "打开成品")) {
+            Button(collection ? words("Open Folder", "打开成品文件夹") : isWebsite ? words("Preview Website", "预览网站") : words("Open Copy", "打开成品")) {
                 if !NSWorkspace.shared.open(openURL) {
                     NSWorkspace.shared.activateFileViewerSelecting([output])
                 }

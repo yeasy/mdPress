@@ -153,6 +153,8 @@ func (p *project) loadConfig(ctx context.Context, req projectRequest, logger *sl
 			return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
 		}
 		cfg.Chapters = chapters
+		cfg.SummaryFile = summaryPath
+		cfg.OutlineFile = summaryPath
 		logger.Info("loaded chapters from SUMMARY.md", slog.String("path", summaryPath), slog.Int("chapters", len(chapters)))
 	}
 	return cfg, nil

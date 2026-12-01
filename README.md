@@ -173,21 +173,10 @@ go install github.com/yeasy/mdpress@latest
 # 2. Create a sample book and preview it
 mdpress quickstart my-book
 cd my-book
-mdpress serve
+mdpress serve --edit --open
 ```
 
-Open `http://127.0.0.1:9000` and edit `preface.md` to see the preview update. Use `mdpress serve --open` to open the browser automatically.
-
-Use `mdpress serve --edit --open` to edit a section directly in your local preview. [Editing in preview](docs/manual/en/guide/live-preview.md#edit-a-section-in-the-preview)
-
-To add your own chapter, create `field-notes.md` beside `book.yaml`. Start it with `# Field Notes` and add your text below the heading. Append this entry to the existing `chapters` list in `book.yaml`, keeping the indentation:
-
-```yaml
-  - title: "Field Notes"
-    file: field-notes.md
-```
-
-Save the config and open **Field Notes** in the preview sidebar. Use **Publish check** in the preview to catch unlisted chapters, missing images, and broken chapter links. Fix the issues and check again before building the portable HTML. [Publish check guide](docs/manual/en/guide/live-preview.md#check-before-publishing)
+Edit `preface.md` and save to update the preview. To add a chapter, create `field-notes.md` in the book folder with the heading `# Field Notes` and some text. Open **Publish check** in the preview, choose **Add to outline** for that file, and select its position before or after an existing chapter. After saving, open **Field Notes** from the sidebar. [Publish check guide](docs/manual/en/guide/live-preview.md#check-before-publishing)
 
 ```bash
 mdpress build --format html

@@ -44,35 +44,51 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 		outputRoot = multilingualOutputRoot(outputOverride)
 	}
 
-	if err := buildMultilingualTree(ctx, rootDir, langs, formats, outputRoot, logger); err != nil {
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot)
+	if err != nil {
 		return err
 	}
-
-	fmt.Printf("  ✓ Generated index → %s\n", filepath.Join(outputRoot, "index.html"))
+	landing := multilingualLandingPath(outputRoot)
+	if buildPlanOnly || !quiet {
+		for _, variant := range variants {
+			printOutputPaths("Planned", variant.summary.Outputs)
+		}
+		printOutputPaths("Planned", map[string]string{"index": landing})
+	}
+	if buildPlanOnly {
+		return nil
+	}
+	if err := renderLanguageBuilds(ctx, variants, formats, outputRoot, logger); err != nil {
+		return err
+	}
+	fmt.Printf("  ✓ Generated index → %s\n", landing)
 	return nil
 }
 
-// buildMultilingualTree builds every language variant under outputRoot and
-// finishes the tree with the landing page and per-page language switchers.
-// It is shared by `build` and `serve`: the preview used to treat a LANGS.md
-// root as one ordinary auto-discovered book, mixing both languages into a
-// single flat sidebar — the preview and the shipped site were different
-// programs.
+// buildMultilingualTree runs the same plan and render steps for local
+// previews without printing a new list of destinations on every live reload.
 func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger) error {
-	summaries := make([]languageBuildSummary, 0, len(langs))
-	// Every language prints its own PDF; print them all in one Chrome.
-	var shared buildResources
-	if containsBuildFormat(formats, "pdf") {
-		shared.PDFBrowser = startSharedPDFBrowser(ctx, len(langs), logger)
-		defer shared.PDFBrowser.Close()
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot)
+	if err != nil {
+		return err
 	}
+	return renderLanguageBuilds(ctx, variants, formats, outputRoot, logger)
+}
+
+type languageBuild struct {
+	config     *config.BookConfig
+	baseOutput string
+	siteDir    string
+	summary    languageBuildSummary
+}
+
+func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string) ([]languageBuild, error) {
+	variants := make([]languageBuild, 0, len(langs))
 	for _, lang := range langs {
 		langDir := filepath.Join(rootDir, lang.Dir)
-		logger.Info("building language variant", slog.String("name", lang.Name), slog.String("dir", langDir))
-
 		langCfg, err := config.Discover(ctx, langDir)
 		if err != nil {
-			return fmt.Errorf("failed to load language directory %s: %w", langDir, err)
+			return nil, fmt.Errorf("failed to load language directory %s: %w", langDir, err)
 		}
 
 		// Only override the language code when none was explicitly set by the
@@ -98,19 +114,35 @@ func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.Lan
 		langOutputOverride := filepath.Join(langSiteDir, deriveOutputFilename(langCfg))
 		baseOutput, err := resolveBuildBaseOutput(langCfg, langOutputOverride)
 		if err != nil {
-			return fmt.Errorf("resolve output for language %s: %w", lang.Dir, err)
+			return nil, fmt.Errorf("resolve output for language %s: %w", lang.Dir, err)
 		}
-		if err := executeBuildWithResources(ctx, langCfg, formats, langOutputOverride, langSiteDir, logger, shared); err != nil {
-			return fmt.Errorf("failed to build language %s: %w", lang.Dir, err)
+		paths := predictedOutputLinks(baseOutput, langSiteDir, formats)
+		if err := checkOutputPaths(paths, langCfg); err != nil {
+			return nil, fmt.Errorf("language %s: %w", lang.Dir, err)
 		}
-		summaries = append(summaries, languageBuildSummary{
-			Name:    lang.Name,
-			Dir:     lang.Dir,
-			Title:   langCfg.Book.Title,
-			Outputs: predictedOutputLinks(baseOutput, langSiteDir, formats),
+		variants = append(variants, languageBuild{
+			config: langCfg, baseOutput: baseOutput, siteDir: langSiteDir,
+			summary: languageBuildSummary{Name: lang.Name, Dir: lang.Dir, Title: langCfg.Book.Title, Outputs: paths},
 		})
 	}
+	return variants, nil
+}
 
+func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats []string, outputRoot string, logger *slog.Logger) error {
+	// Every language prints its own PDF; print them all in one Chrome.
+	var shared buildResources
+	if containsBuildFormat(formats, "pdf") {
+		shared.PDFBrowser = startSharedPDFBrowser(ctx, len(variants), logger)
+		defer shared.PDFBrowser.Close()
+	}
+	summaries := make([]languageBuildSummary, 0, len(variants))
+	for _, variant := range variants {
+		logger.Info("building language variant", slog.String("name", variant.summary.Name), slog.String("dir", variant.config.BaseDir()))
+		if err := executeBuildWithResources(ctx, variant.config, formats, variant.baseOutput, variant.siteDir, logger, shared); err != nil {
+			return fmt.Errorf("failed to build language %s: %w", variant.summary.Dir, err)
+		}
+		summaries = append(summaries, variant.summary)
+	}
 	if err := writeMultilingualLandingPage(outputRoot, summaries); err != nil {
 		return fmt.Errorf("failed to write multilingual landing page: %w", err)
 	}
@@ -127,6 +159,9 @@ func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.Lan
 func multilingualOutputRoot(outputOverride string) string {
 	cleaned := filepath.Clean(outputOverride)
 	if hasTrailingPathSeparator(outputOverride) {
+		return cleaned
+	}
+	if info, err := os.Stat(cleaned); err == nil && info.IsDir() {
 		return cleaned
 	}
 	if ext := filepath.Ext(cleaned); ext != "" {

@@ -13,24 +13,33 @@ var publishCheckScript string
 //go:embed assets/publish_check.css
 var publishCheckStyles string
 
+//go:embed assets/outline_editor.js
+var outlineEditorScript string
+
 const publishCheckPath = "/__mdpress_publish_check"
 const publishCheckAssets = `<link rel="stylesheet" href="/__mdpress_publish_check.css"><script defer src="/__mdpress_publish_check.js"></script>`
 
 // PublishIssue is a diagnostic from checking the saved source. Page is the
 // URL-escaped filename of its chapter in the generated preview, when available.
 type PublishIssue struct {
-	Severity string `json:"severity"`
-	Message  string `json:"message"`
-	File     string `json:"file,omitempty"`
-	Page     string `json:"page,omitempty"`
-	Line     int    `json:"line,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	OutlineSource string `json:"outlineSource,omitempty"`
+	Severity      string `json:"severity"`
+	Message       string `json:"message"`
+	File          string `json:"file,omitempty"`
+	Page          string `json:"page,omitempty"`
+	Line          int    `json:"line,omitempty"`
 }
 
 func (s *Server) registerPublishCheck(mux *http.ServeMux) {
 	mux.Handle(publishCheckPath, securityHeaders(http.HandlerFunc(s.servePublishCheck)))
+	if s.canEditOutline() {
+		mux.Handle(outlinePath, securityHeaders(http.HandlerFunc(s.serveOutline)))
+	}
 	for _, asset := range []struct{ suffix, kind, body string }{
 		{".js", "text/javascript; charset=utf-8", publishCheckScript},
 		{".css", "text/css; charset=utf-8", publishCheckStyles},
+		{".outline.js", "text/javascript; charset=utf-8", outlineEditorScript},
 	} {
 		mux.Handle("GET "+publishCheckPath+asset.suffix, securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -78,6 +87,8 @@ func (s *Server) servePublishCheck(w http.ResponseWriter, r *http.Request) {
 		issues = []PublishIssue{}
 	}
 	_ = json.NewEncoder(w).Encode(struct {
-		Issues []PublishIssue `json:"issues"`
-	}{Issues: issues})
+		Issues          []PublishIssue `json:"issues"`
+		EditMode        bool           `json:"editMode,omitempty"`
+		OutlineEditable bool           `json:"outlineEditable,omitempty"`
+	}{Issues: issues, EditMode: s.Editor != nil, OutlineEditable: s.canEditOutline()})
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,7 +189,21 @@ func printCanceledBuildOutputs(baseOutput, siteDir string, completed []string) {
 }
 
 func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
-	return executeBuildWithResources(ctx, cfg, formats, outputOverride, siteDir, logger, buildResources{})
+	baseOutput, err := resolveBuildBaseOutput(cfg, outputOverride)
+	if err != nil {
+		return fmt.Errorf("resolve output path: %w", err)
+	}
+	paths := predictedOutputLinks(baseOutput, siteDir, formats)
+	if err := checkOutputPaths(paths, cfg); err != nil {
+		return err
+	}
+	if buildPlanOnly || (!quiet && len(paths) > 1) {
+		printOutputPaths("Planned", paths)
+	}
+	if buildPlanOnly {
+		return nil
+	}
+	return executeBuildWithResources(ctx, cfg, formats, baseOutput, siteDir, logger, buildResources{})
 }
 
 // buildResources are expensive helpers a caller building several books in a
@@ -200,7 +215,7 @@ type buildResources struct {
 }
 
 // executeBuildWithResources is executeBuildForConfig with shared resources.
-func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger, shared buildResources) error {
+func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, formats []string, baseOutput, siteDir string, logger *slog.Logger, shared buildResources) error {
 	logger.Info("configuration loaded",
 		slog.String("title", cfg.Book.Title),
 		slog.String("author", cfg.Book.Author),
@@ -317,10 +332,6 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	}
 
 	progress.Start(fmt.Sprintf("Generating output (%s)", strings.Join(formats, ", ")))
-	baseOutput, err := resolveBuildBaseOutput(cfg, outputOverride)
-	if err != nil {
-		return fmt.Errorf("resolve output path: %w", err)
-	}
 
 	buildCtx := &buildContext{
 		Config:          cfg,
@@ -540,16 +551,14 @@ func printBuildOutcomes(baseOutput, siteDir string, outcomes []formatOutcome) {
 }
 
 func printBuildOutputs(baseOutput, siteDir string, formats []string) {
-	links := predictedOutputLinks(baseOutput, siteDir, formats)
-	if len(links) == 0 {
-		return
-	}
-	for _, format := range []string{"pdf", "html", "site", "epub", "typst"} {
-		path, ok := links[format]
-		if !ok {
-			continue
+	printOutputPaths("✓ Generated", predictedOutputLinks(baseOutput, siteDir, formats))
+}
+
+func printOutputPaths(label string, paths map[string]string) {
+	for _, format := range []string{"pdf", "html", "site", "epub", "typst", "index"} {
+		if path, ok := paths[format]; ok {
+			fmt.Printf("  %s %-5s → %s\n", label, format, path)
 		}
-		fmt.Printf("  ✓ Generated %-5s → %s\n", format, path)
 	}
 }
 
@@ -755,24 +764,50 @@ func predictedOutputLinks(baseOutput, siteDir string, formats []string) map[stri
 	links := make(map[string]string, len(formats))
 	baseName := strings.TrimSuffix(baseOutput, filepath.Ext(baseOutput))
 	for _, format := range formats {
-		switch strings.ToLower(strings.TrimSpace(format)) {
-		case "pdf":
-			links["pdf"] = baseName + ".pdf"
-		case "html":
-			links["html"] = baseName + ".html"
-		case "site":
-			dir := siteDir
-			if dir == "" {
-				dir = baseName + "_site"
-			}
-			links["site"] = filepath.Join(dir, "index.html")
-		case "epub":
-			links["epub"] = baseName + ".epub"
-		case "typst":
-			links["typst"] = baseName + "-typst.pdf"
+		format = strings.ToLower(strings.TrimSpace(format))
+		if path := formatOutputPath(format, baseName, siteDir); path != "" {
+			links[format] = path
 		}
 	}
 	return links
+}
+
+// formatOutputPath is shared by path reporting and the format writers.
+func formatOutputPath(format, baseName, siteDir string) string {
+	switch format {
+	case "html", "pdf", "epub":
+		return baseName + "." + format
+	case "typst":
+		return baseName + "-typst.pdf"
+	case "site":
+		if siteDir == "" {
+			siteDir = baseName + "_site"
+		}
+		return filepath.Join(siteDir, "index.html")
+	default:
+		return ""
+	}
+}
+
+func checkOutputPaths(paths map[string]string, cfg *config.BookConfig) error {
+	html, site := paths["html"], paths["site"]
+	if html == "" || site == "" || filepath.Dir(html) != filepath.Dir(site) {
+		return nil
+	}
+	// An explicit output directory can contain the standalone book, the site
+	// entry and named chapter pages. Each must keep its own filename.
+	var sources []string
+	for _, chapter := range config.FlattenChapters(cfg.Chapters) {
+		sources = append(sources, chapter.File)
+	}
+	names := append(sitePageFilenames(sources), "index.html", "404.html")
+	base := filepath.Base(html)
+	for _, name := range names {
+		if base == name || ((runtime.GOOS == "windows" || runtime.GOOS == "darwin") && strings.EqualFold(base, name)) {
+			return fmt.Errorf("html and site both target %s; choose a different output.filename or build the site separately", html)
+		}
+	}
+	return nil
 }
 
 // defaultTOCMaxDepth mirrors the value internal/config gives output.toc_max_depth.

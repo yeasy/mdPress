@@ -36,6 +36,7 @@ var (
 	// buildReadingFile selects one Markdown file for a desktop folder preview.
 	buildReadingFile string
 	buildFile        string
+	buildPlanOnly    bool
 )
 
 // buildCmd is the main build subcommand.
@@ -72,6 +73,7 @@ Examples:
   mdpress build notes.md --format html
   mdpress build --format site --output ./dist
   mdpress build --format pdf,html,epub
+  mdpress build --format html,epub,site --output release/manual --plan
   mdpress build --format all
   mdpress build --config path/to/book.yaml
   mdpress build https://github.com/yeasy/agentic_ai_guide
@@ -156,6 +158,7 @@ func init() {
 	buildCmd.Flags().StringVar(&buildBranch, "branch", "", "Git branch name (GitHub sources only)")
 	buildCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
 	buildCmd.Flags().StringVarP(&buildOutput, "output", "o", "", "Output file path, directory, or base name for pdf/html/epub/typst; with --format site alone this is the site directory; shared with other formats the site goes to \"<base>_site/\" (default: _book/)")
+	buildCmd.Flags().BoolVar(&buildPlanOnly, "plan", false, "List final output paths and stop before rendering or writing artifacts")
 	buildCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	buildCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project (arbitrary code)")
 	buildCmd.Flags().BoolVar(&noBuildPlugins, "no-plugins", false, "Build without executing plugins declared by the book")
@@ -250,7 +253,12 @@ func executeBuild(ctx context.Context, inputSource string) error {
 			expandedFormats = append(expandedFormats, f)
 		}
 	}
-	formats = expandedFormats
+	formats = make([]string, 0, len(expandedFormats))
+	for _, format := range expandedFormats {
+		if !containsBuildFormat(formats, format) {
+			formats = append(formats, format)
+		}
+	}
 	if len(formats) == 0 {
 		formats = []string{"pdf"}
 	}
@@ -316,9 +324,9 @@ func executeBuild(ctx context.Context, inputSource string) error {
 	// A --summary override or an alternate config can deliberately build
 	// just part of a larger book. Check only the project's normal chapter
 	// list, once for all formats; directory discovery already walks the tree.
-	if !quiet && req.Summary == "" && (!configExplicitlySet() || filepath.Base(cfgFile) == defaultConfigName) &&
+	if !buildPlanOnly && !quiet && req.Summary == "" && (!configExplicitlySet() || filepath.Base(cfgFile) == defaultConfigName) &&
 		(cfg.IsSet("chapters") || cfg.SummaryFile != "") {
-		if files, err := findOrphanMarkdownFiles(cfg); err == nil && len(files) > 0 {
+		if files, err := config.UnlistedMarkdownFiles(cfg); err == nil && len(files) > 0 {
 			logger.Warn("Markdown file outside the chapter list will be skipped",
 				slog.String("file", files[0]), slog.Int("unlisted", len(files)),
 				slog.String("hint", "add intended chapters to the list and run mdpress validate --strict in the book directory"))

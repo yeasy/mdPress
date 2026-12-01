@@ -133,7 +133,7 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	// Chrome's PrintToPDF does not trigger lazy loading for off-screen images,
 	// so strip loading="lazy" to ensure all images render in the PDF.
 	fullHTML = strings.ReplaceAll(fullHTML, " loading=\"lazy\"", "")
-	outputPath := baseName + ".pdf"
+	outputPath := formatOutputPath(b.Name(), baseName, bc.SiteDir)
 	if err := utils.EnsureDir(filepath.Dir(outputPath)); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
@@ -410,7 +410,7 @@ type htmlBuilder struct{}
 func (b *htmlBuilder) Name() string { return "html" }
 
 func (b *htmlBuilder) Build(ctx context.Context, bc *buildContext, baseName string) error {
-	outputPath := baseName + ".html"
+	outputPath := formatOutputPath(b.Name(), baseName, bc.SiteDir)
 	bc.Logger.Info("Generating standalone HTML", slog.String("output", outputPath))
 
 	standaloneHTML, err := renderStandaloneHTML(bc.Config, bc.Theme, bc.SinglePageParts, bc.ChapterFiles)
@@ -462,10 +462,7 @@ type siteBuilder struct{}
 func (b *siteBuilder) Name() string { return "site" }
 
 func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName string) error {
-	outputDir := bc.SiteDir
-	if outputDir == "" {
-		outputDir = baseName + "_site"
-	}
+	outputDir := filepath.Dir(formatOutputPath(b.Name(), baseName, bc.SiteDir))
 	bc.Logger.Info("Generating HTML site", slog.String("output", outputDir))
 
 	// Migration hint: the default site directory moved from "<name>_site" to
@@ -646,7 +643,7 @@ type epubBuilder struct{}
 func (b *epubBuilder) Name() string { return "epub" }
 
 func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName string) error {
-	outputPath := baseName + ".epub"
+	outputPath := formatOutputPath(b.Name(), baseName, bc.SiteDir)
 	bc.Logger.Info("Generating ePub", slog.String("output", outputPath))
 
 	coverImagePath := ""
@@ -713,7 +710,7 @@ func (b *typstBuilder) Name() string { return "typst" }
 func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName string) error {
 	// For Typst, we work directly with Markdown content rather than HTML.
 
-	outputPath := baseName + "-typst.pdf"
+	outputPath := formatOutputPath(b.Name(), baseName, bc.SiteDir)
 	bc.Logger.Info("Generating PDF via Typst", slog.String("output", outputPath))
 
 	// Determine the Typst project root: the book source directory, made

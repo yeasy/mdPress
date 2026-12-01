@@ -72,6 +72,9 @@ type BookConfig struct {
 	// SummaryFile records the table of contents used to load chapters. It
 	// stays empty when the chapters came from YAML or directory scanning.
 	SummaryFile string `yaml:"-" json:"-"`
+	// OutlineFile is the source of the active chapter list, empty for directory discovery.
+	OutlineFile string `yaml:"-" json:"-"`
+	mkdocsFile  string
 	// ReadmeFile locates the GitBook project overview, which book.json can rename.
 	ReadmeFile string `yaml:"-" json:"-"`
 
@@ -411,6 +414,7 @@ func Load(path string) (*BookConfig, error) {
 		return nil, fmt.Errorf("failed to resolve config path: %w", err)
 	}
 	cfg.baseDir = filepath.Dir(absPath)
+	cfg.OutlineFile = absPath
 
 	// If chapters are missing in YAML, try SUMMARY.md.
 	if len(cfg.Chapters) == 0 {
@@ -422,6 +426,7 @@ func Load(path string) (*BookConfig, error) {
 			}
 			cfg.Chapters = chapters
 			cfg.SummaryFile = summaryPath
+			cfg.OutlineFile = summaryPath
 		}
 	}
 

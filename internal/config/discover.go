@@ -114,6 +114,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			cfg.baseDir = contentDir
 			cfg.Chapters = chapters
 			cfg.SummaryFile = summaryPath
+			cfg.OutlineFile = summaryPath
 			if gitBook != nil {
 				cfg.ReadmeFile = readmePath
 			}

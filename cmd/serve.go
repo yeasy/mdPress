@@ -248,6 +248,22 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	publishedPages.Store(built.pages)
 	standalone.Start(ctx, built.standalone, outputDir)
 	if localPreview && !proj.Remote && built.pages != nil {
+		if opts.Edit {
+			srv.ReadOutline = func(ctx context.Context) (*config.EditableOutline, error) {
+				current, err := loadConfig(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return config.ReadEditableOutline(current, current.OutlineFile)
+			}
+			srv.AddOutlineChapter = func(ctx context.Context, request config.AddOutlineChapterRequest) error {
+				current, err := loadConfig(ctx)
+				if err != nil {
+					return err
+				}
+				return config.AddOutlineChapter(current, current.OutlineFile, request)
+			}
+		}
 		srv.PublishCheck = func(ctx context.Context) ([]server.PublishIssue, error) {
 			current, err := loadConfig(ctx)
 			if err != nil {

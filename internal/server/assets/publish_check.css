@@ -27,7 +27,7 @@
 }
 
 #mdpress-publish-check-trigger:focus-visible,
-#mdpress-publish-check-dialog :is(button, a):focus-visible {
+#mdpress-publish-check-dialog :is(button, a, input, select):focus-visible {
   outline: 2px solid var(--reader-link, #2b5388);
   outline-offset: 2px;
 }
@@ -132,8 +132,20 @@ html[data-theme="dark"] #mdpress-publish-check-dialog {
 #mdpress-publish-check-issues a { color: var(--reader-link, #2b5388); text-decoration: underline; }
 #mdpress-publish-check-issues span.publish-check-source { color: var(--reader-muted, #566575); }
 
+#mdpress-publish-check-feedback { margin: .65rem 1.1rem; color: var(--publish-check-clean); }
+#mdpress-publish-check-issues .publish-check-add { display: flex; margin-block-start: .45rem; }
+.publish-outline-form { margin-block-start: .65rem; }
+.publish-outline-form fieldset { display: grid; gap: .5rem; margin: .5rem 0; padding: 0; border: 0; }
+.publish-outline-form label { display: grid; gap: .18rem; }
+.publish-outline-form :is(input, select) {
+  box-sizing: border-box; width: 100%; min-width: 0; padding: .4rem;
+  background: var(--reader-paper, #fff); color: inherit; border: 1px solid var(--reader-line, #d8dfe6); border-radius: 4px; font: inherit;
+}
+.publish-outline-form .outline-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-block-start: .4rem; }
+
 #mdpress-publish-check-dialog footer { justify-content: flex-end; }
 #mdpress-publish-check-dialog button[aria-disabled="true"] { opacity: .55; cursor: default; }
+#mdpress-publish-check-dialog [hidden] { display: none; }
 
 @media (max-width: 600px) {
   #mdpress-publish-check-trigger:not(.publish-check-floating) { padding-inline: .4rem; }

@@ -60,6 +60,22 @@ func ParseSummary(path string) ([]ChapterDef, error) {
 	}
 	defer f.Close() //nolint:errcheck
 
+	chapters, err := parseSummaryReader(io.LimitReader(f, int64(maxSummarySize)+1), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	// Detect silent truncation from LimitReader: if we consumed exactly the
+	// limit, the file may have grown between Stat and Open (TOCTOU).
+	var probe [1]byte
+	if _, readErr := io.ReadFull(io.LimitReader(f, 1), probe[:]); readErr == nil {
+		return nil, fmt.Errorf("SUMMARY.md exceeds size limit (%d bytes)", maxSummarySize)
+	}
+
+	return chapters, nil
+}
+
+func parseSummaryReader(r io.Reader, onChapter func(line, indent int)) ([]ChapterDef, error) {
 	var chapters []ChapterDef
 	// Track nesting with a stack of (indent, *[]ChapterDef).
 	type stackFrame struct {
@@ -75,7 +91,7 @@ func ParseSummary(path string) ([]ChapterDef, error) {
 
 	// Belt-and-suspenders: also limit the reader to guard against TOCTOU
 	// races where the file could grow between Stat and Open.
-	scanner := bufio.NewScanner(io.LimitReader(f, int64(maxSummarySize)+1))
+	scanner := bufio.NewScanner(r)
 	lineNum := 0
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -128,6 +144,9 @@ func ParseSummary(path string) ([]ChapterDef, error) {
 			continue
 		}
 		seenFiles[summaryFileKey(file)] = true
+		if onChapter != nil {
+			onChapter(lineNum, indent)
+		}
 		section := pendingSection
 		pendingSection = ""
 
@@ -153,13 +172,6 @@ func ParseSummary(path string) ([]ChapterDef, error) {
 
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read SUMMARY.md: %w", err)
-	}
-
-	// Detect silent truncation from LimitReader: if we consumed exactly the
-	// limit, the file may have grown between Stat and Open (TOCTOU).
-	var probe [1]byte
-	if _, readErr := io.ReadFull(io.LimitReader(f, 1), probe[:]); readErr == nil {
-		return nil, fmt.Errorf("SUMMARY.md exceeds size limit (%d bytes)", maxSummarySize)
 	}
 
 	return chapters, nil

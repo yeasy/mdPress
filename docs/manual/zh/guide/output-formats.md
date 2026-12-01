@@ -31,6 +31,14 @@ mdpress build --format all
 
 ## 输出路径
 
+多格式构建会先为每种格式列出一行 `Planned` 和最终绝对路径，站点列出入口 `index.html`。若只想核对路径，运行以下命令。
+
+```bash
+mdpress build --format html,epub,site --output release/manual --plan
+```
+
+`--plan` 读取书稿配置后退出，不渲染正文、不运行书稿插件，也不写入成品。远程书稿需要先获取仓库。含 `LANGS.md` 的书稿会列出各语言的成品和语言选择页。确认后去掉 `--plan` 即可构建。常规构建的 `--quiet` 只保留最后的生成结果和错误；显式指定 `--plan --quiet` 仍会列出计划。
+
 对于文件类格式，`--output` 设置基础路径，mdPress 会追加格式后缀：
 
 - `book.pdf`

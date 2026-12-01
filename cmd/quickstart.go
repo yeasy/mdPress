@@ -135,9 +135,9 @@ func executeQuickstart(dir string) error {
 	fmt.Println(message("  Run the following commands to preview the sample project:", "  运行以下命令，在浏览器中预览示例书。"))
 	fmt.Println()
 	fmt.Printf("    %s\n", utils.Cyan("cd "+dir))
-	fmt.Printf("    %s\n", utils.Cyan("mdpress serve"))
+	fmt.Printf("    %s\n", utils.Cyan("mdpress serve --edit --open"))
 	fmt.Println()
-	fmt.Println(message("  To add a chapter, list its .md file under chapters in book.yaml. See README.md for an example.", "  编辑 preface.md 写下第一段正文。新增章节的方法见 README.md。"))
+	fmt.Println(message("  To add a chapter, create its Markdown file, then choose Add to outline in Publish check.", "  编辑 preface.md 写下第一段正文。新增 Markdown 文件后，在「发布检查」里选择「加入目录」。"))
 	fmt.Println(message("  Before publishing, open Publish check in the local preview to catch unlisted chapters and broken references.", "  在预览页打开「发布检查」，检查遗漏的章节和失效的链接。"))
 	fmt.Println()
 
@@ -220,7 +220,7 @@ This is a sample book project created with [mdpress](https://github.com/yeasy/md
 Start the live preview:
 
 `+"```bash"+`
-mdpress serve
+mdpress serve --edit --open
 `+"```"+`
 
 Open the local URL printed by the server. Edit `+"`preface.md`"+` to see the preview update.
@@ -228,7 +228,7 @@ Open the local URL printed by the server. Edit `+"`preface.md`"+` to see the pre
 ## Add a chapter
 
 Create `+"`field-notes.md`"+` beside `+"`book.yaml`"+`. Start it with `+"`# Field Notes`"+` and add your text below the heading.
-Append this entry to the existing `+"`chapters`"+` list in `+"`book.yaml`"+`, keeping the indentation:
+Choose **Publish check** → **Add to outline…**, select a position, then choose **Add chapter**. To edit the outline by hand, add this entry to the existing `+"`chapters`"+` list in `+"`book.yaml`"+`, keeping the indentation:
 
 `+"```yaml"+`
   - title: "Field Notes"
