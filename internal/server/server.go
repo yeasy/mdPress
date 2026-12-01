@@ -25,6 +25,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/gorilla/websocket"
+	"github.com/yeasy/mdpress/internal/attachment"
 )
 
 // WebSocket message type constants and timing
@@ -888,7 +889,13 @@ func (s *Server) isIgnoredPath(path string) bool {
 			checkPath = filepath.Base(path)
 		}
 	}
-	for _, name := range strings.Split(filepath.ToSlash(checkPath), "/") {
+	parts := strings.Split(filepath.ToSlash(checkPath), "/")
+	for i, name := range parts {
+		// GitBook stores public files in .gitbook/assets. Watch its parent to
+		// discover assets created later, and skip every other child.
+		if name == ".gitbook" && (i+1 == len(parts) || parts[i+1] == "assets") {
+			continue
+		}
 		if isIgnoredDirName(name) {
 			return true
 		}
@@ -938,7 +945,7 @@ func isWatchedExtension(ext string) bool {
 	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico":
 		return true
 	default:
-		return false
+		return attachment.SupportsExtension(ext)
 	}
 }
 
@@ -1057,7 +1064,7 @@ func (s *Server) watchFilesWithFsnotify(ctx context.Context) {
 				continue
 			}
 
-			// Otherwise only rebuild on content, config, style and image files.
+			// Otherwise only rebuild on source and asset files.
 			if !isWatchedExtension(ext) {
 				continue
 			}
@@ -1120,7 +1127,7 @@ func (s *Server) scanModTimes(modTimes map[string]time.Time) {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(path))
-		if isWatchedExtension(ext) {
+		if isWatchedExtension(ext) && !s.isIgnoredPath(path) {
 			info, err := d.Info()
 			if err != nil {
 				return nil
@@ -1150,7 +1157,7 @@ func (s *Server) checkForChanges(modTimes map[string]time.Time) (bool, string) {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(path))
-		if isWatchedExtension(ext) {
+		if isWatchedExtension(ext) && !s.isIgnoredPath(path) {
 			info, err := d.Info()
 			if err != nil {
 				return nil

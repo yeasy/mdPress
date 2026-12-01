@@ -77,7 +77,7 @@ func TestIsRelevantRemoval(t *testing.T) {
 		"/book/chapters":      true,
 		"/book/part.one":      true,
 		"/book/ch01.md.swp":   false,
-		"/book/notes.docx":    false,
+		"/book/notes.docx":    true,
 		"/book/unknown.thing": false,
 	} {
 		if got := srv.isRelevantRemoval(path); got != want {

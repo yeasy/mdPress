@@ -1641,7 +1641,7 @@ func TestScanModTimes_CSSFiles(t *testing.T) {
 	// Create test files with different extensions
 	cssFile := filepath.Join(watchDir, "style.css")
 	mdFile := filepath.Join(watchDir, "readme.md")
-	txtFile := filepath.Join(watchDir, "notes.txt")
+	logFile := filepath.Join(watchDir, "build.log")
 
 	if err := os.WriteFile(cssFile, []byte("body { }"), 0o644); err != nil {
 		t.Fatalf("Failed to write CSS file: %v", err)
@@ -1649,23 +1649,22 @@ func TestScanModTimes_CSSFiles(t *testing.T) {
 	if err := os.WriteFile(mdFile, []byte("# Title"), 0o644); err != nil {
 		t.Fatalf("Failed to write MD file: %v", err)
 	}
-	if err := os.WriteFile(txtFile, []byte("text"), 0o644); err != nil {
-		t.Fatalf("Failed to write TXT file: %v", err)
+	if err := os.WriteFile(logFile, []byte("log"), 0o644); err != nil {
+		t.Fatalf("Failed to write log file: %v", err)
 	}
 
 	srv := NewServer("127.0.0.1", 8080, watchDir, "/tmp", slog.Default())
 	modTimes := make(map[string]time.Time)
 	srv.scanModTimes(modTimes)
 
-	// Should include CSS and MD files, but not TXT
 	if _, ok := modTimes[cssFile]; !ok {
 		t.Error("CSS file should be tracked")
 	}
 	if _, ok := modTimes[mdFile]; !ok {
 		t.Error("MD file should be tracked")
 	}
-	if _, ok := modTimes[txtFile]; ok {
-		t.Error("TXT file should not be tracked")
+	if _, ok := modTimes[logFile]; ok {
+		t.Error("log file should not be tracked")
 	}
 }
 
@@ -1767,6 +1766,11 @@ func TestServerIsIgnoredPath(t *testing.T) {
 		{"_output dir", filepath.Join(watchDir, "_output"), true},
 		{"site suffix dir", filepath.Join(watchDir, "mybook_site"), true},
 		{"hidden dir", filepath.Join(watchDir, ".git", "HEAD"), true},
+		{"GitBook assets parent", filepath.Join(watchDir, ".gitbook"), false},
+		{"GitBook asset in a language edition", filepath.Join(watchDir, "zh", ".gitbook", "assets", "data.csv"), false},
+		{"GitBook config", filepath.Join(watchDir, ".gitbook", "config.yaml"), true},
+		{"hidden folder in GitBook assets", filepath.Join(watchDir, ".gitbook", "assets", ".draft", "data.csv"), true},
+		{"GitBook assets in output", filepath.Join(outputDir, ".gitbook", "assets", "data.csv"), true},
 		{"nested ignored dir", filepath.Join(watchDir, "docs", "node_modules", "x"), true},
 		{"custom output dir", outputDir, true},
 		{"file inside custom output dir", filepath.Join(outputDir, "index.html"), true},
@@ -1822,7 +1826,10 @@ func TestIsWatchedExtension(t *testing.T) {
 		{"html", ".html", false},
 		{"empty string", "", false},
 		{"no dot md", "md", false},
-		{"txt", ".txt", false},
+		{"text attachment", ".txt", true},
+		{"CSV attachment", ".csv", true},
+		{"TSV attachment", ".tsv", true},
+		{"spreadsheet attachment", ".xlsx", true},
 	}
 
 	for _, tt := range tests {

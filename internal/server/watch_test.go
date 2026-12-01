@@ -391,9 +391,9 @@ func TestWatchFsnotify_NewDirectoryIsWatched(t *testing.T) {
 
 	editUntilRebuild(t, srv, mdPath, &builds, 0)
 
-	// Creating a regular directory triggers a rebuild (it may contain files).
+	// GitBook creates its assets directory when the first upload arrives.
 	prev := builds.Load()
-	newDir := filepath.Join(watchDir, "chapters")
+	newDir := filepath.Join(watchDir, ".gitbook", "assets")
 	if err := os.MkdirAll(newDir, 0o755); err != nil {
 		t.Fatalf("failed to create new dir: %v", err)
 	}
@@ -402,7 +402,7 @@ func TestWatchFsnotify_NewDirectoryIsWatched(t *testing.T) {
 	// Let the directory-creation burst settle, then verify a file created
 	// inside the new directory is watched as well.
 	waitBuildsSettled(t, &builds)
-	editUntilRebuild(t, srv, filepath.Join(newDir, "ch02.md"), &builds, builds.Load())
+	editUntilRebuild(t, srv, filepath.Join(newDir, "data.csv"), &builds, builds.Load())
 }
 
 func TestWatchFilesPolling_TriggersRebuildOnChange(t *testing.T) {
@@ -466,6 +466,32 @@ func TestScanModTimes_SkipsGeneratedOutputDirs(t *testing.T) {
 	}
 	if len(modTimes) != 1 {
 		t.Errorf("scanModTimes should record only the real source file, got %d entries: %v", len(modTimes), modTimes)
+	}
+}
+
+func TestPollingWatchesGitBookAssets(t *testing.T) {
+	root := t.TempDir()
+	srv := NewServer("127.0.0.1", 0, root, filepath.Join(root, "_book"), discardLogger())
+	assetDir := filepath.Join(root, ".gitbook", "assets")
+	if err := os.MkdirAll(assetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	asset := filepath.Join(assetDir, "data.CSV")
+	for _, path := range []string{asset, filepath.Join(root, ".gitbook", "config.json")} {
+		if err := os.WriteFile(path, []byte("initial"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseline := make(map[string]time.Time)
+	srv.scanModTimes(baseline)
+	if _, ok := baseline[asset]; !ok || len(baseline) != 1 {
+		t.Fatalf("expected only the public attachment to be watched, got %v", baseline)
+	}
+	if err := os.Remove(asset); err != nil {
+		t.Fatal(err)
+	}
+	if changed, path := srv.checkForChanges(baseline); !changed || path != asset || len(baseline) != 0 {
+		t.Fatalf("expected only an attachment removal, got changed=%t path=%q files=%v", changed, path, baseline)
 	}
 }
 
