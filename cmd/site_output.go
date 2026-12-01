@@ -130,13 +130,13 @@ func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []
 // outputDir: it names the pages, re-points cross-chapter links at them and
 // hands everything to the site generator. `build --format site` and `serve`
 // both publish through it.
-func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles, chapterMarkdown []string) ([]string, error) {
+func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles, chapterMarkdown []string, readingPreview bool) ([]string, error) {
 	pageFilenames := sitePageFilenames(chapterFiles)
 	siteChapters := rewriteChapterLinksForSite(chapters, chapterFiles, pageFilenames)
-	return pageFilenames, generateSiteOutput(cfg, thm, customCSS, outputDir, siteChapters, chapterFiles, pageFilenames, chapterMarkdown)
+	return pageFilenames, generateSiteOutput(cfg, thm, customCSS, outputDir, siteChapters, chapterFiles, pageFilenames, chapterMarkdown, readingPreview)
 }
 
-func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string) error {
+func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string, readingPreview bool) error {
 	siteGen := output.NewSiteGenerator(output.SiteMeta{
 		Title:            cfg.Book.Title,
 		Version:          cfg.Book.Version,
@@ -156,6 +156,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	})
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()
+	siteGen.ReadingPreview = readingPreview
 	// The screen type profile comes after the theme block (whose print-point
 	// body size it corrects) and before the user's custom CSS (which always
 	// has the last word).

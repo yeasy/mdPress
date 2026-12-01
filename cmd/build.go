@@ -31,6 +31,8 @@ var (
 	buildSummary string
 	// noBuildPlugins lets callers render a book without running its plugins.
 	noBuildPlugins bool
+	// buildReadingPreview makes local attachment failures nonfatal for the desktop reader.
+	buildReadingPreview bool
 )
 
 // buildCmd is the main build subcommand.
@@ -147,6 +149,9 @@ func init() {
 	buildCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project (arbitrary code)")
 	buildCmd.Flags().BoolVar(&noBuildPlugins, "no-plugins", false, "Build without executing plugins declared by the book")
 	buildCmd.MarkFlagsMutuallyExclusive("allow-plugins", "no-plugins")
+	buildCmd.Flags().BoolVar(&buildReadingPreview, "reading-preview", false, "Build a local reading preview")
+	_ = buildCmd.Flags().MarkHidden("reading-preview")
+	buildCmd.MarkFlagsMutuallyExclusive("allow-plugins", "reading-preview")
 
 	// --format takes a comma-separated list, so complete element by element.
 	_ = buildCmd.RegisterFlagCompletionFunc("format", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -230,6 +235,9 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		}
 	}
 
+	if buildReadingPreview && (len(formats) != 1 || formats[0] != "site") {
+		return fmt.Errorf("--reading-preview requires --format site")
+	}
 	logger.Info("starting build", slog.Any("formats", formats))
 
 	outputOverride, err := resolveRequestedBuildOutput(buildOutput)

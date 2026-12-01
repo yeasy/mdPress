@@ -101,6 +101,8 @@ type SiteGenerator struct {
 	// static/ directory whose contents are copied into the site root. Empty
 	// disables that copy.
 	BookRoot string
+	// ReadingPreview keeps chapter pages available when a local download cannot be published.
+	ReadingPreview bool
 }
 
 // NewSiteGenerator creates a site generator.
@@ -225,6 +227,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// Deployed pages reference image files; the pipeline hands us data URIs.
 	assets := newAssetExtractor(outputDir)
+	assets.readingPreview = g.ReadingPreview
 
 	// A project's static/ directory is copied verbatim into the site root, so
 	// CNAME, .nojekyll and friends survive the build's atomic swap.

@@ -63,6 +63,7 @@ type buildContext struct {
 	// last build) or has to be written in place (which cannot, but leaves a
 	// sibling format's files alone).
 	SharesOutputDir bool
+	ReadingPreview  bool
 	Logger          *slog.Logger
 	// PDFBrowser, when set, is a running Chrome shared by every PDF of the
 	// build (see startSharedPDFBrowser). Nil starts one per PDF.
@@ -479,7 +480,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	}
 
 	generate := func(dir string) error {
-		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown)
+		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown, bc.ReadingPreview)
 		return err
 	}
 

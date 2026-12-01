@@ -60,12 +60,24 @@ func Inline(f File) (string, error) {
 // targets without reading their contents. Site URLs can also refer to files
 // in static/. Single-file formats embed only the supported document types.
 func Rewrite(content, root, sourceDir, format string, publish func(File) (string, error)) (string, error) {
+	return rewrite(content, root, sourceDir, format, publish, false)
+}
+
+// RewriteForReadingPreview keeps a chapter readable when an attachment
+// cannot be published. Failed links retain their contents as plain text.
+func RewriteForReadingPreview(content, root, sourceDir string, publish func(File) (string, error)) string {
+	body, _ := rewrite(content, root, sourceDir, "site", publish, true)
+	return body
+}
+
+func rewrite(content, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool) (string, error) {
 	if root == "" || !strings.Contains(content, "<") {
 		return content, nil
 	}
 	z := html.NewTokenizer(strings.NewReader(content))
 	var out strings.Builder
 	offset, last, skip := 0, 0, 0
+	closeUnavailable := false
 	for {
 		tt := z.Next()
 		if tt == html.ErrorToken {
@@ -85,7 +97,15 @@ func Rewrite(content, root, sourceDir, format string, publish func(File) (string
 				skip--
 			}
 		case "a":
-			if skip > 0 || tt == html.EndTagToken {
+			if skip > 0 {
+				continue
+			}
+			if tt == html.EndTagToken {
+				if closeUnavailable {
+					out.WriteString(content[last:start])
+					out.WriteString("</span>")
+					last, closeUnavailable = offset, false
+				}
 				continue
 			}
 			token := html.Token{Type: tt, Data: "a"}
@@ -94,9 +114,18 @@ func Rewrite(content, root, sourceDir, format string, publish func(File) (string
 				token.Attr = append(token.Attr, html.Attribute{Key: string(key), Val: string(value)})
 				more = rest
 			}
-			changed, err := rewriteLink(&token, root, sourceDir, format, publish)
+			changed, err := rewriteLink(&token, root, sourceDir, format, publish, readingPreview)
 			if err != nil {
-				return "", err
+				if !readingPreview {
+					return "", err
+				}
+				out.WriteString(content[last:start])
+				out.WriteString(`<span class="attachment-unavailable">`)
+				if tt == html.SelfClosingTagToken {
+					out.WriteString("</span>")
+				}
+				last, closeUnavailable = offset, tt == html.StartTagToken
+				continue
 			}
 			if changed {
 				out.WriteString(content[last:start])
@@ -112,7 +141,7 @@ func Rewrite(content, root, sourceDir, format string, publish func(File) (string
 	return out.String(), nil
 }
 
-func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(File) (string, error)) (bool, error) {
+func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool) (bool, error) {
 	href, download := -1, -1
 	for i, attr := range t.Attr {
 		switch attr.Key {
@@ -127,6 +156,9 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(Fil
 	}
 	ref := t.Attr[href].Val
 	u, err := url.Parse(ref)
+	if err == nil && readingPreview && strings.EqualFold(u.Scheme, "file") {
+		return false, errors.New("file URLs cannot open outside the reading preview")
+	}
 	if err != nil || u.IsAbs() || u.Host != "" || u.Path == "" {
 		return false, nil
 	}
@@ -147,18 +179,21 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(Fil
 	}
 	lookup := u.Path
 	if strings.HasPrefix(lookup, "/") {
-		if format == "site" {
+		if format == "site" && !readingPreview {
 			return false, nil // The deployment supplies its root-relative routes.
 		}
 		lookup = strings.TrimPrefix(lookup, "/")
 		if !filepath.IsLocal(filepath.FromSlash(lookup)) {
+			if readingPreview {
+				return false, errors.New("attachment path leaves the reading preview")
+			}
 			return false, nil
 		}
 		sourceDir = "static"
 	}
 	file, err := resolve(root, sourceDir, lookup, mediaType, format)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) && !explicit {
+		if errors.Is(err, os.ErrNotExist) && !explicit && !readingPreview {
 			return false, nil // An unknown suffix may belong to an application route.
 		}
 		return false, fmt.Errorf("local attachment %q: %w", ref, err)

@@ -124,8 +124,9 @@ var dataURIExtensions = map[string]string{
 // assetExtractor writes embedded images to disk, deduplicating by content so
 // an image used on several pages (or repeated on the homepage) is stored once.
 type assetExtractor struct {
-	downloads map[string]string // resolved source to site path, for this build only
-	outputDir string
+	downloads      map[string]string // resolved source to site path, for this build only
+	outputDir      string
+	readingPreview bool
 	// names maps content hash to the written file's name.
 	names map[string]string
 }
@@ -271,9 +272,13 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (s
 	}
 	dir := chapterSourceDir(page)
 	body = a.ExtractLocalFiles(body, pageName, root, dir)
-	body, err = attachment.Rewrite(body, root, dir, "site", func(f attachment.File) (string, error) {
+	publish := func(f attachment.File) (string, error) {
 		return a.publishAttachment(f, pageName)
-	})
+	}
+	if a.readingPreview {
+		return attachment.RewriteForReadingPreview(body, root, dir, publish), nil
+	}
+	body, err = attachment.Rewrite(body, root, dir, "site", publish)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", page.SourcePath, err)
 	}

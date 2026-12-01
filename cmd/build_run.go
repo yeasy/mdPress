@@ -336,6 +336,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		// output directory, which is what makes an in-place site build
 		// necessary there.
 		SharesOutputDir: len(formats) > 1,
+		ReadingPreview:  buildReadingPreview,
 		Logger:          logger,
 		PDFBrowser:      shared.PDFBrowser,
 	}

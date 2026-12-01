@@ -72,6 +72,91 @@ func TestBuildReportsUnlistedChapters(t *testing.T) {
 	}
 }
 
+func TestReadingPreviewKeepsChaptersWithUnavailableAttachments(t *testing.T) {
+	tmp := t.TempDir()
+	book := filepath.Join(tmp, "book")
+	for _, dir := range []string{"04_machine_learning", "labs"} {
+		if err := os.MkdirAll(filepath.Join(book, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(tmp, "outside.txt"), "outside-book-private-content")
+	writeTestFile(t, filepath.Join(book, "book.yaml"), `book:
+  title: Reading test
+chapters:
+  - file: README.md
+  - file: 04_machine_learning/4.2_supervised.md
+`)
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Introduction\n\n[Start here](04_machine_learning/4.2_supervised.md)\n")
+	writeTestFile(t, filepath.Join(book, "labs", "01_ml_basics.py"), "print('hello')\n")
+	writeTestFile(t, filepath.Join(book, "labs", "data.csv"), "name,score\nA,3\n")
+	writeTestFile(t, filepath.Join(book, "04_machine_learning", "4.2_supervised.md"), `# Supervised learning
+
+Finish the following exercises.
+
+[Python **lab**](../labs/01_ml_basics.py)
+[Missing worksheet](../labs/missing.pdf)
+[Blocked file](../../outside.txt)
+[File URL](file:///outside.txt)
+[Download data](../labs/data.csv)
+[Back to introduction](../README.md)
+`)
+
+	for _, format := range []string{"html", "site"} {
+		t.Run("published "+format, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			rootCmd.SetArgs([]string{"build", book, "--format", format, "--output", filepath.Join(tmp, format+"-published"), "--quiet"})
+			if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "01_ml_basics.py") ||
+				!strings.Contains(err.Error(), "does not package this file type") {
+				t.Fatalf("publishing should diagnose the unsupported attachment, got %v", err)
+			}
+		})
+	}
+
+	t.Run("local reading", func(t *testing.T) {
+		restoreGlobalFlags(t)
+		defer suppressOutput(t)()
+		preview := filepath.Join(tmp, "preview")
+		rootCmd.SetArgs([]string{"build", book, "--format", "site", "--output", preview, "--quiet", "--reading-preview"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		index, err := os.ReadFile(filepath.Join(preview, "index.html"))
+		if err != nil || !strings.Contains(string(index), `href="04_machine_learning/4.2_supervised.html">Start here</a>`) {
+			t.Fatalf("preview index should link to the separate chapter page, err = %v", err)
+		}
+		chapter, err := os.ReadFile(filepath.Join(preview, "04_machine_learning", "4.2_supervised.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(chapter)
+		for _, label := range []string{"Python <strong>lab</strong>", "Missing worksheet", "Blocked file", "File URL"} {
+			if !strings.Contains(body, `<span class="attachment-unavailable">`+label+`</span>`) {
+				t.Errorf("unavailable attachment should retain its label without a link: %s", label)
+			}
+		}
+		for _, unwanted := range []string{`href="../labs/01_ml_basics.py"`, `href="../labs/missing.pdf"`, `href="../../outside.txt"`, `href="file:///outside.txt"`} {
+			if strings.Contains(body, unwanted) {
+				t.Errorf("unavailable attachment remains clickable: %s", unwanted)
+			}
+		}
+		if !strings.Contains(body, `href="../index.html">Back to introduction</a>`) ||
+			!strings.Contains(body, `/data.csv">Download data</a>`) ||
+			!strings.Contains(body, "Finish the following exercises.") {
+			t.Error("the chapter text, working downloads and chapter links must still render")
+		}
+		downloads, err := filepath.Glob(filepath.Join(preview, "assets", "downloads", "*", "*"))
+		if err != nil || len(downloads) != 1 || filepath.Base(downloads[0]) != "data.csv" {
+			t.Fatalf("expected only the supported in-book download, got %v, %v", downloads, err)
+		}
+		data, err := os.ReadFile(downloads[0])
+		if err != nil || string(data) != "name,score\nA,3\n" {
+			t.Fatalf("packaged CSV content = %q, err = %v", data, err)
+		}
+	})
+}
+
 // TestBuildCommand_Creation tests that the build command is properly created
 func TestBuildCommand_Creation(t *testing.T) {
 	if buildCmd == nil {
