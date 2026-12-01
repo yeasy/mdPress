@@ -62,8 +62,8 @@ jobs:
           app="$verified/mdPress Preview/mdPress.app"
           engine="$app/Contents/Helpers/mdpress"
           for executable in "$app/Contents/MacOS/MDPress" "$engine"; do
-            lipo -verify_arch x86_64 "$executable"
-            lipo -verify_arch arm64 "$executable"
+            lipo "$executable" -verify_arch x86_64
+            lipo "$executable" -verify_arch arm64
           done
           "$engine" version --json | jq -e --arg commit "$COMMIT" '.commit == $commit'
           "$engine" quickstart "$verified/Sample Book"
