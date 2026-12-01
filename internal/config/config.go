@@ -69,13 +69,11 @@ type BookConfig struct {
 
 	// baseDir is the directory that contains the config file.
 	baseDir string `yaml:"-"`
-	// summaryFile and readmeFile locate the table of contents and the README
-	// when book.json renames or relocates them (structure.summary,
-	// structure.readme, root); empty means the defaults in baseDir.
-	// summaryExplicit records that the author named the summary file.
-	summaryFile     string `yaml:"-"`
-	readmeFile      string `yaml:"-"`
-	summaryExplicit bool   `yaml:"-"`
+	// SummaryFile records the table of contents used to load chapters. It
+	// stays empty when the chapters came from YAML or directory scanning.
+	SummaryFile string `yaml:"-" json:"-"`
+	// ReadmeFile locates the GitBook project overview, which book.json can rename.
+	ReadmeFile string `yaml:"-" json:"-"`
 
 	// setKeys holds the dotted paths the project's own config actually
 	// contained, so "the user chose this" can be told apart from "this is
@@ -418,6 +416,7 @@ func Load(path string) (*BookConfig, error) {
 				return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
 			}
 			cfg.Chapters = chapters
+			cfg.SummaryFile = summaryPath
 		}
 	}
 

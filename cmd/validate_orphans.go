@@ -72,6 +72,13 @@ func findOrphanMarkdownFiles(cfg *config.BookConfig) ([]string, error) {
 	if cfg.LangsFile != "" {
 		return nil, nil
 	}
+	// GitBook's configured support files have already had symlinks resolved.
+	// Compare them and walk the book in the same coordinate system, including
+	// when the author built from a symlinked project directory.
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 
 	referenced := make(map[string]struct{})
 	for _, ch := range config.FlattenChapters(cfg.Chapters) {
@@ -82,17 +89,21 @@ func findOrphanMarkdownFiles(cfg *config.BookConfig) ([]string, error) {
 		// useful thing to say about a project with no chapters.
 		return nil, nil
 	}
-	for _, aux := range []string{cfg.GlossaryFile, cfg.LangsFile} {
+	for _, aux := range []string{cfg.GlossaryFile, cfg.LangsFile, cfg.SummaryFile, cfg.ReadmeFile} {
 		if aux == "" {
 			continue
 		}
-		if rel, err := filepath.Rel(root, aux); err == nil {
+		resolved, err := filepath.EvalSymlinks(aux)
+		if err != nil {
+			continue
+		}
+		if rel, err := filepath.Rel(root, resolved); err == nil {
 			referenced[linkrewrite.NormalizePath(rel)] = struct{}{}
 		}
 	}
 
 	var orphans []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil // Unreadable entries are the file checks' problem, not this one.
 		}

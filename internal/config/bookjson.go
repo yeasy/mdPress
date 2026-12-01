@@ -149,7 +149,7 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.readme: %w", err)
 	}
-	cfg.readmeFile = readmePath
+	cfg.ReadmeFile = readmePath
 
 	// The table of contents is read by Discover, which orchestrates chapter
 	// sources; record where it lives. A name the author chose explicitly
@@ -159,10 +159,7 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid structure.summary: %w", err)
 		}
-		cfg.summaryFile = summaryPath
-		cfg.summaryExplicit = true
-	} else {
-		cfg.summaryFile = filepath.Join(dir, "SUMMARY.md")
+		cfg.SummaryFile = summaryPath
 	}
 	meta := ExtractReadmeMetadata(ctx, readmePath)
 	// Only guess a version when book.json declared none. Testing the value

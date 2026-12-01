@@ -150,6 +150,7 @@ mdpress build --config ./configs/book.yaml --verbose
 - 生成 PDF 依赖 Chrome 或 Chromium；如果系统没有浏览器，PDF 构建会失败。
 - Typst 输出依赖 Typst CLI；如果未安装，`--format typst` 构建会失败。
 - 构建过程中会检查章节标题编号、Markdown 链接和 Mermaid 诊断，但很多问题是警告，不一定直接终止构建。
+- 按项目原有目录构建单本书时，如果有 Markdown 文件未列入章节，标准错误会显示一个示例文件和总数。构建仍按原目录发布。在书稿目录运行 `mdpress validate --strict` 可查看详情。
 - 当项目根目录存在 `LANGS.md` 时，`build` 会按语言分别构建，并额外生成语言入口页。
 - 对远程 GitHub 仓库输入，当前实现优先使用远程仓库中的 `book.yaml`。本地传入的 `--config` 不会覆盖远程项目内的配置文件路径。
 - 对远程 GitHub 仓库输入，如果没有传 `--output`，产物会写入当前工作目录（文件为 `./<书名>.pdf` 等，站点为 `./_book/`）。

@@ -71,16 +71,17 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 	readmePath := filepath.Join(absDir, "README.md")
 	if cfg != nil {
 		contentDir = cfg.baseDir
-		if cfg.summaryFile != "" {
-			summaryPath = cfg.summaryFile
+		summaryPath = filepath.Join(contentDir, "SUMMARY.md")
+		if cfg.SummaryFile != "" {
+			summaryPath = cfg.SummaryFile
 		}
-		if cfg.readmeFile != "" {
-			readmePath = cfg.readmeFile
+		if cfg.ReadmeFile != "" {
+			readmePath = cfg.ReadmeFile
 		}
 	}
 	summaryName := filepath.Base(summaryPath)
 	_, summaryErr := os.Stat(summaryPath)
-	if summaryErr != nil && cfg != nil && cfg.summaryExplicit {
+	if summaryErr != nil && cfg != nil && cfg.SummaryFile != "" {
 		return nil, fmt.Errorf("book.json structure.summary names %s, which does not exist", summaryPath)
 	}
 	if summaryErr == nil {
@@ -95,6 +96,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			}
 			cfg.baseDir = contentDir
 			cfg.Chapters = chapters
+			cfg.SummaryFile = summaryPath
 
 			// Extract rich metadata from README.md.
 			meta := ExtractReadmeMetadata(ctx, readmePath)

@@ -257,6 +257,18 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		}
 	}
 
+	// A --summary override or an alternate config can deliberately build
+	// just part of a larger book. Check only the project's normal chapter
+	// list, once for all formats; directory discovery already walks the tree.
+	if !quiet && req.Summary == "" && (!configExplicitlySet() || filepath.Base(cfgFile) == defaultConfigName) &&
+		(cfg.IsSet("chapters") || cfg.SummaryFile != "") {
+		if files, err := findOrphanMarkdownFiles(cfg); err == nil && len(files) > 0 {
+			logger.Warn("Markdown file outside the chapter list will be skipped",
+				slog.String("file", files[0]), slog.Int("unlisted", len(files)),
+				slog.String("hint", "add intended chapters to the list and run mdpress validate --strict in the book directory"))
+		}
+	}
+
 	siteDir := resolveSiteOutputDir(cfg.BaseDir(), outputOverride, formats, logger)
 	if remoteOutputDir != "" {
 		// Keep the site in "<cwd>/_book" rather than spilling its pages into
