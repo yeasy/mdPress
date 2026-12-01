@@ -15,4 +15,35 @@ The app bundles the same engine as the command-line release. A regular user can 
 
 ## Public distribution
 
-The default local build uses ad-hoc signing for development. Keep it out of public release assets. For distribution, build with an installed Developer ID Application identity via `MDPRESS_SIGN_IDENTITY`, then [notarize and staple the signed app](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Test the downloaded archive from Finder in a fresh standard macOS account before adding it to the release. Check that a sample exports, that a selected book in Documents can be read, and that the app can save a copy to an explicitly selected location.
+The default local build is ad-hoc signed for development. Publish a ZIP containing a Developer ID-signed, Apple-notarized app. Users can extract it and open it from a folder they own.
+
+### Sign and submit
+
+On the release Mac, install the **Developer ID Application** certificate and its private key. Store notarization credentials in a local Keychain profile named `mdpress-notary`. See [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for credential setup.
+
+```sh
+release_dir="$PWD/_output/desktop-release"
+app="$release_dir/mdPress.app"
+submission="$release_dir/mdPress-notary.zip"
+
+MDPRESS_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
+  ./scripts/build-macos-app.sh "$app"
+codesign --verify --deep --strict "$app"
+ditto -c -k --keepParent "$app" "$submission"
+xcrun notarytool submit "$submission" --keychain-profile mdpress-notary --wait
+```
+
+Continue once Apple reports **Accepted**. If the submission is rejected, use `xcrun notarytool log` with the submission ID and the same Keychain profile to diagnose it.
+
+### Verify and package
+
+```sh
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+codesign --verify --deep --strict "$app"
+ditto -c -k --keepParent "$app" "$release_dir/mdPress-macOS.zip"
+```
+
+On macOS 14 or later, also run `syspolicy_check distribution "$app"`. Use the final `mdPress-macOS.zip` as the release asset. It contains the app with the ticket attached.
+
+Before publishing, download the final ZIP through a browser into a fresh standard macOS account and open it in Finder. A normal first-open confirmation can still appear. Verify that Gatekeeper accepts the app, the sample exports, a manuscript selected from Documents can be read, and the app saves an export to the selected location. [Apple’s distribution requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)

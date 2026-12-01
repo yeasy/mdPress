@@ -37,7 +37,12 @@ Extract the archive and open a terminal in the folder containing `mdpress`. On m
 ./mdpress build ./my-book --format html
 ```
 
-If macOS asks for approval on first launch, see [Apple's instructions for opening an app](https://support.apple.com/en-us/102445) after confirming you downloaded it from the official release page.
+#### macOS first-open messages
+
+- If macOS asks you to confirm an internet download, check that you downloaded it from the [official mdPress release page](https://github.com/yeasy/mdpress/releases/latest), then choose **Open**.
+- If macOS cannot verify the developer, cannot check the app for malware, or reports that the file is damaged, download a fresh copy from the official release page. If the warning persists, contact the maintainers. Existing Homebrew users can also install the command-line version below.
+
+See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445) for the meaning of each message.
 
 ### Open your book
 
@@ -50,7 +55,7 @@ brew tap yeasy/tap
 brew install --cask mdpress
 ```
 
-The cask clears the macOS quarantine flag automatically, so Gatekeeper will not block it.
+The current mdPress cask installs the command-line tool. Its install hook handles the downloaded binary’s quarantine attribute, so users do not have to sign it themselves. The publisher signs and notarizes a desktop app for public distribution. [View the cask definition](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
 
 ## Docker
 

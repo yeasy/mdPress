@@ -112,7 +112,7 @@ brew tap yeasy/tap
 brew install --cask mdpress
 ```
 
-Homebrew cask 会自动移除 macOS 隔离标记，因此 Gatekeeper 不会拦截。
+当前 mdPress cask 安装的是命令行版。它的安装步骤会处理下载文件的隔离标记，使用者无需自行签名。公开分发的桌面应用仍由发布者完成 Developer ID 签名和 Apple 公证。[查看 cask 配置](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
 
 ### Docker
 

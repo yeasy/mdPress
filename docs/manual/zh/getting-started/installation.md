@@ -37,7 +37,12 @@
 ./mdpress build ./my-book --format html
 ```
 
-如果 macOS 首次运行时要求确认，核对文件来自官方发布页后，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)操作。
+#### macOS 首次打开提示
+
+- 如果提示文件从互联网下载，确认来源是 [mdPress 官方发布页](https://github.com/yeasy/mdpress/releases/latest)后，可以点「打开」。
+- 如果 macOS 提示无法验证开发者、无法检查是否含有恶意软件，或报告文件已损坏，先从官方发布页重新下载。仍有提示时，可联系项目维护者。已经使用 Homebrew 的用户也可以按下文安装命令行版。
+
+这些提示的含义见 [Apple 安全打开 App 指南](https://support.apple.com/zh-cn/102445)。
 
 ### 打开成品
 
@@ -51,7 +56,7 @@ brew install --cask mdpress
 mdpress --version
 ```
 
-Homebrew cask 会自动移除 macOS 隔离标记，因此 Gatekeeper 不会拦截。
+当前 mdPress cask 安装的是命令行版。它的安装步骤会处理下载文件的隔离标记，使用者无需自行签名。公开分发的桌面应用仍由发布者完成 Developer ID 签名和 Apple 公证。[查看 cask 配置](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
 
 ## Docker
 
