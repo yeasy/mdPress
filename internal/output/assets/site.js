@@ -1212,15 +1212,20 @@
       return data;
     }
 
+    var desktopIndex = window.webkit && window.webkit.messageHandlers &&
+      window.webkit.messageHandlers.mdpressSearchIndex;
+
     function loadIndex() {
       if (searchIndex) return Promise.resolve(searchIndex);
       // Remember the failure instead of refetching on every keystroke; under
       // file:// the fetch is guaranteed to keep failing.
       if (searchIndexError) return Promise.reject(searchIndexError);
-      return fetch(resolveSiteHref('search-index.json')).then(function(r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      }).then(function(data) {
+      var request = desktopIndex ? desktopIndex.postMessage(null).then(JSON.parse)
+        : fetch(resolveSiteHref('search-index.json')).then(function(r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        });
+      return request.then(function(data) {
         searchIndex = expandSearchIndex(data);
         return searchIndex;
       }).catch(function(err) {
@@ -1241,7 +1246,7 @@
     // Whether the page was opened straight off disk. The search index cannot be
     // fetched from a file:// page, so the failure message names the fix.
     function isFileProtocol() {
-      return window.location.protocol === 'file:';
+      return window.location.protocol === 'file:' && !desktopIndex;
     }
 
     function updateSearchStatus(count) {

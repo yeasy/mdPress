@@ -40,13 +40,23 @@ final class DesktopExport {
         return book
     }
 
-    func export(book: URL, format: BookFormat, to destination: URL) async throws {
-        let files = FileManager.default
-        guard files.isReadableFile(atPath: book.path) else { throw DesktopError.unreadableManuscript }
-        guard !files.fileExists(atPath: book.appendingPathComponent("LANGS.md").path) else {
-            throw DesktopError.multilingualManuscript
+    func makePreview(book: URL) async throws -> URL {
+        let folder = try Self.scratchFolder()
+        let site = folder.appendingPathComponent("Reader", isDirectory: true)
+        do {
+            try checkManuscript(book)
+            try await run(["build", book.path, "--format", "site", "--output", site.path,
+                           "--quiet", "--no-plugins", "--reading-preview"], in: folder)
+            return site
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
         }
+    }
 
+    func export(book: URL, format: BookFormat, to destination: URL) async throws {
+        try checkManuscript(book)
+        let files = FileManager.default
         let folder = try Self.scratchFolder()
         defer { try? files.removeItem(at: folder) }
 
@@ -59,6 +69,14 @@ final class DesktopExport {
             try contents.write(to: destination, options: .atomic)
         } catch {
             throw DesktopError.saveFailed
+        }
+    }
+
+    private func checkManuscript(_ book: URL) throws {
+        let files = FileManager.default
+        guard files.isReadableFile(atPath: book.path) else { throw DesktopError.unreadableManuscript }
+        guard !files.fileExists(atPath: book.appendingPathComponent("LANGS.md").path) else {
+            throw DesktopError.multilingualManuscript
         }
     }
 

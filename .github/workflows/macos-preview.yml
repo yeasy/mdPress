@@ -69,6 +69,9 @@ jobs:
           "$engine" quickstart "$verified/Sample Book"
           "$engine" build "$verified/Sample Book" --format html --output "$verified/Sample.html" --quiet --no-plugins
           test -s "$verified/Sample.html"
+          "$engine" build "$verified/Sample Book" --format site --output "$verified/Reader" --quiet --no-plugins --reading-preview
+          test -s "$verified/Reader/index.html"
+          test -s "$verified/Reader/preface.html"
 
       - name: Upload the preview ZIP and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -63,7 +63,9 @@ The desktop preview requires macOS 13 or later. Get the preview from a project m
 
 1. **Open the app.** Double-click the ZIP in Finder to extract it, then find and double-click `mdPress.app`. If you see a `mdPress Preview` folder, it contains the app and the offline guide, `打开 mdPress.html`.
 2. **Confirm the first launch if prompted.** If macOS blocks the app, verify the preview’s source and integrity, then go to **System Settings → Privacy & Security**. Choose **Open Anyway** if it appears and confirm that you want to open the app. [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
-3. **Export your first book.** In mdPress, choose **Try Sample Book**, then **Export…**, and pick a location for the default HTML output.
+3. **Start reading.** Choose **Try Sample Book** or **Choose Manuscript Folder…**. The book opens in mdPress. Use its table of contents to jump between chapters.
+
+To save a copy, choose **Export…**, select Web Page, PDF, or EPUB, then choose a save location. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, you can change the reading zoom and default export format.
 
 ### Verify the download
 

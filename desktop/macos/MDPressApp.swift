@@ -2,11 +2,15 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private func words(_ english: String, _ chinese: String) -> String {
+func words(_ english: String, _ chinese: String) -> String {
     Locale.preferredLanguages.first?.hasPrefix("zh") == true ? chinese : english
 }
 
-private extension BookFormat {
+extension BookFormat {
+    var displayName: String {
+        self == .html ? words("Web Page", "网页") : title
+    }
+
     var explanation: String {
         switch self {
         case .html: words("A single file you can read in a browser.", "单个网页文件，可用浏览器打开。")
@@ -30,7 +34,7 @@ private struct Problem {
     var details = ""
     var needsChrome = false
 
-    init(_ error: Error) {
+    init(_ error: Error, reading: Bool) {
         switch error {
         case DesktopError.missingEngine:
             title = words("The app is incomplete", "应用文件不完整")
@@ -39,9 +43,10 @@ private struct Problem {
             title = words("The manuscript folder could not be opened", "无法打开书稿文件夹")
             recovery = words("Choose a folder you can open in Finder.", "请选择能在访达中打开的文件夹。")
         case DesktopError.multilingualManuscript:
-            title = words("Choose one language to export", "请选择一种语言导出")
-            recovery = words("Open the manuscript folder and choose a language folder inside it.",
-                             "打开书稿文件夹，从里面选择一个语言文件夹。")
+            title = reading ? words("Choose a language to read", "请选择一种语言阅读")
+                : words("Choose one language to export", "请选择一种语言导出")
+            recovery = words("Open the manuscript folder and choose one of its language folders.",
+                             "请选取书稿文件夹中的一个语言文件夹。")
         case DesktopError.saveFailed:
             title = words("The book could not be saved here", "无法保存到这里")
             recovery = words("Choose a different location you can write to, such as your home folder.",
@@ -59,13 +64,18 @@ private struct Problem {
                 title = words("A file in the manuscript could not be opened", "有书稿文件无法打开")
                 recovery = words("Check that the manuscript files open in Finder, then choose their folder again.",
                                  "请在访达中确认书稿文件可以打开，再重新选择文件夹。")
+            } else if !reading && (diagnostic.contains("local attachment") || diagnostic.contains("publish attachment")) {
+                title = words("An attachment could not be included", "有附件无法随成品保存")
+                recovery = words("You can keep reading. To export this format, update the attachment link or use an HTTPS download URL.",
+                                 "你可以继续阅读。要导出此格式，请修正附件链接，或改用可访问的 HTTPS 下载链接。")
             } else if diagnostic.contains("no markdown") || diagnostic.contains("no chapters") {
-                title = words("There are no chapters to export", "没有找到可导出的章节")
+                title = words("No chapters found", "没有找到章节")
                 recovery = words("Choose a folder with Markdown files, or try the sample book.", "请选择含有 Markdown 文件的文件夹，或试用示例书。")
             } else {
-                title = words("The book could not be exported", "未能导出这本书")
-                recovery = words("Check the manuscript folder, or try the sample book to verify the app.",
-                                 "请检查书稿文件夹，也可以试试导出示例书。")
+                title = reading ? words("The book could not be opened", "未能打开这本书")
+                    : words("The book could not be exported", "未能导出这本书")
+                recovery = words("Check the manuscript folder, or try the sample book.",
+                                 "请检查书稿文件夹，或试用示例书。")
             }
         default:
             title = words("mdPress could not finish this step", "mdPress 未能完成这一步")
@@ -77,7 +87,9 @@ private struct Problem {
 @MainActor
 private final class Workspace: ObservableObject {
     @Published private(set) var manuscript: URL?
+    @Published private(set) var preview: URL?
     @Published var format: BookFormat = .html
+    @Published var choosingFormat = false
     @Published private(set) var activity: String?
     @Published private(set) var problem: Problem?
     @Published private(set) var output: URL?
@@ -87,6 +99,7 @@ private final class Workspace: ObservableObject {
     private var sampleFolder: URL?
     private var sample: URL?
     private var saveFolder: URL?
+    private var choosingDestination = false
     private var operationTask: Task<Void, Never>?
     private var whenFinished: (() -> Void)?
 
@@ -107,21 +120,22 @@ private final class Workspace: ObservableObject {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { select(url) }
+        if let manuscript, !isUsingSample { panel.directoryURL = manuscript.deletingLastPathComponent() }
+        if panel.runModal() == .OK, let url = panel.url { openManuscript(url) }
     }
 
     func useSample() {
         if let sample {
-            select(sample)
+            openManuscript(sample)
             return
         }
-        perform(words("Preparing the sample book…", "正在准备示例书…")) {
+        perform(words("Preparing the sample book…", "正在准备示例书…"), reading: true) {
             let folder = try DesktopExport.scratchFolder()
             do {
                 let sample = try await self.engine.makeSample(in: folder)
+                try await self.loadPreview(for: sample)
                 self.sampleFolder = folder
                 self.sample = sample
-                self.select(sample)
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 throw error
@@ -129,14 +143,30 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func export() {
+    func chooseExportFormat(_ format: BookFormat) {
+        self.format = format
+        choosingFormat = true
+    }
+
+    func chooseSaveLocation() {
+        choosingDestination = true
+        choosingFormat = false
+    }
+
+    func exportOptionsClosed() {
+        guard choosingDestination else { return }
+        choosingDestination = false
+        export()
+    }
+
+    private func export() {
         guard let manuscript else { return }
         let selectedFormat = format
         let panel = NSSavePanel()
         panel.title = words("Save your book", "保存成品")
-        panel.prompt = words("Export", "导出")
+        panel.prompt = words("Save", "保存")
         panel.canCreateDirectories = true
-        panel.directoryURL = saveFolder ?? FileManager.default.homeDirectoryForCurrentUser
+        panel.directoryURL = saveFolder ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         panel.allowedContentTypes = [selectedFormat.contentType]
         panel.nameFieldStringValue = "\(manuscriptName).\(selectedFormat.rawValue)"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
@@ -148,9 +178,9 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func useHTML() {
-        format = .html
+    func dismissNotice() {
         problem = nil
+        output = nil
     }
 
     var canCancel: Bool { operationTask?.isCancelled == false }
@@ -167,17 +197,29 @@ private final class Workspace: ObservableObject {
         cancel()
     }
 
-    func removeSample() {
+    func removeTemporaryBooks() {
         if let sampleFolder { try? FileManager.default.removeItem(at: sampleFolder) }
+        if let preview { removePreview(preview) }
     }
 
-    private func select(_ url: URL) {
-        manuscript = url
-        problem = nil
-        output = nil
+    private func openManuscript(_ url: URL) {
+        perform(words("Opening the book…", "正在打开书稿…"), reading: true) {
+            try await self.loadPreview(for: url)
+        }
     }
 
-    private func perform(_ status: String, operation: @escaping () async throws -> Void) {
+    private func loadPreview(for manuscript: URL) async throws {
+        let previous = preview
+        preview = try await engine.makePreview(book: manuscript)
+        self.manuscript = manuscript
+        if let previous { removePreview(previous) }
+    }
+
+    private func removePreview(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    private func perform(_ status: String, reading: Bool = false, operation: @escaping () async throws -> Void) {
         guard activity == nil else { return }
         activity = status
         output = nil
@@ -188,7 +230,7 @@ private final class Workspace: ObservableObject {
             } catch is CancellationError {
                 // Closing a panel or stopping an export is an expected action.
             } catch {
-                problem = Problem(error)
+                problem = Problem(error, reading: reading)
             }
             operationTask = nil
             activity = nil
@@ -212,76 +254,114 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        workspace?.removeSample()
+        workspace?.removeTemporaryBooks()
     }
 }
 
 private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
 
+    @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            if workspace.manuscript == nil {
-                welcomeView
-            } else {
-                heading(words("Export a Book", "导出书籍"))
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(words("Selected Manuscript", "已选书稿"))
-                        .font(.headline)
-                    Label(workspace.manuscriptName, systemImage: "folder")
-                        .lineLimit(2)
-                    HStack(spacing: 12) {
-                        Button(words("Change Manuscript…", "更换书稿…"), action: workspace.chooseManuscript)
-                        if !workspace.isUsingSample { sampleButton }
-                    }
-                    .tint(Color(nsColor: .controlTextColor))
-                }
-                .disabled(workspace.activity != nil)
-
+        VStack(spacing: 0) {
+            if let preview = workspace.preview {
+                readerToolbar
                 Divider()
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(words("Export Format", "导出格式"))
-                        .font(.headline)
-                    Picker(words("Export Format", "导出格式"), selection: $workspace.format) {
-                        ForEach(BookFormat.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    Text(workspace.format.explanation)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                LocalBookReader(directory: preview).id(preview)
+                if workspace.activity != nil || workspace.problem != nil || workspace.output != nil {
+                    Divider()
+                    notice.padding(.horizontal, 20).padding(.vertical, 13)
                 }
-                .disabled(workspace.activity != nil)
-            }
-
-            if let problem = workspace.problem { problemView(problem) }
-            if let output = workspace.output { outputView(output) }
-
-            if let activity = workspace.activity {
-                HStack {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
-                    Text(activity)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(words("Cancel", "取消"), action: workspace.cancel)
-                        .disabled(!workspace.canCancel)
+            } else {
+                VStack(alignment: .leading, spacing: 24) {
+                    welcomeView
+                    notice
                 }
-            } else if workspace.manuscript != nil {
-                HStack {
-                    Spacer()
-                    Button(words("Export…", "导出…"), action: workspace.export)
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                }
+                .padding(28)
+                .frame(maxWidth: 510, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(28)
-        .frame(width: 510, alignment: .leading)
+        .frame(minWidth: 680, minHeight: 480)
         .tint(Color(red: 0.16, green: 0.36, blue: 0.65))
+        .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
+            exportOptions
+        }
+    }
+
+    private var readerToolbar: some View {
+        HStack(spacing: 12) {
+            Button(action: workspace.chooseManuscript) {
+                Label(words("Open Manuscript…", "打开书稿…"), systemImage: "folder")
+            }
+            .keyboardShortcut("o")
+            .disabled(workspace.activity != nil)
+            Spacer()
+            Button(action: { workspace.chooseExportFormat(defaultExportFormat) }) {
+                Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
+            }
+            .keyboardShortcut("e")
+            .disabled(workspace.activity != nil)
+            if #available(macOS 14, *) {
+                SettingsLink {
+                    Image(systemName: "gearshape")
+                        .accessibilityLabel(words("Settings", "设置"))
+                }
+                .help(words("Settings", "设置"))
+            }
+        }
+        .buttonStyle(.borderless)
+        .tint(Color(nsColor: .controlTextColor))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 11)
+    }
+
+    private var exportOptions: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(words("Export a Copy", "导出一份成品"))
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 8) {
+                Picker(words("Export Format", "导出格式"), selection: $workspace.format) {
+                    ForEach(BookFormat.allCases) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(workspace.format.explanation)
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button(words("Cancel", "取消")) { workspace.choosingFormat = false }
+                    .keyboardShortcut(.cancelAction)
+                Button(words("Choose Save Location…", "选择保存位置…"), action: workspace.chooseSaveLocation)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        if let activity = workspace.activity {
+            HStack {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+                Text(activity)
+                Spacer()
+                Button(words("Cancel", "取消"), action: workspace.cancel)
+                    .disabled(!workspace.canCancel)
+            }
+        } else if let problem = workspace.problem {
+            problemView(problem)
+        } else if let output = workspace.output {
+            outputView(output)
+        }
     }
 
     private var welcomeView: some View {
@@ -296,8 +376,8 @@ private struct WorkspaceView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     heading(words("Open a Manuscript", "打开书稿"))
-                    Text(words("Choose a folder with Markdown (.md) files.\nExport your book as a web page, PDF, or EPUB.",
-                               "选择存放 Markdown（.md）文件的文件夹。\n将书稿导出为网页、PDF 或电子书（EPUB）。"))
+                    Text(words("Choose a folder with Markdown (.md) files and start reading here.",
+                               "选择存放 Markdown（.md）文件的文件夹，在这里开始阅读。"))
                         .foregroundStyle(.primary.opacity(0.78))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -333,7 +413,7 @@ private struct WorkspaceView: View {
             Text(problem.recovery)
                 .foregroundStyle(.secondary)
             if problem.needsChrome {
-                Button(words("Use HTML Instead", "改用 HTML"), action: workspace.useHTML)
+                Button(words("Export a Web Page Instead…", "改为导出网页…")) { workspace.chooseExportFormat(.html) }
             }
             if !problem.details.isEmpty {
                 DisclosureGroup(words("Show details", "查看详细信息")) {
@@ -351,24 +431,36 @@ private struct WorkspaceView: View {
     }
 
     private func outputView(_ output: URL) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(words("Your book is ready", "成品已保存"), systemImage: "checkmark.circle.fill")
-                .font(.headline)
-            Text(output.lastPathComponent)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            HStack(spacing: 12) {
-                Button(words("Open Book", "打开成品")) {
-                    if !NSWorkspace.shared.open(output) {
-                        NSWorkspace.shared.activateFileViewerSelecting([output])
-                    }
-                }
-                Button(words("Show in Finder", "在访达中显示")) {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(words("Copy Saved", "成品已保存"))
+                    .font(.headline)
+                Text(output.lastPathComponent)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(output.path)
+            }
+            Spacer()
+            Button(words("Open Copy", "打开成品")) {
+                if !NSWorkspace.shared.open(output) {
                     NSWorkspace.shared.activateFileViewerSelecting([output])
                 }
             }
+            .buttonStyle(.borderedProminent)
+            Button(words("Show in Finder", "在访达中显示")) {
+                NSWorkspace.shared.activateFileViewerSelecting([output])
+            }
+            Button(action: workspace.dismissNotice) {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(words("Dismiss", "关闭提示"))
         }
     }
+
 }
 
 @main
@@ -377,11 +469,13 @@ struct MDPressApp: App {
     @StateObject private var workspace = Workspace()
 
     var body: some Scene {
-        Window("mdPress", id: "export") {
+        Window("mdPress", id: "book") {
             WorkspaceView(workspace: workspace)
                 .onAppear { lifecycle.workspace = workspace }
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 1000, height: 720)
         .commands { CommandGroup(replacing: .newItem) {} }
+
+        Settings { ReaderSettings() }
     }
 }
