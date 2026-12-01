@@ -263,6 +263,13 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 60rem; }
 /* The native bookmarks pane can cross a breakpoint while a jump is in progress. */
 body[data-reading-preview] .main { transition: none; }
 
+/* Only the native folder sidebar is needed when viewing an individual file. */
+body[data-reading-file] .sidebar,
+body[data-reading-file] .page-nav,
+body[data-reading-file] .page-meta,
+body[data-reading-file] .build-meta { display: none; }
+body[data-reading-file] .main { margin-left: 0; }
+
 /* Desktop commands and appearance live in native menus and settings. */
 body[data-reading-preview] .header-search-btn,
 body[data-reading-preview] .sidebar-toggle,

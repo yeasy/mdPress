@@ -1,0 +1,330 @@
+import SwiftUI
+
+struct FolderProjectView: View {
+    let projectName: String
+    let snapshot: FolderProjectSnapshot?
+    let index: FolderProjectIndex?
+    let isIndexing: Bool
+    var issue: String? = nil
+    let selectedFile: String?
+    let openFile: (FolderProjectItem) -> Void
+    var openBook: (() -> Void)? = nil
+
+    @StateObject private var state = SidebarState()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            if let snapshot {
+                searchField
+                if let issue {
+                    status(words("Folder notice", "文件夹提示"), detail: issue, icon: "exclamationmark.circle")
+                }
+                files(in: snapshot)
+                indexStatus(in: snapshot)
+            } else if let issue {
+                status(words("Couldn’t open this folder", "无法打开文件夹"), detail: issue, icon: "exclamationmark.circle")
+            } else {
+                ProgressView(words("Opening folder…", "正在打开文件夹…"))
+                    .controlSize(.small)
+                    .padding(16)
+            }
+        }
+        .frame(width: 244)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .onAppear { state.reveal(selectedFile) }
+        .onChange(of: selectedFile) { state.reveal($0) }
+        .task(id: searchKey) { await search() }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label(projectName, systemImage: "folder")
+                .font(.headline)
+                .lineLimit(1)
+                .help(projectName)
+                .accessibilityAddTraits(.isHeader)
+            if let openBook {
+                Button(action: openBook) {
+                    Label(words("Read as a Book", "按目录阅读"), systemImage: "book")
+                }
+                .controlSize(.small)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(words("Search files", "搜索文件"), text: $state.query)
+                .textFieldStyle(.plain)
+                .onSubmit {
+                    if let first = currentResults?.first { openFile(first.item) }
+                }
+            if !state.query.isEmpty {
+                Button { state.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(words("Clear search", "清除搜索"))
+            }
+        }
+        .padding(7)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+    }
+
+    @ViewBuilder
+    private func files(in snapshot: FolderProjectSnapshot) -> some View {
+        if !term.isEmpty {
+            if let matches = currentResults, matches.isEmpty {
+                status(words("No matching files", "没有匹配的文件"), icon: "magnifyingglass")
+                Spacer(minLength: 0)
+            } else if let matches = currentResults {
+                list {
+                    ForEach(matches) { match in
+                        fileButton(match.item, detail: searchDetail(match), depth: 0)
+                    }
+                }
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(words("Searching files", "正在搜索文件"))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                Spacer(minLength: 0)
+            }
+        } else if snapshot.items.isEmpty {
+            status(words("No files to show", "没有可显示的文件"), icon: "folder")
+            Spacer(minLength: 0)
+        } else {
+            list {
+                ForEach(state.visibleRows(in: snapshot.items)) { entry in
+                    if entry.item.kind == .folder {
+                        folderButton(entry.item, depth: entry.depth)
+                    } else {
+                        fileButton(entry.item, detail: nil, depth: entry.depth)
+                    }
+                }
+            }
+        }
+    }
+
+    private func list<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 1, content: rows)
+                .padding(.horizontal, 7)
+                .padding(.bottom, 8)
+        }
+        .focusSection()
+        .accessibilityLabel(words("Project files", "项目文件"))
+    }
+
+    private func folderButton(_ item: FolderProjectItem, depth: Int) -> some View {
+        let expanded = state.expanded.contains(item.relativePath)
+        return Button { state.toggle(item.relativePath) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .frame(width: 9)
+                    .accessibilityHidden(true)
+                fileIcon(expanded ? "folder.fill" : "folder")
+                Text(item.name)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .modifier(FileRowLayout(depth: depth))
+        }
+        .buttonStyle(.plain)
+        .help(item.relativePath)
+        .accessibilityValue(expanded ? words("Expanded", "已展开") : words("Collapsed", "已收起"))
+    }
+
+    private func fileButton(_ item: FolderProjectItem, detail: String?, depth: Int) -> some View {
+        let active = item.relativePath == selectedFile
+        return Button { openFile(item) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                fileIcon(symbol(for: item.kind))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .lineLimit(1)
+                        .fontWeight(active ? .semibold : .regular)
+                    if let detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            .padding(.leading, 15)
+            .modifier(FileRowLayout(depth: depth))
+            .background {
+                if active { RoundedRectangle(cornerRadius: 5).fill(.tint.opacity(0.15)) }
+            }
+            .foregroundStyle(.primary)
+        }
+        .buttonStyle(.plain)
+        .help(item.relativePath)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func status(_ title: String, detail: String? = nil, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: icon)
+                .font(.callout.weight(.medium))
+            if let detail {
+                Text(detail)
+                    .font(.caption)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(detail)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func indexStatus(in snapshot: FolderProjectSnapshot) -> some View {
+        if isIndexing || snapshot.isPartial || index?.isPartial == true {
+            Divider()
+            HStack(spacing: 7) {
+                if isIndexing { ProgressView().controlSize(.mini) }
+                Text(indexStatusLabel(in: snapshot))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func indexStatusLabel(in snapshot: FolderProjectSnapshot) -> String {
+        if isIndexing {
+            return words("Indexing text…", "正在索引正文…")
+        }
+        if snapshot.isPartial {
+            return words("Some files couldn’t be listed", "有些文件无法显示")
+        }
+        return words("Some files aren’t searchable by text", "有些文件仅能按名称查找")
+    }
+
+    private func fileIcon(_ icon: String) -> some View {
+        Image(systemName: icon)
+            .font(.system(size: 13))
+            .frame(width: 15)
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+    }
+
+    private func symbol(for kind: FolderProjectItem.Kind) -> String {
+        switch kind {
+        case .folder: "folder"
+        case .markdown, .text: "doc.text"
+        case .pdf: "doc.richtext"
+        case .other: "doc"
+        }
+    }
+
+    private func searchDetail(_ match: FolderProjectSearchMatch) -> String? {
+        if let excerpt = match.excerpt { return excerpt }
+        return match.item.relativePath == match.item.name ? nil : match.item.relativePath
+    }
+
+    private var term: String { state.query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var searchKey: SearchKey {
+        SearchKey(term: term, folderReady: snapshot != nil, indexedFileCount: index?.indexedFileCount)
+    }
+    private var currentResults: [FolderProjectSearchMatch]? {
+        state.results?.key == searchKey ? state.results?.items : nil
+    }
+
+    private func search() async {
+        let key = searchKey
+        guard !key.term.isEmpty, let snapshot else { return }
+        do {
+            try await Task.sleep(nanoseconds: 120_000_000)
+        } catch { return }
+        let index = self.index
+        let worker = Task.detached(priority: .userInitiated) {
+            if let index { return index.search(key.term) }
+            return snapshot.files.lazy.filter { $0.relativePath.localizedStandardContains(key.term) }
+                .prefix(80).map { FolderProjectSearchMatch(item: $0, excerpt: nil) }
+        }
+        let results = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+        guard !Task.isCancelled, key == searchKey else { return }
+        state.results = (key, results)
+    }
+
+    private struct SearchKey: Equatable, Sendable {
+        let term: String
+        let folderReady: Bool
+        let indexedFileCount: Int?
+    }
+
+    private final class SidebarState: ObservableObject {
+        @Published var query = ""
+        @Published var expanded: Set<String> = []
+        @Published var results: (key: SearchKey, items: [FolderProjectSearchMatch])?
+
+        func reveal(_ relativePath: String?) {
+            guard let relativePath else { return }
+            var parent = ""
+            for part in relativePath.split(separator: "/").dropLast() {
+                parent += parent.isEmpty ? String(part) : "/\(part)"
+                expanded.insert(parent)
+            }
+        }
+
+        func toggle(_ path: String) {
+            if expanded.remove(path) == nil { expanded.insert(path) }
+        }
+
+        func visibleRows(in items: [FolderProjectItem], depth: Int = 0) -> [VisibleFolderRow] {
+            var rows: [VisibleFolderRow] = []
+            appendRows(items, depth: depth, to: &rows)
+            return rows
+        }
+
+        private func appendRows(_ items: [FolderProjectItem], depth: Int, to rows: inout [VisibleFolderRow]) {
+            for item in items {
+                rows.append(VisibleFolderRow(item: item, depth: depth))
+                if expanded.contains(item.relativePath), let children = item.children {
+                    appendRows(children, depth: depth + 1, to: &rows)
+                }
+            }
+        }
+    }
+
+    private struct VisibleFolderRow: Identifiable {
+        let item: FolderProjectItem
+        let depth: Int
+        var id: String { item.relativePath }
+    }
+
+    private struct FileRowLayout: ViewModifier {
+        let depth: Int
+
+        func body(content: Content) -> some View {
+            content
+                .font(.callout)
+                .padding(.leading, CGFloat(min(depth, 8)) * 13)
+                .padding(.vertical, 5)
+                .padding(.horizontal, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+    }
+}

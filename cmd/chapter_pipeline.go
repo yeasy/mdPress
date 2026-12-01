@@ -406,7 +406,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// Say so: an empty file produced no page, no navigation entry and no
 		// message, so the chapter simply was not in the book and the author
 		// had nothing to go on.
-		if parsed.htmlContent == "" {
+		if parsed.htmlContent == "" && !p.Config.IsFilePreview() {
 			issues = append(issues, projectIssue{
 				Rule:    "empty-chapter",
 				File:    parsed.chDef.File,

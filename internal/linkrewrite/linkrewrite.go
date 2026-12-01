@@ -6,9 +6,12 @@ package linkrewrite
 import (
 	"html"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // Mode determines how links are rewritten.
@@ -65,7 +68,17 @@ const unresolvedTitle = ` title="Markdown link target is outside the current bui
 // sample that shows `<a href='intro.md'>` is literal text and must reach the
 // reader exactly as written.
 func RewriteLinks(htmlContent string, currentFile string, targets map[string]Target, mode Mode) string {
-	if htmlContent == "" || currentFile == "" || len(targets) == 0 {
+	return rewriteLinks(htmlContent, currentFile, targets, mode, "")
+}
+
+// RewriteProjectFileLinks routes ordinary Markdown links in a folder preview
+// to the desktop reader. Other links keep their authored destinations.
+func RewriteProjectFileLinks(htmlContent, currentFile, projectRoot string) string {
+	return rewriteLinks(htmlContent, currentFile, nil, ModeSite, projectRoot)
+}
+
+func rewriteLinks(htmlContent, currentFile string, targets map[string]Target, mode Mode, projectRoot string) string {
+	if htmlContent == "" || currentFile == "" || (projectRoot == "" && len(targets) == 0) {
 		return htmlContent
 	}
 
@@ -90,10 +103,15 @@ func RewriteLinks(htmlContent string, currentFile string, targets map[string]Tar
 			}
 			continue
 		}
-		if closing || codeDepth > 0 {
+		if closing || codeDepth > 0 || (projectRoot != "" && name != "a") {
 			continue
 		}
-		rewritten := rewriteTag(tag, normalizedCurrent, currentDir, targets, mode)
+		rewritten := rewriteTag(tag, func(href string) hrefResult {
+			if projectRoot != "" {
+				return rewriteProjectFileHref(href, currentFile, projectRoot)
+			}
+			return rewriteHref(href, normalizedCurrent, currentDir, targets, mode)
+		})
 		if rewritten == tag {
 			continue
 		}
@@ -109,7 +127,7 @@ func RewriteLinks(htmlContent string, currentFile string, targets map[string]Tar
 }
 
 // rewriteTag rewrites the href attribute of a single start tag.
-func rewriteTag(tag, currentFile, currentDir string, targets map[string]Target, mode Mode) string {
+func rewriteTag(tag string, rewrite func(string) hrefResult) string {
 	m := hrefAttrPattern.FindStringSubmatchIndex(tag)
 	if m == nil {
 		return tag
@@ -124,7 +142,7 @@ func rewriteTag(tag, currentFile, currentDir string, targets map[string]Target, 
 		href = tag[m[4]:m[5]]
 	}
 
-	res := rewriteHref(href, currentFile, currentDir, targets, mode)
+	res := rewrite(href)
 	if !res.ok {
 		if !res.unresolved {
 			return tag
@@ -245,6 +263,42 @@ func rewriteHref(href string, currentFile string, currentDir string, targets map
 		}
 		return hrefResult{href: "#" + target.ChapterID, ok: true, singleTarget: target.ChapterID}
 	}
+}
+
+// rewriteProjectFileHref accepts links to existing Markdown files inside the
+// project. A relative target keeps its source spelling for the native list.
+func rewriteProjectFileHref(href, currentFile, projectRoot string) hrefResult {
+	ref, err := url.Parse(html.UnescapeString(href))
+	if err != nil || ref.Scheme != "" || ref.Host != "" || ref.Path == "" || strings.HasPrefix(ref.Path, "/") {
+		return hrefResult{}
+	}
+	switch strings.ToLower(filepath.Ext(ref.Path)) {
+	case ".md", ".markdown":
+	default:
+		return hrefResult{}
+	}
+	local := filepath.Join(filepath.Dir(currentFile), filepath.FromSlash(ref.Path))
+	if !filepath.IsLocal(local) {
+		return hrefResult{unresolved: true}
+	}
+	resolved, err := utils.SafeJoin(projectRoot, local)
+	if err != nil {
+		return hrefResult{unresolved: true}
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return hrefResult{unresolved: true}
+	}
+	if local == filepath.Clean(currentFile) {
+		if ref.Fragment == "" {
+			ref.Fragment = "main-content"
+		}
+		ref.Path, ref.RawPath, ref.RawQuery, ref.ForceQuery = "", "", "", false
+	} else {
+		ref.Scheme, ref.Host = "mdpress-project", "file"
+		ref.Path, ref.RawPath = "/"+filepath.ToSlash(local), ""
+	}
+	return hrefResult{href: html.EscapeString(ref.String()), ok: true}
 }
 
 // hrefResult is the outcome of rewriting one href.

@@ -1,0 +1,64 @@
+package config
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/yeasy/mdpress/pkg/utils"
+)
+
+// PreviewFile builds a read-only configuration for a single Markdown file.
+// Paths stay relative to the original folder so nested notes can use their
+// authored image and attachment references without moving any files.
+func PreviewFile(dir, relativeFile string) (*BookConfig, error) {
+	file := filepath.FromSlash(relativeFile)
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".md", ".markdown":
+	default:
+		return nil, fmt.Errorf("expected a Markdown file: %q", relativeFile)
+	}
+	if !filepath.IsLocal(file) {
+		return nil, fmt.Errorf("expected a file inside the project: %q", relativeFile)
+	}
+	selected, err := utils.SafeJoin(dir, file)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(selected)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("expected a regular Markdown file: %q", relativeFile)
+	}
+
+	cfg := DefaultConfig()
+	cfg.filePreview = true
+	cfg.SetBaseDir(dir)
+	cfg.Book.Title = TitleFromDirName(dir)
+	cfg.Chapters = []ChapterDef{{Title: utils.ExtractTitleFromFile(selected), File: filepath.ToSlash(filepath.Clean(file))}}
+	if cfg.Chapters[0].Title == "" {
+		cfg.Chapters[0].Title = fileNameToTitle(file)
+	}
+	source, err := os.OpenInRoot(dir, filepath.Clean(file))
+	if err != nil {
+		return nil, err
+	}
+	defer source.Close() //nolint:errcheck
+	sample, err := io.ReadAll(io.LimitReader(source, languageSampleBytes))
+	if err != nil {
+		return nil, err
+	}
+	cfg.Book.Language = detectContentLanguage(string(sample))
+	cfg.Output.Formats = []string{"site"}
+	cfg.Output.Cover = false
+	cfg.Output.TOCChapterNumbers = false
+	return cfg, nil
+}
+
+// IsFilePreview reports whether the current configuration was created to read
+// a single Markdown file in the desktop folder browser.
+func (c *BookConfig) IsFilePreview() bool { return c.filePreview }

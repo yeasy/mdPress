@@ -480,7 +480,8 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	}
 
 	generate := func(dir string) error {
-		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown, bc.ReadingPreview)
+		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown,
+			siteOutputMode{readingPreview: bc.ReadingPreview, readingFile: bc.Config.IsFilePreview()})
 		return err
 	}
 

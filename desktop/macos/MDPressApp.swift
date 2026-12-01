@@ -104,6 +104,8 @@ private struct BookmarkFeedback {
 private final class Workspace: ObservableObject {
     @Published private(set) var manuscript: URL?
     @Published private(set) var preview: URL?
+    @Published private(set) var folder: FolderSession?
+    @Published private(set) var showsProjectFiles = false
     @Published var format: BookFormat = .html
     @Published var choosingFormat = false
     @Published private(set) var activity: String?
@@ -128,11 +130,13 @@ private final class Workspace: ObservableObject {
     private var openBookBookmarkStore: ReaderBookmarks?
     private var bookmarkFeedbackTimer: Task<Void, Never>?
     private var knowledgeMapTask: Task<Void, Never>?
+    private var bookTask: Task<Void, Never>?
+    private var bookEngine: DesktopExport?
 
     let readerActions = ReaderActions()
 
-    private let engine = DesktopExport(executable: Bundle.main.bundleURL
-        .appendingPathComponent("Contents/Helpers/mdpress"))
+    private static let engineURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mdpress")
+    private let engine = DesktopExport(executable: Workspace.engineURL)
     private var sampleFolder: URL?
     private var sample: URL?
     private var saveFolder: URL?
@@ -146,8 +150,8 @@ private final class Workspace: ObservableObject {
 
     var canChooseBook: Bool { activity == nil && !choosingFormat && !showsKnowledgeMap }
     var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
-    var canExport: Bool { preview != nil && canChooseBook }
-    var canUseReader: Bool { preview != nil && !choosingFormat && !showsKnowledgeMap }
+    var canExport: Bool { preview != nil && !showsProjectFiles && canChooseBook }
+    var canUseReader: Bool { preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap }
     var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress }
 
     var isUsingSample: Bool { sample != nil && manuscript == sample }
@@ -162,7 +166,7 @@ private final class Workspace: ObservableObject {
     func resumeOnLaunch() {
         guard !didCheckLaunch else { return }
         didCheckLaunch = true
-        guard preview == nil, let last = history.latest,
+        guard manuscript == nil, let last = history.latest,
               UserDefaults.standard.object(forKey: "resumeLastBook") as? Bool ?? true else { return }
         openRecent(last)
     }
@@ -201,7 +205,7 @@ private final class Workspace: ObservableObject {
     }
 
     func rememberPosition(_ position: ReadingPosition, in directory: URL) {
-        guard directory == preview, let activeBookID else { return }
+        guard !showsProjectFiles, directory == preview, let activeBookID else { return }
         history.savePosition(position, for: activeBookID)
     }
 
@@ -238,7 +242,7 @@ private final class Workspace: ObservableObject {
     }
 
     func showKnowledgeMap() {
-        guard preview != nil, canChooseBook else { return }
+        guard canExport else { return }
         showsKnowledgeMap = true
     }
 
@@ -322,11 +326,11 @@ private final class Workspace: ObservableObject {
     private func chooseFolder(relocating book: RecentBook?) -> URL? {
         guard canChooseBook else { return nil }
         let panel = NSOpenPanel()
-        panel.title = words("Choose your manuscript folder", "选择书稿文件夹")
+        panel.title = words("Open a Folder", "打开文件夹")
         if let book {
             panel.message = words("Choose the new folder for “\(book.name)”.", "请选择《\(book.name)》的新位置。")
         } else {
-            panel.message = words("Choose the folder that contains your Markdown (.md) files.", "请选择存放 Markdown（.md）文件的文件夹。")
+            panel.message = words("Choose a folder with a book, notes, or other files.", "选择存放书稿、笔记或其他资料的文件夹。")
         }
         panel.prompt = words("Choose Folder", "选择文件夹")
         panel.canChooseFiles = false
@@ -338,14 +342,16 @@ private final class Workspace: ObservableObject {
 
     func useSample() {
         if let sample {
-            openManuscript(sample, remember: false)
+            perform(words("Opening the sample book…", "正在打开示例书…"), reading: true) {
+                try await self.loadSample(sample)
+            }
             return
         }
         perform(words("Preparing the sample book…", "正在准备示例书…"), reading: true) {
             let folder = try DesktopExport.scratchFolder()
             do {
                 let sample = try await self.engine.makeSample(in: folder)
-                try await self.loadPreview(for: sample, remember: false, replacing: nil)
+                try await self.loadSample(sample)
                 self.sampleFolder = folder
                 self.sample = sample
             } catch {
@@ -439,6 +445,10 @@ private final class Workspace: ObservableObject {
 
     func finishBeforeQuitting(_ action: @escaping () -> Void) {
         let finish: () -> Void = {
+            if self.showsProjectFiles, let folder = self.folder {
+                folder.finishReading(action)
+                return
+            }
             guard let directory = self.preview, self.activeBookID != nil else {
                 action()
                 return
@@ -457,41 +467,141 @@ private final class Workspace: ObservableObject {
     }
 
     func removeTemporaryBooks() {
-        knowledgeMapTask?.cancel()
+        clearWorkspace()
         if let sampleFolder { try? FileManager.default.removeItem(at: sampleFolder) }
-        if let preview { removePreview(preview) }
     }
 
-    private func openManuscript(_ url: URL, remember: Bool = true, replacing bookID: UUID? = nil,
-                                relinking recent: RecentBook? = nil) {
+    private func openManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil) {
         guard canChooseBook else { return }
-        let status = bookID == nil ? words("Opening the book…", "正在打开书稿…")
-            : words("Resuming reading…", "正在恢复阅读…")
-        perform(status, reading: true) {
-            try await self.loadPreview(for: url, remember: remember, replacing: bookID, relinking: recent)
+        perform(words("Opening the folder…", "正在打开文件夹…"), reading: true) { [self] in
+            let root = url.standardizedFileURL.resolvingSymlinksInPath()
+            guard FolderIdentity(root) != nil else { throw DesktopError.unreadableManuscript }
+            await self.saveCurrentPosition()
+            try Task.checkCancellation()
+            self.clearWorkspace()
+
+            let relinked = self.loadBookmarks(for: root, remember: true, relinking: recent)
+            let book = self.history.recordOpening(root, replacing: relinked ? bookID : nil)
+            self.activeBookID = book.id
+            self.readingPosition = book.position ?? recent?.position
+            self.recentBooks = self.history.books
+            self.manuscript = root
+            self.showsProjectFiles = true
+            let folder = FolderSession(root: root, state: book.folder ?? recent?.folder, executable: Self.engineURL) { [weak self] state in
+                guard let self, activeBookID == book.id else { return }
+                history.saveFolder(state, for: book.id)
+            }
+            self.folder = folder
+            folder.start { [weak self, weak folder] snapshot in
+                guard let self, let folder, self.folder === folder else { return }
+                if snapshot.bookCandidate == .book, folder.state.prefersFiles != true {
+                    self.prepareProjectBook(folder)
+                } else {
+                    if snapshot.bookCandidate == .multilingual {
+                        folder.issue = words("Choose the folder for the language you want to read.",
+                                             "这是多语言书稿。请打开要阅读的语言文件夹。")
+                    }
+                    if snapshot.bookCandidate == .none, book.folder == nil, let position = book.position {
+                        folder.adaptLegacyPosition(position)
+                    }
+                    folder.restoreFile()
+                }
+            }
         }
     }
 
-    private func loadPreview(for manuscript: URL, remember: Bool, replacing bookID: UUID?,
-                             relinking recent: RecentBook? = nil) async throws {
+    func showProjectFiles() {
+        guard canUseReader, let folder else { return }
+        Task {
+            await saveCurrentPosition()
+            guard self.folder === folder else { return }
+            folder.preferFiles(true)
+            showsProjectFiles = true
+            folder.restoreFile()
+        }
+    }
+
+    func openProjectFile(_ item: FolderProjectItem) {
+        guard let folder, showsProjectFiles else { return }
+        cancelBookPreparation()
+        folder.preferFiles(true)
+        folder.openFile(item)
+    }
+
+    func showProjectBook() {
+        guard let folder, folder.snapshot?.bookCandidate == .book, !folder.isOpeningBook else { return }
+        folder.preferFiles(false)
+        if preview == nil {
+            prepareProjectBook(folder)
+        } else {
+            Task {
+                await folder.checkpoint()
+                guard self.folder === folder, folder.state.prefersFiles == false else { return }
+                showsProjectFiles = false
+            }
+        }
+    }
+
+    private func prepareProjectBook(_ folder: FolderSession) {
+        cancelBookPreparation()
+        folder.issue = nil
+        folder.isOpeningBook = true
+        let renderer = DesktopExport(executable: Self.engineURL)
+        bookEngine = renderer
+        bookTask = Task { [weak self, weak folder] in
+            guard let self, let folder else { return }
+            do {
+                let rendered = try await renderer.makePreview(book: folder.root)
+                guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
+                await folder.checkpoint()
+                guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
+                preview = rendered
+                showsProjectFiles = false
+                folder.isOpeningBook = false
+                prepareKnowledgeMap(in: rendered)
+            } catch {
+                guard !Task.isCancelled, self.folder === folder else { return }
+                folder.isOpeningBook = false
+                folder.issue = words("The book outline couldn’t be loaded. You can still open the original files.",
+                                     "无法加载图书目录。仍可打开原始文件。")
+                folder.restoreFile()
+            }
+        }
+    }
+
+    private func cancelBookPreparation() {
+        bookTask?.cancel()
+        bookEngine?.cancel()
+        bookTask = nil
+        bookEngine = nil
+        folder?.isOpeningBook = false
+    }
+
+    private func loadSample(_ manuscript: URL) async throws {
         let rendered = try await engine.makePreview(book: manuscript)
         var installed = false
         defer { if !installed { removePreview(rendered) } }
         await saveCurrentPosition()
         try Task.checkCancellation()
-
-        let previous = preview
-        let relinked = loadBookmarks(for: manuscript, remember: remember, relinking: recent)
-        let book = remember ? history.recordOpening(manuscript, replacing: relinked ? bookID : nil) : nil
-        activeBookID = book?.id
-        readingPosition = book?.position ?? recent?.position
-        recentBooks = history.books
+        clearWorkspace()
+        _ = loadBookmarks(for: manuscript, remember: false, relinking: nil)
+        activeBookID = nil
+        readingPosition = nil
         self.manuscript = manuscript
         preview = rendered
-        previousReadingPosition = nil
         prepareKnowledgeMap(in: rendered)
         installed = true
-        if let previous { removePreview(previous) }
+    }
+
+    private func clearWorkspace() {
+        cancelBookPreparation()
+        knowledgeMapTask?.cancel()
+        folder?.close()
+        folder = nil
+        showsProjectFiles = false
+        if let preview { removePreview(preview) }
+        preview = nil
+        previousReadingPosition = nil
     }
 
     private func prepareKnowledgeMap(in directory: URL) {
@@ -541,9 +651,14 @@ private final class Workspace: ObservableObject {
     }
 
     private func saveCurrentPosition() async {
+        if showsProjectFiles, let folder {
+            await folder.checkpoint()
+            return
+        }
         guard let directory = preview, activeBookID != nil,
               let position = await readerActions.capturePosition() else { return }
         rememberPosition(position, in: directory)
+        readingPosition = position
     }
 
     private func removePreview(_ url: URL) {
@@ -617,6 +732,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canUseBookmarks: Bool
     let showsBookmarks: Bool
     let canReturnToReadingPosition: Bool
+    let canShowProjectFiles: Bool
     let recentBooks: [RecentBook]
 }
 
@@ -637,7 +753,10 @@ private struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let preview = workspace.preview {
+            if workspace.showsProjectFiles, let folder = workspace.folder {
+                FolderWorkspaceView(folder: folder, openFile: workspace.openProjectFile, openBook: workspace.showProjectBook)
+                    .id(folder.root)
+            } else if let preview = workspace.preview {
                 HStack(spacing: 0) {
                     LocalBookReader(directory: preview, actions: workspace.readerActions,
                                     position: workspace.readingPosition,
@@ -651,15 +770,16 @@ private struct WorkspaceView: View {
                             .disabled(!workspace.canUseBookmarks)
                     }
                 }
-                if workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
-                    Divider()
-                    notice.padding(.horizontal, 20).padding(.vertical, 13)
-                }
             } else {
                 welcomeView
                 .padding(28)
                 .frame(maxWidth: 510, alignment: .leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if workspace.manuscript != nil,
+               workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
+                Divider()
+                notice.padding(.horizontal, 20).padding(.vertical, 13)
             }
         }
         .frame(minWidth: 680, minHeight: 480)
@@ -670,6 +790,7 @@ private struct WorkspaceView: View {
             canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader,
             canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
+            canShowProjectFiles: workspace.folder != nil && workspace.canUseReader,
             recentBooks: workspace.recentBooks
         ))
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
@@ -710,9 +831,16 @@ private struct WorkspaceView: View {
 
     @ToolbarContentBuilder
     private var readerToolbar: some ToolbarContent {
-        if workspace.preview != nil {
+        if workspace.manuscript != nil {
             ToolbarItemGroup(placement: .navigation) {
-                if workspace.previousReadingPosition != nil {
+                if workspace.folder != nil && workspace.canUseReader {
+                    Button(action: workspace.showProjectFiles) {
+                        Label(words("Project Files", "项目文件"), systemImage: "list.bullet.rectangle")
+                    }
+                    .help(words("Show the project’s files", "显示项目文件"))
+                }
+
+                if workspace.canUseReader && workspace.previousReadingPosition != nil {
                     Button(action: workspace.returnToPreviousReadingPosition) {
                         Label(words("Return to Reading Position", "返回刚才的位置"), systemImage: "arrow.left")
                     }
@@ -720,18 +848,22 @@ private struct WorkspaceView: View {
                     .disabled(!workspace.canUseBookmarks)
                 }
 
-                Button(action: workspace.readerActions.toggleContents) {
-                    Label(words("Toggle Contents", "切换目录"), systemImage: "sidebar.left")
+                if workspace.canUseReader {
+                    Button(action: workspace.readerActions.toggleContents) {
+                        Label(words("Toggle Contents", "切换目录"), systemImage: "sidebar.left")
+                    }
+                    .help(words("Show or hide the table of contents", "显示或隐藏目录"))
                 }
-                .help(words("Show or hide the table of contents", "显示或隐藏目录"))
 
                 Button(action: workspace.chooseManuscript) {
-                    Label(words("Open Manuscript…", "打开书稿…"), systemImage: "folder")
+                    Label(words("Open Folder…", "打开文件夹…"), systemImage: "folder")
                 }
-                .help(words("Open Manuscript…", "打开书稿…"))
+                .help(words("Open Folder…", "打开文件夹…"))
                 .disabled(!workspace.canChooseBook)
             }
 
+        }
+        if workspace.preview != nil && !workspace.showsProjectFiles {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: workspace.readerActions.findInBook) {
                     Label(words("Find in Book…", "搜索全书…"), systemImage: "magnifyingglass")
@@ -839,9 +971,9 @@ private struct WorkspaceView: View {
                                 .lineLimit(2)
                         }
                     } else {
-                        heading(words("Open a Manuscript", "打开书稿"))
-                        Text(words("Choose a folder with Markdown (.md) files and start reading here.",
-                                   "选择存放 Markdown（.md）文件的文件夹，在这里开始阅读。"))
+                        heading(words("Open a Folder", "打开文件夹"))
+                        Text(words("Choose a folder with a book, notes, or other files to start reading.",
+                                   "选择存放书稿、笔记或其他资料的文件夹，即可开始阅读。"))
                             .foregroundStyle(.primary.opacity(0.78))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -893,7 +1025,7 @@ private struct WorkspaceView: View {
     }
 
     private var chooseManuscriptButton: some View {
-        Button(words("Choose Manuscript Folder…", "选择书稿文件夹…"), action: workspace.chooseManuscript)
+        Button(words("Choose Folder…", "选择文件夹…"), action: workspace.chooseManuscript)
     }
 
     private func missingBookNotice(_ book: RecentBook) -> some View {
@@ -1006,7 +1138,7 @@ private struct ReaderCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button(words("Open Manuscript…", "打开书稿…")) { workspace.chooseManuscript() }
+            Button(words("Open Folder…", "打开文件夹…")) { workspace.chooseManuscript() }
                 .keyboardShortcut("o")
                 .disabled(menuState?.canChooseBook != true)
 
@@ -1045,6 +1177,9 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(after: .sidebar) {
+            Button(words("Project Files", "项目文件")) { workspace.showProjectFiles() }
+                .disabled(menuState?.canShowProjectFiles != true)
+
             Button(words("Toggle Contents", "切换目录")) { workspace.readerActions.toggleContents() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(menuState?.canUseReader != true)

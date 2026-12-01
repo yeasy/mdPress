@@ -57,22 +57,25 @@ struct LocalBookReader: NSViewRepresentable {
     let directory: URL
     let actions: ReaderActions
     private let position: ReadingPosition?
+    private let onProjectLink: ((String, String?) -> Void)?
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
 
     init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil,
+         onProjectLink: ((String, String?) -> Void)? = nil,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
         self.actions = actions
         self.position = position
+        self.onProjectLink = onProjectLink
         self.onPositionChange = onPositionChange
     }
 
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
-                   actions: actions, onPositionChange: onPositionChange)
+                   actions: actions, onProjectLink: onProjectLink, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -108,6 +111,7 @@ struct LocalBookReader: NSViewRepresentable {
         private var appearance: ReaderAppearance
         private var accent: ReaderAccent
         private weak var actions: ReaderActions?
+        private let onProjectLink: ((String, String?) -> Void)?
         private let onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
         private var positionSession: String?
@@ -119,11 +123,13 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
-             actions: ReaderActions, onPositionChange: @escaping (ReadingPosition) -> Void) {
+             actions: ReaderActions, onProjectLink: ((String, String?) -> Void)?,
+             onPositionChange: @escaping (ReadingPosition) -> Void) {
             self.directory = directory.resolvingSymlinksInPath()
             self.appearance = appearance
             self.accent = accent
             self.actions = actions
+            self.onProjectLink = onProjectLink
             self.onPositionChange = onPositionChange
         }
 
@@ -251,7 +257,15 @@ struct LocalBookReader: NSViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if contains(target) {
+            if target.scheme == "mdpress-project" {
+                decisionHandler(.cancel)
+                if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+                   target.host == "file", let components = URLComponents(url: target, resolvingAgainstBaseURL: false),
+                   components.percentEncodedPath.hasPrefix("/"),
+                   let path = String(components.percentEncodedPath.dropFirst()).removingPercentEncoding {
+                    onProjectLink?(path, components.fragment)
+                }
+            } else if contains(target) {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)

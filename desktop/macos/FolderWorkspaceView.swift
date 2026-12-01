@@ -1,0 +1,82 @@
+import SwiftUI
+
+struct FolderWorkspaceView: View {
+    @ObservedObject var folder: FolderSession
+    let openFile: (FolderProjectItem) -> Void
+    let openBook: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
+                              isIndexing: folder.isIndexing, issue: folder.issue, selectedFile: folder.selected?.relativePath,
+                              openFile: openFile, openBook: folder.snapshot?.bookCandidate == .book ? openBook : nil)
+            Divider()
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch folder.document {
+        case .none:
+            if folder.isOpeningBook {
+                ProgressView(words("Preparing the chapter outline…", "正在打开图书目录…"))
+            } else if folder.snapshot?.files.isEmpty == true {
+                message(words("No files to show", "暂无文件"), icon: "folder",
+                        detail: words("Open a different folder, or add files in Finder and reopen this one.",
+                                      "可打开其他文件夹，也可以在访达中添加文件后重新打开。"))
+            } else {
+                message(words("Choose a file", "选择一个文件"), icon: "doc.text",
+                        detail: words("Open a file from the sidebar to start reading.", "从侧栏选择文件即可阅读。"))
+            }
+        case .loading:
+            ProgressView(words("Opening the file…", "正在打开文件…"))
+        case .unavailable:
+            message(words("Couldn’t open this file", "无法打开此文件"), icon: "doc.badge.ellipsis",
+                    detail: words("Choose it again to retry, or open another file.", "可再次选择这个文件重试，也可以打开其他文件。"))
+        case .markdown(let directory):
+            LocalBookReader(directory: directory, actions: folder.reader, position: folder.state.markdown,
+                            onProjectLink: folder.openLink,
+                            onPositionChange: { folder.remember($0, in: directory) })
+                .id(directory)
+        case .text(let text):
+            if let file = folder.selected?.relativePath {
+                FolderTextReader(text: text, position: folder.state.text, onPositionChange: { folder.rememberText($0, for: file) })
+                    .id(file)
+            }
+        case .pdf(let url):
+            if let file = folder.selected?.relativePath {
+                FolderPDFReader(url: url, position: folder.state.pdf, onPositionChange: { folder.rememberPDF($0, for: file) })
+                    .id(file)
+            }
+        case .external:
+            VStack(spacing: 12) {
+                message(folder.selected?.name ?? words("File", "文件"), icon: "doc", detail: nil)
+                Button(words("Open in Default App", "用默认应用打开")) {
+                    folder.openInDefaultApp()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(24)
+        }
+    }
+
+    private func message(_ title: String, icon: String, detail: String?) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let detail {
+                Text(detail)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(24)
+    }
+}

@@ -79,6 +79,8 @@ type BookConfig struct {
 	// contained, so "the user chose this" can be told apart from "this is
 	// what DefaultConfig put here". See set_keys.go and IsSet.
 	setKeys map[string]bool `yaml:"-"`
+	// filePreview is set when the desktop reader opens an individual note.
+	filePreview bool
 }
 
 // PluginConfig describes a single plugin entry in book.yaml.

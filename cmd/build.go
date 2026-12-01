@@ -33,6 +33,8 @@ var (
 	noBuildPlugins bool
 	// buildReadingPreview makes local attachment failures nonfatal for the desktop reader.
 	buildReadingPreview bool
+	// buildReadingFile selects one Markdown file for a desktop folder preview.
+	buildReadingFile string
 )
 
 // buildCmd is the main build subcommand.
@@ -84,6 +86,9 @@ Examples:
 		// instead of reporting the typo (usually an unset shell variable).
 		if cmd.Flags().Changed("format") && strings.TrimSpace(buildFormat) == "" {
 			return errEmptyFormatFlag()
+		}
+		if cmd.Flags().Changed("reading-file") && buildReadingFile == "" {
+			return fmt.Errorf("--reading-file requires a relative Markdown path")
 		}
 		return executeBuild(cmd.Context(), inputSource)
 	},
@@ -152,6 +157,8 @@ func init() {
 	buildCmd.Flags().BoolVar(&buildReadingPreview, "reading-preview", false, "Build a local reading preview")
 	_ = buildCmd.Flags().MarkHidden("reading-preview")
 	buildCmd.MarkFlagsMutuallyExclusive("allow-plugins", "reading-preview")
+	buildCmd.Flags().StringVar(&buildReadingFile, "reading-file", "", "Preview one Markdown file in a local folder")
+	_ = buildCmd.Flags().MarkHidden("reading-file")
 
 	// --format takes a comma-separated list, so complete element by element.
 	_ = buildCmd.RegisterFlagCompletionFunc("format", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -172,13 +179,24 @@ func executeBuild(ctx context.Context, inputSource string) error {
 
 	// ========== 1. Resolve the source and load its config ==========
 	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
+	if buildReadingFile != "" {
+		if !buildReadingPreview || strings.TrimSpace(buildOutput) == "" {
+			return fmt.Errorf("--reading-file requires --reading-preview and --output")
+		}
+		req.LocalOnly = true
+	}
 	proj, err := openProject(req, logger)
 	if err != nil {
 		return err
 	}
 	defer proj.Close(logger)
 
-	cfg, err := proj.loadConfig(ctx, req, logger)
+	var cfg *config.BookConfig
+	if buildReadingFile != "" {
+		cfg, err = config.PreviewFile(proj.Dir, buildReadingFile)
+	} else {
+		cfg, err = proj.loadConfig(ctx, req, logger)
+	}
 	if err != nil {
 		return err
 	}

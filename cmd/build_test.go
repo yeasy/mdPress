@@ -211,6 +211,130 @@ Finish the following exercises.
 	})
 }
 
+func TestReadingFilePreview(t *testing.T) {
+	tmp := t.TempDir()
+	project := filepath.Join(tmp, "notes")
+	for _, dir := range []string{"topics", "images", "static"} {
+		if err := os.MkdirAll(filepath.Join(project, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := "topics/First Note.markdown"
+	const brokenConfig = "book: [broken"
+	writeTestFile(t, filepath.Join(project, "book.yaml"), brokenConfig)
+	writeTestFile(t, filepath.Join(project, "README.md"), "# Other page\nunrelated-note-marker")
+	writeTestFile(t, filepath.Join(project, "Next Note.MD"), "# Next\n\n## User Guide")
+	writeTestFile(t, filepath.Join(project, "images", "diagram.svg"), `<svg xmlns="http://www.w3.org/2000/svg"/>`)
+	writeTestFile(t, filepath.Join(project, "static", "data.csv"), "key,value\na,1\n")
+	writeTestFile(t, filepath.Join(project, "static", "unused.txt"), "unused-static-marker")
+	writeTestFile(t, filepath.Join(tmp, "private.svg"), "private-image-marker")
+	writeTestFile(t, filepath.Join(tmp, "private.md"), "private-markdown-marker")
+	if err := os.Symlink(filepath.Join(tmp, "private.svg"), filepath.Join(project, "images", "linked.svg")); err != nil {
+		t.Logf("symlink image fixture unavailable: %v", err)
+	}
+	selectedFiles := []string{"../private.md", filepath.Join(tmp, "private.md"), "missing.md"}
+	if err := os.Symlink(filepath.Join(tmp, "private.md"), filepath.Join(project, "linked.md")); err == nil {
+		selectedFiles = append(selectedFiles, "linked.md")
+	} else {
+		t.Logf("symlink Markdown fixture unavailable: %v", err)
+	}
+	writeTestFile(t, filepath.Join(project, filepath.FromSlash(file)), `# Selected Note
+
+This page is individually searchable.
+
+## A heading
+
+![Local diagram](../images/diagram.svg)
+![Escaping image](../../private.svg)
+![External symlink image](../images/linked.svg)
+
+[Static download](/data.csv)
+[Missing attachment](missing.pdf)
+[Next Note](../Next%20Note.MD#user-guide)
+[Current Note](First%20Note.markdown#a-heading)
+[Same page](#a-heading)
+[External](https://example.com/document.md)
+[Outside](../../private.md)
+[Outside symlink](../linked.md)
+[Missing Markdown](missing.md)
+`)
+	t.Run("ignore invalid book metadata and use only the selected file", func(t *testing.T) {
+		restoreGlobalFlags(t)
+		defer suppressOutput(t)()
+		preview := filepath.Join(tmp, "preview")
+		rootCmd.SetArgs([]string{"build", project, "--format", "site", "--output", preview, "--quiet", "--reading-preview", "--reading-file", file})
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		for _, page := range []string{"index.html", "topics/FirstNote.html"} {
+			body, err := os.ReadFile(filepath.Join(preview, filepath.FromSlash(page)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{
+				`<body data-reading-preview data-reading-file>`, `data-reader-chapter="topics/FirstNote.html"`, "individually searchable",
+				`href="mdpress-project://file/Next%20Note.MD#user-guide">Next Note</a>`,
+				`href="#a-heading">Current Note</a>`, `href="#a-heading">Same page</a>`,
+				`href="https://example.com/document.md">External</a>`,
+				`<span class="attachment-unavailable">Missing attachment</span>`, `/data.csv">Static download</a>`,
+			} {
+				if !strings.Contains(string(body), want) {
+					t.Errorf("%s is missing %q", page, want)
+				}
+			}
+			if strings.Count(string(body), "mdpress-project://") != 1 {
+				t.Errorf("%s routes missing or out-of-project Markdown links to the native reader", page)
+			}
+		}
+		index, err := os.ReadFile(filepath.Join(preview, "search-index.json"))
+		if err != nil || !strings.Contains(string(index), "individually searchable") || strings.Contains(string(index), "unrelated-note-marker") {
+			t.Errorf("preview search index = %s, err = %v", index, err)
+		}
+		images, err := filepath.Glob(filepath.Join(preview, "assets", "img-*.svg"))
+		if err != nil || len(images) != 1 {
+			t.Fatalf("only the referenced in-project image should be copied, files = %v, err = %v", images, err)
+		}
+		for _, name := range []string{"unused.txt", "NextNote.html"} {
+			if _, err := os.Stat(filepath.Join(preview, name)); !os.IsNotExist(err) {
+				t.Errorf("%s was written into the preview", name)
+			}
+		}
+		outside, err := os.ReadFile(filepath.Join(project, "book.yaml"))
+		if err != nil || string(outside) != brokenConfig {
+			t.Errorf("original project metadata changed, err = %v", err)
+		}
+	})
+	t.Run("open an empty note", func(t *testing.T) {
+		restoreGlobalFlags(t)
+		defer suppressOutput(t)()
+		writeTestFile(t, filepath.Join(project, "empty.md"), "")
+		preview := filepath.Join(t.TempDir(), "preview")
+		rootCmd.SetArgs([]string{"build", project, "--format", "site", "--output", preview, "--quiet", "--reading-preview", "--reading-file", "empty.md"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		page, err := os.ReadFile(filepath.Join(preview, "empty.html"))
+		if err != nil || !strings.Contains(string(page), `data-reader-chapter="empty.html"`) {
+			t.Errorf("empty note should have a readable title and chapter page, err = %v", err)
+		}
+	})
+
+	for _, file := range selectedFiles {
+		t.Run("refuse invalid selected file "+file, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			preview := filepath.Join(t.TempDir(), "preview")
+			rootCmd.SetArgs([]string{"build", project, "--format", "site", "--output", preview, "--quiet", "--reading-preview", "--reading-file", file})
+			if err := rootCmd.Execute(); err == nil {
+				t.Fatal("invalid Markdown selection was accepted")
+			}
+			if _, err := os.Stat(preview); !os.IsNotExist(err) {
+				t.Error("invalid selection created a preview")
+			}
+		})
+	}
+}
+
 // TestBuildCommand_Creation tests that the build command is properly created
 func TestBuildCommand_Creation(t *testing.T) {
 	if buildCmd == nil {

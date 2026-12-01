@@ -364,7 +364,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, false)
+	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{})
 	if err != nil {
 		return previewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
 	}

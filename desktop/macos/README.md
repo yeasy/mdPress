@@ -1,6 +1,6 @@
 # mdPress for macOS
 
-The desktop preview runs on macOS 13 or later. Choose a Markdown manuscript folder or the included sample to start reading. The bundled engine builds a temporary, chapter-by-chapter reader. The toolbar exports a single-page HTML file, a multi-page website folder, EPUB, or PDF. The app builds the book’s knowledge map in the background on this Mac. PDF export also uses a compatible browser installed on the Mac.
+The desktop preview runs on macOS 13 or later. Open a folder to read books, notes, and other files. The desktop app lists project files, builds the text index in the background, and reopens the last file and reading position. Books with a configured outline use the chapter-by-chapter reader. The toolbar exports a single-page HTML file, a multi-page website folder, EPUB, or PDF. The app builds the book’s knowledge map in the background on this Mac. PDF export also uses a compatible browser installed on the Mac.
 
 Instructions for opening a trusted preview on your own Mac are in the user manual. [简体中文](../../docs/manual/zh/getting-started/installation.md#macos-桌面预览版) · [English](../../docs/manual/en/getting-started/installation.md#macos-desktop-preview)
 

@@ -103,6 +103,8 @@ type SiteGenerator struct {
 	BookRoot string
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
 	ReadingPreview bool
+	// ReadingFile renders a single Markdown file within the desktop folder browser.
+	ReadingFile bool
 	// ReaderUILanguage sets the desktop controls' language independently of the book.
 	ReaderUILanguage string
 }
@@ -246,10 +248,12 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// A project's static/ directory is copied verbatim into the site root, so
 	// CNAME, .nojekyll and friends survive the build's atomic swap.
-	if copied, err := copyStaticDir(g.BookRoot, outputDir); err != nil {
-		return err
-	} else if copied > 0 {
-		slog.Debug("copied static files into the site", slog.Int("files", copied))
+	if !g.ReadingFile {
+		if copied, err := copyStaticDir(g.BookRoot, outputDir); err != nil {
+			return err
+		} else if copied > 0 {
+			slog.Debug("copied static files into the site", slog.Int("files", copied))
+		}
 	}
 
 	// Branding images are resolved once and referenced from every page. This
@@ -545,6 +549,7 @@ type breadcrumb struct {
 // including site metadata, page content, navigation elements, and styling.
 type pageData struct {
 	ReadingPreview   bool
+	ReadingFile      bool
 	Backlinks        string
 	BookVersion      string
 	SiteTitle        string
@@ -743,6 +748,7 @@ func (g *SiteGenerator) resolveBranding(assets *assetExtractor) siteBranding {
 // applyBranding fills the branding fields of one page's data.
 func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename string) {
 	d.ReadingPreview = g.ReadingPreview
+	d.ReadingFile = g.ReadingFile
 	d.FaviconHref = brandingHref(b.favicon, pageFilename)
 	d.LogoHref = brandingHref(b.logo, pageFilename)
 	d.OGImageURL = g.ogImageURL(b.logo)

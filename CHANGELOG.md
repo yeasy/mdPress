@@ -8,6 +8,19 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.12.0] - 2026-12-01
+
+Open an existing folder on macOS and pick up where you left off. A valid book outline opens in the author's chapter order, and ordinary folders open with a file tree and background text search.
+
+### Added
+
+- **Open a folder as a project on macOS.** Browse Markdown, plain text, PDF and other files. A broken book configuration falls back to the project files so the sources remain readable.
+- **Continue from the last file and location.** Remember the project view, Markdown passage, text scroll position or PDF page and position. Existing book reading history stays available.
+- **Keep, revisit and explore places in a book.** Use native bookmarks and a local knowledge map with links to the source passages.
+- **Export a multi-page website from the desktop.** Save a deployable folder with chapter pages, resources and the search index. Single-file HTML, PDF and EPUB are also available.
+
+---
+
 ## [0.11.0] - 2026-12-01
 
 Edit and check a book in the local preview, give readers tools to explore it, and export a PDF with a numbered contents page and embedded type.
@@ -1402,7 +1415,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/yeasy/mdpress/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/yeasy/mdpress/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/yeasy/mdpress/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/yeasy/mdpress/compare/v0.8.5...v0.9.0

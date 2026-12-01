@@ -43,13 +43,24 @@ final class DesktopExport {
     }
 
     func makePreview(book: URL) async throws -> URL {
+        try checkManuscript(book)
+        return try await makeReadingPreview(project: book)
+    }
+
+    func makeFilePreview(project: URL, file: String) async throws -> URL {
+        try await makeReadingPreview(project: project, file: file)
+    }
+
+    private func makeReadingPreview(project: URL, file: String? = nil) async throws -> URL {
         let folder = try Self.scratchFolder()
         let site = folder.appendingPathComponent("Reader", isDirectory: true)
+        var arguments = ["build", project.path, "--format", "site", "--output", site.path,
+                         "--quiet", "--no-plugins", "--reading-preview"]
+        if let file {
+            arguments += ["--reading-file", file]
+        }
         do {
-            try checkManuscript(book)
-            try await run(["build", book.path, "--format", "site", "--output", site.path,
-                           "--quiet", "--no-plugins", "--reading-preview"], in: folder,
-                          readerLanguage: words("en", "zh-Hans"))
+            try await run(arguments, in: folder, readerLanguage: words("en", "zh-Hans"))
             return site
         } catch {
             try? FileManager.default.removeItem(at: folder)

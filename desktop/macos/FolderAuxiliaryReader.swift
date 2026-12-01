@@ -1,0 +1,215 @@
+import AppKit
+import PDFKit
+import SwiftUI
+
+struct FolderPDFPosition: Codable, Equatable, Sendable {
+    let page: Int
+    let x: Double
+    let y: Double
+}
+
+struct FolderPDFReader: NSViewRepresentable {
+    let url: URL
+    let position: FolderPDFPosition?
+    let onPositionChange: (FolderPDFPosition) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(position: position, onPositionChange: onPositionChange)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        guard let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 else {
+            return NSHostingView(rootView: VStack(spacing: 12) {
+                Label(words("Couldn’t preview this PDF", "无法预览这份 PDF"), systemImage: "doc.text")
+                Button(words("Open in Default App", "用默认应用打开")) { NSWorkspace.shared.open(url) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity))
+        }
+        let view = PageView()
+        view.displayMode = .singlePageContinuous
+        view.autoScales = true
+        view.document = document
+        let coordinator = context.coordinator
+        view.onLayout = { [weak coordinator, weak view] in
+            if let view { coordinator?.connect(to: view) }
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.onPositionChange = onPositionChange
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        (view as? PageView)?.onLayout = nil
+        coordinator.stopObserving()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onPositionChange: (FolderPDFPosition) -> Void
+        private let startingPosition: FolderPDFPosition?
+        private weak var view: PDFView?
+        private weak var clip: NSClipView?
+        private var previousPosition: FolderPDFPosition?
+
+        init(position: FolderPDFPosition?, onPositionChange: @escaping (FolderPDFPosition) -> Void) {
+            startingPosition = position
+            self.onPositionChange = onPositionChange
+        }
+
+        func connect(to view: PDFView) {
+            guard clip == nil, view.window != nil, view.bounds.height > 0,
+                  let scroll = view.documentView?.enclosingScrollView else { return }
+            self.view = view
+            let clip = scroll.contentView
+            self.clip = clip
+            if let position = startingPosition, position.x.isFinite, position.y.isFinite,
+               let document = view.document, (0..<document.pageCount).contains(position.page),
+               let page = document.page(at: position.page) {
+                view.go(to: PDFDestination(page: page, at: NSPoint(x: position.x, y: position.y)))
+            }
+            previousPosition = currentPosition()
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged(_:)),
+                                                   name: NSView.boundsDidChangeNotification, object: clip)
+        }
+
+        private func currentPosition() -> FolderPDFPosition? {
+            guard let view, let document = view.document, let destination = view.currentDestination,
+                  let page = destination.page, destination.point.x.isFinite, destination.point.y.isFinite else { return nil }
+            let number = document.index(for: page)
+            guard (0..<document.pageCount).contains(number) else { return nil }
+            return FolderPDFPosition(page: number, x: destination.point.x, y: destination.point.y)
+        }
+
+        @objc private func boundsChanged(_ notification: Notification) {
+            guard let position = currentPosition() else { return }
+            if let previousPosition, previousPosition.page == position.page,
+               abs(previousPosition.x - position.x) < 2, abs(previousPosition.y - position.y) < 2 { return }
+            previousPosition = position
+            onPositionChange(position)
+        }
+
+        func stopObserving() {
+            NotificationCenter.default.removeObserver(self)
+            clip = nil
+            view = nil
+        }
+    }
+
+    private final class PageView: PDFView {
+        var onLayout: (() -> Void)?
+
+        override func layout() {
+            super.layout()
+            onLayout?()
+        }
+    }
+}
+
+struct FolderTextReader: NSViewRepresentable {
+    let text: String
+    let position: Double?
+    let onPositionChange: (Double) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(position: position, onPositionChange: onPositionChange)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = TextScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = .textBackgroundColor
+
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        textView.isEditable = false
+        textView.isRichText = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainerInset = NSSize(width: 26, height: 22)
+        textView.font = .systemFont(ofSize: 15)
+        textView.textColor = .labelColor
+        textView.drawsBackground = false
+        textView.string = text
+        scroll.documentView = textView
+
+        let coordinator = context.coordinator
+        scroll.onLayout = { [weak coordinator, weak scroll] in
+            if let scroll { coordinator?.connect(to: scroll) }
+        }
+        return scroll
+    }
+
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.onPositionChange = onPositionChange
+    }
+
+    static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
+        (view as? TextScrollView)?.onLayout = nil
+        coordinator.stopObserving()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onPositionChange: (Double) -> Void
+        private let startingPosition: Double?
+        private weak var scroll: NSScrollView?
+        private var previousOffset: CGFloat = 0
+
+        init(position: Double?, onPositionChange: @escaping (Double) -> Void) {
+            startingPosition = position
+            self.onPositionChange = onPositionChange
+        }
+
+        func connect(to scroll: NSScrollView) {
+            guard self.scroll == nil, scroll.window != nil, scroll.contentSize.height > 0,
+                  let textView = scroll.documentView as? NSTextView else { return }
+            self.scroll = scroll
+            let clip = scroll.contentView
+            if let container = textView.textContainer {
+                textView.layoutManager?.ensureLayout(for: container)
+                textView.sizeToFit()
+            }
+            let maxOffset = max(0, clip.documentRect.height - clip.bounds.height)
+            if let position = startingPosition, position.isFinite, maxOffset > 0 {
+                clip.scroll(to: NSPoint(x: 0, y: min(1, max(0, position)) * maxOffset))
+                scroll.reflectScrolledClipView(clip)
+            }
+            previousOffset = clip.bounds.minY
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged(_:)),
+                                                   name: NSView.boundsDidChangeNotification, object: clip)
+        }
+
+        @objc private func boundsChanged(_ notification: Notification) {
+            guard let scroll else { return }
+            let clip = scroll.contentView
+            let maxOffset = max(0, clip.documentRect.height - clip.bounds.height)
+            guard maxOffset > 0 else { return }
+            let offset = min(maxOffset, max(0, clip.bounds.minY))
+            guard offset != previousOffset,
+                  offset == 0 || offset == maxOffset || abs(offset - previousOffset) >= 2 else { return }
+            previousOffset = offset
+            onPositionChange(offset / maxOffset)
+        }
+
+        func stopObserving() {
+            NotificationCenter.default.removeObserver(self)
+            scroll = nil
+        }
+    }
+
+    private final class TextScrollView: NSScrollView {
+        var onLayout: (() -> Void)?
+
+        override func layout() {
+            super.layout()
+            onLayout?()
+        }
+    }
+}

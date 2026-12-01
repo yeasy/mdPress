@@ -33,6 +33,14 @@ struct ReadingPosition: Codable, Equatable {
     }
 }
 
+struct FolderResumeState: Codable, Equatable {
+    var prefersFiles: Bool?
+    var file: String?
+    var markdown: ReadingPosition?
+    var pdf: FolderPDFPosition?
+    var text: Double?
+}
+
 struct RecentBook: Codable, Equatable, Identifiable {
     let id: UUID
     let name: String
@@ -40,6 +48,7 @@ struct RecentBook: Codable, Equatable, Identifiable {
     fileprivate let bookmark: Data?
     let identity: FolderIdentity?
     fileprivate(set) var position: ReadingPosition?
+    fileprivate(set) var folder: FolderResumeState?
 
     var parentName: String {
         URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent
@@ -92,7 +101,8 @@ struct ReadingHistory {
             path: directory.path,
             bookmark: try? directory.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil),
             identity: identity,
-            position: existing?.position
+            position: existing?.position,
+            folder: existing?.folder
         )
 
         let matchingIDs = Set(matching.map(\.id))
@@ -109,6 +119,12 @@ struct ReadingHistory {
               let index = books.firstIndex(where: { $0.id == id }),
               books[index].position != position else { return }
         books[index].position = position
+        persist()
+    }
+
+    mutating func saveFolder(_ state: FolderResumeState, for id: UUID) {
+        guard let index = books.firstIndex(where: { $0.id == id }), books[index].folder != state else { return }
+        books[index].folder = state
         persist()
     }
 

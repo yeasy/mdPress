@@ -127,17 +127,30 @@ func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []
 	return rewritten
 }
 
+type siteOutputMode struct {
+	readingPreview bool
+	readingFile    bool
+}
+
 // generateBookSite writes the multi-page site for a book's chapters into
 // outputDir: it names the pages, re-points cross-chapter links at them and
 // hands everything to the site generator. `build --format site` and `serve`
 // both publish through it.
-func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles, chapterMarkdown []string, readingPreview bool) ([]string, error) {
+func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles, chapterMarkdown []string, mode siteOutputMode) ([]string, error) {
 	pageFilenames := sitePageFilenames(chapterFiles)
-	siteChapters := rewriteChapterLinksForSite(chapters, chapterFiles, pageFilenames)
-	return pageFilenames, generateSiteOutput(cfg, thm, customCSS, outputDir, siteChapters, chapterFiles, pageFilenames, chapterMarkdown, readingPreview)
+	var siteChapters []renderer.ChapterHTML
+	if mode.readingFile {
+		siteChapters = slices.Clone(chapters)
+		for i := range siteChapters {
+			siteChapters[i].Content = linkrewrite.RewriteProjectFileLinks(siteChapters[i].Content, cfg.Chapters[0].File, cfg.BaseDir())
+		}
+	} else {
+		siteChapters = rewriteChapterLinksForSite(chapters, chapterFiles, pageFilenames)
+	}
+	return pageFilenames, generateSiteOutput(cfg, thm, customCSS, outputDir, siteChapters, chapterFiles, pageFilenames, chapterMarkdown, mode)
 }
 
-func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string, readingPreview bool) error {
+func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string, mode siteOutputMode) error {
 	siteGen := output.NewSiteGenerator(output.SiteMeta{
 		Title:            cfg.Book.Title,
 		Version:          cfg.Book.Version,
@@ -157,8 +170,9 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	})
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()
-	siteGen.ReadingPreview = readingPreview
-	if readingPreview {
+	siteGen.ReadingPreview = mode.readingPreview
+	siteGen.ReadingFile = mode.readingFile
+	if mode.readingPreview {
 		siteGen.ReaderUILanguage = os.Getenv("MDPRESS_READER_UI_LANGUAGE")
 	}
 	// The screen type profile comes after the theme block (whose print-point
