@@ -2,9 +2,32 @@ import AppKit
 import SwiftUI
 import WebKit
 
+enum ReadingZoom {
+    static let minimum = 0.85
+    static let normal = 1.0
+    static let maximum = 1.5
+    static let levels = [minimum, normal, 1.15, 1.3, maximum]
+}
+
+@MainActor
+final class ReaderActions {
+    weak var webView: WKWebView?
+
+    func toggleContents() {
+        webView?.evaluateJavaScript("document.querySelector('.sidebar-toggle')?.click()", completionHandler: nil)
+    }
+
+    func findInBook() {
+        guard let webView else { return }
+        webView.window?.makeFirstResponder(webView)
+        webView.evaluateJavaScript("window.openSearch?.('')", completionHandler: nil)
+    }
+}
+
 struct LocalBookReader: NSViewRepresentable {
     let directory: URL
-    @AppStorage("readerZoom") private var zoom = 1.0
+    let actions: ReaderActions
+    @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
 
     func makeCoordinator() -> Navigation { Navigation(directory: directory) }
 
@@ -14,6 +37,7 @@ struct LocalBookReader: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
                                                                     name: "mdpressSearchIndex")
         let view = WKWebView(frame: .zero, configuration: configuration)
+        actions.webView = view
         view.navigationDelegate = context.coordinator
         view.loadFileURL(directory.appendingPathComponent("index.html"), allowingReadAccessTo: directory)
         return view
@@ -66,16 +90,16 @@ struct LocalBookReader: NSViewRepresentable {
 }
 
 struct ReaderSettings: View {
-    @AppStorage("readerZoom") private var zoom = 1.0
+    @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     var body: some View {
         Form {
             Section(words("Reading", "阅读")) {
                 Picker(words("Page Zoom", "阅读缩放"), selection: $zoom) {
-                    Text("100%").tag(1.0)
-                    Text("115%").tag(1.15)
-                    Text("130%").tag(1.3)
+                    ForEach(ReadingZoom.levels, id: \.self) { level in
+                        Text(level.formatted(.percent.precision(.fractionLength(0)))).tag(level)
+                    }
                 }
             }
             Section(words("Export", "导出")) {

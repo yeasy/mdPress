@@ -260,6 +260,12 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 60rem; }
   margin-left: -1px; transition: color 0.15s, border-color 0.15s;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* Desktop search and the contents toggle live in the native toolbar. */
+body[data-reading-preview] .header-search-btn,
+body[data-reading-preview] .sidebar-toggle,
+body[data-reading-preview] .sidebar-description {
+  display: none;
+}
 /* Library titles should remain identifiable at the reader's minimum width. */
 body[data-reading-preview] .nav-item,
 body[data-reading-preview] .page-toc-nav a {

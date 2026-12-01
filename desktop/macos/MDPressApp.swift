@@ -94,6 +94,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var problem: Problem?
     @Published private(set) var output: URL?
 
+    let readerActions = ReaderActions()
+
     private let engine = DesktopExport(executable: Bundle.main.bundleURL
         .appendingPathComponent("Contents/Helpers/mdpress"))
     private var sampleFolder: URL?
@@ -102,6 +104,10 @@ private final class Workspace: ObservableObject {
     private var choosingDestination = false
     private var operationTask: Task<Void, Never>?
     private var whenFinished: (() -> Void)?
+
+    var canChooseBook: Bool { activity == nil && !choosingFormat }
+    var canExport: Bool { preview != nil && canChooseBook }
+    var canUseReader: Bool { preview != nil && !choosingFormat }
 
     var isUsingSample: Bool { sample != nil && manuscript == sample }
 
@@ -258,6 +264,21 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+private struct ReaderMenuState: Equatable, FocusedValueKey {
+    typealias Value = Self
+
+    let canChooseBook: Bool
+    let canExport: Bool
+    let canUseReader: Bool
+}
+
+extension FocusedValues {
+    fileprivate var readerMenuState: ReaderMenuState? {
+        get { self[ReaderMenuState.self] }
+        set { self[ReaderMenuState.self] = newValue }
+    }
+}
+
 private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
 
@@ -266,9 +287,7 @@ private struct WorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let preview = workspace.preview {
-                readerToolbar
-                Divider()
-                LocalBookReader(directory: preview).id(preview)
+                LocalBookReader(directory: preview, actions: workspace.readerActions).id(preview)
                 if workspace.activity != nil || workspace.problem != nil || workspace.output != nil {
                     Divider()
                     notice.padding(.horizontal, 20).padding(.vertical, 13)
@@ -285,36 +304,45 @@ private struct WorkspaceView: View {
         }
         .frame(minWidth: 680, minHeight: 480)
         .tint(Color(red: 0.16, green: 0.36, blue: 0.65))
+        .toolbar { readerToolbar }
+        .focusedSceneValue(\.readerMenuState, ReaderMenuState(
+            canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader
+        ))
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
             exportOptions
         }
     }
 
-    private var readerToolbar: some View {
-        HStack(spacing: 12) {
-            Button(action: workspace.chooseManuscript) {
-                Label(words("Open Manuscript…", "打开书稿…"), systemImage: "folder")
-            }
-            .keyboardShortcut("o")
-            .disabled(workspace.activity != nil)
-            Spacer()
-            Button(action: { workspace.chooseExportFormat(defaultExportFormat) }) {
-                Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
-            }
-            .keyboardShortcut("e")
-            .disabled(workspace.activity != nil)
-            if #available(macOS 14, *) {
-                SettingsLink {
-                    Image(systemName: "gearshape")
-                        .accessibilityLabel(words("Settings", "设置"))
+    @ToolbarContentBuilder
+    private var readerToolbar: some ToolbarContent {
+        if workspace.preview != nil {
+            ToolbarItemGroup(placement: .navigation) {
+                Button(action: workspace.readerActions.toggleContents) {
+                    Label(words("Toggle Contents", "切换目录"), systemImage: "sidebar.left")
                 }
-                .help(words("Settings", "设置"))
+                .help(words("Show or hide the table of contents", "显示或隐藏目录"))
+
+                Button(action: workspace.chooseManuscript) {
+                    Label(words("Open Manuscript…", "打开书稿…"), systemImage: "folder")
+                }
+                .help(words("Open Manuscript…", "打开书稿…"))
+                .disabled(!workspace.canChooseBook)
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: workspace.readerActions.findInBook) {
+                    Label(words("Find in Book…", "搜索全书…"), systemImage: "magnifyingglass")
+                }
+                .help(words("Find in Book (⌘F)", "搜索全书（⌘F）"))
+
+                Button(action: { workspace.chooseExportFormat(defaultExportFormat) }) {
+                    Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
+                        .labelStyle(.titleAndIcon)
+                }
+                .help(words("Export a copy…", "导出一份成品…"))
+                .disabled(!workspace.canExport)
             }
         }
-        .buttonStyle(.borderless)
-        .tint(Color(nsColor: .controlTextColor))
-        .padding(.horizontal, 20)
-        .padding(.vertical, 11)
     }
 
     private var exportOptions: some View {
@@ -463,6 +491,68 @@ private struct WorkspaceView: View {
 
 }
 
+private struct ReaderCommands: Commands {
+    let workspace: Workspace
+    @FocusedValue(\.readerMenuState) private var menuState
+    @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
+    @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button(words("Open Manuscript…", "打开书稿…")) { workspace.chooseManuscript() }
+                .keyboardShortcut("o")
+                .disabled(menuState?.canChooseBook != true)
+
+            Button(words("Open Sample Book", "打开示例书")) { workspace.useSample() }
+                .disabled(menuState?.canChooseBook != true)
+        }
+
+        CommandGroup(after: .importExport) {
+            Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(menuState?.canExport != true)
+        }
+
+        CommandGroup(after: .pasteboard) {
+            Button(words("Find in Book…", "搜索全书…")) { workspace.readerActions.findInBook() }
+                .keyboardShortcut("f")
+                .disabled(menuState?.canUseReader != true)
+        }
+
+        CommandGroup(after: .sidebar) {
+            Button(words("Toggle Contents", "切换目录")) { workspace.readerActions.toggleContents() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(menuState?.canUseReader != true)
+
+            Divider()
+
+            Button(words("Zoom In", "放大")) {
+                if let larger = ReadingZoom.levels.first(where: { $0 > zoom }) { zoom = larger }
+            }
+            .keyboardShortcut("+")
+            .disabled(menuState?.canUseReader != true || zoom >= ReadingZoom.maximum)
+
+            Button(words("Zoom Out", "缩小")) {
+                if let smaller = ReadingZoom.levels.last(where: { $0 < zoom }) { zoom = smaller }
+            }
+            .keyboardShortcut("-")
+            .disabled(menuState?.canUseReader != true || zoom <= ReadingZoom.minimum)
+
+            Button(words("Actual Size", "实际大小")) { zoom = ReadingZoom.normal }
+                .keyboardShortcut("0")
+                .disabled(menuState?.canUseReader != true || zoom == ReadingZoom.normal)
+        }
+
+        CommandGroup(replacing: .help) {
+            Link(words("mdPress User Guide", "mdPress 使用手册"),
+                 destination: URL(string: words(
+                    "https://github.com/yeasy/mdPress/tree/main/docs/manual/en",
+                    "https://github.com/yeasy/mdPress/tree/main/docs/manual/zh"
+                 ))!)
+        }
+    }
+}
+
 @main
 struct MDPressApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var lifecycle
@@ -474,7 +564,8 @@ struct MDPressApp: App {
                 .onAppear { lifecycle.workspace = workspace }
         }
         .defaultSize(width: 1000, height: 720)
-        .commands { CommandGroup(replacing: .newItem) {} }
+        .windowToolbarStyle(.unified(showsTitle: true))
+        .commands { ReaderCommands(workspace: workspace) }
 
         Settings { ReaderSettings() }
     }

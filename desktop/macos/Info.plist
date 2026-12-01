@@ -14,6 +14,11 @@
   <string>io.github.yeasy.mdpress.desktop</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>zh-Hans</string>
+  </array>
   <key>CFBundleName</key>
   <string>mdPress</string>
   <key>CFBundlePackageType</key>
