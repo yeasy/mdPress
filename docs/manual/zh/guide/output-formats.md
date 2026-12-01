@@ -113,6 +113,12 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 自定义（见[配置参考](../reference/configuration.md)）。新的 `output.tagged_pdf`
 选项默认 `true`（生成可访问的带标签 PDF）；设为 `false` 可显著减小文件体积。
 
+使用内置 `technical` 主题时，Chromium PDF 默认采用随程序分发的印刷字体。
+章名和正文的西文用 Source Serif 4，简体中文用 Noto Serif SC。
+章号、目录页码和表格使用 Noto Sans SC 与 Source Sans 3，代码里的西文字符保留等宽。
+构建时无需在线下载字体，PDF 会嵌入用到的字形。内置字体未覆盖的汉字由系统字体补充。
+选择其他主题或配置 `style.font_family`、`style.custom_css` 后，沿用你设置的排版。
+
 ## ePub 合规性
 
 各大书店（Apple Books、Kobo、Google Play 图书）会对每次上传运行 W3C 校验器 [epubcheck](https://www.w3.org/publishing/epubcheck/)，而浏览器能接受的标记并不都是合法的 EPUB。mdPress 会改写 EPUB 3 拒绝的内容，让你为网页写的书同样能作为 ePub 通过校验：

@@ -351,6 +351,8 @@ type Generator struct {
 	// assetRoot, when set, is served at AssetURLPrefix (see WithAssetRoot).
 	assetRoot string
 
+	bookFonts bool // Serve the bundled typefaces (see WithBookFonts).
+
 	// disableTOCPageCache turns off remembering TOC page numbers between
 	// builds (see toc_cache.go).
 	disableTOCPageCache bool
@@ -658,8 +660,8 @@ type fontServer struct {
 // newFontServer starts an HTTP server on a random localhost port, serving
 // the given HTML content at "/", the CJK font file at "/cjk-font" and, when
 // assetRoot is set, the images, fonts and stylesheets under it at
-// AssetURLPrefix.
-func newFontServer(htmlContent, fontPath, assetRoot string) (*fontServer, error) {
+// AssetURLPrefix. With bookFonts enabled, it serves the bundled typefaces too.
+func newFontServer(htmlContent, fontPath, assetRoot string, bookFonts bool) (*fontServer, error) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("failed to start font server: %w", err)
@@ -699,6 +701,9 @@ func newFontServer(htmlContent, fontPath, assetRoot string) (*fontServer, error)
 	}
 	if assetRoot != "" {
 		mux.Handle(AssetURLPrefix, assetHandler(assetRoot))
+	}
+	if bookFonts {
+		mux.HandleFunc("GET "+bookFontURLPrefix+"{name}", serveBookFont)
 	}
 	server := &http.Server{
 		Handler:           hostGuard(listener.Addr().String(), mux),
@@ -763,19 +768,28 @@ func (g *Generator) Generate(ctx context.Context, htmlContent string, outputPath
 		} else {
 			htmlContent = block + htmlContent
 		}
-	} else {
-		slog.Warn("No CJK font file found on system — PDF may show blank squares for CJK text")
+	} else if utils.ContainsCJK(htmlContent) {
+		if g.bookFonts {
+			slog.Warn("CJK characters outside the bundled print fonts may need a system font to render. " +
+				utils.CJKFontInstallHint())
+		} else {
+			slog.Warn("No CJK font file found on system — PDF may show blank squares for CJK text")
+		}
 	}
 
 	// Start a local HTTP server to serve HTML + CJK font.  Chrome loads the
 	// page from http://localhost which lets it fetch the font via standard
 	// HTTP — avoiding file:// and data: URI embedding issues on macOS.
-	srv, err := newFontServer(htmlContent, cjkResult.fontPath, g.assetRoot)
+	srv, err := newFontServer(htmlContent, cjkResult.fontPath, g.assetRoot, g.bookFonts)
 	if err != nil {
 		// Fall back to file-based approach if HTTP server fails.
 		slog.Warn("Failed to start font server, falling back to file:// approach",
 			slog.Any("error", err))
-		return g.generateFromString(ctx, rewriteAssetURLsToFiles(htmlContent, g.assetRoot), outputPath)
+		htmlContent = rewriteAssetURLsToFiles(htmlContent, g.assetRoot)
+		if g.bookFonts {
+			htmlContent = inlineBookFontURLs(htmlContent)
+		}
+		return g.generateFromString(ctx, htmlContent, outputPath)
 	}
 	defer srv.Close() //nolint:errcheck
 

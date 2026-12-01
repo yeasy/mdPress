@@ -119,6 +119,13 @@ both via `style.header`/`style.footer` (see the
 option defaults to `true` (accessible tagged PDF); set it to `false` for noticeably
 smaller files.
 
+With the built-in `technical` theme, Chromium PDF uses offline print fonts by default.
+Chapter titles and prose use Source Serif 4 and, for Simplified Chinese, Noto Serif SC.
+Chapter numbers, contents page references, and tables use Source Sans 3, paired with Noto Sans SC for Simplified Chinese.
+Code keeps its monospace Latin characters. The PDF embeds the glyphs it uses.
+Chinese characters outside the bundled repertoire use the available system fonts.
+Choosing a different theme or supplying `style.font_family` or `style.custom_css` keeps your own typography.
+
 ## ePub Validity
 
 Bookstores (Apple Books, Kobo, Google Play Books) run the W3C validator, [epubcheck](https://www.w3.org/publishing/epubcheck/), on every upload, and markup that browsers accept is not all valid EPUB. mdPress rewrites what EPUB 3 rejects, so the book you write for the web also passes as an ePub:

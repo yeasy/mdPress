@@ -1,0 +1,113 @@
+package cmd
+
+import (
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/pdf"
+	"github.com/yeasy/mdpress/internal/renderer"
+	"github.com/yeasy/mdpress/internal/theme"
+)
+
+func TestUseDefaultPDFTypography(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		style config.StyleConfig
+		want  bool
+	}{
+		{"implicit default", config.StyleConfig{}, true},
+		{"technical", config.StyleConfig{Theme: "technical"}, true},
+		{"elegant", config.StyleConfig{Theme: "elegant"}, false},
+		{"custom theme", config.StyleConfig{Theme: "custom.yml"}, false},
+		{"custom font", config.StyleConfig{FontFamily: "Georgia, serif"}, false},
+		{"custom CSS", config.StyleConfig{CustomCSS: "print.css"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.SetBaseDir(t.TempDir())
+			cfg.Style = tt.style
+			if got := useDefaultPDFTypography(cfg); got != tt.want {
+				t.Errorf("useDefaultPDFTypography = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	t.Run("project technical override", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.SetBaseDir(t.TempDir())
+		dir := filepath.Join(cfg.BaseDir(), "themes")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "technical.yaml"), []byte("name: technical\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if useDefaultPDFTypography(cfg) {
+			t.Error("bundled print fonts would override a project theme")
+		}
+	})
+}
+
+// A valid font route and stylesheet are insufficient: Chromium can silently
+// print with a fallback when it cannot load or embed a face.
+func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
+	if testing.Short() {
+		t.Skip("renders a PDF with Chromium; skipped in -short mode")
+	}
+	if err := pdf.CheckChromiumAvailable(); err != nil {
+		t.Skipf("Chromium is not available: %v", err)
+	}
+	if _, err := exec.LookPath("pdffonts"); err != nil {
+		t.Skip("pdffonts (poppler) is not installed")
+	}
+	cfg := config.DefaultConfig()
+	cfg.Book.Title = "Typography"
+	cfg.Book.Language = "zh-Hans"
+	cfg.SetBaseDir(t.TempDir())
+	thm, err := theme.NewThemeManager().Get(defaultThemeName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(cfg.BaseDir(), "typography")
+	bc := &buildContext{
+		Config: cfg,
+		Theme:  thm,
+		Logger: slog.Default(),
+		PDFParts: &renderer.RenderParts{
+			ChaptersHTML: []renderer.ChapterHTML{{
+				ID: "test", Title: "第一章 Documentation",
+				Content: "<p>中文正文 and <em>English emphasis</em>.</p>" +
+					"<table><tr><th>参数 Option</th><td>123</td></tr></table>" +
+					"<pre><code>status = 123 // 注释</code></pre>",
+			}},
+		},
+	}
+	if err := (&pdfBuilder{}).Build(t.Context(), bc, base); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), "pdffonts", base+".pdf").Output() //nolint:gosec // G204: test output path
+	if err != nil {
+		t.Fatalf("pdffonts: %v", err)
+	}
+	for _, want := range []string{"MDPressSerifRoman", "MDPressSerifItalic", "MDPressSans", "MDPressSerifSC", "MDPressSansSC"} {
+		embedded := false
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 6 {
+				continue
+			}
+			_, name, ok := strings.Cut(fields[0], "+")
+			if ok && strings.HasPrefix(name, want+"-") && fields[len(fields)-5] == "yes" {
+				embedded = true
+				break
+			}
+		}
+		if !embedded {
+			t.Errorf("%s was not embedded in the PDF:\n%s", want, out)
+		}
+	}
+}

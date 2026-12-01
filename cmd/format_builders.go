@@ -118,6 +118,13 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		return fmt.Errorf("failed to create HTML renderer: %w", err)
 	}
 	parts := bc.PDFParts
+	bookFonts := parts != nil && useDefaultPDFTypography(bc.Config)
+	if bookFonts {
+		// Keep the shared render parts intact for other formats.
+		pdfParts := *parts
+		pdfParts.CustomCSS = pdf.BookFontCSS() + pdfParts.CustomCSS
+		parts = &pdfParts
+	}
 	fullHTML, err := htmlRenderer.Render(parts)
 	if err != nil {
 		return fmt.Errorf("failed to assemble HTML: %w", err)
@@ -131,8 +138,9 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	}
 	bc.Logger.Info("Generating PDF", slog.String("output", outputPath))
 
-	// Warn early if the content contains CJK characters but the system lacks CJK fonts.
-	pdf.WarnIfCJKFontsMissing(fullHTML, bc.Logger)
+	if !bookFonts {
+		pdf.WarnIfCJKFontsMissing(fullHTML, bc.Logger)
+	}
 
 	pageDims := utils.GetPageDimensions(bc.Config.Style.PageSize)
 	pageWidth, pageHeight := pageDims.Width, pageDims.Height
@@ -161,6 +169,9 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		pdf.WithMetadata(pdfDocumentMetadata(bc.Config)),
 		// Local images are served from the book root (see PDFParts).
 		pdf.WithAssetRoot(bc.Config.BaseDir()),
+	}
+	if bookFonts {
+		marginOpts = append(marginOpts, pdf.WithBookFonts())
 	}
 	if headerTmpl != "" {
 		marginOpts = append(marginOpts, pdf.WithHeaderTemplate(headerTmpl))
@@ -216,6 +227,14 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "PDF"), slog.String("path", outputPath))
 	return nil
+}
+
+// useDefaultPDFTypography reserves the bundled faces for the built-in print
+// default, where they cannot replace typography chosen by an author.
+func useDefaultPDFTypography(cfg *config.BookConfig) bool {
+	style := cfg.Style
+	return (style.Theme == "" || style.Theme == defaultThemeName) &&
+		style.FontFamily == "" && style.CustomCSS == "" && customThemePath(cfg) == ""
 }
 
 // startPDFBrowser starts Chrome; a variable so tests can observe it.
