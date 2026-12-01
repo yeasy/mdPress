@@ -6,16 +6,31 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.11.0] - 2026-12-01
+
+Edit and check a book in the local preview, give readers tools to explore it, and export a PDF with a numbered contents page and embedded type.
+
 ### Added
 
-- Check saved Markdown for missing images, broken chapter references, and unlisted chapters from the local preview. Open affected chapters from the results and run the check again after saving fixes.
+- **Edit in the local preview.** Start with `mdpress serve --edit`, then edit a section or chapter and save its Markdown. The preview returns to the same heading, keeps an unfinished draft in the tab, and checks whether the source changed before saving.
+- **Check a book before publishing.** Open **Publish check** in the local preview to find unlisted chapters, missing images, and broken chapter links or heading anchors. Open the affected chapter, save a fix, and run the check again.
+- **Read and revisit a book on the web.** Preview internal links in place and see where other chapters cite the current one. Highlight text, write notes, bookmark chapters, and export these records as Markdown. Reading records stay in the reader's browser.
+- **Ask about the book with a local model.** Readers can opt in to an Ollama model that answers questions about selected text or the book and links back to cited passages.
+- **Publish downloadable attachments.** A Markdown link can deliver a file such as a checklist or spreadsheet with a website, single-file HTML, or EPUB. The website copies the original, HTML can carry it offline, and EPUB includes a readable fallback.
+- **Download the user manual with the release.** `mdpress-user-manual.zip` includes the English and Simplified Chinese manuals as a website, PDF, single-file HTML, and EPUB.
 
-- Opt in to in-place Markdown editing with `mdpress serve --edit`. Save a section and review the rebuilt preview at the same heading. Draft recovery and revision checks protect edits when another editor changes the source file.
+### Changed
 
-- Generated reading sites preview internal links and answer citations in place. Chapters list incoming references with the source section and surrounding text.
+- **Navigate printed PDFs by chapter.** The table of contents groups and indents entries by level, numbers top-level chapters in the book's language when supported, and links page references to the matching destinations.
+- **Use embedded fonts for default Chromium PDFs.** The built-in `technical` theme uses serif faces for headings and prose, sans-serif faces for reference text, and paired faces for Simplified Chinese. Existing custom themes, fonts, and CSS retain their typography.
+- **Start with a prebuilt download.** The installation guides show which archive to choose for macOS, Windows, or Linux and how to build a first HTML book from the extracted folder without installing Go.
 
-- Readers of generated sites can highlight passages, write private margin notes, bookmark chapters, revisit highlights in book order, and export their notes as Markdown.
-- Readers can optionally connect a local Ollama model to ask about a selection or the book. Answers link to cited passages, and readers can return to the answer with their draft intact.
+### Fixed
+
+- Mobile web layouts keep wide tables inside the reading column. The language switcher stays with the book and opens the other language in the same output format when available.
+- EPUB lets the reading app set the text and background colors while keeping code legible and links underlined.
 
 ---
 
@@ -1387,7 +1402,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/yeasy/mdpress/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/yeasy/mdpress/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/yeasy/mdpress/compare/v0.8.5...v0.9.0
 [0.8.5]: https://github.com/yeasy/mdpress/compare/v0.8.4...v0.8.5

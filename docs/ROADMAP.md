@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-11-28
+> Updated: 2026-12-01
 > Maintainer: mdPress product team
 
 ---
@@ -57,6 +57,7 @@ v0.8.4 ████████████████████████�
 v0.8.5 ██████████████████████████████████████████ released (2026-11-23)
 v0.9.0 ██████████████████████████████████████████ released (2026-11-28)
 v0.10.0 ██████████████████████████████████████████ released (2026-11-28)
+v0.11.0 ██████████████████████████████████████████ released (2026-12-01)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1270,6 +1271,12 @@ A whole-tree audit fixed 110 commits' worth of reproduced bugs across every outp
 ## v0.10.0 — Self-contained diagrams and store-ready ePubs
 
 Mermaid diagrams are now rendered at build time to inline SVG in every format, using the Chrome mdPress already drives for PDFs, so a published book needs no CDN for diagrams and the ePub shows them instead of their source. Every ePub passes epubcheck, the validator bookstores run on upload: obsolete presentational HTML becomes CSS, unpackageable remote content becomes links, and links never point at missing anchors. CI runs a pinned epubcheck over a fixture book and both manuals. `validate` and the build now agree on what they report.
+
+---
+
+## v0.11.0 — Edit, check, read, and publish
+
+Authors can edit local Markdown from the preview and check for missing images, broken links, and unlisted chapters before exporting. Readers can preview links, follow citations, keep notes and bookmarks, or connect a local model for questions about the book. The default PDF uses a numbered contents hierarchy and embedded print fonts. Linked attachments travel with websites, HTML, and EPUB, and the release includes both user manuals in four formats.
 
 ---
 
