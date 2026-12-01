@@ -90,9 +90,11 @@ private final class Workspace: ObservableObject {
     private var operationTask: Task<Void, Never>?
     private var whenFinished: (() -> Void)?
 
+    var isUsingSample: Bool { sample != nil && manuscript == sample }
+
     var manuscriptName: String {
         if let manuscript {
-            return manuscript == sample ? words("Sample Book", "示例书") : manuscript.lastPathComponent
+            return isUsingSample ? words("Sample Book", "示例书") : manuscript.lastPathComponent
         }
         return words("No folder selected", "尚未选择文件夹")
     }
@@ -219,45 +221,30 @@ private struct WorkspaceView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 12) {
-                Image(systemName: "book.closed.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-                Text(words("Export a book", "导出书籍"))
-                    .font(.largeTitle.weight(.semibold))
-            }
             if workspace.manuscript == nil {
-                Text(words("Start with the sample or choose a folder containing your manuscript.",
-                           "先试用一本示例书，或选择存放自己书稿的文件夹。"))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 12) {
-                    sampleButton
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                    chooseManuscriptButton
-                }
-                .disabled(workspace.activity != nil)
+                welcomeView
             } else {
+                heading(words("Export a Book", "导出书籍"))
+
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(words("Manuscript", "书稿"))
+                    Text(words("Selected Manuscript", "已选书稿"))
                         .font(.headline)
                     Label(workspace.manuscriptName, systemImage: "folder")
                         .lineLimit(2)
                     HStack(spacing: 12) {
-                        chooseManuscriptButton
-                        sampleButton
+                        Button(words("Change Manuscript…", "更换书稿…"), action: workspace.chooseManuscript)
+                        if !workspace.isUsingSample { sampleButton }
                     }
+                    .tint(Color(nsColor: .controlTextColor))
                 }
                 .disabled(workspace.activity != nil)
 
                 Divider()
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(words("Format", "格式"))
+                    Text(words("Export Format", "导出格式"))
                         .font(.headline)
-                    Picker(words("Format", "格式"), selection: $workspace.format) {
+                    Picker(words("Export Format", "导出格式"), selection: $workspace.format) {
                         ForEach(BookFormat.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
@@ -297,8 +284,42 @@ private struct WorkspaceView: View {
         .tint(Color(red: 0.16, green: 0.36, blue: 0.65))
     }
 
-    private var chooseManuscriptButton: some View {
-        Button(words("Choose Manuscript Folder…", "选择书稿文件夹…"), action: workspace.chooseManuscript)
+    private var welcomeView: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 14) {
+                Image(systemName: "book.closed")
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(Color(nsColor: .linkColor))
+                    .frame(width: 44, height: 44)
+                    .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    heading(words("Open a Manuscript", "打开书稿"))
+                    Text(words("Choose a folder with Markdown (.md) files.\nExport your book as a web page, PDF, or EPUB.",
+                               "选择存放 Markdown（.md）文件的文件夹。\n将书稿导出为网页、PDF 或电子书（EPUB）。"))
+                        .foregroundStyle(.primary.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            HStack(spacing: 12) {
+                Button(words("Choose Manuscript Folder…", "选择书稿文件夹…"), action: workspace.chooseManuscript)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                sampleButton
+                    .buttonStyle(.borderless)
+                    .tint(Color(nsColor: .linkColor))
+            }
+            .controlSize(.large)
+            .disabled(workspace.activity != nil)
+        }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(.largeTitle.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var sampleButton: some View {
