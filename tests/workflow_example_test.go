@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const exampleWorkflowPath = "../.github/workflows/examples/mdpress-build.yml"
@@ -73,5 +75,51 @@ func TestExampleWorkflowUploadsTheDirectoryItBuilds(t *testing.T) {
 		t.Errorf("the deploy job builds the site into %q but uploads %q to Pages; "+
 			"'--format site --output X' writes to X, so the upload path must be X",
 			built, uploaded)
+	}
+}
+
+// The manual's first workflow is intended to work for books of any title.
+// Keep the explicit PDF build path paired with the required upload in both
+// editions. An implicit filename is title-dependent.
+func TestManualWorkflowUploadsThePDFItBuilds(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			raw, err := os.ReadFile("../docs/manual/" + lang + "/best-practices/ci-cd.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, example, found := strings.Cut(string(raw), "```yaml\n")
+			if !found {
+				t.Fatal("missing workflow example")
+			}
+			example, _, _ = strings.Cut(example, "\n```")
+			var workflow struct {
+				Jobs map[string]struct {
+					Steps []struct {
+						Run  string
+						Uses string
+						With map[string]string
+					}
+				}
+			}
+			if err := yaml.Unmarshal([]byte(example), &workflow); err != nil {
+				t.Fatal(err)
+			}
+			var built, upload string
+			for _, step := range workflow.Jobs["build"].Steps {
+				if output, ok := strings.CutPrefix(step.Run, "mdpress build --format pdf --output "); ok {
+					built = output
+				}
+				if strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+					upload = step.With["path"]
+					if step.With["if-no-files-found"] != "error" {
+						t.Error("a missing PDF must fail the upload")
+					}
+				}
+			}
+			if built == "" || built != upload {
+				t.Errorf("PDF build writes %q, upload expects %q", built, upload)
+			}
+		})
 	}
 }

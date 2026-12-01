@@ -97,6 +97,7 @@ jobs:
         with:
           name: book-${{ github.sha }}
           path: ${{ env.BOOK_DIR }}/${{ env.OUTPUT_DIR }}/
+          if-no-files-found: error
           retention-days: 30
 
   # Deploy the static site to GitHub Pages.

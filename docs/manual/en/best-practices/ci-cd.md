@@ -25,8 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
     env:
       MDPRESS_CACHE_DIR: .mdpress-cache
 
@@ -38,7 +36,7 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: '1.26'
-          cache: 'go'
+          cache: true
 
       - name: Install mdPress
         run: go install github.com/yeasy/mdpress@latest
@@ -52,29 +50,40 @@ jobs:
             ${{ runner.os }}-mdpress-
 
       - name: Validate config
-        run: mdpress validate
+        run: mdpress validate --strict
 
       - name: Build PDF
-        run: mdpress build --format pdf
+        run: mdpress build --format pdf --output output.pdf
 
       - name: Upload PDF artifact
         uses: actions/upload-artifact@v4
         with:
           name: book-pdf
           path: output.pdf
+          if-no-files-found: error
           retention-days: 30
 
       - name: Build HTML site
         run: mdpress build --format site
 
-      - name: Deploy to GitHub Pages
+      - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-pages-artifact@v4
         with:
           path: '_book/'
 
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy Pages
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         id: deployment
         uses: actions/deploy-pages@v4
 ```
@@ -101,7 +110,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26'
-          cache: 'go'
+          cache: true
 
       - name: Install mdPress
         run: go install github.com/yeasy/mdpress@latest
@@ -125,6 +134,7 @@ jobs:
         with:
           name: pr-preview-${{ github.event.number }}
           path: pr-preview.html
+          if-no-files-found: error
 ```
 
 ### Matrix Build (Multiple Formats)
@@ -151,7 +161,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26'
-          cache: 'go'
+          cache: true
 
       - run: go install github.com/yeasy/mdpress@latest
 
@@ -161,15 +171,14 @@ jobs:
           key: ${{ runner.os }}-mdpress-${{ matrix.format }}-${{ hashFiles('**/*.md') }}
 
       - name: Build ${{ matrix.format }}
-        run: mdpress build --format ${{ matrix.format }}
+        run: mdpress build --format ${{ matrix.format }} --output "$RUNNER_TEMP/book-artifact/"
 
       - name: Upload ${{ matrix.format }} artifact
         uses: actions/upload-artifact@v4
         with:
           name: book-${{ matrix.format }}
-          path: |
-            output.*
-            _book/
+          path: ${{ runner.temp }}/book-artifact/
+          if-no-files-found: error
 ```
 
 ## GitLab CI Setup
@@ -209,7 +218,8 @@ validate:
 build-pdf:
   stage: build
   script:
-    - mdpress build --format pdf
+    - mdpress build --format pdf --output output.pdf
+    - test -s output.pdf
   artifacts:
     paths:
       - output.pdf
@@ -360,7 +370,7 @@ brew install font-noto-sans-cjk
 - uses: actions/setup-go@v6
   with:
     go-version: '1.26'
-    cache: 'go'  # Automatically caches Go modules
+    cache: true  # Automatically caches Go modules
 
 - name: Download modules
   run: go mod download
@@ -541,10 +551,7 @@ Always validate configuration early:
 ```yaml
 validate:
   script:
-    - mdpress validate
-  artifacts:
-    reports:
-      junit: validation-report.xml
+    - mdpress validate --strict
 ```
 
 ### 2. Fail Fast on Pull Requests
@@ -658,7 +665,7 @@ jobs:
         with:
           go-version: '1.26'
       - run: go install github.com/yeasy/mdpress@latest
-      - run: mdpress validate
+      - run: mdpress validate --strict
 
   build-pr:
     if: github.event_name == 'pull_request'
@@ -670,11 +677,12 @@ jobs:
         with:
           go-version: '1.26'
       - run: go install github.com/yeasy/mdpress@latest
-      - run: mdpress build --format html
+      - run: mdpress build --format html --output output.html
       - uses: actions/upload-artifact@v4
         with:
           name: pr-preview
           path: output.html
+          if-no-files-found: error
 
   build-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -695,16 +703,24 @@ jobs:
         with:
           path: .mdpress-cache
           key: mdpress-${{ matrix.format }}-${{ hashFiles('**/*.md') }}
-      - run: mdpress build --format ${{ matrix.format }}
+      - run: mdpress build --format ${{ matrix.format }} --output output.${{ matrix.format }}
       - uses: actions/upload-artifact@v4
         with:
           name: book-${{ matrix.format }}
-          path: output.*
+          path: output.${{ matrix.format }}
+          if-no-files-found: error
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: build-release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -715,7 +731,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: '_book/'
-      - uses: actions/deploy-pages@v4
+      - id: deployment
+        uses: actions/deploy-pages@v4
 ```
 
 This pipeline:
