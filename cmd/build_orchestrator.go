@@ -145,12 +145,15 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 	//
 	// Plugins execute at load time (probe), so refuse to run plugins declared
 	// by a remote project unless the user explicitly opts in with
-	// --allow-plugins.  Local sources keep the existing behavior.
+	// --allow-plugins. Desktop exports opt out for local books too.
 	var pluginMgr *plugin.Manager
-	if buildSourceIsRemote && !allowPlugins && cfg != nil && len(cfg.Plugins) > 0 {
+	switch {
+	case noBuildPlugins:
+		pluginMgr = plugin.NewManager()
+	case buildSourceIsRemote && !allowPlugins && cfg != nil && len(cfg.Plugins) > 0:
 		logger.Warn(fmt.Sprintf("Refusing to run %d plugin(s) from a remote project; pass --allow-plugins to trust and execute them.", len(cfg.Plugins)))
 		pluginMgr = plugin.NewManager()
-	} else {
+	default:
 		pluginMgr = plugin.MustLoadPlugins(cfg, func(msg string) {
 			logger.Warn(msg)
 		})

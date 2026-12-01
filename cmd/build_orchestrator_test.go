@@ -737,6 +737,25 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 	})
 }
 
+func TestNewBuildOrchestrator_SkipsLocalPluginsWhenDisabled(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.SetBaseDir(t.TempDir())
+	cfg.Plugins = []config.PluginConfig{{Name: "sample", Path: "missing-plugin"}}
+
+	previous := noBuildPlugins
+	t.Cleanup(func() { noBuildPlugins = previous })
+	noBuildPlugins = true
+
+	var log bytes.Buffer
+	orchestrator, err := newBuildOrchestrator(cfg, slog.New(slog.NewTextHandler(&log, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orchestrator.PluginManager.Plugins()) != 0 || strings.Contains(log.String(), "missing-plugin") {
+		t.Fatalf("disabled plugin still reached the loader: %s", log.String())
+	}
+}
+
 // validCustomThemeYAML is a minimal theme file accepted by theme.Validate.
 const validCustomThemeYAML = `name: mytheme
 page_size: A4

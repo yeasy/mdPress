@@ -95,6 +95,36 @@ func TestPlatformChromiumInstallPathsPerGOOS(t *testing.T) {
 	}
 }
 
+func TestResolveChromiumPathFindsUserApplicationsOnMac(t *testing.T) {
+	t.Setenv("MDPRESS_CHROME_PATH", "")
+	t.Setenv("CHROME_BIN", "")
+	t.Setenv("PATH", t.TempDir())
+
+	home := t.TempDir()
+	browser := filepath.Join(home, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome")
+	if err := os.MkdirAll(filepath.Dir(browser), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(browser, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := platformChromiumInstallPaths("darwin", func(key string) string {
+		if key == "HOME" {
+			return home
+		}
+		return ""
+	})
+	previous := chromiumInstallPaths
+	t.Cleanup(func() { chromiumInstallPaths = previous })
+	// Model a machine that has a browser installed for the current user only.
+	chromiumInstallPaths = paths[len(paths)/2:]
+	got, err := resolveChromiumPath()
+	if err != nil || got != browser {
+		t.Fatalf("resolveChromiumPath() = %q, %v, want %q", got, err, browser)
+	}
+}
+
 // TestChromiumExecutableCandidatesIncludeWindowsNames guards the PATH lookup:
 // the Windows binaries are called chrome.exe and msedge.exe, so a user who put
 // Chrome's directory on PATH got nothing out of the Unix-only candidate list.

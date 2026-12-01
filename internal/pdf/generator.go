@@ -442,9 +442,8 @@ var (
 
 // platformChromiumInstallPaths returns the standard install locations of Chrome,
 // Chromium and Edge for goos, in preference order. lookupEnv supplies the
-// environment (os.Getenv in production, a stub in tests) because every Windows
-// location is expressed relative to %ProgramFiles%, %ProgramFiles(x86)% or
-// %LOCALAPPDATA%.
+// environment (os.Getenv in production, a stub in tests) for per-user macOS
+// installs and the standard Windows installation roots.
 //
 // Windows is why this is a per-GOOS table rather than the flat list of macOS
 // bundle paths it replaced: Chrome's Windows installer puts nothing on PATH, so
@@ -457,11 +456,17 @@ var (
 func platformChromiumInstallPaths(goos string, lookupEnv func(string) string) []string {
 	switch goos {
 	case "darwin":
-		return []string{
+		paths := []string{
 			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			"/Applications/Chromium.app/Contents/MacOS/Chromium",
 			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 		}
+		if home := lookupEnv("HOME"); filepath.IsAbs(home) {
+			for _, path := range paths {
+				paths = append(paths, filepath.Join(home, strings.TrimPrefix(path, "/")))
+			}
+		}
+		return paths
 	case "windows":
 		// Every installer drops its browser under one of three roots, so the
 		// table is (root × browser) rather than a flat list of absolute paths.

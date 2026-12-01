@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Build a local macOS app containing the mdPress publishing engine.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+if [[ $# -gt 1 ]]; then
+  printf 'Usage: %s [path/to/mdPress.app]\n' "$0" >&2
+  exit 2
+fi
+if [[ $(uname -s) != Darwin ]]; then
+  printf 'Build mdPress.app on macOS with Go and the Xcode command line tools.\n' >&2
+  exit 1
+fi
+
+app="${1:-"$root/_output/desktop/mdPress.app"}"
+[[ "$app" = /* ]] || app="$PWD/$app"
+if [[ "$app" != *.app ]]; then
+  printf 'The output path must end in .app.\n' >&2
+  exit 2
+fi
+if [[ -e "$app" || -L "$app" ]]; then
+  printf 'An item already exists at %s. Choose a different output path.\n' "$app" >&2
+  exit 1
+fi
+
+desktop="$root/desktop/macos"
+version="$(sed -n 's/^const defaultVersion = "\(.*\)"$/\1/p' "$root/cmd/root.go")"
+short_version="${version%%-*}"
+[[ "$short_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  printf 'Could not read a macOS-compatible version from cmd/root.go.\n' >&2
+  exit 1
+}
+
+parent="$(dirname "$app")"
+mkdir -p "$parent"
+stage="$(mktemp -d "$parent/.mdpress-app.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+bundle="$stage/mdPress.app"
+contents="$bundle/Contents"
+mkdir -p "$contents/"{MacOS,Helpers,Resources/Licenses}
+cp "$desktop/Info.plist" "$contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$short_version" "$contents/Info.plist"
+minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")"
+cp "$root/LICENSE" "$root"/internal/pdf/fonts/OFL-*.txt "$contents/Resources/Licenses/"
+
+# Reuse the project mark for the Finder and Dock icon.
+mkdir "$stage/AppIcon.iconset"
+for size in 16 32 128 256 512; do
+  sips -s format png -z "$size" "$size" "$root/docs/assets/logo.png" \
+    --out "$stage/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+  double=$((2 * size))
+  sips -s format png -z "$double" "$double" "$root/docs/assets/logo.png" \
+    --out "$stage/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil --convert icns --output "$contents/Resources/AppIcon.icns" "$stage/AppIcon.iconset"
+
+# Go's amd64 and Swift's x86_64 are the same Intel architecture.
+for go_arch in arm64 amd64; do
+  swift_arch="$go_arch"
+  [[ "$go_arch" != amd64 ]] || swift_arch=x86_64
+  (
+    cd "$root"
+    CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
+      go build -trimpath -ldflags='-s -w' -o "$stage/engine-$go_arch" .
+  )
+  xcrun --sdk macosx swiftc -parse-as-library -O \
+    -target "$swift_arch-apple-macosx$minimum_macos" "$desktop/"*.swift \
+    -o "$stage/launcher-$go_arch"
+done
+xcrun lipo -create "$stage"/engine-{arm64,amd64} -output "$contents/Helpers/mdpress"
+xcrun lipo -create "$stage"/launcher-{arm64,amd64} -output "$contents/MacOS/MDPress"
+
+# Sign nested code first. Ad-hoc signing is for local testing only.
+if [[ -n "${MDPRESS_SIGN_IDENTITY:-}" ]]; then
+  signature=(--sign "$MDPRESS_SIGN_IDENTITY" --options runtime --timestamp)
+else
+  signature=(--sign - --timestamp=none)
+fi
+codesign --force "${signature[@]}" "$contents/Helpers/mdpress"
+codesign --force "${signature[@]}" "$bundle"
+codesign --verify --deep --strict "$bundle"
+
+mv "$bundle" "$app"
+printf 'Built %s\n' "$app"
+if [[ -z "${MDPRESS_SIGN_IDENTITY:-}" ]]; then
+  printf 'Ad-hoc signed for local testing. Public downloads require Developer ID signing and Apple notarization.\n'
+fi
