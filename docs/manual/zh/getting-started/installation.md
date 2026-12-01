@@ -1,16 +1,49 @@
 # 安装
 
-mdPress 是一个 Go CLI 工具。你可以通过 Homebrew、Docker、`go install`、下载预编译二进制文件，或从源代码构建来安装它。
+**使用 mdPress 无需安装 Go。** 下载适合你电脑的版本、解压，然后在终端中运行即可。
 
-## 系统要求
+## 下载并生成第一本书
 
-- 从源代码构建时需要 Go 1.26 或更高版本。
-- PDF 输出需要 Chrome 或 Chromium。
-- 如果想尝试 `mdpress build --format typst`，需要安装 Typst。
+打开[最新发布页](https://github.com/yeasy/mdpress/releases/latest)。在 **Assets** 中，按电脑型号选择以对应名称结尾的文件。
 
-## 安装
+| 电脑 | 文件名结尾 |
+| --- | --- |
+| Apple 芯片的 Mac | `darwin_arm64.tar.gz` |
+| Intel 芯片的 Mac | `darwin_amd64.tar.gz` |
+| x64 的 Windows 电脑 | `windows_amd64.zip` |
+| ARM64 的 Windows 电脑 | `windows_arm64.zip` |
+| x86-64 的 Linux 电脑 | `linux_amd64.tar.gz` |
+| ARM64 的 Linux 电脑 | `linux_arm64.tar.gz` |
 
-### Homebrew（macOS）
+不确定型号时，Mac 可查看「关于本机」，Windows 可查看「设置 → 系统 → 关于 → 系统类型」。
+
+### Windows
+
+右键点击 ZIP 文件，选择「全部解压缩」。在文件资源管理器中打开包含 `mdpress.exe` 的文件夹，在地址栏输入 `powershell` 并按回车。在打开的窗口中运行以下命令，确认版本并生成一本示例书。
+
+```powershell
+.\mdpress.exe --version
+.\mdpress.exe quickstart my-book
+.\mdpress.exe build .\my-book --format html
+```
+
+### macOS 和 Linux
+
+解压后，在包含 `mdpress` 的文件夹中打开终端。Mac 上可以先打开「终端」，输入 `cd` 和一个空格，把访达中的解压文件夹拖进终端窗口，再按回车。
+
+```bash
+./mdpress --version
+./mdpress quickstart my-book
+./mdpress build ./my-book --format html
+```
+
+如果 macOS 首次运行时要求确认，核对文件来自官方发布页后，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)操作。
+
+### 打开成品
+
+用浏览器打开 `my-book/my-book.html`。编辑 `my-book` 里的 Markdown 文件，再运行导出命令、刷新浏览器即可看到变化。导出 EPUB 时把 `--format html` 改成 `--format epub`。导出 PDF 时，先安装 [Chrome](https://www.google.com/chrome/) 或 Chromium，再使用 `--format pdf`。
+
+## Homebrew（macOS）
 
 ```bash
 brew tap yeasy/tap
@@ -20,16 +53,7 @@ mdpress --version
 
 Homebrew cask 会自动移除 macOS 隔离标记，因此 Gatekeeper 不会拦截。
 
-### go install
-
-```bash
-go install github.com/yeasy/mdpress@latest
-mdpress --version
-```
-
-除非设置了 `GOBIN`，否则 `go install` 会将二进制文件放入 `$GOPATH/bin`。如果找不到 `mdpress`，请将该目录加入你的 `PATH`。
-
-### Docker
+## Docker
 
 ```bash
 # 精简镜像（~15 MB）——不含 Chromium，请选择不依赖它的格式
@@ -45,17 +69,18 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 
 两个镜像都以镜像内的 `mdpress` 用户运行，该 UID 在宿主机上并不存在。因此不加 `--user` 时，容器要么根本无法写入挂载目录，要么生成的文件属于一个无关的 UID。`--user "$(id -u):$(id -g)"` 可以让产物归你所有。macOS 与 Windows 上的 Docker Desktop 已代为处理该映射，可以省略 `--user`。
 
-### 直接下载 Binary
+## 用 Go 安装或构建（开发者）
 
-从 [GitHub Releases](https://github.com/yeasy/mdpress/releases) 下载对应平台的预编译 binary。支持平台：macOS（amd64 / arm64）、Linux（amd64 / arm64）、Windows（amd64 / arm64）。
+已安装 Go 1.26 或更新版本的用户可以从源码安装。
 
-> **macOS Gatekeeper 提示：** 二进制目前尚未公证。通过 Homebrew cask 安装会自动移除隔离标记；如果你直接下载二进制且被 macOS 阻止，手动清除一次即可：
->
-> ```bash
-> xattr -d com.apple.quarantine ./mdpress
-> ```
+```bash
+go install github.com/yeasy/mdpress@latest
+mdpress --version
+```
 
-## 从源代码构建
+除非设置了 `GOBIN`，否则 `go install` 会将二进制文件放入 `$GOPATH/bin`。如果找不到 `mdpress`，请将该目录加入你的 `PATH`。
+
+### 从本地源码构建
 
 ```bash
 git clone https://github.com/yeasy/mdpress.git

@@ -95,6 +95,16 @@ mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/man
 
 ## 安装
 
+**使用 mdPress 无需安装 Go。** 从[最新发布页](https://github.com/yeasy/mdpress/releases/latest)的 **Assets** 下载与你电脑匹配的版本，解压即可运行。已经使用 Homebrew 的 macOS 用户也可以用下面的命令安装。
+
+| 系统 | 在发布页选择 |
+| --- | --- |
+| macOS | Apple 芯片选 `darwin_arm64.tar.gz`，Intel 芯片选 `darwin_amd64.tar.gz` |
+| Windows | x64 选 `windows_amd64.zip`，ARM64 选 `windows_arm64.zip` |
+| Linux | 按架构选 `linux_amd64.tar.gz` 或 `linux_arm64.tar.gz`，也可使用发行版对应的 `.deb`、`.rpm` 或 `.apk` 安装包 |
+
+解压后可直接用终端生成第一本书。[逐步安装与使用指南](docs/manual/zh/getting-started/installation.md)
+
 ### Homebrew（macOS）
 
 ```bash
@@ -103,12 +113,6 @@ brew install --cask mdpress
 ```
 
 Homebrew cask 会自动移除 macOS 隔离标记，因此 Gatekeeper 不会拦截。
-
-### Go Install
-
-```bash
-go install github.com/yeasy/mdpress@latest
-```
 
 ### Docker
 
@@ -126,17 +130,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 
 两个镜像都以镜像内的 `mdpress` 用户运行，该 UID 在宿主机上并不存在。因此不加 `--user` 时，容器要么根本无法写入挂载目录，要么生成的文件属于一个无关的 UID。`--user "$(id -u):$(id -g)"` 可以让产物归你所有。macOS 与 Windows 上的 Docker Desktop 已代为处理该映射，可以省略 `--user`。
 
-### 直接下载 Binary 或安装包
+### 校验下载内容（可选）
 
-从 [GitHub Releases](https://github.com/yeasy/mdpress/releases) 下载对应平台的预编译 binary。
-
-支持平台：macOS (amd64 / arm64)、Linux (amd64 / arm64)、Windows (amd64 / arm64)。
-
-自 v0.7.12 起，Releases 还提供 Linux 安装包（`.deb`、`.rpm`、`.apk`）和带校验和的源码 tarball。
-
-#### 校验下载内容
-
-使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过后再使用该文件。
+使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过才算校验成功。
 
 ```bash
 VERSION=0.10.0
@@ -159,11 +155,13 @@ shasum -a 256 --ignore-missing -c checksums.txt
 
 对你下载的文件，命令必须输出 `OK`。`--ignore-missing` 让你只用清单中的一条记录校验单个产物。
 
-> **macOS Gatekeeper 提示：** 二进制目前尚未公证。通过 Homebrew cask 安装会自动移除隔离标记；如果你直接下载二进制且被 macOS 阻止，手动清除一次即可：
->
-> ```bash
-> xattr -d com.apple.quarantine ./mdpress
-> ```
+### 用 Go 安装（开发者）
+
+如果你已经有 Go 1.26 或更新版本，也可以从源码安装。
+
+```bash
+go install github.com/yeasy/mdpress@latest
+```
 
 ## 60 秒上手
 
@@ -364,7 +362,6 @@ Example: mdpress themes show elegant
 
 ## 环境要求
 
-- **Go 1.26+** 用于安装
 - **Chrome 或 Chromium** — 仅 PDF 默认后端需要。HTML、站点和 ePub 不依赖它。
 - **Typst CLI**（可选） — 安装 Typst 后，可启用 `--format typst`，作为 Chromium-free 的 PDF 替代方案。
 

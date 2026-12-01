@@ -26,20 +26,14 @@ mdPress works out of the box with zero configuration. Point it at a directory of
 
 ## Quick Example
 
+Follow the [installation guide](getting-started/installation.md) to download the release for your computer. Use the commands below if `mdpress` is already available in your terminal. The guide also shows how to run it directly from the extracted folder.
+
 ```bash
-# Install
-go install github.com/yeasy/mdpress@latest
-
-# Create a new project
 mdpress quickstart my-book
-cd my-book
-
-# Preview in browser
-mdpress serve --open
-
-# Build all formats
-mdpress build --format all
+mdpress build my-book --format html
 ```
+
+Open `my-book/my-book.html` in your browser. While editing your book, run `mdpress serve my-book --open` for a live preview.
 
 ## How This Manual Is Organized
 

@@ -1,12 +1,47 @@
 # Installation
 
-mdPress is a Go CLI. Install it with Homebrew, Docker, a pre-built binary, `go install`, or build it from source.
+**You can use mdPress without installing Go.** Download the version for your computer, then open a terminal in the extracted folder to run it.
 
-## Requirements
+## Download and build your first book
 
-- Go 1.26 or newer if you want to build from source.
-- Chrome or Chromium for PDF output.
-- Typst if you want to try `mdpress build --format typst`.
+Open the [latest release](https://github.com/yeasy/mdpress/releases/latest). Under **Assets**, pick the file that ends with the name for your computer.
+
+| Computer | File ending |
+| --- | --- |
+| Mac with an Apple chip | `darwin_arm64.tar.gz` |
+| Mac with an Intel chip | `darwin_amd64.tar.gz` |
+| Windows with an x64 processor | `windows_amd64.zip` |
+| Windows with an ARM64 processor | `windows_arm64.zip` |
+| Linux on x86-64 | `linux_amd64.tar.gz` |
+| Linux on ARM64 | `linux_arm64.tar.gz` |
+
+If you're unsure which to download, check **About This Mac** on macOS or **Settings → System → About → System type** on Windows.
+
+### Windows
+
+Right-click the ZIP file and select **Extract All**. Open the folder containing `mdpress.exe` in File Explorer. Type `powershell` in the address bar and press Enter. In the PowerShell window, run these commands to check the version and create a sample book.
+
+```powershell
+.\mdpress.exe --version
+.\mdpress.exe quickstart my-book
+.\mdpress.exe build .\my-book --format html
+```
+
+### macOS and Linux
+
+Extract the archive and open a terminal in the folder containing `mdpress`. On macOS, you can open Terminal, type `cd ` with a trailing space, drag the folder from Finder into Terminal, then press Enter.
+
+```bash
+./mdpress --version
+./mdpress quickstart my-book
+./mdpress build ./my-book --format html
+```
+
+If macOS asks for approval on first launch, see [Apple's instructions for opening an app](https://support.apple.com/en-us/102445) after confirming you downloaded it from the official release page.
+
+### Open your book
+
+Open `my-book/my-book.html` in a browser. You can edit the Markdown files in `my-book`, run the build command again, and refresh the browser. To export EPUB, replace `--format html` with `--format epub`. For PDF, install [Chrome](https://www.google.com/chrome/) or Chromium first, then use `--format pdf`.
 
 ## Homebrew (macOS)
 
@@ -33,19 +68,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 
 Both images run as an in-image `mdpress` user whose UID does not exist on your host, so without `--user` the container either cannot write into the mounted directory at all or leaves the generated files owned by an unrelated UID. `--user "$(id -u):$(id -g)"` makes the outputs yours. On Docker Desktop for macOS and Windows the mapping is handled for you and `--user` can be omitted.
 
-## Download Binary
+## Install or build with Go (for developers)
 
-Download a pre-built binary for your platform from [GitHub Releases](https://github.com/yeasy/mdpress/releases).
-
-Supported platforms: macOS (amd64 / arm64), Linux (amd64 / arm64), Windows (amd64 / arm64).
-
-> **macOS Gatekeeper note:** binaries are not notarized yet. If you download the binary directly and macOS blocks it, clear the quarantine flag once:
->
-> ```bash
-> xattr -d com.apple.quarantine ./mdpress
-> ```
-
-## Go Install
+If you have Go 1.26 or newer, install from source with this command.
 
 ```bash
 go install github.com/yeasy/mdpress@latest
@@ -54,7 +79,7 @@ mdpress --version
 
 `go install` places the binary in `$GOPATH/bin` unless `GOBIN` is set. If `mdpress` is not found, add that directory to your `PATH`.
 
-## Build From Source
+### Build from a local checkout
 
 ```bash
 git clone https://github.com/yeasy/mdpress.git

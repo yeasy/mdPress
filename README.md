@@ -95,6 +95,16 @@ Generated sites include:
 
 ## Installation
 
+**mdPress runs without Go.** Open the [latest release](https://github.com/yeasy/mdpress/releases/latest), download the archive for your computer under **Assets**, and extract it. If you already use Homebrew on macOS, you can also install it using the commands below.
+
+| System | Choose under Assets |
+| --- | --- |
+| macOS | `darwin_arm64.tar.gz` for Apple silicon or `darwin_amd64.tar.gz` for Intel |
+| Windows | `windows_amd64.zip` for x64 or `windows_arm64.zip` for ARM64 |
+| Linux | `linux_amd64.tar.gz` or `linux_arm64.tar.gz` for your architecture, or use the matching `.deb`, `.rpm`, or `.apk` package |
+
+You can build your first book straight from the extracted folder. [Step-by-step installation guide](docs/manual/en/getting-started/installation.md)
+
 ### Homebrew (macOS)
 
 ```bash
@@ -103,12 +113,6 @@ brew install --cask mdpress
 ```
 
 The Homebrew cask clears the macOS quarantine flag automatically, so Gatekeeper will not block it.
-
-### Go Install
-
-```bash
-go install github.com/yeasy/mdpress@latest
-```
 
 ### Docker
 
@@ -126,17 +130,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 
 Both images run as an in-image `mdpress` user whose UID does not exist on your host, so without `--user` the container either cannot write into the mounted directory at all or leaves the generated files owned by an unrelated UID. `--user "$(id -u):$(id -g)"` makes the outputs yours. On Docker Desktop for macOS and Windows the mapping is handled for you and `--user` can be omitted.
 
-### Download Binary or Package
+### Verify your download (optional)
 
-Download a pre-built binary for your platform from [GitHub Releases](https://github.com/yeasy/mdpress/releases).
-
-Supported platforms: macOS (amd64 / arm64), Linux (amd64 / arm64), Windows (amd64 / arm64).
-
-Since v0.7.12, releases also ship Linux packages (`.deb`, `.rpm`, `.apk`) and a checksummed source tarball.
-
-#### Verify Your Download
-
-Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass before using the file.
+Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
 
 ```bash
 VERSION=0.10.0
@@ -159,11 +155,13 @@ shasum -a 256 --ignore-missing -c checksums.txt
 
 The command must print `OK` for the file you downloaded. `--ignore-missing` lets you verify a single asset against the full list.
 
-> **macOS Gatekeeper note:** binaries are not notarized yet. The Homebrew cask clears the quarantine flag for you; if you download the binary directly and macOS blocks it, clear the flag once:
->
-> ```bash
-> xattr -d com.apple.quarantine ./mdpress
-> ```
+### Install with Go (for developers)
+
+If you already have Go 1.26 or newer, you can install from source.
+
+```bash
+go install github.com/yeasy/mdpress@latest
+```
 
 ## Get Started In 60 Seconds
 
@@ -362,7 +360,6 @@ Set `style.theme` in `book.yaml` to switch themes. Custom themes are supported t
 
 ## Requirements
 
-- **Go 1.26+** for installation
 - **Chrome or Chromium** — only needed for PDF output with the default backend. HTML, site, and ePub work without it.
 - **Typst CLI** (optional) — enables the `--format typst` backend as a Chromium-free alternative when Typst is installed.
 

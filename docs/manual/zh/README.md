@@ -26,20 +26,14 @@ mdPress 开箱即用，无需配置。只需指向一个 Markdown 文件目录�
 
 ## 快速示例
 
+按[安装指南](getting-started/installation.md)下载适合你系统的版本。下面的命令适用于已能在终端直接运行 `mdpress` 的环境。下载解压后直接使用的命令也在安装指南中。
+
 ```bash
-# 安装
-go install github.com/yeasy/mdpress@latest
-
-# 创建新项目
 mdpress quickstart my-book
-cd my-book
-
-# 在浏览器中预览
-mdpress serve --open
-
-# 构建所有格式
-mdpress build --format all
+mdpress build my-book --format html
 ```
+
+用浏览器打开 `my-book/my-book.html`。写作时可运行 `mdpress serve my-book --open`，在浏览器中实时预览。
 
 ## 手册组织结构
 
