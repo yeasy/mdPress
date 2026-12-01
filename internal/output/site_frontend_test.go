@@ -128,24 +128,18 @@ func TestSiteSearchJSKeepsHelpers(t *testing.T) {
 // TestSiteSearchIndexFailureJSKeepsErrorPath is a source change-detector, NOT
 // behavioral coverage. It only asserts that loadIndex's failure-handling
 // substrings are still present in siteScriptJS; it never performs a failed index
-// load, so it cannot confirm the failure is actually surfaced. The behavior — a
-// file:// preview reporting the index as unavailable instead of silently
-// answering "No results" — is verified by the Chrome-driven
-// TestSiteSearchOverFileProtocol. A green run here, in a Chrome-less
-// environment, means only that the error-path source was not reverted.
+// load, so it cannot confirm the failure is actually surfaced. The behavior is
+// verified by the Chrome-driven TestSiteSearchOverFileProtocolMissingIndex.
 func TestSiteSearchIndexFailureJSKeepsErrorPath(t *testing.T) {
 	js := siteScriptJS
 	if strings.Contains(js, "searchIndex = [];") {
 		t.Error("a failed index load must not resolve as an empty index")
 	}
-	if !strings.Contains(js, "searchIndexError = err;") || !strings.Contains(js, "throw err;") {
+	if !strings.Contains(js, "if (searchIndexRequest) return searchIndexRequest;") || !strings.Contains(js, "throw err;") {
 		t.Error("loadIndex should remember and rethrow the failure so doSearch can report it")
 	}
-	if !strings.Contains(js, "__ui.searchUnavailable + hint") {
+	if !strings.Contains(js, "__ui.searchUnavailable") {
 		t.Error("the failure path should render the search-unavailable message")
-	}
-	if !strings.Contains(js, "<code>mdpress serve</code>") {
-		t.Error("a file:// page should be told how to serve the site over http")
 	}
 }
 

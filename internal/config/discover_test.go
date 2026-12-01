@@ -656,7 +656,7 @@ func TestInferBookTitle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := inferBookTitle(tt.h1Title, tt.content, tt.dir)
+			result := inferBookTitle(tt.h1Title, tt.content, tt.dir, filepath.Join(tt.dir, "SUMMARY.md"))
 
 			if !strings.Contains(strings.ToLower(result), strings.ToLower(tt.expected)) {
 				t.Errorf("expected result to contain %q, got %q", tt.expected, result)

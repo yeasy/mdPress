@@ -84,7 +84,35 @@ func rewriteLinks(htmlContent, currentFile string, targets map[string]Target, mo
 
 	normalizedCurrent := NormalizePath(currentFile)
 	currentDir := filepath.Dir(normalizedCurrent)
+	return rewriteHTMLHrefs(htmlContent, projectRoot != "", func(href string) hrefResult {
+		if projectRoot != "" {
+			return rewriteProjectFileHref(href, currentFile, projectRoot)
+		}
+		return rewriteHref(href, normalizedCurrent, currentDir, targets, mode)
+	})
+}
 
+// RebaseSitePageLinks keeps links to generated pages working when a chapter's
+// content is also rendered as the site home page at a different URL.
+func RebaseSitePageLinks(content, fromPage, toPage string) string {
+	fromDir := filepath.Dir(filepath.FromSlash(fromPage))
+	if fromDir == filepath.Dir(filepath.FromSlash(toPage)) {
+		return content
+	}
+	return rewriteHTMLHrefs(content, true, func(href string) hrefResult {
+		ref, err := url.Parse(html.UnescapeString(href))
+		if err != nil || ref.IsAbs() || ref.Host != "" || strings.HasPrefix(ref.Path, "/") ||
+			!strings.EqualFold(filepath.Ext(ref.Path), ".html") {
+			return hrefResult{}
+		}
+		target := filepath.Join(fromDir, filepath.FromSlash(ref.Path))
+		ref.Path = relativeSiteTarget(toPage, target)
+		ref.RawPath = ""
+		return hrefResult{href: html.EscapeString(ref.String()), ok: true}
+	})
+}
+
+func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string) hrefResult) string {
 	var out strings.Builder
 	out.Grow(len(htmlContent))
 	last := 0
@@ -103,15 +131,10 @@ func rewriteLinks(htmlContent, currentFile string, targets map[string]Target, mo
 			}
 			continue
 		}
-		if closing || codeDepth > 0 || (projectRoot != "" && name != "a") {
+		if closing || codeDepth > 0 || (anchorsOnly && name != "a") {
 			continue
 		}
-		rewritten := rewriteTag(tag, func(href string) hrefResult {
-			if projectRoot != "" {
-				return rewriteProjectFileHref(href, currentFile, projectRoot)
-			}
-			return rewriteHref(href, normalizedCurrent, currentDir, targets, mode)
-		})
+		rewritten := rewriteTag(tag, rewrite)
 		if rewritten == tag {
 			continue
 		}

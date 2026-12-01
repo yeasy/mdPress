@@ -13,6 +13,9 @@ func markdownParserOptions(cfg *config.BookConfig, codeTheme string) []markdown.
 	opts := []markdown.ParserOption{markdown.WithCodeTheme(codeTheme)}
 	if cfg != nil {
 		opts = append(opts, markdown.WithAllowHTML(cfg.AllowRawHTML()))
+		if cfg.IsFilePreview() {
+			opts = append(opts, markdown.WithWikiLinks())
+		}
 	}
 	return opts
 }
@@ -21,8 +24,13 @@ func markdownParserOptions(cfg *config.BookConfig, codeTheme string) []markdown.
 // cache. Anything that changes the rendered HTML for unchanged Markdown has to
 // appear here, or flipping the setting would serve stale output from the cache.
 func parserVariantKey(cfg *config.BookConfig, codeTheme string) string {
-	if cfg != nil && !cfg.AllowRawHTML() {
-		return codeTheme + "|no-raw-html"
+	if cfg != nil {
+		if !cfg.AllowRawHTML() {
+			codeTheme += "|no-raw-html"
+		}
+		if cfg.IsFilePreview() {
+			codeTheme += "|wiki-links"
+		}
 	}
 	return codeTheme
 }

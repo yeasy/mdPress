@@ -57,25 +57,27 @@ struct LocalBookReader: NSViewRepresentable {
     let directory: URL
     let actions: ReaderActions
     private let position: ReadingPosition?
+    private let searchRequest: FolderSearchRequest?
     private let onProjectLink: ((String, String?) -> Void)?
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
 
-    init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil,
+    init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil, searchRequest: FolderSearchRequest? = nil,
          onProjectLink: ((String, String?) -> Void)? = nil,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
         self.actions = actions
         self.position = position
+        self.searchRequest = searchRequest
         self.onProjectLink = onProjectLink
         self.onPositionChange = onPositionChange
     }
 
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
-                   actions: actions, onProjectLink: onProjectLink, onPositionChange: onPositionChange)
+                   actions: actions, searchRequest: searchRequest, onProjectLink: onProjectLink, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -104,6 +106,7 @@ struct LocalBookReader: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         if view.pageZoom != zoom { view.pageZoom = zoom }
         context.coordinator.updateAppearance(appearance, accent: accent, in: view)
+        context.coordinator.updateSearch(searchRequest, in: view)
     }
 
     final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
@@ -115,6 +118,7 @@ struct LocalBookReader: NSViewRepresentable {
         private let onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
         private var positionSession: String?
+        private var searchRequest: FolderSearchRequest?
 
         private struct Destination {
             let navigation: WKNavigation
@@ -123,12 +127,13 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
-             actions: ReaderActions, onProjectLink: ((String, String?) -> Void)?,
+             actions: ReaderActions, searchRequest: FolderSearchRequest?, onProjectLink: ((String, String?) -> Void)?,
              onPositionChange: @escaping (ReadingPosition) -> Void) {
             self.directory = directory.resolvingSymlinksInPath()
             self.appearance = appearance
             self.accent = accent
             self.actions = actions
+            self.searchRequest = searchRequest
             self.onProjectLink = onProjectLink
             self.onPositionChange = onPositionChange
         }
@@ -198,6 +203,15 @@ struct LocalBookReader: NSViewRepresentable {
             applyAppearance(to: view)
         }
 
+        func updateSearch(_ request: FolderSearchRequest?, in view: WKWebView) {
+            guard searchRequest?.id != request?.id else { return }
+            searchRequest = request
+            guard let session = positionSession, !view.isLoading else { return }
+            view.callAsyncJavaScript("return window.__mdpressRevealSearch?.(session, hit)",
+                                     arguments: ["session": session, "hit": ReaderPositionBridge.searchArguments(request)],
+                                     in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
+        }
+
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             if let destination, destination.navigation !== navigation { cancelDestination() }
         }
@@ -214,8 +228,9 @@ struct LocalBookReader: NSViewRepresentable {
             let session = UUID().uuidString
             positionSession = session
             webView.callAsyncJavaScript(
-                "return window.__mdpressStartPosition?.(session, saved)",
-                arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position)],
+                "return window.__mdpressStartPosition?.(session, saved, hit)",
+                arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position),
+                            "hit": ReaderPositionBridge.searchArguments(searchRequest)],
                 in: nil, in: ReaderPositionBridge.world,
                 completionHandler: { result in target?.completion?((try? result.get()) as? Bool == true) }
             )

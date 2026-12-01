@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -191,21 +192,57 @@ func TestSiteSearchInBrowser(t *testing.T) {
 	}
 }
 
-// TestSiteSearchOverFileProtocol covers previewing a built book by opening it
-// off disk. The search index cannot be fetched from a file:// page, and the
-// failure used to be swallowed into an empty index, so every query answered
-// "No results" — indistinguishable from content that was never indexed.
+func siteFileURL(dir, page, fragment string) string {
+	path := "/" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(dir, page)), "/")
+	return (&url.URL{Scheme: "file", Path: path, Fragment: fragment}).String()
+}
+
+// TestSiteSearchOverFileProtocol opens a site directly from disk, searches from
+// a nested page, and follows the result to a heading on a different page.
 func TestSiteSearchOverFileProtocol(t *testing.T) {
 	ctx := newBrowser(t)
-	dir := browserTestSite(t)
-	pageURL := "file://" + filepath.ToSlash(filepath.Join(dir, "intro.html"))
-
-	probe := runSearch(t, ctx, pageURL, "zorbulax")
-	if strings.Contains(probe.Empty, "No results") {
-		t.Errorf("file:// search reported no results instead of an unavailable index: %q", probe.Empty)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Offline Search", Language: "en-US"})
+	gen.AddChapter(SiteChapter{Title: "Intro", Filename: "notes/deep/intro.html", Content: `<p>Intro text</p>`})
+	gen.AddChapter(SiteChapter{
+		Title:    "Reference",
+		Filename: "reference/config.html",
+		Content:  strings.Repeat(`<p>Long introduction</p>`, 75) + `<h2 id="数据库索引">数据库索引</h2><p>Unique body phrase</p>`,
+		Headings: []SiteNavHeading{{Title: "数据库索引", ID: "数据库索引"}},
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(probe.Empty, "mdpress serve") {
-		t.Errorf("file:// search should say how to serve the site over http, got %q", probe.Empty)
+	pageURL := siteFileURL(dir, "notes/deep/intro.html", "")
+
+	probe := runSearch(t, ctx, pageURL, "unique body phrase")
+	if len(probe.Titles) == 0 || probe.Titles[0] != "数据库索引" {
+		t.Fatalf("file:// search didn't rank the matching section ahead of its chapter: %+v", probe)
+	}
+	var href string
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(".search-result.search-active")),
+		chromedp.WaitVisible(chromedp.CSS("#数据库索引")),
+		evalInto("location.href", &href),
+	); err != nil {
+		t.Fatalf("open offline search result: %v", err)
+	}
+	want := siteFileURL(dir, "reference/config.html", "数据库索引")
+	if href != want {
+		t.Errorf("result opened %q, want %q", href, want)
+	}
+}
+
+func TestSiteSearchOverFileProtocolMissingIndex(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := browserTestSite(t)
+	if err := os.Remove(filepath.Join(dir, "search-index.js")); err != nil {
+		t.Fatal(err)
+	}
+	pageURL := siteFileURL(dir, "intro.html", "")
+	probe := runSearch(t, ctx, pageURL, "zorbulax")
+	if !strings.Contains(probe.Empty, "Search unavailable") || strings.Contains(probe.Empty, "No results") {
+		t.Errorf("an incomplete site should show a search error, got %+v", probe)
 	}
 }
 

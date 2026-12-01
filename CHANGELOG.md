@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+- The macOS reader saves a separate position for every Markdown, text, and PDF file. Text search results open at the matching passage.
+- Exported multi-page sites can be searched when opened straight from disk, with results linking to chapter headings.
+- Open a GitBook space using its configured content root and navigation. Follow Obsidian file and heading links when browsing project notes.
+
 ---
 
 ## [0.12.0] - 2026-12-01

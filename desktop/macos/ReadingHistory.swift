@@ -33,12 +33,34 @@ struct ReadingPosition: Codable, Equatable {
     }
 }
 
-struct FolderResumeState: Codable, Equatable {
-    var prefersFiles: Bool?
-    var file: String?
+struct FolderFilePosition: Codable, Equatable {
     var markdown: ReadingPosition?
     var pdf: FolderPDFPosition?
     var text: Double?
+}
+
+struct FolderResumeState: Codable, Equatable {
+    var prefersFiles: Bool?
+    var file: String?
+    var positions: [String: FolderFilePosition] = [:]
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case prefersFiles, file, positions
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        prefersFiles = try values.decodeIfPresent(Bool.self, forKey: .prefersFiles)
+        file = try values.decodeIfPresent(String.self, forKey: .file)
+        positions = try values.decodeIfPresent([String: FolderFilePosition].self, forKey: .positions) ?? [:]
+        // Version 0.12 kept only the selected file's position at this level.
+        if let file, positions[file] == nil {
+            let legacy = try FolderFilePosition(from: decoder)
+            if legacy != FolderFilePosition() { positions[file] = legacy }
+        }
+    }
 }
 
 struct RecentBook: Codable, Equatable, Identifiable {

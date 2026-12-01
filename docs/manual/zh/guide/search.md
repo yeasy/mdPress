@@ -8,7 +8,7 @@ mdPress 包含完全在浏览器中运行的内置全文搜索，无需后端服
 
 ### 网站：`search-index.json`
 
-`site` 构建会在 `index.html` 旁边写出一个 `search-index.json`，其中有两类记录：
+`site` 构建会在 `index.html` 旁边生成 `search-index.json` 和供离线预览使用的 `search-index.js`。两种索引都包含两类记录：
 
 - **每个页面一条记录**：页面标题、文件名、面包屑路径（部分与章节标题）以及页面纯文本。代码、标记和公式会先被剥离，所以排好的公式不会干扰搜索结果。
 - **每个标题一条记录**：标题文字和锚点，以及指向所属页面文本的指针（页面序号和字符范围），而不是再复制一份正文。浏览器在加载索引时再把指针展开。
@@ -174,8 +174,8 @@ API 文档 authentication
 
 请检查：
 1. 浏览器启用了 JavaScript。
-2. 网站通过 HTTP(S) 访问。浏览器拒绝在 `file://` 页面中 `fetch()` `search-index.json`，所以请用 `mdpress serve` 或任意静态服务器打开网站，而不是直接双击 `index.html`。（单文件 `html` 输出没有这个限制。）
-3. 部署后的网站中 `search-index.json` 与 `index.html` 位于同一目录，并且开发者工具的 Network 面板显示它以状态 200 加载。
+2. 在本地预览时，保留整个导出文件夹并打开 `index.html`。首次打开搜索框时会加载 `search-index.js`。如果缺少该文件，请重新导出网站。
+3. 部署后，检查 `search-index.json` 是否与 `index.html` 位于同一目录，以及浏览器的开发者工具中是否显示该请求以状态 200 加载。
 
 ### 缓慢的搜索性能
 

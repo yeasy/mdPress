@@ -133,6 +133,12 @@ func extractNodeText(node ast.Node, source []byte) string {
 	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
 		if textNode, ok := child.(*ast.Text); ok {
 			result.Write(textNode.Segment.Value(source))
+		} else if link, ok := child.(*wikiLink); ok {
+			if link.isLiteral() {
+				result.WriteString(link.literal)
+			} else {
+				result.WriteString(link.label)
+			}
 		} else if codeSpan, ok := child.(*ast.CodeSpan); ok {
 			for c := codeSpan.FirstChild(); c != nil; c = c.NextSibling() {
 				if t, ok := c.(*ast.Text); ok {

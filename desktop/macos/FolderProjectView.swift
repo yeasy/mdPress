@@ -7,7 +7,7 @@ struct FolderProjectView: View {
     let isIndexing: Bool
     var issue: String? = nil
     let selectedFile: String?
-    let openFile: (FolderProjectItem) -> Void
+    let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     var openBook: (() -> Void)? = nil
 
     @StateObject private var state = SidebarState()
@@ -66,7 +66,7 @@ struct FolderProjectView: View {
             TextField(words("Search files", "搜索文件"), text: $state.query)
                 .textFieldStyle(.plain)
                 .onSubmit {
-                    if let first = currentResults?.first { openFile(first.item) }
+                    if let first = currentResults?.first { openFile(first.item, first.hit) }
                 }
             if !state.query.isEmpty {
                 Button { state.query = "" } label: {
@@ -92,7 +92,7 @@ struct FolderProjectView: View {
             } else if let matches = currentResults {
                 list {
                     ForEach(matches) { match in
-                        fileButton(match.item, detail: searchDetail(match), depth: 0)
+                        fileButton(match.item, match: match, depth: 0)
                     }
                 }
             } else {
@@ -112,7 +112,7 @@ struct FolderProjectView: View {
                     if entry.item.kind == .folder {
                         folderButton(entry.item, depth: entry.depth)
                     } else {
-                        fileButton(entry.item, detail: nil, depth: entry.depth)
+                        fileButton(entry.item, depth: entry.depth)
                     }
                 }
             }
@@ -149,17 +149,24 @@ struct FolderProjectView: View {
         .accessibilityValue(expanded ? words("Expanded", "已展开") : words("Collapsed", "已收起"))
     }
 
-    private func fileButton(_ item: FolderProjectItem, detail: String?, depth: Int) -> some View {
+    private func fileButton(_ item: FolderProjectItem, match: FolderProjectSearchMatch? = nil, depth: Int) -> some View {
         let active = item.relativePath == selectedFile
-        return Button { openFile(item) } label: {
+        return Button { openFile(item, match?.hit) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 fileIcon(symbol(for: item.kind))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name)
                         .lineLimit(1)
                         .fontWeight(active ? .semibold : .regular)
-                    if let detail {
-                        Text(detail)
+                    if match != nil, item.relativePath != item.name {
+                        Text(item.relativePath)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if let excerpt = match?.excerpt {
+                        Text(excerpt)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -238,11 +245,6 @@ struct FolderProjectView: View {
         }
     }
 
-    private func searchDetail(_ match: FolderProjectSearchMatch) -> String? {
-        if let excerpt = match.excerpt { return excerpt }
-        return match.item.relativePath == match.item.name ? nil : match.item.relativePath
-    }
-
     private var term: String { state.query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searchKey: SearchKey {
         SearchKey(term: term, folderReady: snapshot != nil, indexedFileCount: index?.indexedFileCount)
@@ -261,7 +263,7 @@ struct FolderProjectView: View {
         let worker = Task.detached(priority: .userInitiated) {
             if let index { return index.search(key.term) }
             return snapshot.files.lazy.filter { $0.relativePath.localizedStandardContains(key.term) }
-                .prefix(80).map { FolderProjectSearchMatch(item: $0, excerpt: nil) }
+                .prefix(80).map { FolderProjectSearchMatch(item: $0) }
         }
         let results = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
         guard !Task.isCancelled, key == searchKey else { return }

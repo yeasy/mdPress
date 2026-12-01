@@ -2,7 +2,7 @@ import SwiftUI
 
 struct FolderWorkspaceView: View {
     @ObservedObject var folder: FolderSession
-    let openFile: (FolderProjectItem) -> Void
+    let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let openBook: () -> Void
 
     var body: some View {
@@ -35,18 +35,21 @@ struct FolderWorkspaceView: View {
             message(words("Couldn’t open this file", "无法打开此文件"), icon: "doc.badge.ellipsis",
                     detail: words("Choose it again to retry, or open another file.", "可再次选择这个文件重试，也可以打开其他文件。"))
         case .markdown(let directory):
-            LocalBookReader(directory: directory, actions: folder.reader, position: folder.state.markdown,
+            LocalBookReader(directory: directory, actions: folder.reader,
+                            position: folder.markdownDestination ?? folder.filePosition?.markdown,
+                            searchRequest: folder.searchRequest,
                             onProjectLink: folder.openLink,
                             onPositionChange: { folder.remember($0, in: directory) })
                 .id(directory)
         case .text(let text):
             if let file = folder.selected?.relativePath {
-                FolderTextReader(text: text, position: folder.state.text, onPositionChange: { folder.rememberText($0, for: file) })
+                FolderTextReader(text: text, position: folder.filePosition?.text, searchRequest: folder.searchRequest,
+                                 onPositionChange: { folder.rememberText($0, for: file) })
                     .id(file)
             }
         case .pdf(let url):
             if let file = folder.selected?.relativePath {
-                FolderPDFReader(url: url, position: folder.state.pdf, onPositionChange: { folder.rememberPDF($0, for: file) })
+                FolderPDFReader(url: url, position: folder.filePosition?.pdf, onPositionChange: { folder.rememberPDF($0, for: file) })
                     .id(file)
             }
         case .external:

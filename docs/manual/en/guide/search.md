@@ -8,7 +8,7 @@ Search runs entirely in the reader's browser; there is no server to deploy and n
 
 ### The Site: `search-index.json`
 
-A `site` build writes one `search-index.json` next to `index.html`. It holds two kinds of records:
+A `site` build writes `search-index.json` and its offline companion `search-index.js` next to `index.html`. Both hold two kinds of records:
 
 - **One record per page**: the page title, its file name, its breadcrumb path (part and chapter titles), and the page's plain text. Code, markup and formulas are stripped first, so typeset math never pollutes results.
 - **One record per heading**: the heading title and its anchor, plus a pointer (page number and character range) into its page's text instead of a second copy of that text. The browser expands these pointers when the index loads.
@@ -174,8 +174,8 @@ The index is downloaded once, the first time a reader opens the search panel, an
 
 Verify that:
 1. JavaScript is enabled in the browser.
-2. The site is served over HTTP(S). Browsers refuse to `fetch()` `search-index.json` from a `file://` page, so open the site through `mdpress serve` or any static server rather than double-clicking `index.html`. (The single-file `html` output has no such restriction.)
-3. `search-index.json` sits next to `index.html` in the deployed site, and the DevTools Network tab shows it loading with status 200.
+2. For a local preview, keep the whole exported folder together and open `index.html`. Search loads `search-index.js` the first time you open the search box. If that file is missing, re-export the site.
+3. For a deployed site, check that `search-index.json` sits next to `index.html` and that it loads with status 200 in the browser's Network tab.
 
 ### Slow Search Performance
 

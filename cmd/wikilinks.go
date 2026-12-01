@@ -1,0 +1,214 @@
+package cmd
+
+import (
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/markdown"
+	"github.com/yeasy/mdpress/internal/variables"
+	"golang.org/x/text/unicode/norm"
+)
+
+type wikiLinkResolver struct {
+	config   *config.BookConfig
+	current  string
+	parser   *markdown.Parser
+	headings map[string][]markdown.HeadingInfo
+	paths    map[string][]string
+	names    map[string][]string
+	partial  bool
+}
+
+func (r *wikiLinkResolver) resolve(target string) (string, string) {
+	file, heading, hasHeading := strings.Cut(target, "#")
+	file, heading = strings.TrimSpace(file), strings.TrimSpace(heading)
+	path := r.current
+	if file != "" {
+		local := filepath.FromSlash(file)
+		isRelative := strings.HasPrefix(file, "./") || strings.HasPrefix(file, "../")
+		if isRelative {
+			local = filepath.Join(filepath.Dir(r.current), local)
+		}
+		if !filepath.IsLocal(local) || strings.Contains(file, "\\") {
+			return "", r.message("Note is outside this folder", "笔记在当前文件夹之外")
+		}
+		if r.paths == nil {
+			r.indexNotes()
+		}
+		explicitPath := isRelative || strings.Contains(file, "/")
+		matches := r.names[wikiKey(local)]
+		if explicitPath {
+			matches = r.paths[wikiKey(filepath.ToSlash(filepath.Clean(local)))]
+		}
+		switch {
+		case len(matches) > 1:
+			return "", r.message("Multiple notes match. Specify a path or extension.", "有多个同名笔记，请指定路径或扩展名。")
+		case r.partial && (!explicitPath || len(matches) == 0):
+			return "", r.message("Couldn’t check this link across the entire folder.", "无法在整个文件夹中核对这个链接。")
+		case len(matches) == 0:
+			return "", r.message("Note not found in this folder", "在当前文件夹中找不到这篇笔记")
+		default:
+			path = matches[0]
+		}
+	}
+
+	ref := url.URL{}
+	if hasHeading && heading != "" {
+		id, reason := r.resolveHeading(path, heading)
+		if id == "" {
+			return "", reason
+		}
+		ref.Fragment = id
+	}
+	if path != r.current {
+		ref.Scheme, ref.Host, ref.Path = "mdpress-project", "file", "/"+path
+	} else if ref.Fragment == "" {
+		ref.Fragment = "main-content"
+	}
+	return ref.String(), ""
+}
+
+func (r *wikiLinkResolver) message(english, chinese string) string {
+	if strings.HasPrefix(strings.ToLower(r.config.Book.Language), "zh") {
+		return chinese
+	}
+	return english
+}
+
+func wikiKey(value string) string {
+	return strings.ToLower(norm.NFC.String(value))
+}
+
+func (r *wikiLinkResolver) indexNotes() {
+	r.paths, r.names = make(map[string][]string), make(map[string][]string)
+	// The desktop sidebar also limits discovery so opening a home directory, for
+	// example, cannot require indexing all of its files to follow a short link.
+	const itemLimit = 80_000
+	count := 0
+	root := r.config.BaseDir()
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			r.partial = true
+			return nil
+		}
+		if path == root {
+			return nil
+		}
+		name := entry.Name()
+		if entry.IsDir() {
+			switch name {
+			case "_book", "node_modules", "vendor", "__MACOSX":
+				return filepath.SkipDir
+			}
+			if strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+		}
+		if strings.HasPrefix(name, ".") {
+			return nil
+		}
+		count++
+		if count > itemLimit {
+			r.partial = true
+			return filepath.SkipAll
+		}
+		ext := filepath.Ext(name)
+		if !entry.Type().IsRegular() || (!strings.EqualFold(ext, ".md") && !strings.EqualFold(ext, ".markdown")) {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		fullPath := wikiKey(relative)
+		stemPath := wikiKey(strings.TrimSuffix(relative, ext))
+		for _, key := range []string{fullPath, stemPath} {
+			r.paths[key] = append(r.paths[key], relative)
+			base := filepath.Base(key)
+			r.names[base] = append(r.names[base], relative)
+		}
+		return nil
+	})
+	r.partial = r.partial || err != nil
+}
+
+func (r *wikiLinkResolver) resolveHeading(path, target string) (string, string) {
+	available, found := r.headings[path]
+	if !found {
+		if r.headings == nil {
+			r.headings = make(map[string][]markdown.HeadingInfo)
+			r.parser = markdown.NewParser(markdownParserOptions(r.config, chapterCodeTheme(r.config, nil))...)
+		}
+		content, err := readWikiHeadingSource(r.config.BaseDir(), path)
+		if err == nil {
+			expanded, _ := variables.ExpandWithUnknown(normalizeLineEndings(content), r.config)
+			available = r.parser.Headings(expanded)
+		}
+		r.headings[path] = available
+	}
+	parts := strings.Split(target, "#")
+	for i := range parts {
+		parts[i] = wikiKey(strings.TrimSpace(parts[i]))
+	}
+	var ancestry []markdown.HeadingInfo
+	var match, idMatch string
+	for _, h := range available {
+		for len(ancestry) > 0 && ancestry[len(ancestry)-1].Level >= h.Level {
+			ancestry = ancestry[:len(ancestry)-1]
+		}
+		ancestry = append(ancestry, h)
+		if len(parts) == 1 && h.ID == target {
+			idMatch = h.ID
+		}
+		if h.ID == "" || len(ancestry) < len(parts) {
+			continue
+		}
+		matches := true
+		for i, step := range ancestry[len(ancestry)-len(parts):] {
+			if wikiKey(step.Text) != parts[i] {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			if match != "" {
+				return "", r.message("Multiple headings match. Include a parent heading.", "有多个同名标题，请同时指定上一级标题。")
+			}
+			match = h.ID
+		}
+	}
+	if match != "" {
+		return match, ""
+	}
+	if idMatch != "" {
+		return idMatch, ""
+	}
+	return "", r.message("Heading not found in the linked note", "在链接的笔记中找不到这个标题")
+}
+
+func readWikiHeadingSource(root, path string) ([]byte, error) {
+	source, err := os.OpenInRoot(root, filepath.FromSlash(path))
+	if err != nil {
+		return nil, err
+	}
+	defer source.Close() //nolint:errcheck
+	info, err := source.Stat()
+	if err != nil {
+		return nil, err
+	}
+	const maxNoteSize = 100 * 1024 * 1024
+	if !info.Mode().IsRegular() || info.Size() > maxNoteSize {
+		return nil, fs.ErrInvalid
+	}
+	content, err := io.ReadAll(io.LimitReader(source, maxNoteSize+1))
+	if err == nil && len(content) > maxNoteSize {
+		return nil, fs.ErrInvalid
+	}
+	return content, err
+}

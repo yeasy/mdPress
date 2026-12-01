@@ -65,13 +65,22 @@ struct FolderProjectSnapshot: Sendable {
         let bookCandidate: BookCandidate
         if rootFiles.contains("LANGS.md") {
             bookCandidate = .multilingual
-        } else if !rootFiles.isDisjoint(with: ["book.yaml", "book.json", "SUMMARY.md"]) {
+        } else if !rootFiles.isDisjoint(with: ["book.yaml", "book.json", "SUMMARY.md"]) || hasGitBookConfig(in: root) {
             bookCandidate = .book
         } else {
             bookCandidate = .none
         }
         return Self(root: root, items: items, bookCandidate: bookCandidate, isPartial: scanner.isPartial,
                     files: scanner.files, itemsByPath: scanner.itemsByPath)
+    }
+
+    private static func hasGitBookConfig(in root: URL) -> Bool {
+        // These hidden files are layout markers and stay hidden in the project tree.
+        [".gitbook.yaml", ".gitbook.yml"].contains { name in
+            let file = root.appendingPathComponent(name)
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+            return values.isRegularFile == true && values.isSymbolicLink != true
+        }
     }
 
     private struct Scanner {
@@ -156,8 +165,34 @@ struct FolderProjectSnapshot: Sendable {
 struct FolderProjectSearchMatch: Identifiable, Sendable {
     let item: FolderProjectItem
     let excerpt: String?
+    let hit: FolderSearchHit?
 
     var id: String { item.id }
+
+    init(item: FolderProjectItem, excerpt: String? = nil, hit: FolderSearchHit? = nil) {
+        self.item = item
+        self.excerpt = excerpt
+        self.hit = hit
+    }
+}
+
+struct FolderSearchHit: Sendable {
+    static let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+
+    let text: String
+    let before: String
+    let after: String
+    let range: NSRange
+
+    func range(in source: String) -> NSRange? {
+        if let candidate = Range(range, in: source), String(source[candidate]) == text { return range }
+        return source.range(of: text, options: Self.options).map { NSRange($0, in: source) }
+    }
+}
+
+struct FolderSearchRequest: Sendable {
+    let id = UUID()
+    let hit: FolderSearchHit
 }
 
 struct FolderProjectIndex: Sendable {
@@ -172,7 +207,6 @@ struct FolderProjectIndex: Sendable {
         let contents: String?
     }
 
-    private static let searchOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
     private static let maxFileBytes = 1024 * 1024
     private static let maxIndexBytes = 48 * 1024 * 1024
     private static let resultLimit = 80
@@ -222,36 +256,41 @@ struct FolderProjectIndex: Sendable {
         for (index, entry) in entries.enumerated() {
             if index.isMultiple(of: 16), Task.isCancelled { return [] }
             let rank: Int
+            var exactMatch: Range<String.Index>?
             if entry.name.hasPrefix(phrase) {
                 rank = 0
             } else if keywords.allSatisfy({ entry.path.contains($0) }) {
                 rank = 1
-            } else if let body = entry.contents, body.range(of: trimmedQuery, options: Self.searchOptions) != nil {
+            } else if let body = entry.contents, let match = body.range(of: trimmedQuery, options: FolderSearchHit.options) {
                 rank = 2
+                exactMatch = match
             } else if let body = entry.contents, zip(words, keywords).allSatisfy({ word, keyword in
-                entry.path.contains(keyword) || body.range(of: word, options: Self.searchOptions) != nil
+                entry.path.contains(keyword) || body.range(of: word, options: FolderSearchHit.options) != nil
             }) {
                 rank = 3
             } else {
                 continue
             }
             if buckets[rank].count >= Self.resultLimit { continue }
-            let excerpt = entry.contents.flatMap { Self.excerpt(from: $0, matching: words) }
-            buckets[rank].append(.init(item: entry.item, excerpt: excerpt))
+            if let body = entry.contents,
+               let match = exactMatch ?? body.range(of: trimmedQuery, options: FolderSearchHit.options)
+                   ?? words.lazy.compactMap({ body.range(of: $0, options: FolderSearchHit.options) }).first {
+                let line = body.lineRange(for: match)
+                let start = body.index(match.lowerBound, offsetBy: -42, limitedBy: line.lowerBound) ?? line.lowerBound
+                let end = body.index(match.upperBound, offsetBy: 72, limitedBy: line.upperBound) ?? line.upperBound
+                let hit = FolderSearchHit(text: String(body[match]), before: String(body[start..<match.lowerBound]),
+                                          after: String(body[match.upperBound..<end]), range: NSRange(match, in: body))
+                let excerpt = body[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                buckets[rank].append(.init(item: entry.item, excerpt: excerpt, hit: hit))
+            } else {
+                buckets[rank].append(.init(item: entry.item))
+            }
         }
         return Array(buckets.lazy.flatMap { $0 }.prefix(Self.resultLimit))
     }
 
     private static func fold(_ value: String) -> String {
-        value.folding(options: searchOptions, locale: Locale.current)
-    }
-
-    private static func excerpt(from text: String, matching words: [String]) -> String? {
-        guard let match = words.lazy.compactMap({ text.range(of: $0, options: searchOptions) }).first else { return nil }
-        let start = text.index(match.lowerBound, offsetBy: -42, limitedBy: text.startIndex) ?? text.startIndex
-        let end = text.index(start, offsetBy: 148, limitedBy: text.endIndex) ?? text.endIndex
-        let body = text[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return (start == text.startIndex ? "" : "…") + body + (end == text.endIndex ? "" : "…")
+        value.folding(options: FolderSearchHit.options, locale: Locale.current)
     }
 
     private static func decode(_ bytes: Data, isTruncated: Bool) -> String? {

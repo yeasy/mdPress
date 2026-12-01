@@ -124,6 +124,9 @@
   var navChapterLinks = [];
   var navHeadingLinks = [];
   var headings = [];
+  var desktopIndex = window.webkit && window.webkit.messageHandlers &&
+    window.webkit.messageHandlers.mdpressSearchIndex;
+  var localPreview = window.location.protocol === 'file:' && !desktopIndex;
 
   /* siteRoot is the absolute URL of the site root, derived from the current
      page location and the page's site-relative path. All generated hrefs are
@@ -170,7 +173,7 @@
   } catch (e) {}
 
   function getInternalPageURL(href) {
-    if (!href) return null;
+    if (!href || localPreview) return null;
     try {
       var url = new URL(href, window.location.href);
       if (url.origin !== window.location.origin) return null;
@@ -678,7 +681,8 @@
   }
 
   function getClientNavigation(anchor) {
-    if (!anchor || !anchor.href) return null;
+    // A disk preview can follow ordinary links, but cannot fetch chapter HTML.
+    if (!anchor || !anchor.href || localPreview) return null;
     try {
       var url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return null;
@@ -1188,8 +1192,7 @@
     var searchStatus = document.getElementById('search-status');
     var recentPagesKey = 'mdpress-recent-pages';
     var searchJumpKey = 'mdpress-search-jump';
-    var searchIndex = null;
-    var searchIndexError = null;
+    var searchIndexRequest = null;
     var activeIdx = -1;
     var debounceTimer = null;
 
@@ -1212,42 +1215,44 @@
       return data;
     }
 
-    var desktopIndex = window.webkit && window.webkit.messageHandlers &&
-      window.webkit.messageHandlers.mdpressSearchIndex;
+    function loadOfflineIndex() {
+      return new Promise(function(resolve, reject) {
+        var script = document.createElement('script');
+        script.src = resolveSiteHref('search-index.js');
+        script.onload = function() {
+          script.remove();
+          var data = window.__mdpressOfflineSearchIndex;
+          delete window.__mdpressOfflineSearchIndex;
+          if (Array.isArray(data)) resolve(data);
+          else reject(new Error('Missing offline search index'));
+        };
+        script.onerror = function() {
+          script.remove();
+          reject(new Error('Could not load search-index.js'));
+        };
+        document.head.appendChild(script);
+      });
+    }
 
     function loadIndex() {
-      if (searchIndex) return Promise.resolve(searchIndex);
-      // Remember the failure instead of refetching on every keystroke; under
-      // file:// the fetch is guaranteed to keep failing.
-      if (searchIndexError) return Promise.reject(searchIndexError);
+      // Opening the search box and typing can overlap. Share the request, even
+      // on failure, so each keystroke doesn't reload the same index.
+      if (searchIndexRequest) return searchIndexRequest;
       var request = desktopIndex ? desktopIndex.postMessage(null).then(JSON.parse)
+        : localPreview ? loadOfflineIndex()
         : fetch(resolveSiteHref('search-index.json')).then(function(r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
         });
-      return request.then(function(data) {
-        searchIndex = expandSearchIndex(data);
-        return searchIndex;
-      }).catch(function(err) {
-        // Reject rather than resolving with an empty index. Swallowing this
-        // meant that opening _book/index.html straight off disk — where the
-        // fetch is rejected as a cross-origin request — answered every query
-        // with "No results", telling the reader their content was never
-        // indexed when in truth the index was never loaded.
+      searchIndexRequest = request.then(expandSearchIndex).catch(function(err) {
         console.warn('[mdpress] Failed to load search index:', err);
-        searchIndexError = err;
         throw err;
       });
+      return searchIndexRequest;
     }
 
     window.__loadSearchIndex = loadIndex;
-    document.addEventListener('reader-book-rebuild', function() { searchIndex = null; searchIndexError = null; });
-
-    // Whether the page was opened straight off disk. The search index cannot be
-    // fetched from a file:// page, so the failure message names the fix.
-    function isFileProtocol() {
-      return window.location.protocol === 'file:' && !desktopIndex;
-    }
+    document.addEventListener('reader-book-rebuild', function() { searchIndexRequest = null; });
 
     function updateSearchStatus(count) {
       if (!searchStatus) return;
@@ -1499,18 +1504,20 @@
               path: entry.p || '',
               snippet: buildSnippet(entry.x, query, terms),
               titleMatch: titleMatch,
-              pathMatch: pathMatch
+              pathMatch: pathMatch,
+              sectionMatch: textMatch && !!entry.h
             });
           }
         }
-        // Sort by title > breadcrumb path > body, then cap what is rendered.
+        // Rank titles and paths first. For a body match, prefer a section to
+        // its whole page so the first result opens closer to the passage.
         // The cap must come after the sort: truncating the scan first meant a
         // page whose *title* matched was dropped in favor of the first 20
         // body hits in document order, and the reported count was the
         // truncated one.
         matches.sort(function(a, b) {
-          var aScore = (a.titleMatch ? 2 : 0) + (a.pathMatch ? 1 : 0);
-          var bScore = (b.titleMatch ? 2 : 0) + (b.pathMatch ? 1 : 0);
+          var aScore = (a.titleMatch ? 4 : 0) + (a.pathMatch ? 2 : 0) + (a.sectionMatch ? 1 : 0);
+          var bScore = (b.titleMatch ? 4 : 0) + (b.pathMatch ? 2 : 0) + (b.sectionMatch ? 1 : 0);
           return bScore - aScore;
         });
         var totalMatches = matches.length;
@@ -1547,13 +1554,7 @@
         activeIdx = 0;
         updateActive(resultsBox.querySelectorAll('.search-result'));
       }).catch(function() {
-        // The only routine cause is a page opened straight off disk, so name it
-        // with the two symbols that need no translation: the protocol that
-        // cannot fetch the index, and the command that serves it over http.
-        var hint = isFileProtocol()
-          ? '<div class="search-empty-hint">file:// → <code>mdpress serve</code></div>'
-          : '';
-        resultsBox.innerHTML = '<div class="search-empty">' + __ui.searchUnavailable + hint + '</div>';
+        resultsBox.innerHTML = '<div class="search-empty">' + __ui.searchUnavailable + '</div>';
         updateSearchStatus(-1);
       });
     }

@@ -15,16 +15,20 @@ final class FolderSession: ObservableObject {
     @Published private(set) var isIndexing = false
     @Published private(set) var document: Document = .none
     @Published private(set) var selected: FolderProjectItem?
+    @Published private(set) var searchRequest: FolderSearchRequest?
     @Published var issue: String?
     @Published var isOpeningBook = false
 
     private(set) var state: FolderResumeState
+    private(set) var markdownDestination: ReadingPosition?
+    var filePosition: FolderFilePosition? { selected.flatMap { state.positions[$0.id] } }
     private let save: (FolderResumeState) -> Void
     private let executable: URL
     private var scanTask: Task<Void, Never>?
     private var indexTask: Task<Void, Never>?
     private var fileTask: Task<Void, Never>?
     private var fileEngine: DesktopExport?
+    private var openingFile = false
 
     init(root: URL, state: FolderResumeState?, executable: URL, save: @escaping (FolderResumeState) -> Void) {
         self.root = root
@@ -88,8 +92,9 @@ final class FolderSession: ObservableObject {
             return (parent.isEmpty ? "index.html" : parent + "/index.html") == position.chapter
         }
         guard matches.count == 1 else { return }
-        state.file = matches[0].relativePath
-        state.markdown = position
+        let path = matches[0].relativePath
+        state.file = path
+        state.positions[path] = FolderFilePosition(markdown: position)
     }
 
     func openLink(_ path: String, fragment: String?) {
@@ -104,16 +109,18 @@ final class FolderSession: ObservableObject {
         }
     }
 
-    func openFile(_ item: FolderProjectItem, heading: String? = nil) {
+    func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil) {
         guard item.kind != .folder, let url = snapshot?.fileURL(for: item.relativePath) else {
             issue = words("This file is no longer available.", "此文件已不可用。")
             return
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
-        if selected?.id == item.id {
+        let search = hit.map { FolderSearchRequest(hit: $0) }
+        if selected?.id == item.id, !openingFile {
             if case .unavailable = document {
                 // Selecting the file again retries a failed load.
             } else {
+                searchRequest = search
                 if let target { reader.navigate(to: target) { _ in } }
                 return
             }
@@ -125,17 +132,15 @@ final class FolderSession: ObservableObject {
         let renderedBefore = markdownDirectory
         let engine = DesktopExport(executable: executable)
         fileEngine = engine
+        openingFile = true
         fileTask = Task { [weak self] in
             guard let self else { return }
+            defer { if !Task.isCancelled { openingFile = false } }
             if renderedBefore != nil { await checkpoint() }
             guard !Task.isCancelled else { return }
-            if state.file != item.relativePath {
-                state.file = item.relativePath
-                state.markdown = nil
-                state.pdf = nil
-                state.text = nil
-            }
-            if let target { state.markdown = target }
+            state.file = item.relativePath
+            markdownDestination = target
+            searchRequest = search
             selected = item
             document = .loading
             save(state)
@@ -165,31 +170,32 @@ final class FolderSession: ObservableObject {
     }
 
     func remember(_ position: ReadingPosition, in directory: URL) {
-        guard markdownDirectory == directory, state.markdown != position else { return }
-        state.markdown = position
+        guard markdownDirectory == directory, let file = selected?.id,
+              state.positions[file]?.markdown != position else { return }
+        state.positions[file, default: FolderFilePosition()].markdown = position
         save(state)
     }
 
     func rememberPDF(_ position: FolderPDFPosition, for file: String) {
-        guard state.file == file, state.pdf != position else { return }
-        state.pdf = position
+        guard selected?.id == file, state.positions[file]?.pdf != position else { return }
+        state.positions[file, default: FolderFilePosition()].pdf = position
         save(state)
     }
 
     func rememberText(_ fraction: Double, for file: String) {
-        guard state.file == file, (0...1).contains(fraction), state.text != fraction else { return }
-        state.text = fraction
+        guard selected?.id == file, (0...1).contains(fraction), state.positions[file]?.text != fraction else { return }
+        state.positions[file, default: FolderFilePosition()].text = fraction
         save(state)
     }
 
     func checkpoint() async {
-        guard let directory = markdownDirectory, let position = await reader.capturePosition() else { return }
+        guard let directory = markdownDirectory, let position = await reader.captureBookmarkPosition() else { return }
         remember(position, in: directory)
     }
 
     func finishReading(_ completion: @escaping () -> Void) {
         guard let directory = markdownDirectory else { completion(); return }
-        reader.capturePosition { [weak self] position in
+        reader.capturePosition(includePassage: true) { [weak self] position in
             if let position { self?.remember(position, in: directory) }
             completion()
         }

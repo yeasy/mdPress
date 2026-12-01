@@ -495,7 +495,11 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// Remove duplicate leading h1 if it matches the SUMMARY title.
 		// The template already renders chDef.Title as <h1 class="chapter-title">,
 		// so having the same h1 in the content creates a duplicate.
-		bodyHTML := stripDuplicateLeadingH1(htmlContent, chDef.Title)
+		// A folder note also keeps the source heading and its anchor for Wikilinks.
+		bodyHTML := htmlContent
+		if !p.Config.IsFilePreview() {
+			bodyHTML = stripDuplicateLeadingH1(bodyHTML, chDef.Title)
+		}
 
 		// The printed chapter title comes from the chapter definition, even
 		// when the Markdown starts with prose or a lower-level heading. Give

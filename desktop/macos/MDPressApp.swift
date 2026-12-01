@@ -521,11 +521,11 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func openProjectFile(_ item: FolderProjectItem) {
+    func openProjectFile(_ item: FolderProjectItem, hit: FolderSearchHit? = nil) {
         guard let folder, showsProjectFiles else { return }
         cancelBookPreparation()
         folder.preferFiles(true)
-        folder.openFile(item)
+        folder.openFile(item, hit: hit)
     }
 
     func showProjectBook() {

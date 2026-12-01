@@ -1819,6 +1819,30 @@ func TestSiteGeneratorCaptionSelector(t *testing.T) {
 	}
 }
 
+func TestSiteGeneratorNestedLandingLinks(t *testing.T) {
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+	gen.AddChapter(SiteChapter{
+		Title: "Start", Filename: "product/start.html",
+		Content: `<p><a href="setup.html?os=one&amp;mode=two#first-task">Setup</a> ` +
+			`<a href="../reference.html">Reference</a> <a href="#local">Local</a> ` +
+			`<a href="https://example.org/docs.html">External</a></p>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	home := readSiteBundle(t, dir, "index.html")
+	chapter := readSiteBundle(t, dir, "product/start.html")
+	for _, link := range []string{`href="product/setup.html?os=one&amp;mode=two#first-task"`, `href="reference.html"`, `href="#local"`, `href="https://example.org/docs.html"`} {
+		if !strings.Contains(home, link) {
+			t.Errorf("home page does not contain %s", link)
+		}
+	}
+	if !strings.Contains(chapter, `href="setup.html?os=one&amp;mode=two#first-task"`) || !strings.Contains(chapter, `href="../reference.html"`) {
+		t.Error("nested chapter did not preserve its own relative links")
+	}
+}
+
 func TestSearchEntriesForHeadingsHTMLEntities(t *testing.T) {
 	page := SiteChapter{
 		Title:    "Test",

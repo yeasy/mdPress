@@ -67,7 +67,7 @@ func TestSearchIndexHeadingRecordsAreCompact(t *testing.T) {
 
 	// The browser rebuilds the full records from the pointers.
 	js := readSiteBundle(t, dir, "intro.html")
-	if !strings.Contains(js, "function expandSearchIndex(") || !strings.Contains(js, "searchIndex = expandSearchIndex(data)") {
+	if !strings.Contains(js, "function expandSearchIndex(") || !strings.Contains(js, "request.then(expandSearchIndex)") {
 		t.Error("site JavaScript must expand compact heading records")
 	}
 }
@@ -84,12 +84,12 @@ func TestSearchEntriesForHeadingsUTF16Offsets(t *testing.T) {
 	}
 }
 
-// TestSearchIndexIsNotHTMLEscaped: the index is fetched as JSON, never
-// inlined into a page, so escaping <, > and & as \u003c only inflated it.
+// TestSearchIndexIsNotHTMLEscaped: both index assets are external, so escaping
+// <, > and & as \u003c only inflated the files.
 func TestSearchIndexIsNotHTMLEscaped(t *testing.T) {
 	gen := NewSiteGenerator(SiteMeta{Title: "B", Language: "en"})
 	gen.AddChapter(SiteChapter{Title: "Code", Filename: "code.html",
-		Content: `<pre><code>if a &lt; b &amp;&amp; c &gt; d {}</code></pre>`})
+		Content: `<pre><code>if a &lt; b &amp;&amp; c &gt; d {} "&lt;/script&gt;"</code></pre>`})
 	dir := t.TempDir()
 	if err := gen.Generate(dir); err != nil {
 		t.Fatal(err)
@@ -104,6 +104,13 @@ func TestSearchIndexIsNotHTMLEscaped(t *testing.T) {
 	var entries []searchEntry
 	if err := json.Unmarshal(data, &entries); err != nil {
 		t.Fatalf("index must stay valid JSON: %v", err)
+	}
+	script, err := os.ReadFile(filepath.Join(dir, "search-index.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "window.__mdpressOfflineSearchIndex = " + string(data) + ";\n"; string(script) != want {
+		t.Error("external offline script must use exactly the serialized search index")
 	}
 }
 

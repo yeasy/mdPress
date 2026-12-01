@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -311,7 +312,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if hasSitemap {
 			sitemapLink = relativeSiteHref(page.Filename, "sitemap.xml")
 		}
-		// index.html re-serves the first chapter byte for byte. Pointing that
+		// index.html also serves the first chapter. Pointing that
 		// chapter's own URL at the site root keeps the two from competing for
 		// the same search result.
 		canonical := g.canonicalURL(page.Filename)
@@ -376,6 +377,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	var indexHTML string
 	if len(flatPages) > 0 {
 		firstPage := flatPages[0]
+		firstPage.Content = linkrewrite.RebaseSitePageLinks(firstPage.Content, firstPage.Filename, "index.html")
 		// index.html repeats the first chapter, so its images need extracting
 		// relative to the site root as well (the assets are already written;
 		// this only rewrites the references).
@@ -508,7 +510,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			})
 			entries = append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
 		}
-		// The index is fetched as JSON and never inlined into HTML, so the
+		// The index lives in shared assets and is never inlined into HTML, so the
 		// encoder's default \u003c-style escaping of <, > and & only adds
 		// bytes: five per character in an index full of code samples.
 		var indexJSON bytes.Buffer
@@ -517,8 +519,17 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if err := enc.Encode(entries); err != nil {
 			return fmt.Errorf("failed to marshal search index: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), bytes.TrimSuffix(indexJSON.Bytes(), []byte("\n")), 0o644); err != nil {
+		index := bytes.TrimSuffix(indexJSON.Bytes(), []byte("\n"))
+		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), index, 0o644); err != nil {
 			return fmt.Errorf("failed to write search-index.json: %w", err)
+		}
+		// Browsers can load a local classic script but block fetch() from file URLs.
+		// The desktop reading preview uses the JSON through its native bridge.
+		if !g.ReadingPreview {
+			script := bytes.Join([][]byte{[]byte("window.__mdpressOfflineSearchIndex = "), index, []byte(";\n")}, nil)
+			if err := os.WriteFile(filepath.Join(outputDir, "search-index.js"), script, 0o644); err != nil {
+				return fmt.Errorf("failed to write search-index.js: %w", err)
+			}
 		}
 	}
 	return nil

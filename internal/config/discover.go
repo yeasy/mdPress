@@ -1,12 +1,11 @@
 // discover.go implements zero-config project discovery.
-// When neither book.yaml nor SUMMARY.md exists, mdpress scans .md files,
+// When no supported configuration or SUMMARY.md exists, mdpress scans .md files,
 // sorts them, and derives chapter metadata automatically.
 package config
 
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -36,7 +35,7 @@ func safeDirArg(dir string) string {
 }
 
 // Discover auto-discovers project configuration in a directory.
-// Priority: book.yaml > book.json (GitBook compat) > SUMMARY.md > Markdown file scanning.
+// Priority: book.yaml > book.json > .gitbook.yaml > SUMMARY.md > Markdown file scanning.
 // The context is used for potentially long-running operations like git commands.
 func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 	absDir, err := filepath.Abs(dir)
@@ -69,6 +68,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 	contentDir := absDir
 	summaryPath := filepath.Join(absDir, "SUMMARY.md")
 	readmePath := filepath.Join(absDir, "README.md")
+	var gitBook *gitBookLayout
 	if cfg != nil {
 		contentDir = cfg.baseDir
 		summaryPath = filepath.Join(contentDir, "SUMMARY.md")
@@ -78,9 +78,20 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		if cfg.ReadmeFile != "" {
 			readmePath = cfg.ReadmeFile
 		}
+	} else {
+		gitBook, err = discoverGitBookLayout(absDir)
+		if err != nil {
+			return nil, err
+		}
+		if gitBook != nil {
+			contentDir, summaryPath, readmePath = gitBook.root, gitBook.summary, gitBook.readme
+		}
 	}
 	summaryName := filepath.Base(summaryPath)
 	_, summaryErr := os.Stat(summaryPath)
+	if summaryErr != nil && gitBook != nil {
+		return nil, fmt.Errorf("failed to open GitBook navigation %s: %w", summaryName, summaryErr)
+	}
 	if summaryErr != nil && cfg != nil && cfg.SummaryFile != "" {
 		return nil, fmt.Errorf("book.json structure.summary names %s, which does not exist", summaryPath)
 	}
@@ -91,15 +102,28 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		}
 		// If we have chapters from SUMMARY.md, use them
 		if len(chapters) > 0 {
+			if gitBook != nil {
+				chapters, err = gitBook.chapters(chapters)
+				if err != nil {
+					return nil, err
+				}
+			}
 			if cfg == nil {
 				cfg = DefaultConfig()
 			}
 			cfg.baseDir = contentDir
 			cfg.Chapters = chapters
 			cfg.SummaryFile = summaryPath
+			if gitBook != nil {
+				cfg.ReadmeFile = readmePath
+			}
 
 			// Extract rich metadata from README.md.
-			meta := ExtractReadmeMetadata(ctx, readmePath)
+			metadataSummary := filepath.Join(filepath.Dir(readmePath), "SUMMARY.md")
+			if gitBook != nil {
+				metadataSummary = summaryPath
+			}
+			meta := extractReadmeMetadata(ctx, readmePath, metadataSummary)
 			if cfg.Book.Title == "" || cfg.Book.Title == DefaultBookTitle {
 				if meta.Title != "" {
 					cfg.Book.Title = meta.Title
@@ -147,7 +171,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		}
 		// If book.json doesn't exist and SUMMARY.md has no chapters, return error
 		if !hasBookJSON {
-			return nil, errors.New("SUMMARY.md contains no chapter definitions")
+			return nil, fmt.Errorf("%s contains no chapter definitions", summaryName)
 		}
 	}
 
@@ -453,6 +477,10 @@ var (
 // Exported so that cmd/init_cmd.go can also use it.
 // The context is used for potentially long-running operations like git commands.
 func ExtractReadmeMetadata(ctx context.Context, path string) ReadmeMetadata {
+	return extractReadmeMetadata(ctx, path, filepath.Join(filepath.Dir(path), "SUMMARY.md"))
+}
+
+func extractReadmeMetadata(ctx context.Context, path, summaryPath string) ReadmeMetadata {
 	f, err := os.Open(path)
 	if err != nil {
 		return ReadmeMetadata{}
@@ -518,7 +546,7 @@ func ExtractReadmeMetadata(ctx context.Context, path string) ReadmeMetadata {
 
 	// Determine book title: try to find a meaningful title that is NOT just
 	// a generic heading like "Preface" or "Introduction".
-	meta.Title = inferBookTitle(h1Title, content, filepath.Dir(path))
+	meta.Title = inferBookTitle(h1Title, content, filepath.Dir(path), summaryPath)
 
 	// Detect language from content.
 	meta.Language = detectContentLanguage(content)
@@ -541,7 +569,7 @@ func ExtractReadmeMetadata(ctx context.Context, path string) ReadmeMetadata {
 // inferBookTitle tries to find the real book title, not just the README H1.
 // Strategy: check for a badge with Chinese book title → check SUMMARY.md first line →
 // use H1 if it's not a generic heading → fallback to directory name.
-func inferBookTitle(h1Title, content, dir string) string {
+func inferBookTitle(h1Title, content, dir, summaryPath string) string {
 	// 1. Look for a Chinese book title in badge URLs (e.g. Docker%20%E6%8A%80%E6%9C%AF...).
 	// These badges often contain the official book title, URL-encoded.
 	for _, match := range badgeTitlePattern.FindAllStringSubmatch(content, -1) {
@@ -562,7 +590,6 @@ func inferBookTitle(h1Title, content, dir string) string {
 	}
 
 	// 2. Check if SUMMARY.md has a top-level title.
-	summaryPath := filepath.Join(dir, "SUMMARY.md")
 	genericSummaryTitles := map[string]bool{
 		"目录": true, "table of contents": true, "summary": true,
 		"在线阅读": true, "read online": true, "contents": true,

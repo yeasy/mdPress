@@ -38,6 +38,7 @@ type Parser struct {
 	md        goldmark.Markdown
 	codeTheme string
 	allowHTML bool
+	wikiLinks bool
 }
 
 // NewParser creates and returns a new Markdown parser instance.
@@ -82,6 +83,10 @@ func (p *Parser) initGoldmark() {
 			),
 			highlighting.WithCodeBlockOptions(codeBlockLangOptions),
 		),
+	}
+
+	if p.wikiLinks {
+		exts = append(exts, wikiLinkExtension{})
 	}
 
 	p.md = goldmark.New(
@@ -144,17 +149,7 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	document, processedSource := p.parseDocument(source, mathProc)
 	diagnostics := collectDiagnostics(document, processedSource)
 
-	// Walk the AST to collect heading information using local state
-	// (no shared mutable struct fields) so concurrent Parse calls are safe.
-	headings := p.collectHeadings(document, processedSource, newSourceIndex(processedSource))
-
-	// Restore math placeholders in the collected heading text so tables of
-	// contents and sidebars show the formula source, not the token. The anchor
-	// ids already carry the restored slug: extractHeadingInfo reads the id the
-	// transformer set above, which is derived from the restored text.
-	for i := range headings {
-		headings[i].Text = mathProc.restorePlainText(headings[i].Text)
-	}
+	headings := p.documentHeadings(document, processedSource, mathProc)
 
 	// Render AST to HTML.
 	var buf bytes.Buffer
@@ -169,6 +164,22 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	htmlResult = mathProc.postprocess(htmlResult)
 
 	return htmlResult, headings, diagnostics, nil
+}
+
+// Headings finds the labels and IDs rendered by Parse without producing HTML.
+func (p *Parser) Headings(source []byte) []HeadingInfo {
+	body, _ := StripLeadingMetadata(source)
+	mathProc := newMathPreprocessor()
+	doc, processed := p.parseDocument(body, mathProc)
+	return p.documentHeadings(doc, processed, mathProc)
+}
+
+func (p *Parser) documentHeadings(doc ast.Node, source []byte, mathProc *mathPreprocessor) []HeadingInfo {
+	headings := p.collectHeadings(doc, source, newSourceIndex(source))
+	for i := range headings {
+		headings[i].Text = mathProc.restorePlainText(headings[i].Text)
+	}
+	return headings
 }
 
 func (p *Parser) parseDocument(source []byte, mathProc *mathPreprocessor) (ast.Node, []byte) {

@@ -110,10 +110,11 @@ struct FolderPDFReader: NSViewRepresentable {
 struct FolderTextReader: NSViewRepresentable {
     let text: String
     let position: Double?
+    let searchRequest: FolderSearchRequest?
     let onPositionChange: (Double) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(position: position, onPositionChange: onPositionChange)
+        Coordinator(position: position, searchRequest: searchRequest, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -147,6 +148,7 @@ struct FolderTextReader: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.onPositionChange = onPositionChange
+        context.coordinator.updateSearch(searchRequest)
     }
 
     static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
@@ -158,11 +160,13 @@ struct FolderTextReader: NSViewRepresentable {
     final class Coordinator: NSObject {
         var onPositionChange: (Double) -> Void
         private let startingPosition: Double?
+        private var searchRequest: FolderSearchRequest?
         private weak var scroll: NSScrollView?
         private var previousOffset: CGFloat = 0
 
-        init(position: Double?, onPositionChange: @escaping (Double) -> Void) {
+        init(position: Double?, searchRequest: FolderSearchRequest?, onPositionChange: @escaping (Double) -> Void) {
             startingPosition = position
+            self.searchRequest = searchRequest
             self.onPositionChange = onPositionChange
         }
 
@@ -184,6 +188,20 @@ struct FolderTextReader: NSViewRepresentable {
             clip.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged(_:)),
                                                    name: NSView.boundsDidChangeNotification, object: clip)
+            revealSearchResult()
+        }
+
+        func updateSearch(_ request: FolderSearchRequest?) {
+            guard searchRequest?.id != request?.id else { return }
+            searchRequest = request
+            revealSearchResult()
+        }
+
+        private func revealSearchResult() {
+            guard let hit = searchRequest?.hit, let view = scroll?.documentView as? NSTextView,
+                  let range = hit.range(in: view.string) else { return }
+            view.scrollRangeToVisible(range)
+            view.showFindIndicator(for: range)
         }
 
         @objc private func boundsChanged(_ notification: Notification) {

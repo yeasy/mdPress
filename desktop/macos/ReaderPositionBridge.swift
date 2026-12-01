@@ -11,6 +11,7 @@ enum ReaderPositionBridge {
             const passages = "#main-content :is(p, pre, figcaption, li:not(:has(li, p, pre)))";
             let session;
             let timer;
+            let searchBlock;
             const readingInset = () => (document.querySelector(".page-header")?.offsetHeight ?? 0) + 12;
             const maxScroll = () => document.scrollingElement.scrollHeight - window.innerHeight;
 
@@ -104,6 +105,10 @@ enum ReaderPositionBridge {
                 } else if ((saved.anchor || saved.passage) && saved.fraction !== undefined) {
                     top = Math.max(0, maxScroll()) * saved.fraction;
                 }
+                scrollTo(top);
+            }
+
+            function scrollTo(top) {
                 const style = document.documentElement.style;
                 const behavior = style.scrollBehavior;
                 style.scrollBehavior = "auto";
@@ -111,16 +116,101 @@ enum ReaderPositionBridge {
                 style.scrollBehavior = behavior;
             }
 
+            function searchText(value) {
+                return value.normalize("NFKD").replace(/\\p{M}/gu, "").toLocaleLowerCase().replace(/\\s+/g, " ");
+            }
+
+            function textRange(block, text, occurrence) {
+                const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+                    acceptNode: node => node.parentElement.closest(".header-anchor, [aria-hidden='true']")
+                        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+                });
+                let content = "";
+                const nodes = [];
+                for (let node; (node = walker.nextNode()); ) {
+                    nodes.push({ node, start: content.length });
+                    content += node.data;
+                }
+                let position = -1;
+                for (let i = 0; i <= occurrence; i++) {
+                    position = content.indexOf(text, position + 1);
+                    if (position < 0) return null;
+                }
+                const end = position + text.length;
+                const first = nodes.find(({ node, start }) => position < start + node.length);
+                const last = nodes.find(({ node, start }) => end <= start + node.length);
+                if (!first || !last) return null;
+                const range = document.createRange();
+                range.setStart(first.node, position - first.start);
+                range.setEnd(last.node, end - last.start);
+                return range;
+            }
+
+            function clearSearch() {
+                searchBlock?.removeAttribute("data-mdpress-search-target");
+                searchBlock = undefined;
+                CSS.highlights?.delete("mdpress-folder-result");
+            }
+
+            function revealSearch(hit) {
+                clearSearch();
+                const term = searchText(hit.text).trim();
+                const before = searchText(hit.before).trimStart();
+                const after = searchText(hit.after).trimEnd();
+                if (!term) return false;
+                let best;
+                const blocks = `${passages}, ${headings}, #main-content :is(th, td, dt, dd):not(:has(p, pre))`;
+                for (const block of document.querySelectorAll(blocks)) {
+                    const text = searchText(block.textContent);
+                    let occurrence = 0;
+                    for (let index = text.indexOf(term); index !== -1; index = text.indexOf(term, index + term.length)) {
+                        if (!block.getClientRects().length) break;
+                        const end = index + term.length;
+                        const score = (before && text.slice(0, index).endsWith(before) ? before.length : 0)
+                                    + (after && text.slice(end).startsWith(after) ? after.length : 0);
+                        if (!best || score > best.score) best = { block, score, occurrence };
+                        occurrence++;
+                    }
+                    if (best && best.score >= before.length + after.length) break;
+                }
+                if (!best) return false;
+
+                if (!document.getElementById("mdpress-folder-result-style")) {
+                    const style = document.createElement("style");
+                    style.id = "mdpress-folder-result-style";
+                    style.textContent = "[data-mdpress-search-target] { outline: 2px solid #bb801c; outline-offset: 3px; }"
+                        + " ::highlight(mdpress-folder-result) { color: #211608; background: #ffdf85; }";
+                    document.head.append(style);
+                }
+                const range = textRange(best.block, hit.text, best.occurrence);
+                const bounds = range?.getBoundingClientRect() ?? best.block.getBoundingClientRect();
+                if (range && CSS.highlights && typeof Highlight === "function") {
+                    CSS.highlights.set("mdpress-folder-result", new Highlight(range));
+                } else {
+                    searchBlock = best.block;
+                    searchBlock.setAttribute("data-mdpress-search-target", "");
+                }
+                scrollTo(window.scrollY + bounds.top - readingInset() - 8);
+                return true;
+            }
+
             window.__mdpressCapturePosition = capture;
-            window.__mdpressStartPosition = (id, saved) => {
+            window.__mdpressStartPosition = (id, saved, hit) => {
                 if (saved) restore(saved);
+                if (hit) revealSearch(hit);
                 session = id;
                 return report();
             };
             window.__mdpressJumpPosition = (id, saved) => {
                 if (session !== id) return false;
+                clearSearch();
                 restore(saved);
                 return report();
+            };
+            window.__mdpressRevealSearch = (id, hit) => {
+                if (session !== id) return false;
+                if (!hit) { clearSearch(); return true; }
+                return revealSearch(hit) && report();
             };
             window.addEventListener("scroll", scheduleReport, { passive: true });
             window.addEventListener("pagehide", report);
@@ -141,5 +231,10 @@ enum ReaderPositionBridge {
             values["passageOffset"] = offset
         }
         return values
+    }
+
+    static func searchArguments(_ request: FolderSearchRequest?) -> Any {
+        guard let hit = request?.hit else { return NSNull() }
+        return ["text": hit.text, "before": hit.before, "after": hit.after]
     }
 }

@@ -269,6 +269,10 @@ body[data-reading-file] .page-nav,
 body[data-reading-file] .page-meta,
 body[data-reading-file] .build-meta { display: none; }
 body[data-reading-file] .main { margin-left: 0; }
+body[data-reading-file] .unresolved-wikilink {
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
 
 /* Desktop commands and appearance live in native menus and settings. */
 body[data-reading-preview] .header-search-btn,
@@ -841,17 +845,6 @@ select:focus-visible {
   color: #6a6a6a;
   font-size: 0.9rem;
 }
-.search-empty-hint {
-  margin-top: 8px;
-  font-size: 0.8rem;
-  opacity: 0.85;
-}
-.search-empty-hint code {
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: rgba(0,0,0,0.06);
-  font-size: 0.95em;
-}
 .search-jump-notice {
   margin: 0 0 14px;
   padding: 10px 12px;
@@ -955,7 +948,6 @@ html[data-theme="dark"] .search-result-snippet { color: #a6adc8; }
 html[data-theme="dark"] .search-result-path { color: #9399b2; }
 html[data-theme="dark"] .search-result-snippet mark { background: #45475a; color: #f9e2af; }
 html[data-theme="dark"] .search-empty { color: #9399b2; }
-html[data-theme="dark"] .search-empty-hint code { background: rgba(255,255,255,0.08); }
 html[data-theme="dark"] .search-jump-notice { background: #262637; color: #bac2de; }
 html[data-theme="dark"] .search-status { color: #9399b2; }
 html[data-theme="dark"] .search-footer { border-top-color: #313244; color: #9399b2; }

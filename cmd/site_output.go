@@ -141,8 +141,11 @@ func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outpu
 	var siteChapters []renderer.ChapterHTML
 	if mode.readingFile {
 		siteChapters = slices.Clone(chapters)
+		file := cfg.Chapters[0].File
+		wiki := wikiLinkResolver{config: cfg, current: file}
 		for i := range siteChapters {
-			siteChapters[i].Content = linkrewrite.RewriteProjectFileLinks(siteChapters[i].Content, cfg.Chapters[0].File, cfg.BaseDir())
+			content := linkrewrite.RewriteProjectFileLinks(siteChapters[i].Content, file, cfg.BaseDir())
+			siteChapters[i].Content = markdown.ResolveWikiLinks(content, wiki.resolve)
 		}
 	} else {
 		siteChapters = rewriteChapterLinksForSite(chapters, chapterFiles, pageFilenames)
