@@ -151,6 +151,7 @@ mdpress build --config ./configs/book.yaml --verbose
 - PDF generation requires Chrome or Chromium. If neither is available, PDF builds will fail.
 - Typst output requires the Typst CLI. If it is not installed, `--format typst` builds will fail.
 - During the build, mdpress checks heading numbering, Markdown links, and Mermaid diagnostics. Many of these are warnings and do not necessarily stop the build.
+- When building a single book with its usual chapter list, mdpress reports one example and a count of unlisted Markdown files on stderr. The build still publishes the listed chapters. Run `mdpress validate --strict` in the book directory for details.
 - When `LANGS.md` exists at the project root, `build` generates one output set per language and also creates a language landing page.
 - For remote GitHub inputs, the current implementation prefers the remote repository's `book.yaml`. A local `--config` path does not override the remote project's config location.
 - For remote GitHub inputs without `--output`, outputs are written to the current working directory (files as `./<Title>.pdf` etc., site as `./_book/`).

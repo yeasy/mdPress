@@ -11,6 +11,67 @@ import (
 	"github.com/yeasy/mdpress/internal/renderer"
 )
 
+func TestBuildReportsUnlistedChapters(t *testing.T) {
+	const book = "book:\n  title: Manual\nchapters:\n  - file: guide.md\n"
+	const summary = "* [Guide](guide.md)\n"
+	for _, tt := range []struct {
+		name     string
+		metadata map[string]string
+		flags    []string
+		wantHint bool
+	}{
+		{"book", map[string]string{"book.yaml": book}, nil, true},
+		{"summary", map[string]string{"SUMMARY.md": summary}, nil, true},
+		{"GitBook", map[string]string{
+			"book.json":   `{"structure":{"summary":"contents.md","readme":"about.md"}}`,
+			"contents.md": summary, "about.md": "# About\n",
+		}, nil, true},
+		{"directory discovery", nil, nil, false},
+		{"quiet", map[string]string{"book.yaml": book}, []string{"--quiet"}, false},
+		{"selected summary", map[string]string{"book.yaml": book, "selection.md": summary}, []string{"--summary", "selection.md"}, false},
+		{"alternate config", map[string]string{"extract.yaml": book}, []string{"--config", "extract.yaml"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			cfgFile, quiet, verbose = defaultConfigName, false, false
+			buildBranch, buildSubDir, buildSummary, buildOutput = "", "", "", ""
+			dir := t.TempDir()
+			t.Chdir(dir)
+			for name, content := range tt.metadata {
+				writeTestFile(t, name, content)
+			}
+			writeTestFile(t, "guide.md", "# Guide\n")
+			writeTestFile(t, "draft.md", "# Draft\n")
+			writeTestFile(t, "notes.md", "# Notes\n")
+
+			logPath := filepath.Join(dir, "stderr.log")
+			f, err := os.Create(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stderr := os.Stderr
+			os.Stderr = f
+			t.Cleanup(func() { os.Stderr = stderr; _ = f.Close() })
+			rootCmd.SetArgs(append([]string{"build", "--format", "site,html"}, tt.flags...))
+			if err := rootCmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			log, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := strings.Count(string(log), "mdpress validate --strict")
+			if tt.wantHint {
+				if count != 1 || !strings.Contains(string(log), "draft.md") || !strings.Contains(string(log), "unlisted: 2") {
+					t.Errorf("want one notice with a representative file and the count, got %q", log)
+				}
+			} else if count != 0 {
+				t.Errorf("unexpected chapter-list notice: %s", log)
+			}
+		})
+	}
+}
+
 // TestBuildCommand_Creation tests that the build command is properly created
 func TestBuildCommand_Creation(t *testing.T) {
 	if buildCmd == nil {

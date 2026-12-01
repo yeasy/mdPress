@@ -495,6 +495,20 @@ func TestPollingWatchesGitBookAssets(t *testing.T) {
 	}
 }
 
+func TestPollingAttachmentAndCSSNeedFullReload(t *testing.T) {
+	root := t.TempDir()
+	srv := NewServer("127.0.0.1", 0, root, filepath.Join(root, "_book"), discardLogger())
+	times := make(map[string]time.Time)
+	for _, name := range []string{"a.css", "data.csv"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed, file := srv.checkForChanges(times); !changed || filepath.Base(file) != "data.csv" {
+		t.Fatalf("mixed edits must reload the page and its download links, got %q", file)
+	}
+}
+
 // TestWatchFsnotify_DeletionTriggersRebuild covers chapter removal: the
 // fsnotify event mask used to accept only Write|Create, so deleting or
 // renaming a chapter produced no rebuild and the deleted page kept being

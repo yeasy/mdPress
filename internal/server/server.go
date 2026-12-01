@@ -1142,8 +1142,14 @@ func (s *Server) scanModTimes(modTimes map[string]time.Time) {
 
 // checkForChanges reports whether any watched files changed.
 func (s *Server) checkForChanges(modTimes map[string]time.Time) (bool, string) {
-	changed := false
 	changedFile := ""
+	// A stylesheet update only refreshes CSS in the browser. Prefer a full
+	// reload when the same poll also sees a chapter or an attachment change.
+	recordChange := func(path string) {
+		if changedFile == "" || strings.EqualFold(filepath.Ext(changedFile), ".css") {
+			changedFile = path
+		}
+	}
 	newModTimes := make(map[string]time.Time)
 
 	if err := filepath.WalkDir(s.WatchDir, func(path string, d fs.DirEntry, err error) error {
@@ -1164,10 +1170,7 @@ func (s *Server) checkForChanges(modTimes map[string]time.Time) (bool, string) {
 			}
 			newModTimes[path] = info.ModTime()
 			if prevTime, ok := modTimes[path]; !ok || !prevTime.Equal(info.ModTime()) {
-				changed = true
-				if changedFile == "" {
-					changedFile = path
-				}
+				recordChange(path)
 			}
 		}
 		return nil
@@ -1178,10 +1181,7 @@ func (s *Server) checkForChanges(modTimes map[string]time.Time) (bool, string) {
 	// Detect deleted files.
 	for path := range modTimes {
 		if _, ok := newModTimes[path]; !ok {
-			changed = true
-			if changedFile == "" {
-				changedFile = path
-			}
+			recordChange(path)
 		}
 	}
 
@@ -1195,7 +1195,7 @@ func (s *Server) checkForChanges(modTimes map[string]time.Time) (bool, string) {
 		}
 	}
 
-	return changed, changedFile
+	return changedFile != "", changedFile
 }
 
 // openBrowser opens the default browser. Only http/https URLs are allowed.
