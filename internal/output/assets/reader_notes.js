@@ -404,7 +404,9 @@
         return;
       }
       if (p.tagName === 'P' && paragraphs.includes(p) && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
-        e.preventDefault();
+        // A focused paragraph owns caret movement. The site's document-level
+        // left/right shortcuts should continue turning pages everywhere else.
+        e.preventDefault(); e.stopPropagation();
         if (!sel.rangeCount || !p.contains(sel.focusNode)) {
           const r = document.createRange(); r.selectNodeContents(p); r.collapse(e.key === 'ArrowRight'); sel.removeAllRanges(); sel.addRange(r);
         }
@@ -418,7 +420,7 @@
       }
       const mark = markFor(p);
       if (mark && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mark.click(); }
-    });
+    }, true);
     window.mdpressNotes = {list, bookmark, isBookmarked, refresh};
     refresh();
   }

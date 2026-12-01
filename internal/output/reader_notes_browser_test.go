@@ -72,6 +72,13 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 	}
 	navigate("/index.html")
 	probe(`
+		const p = document.querySelector('#one');
+		p.focus();
+		const caret = document.createRange(); caret.selectNodeContents(p); caret.collapse(true);
+		getSelection().removeAllRanges(); getSelection().addRange(caret);
+		for (let n = 0; n < 5; n++) p.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', shiftKey:true, bubbles:true, cancelable:true}));
+		await tick(); await tick();
+		assert(getSelection().toString() === 'Start' && mdpressReader.chapterId === 'guide/first.html', 'keyboard selection triggered page navigation');
 		const strong = document.querySelector('#one strong'), link = document.querySelector('#one a');
 		await select('#one','note');
 		const field = document.querySelector('.reader-note-input'); field.value = 'Carry this annotation.';
