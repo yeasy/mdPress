@@ -544,6 +544,8 @@ func TestTemplateGeneration(t *testing.T) {
 				"Quick Start",
 				"mdpress build",
 				"mdpress serve",
+				"  - title: \"Field Notes\"\n    file: field-notes.md",
+				"mdpress validate --strict",
 			},
 			shouldNotContain: []string{},
 		},

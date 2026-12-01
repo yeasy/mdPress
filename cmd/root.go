@@ -125,7 +125,7 @@ Features:
 
 Quick start:
   mdpress quickstart my-book   Create a sample project
-  cd my-book && mdpress build  Build a PDF
+  cd my-book && mdpress serve  Preview the sample book
 
 Common commands:
   mdpress build                Build documents (PDF by default)

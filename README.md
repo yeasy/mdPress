@@ -162,22 +162,23 @@ cd my-book
 mdpress serve
 ```
 
-Open `http://127.0.0.1:9000` in your browser to see the live-preview site. Edit any `.md` file and the browser refreshes automatically. If you want mdPress to launch the browser for you, run `mdpress serve --open`:
+Open `http://127.0.0.1:9000` and edit `preface.md` to see the preview update. Use `mdpress serve --open` to open the browser automatically.
 
-```mermaid
-flowchart LR
-    A["Edit .md file"] --> B["mdPress detects change"]
-    B --> C["Rebuilds HTML"]
-    C --> D["Browser auto-refreshes"]
+To add your own chapter, create `field-notes.md` beside `book.yaml`. Start it with `# Field Notes` and add your text below the heading. Append this entry to the existing `chapters` list in `book.yaml`, keeping the indentation:
+
+```yaml
+  - title: "Field Notes"
+    file: field-notes.md
 ```
 
-When you are ready to publish:
+Save the config and open **Field Notes** in the preview sidebar. Press Ctrl+C to stop the server, then check for unlisted chapters and build the portable HTML:
 
 ```bash
-mdpress build --format pdf,html
+mdpress validate --strict
+mdpress build --format html
 ```
 
-That's it. You now have a printable PDF and a single-file HTML document.
+Open `my-book.html` to read or share the whole book. With Chrome or Chromium installed, use `mdpress build --format pdf,html` to publish a printable PDF alongside it.
 
 ## Existing Projects
 

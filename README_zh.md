@@ -162,22 +162,23 @@ cd my-book
 mdpress serve
 ```
 
-在浏览器中打开 `http://127.0.0.1:9000` 即可看到实时预览站点。编辑任何 `.md` 文件，浏览器自动刷新。如果希望 mdPress 自动拉起浏览器，请使用 `mdpress serve --open`：
+在浏览器中打开 `http://127.0.0.1:9000`，编辑 `preface.md` 即可看到预览更新。也可以用 `mdpress serve --open` 自动打开浏览器。
 
-```mermaid
-flowchart LR
-    A["编辑 .md 文件"] --> B["mdPress 检测到变更"]
-    B --> C["重新构建 HTML"]
-    C --> D["浏览器自动刷新"]
+要加入自己的章节，在 `book.yaml` 同目录新建 `field-notes.md`，首行写 `# 现场笔记`，下面写正文。在 `book.yaml` 现有的 `chapters` 列表末尾加入以下两行，保留缩进：
+
+```yaml
+  - title: "现场笔记"
+    file: field-notes.md
 ```
 
-准备好发布时：
+保存配置后，在预览侧栏打开「现场笔记」。按 Ctrl+C 停止预览，然后检查是否有遗漏的章节，再导出单文件 HTML：
 
 ```bash
-mdpress build --format pdf,html
+mdpress validate --strict
+mdpress build --format html
 ```
 
-就这样。你现在有了一个可打印的 PDF 和一个单文件 HTML 文档。
+打开 `my-book.html` 即可阅读或分享整本书。已安装 Chrome 或 Chromium 时，运行 `mdpress build --format pdf,html` 可同时生成可打印的 PDF。
 
 ## 已有项目
 

@@ -53,9 +53,10 @@ mdpress quickstart ./examples/demo-book
 
 ```bash
 cd my-book
-mdpress build --format html
 mdpress serve
 ```
+
+To add your own chapter, follow the example in the generated `README.md`. Run `mdpress validate --strict` before publishing to catch unlisted files.
 
 ## Notes
 
