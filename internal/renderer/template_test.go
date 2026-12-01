@@ -13,12 +13,17 @@ import (
 func resolveTemplatePlaceholders(tmpl string) string {
 	r := strings.NewReplacer(
 		"{{MERMAID_CDN_URL}}", "https://cdn.example.com/mermaid.min.js",
+		"{{MERMAID_SRI}}", "sha384-test",
 		"{{KATEX_CSS_URL}}", "https://cdn.example.com/katex.min.css",
 		"{{KATEX_JS_URL}}", "https://cdn.example.com/katex.min.js",
 		"{{KATEX_AUTO_RENDER_URL}}", "https://cdn.example.com/auto-render.min.js",
 	)
 	return r.Replace(tmpl)
 }
+
+// htmlTemplate is the PDF document template's source — the document and the
+// stylesheet partial it includes — for assertions about what it contains.
+var htmlTemplate = pdfDocumentTemplate + pdfCSS
 
 // TestTemplateConstantExists verifies the htmlTemplate constant is defined and non-empty
 func TestTemplateConstantExists(t *testing.T) {
@@ -32,7 +37,7 @@ func TestTemplateConstantExists(t *testing.T) {
 
 // TestTemplateParseable verifies the template string can be parsed by Go's template engine
 func TestTemplateParseable(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse htmlTemplate: %v", err)
 	}
@@ -425,28 +430,61 @@ func TestTemplateMermaidScript(t *testing.T) {
 	}
 }
 
-// TestTemplateKaTeXScript verifies KaTeX math formula support script
-func TestTemplateKaTeXScript(t *testing.T) {
-	if !strings.Contains(htmlTemplate, "document.querySelector('.math')") {
-		t.Error("htmlTemplate should check for math formulas")
+// TestTemplateNoClientSideKaTeX pins that the PDF template no longer loads
+// KaTeX from a CDN: the PDF generator never waited for it, so a slow network
+// printed raw LaTeX, and the scripts carried no integrity check.
+func TestTemplateNoClientSideKaTeX(t *testing.T) {
+	for _, banned := range []string{"{{KATEX_CSS_URL}}", "{{KATEX_JS_URL}}", "{{KATEX_AUTO_RENDER_URL}}", "renderMathInElement"} {
+		if strings.Contains(htmlTemplate, banned) {
+			t.Errorf("htmlTemplate still loads KaTeX client-side (%s)", banned)
+		}
 	}
-	if !strings.Contains(htmlTemplate, "{{KATEX_CSS_URL}}") {
-		t.Error("htmlTemplate should have KaTeX CSS URL placeholder")
+	// Every remaining CDN script is integrity-checked.
+	for _, want := range []string{"s.integrity = '{{MERMAID_SRI}}'", "s.crossOrigin = 'anonymous'"} {
+		if !strings.Contains(htmlTemplate, want) {
+			t.Errorf("Mermaid loader is missing %s", want)
+		}
 	}
-	if !strings.Contains(htmlTemplate, "{{KATEX_JS_URL}}") {
-		t.Error("htmlTemplate should have KaTeX JS URL placeholder")
+}
+
+// TestRender_MathTypesetAtBuildTime checks the assembled PDF document carries
+// finished KaTeX markup and its stylesheet with embedded fonts.
+func TestRender_MathTypesetAtBuildTime(t *testing.T) {
+	r, err := NewHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatalf("NewHTMLRenderer failed: %v", err)
 	}
-	if !strings.Contains(htmlTemplate, "{{KATEX_AUTO_RENDER_URL}}") {
-		t.Error("htmlTemplate should have KaTeX auto-render URL placeholder")
+	out, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
+		{Title: "M", ID: "m", Content: `<p><span class="math math-inline">$\frac{a}{b}$</span></p>`},
+	}})
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
 	}
-	if !strings.Contains(htmlTemplate, "renderMathInElement") {
-		t.Error("htmlTemplate should call renderMathInElement")
+	if strings.Contains(out, `class="math math-inline"`) {
+		t.Error("math span should have been replaced by KaTeX markup")
+	}
+	if !strings.Contains(out, `class="katex"`) || !strings.Contains(out, "<math") {
+		t.Error("rendered formula missing KaTeX HTML or MathML")
+	}
+	if !strings.Contains(out, "data:font/woff2;base64,") {
+		t.Error("KaTeX stylesheet with embedded fonts must be inlined")
+	}
+	if strings.Contains(out, "cdn.jsdelivr.net/npm/katex") {
+		t.Error("the PDF document must not reference the KaTeX CDN")
+	}
+
+	plain, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{{Title: "P", ID: "p", Content: `<p>x</p>`}}})
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	if strings.Contains(plain, "KaTeX_Main") {
+		t.Error("a book without math must not carry the KaTeX stylesheet")
 	}
 }
 
 // TestTemplateWithMinimalData tests rendering with minimal data
 func TestTemplateWithMinimalData(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -463,6 +501,7 @@ func TestTemplateWithMinimalData(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "",
 		Author:           "",
@@ -491,7 +530,7 @@ func TestTemplateWithMinimalData(t *testing.T) {
 
 // TestTemplateWithCompleteData tests rendering with complete data
 func TestTemplateWithCompleteData(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -514,6 +553,7 @@ func TestTemplateWithCompleteData(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test Book",
 		Author:    "Test Author",
@@ -569,7 +609,7 @@ func TestTemplateWithCompleteData(t *testing.T) {
 
 // TestTemplateWithEmptyChapters tests rendering with empty chapters list
 func TestTemplateWithEmptyChapters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -586,6 +626,7 @@ func TestTemplateWithEmptyChapters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -614,7 +655,7 @@ func TestTemplateWithEmptyChapters(t *testing.T) {
 
 // TestTemplateWithNilCoverAndTOC tests rendering with nil cover and TOC
 func TestTemplateWithNilCoverAndTOC(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -637,6 +678,7 @@ func TestTemplateWithNilCoverAndTOC(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test",
 		Author:    "Author",
@@ -668,7 +710,7 @@ func TestTemplateWithNilCoverAndTOC(t *testing.T) {
 
 // TestTemplateWithSpecialCharacters tests rendering with special HTML characters
 func TestTemplateWithSpecialCharacters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -691,6 +733,7 @@ func TestTemplateWithSpecialCharacters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test & Book <Title>",
 		Author:    "Author \"Name\" & Co.",
@@ -721,7 +764,7 @@ func TestTemplateWithSpecialCharacters(t *testing.T) {
 
 // TestTemplateWithCJKCharacters tests rendering with CJK (Chinese/Japanese/Korean) characters
 func TestTemplateWithCJKCharacters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -744,6 +787,7 @@ func TestTemplateWithCJKCharacters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "测试图书",
 		Author:    "测试作者",
@@ -774,7 +818,7 @@ func TestTemplateWithCJKCharacters(t *testing.T) {
 
 // TestTemplateLongContent tests rendering with very long content
 func TestTemplateLongContent(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -800,6 +844,7 @@ func TestTemplateLongContent(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Long Content Test",
 		Author:    "Author",
@@ -827,7 +872,7 @@ func TestTemplateLongContent(t *testing.T) {
 
 // TestTemplateMultipleChapters tests rendering with multiple chapters
 func TestTemplateMultipleChapters(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -859,6 +904,7 @@ func TestTemplateMultipleChapters(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Multi-Chapter Test",
 		Author:           "Author",
@@ -888,7 +934,7 @@ func TestTemplateMultipleChapters(t *testing.T) {
 
 // TestTemplateChapterIDAsPoundAnchor tests chapter IDs work as anchor links
 func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -911,6 +957,7 @@ func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test",
 		Author:    "Author",
@@ -942,7 +989,7 @@ func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
 
 // TestTemplateCSSIsProperlyEscaped tests CSS content is not over-escaped
 func TestTemplateCSSIsProperlyEscaped(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -959,6 +1006,7 @@ func TestTemplateCSSIsProperlyEscaped(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -985,7 +1033,7 @@ func TestTemplateCSSIsProperlyEscaped(t *testing.T) {
 
 // TestTemplateHTMLInCoverIsNotEscaped tests HTML in cover is rendered properly
 func TestTemplateHTMLInCoverIsNotEscaped(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1002,6 +1050,7 @@ func TestTemplateHTMLInCoverIsNotEscaped(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1031,7 +1080,7 @@ func TestTemplateHTMLInCoverIsNotEscaped(t *testing.T) {
 
 // TestTemplateDefaultLanguageFallback tests language defaults to English
 func TestTemplateDefaultLanguageFallback(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1048,6 +1097,7 @@ func TestTemplateDefaultLanguageFallback(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1073,7 +1123,7 @@ func TestTemplateDefaultLanguageFallback(t *testing.T) {
 
 // TestTemplateZeroWatermarkOpacity tests watermark opacity of 0
 func TestTemplateZeroWatermarkOpacity(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1090,6 +1140,7 @@ func TestTemplateZeroWatermarkOpacity(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1117,7 +1168,7 @@ func TestTemplateZeroWatermarkOpacity(t *testing.T) {
 
 // TestTemplateHighWatermarkOpacity tests watermark opacity of 1.0
 func TestTemplateHighWatermarkOpacity(t *testing.T) {
-	tmpl, err := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, err := newPDFTemplate(resolveTemplatePlaceholders)
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
@@ -1134,6 +1185,7 @@ func TestTemplateHighWatermarkOpacity(t *testing.T) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:            "Test",
 		Author:           "Author",
@@ -1206,7 +1258,7 @@ func TestTemplateClassNamesConsistency(t *testing.T) {
 
 // BenchmarkTemplateRendering benchmarks basic template rendering
 func BenchmarkTemplateRendering(b *testing.B) {
-	tmpl, _ := template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+	tmpl, _ := newPDFTemplate(resolveTemplatePlaceholders)
 
 	type chapter struct {
 		Title   string
@@ -1226,6 +1278,7 @@ func BenchmarkTemplateRendering(b *testing.B) {
 		FooterText       string
 		Watermark        string
 		WatermarkOpacity float64
+		NeedsMermaid     bool
 	}{
 		Title:     "Test Book",
 		Author:    "Test Author",
@@ -1251,7 +1304,7 @@ func BenchmarkTemplateRendering(b *testing.B) {
 func BenchmarkTemplateParsing(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = template.New("book").Parse(resolveTemplatePlaceholders(htmlTemplate))
+		_, _ = newPDFTemplate(resolveTemplatePlaceholders)
 	}
 }
 

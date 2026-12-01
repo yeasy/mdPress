@@ -21,6 +21,13 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// eventTimeout bounds how long a test waits for something that must happen
+// (a message, a rebuild, a cleanup). It is an upper bound only: tests return
+// as soon as the event arrives. Under `go test -race ./...` on a loaded
+// machine the 1-2 s bounds used before were occasionally exceeded, failing
+// tests whose code was correct.
+const eventTimeout = 15 * time.Second
+
 func waitForCondition(t *testing.T, timeout time.Duration, condition func() bool, description string) {
 	t.Helper()
 
@@ -300,7 +307,7 @@ func TestHandleWebSocket(t *testing.T) {
 
 	// Verify client is removed after disconnection
 	conn.Close() //nolint:errcheck
-	waitForCondition(t, time.Second, func() bool {
+	waitForCondition(t, eventTimeout, func() bool {
 		srv.clientsMu.RLock()
 		defer srv.clientsMu.RUnlock()
 		return len(srv.clients) == 0
@@ -351,7 +358,7 @@ func TestNotifyClients(t *testing.T) {
 
 	// Verify all clients received "reload" message
 	for i, conn := range conns {
-		if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		if err := conn.SetReadDeadline(time.Now().Add(eventTimeout)); err != nil {
 			t.Fatalf("client %d failed to set read deadline: %v", i, err)
 		}
 		_, msg, err := conn.ReadMessage()
@@ -905,7 +912,7 @@ func TestNotifyCSSUpdate(t *testing.T) {
 	srv.notifyCSSUpdate()
 
 	// Read the CSS update message
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := conn.SetReadDeadline(time.Now().Add(eventTimeout)); err != nil {
 		t.Fatalf("Failed to set read deadline: %v", err)
 	}
 
@@ -950,7 +957,7 @@ func TestNotifyBuildError(t *testing.T) {
 	srv.notifyBuildError(errorMsg)
 
 	// Read the error message
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := conn.SetReadDeadline(time.Now().Add(eventTimeout)); err != nil {
 		t.Fatalf("Failed to set read deadline: %v", err)
 	}
 
@@ -994,7 +1001,7 @@ func TestNotifyBuildStart(t *testing.T) {
 
 	srv.notifyBuildStart()
 
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := conn.SetReadDeadline(time.Now().Add(eventTimeout)); err != nil {
 		t.Fatalf("Failed to set read deadline: %v", err)
 	}
 
@@ -1038,7 +1045,7 @@ func TestNotifyBuildErrorWithSpecialChars(t *testing.T) {
 	srv.notifyBuildError(errorMsg)
 
 	// Read the error message
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := conn.SetReadDeadline(time.Now().Add(eventTimeout)); err != nil {
 		t.Fatalf("Failed to set read deadline: %v", err)
 	}
 
@@ -1282,7 +1289,7 @@ func TestSnapshotClientsThreadSafety(t *testing.T) {
 			}
 		case err := <-errs:
 			t.Errorf("snapshotClients error: %v", err)
-		case <-time.After(2 * time.Second):
+		case <-time.After(eventTimeout):
 			t.Error("snapshotClients timed out")
 		}
 	}
@@ -1811,7 +1818,7 @@ func TestIsWatchedExtension(t *testing.T) {
 		{"yml", ".yml", true},
 		{"css", ".css", true},
 		{"go source", ".go", false},
-		{"json", ".json", false},
+		{"json (book.json)", ".json", true},
 		{"html", ".html", false},
 		{"empty string", "", false},
 		{"no dot md", "md", false},

@@ -1,0 +1,45 @@
+// Package webassets holds the stylesheet and script fragments that mdPress's
+// browser outputs have in common — the multi-page site (internal/output), the
+// single-file HTML and the PDF source document (internal/renderer) — so each
+// is written, and fixed, once.
+//
+// Dark mode, in every output, is data-theme="dark" on the <html> element.
+// Stylesheets select it as html[data-theme="dark"], never as a bare
+// [data-theme="dark"]: the site's theme toggle buttons carry data-theme too.
+package webassets
+
+import (
+	_ "embed" // the shared CSS and JS files
+	"strings"
+)
+
+//go:embed content.css
+var contentCSS string
+
+//go:embed common.js
+var commonJS string
+
+// ContentCSS returns the stylesheet of the components mdPress generates inside
+// chapters — GitHub-style callouts (> [!NOTE] …) and build-time PlantUML
+// diagrams — light and dark.
+func ContentCSS() string { return contentCSS }
+
+// ContentLightCSS returns ContentCSS without its dark-mode rules, for outputs
+// such as the ePub where the reading system, not the book, decides on night
+// mode and no data-theme attribute is ever set.
+func ContentLightCSS() string {
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(contentCSS, "\n") {
+		if strings.HasPrefix(line, `html[data-theme="dark"]`) {
+			continue
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+// CommonJS returns the helpers both web outputs' scripts use — HTML escaping,
+// search-match highlighting, copy to clipboard, CDN failure notices — as a
+// script defining the single global "mdpress". Include it before the script
+// that uses it.
+func CommonJS() string { return commonJS }

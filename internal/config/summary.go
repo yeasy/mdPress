@@ -15,16 +15,17 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"strings"
 )
 
-// listItemLinkPattern matches a list item whose primary content is a single
-// Markdown link: "* [Title](path)" or "- [Title](path)" or "+ [Title](path)".
-// Lines where the link is embedded in prose (e.g., "* `A轨`：从 [第一章](…)")
-// do NOT match, preventing navigation paragraphs from being parsed as chapters.
-var listItemLinkPattern = regexp.MustCompile(`^[*+\-]\s+\[([^\]]+)\]\(([^)]+)\)\s*$`)
+// uriSchemePattern recognizes a link to a web page or other resource rather
+// than a chapter file ("https://…", "mailto:…"). Two or more scheme
+// characters, so a Windows drive letter is not mistaken for one.
+var uriSchemePattern = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.\-]+:|//)`)
 
 // isSummaryTitle reports whether a level-1 SUMMARY.md heading is the file's
 // conventional self-title rather than a part label. Other h1 labels are kept:
@@ -69,6 +70,8 @@ func ParseSummary(path string) ([]ChapterDef, error) {
 	// Group label from the most recent heading, pending attachment to the next
 	// chapter parsed.
 	pendingSection := ""
+	// Chapter files listed so far, by cleaned path.
+	seenFiles := make(map[string]bool)
 
 	// Belt-and-suspenders: also limit the reader to guard against TOCTOU
 	// races where the file could grow between Stat and Open.
@@ -104,24 +107,29 @@ func ParseSummary(path string) ([]ChapterDef, error) {
 		// Only accept list items whose primary content is a single link.
 		// This skips prose lines that happen to contain inline links
 		// (e.g., navigation guides like "* `A轨`：从 [第一章](…) → …").
-		matches := listItemLinkPattern.FindStringSubmatch(trimmed)
-		if len(matches) < 3 {
+		title, dest, ok := parseSummaryItem(trimmed)
+		if !ok {
 			// Lines with a list marker but no direct link may be navigation
 			// prose or a formatting issue — skip silently.
 			continue
 		}
+		file, fragment, external := splitSummaryDestination(dest)
 
-		title := strings.TrimSpace(matches[1])
-		file := strings.TrimSpace(matches[2])
-		section := pendingSection
-		pendingSection = ""
-
-		// Skip anchor-only links such as #introduction. Keep the pending label
-		// so it lands on the next real chapter instead of being lost here.
-		if strings.HasPrefix(file, "#") {
-			pendingSection = section
+		// Skip entries that add no chapter file, keeping the pending label so
+		// it lands on the next real chapter instead of being lost here:
+		//   - anchor-only links such as #introduction;
+		//   - links to web pages;
+		//   - links into a chapter already listed ("ch1.md#install" under
+		//     "ch1.md"), which GitBook uses to list a chapter's sections. The
+		//     chapter is rendered once; the section is reached through the
+		//     chapter's own headings. Entries nested under such a link attach
+		//     to the enclosing chapter.
+		if file == "" || external || (fragment != "" && seenFiles[summaryFileKey(file)]) {
 			continue
 		}
+		seenFiles[summaryFileKey(file)] = true
+		section := pendingSection
+		pendingSection = ""
 
 		ch := ChapterDef{
 			Title:   title,
@@ -171,4 +179,176 @@ func countIndent(line string) int {
 		}
 	}
 	return indent
+}
+
+// parseSummaryItem parses a SUMMARY.md line that is a list item holding
+// exactly one inline link, "* [Title](destination)", and returns the link
+// text and raw destination. Bullet ("*", "+", "-") and ordered ("1.", "1)")
+// list markers are accepted, as in CommonMark.
+func parseSummaryItem(line string) (title, dest string, ok bool) {
+	rest, ok := cutListMarker(line)
+	if !ok {
+		return "", "", false
+	}
+	text, rest, ok := cutLinkText(rest)
+	if !ok || strings.TrimSpace(text) == "" {
+		return "", "", false
+	}
+	dest, rest, ok = cutLinkDestination(rest)
+	if !ok || strings.TrimSpace(rest) != "" {
+		return "", "", false
+	}
+	return strings.TrimSpace(text), dest, true
+}
+
+// cutListMarker strips a list marker and the whitespace after it.
+func cutListMarker(line string) (string, bool) {
+	i := 0
+	switch {
+	case line == "":
+		return "", false
+	case line[0] == '*' || line[0] == '+' || line[0] == '-':
+		i = 1
+	default:
+		for i < len(line) && i < 9 && line[i] >= '0' && line[i] <= '9' {
+			i++
+		}
+		if i == 0 || i >= len(line) || (line[i] != '.' && line[i] != ')') {
+			return "", false
+		}
+		i++
+	}
+	if i >= len(line) || (line[i] != ' ' && line[i] != '\t') {
+		return "", false
+	}
+	return strings.TrimLeft(line[i:], " \t"), true
+}
+
+// cutLinkText parses "[text]" at the start of s, allowing balanced brackets
+// and backslash escapes inside, and returns the unescaped text and the rest.
+func cutLinkText(s string) (text, rest string, ok bool) {
+	if !strings.HasPrefix(s, "[") {
+		return "", "", false
+	}
+	var b strings.Builder
+	depth := 0
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]):
+			i++
+			b.WriteByte(s[i])
+			continue
+		case c == '[':
+			depth++
+		case c == ']':
+			if depth == 0 {
+				return b.String(), s[i+1:], true
+			}
+			depth--
+		}
+		b.WriteByte(c)
+	}
+	return "", "", false
+}
+
+// cutLinkDestination parses "(destination "optional title")" at the start of
+// s following CommonMark: the destination is either <…> (which may contain
+// spaces) or a run of non-space characters with balanced parentheses, and
+// backslash escapes are resolved. The title is dropped. It returns the
+// destination and the text after the closing parenthesis.
+func cutLinkDestination(s string) (dest, rest string, ok bool) {
+	if !strings.HasPrefix(s, "(") {
+		return "", "", false
+	}
+	i := skipSpaces(s, 1)
+	var b strings.Builder
+	if i < len(s) && s[i] == '<' {
+		for i++; ; i++ {
+			if i >= len(s) || s[i] == '<' {
+				return "", "", false
+			}
+			if s[i] == '>' {
+				i++
+				break
+			}
+			if s[i] == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]) {
+				i++
+			}
+			b.WriteByte(s[i])
+		}
+	} else {
+		depth := 0
+	scan:
+		for ; i < len(s); i++ {
+			switch c := s[i]; {
+			case c == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]):
+				i++
+			case c == ' ' || c == '\t':
+				break scan
+			case c == '(':
+				depth++
+			case c == ')':
+				if depth == 0 {
+					break scan
+				}
+				depth--
+			}
+			b.WriteByte(s[i])
+		}
+	}
+	i = skipSpaces(s, i)
+	if i < len(s) && (s[i] == '"' || s[i] == '\'' || s[i] == '(') {
+		closer := s[i]
+		if closer == '(' {
+			closer = ')'
+		}
+		for i++; i < len(s) && s[i] != closer; i++ {
+			if s[i] == '\\' {
+				i++
+			}
+		}
+		if i >= len(s) {
+			return "", "", false
+		}
+		i = skipSpaces(s, i+1)
+	}
+	if i >= len(s) || s[i] != ')' {
+		return "", "", false
+	}
+	return b.String(), s[i+1:], true
+}
+
+func skipSpaces(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+func isASCIIPunct(c byte) bool {
+	return strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", c) >= 0
+}
+
+// splitSummaryDestination splits a link destination into the chapter file it
+// names and the fragment after '#'. The file is percent-decoded
+// ("ch%202.md" names "ch 2.md"); a query string is dropped. external reports
+// a link to a web page or other non-file resource.
+func splitSummaryDestination(dest string) (file, fragment string, external bool) {
+	dest = strings.TrimSpace(dest)
+	if uriSchemePattern.MatchString(dest) {
+		return "", "", true
+	}
+	file, fragment, _ = strings.Cut(dest, "#")
+	file, _, _ = strings.Cut(file, "?")
+	if decoded, err := url.PathUnescape(file); err == nil {
+		file = decoded
+	}
+	return file, fragment, false
+}
+
+// summaryFileKey identifies a chapter file for de-duplication, so "./ch1.md"
+// and "ch1.md" are the same chapter.
+func summaryFileKey(file string) string {
+	return path.Clean(file)
 }

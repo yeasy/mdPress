@@ -1186,6 +1186,7 @@ func TestVerifyChecksum(t *testing.T) {
 			Transport: &redirectTransport{targetURL: server.URL},
 		}
 		t.Cleanup(func() { upgradeHTTPClient = origClient })
+		withoutCosign(t)
 
 		return server
 	}

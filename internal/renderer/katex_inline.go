@@ -24,18 +24,21 @@ import (
 // that actually ship are left to resolve.
 var katexFontURL = regexp.MustCompile(`url\((fonts/[^)]+)\)`)
 
-// katexInlineStylesheet returns the vendored KaTeX stylesheet with every font
-// embedded as a data URI, ready to drop into a <style> block.
-func katexInlineStylesheet() (string, error) {
-	css, err := katex.Stylesheet()
+// katexInlineStylesheet returns the vendored KaTeX stylesheet with the fonts
+// the rendered markup draws with embedded as data URIs, ready to drop into a
+// <style> block. Only the families the formulas use are embedded: all twenty
+// faces are ~350 KB of base64, a book of ordinary algebra needs about 150.
+func katexInlineStylesheet(markup string) (string, error) {
+	assets, err := katex.SubsetAssets(markup)
 	if err != nil {
 		return "", err
 	}
-	assets, err := katex.Assets()
-	if err != nil {
-		return "", err
+	for _, a := range assets {
+		if a.Path == "katex.min.css" {
+			return inlineKaTeXFonts(string(a.Data), assets)
+		}
 	}
-	return inlineKaTeXFonts(css, assets)
+	return "", fmt.Errorf("vendored KaTeX distribution has no stylesheet")
 }
 
 // inlineKaTeXFonts rewrites `url(fonts/KaTeX_*.woff2)` into

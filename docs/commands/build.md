@@ -24,7 +24,7 @@ mdpress build [source] [flags]
 | --- | --- | --- |
 | `-f, --format <list>` | config value or `pdf` | Output formats, comma-separated (e.g., `pdf,html,epub`) or `all` for all formats. |
 | `--branch <name>` | repository default branch | GitHub branch name. Only applies to remote repository inputs. |
-| `--subdir <path>` | repository root | Subdirectory inside the repository. Only applies to remote repository inputs. |
+| `--subdir <path>` | source root | Subdirectory of the source (a local folder or a remote repository) that holds the book. Must stay inside the source. |
 | `-o, --output <path>` | `output.filename` / `_book/` for site | Output file path, output directory, or filename base. |
 | `--summary <path>` | auto-detect | Explicit path to a `SUMMARY.md` file. Overrides chapters from `book.yaml` or auto-discovery. |
 | `--allow-plugins` | off | Execute plugins declared by a remote project's `book.yaml` (arbitrary code). Local sources always run plugins. |

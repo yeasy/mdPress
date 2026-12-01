@@ -23,6 +23,7 @@ type bookJSON struct {
 	Language    string                    `json:"language"`
 	Version     string                    `json:"version"`
 	GitBook     string                    `json:"gitbook"`
+	Root        string                    `json:"root"`
 	Plugins     []string                  `json:"plugins"`
 	PluginsCfg  map[string]map[string]any `json:"pluginsConfig"`
 	Structure   bookJSONStructure         `json:"structure"`
@@ -59,6 +60,10 @@ func (v *jsonStringOrSlice) UnmarshalJSON(data []byte) error {
 // LoadBookJSON reads a GitBook book.json file and returns an equivalent BookConfig.
 //
 // Metadata fields (title, author, description, language, plugins) are loaded from book.json.
+// GitBook's "root" moves the book's content — README.md, SUMMARY.md,
+// GLOSSARY.md, LANGS.md and the chapters — into a subdirectory, and
+// "structure" renames those files; both are honored, and the returned
+// config's BaseDir is the content root.
 // Chapter definitions are NOT loaded here; instead, Discover() handles chapters via SUMMARY.md
 // or auto-discovery, which allows proper priority orchestration of configuration sources.
 // The context is used for potentially long-running operations like git commands.
@@ -94,6 +99,16 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 		return nil, fmt.Errorf("failed to resolve book.json path: %w", err)
 	}
 	dir := filepath.Dir(absPath)
+	if raw.Root != "" {
+		root, err := utils.SafeJoin(dir, raw.Root)
+		if err != nil {
+			return nil, fmt.Errorf("invalid root in book.json: %w", err)
+		}
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("book.json root %q is not a directory", raw.Root)
+		}
+		dir = root
+	}
 
 	cfg := DefaultConfig()
 	cfg.baseDir = dir
@@ -133,6 +148,21 @@ func LoadBookJSON(ctx context.Context, path string) (*BookConfig, error) {
 	readmePath, err := utils.SafeJoin(dir, readmeName)
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.readme: %w", err)
+	}
+	cfg.readmeFile = readmePath
+
+	// The table of contents is read by Discover, which orchestrates chapter
+	// sources; record where it lives. A name the author chose explicitly
+	// must exist, so Discover can say so instead of reporting "no chapters".
+	if raw.Structure.Summary != "" {
+		summaryPath, err := utils.SafeJoin(dir, raw.Structure.Summary)
+		if err != nil {
+			return nil, fmt.Errorf("invalid structure.summary: %w", err)
+		}
+		cfg.summaryFile = summaryPath
+		cfg.summaryExplicit = true
+	} else {
+		cfg.summaryFile = filepath.Join(dir, "SUMMARY.md")
 	}
 	meta := ExtractReadmeMetadata(ctx, readmePath)
 	// Only guess a version when book.json declared none. Testing the value

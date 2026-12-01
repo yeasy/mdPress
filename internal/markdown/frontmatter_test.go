@@ -55,6 +55,39 @@ func TestStripLeadingMetadata(t *testing.T) {
 			wantBody: "---\ntitle: T\n\n# Heading\n",
 		},
 		{
+			// A chapter that opens with a thematic break used to lose
+			// everything up to the next "---".
+			name:     "a leading thematic break before prose is content",
+			source:   "---\n\nIntro paragraph.\n\n---\n\n# Heading\n",
+			wantBody: "---\n\nIntro paragraph.\n\n---\n\n# Heading\n",
+		},
+		{
+			name:     "a leading thematic break before a non-blank line is content",
+			source:   "---\nJust a paragraph of text.\n---\nbody\n",
+			wantBody: "---\nJust a paragraph of text.\n---\nbody\n",
+		},
+		{
+			name:     "prose with a colon that is not a YAML mapping is content",
+			source:   "---\nNote: read this.\n\nThen more prose here.\n---\nbody\n",
+			wantBody: "---\nNote: read this.\n\nThen more prose here.\n---\nbody\n",
+		},
+		{
+			name:     "a list after a rule is content",
+			source:   "---\n- one\n- two\n---\nbody\n",
+			wantBody: "---\n- one\n- two\n---\nbody\n",
+		},
+		{
+			name:     "empty front matter is removed",
+			source:   "---\n---\nbody\n",
+			wantBody: "body\n",
+		},
+		{
+			name:     "block values and comments are read as YAML",
+			source:   "---\n# a comment\ntitle: >-\n  Folded\n  title\ndescription: 'It''s here'\n---\nbody\n",
+			wantBody: "body\n",
+			wantFM:   FrontMatter{Title: "Folded title", Description: "It's here"},
+		},
+		{
 			name:     "a rule later in the document is not front matter",
 			source:   "# Title\n\n---\n\nmore\n",
 			wantBody: "# Title\n\n---\n\nmore\n",

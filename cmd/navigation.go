@@ -35,7 +35,11 @@ func flattenChaptersWithDepth(chapters []config.ChapterDef) []flattenedChapter {
 	return result
 }
 
-func buildHeadingTree(headings []markdown.HeadingInfo, chapterID string) []navHeading {
+// buildHeadingTree returns a chapter's in-page navigation. rootHeadingID is the
+// id of the heading that opens the chapter, as the parser assigned it; when the
+// first entry is that heading it is dropped, since the chapter's own entry
+// already stands for it.
+func buildHeadingTree(headings []markdown.HeadingInfo, rootHeadingID string) []navHeading {
 	if len(headings) == 0 {
 		return nil
 	}
@@ -55,7 +59,7 @@ func buildHeadingTree(headings []markdown.HeadingInfo, chapterID string) []navHe
 	}
 
 	// The first heading is usually the chapter root, so avoid repeating it in the sidebar.
-	if entries[0].ID == chapterID {
+	if entries[0].ID == rootHeadingID {
 		trimmed := make([]toc.TOCEntry, 0, len(entries[0].Children)+len(entries)-1)
 		trimmed = append(trimmed, entries[0].Children...)
 		if len(entries) > 1 {

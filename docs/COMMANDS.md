@@ -217,21 +217,21 @@ mdPress supports the Typst typesetting system as an alternative PDF backend, off
 
 **Note**: If `typst` is not installed, the command will fail. For systems without Typst, continue using the default Chromium backend.
 
-## PlantUML Diagrams Are Not Rendered
+## PlantUML Diagrams
 
-mdPress does **not** render PlantUML. A ```plantuml block is published as a
-plain code block in every format, so the diagram's source text appears where a
-picture would.
+```plantuml blocks are rendered to inline SVG at build time, in every output
+format. Rendering is local by default — a `plantuml` command on `PATH`, or
+`plantuml.jar` (set `plantuml.jar` in book.yaml or `PLANTUML_JAR`) run with Java —
+so diagram source never leaves the machine. A PlantUML server is used only when
+`plantuml.server` is set, and it receives every diagram's source:
 
-Use one of these instead:
+```yaml
+plantuml:
+  server: http://localhost:8080   # self-hosted plantuml/plantuml-server
+```
 
-- **```mermaid** — rendered by mdPress in site, standalone HTML and PDF output.
-- **Pre-rendered images** — run PlantUML yourself and reference the result:
-
-      ![Sequence](images/sequence.svg)
-
-`mdpress build` warns once per PlantUML block, and `mdpress doctor` reports
-their presence, so this does not go unnoticed.
+Without a renderer the blocks stay code blocks and `mdpress build` warns once for
+the book; `mdpress doctor` reports which renderer, if any, will be used.
 
 ## Parallel Builds and Build Cache
 

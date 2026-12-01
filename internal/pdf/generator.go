@@ -20,8 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -342,6 +344,18 @@ type Generator struct {
 	generateTaggedPDF       bool // Generate tagged (accessible) PDF.
 	coverPage               bool // Page one is full-bleed cover artwork.
 	metadata                DocumentMetadata
+
+	// browser, when set, is a shared Chrome to print in (see WithBrowser).
+	browser *Browser
+
+	// assetRoot, when set, is served at AssetURLPrefix (see WithAssetRoot).
+	assetRoot string
+
+	// disableTOCPageCache turns off remembering TOC page numbers between
+	// builds (see toc_cache.go).
+	disableTOCPageCache bool
+
+	mermaidWarned atomic.Bool // the unavailable-Mermaid warning was logged
 }
 
 type chromiumRuntimeDirs struct {
@@ -597,6 +611,14 @@ func WithMetadata(m DocumentMetadata) GeneratorOption {
 	return func(g *Generator) { g.metadata = m }
 }
 
+// WithTOCPageCache enables or disables remembering the table of contents'
+// page numbers between builds of the same output file, which lets an
+// unchanged layout skip the second print pass. Enabled by default; it is also
+// off whenever the mdpress cache is disabled.
+func WithTOCPageCache(enable bool) GeneratorOption {
+	return func(g *Generator) { g.disableTOCPageCache = !enable }
+}
+
 // WithTaggedPDF toggles tagged (accessible) PDF generation.
 // Enabled by default. Tagged PDFs include structural metadata for screen readers.
 func WithTaggedPDF(enable bool) GeneratorOption {
@@ -634,8 +656,10 @@ type fontServer struct {
 }
 
 // newFontServer starts an HTTP server on a random localhost port, serving
-// the given HTML content at "/" and the CJK font file at "/cjk-font".
-func newFontServer(htmlContent string, fontPath string) (*fontServer, error) {
+// the given HTML content at "/", the CJK font file at "/cjk-font" and, when
+// assetRoot is set, the images, fonts and stylesheets under it at
+// AssetURLPrefix.
+func newFontServer(htmlContent, fontPath, assetRoot string) (*fontServer, error) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("failed to start font server: %w", err)
@@ -673,8 +697,11 @@ func newFontServer(htmlContent string, fontPath string) (*fontServer, error) {
 			http.ServeFile(w, r, fontPath)
 		})
 	}
+	if assetRoot != "" {
+		mux.Handle(AssetURLPrefix, assetHandler(assetRoot))
+	}
 	server := &http.Server{
-		Handler:           mux,
+		Handler:           hostGuard(listener.Addr().String(), mux),
 		ReadHeaderTimeout: fontSrvReadHeaderTimeout,
 		ReadTimeout:       fontSrvReadTimeout,
 		WriteTimeout:      fontSrvWriteTimeout,
@@ -743,12 +770,12 @@ func (g *Generator) Generate(ctx context.Context, htmlContent string, outputPath
 	// Start a local HTTP server to serve HTML + CJK font.  Chrome loads the
 	// page from http://localhost which lets it fetch the font via standard
 	// HTTP — avoiding file:// and data: URI embedding issues on macOS.
-	srv, err := newFontServer(htmlContent, cjkResult.fontPath)
+	srv, err := newFontServer(htmlContent, cjkResult.fontPath, g.assetRoot)
 	if err != nil {
 		// Fall back to file-based approach if HTTP server fails.
 		slog.Warn("Failed to start font server, falling back to file:// approach",
 			slog.Any("error", err))
-		return g.generateFromString(ctx, htmlContent, outputPath)
+		return g.generateFromString(ctx, rewriteAssetURLsToFiles(htmlContent, g.assetRoot), outputPath)
 	}
 	defer srv.Close() //nolint:errcheck
 
@@ -821,55 +848,18 @@ func (g *Generator) generateFromURL(ctx context.Context, pageURL string, outputP
 // meant Ctrl+C could not touch it — the interrupt was recorded, the render ran
 // to completion regardless, and only then did the CLI print "build canceled".
 func (g *Generator) generateFromSource(ctx context.Context, src documentSource, outputPath string) error {
-	chromePath, err := resolveChromiumPath()
-	if err != nil {
-		return fmt.Errorf("resolve Chrome path: %w", err)
+	sess, err := g.openRenderSession(ctx)
+	if sess == nil {
+		return err
 	}
+	defer sess.close()
+	browserCtx := sess.tabCtx
 
-	runtimeDirs, err := prepareChromiumRuntimeDirs()
-	if err != nil {
-		return fmt.Errorf("failed to prepare Chrome runtime directories: %w", err)
-	}
-	defer runtimeDirs.cleanup()
-
-	var chromeOutput syncBuffer
-	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, chromiumAllocatorOptions(chromePath, runtimeDirs, &chromeOutput)...)
-	defer allocCancel()
-
-	browserCtx, ctxCancel := chromedp.NewContext(allocCtx)
-	defer ctxCancel()
-
-	// Start the browser and its tab up front, under a cancel that lives as
-	// long as this function. chromedp allocates the browser on the first Run
-	// and ties the browser's lifetime to that Run's context, so a deadline here
-	// killed the whole browser g.timeout after startup: a book that needed
-	// longer died mid-print with a bare "context canceled" — no deadline of its
-	// own had expired, so nothing could name the limit — and the second print
-	// pass found nothing to talk to. Bound the wait rather than the browser; the
-	// goroutine ends when browserCtx is canceled on return.
-	startErr := make(chan error, 1)
-	go func() { startErr <- chromedp.Run(browserCtx) }()
-	startTimer := time.NewTimer(g.timeout)
-	defer startTimer.Stop()
-	select {
-	case err = <-startErr:
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-startTimer.C:
-		err = &printTimeoutError{stage: "starting Chrome", limit: g.timeout}
-	}
-
-	// Remember which process chromedp started so a hard exit — a user pressing
-	// Ctrl+C a second time — can take Chrome down with it instead of leaving a
-	// headless browser running against a book nobody is waiting for.
-	if err == nil {
-		if release := trackBrowser(browserCtx); release != nil {
-			defer release()
-		}
-	}
-
+	cachePath := g.tocPageCachePath(outputPath)
+	firstHTML := src.html
 	var pdfBuf []byte
 	if err == nil {
+		firstHTML = g.prefillTOCPages(src, cachePath)
 		pdfBuf, err = g.printOnce(browserCtx, src.url)
 	}
 	if err != nil {
@@ -895,20 +885,25 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 		// leave those escapes in place. generatePDFViaChromeCLI re-wraps the
 		// path in a url.URL, which would then double-encode % as %25 and break
 		// the fallback for paths containing spaces or non-ASCII characters.
-		if u, parseErr := url.Parse(src.url); parseErr == nil && u.Scheme == "file" {
-			if fallbackErr := generatePDFViaChromeCLI(ctx, chromePath, runtimeDirs, u.Path, outputPath); fallbackErr == nil {
+		//
+		// Not with a shared browser: a second Chrome cannot use the profile
+		// directory the shared one holds open.
+		if u, parseErr := url.Parse(src.url); parseErr == nil && u.Scheme == "file" && !sess.shared {
+			if fallbackErr := generatePDFViaChromeCLI(ctx, sess.chromePath, sess.runtimeDirs, u.Path, outputPath); fallbackErr == nil {
 				g.stampMetadataFile(outputPath)
 				return nil
 			}
 		}
-		details := strings.TrimSpace(chromeOutput.String())
+		details := strings.TrimSpace(sess.output.String())
 		if details != "" {
-			return fmt.Errorf("failed to generate PDF with Chrome at %q: %w\nchrome output:\n%s", chromePath, err, details)
+			return fmt.Errorf("failed to generate PDF with Chrome at %q: %w\nchrome output:\n%s", sess.chromePath, err, details)
 		}
-		return fmt.Errorf("failed to generate PDF with Chrome at %q: %w", chromePath, err)
+		return fmt.Errorf("failed to generate PDF with Chrome at %q: %w", sess.chromePath, err)
 	}
 
-	pdfBuf = g.printWithTOCPageNumbers(browserCtx, src, pdfBuf)
+	pdfBuf = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath, func() ([]byte, error) {
+		return g.printOnce(browserCtx, src.url)
+	})
 
 	// The page-number pass swallows its own errors by design, so a cancellation
 	// during it would otherwise fall through and write the PDF anyway. A file on
@@ -931,8 +926,10 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 	return nil
 }
 
-// printWithTOCPageNumbers reprints the document with the page numbers read back
-// from firstPass written into the table of contents.
+// printWithTOCPageNumbers returns the finished document: firstPass when the
+// page numbers it carries (none, or ones remembered from the previous build)
+// are already right, otherwise a reprint with the page numbers read back from
+// firstPass written into the table of contents.
 //
 // A printed table of contents is only useful with page numbers, and there is no
 // way to know them before printing: CSS target-counter(), which would compute
@@ -940,37 +937,63 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 // once to find out which page each anchor landed on, and printed again with the
 // numbers filled in. The page-number slots are already present and reserved in
 // the first pass, so filling them cannot reflow the table and invalidate the
-// numbers it now carries.
+// numbers it now carries — which is also why a first pass printed with the
+// right numbers already in place needs no second pass at all.
 //
-// The cost is one extra render. Anything that goes wrong here — an unreadable
-// PDF, a failed reprint — leaves the first pass's PDF in place, which is a
-// correct document whose table of contents simply has no page numbers.
-func (g *Generator) printWithTOCPageNumbers(browserCtx context.Context, src documentSource, firstPass []byte) []byte {
+// firstHTML is the document the first pass printed; it differs from src.html
+// (whose slots are empty) when remembered numbers were prefilled. cachePath,
+// when set, receives the numbers for the next build. reprint prints a new
+// document. Anything that goes wrong here leaves a correct document: the
+// first pass when it carries no possibly-stale numbers, else a reprint with
+// empty slots.
+func (g *Generator) printWithTOCPageNumbers(src documentSource, firstPass []byte, firstHTML, cachePath string, reprint func() ([]byte, error)) []byte {
 	if src.rewrite == nil || !hasTOCPageSlots(src.html) {
 		return firstPass
 	}
+	reprintDoc := func(doc, why string) []byte {
+		if err := src.rewrite(doc); err != nil {
+			slog.Debug("Skipped PDF table-of-contents reprint", slog.String("reason", why), slog.Any("error", err))
+			return firstPass
+		}
+		out, err := reprint()
+		if err != nil {
+			if firstHTML != src.html {
+				slog.Warn("The table of contents may show page numbers from the previous build: the second print pass failed",
+					slog.Any("error", err))
+			} else {
+				slog.Warn("Kept the table of contents without page numbers: the second print pass failed",
+					slog.Any("error", err))
+			}
+			return firstPass
+		}
+		return out
+	}
+
 	pages, err := namedDestinationPages(firstPass)
 	if err != nil {
 		slog.Debug("Skipped PDF table-of-contents page numbers", slog.Any("error", err))
+		if firstHTML != src.html {
+			// The prefilled numbers cannot be verified; do not ship them.
+			return reprintDoc(src.html, "unverifiable cached page numbers")
+		}
 		return firstPass
 	}
 	numbered, filled := fillTOCPageNumbers(src.html, pages)
 	if filled == 0 {
-		slog.Debug("Skipped PDF table-of-contents page numbers: no entry matched a destination")
+		slog.Debug("No table-of-contents entry matched a PDF destination")
+	} else {
+		saveTOCPages(cachePath, tocSlotPages(src.html, pages))
+	}
+	if numbered == firstHTML {
+		if filled > 0 {
+			slog.Debug("Table-of-contents page numbers unchanged since the last build; skipped the second print pass",
+				slog.Int("entries", filled))
+		}
 		return firstPass
 	}
-	if err := src.rewrite(numbered); err != nil {
-		slog.Debug("Skipped PDF table-of-contents page numbers", slog.Any("error", err))
-		return firstPass
-	}
-	secondPass, err := g.printOnce(browserCtx, src.url)
-	if err != nil {
-		slog.Warn("Kept the table of contents without page numbers: the second print pass failed",
-			slog.Any("error", err))
-		return firstPass
-	}
+	out := reprintDoc(numbered, "page numbers changed")
 	slog.Debug("Filled PDF table-of-contents page numbers", slog.Int("entries", filled))
-	return secondPass
+	return out
 }
 
 // printTimeoutError reports that Chrome ran past output.pdf_timeout.
@@ -1051,130 +1074,103 @@ func (g *Generator) printOnce(browserCtx context.Context, pageURL string) ([]byt
 
 	mmToInch := func(mm float64) float64 { return mm / 25.4 }
 
-	var pdfBuf []byte
-	err := chromedp.Run(ctx,
-		chromedp.Navigate(pageURL),
-		chromedp.WaitReady("body"),
-		// Wait up to 15 s (polling every 200 ms) for Mermaid diagrams to
-		// finish rendering. Mermaid loads async from CDN and replaces
-		// .mermaid divs with SVGs.
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			const mermaidWaitJS = `(function() {
-				var els = document.querySelectorAll('.mermaid');
-				if (els.length === 0) return 'none';
-				var maxWait = 15000, interval = 200, elapsed = 0;
-				return new Promise(function(resolve) {
-					function check() {
-						var done = true;
-						els.forEach(function(el) {
-							if (!el.querySelector('svg')) done = false;
-						});
-						if (done) return resolve('ok');
-						elapsed += interval;
-						if (elapsed >= maxWait) return resolve('timeout');
-						setTimeout(check, interval);
-					}
-					check();
-				});
-			})()`
-			result, exp, err := runtime.Evaluate(mermaidWaitJS).
-				WithAwaitPromise(true).
-				Do(ctx)
-			if exp != nil {
-				slog.Warn("mermaid wait exception", slog.String("text", exp.Text))
-			}
-			if err == nil && result != nil && result.Value != nil {
-				status := string(result.Value)
-				if status != `"none"` {
-					slog.Debug("mermaid rendering status", slog.String("result", status))
-				}
-			}
-			if err != nil {
-				return fmt.Errorf("mermaid wait evaluation: %w", err)
-			}
-			return nil
-		}),
+	pdfBuf, err := chromedp.Run(ctx, chromedp.Action[[]byte](func(ctx context.Context, t *chromedp.Target) ([]byte, error) {
+		if _, err := chromedp.Steps(
+			chromedp.Navigate(pageURL),
+			chromedp.WaitReady("body"),
+		)(ctx, t); err != nil {
+			return nil, err
+		}
+
+		res, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+			Expression:   mermaidWaitJS,
+			AwaitPromise: new(true),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("mermaid wait evaluation: %w", err)
+		}
+		if res.ExceptionDetails != nil {
+			slog.Warn("mermaid wait exception", slog.String("text", res.ExceptionDetails.Text))
+		}
+		if res.Result != nil && res.Result.Value != nil {
+			g.reportMermaidStatus(string(res.Result.Value))
+		}
+
 		// Wait for all @font-face sources to finish loading.
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, exp, err := runtime.Evaluate(`document.fonts.ready.then(() => 'ok')`).
-				WithAwaitPromise(true).
-				Do(ctx)
-			if exp != nil {
-				slog.Warn("font loading exception", slog.String("text", exp.Text))
-			}
-			if err != nil {
-				return fmt.Errorf("font-face loading wait: %w", err)
-			}
-			return nil
-		}),
-		// Log font loading diagnostics for CJK debugging.
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			result, _, err := runtime.Evaluate(
-				`(function() {` +
-					`var diag = {` +
-					`  fontsLoaded: document.fonts.size,` +
-					`  cjkAvailable: document.fonts.check('16px "CJK-Embedded"'),` +
-					`  hasChinese: /[\u4e00-\u9fff]/.test(document.body.innerText.substring(0,1000)),` +
-					`  bodyFont: getComputedStyle(document.body).fontFamily.substring(0,150),` +
-					`  codeFont: document.querySelector('code') ? getComputedStyle(document.querySelector('code')).fontFamily.substring(0,150) : 'no-code-element'` +
-					`};` +
-					// Check all loaded font faces for CJK-related entries
-					`var cjkFonts = [];` +
-					`document.fonts.forEach(function(f) {` +
-					`  if (f.family.indexOf('CJK') >= 0 || f.status !== 'unloaded') {` +
-					`    cjkFonts.push(f.family + ':' + f.status);` +
-					`  }` +
-					`});` +
-					`diag.fontFaces = cjkFonts.join(', ');` +
-					`return JSON.stringify(diag);` +
-					`})()`).Do(ctx)
-			if err == nil && result != nil && result.Value != nil {
-				slog.Debug("PDF font diagnostics", slog.String("info", string(result.Value)))
-			}
-			return nil // non-fatal
-		}),
+		res, err = cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+			Expression:   `document.fonts.ready.then(() => 'ok')`,
+			AwaitPromise: new(true),
+		})
+		if res.ExceptionDetails != nil {
+			slog.Warn("font loading exception", slog.String("text", res.ExceptionDetails.Text))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("font-face loading wait: %w", err)
+		}
+
+		// Log font loading diagnostics for CJK debugging. Non-fatal.
+		res, err = cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+			Expression: `(function() {` +
+				`var diag = {` +
+				`  fontsLoaded: document.fonts.size,` +
+				`  cjkAvailable: document.fonts.check('16px "CJK-Embedded"'),` +
+				`  hasChinese: /[\u4e00-\u9fff]/.test(document.body.innerText.substring(0,1000)),` +
+				`  bodyFont: getComputedStyle(document.body).fontFamily.substring(0,150),` +
+				`  codeFont: document.querySelector('code') ? getComputedStyle(document.querySelector('code')).fontFamily.substring(0,150) : 'no-code-element'` +
+				`};` +
+				// Check all loaded font faces for CJK-related entries
+				`var cjkFonts = [];` +
+				`document.fonts.forEach(function(f) {` +
+				`  if (f.family.indexOf('CJK') >= 0 || f.status !== 'unloaded') {` +
+				`    cjkFonts.push(f.family + ':' + f.status);` +
+				`  }` +
+				`});` +
+				`diag.fontFaces = cjkFonts.join(', ');` +
+				`return JSON.stringify(diag);` +
+				`})()`,
+		})
+		if err == nil && res.Result != nil && res.Result.Value != nil {
+			slog.Debug("PDF font diagnostics", slog.String("info", string(res.Result.Value)))
+		}
+
 		// Force a full compositor paint pass before generating the PDF.
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			var buf []byte
-			return chromedp.CaptureScreenshot(&buf).Do(ctx)
-		}),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			var err error
-			cmd := page.PrintToPDF().
-				WithPaperWidth(mmToInch(g.pageWidth)).
-				WithPaperHeight(mmToInch(g.pageHeight)).
-				WithMarginLeft(mmToInch(g.marginLeft)).
-				WithMarginRight(mmToInch(g.marginRight)).
-				WithMarginTop(mmToInch(g.marginTop)).
-				WithMarginBottom(mmToInch(g.marginBottom)).
-				WithPrintBackground(g.printBackground).
-				WithDisplayHeaderFooter(g.displayHeaderFooter).
-				WithPreferCSSPageSize(true).
-				WithGenerateDocumentOutline(g.generateDocumentOutline).
-				WithGenerateTaggedPDF(g.generateTaggedPDF)
-			if g.displayHeaderFooter {
-				if g.headerTemplate != "" {
-					cmd = cmd.WithHeaderTemplate(g.headerTemplate)
-				} else {
-					cmd = cmd.WithHeaderTemplate("<span></span>")
-				}
-				if g.footerTemplate != "" {
-					cmd = cmd.WithFooterTemplate(g.footerTemplate)
-				} else {
-					// Suppress Chrome's default footer (URL + page number).
-					cmd = cmd.WithFooterTemplate("<span></span>")
-				}
+		if _, err := chromedp.CaptureScreenshot()(ctx, t); err != nil {
+			return nil, err
+		}
+
+		params := page.PrintToPDFParams{
+			PaperWidth:              mmToInch(g.pageWidth),
+			PaperHeight:             mmToInch(g.pageHeight),
+			MarginLeft:              new(mmToInch(g.marginLeft)),
+			MarginRight:             new(mmToInch(g.marginRight)),
+			MarginTop:               new(mmToInch(g.marginTop)),
+			MarginBottom:            new(mmToInch(g.marginBottom)),
+			PrintBackground:         new(g.printBackground),
+			DisplayHeaderFooter:     new(g.displayHeaderFooter),
+			PreferCSSPageSize:       new(true),
+			GenerateDocumentOutline: new(g.generateDocumentOutline),
+			GenerateTaggedPDF:       new(g.generateTaggedPDF),
+		}
+		if g.displayHeaderFooter {
+			params.HeaderTemplate = "<span></span>"
+			if g.headerTemplate != "" {
+				params.HeaderTemplate = g.headerTemplate
 			}
-			pdfBuf, _, err = cmd.Do(ctx)
-			if err != nil {
-				// Chrome reports margins that leave no room for content as a
-				// bare CDP code. Name the settings and the arithmetic instead,
-				// so the reader knows which value to change.
-				return g.describePrintError(err)
+			// The empty footer suppresses Chrome's default (URL + page number).
+			params.FooterTemplate = "<span></span>"
+			if g.footerTemplate != "" {
+				params.FooterTemplate = g.footerTemplate
 			}
-			return nil
-		}),
-	)
+		}
+		pdf, err := cdp.Call(ctx, t, page.PrintToPDF, params)
+		if err != nil {
+			// Chrome reports margins that leave no room for content as a
+			// bare CDP code. Name the settings and the arithmetic instead,
+			// so the reader knows which value to change.
+			return nil, g.describePrintError(err)
+		}
+		return pdf.Data, nil
+	}))
 	if err != nil {
 		if timeoutErr := g.timeoutError(ctx, "rendering the PDF in Chrome"); timeoutErr != nil {
 			return nil, timeoutErr

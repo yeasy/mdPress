@@ -695,7 +695,7 @@ func TestGenerateHeadingIDTableDriven(t *testing.T) {
 		},
 		{
 			input: "Special !@#$% Chars",
-			want:  "special-chars",
+			want:  "special--chars",
 		},
 		{
 			input: "Numbers 123 456",
@@ -707,7 +707,7 @@ func TestGenerateHeadingIDTableDriven(t *testing.T) {
 		},
 		{
 			input: "   Multiple   Spaces   ",
-			want:  "multiple-spaces",
+			want:  "multiple---spaces",
 		},
 	}
 

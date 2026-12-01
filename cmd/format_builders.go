@@ -32,14 +32,23 @@ const (
 
 // buildContext carries all data needed by format builders.
 type buildContext struct {
-	Config             *config.BookConfig
-	Theme              *theme.Theme
-	SinglePageParts    *renderer.RenderParts
-	PDFSinglePageParts *renderer.RenderParts
-	ChaptersHTML       []renderer.ChapterHTML
-	ChapterFiles       []string
-	ChapterMarkdown    []string
-	CustomCSS          string
+	Config *config.BookConfig
+	Theme  *theme.Theme
+	// SinglePageParts is the single self-contained document the standalone
+	// HTML is rendered from, with images embedded. It is nil when html was
+	// not requested.
+	SinglePageParts *renderer.RenderParts
+	// PDFParts is the single document the PDF is rendered from. Its local
+	// images are pdf.AssetURLPrefix URLs that the PDF generator serves from
+	// the book root rather than embedded copies. It is nil when pdf was not
+	// requested.
+	PDFParts *renderer.RenderParts
+	// ChaptersHTML, ChapterFiles and ChapterMarkdown are aligned by index.
+	// Local images in ChaptersHTML are file references.
+	ChaptersHTML    []renderer.ChapterHTML
+	ChapterFiles    []string
+	ChapterMarkdown []string
+	CustomCSS       string
 	// SiteDir is the directory the "site" format writes into. When empty the
 	// site builder falls back to "<baseName>_site" (used for multi-language
 	// builds, where each language needs a distinct directory). Single-language
@@ -53,6 +62,9 @@ type buildContext struct {
 	// sibling format's files alone).
 	SharesOutputDir bool
 	Logger          *slog.Logger
+	// PDFBrowser, when set, is a running Chrome shared by every PDF of the
+	// build (see startSharedPDFBrowser). Nil starts one per PDF.
+	PDFBrowser *pdf.Browser
 }
 
 // formatBuilder generates output in a specific format.
@@ -103,10 +115,7 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	if err != nil {
 		return fmt.Errorf("failed to create HTML renderer: %w", err)
 	}
-	parts := bc.SinglePageParts
-	if bc.PDFSinglePageParts != nil {
-		parts = bc.PDFSinglePageParts
-	}
+	parts := bc.PDFParts
 	fullHTML, err := htmlRenderer.Render(parts)
 	if err != nil {
 		return fmt.Errorf("failed to assemble HTML: %w", err)
@@ -148,6 +157,8 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		pdf.WithPageSize(pageWidth, pageHeight),
 		pdf.WithPrintBackground(true),
 		pdf.WithMetadata(pdfDocumentMetadata(bc.Config)),
+		// Local images are served from the book root (see PDFParts).
+		pdf.WithAssetRoot(bc.Config.BaseDir()),
 	}
 	if headerTmpl != "" {
 		marginOpts = append(marginOpts, pdf.WithHeaderTemplate(headerTmpl))
@@ -192,12 +203,38 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	taggedPDF := bc.Config.Output.TaggedPDF == nil || *bc.Config.Output.TaggedPDF
 	marginOpts = append(marginOpts, pdf.WithTaggedPDF(taggedPDF))
 
+	if bc.PDFBrowser != nil {
+		bc.Logger.Debug("printing PDF in the shared Chrome")
+		marginOpts = append(marginOpts, pdf.WithBrowser(bc.PDFBrowser))
+	}
+
 	pdfGen := pdf.NewGenerator(marginOpts...)
 	if err := pdfGen.Generate(ctx, fullHTML, outputPath); err != nil {
 		return fmt.Errorf("failed to generate PDF: %w", err)
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "PDF"), slog.String("path", outputPath))
 	return nil
+}
+
+// startPDFBrowser starts Chrome; a variable so tests can observe it.
+var startPDFBrowser = pdf.StartBrowser
+
+// startSharedPDFBrowser starts one Chrome for a build that prints n PDFs, so
+// it is paid for once instead of n times (about a second and a few hundred
+// MB each). It returns nil when one PDF or none is printed, or when Chrome
+// cannot be started: each PDF then starts its own browser as usual, and that
+// is where a missing or broken Chrome is reported. The caller must Close a
+// non-nil result.
+func startSharedPDFBrowser(ctx context.Context, n int, logger *slog.Logger) *pdf.Browser {
+	if n < 2 {
+		return nil
+	}
+	b, err := startPDFBrowser(ctx, defaultPDFTimeout)
+	if err != nil {
+		logger.Debug("could not start a shared Chrome; each PDF starts its own", slog.Any("error", err))
+		return nil
+	}
+	return b
 }
 
 // pdfDocumentMetadata maps book metadata onto the PDF /Info dictionary.
@@ -398,10 +435,8 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		}
 	}
 
-	pageNames := sitePageFilenames(bc.ChapterFiles)
-	siteChapters := rewriteChapterLinksForSite(bc.ChaptersHTML, bc.ChapterFiles, pageNames)
 	generate := func(dir string) error {
-		return generateSiteOutput(bc.Config, bc.Theme, bc.CustomCSS, dir, siteChapters, bc.ChapterFiles, pageNames, bc.ChapterMarkdown)
+		return generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown)
 	}
 
 	// When the site shares its directory with other output files (an explicit
@@ -590,6 +625,9 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// generator derives its own reader-friendly stylesheet from the theme.
 	epubGen.SetCSS(bc.CustomCSS)
 	epubGen.SetTheme(bc.Theme)
+	// Remote images are downloaded while packaging; an interrupted build
+	// must not keep waiting on them.
+	epubGen.SetContext(ctx)
 	// Cross-chapter .md links must point at the packaged .xhtml documents;
 	// the raw chapter HTML still carries the Markdown hrefs.
 	epubChapters := rewriteChapterLinksForEpub(bc.ChaptersHTML, bc.ChapterFiles)
@@ -640,45 +678,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		return fmt.Errorf("failed to resolve book root directory: %w", err)
 	}
 
-	// Extract text from chapters
-	var markdownContent strings.Builder
-
-	// Add title
-	if bc.Config.Book.Title != "" {
-		markdownContent.WriteString("# ")
-		markdownContent.WriteString(bc.Config.Book.Title)
-		markdownContent.WriteString("\n\n")
-	}
-
-	// Add chapters using original Markdown content.
-	// Skip injecting the chapter title heading when the raw Markdown
-	// already starts with a level-1 or level-2 heading, to avoid
-	// duplicate headings in the output.  Lower-level headings (###, etc.)
-	// do not conflict with the injected ## title and are kept as-is.
-	for i, ch := range bc.ChaptersHTML {
-		md := ""
-		if i < len(bc.ChapterMarkdown) {
-			md = bc.ChapterMarkdown[i]
-		}
-		// Rewrite chapter-relative image paths to root-relative paths that
-		// resolve under typstRoot, skipping images that do not exist.
-		chapterDir := ""
-		if i < len(bc.ChapterFiles) && bc.ChapterFiles[i] != "" {
-			chapterDir = filepath.Dir(bc.Config.ResolvePath(bc.ChapterFiles[i]))
-		}
-		md = rewriteTypstImagePaths(md, chapterDir, typstRoot, bc.Logger)
-
-		mdTrimmed := strings.TrimSpace(md)
-		startsWithH1orH2 := (strings.HasPrefix(mdTrimmed, "# ") || strings.HasPrefix(mdTrimmed, "#\t") ||
-			strings.HasPrefix(mdTrimmed, "## ") || strings.HasPrefix(mdTrimmed, "##\t"))
-		if ch.Title != "" && !startsWithH1orH2 {
-			markdownContent.WriteString("## ")
-			markdownContent.WriteString(ch.Title)
-			markdownContent.WriteString("\n\n")
-		}
-		markdownContent.WriteString(md)
-		markdownContent.WriteString("\n\n")
-	}
+	chapters := typstChapters(ctx, bc, typstRoot)
 
 	if err := utils.EnsureDir(filepath.Dir(outputPath)); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
@@ -712,7 +712,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		),
 	)
 
-	if err := typstGen.Generate(ctx, markdownContent.String(), outputPath); err != nil {
+	if err := typstGen.GenerateBook(ctx, chapters, outputPath); err != nil {
 		return fmt.Errorf("failed to generate PDF via Typst: %w", err)
 	}
 
@@ -720,78 +720,66 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 	return nil
 }
 
-// typstImagePattern matches Markdown image syntax ![alt](path).
-var typstImagePattern = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
+// typstChapters returns the book's chapters for the Typst generator: the
+// book title first, then every chapter's Markdown with its images rewritten
+// to resolve under root. Each chapter keeps its source path, which is what
+// lets the generator turn links between chapter files into links inside the
+// one PDF, and its title, which the generator prints when the chapter does
+// not open with a heading of its own.
+func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.Chapter {
+	// The book title is not added as a chapter: the Typst template already
+	// sets it on the title page, and a "# Title" chapter printed it twice,
+	// numbered, as if it were the first chapter.
+	chapters := make([]typst.Chapter, 0, len(bc.ChaptersHTML))
+	// Mermaid diagrams were drawn by the chapter pipeline, so this renderer
+	// serves them from its cache and starts no browser of its own.
+	diagrams := newMermaidRenderer(mermaidOptions(bc.PDFBrowser))
+	defer diagrams.Close()
+	for i, ch := range bc.ChaptersHTML {
+		md, file := "", ""
+		if i < len(bc.ChapterMarkdown) {
+			md = bc.ChapterMarkdown[i]
+		}
+		// Rewrite chapter-relative image paths to root-relative paths that
+		// resolve under root, skipping images that do not exist.
+		chapterDir := ""
+		if i < len(bc.ChapterFiles) && bc.ChapterFiles[i] != "" {
+			file = bc.ChapterFiles[i]
+			chapterDir = filepath.Dir(bc.Config.ResolvePath(file))
+		}
+		md = typstPlantUML(ctx, bc.Config, md, bc.Logger)
+		md = typstMermaid(ctx, diagrams, md, mermaidScope(i, file), bc.Logger)
+		md = rewriteTypstImagePaths(md, chapterDir, root, bc.Logger)
+		chapters = append(chapters, typst.Chapter{File: file, Title: ch.Title, Markdown: md})
+	}
+	return chapters
+}
 
 // rewriteTypstImagePaths rewrites chapter-relative Markdown image paths so they
 // resolve when the document is compiled with "typst compile --root <root>".
 //
-// For each local image reference it:
-//   - resolves the path relative to chapterDir,
-//   - verifies the file exists (missing images are replaced with their alt text
-//     so a single broken image does not abort the whole PDF build), and
-//   - rewrites the path to be root-relative ("/sub/dir/img.png") against root,
-//     which Typst resolves against the --root directory.
-//
-// Remote references (http://, https://, data:) and images that already resolve
-// outside the root are left unchanged.
+// Images are located with the same Markdown parser the Typst converter uses,
+// so an image is rewritten exactly when it will be rendered: examples inside
+// code blocks and code spans are left alone, and a destination's title, angle
+// brackets, escapes and percent-encoding are understood rather than taken as
+// part of the file name. Each local image is resolved relative to chapterDir
+// (see typst.BookImagePath) and rewritten to a root-relative path; one that is
+// missing or outside the root is replaced with its alt text and a warning, so
+// a single broken image does not abort the whole PDF build. Remote and data:
+// images are left for the Typst generator, which downloads or decodes them.
 func rewriteTypstImagePaths(md, chapterDir, root string, logger *slog.Logger) string {
 	if md == "" {
 		return md
 	}
-	return typstImagePattern.ReplaceAllStringFunc(md, func(match string) string {
-		m := typstImagePattern.FindStringSubmatch(match)
-		if m == nil {
-			return match
-		}
-		alt, src := m[1], strings.TrimSpace(m[2])
-
-		// Leave remote/data URIs untouched.
-		lower := strings.ToLower(src)
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
-			strings.HasPrefix(lower, "data:") {
-			return match
-		}
-
-		// Resolve the image to an absolute path.
-		absImg := src
-		if !filepath.IsAbs(absImg) {
-			base := chapterDir
-			if base == "" {
-				base = root
-			}
-			absImg = filepath.Join(base, src)
-		}
-
-		// Warn and drop images that do not exist, replacing them with their
-		// alt text so the build does not abort.
-		if info, err := os.Stat(absImg); err != nil || info.IsDir() {
+	return typst.RewriteImages(md, func(dest string) (string, bool) {
+		path, err := typst.BookImagePath(dest, chapterDir, root)
+		if err != nil {
 			if logger != nil {
-				logger.Warn("Typst: skipping missing image",
-					slog.String("path", src), slog.String("resolved", absImg))
+				logger.Warn("Typst: skipping image, using its alt text",
+					slog.String("path", dest), slog.String("reason", err.Error()))
 			}
-			return imageFallbackText(alt)
+			return "", false
 		}
-
-		// Compute a path relative to the Typst root. If the image lives
-		// outside the root, Typst cannot reference it, so drop it too.
-		rel, err := filepath.Rel(root, absImg)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			if logger != nil {
-				logger.Warn("Typst: image outside project root, skipping",
-					slog.String("path", src), slog.String("resolved", absImg))
-			}
-			return imageFallbackText(alt)
-		}
-
-		// Root-relative path with forward slashes (Typst path separator).
-		rootRel := "/" + filepath.ToSlash(rel)
-		return "![" + alt + "](" + rootRel + ")"
+		return path, true
 	})
-}
-
-// imageFallbackText returns replacement text for an image that cannot be
-// rendered: its alt text if present, otherwise an empty string.
-func imageFallbackText(alt string) string {
-	return strings.TrimSpace(alt)
 }

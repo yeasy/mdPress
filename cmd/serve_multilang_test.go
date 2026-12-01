@@ -44,7 +44,7 @@ func TestBuildServeOutputHonorsLangsFile(t *testing.T) {
 
 	out := t.TempDir()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	if err := buildServeOutput(context.Background(), cfg, out, logger); err != nil {
+	if _, err := buildServeOutput(context.Background(), cfg, out, logger); err != nil {
 		t.Fatalf("buildServeOutput: %v", err)
 	}
 

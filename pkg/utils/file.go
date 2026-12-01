@@ -96,12 +96,36 @@ func CacheRootDir() string {
 // the cache root is not a private directory belonging to this user: trusting a
 // tree someone else can write to is the same as trusting their HTML.
 func CacheDisabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("MDPRESS_DISABLE_CACHE"))) {
-	case "1", "true", "yes", "on":
+	if CacheOptedOut() {
 		return true
 	}
 	return !cacheRootUsable(CacheRootDir())
 }
+
+// CacheOptedOut reports the explicit MDPRESS_DISABLE_CACHE opt-out (which
+// --no-cache sets). Unlike CacheDisabled it has no side effects: it never
+// creates or inspects the cache root, so read-only commands can call it.
+func CacheOptedOut() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MDPRESS_DISABLE_CACHE"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// The Cache Directory Tagging Specification (https://bford.info/cachedir/).
+// A tagged directory is skipped by backup tools (restic, borg, tar
+// --exclude-caches), and a tag that names mdpress is how `mdpress cache clear`
+// knows the directory is one mdpress created rather than one a user pointed
+// --cache-dir at.
+const (
+	CacheDirTagName      = "CACHEDIR.TAG"
+	CacheDirTagSignature = "Signature: 8a477f597d28d172789f06886806bc55"
+	// CacheDirTagContent is what mdpress writes when it creates a cache root.
+	CacheDirTagContent = CacheDirTagSignature + "\n" +
+		"# This file is a cache directory tag created by mdpress.\n" +
+		"# For information about cache directory tags, see https://bford.info/cachedir/\n"
+)
 
 // cacheRootWarned records the roots already reported so a rejected cache root
 // is explained once per process rather than once per chapter.
@@ -115,9 +139,19 @@ func cacheRootUsable(root string) bool {
 	if root == "" {
 		return false
 	}
+	_, statErr := os.Stat(root)
+	created := errors.Is(statErr, fs.ErrNotExist)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		warnUnusableCacheRoot(root, "cannot be created: "+err.Error())
 		return false
+	}
+	if created {
+		// Tag only a root this call created: tagging a directory the user
+		// pointed MDPRESS_CACHE_DIR at would make `cache clear` treat files
+		// mdpress does not own as its own.
+		if err := os.WriteFile(filepath.Join(root, CacheDirTagName), []byte(CacheDirTagContent), 0o600); err != nil {
+			slog.Debug("Failed to write cache directory tag", slog.String("dir", root), slog.Any("error", err))
+		}
 	}
 	info, err := os.Stat(root)
 	if err != nil {

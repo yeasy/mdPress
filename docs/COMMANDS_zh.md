@@ -215,20 +215,20 @@ mdPress 支持使用 Typst 排版系统作为另一种 PDF 生成方案，可实
 
 **说明**：如果未安装 Typst，命令会失败。在不支持 Typst 的系统上，请继续使用默认的 Chromium 后端。
 
-## PlantUML 图表不会被渲染
+## PlantUML 图表
 
-mdPress **不**渲染 PlantUML。```plantuml 代码块在所有输出格式中都按普通代码块
-发布，本该是图的位置会显示图的源码。
+```plantuml 代码块在构建时渲染为内联 SVG，适用于所有输出格式。默认在本地渲染 ——
+使用 `PATH` 上的 `plantuml` 命令，或用 Java 运行 `plantuml.jar`（在 book.yaml 中设置
+`plantuml.jar` 或使用 `PLANTUML_JAR`）—— 图的源码不会离开本机。只有设置了
+`plantuml.server` 才会使用 PlantUML 服务器，服务器会收到每张图的源码：
 
-请改用：
+```yaml
+plantuml:
+  server: http://localhost:8080   # 自托管的 plantuml/plantuml-server
+```
 
-- **```mermaid** —— mdPress 会在 site、单页 HTML 和 PDF 输出中渲染它。
-- **预先渲染的图片** —— 自行运行 PlantUML，然后引用产物：
-
-      ![时序图](images/sequence.svg)
-
-`mdpress build` 会为每个 PlantUML 代码块发出一次警告，`mdpress doctor` 也会
-报告它们的存在，所以这一点不会被忽略。
+没有可用的渲染器时，代码块保持原样，`mdpress build` 为整本书只警告一次；
+`mdpress doctor` 会报告将使用哪个渲染器（如果有）。
 
 ## 并行构建和构建缓存
 

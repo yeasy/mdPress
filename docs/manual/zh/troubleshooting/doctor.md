@@ -44,7 +44,7 @@ mdpress doctor /path/to/book   # 检查其他目录
 | --- | --- |
 | Platform | 当前二进制的 `GOOS/GOARCH` |
 | Go version | 编译 mdPress 所用的 Go 运行时版本（仅供参考） |
-| Runtime cache | 解析缓存所在目录；`--no-cache` 关闭缓存时会打印警告 |
+| Runtime cache | 解析缓存所在目录（尚未创建时会注明）；缓存被关闭时打印警告并说明原因：`--no-cache`，或目录不是你私有的。doctor 只检查、从不创建该目录 |
 | Chromium/Chrome | 默认 PDF 后端。自动探测，或取自 `MDPRESS_CHROME_PATH` |
 | Typst | `--format typst` 使用的备用 PDF 后端 |
 | Go version >= 1.26 | 仅在通过 `go install` 安装时有意义 |
@@ -52,8 +52,8 @@ mdpress doctor /path/to/book   # 检查其他目录
 | Network connectivity | 针对 github.com 的可达性探测，用于远程源 |
 | Disk space | 输出目录所在分区的可用空间 |
 | CJK fonts | PDF 输出中的中日韩文字需要 |
-| PlantUML | 仅当项目包含 PlantUML 围栏时以警告形式报告（这些围栏会以纯代码块形式发布）；否则不输出 |
-| Plugins | `book.yaml` 中 `plugins:` 的每一项都必须存在且可执行 |
+| PlantUML | 仅当项目包含 PlantUML 围栏时检查：报告将绘制它们的本地渲染器或已配置的服务器；若都没有，则警告它们会以代码块形式发布，并说明如何安装 PlantUML |
+| Plugins | `book.yaml` 中 `plugins:` 的每一项都必须存在、可执行并能完成插件握手；每个插件都会注明是否以常驻模式运行 |
 | book.yaml / SUMMARY.md / LANGS.md | 项目中存在哪些文件 |
 | Config loads | `config.Load`（或基于 `SUMMARY.md` 的自动发现）是否成功 |
 | Markdown chapter links | 相对 `.md` 链接是否指向构建图内的文件 |
@@ -199,7 +199,7 @@ jq -r '.unresolved_markdown_links[]? | "\(.Source) -> \(.Target)"' report.json
 - Network connectivity: true
 - Disk space available: 62.71 GB
 - Disk space OK: true
-- PlantUML blocks present (published as plain code): false
+- PlantUML blocks present: false
 - Plugins valid: true
 - book.yaml found: true
 - SUMMARY.md found: false

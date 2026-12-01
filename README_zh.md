@@ -122,14 +122,20 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 
 #### 校验下载内容
 
-每个 Release 都会发布 `checksums.txt`，其中包含每个产物的 SHA-256。运行之前请先校验下载到的文件——用 `curl` 安装 mdPress 的 CI 步骤同样应该加上这一步：
+使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过后再使用该文件。
 
 ```bash
-VERSION=0.8.2
-BASE=https://github.com/yeasy/mdpress/releases/download/v${VERSION}
+VERSION=0.10.0
+BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
+curl -fsSLO "${BASE}/checksums.txt.pem"
+curl -fsSLO "${BASE}/checksums.txt.sig"
+
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 
 # Linux
 sha256sum --ignore-missing -c checksums.txt
@@ -138,8 +144,6 @@ shasum -a 256 --ignore-missing -c checksums.txt
 ```
 
 对你下载的文件，命令必须输出 `OK`。`--ignore-missing` 让你只用清单中的一条记录校验单个产物。
-
-> Release 目前没有签名，macOS 二进制也尚未公证，因此 `checksums.txt` 只能防止下载损坏或被截断，无法防御被攻陷的发布。若需要更强的保证，请从源码构建。
 
 > **macOS Gatekeeper 提示：** 二进制目前尚未公证。通过 Homebrew cask 安装会自动移除隔离标记；如果你直接下载二进制且被 macOS 阻止，手动清除一次即可：
 >
@@ -200,7 +204,7 @@ mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。零配置发�
 | 格式 | 命令 | 结果 |
 | --- | --- | --- |
 | PDF | `mdpress build --format pdf` | 带封面、目录、页码、页边距和可选水印的可打印书籍 |
-| HTML | `mdpress build --format html` | 单个 `.html` 文件，可邮件发送或上传（公式和图表从 CDN 加载，见下）|
+| HTML | `mdpress build --format html` | 单个自包含的 `.html` 文件，可邮件发送或上传 |
 | 站点 | `mdpress build --format site` | 多页网站，可部署到 GitHub Pages 或 Netlify |
 | ePub | `mdpress build --format epub` | 电子书，支持 Kindle、Apple Books 等 |
 | Typst | `mdpress build --format typst` | 基于 Typst CLI 的 PDF 后端，作为 Chromium-free 替代方案 |
@@ -210,7 +214,7 @@ mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。零配置发�
 
 - **`html`** 生成单个 `.html` 文件，所有章节在同一页面上，带侧边栏导航，图片、样式和脚本均已内联。适用于通过邮件分享或上传到文件托管平台。
 
-  一点需要说明：如果书里含公式或 Mermaid 图表，读者打开时会从公网 CDN 加载 KaTeX 和 Mermaid。这些请求已锁定版本并做完整性校验，读者若访问不到 CDN 会看到说明文字和图表源码而不是一片空白——但页面并非完全离线，打开它会把读者的 IP 暴露给 CDN。不含公式和图表的书完全不发起网络请求。
+  公式在构建时排版完成，Mermaid 图表在构建时绘制成 SVG，因此公式和图表既不需要联网也不需要脚本，页面完全不发起网络请求。绘制图表使用 mdPress 打印 PDF 时本就使用的 Chrome；在没有 Chrome 的机器上，图表会回退为读者打开页面时从公网 CDN 加载 Mermaid（锁定版本并做完整性校验，访问不到 CDN 时显示图表源码），构建时也会给出提示。
 
 - **`site`** 生成一个多页静态网站，每个章节一个 HTML 文件，带有首页和侧边栏导航。适合部署到 GitHub Pages、Netlify 或其他静态托管平台。
 

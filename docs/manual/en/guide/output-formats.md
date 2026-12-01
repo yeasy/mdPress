@@ -7,7 +7,7 @@
 | Format | What You Get | Notes |
 | --- | --- | --- |
 | `pdf` | `book.pdf` | Default PDF output via Chromium. Honors page size, margins, TOC, cover, headers, and footers. |
-| `html` | `book.html` | Single HTML file with images, styles and scripts inlined. Math is typeset into the file at build time; only Mermaid diagrams still load from a CDN at view time. |
+| `html` | `book.html` | Single HTML file with images, styles and scripts inlined. Math and diagrams are rendered into the file at build time, so it needs no network; Mermaid diagrams fall back to a CDN only when Chrome was unavailable during the build. |
 | `site` | `_book/` | Multi-page static site with `index.html`, chapter pages, search, and sidebar navigation. |
 | `epub` | `book.epub` | EPUB 3 package for e-readers. Self-contained: formulas are typeset at build time, so they need neither a network connection nor a reading system that runs scripts. |
 | `typst` | `book-typst.pdf` | Alternate PDF backend that requires Typst in `PATH`. |
@@ -20,6 +20,14 @@ mdpress build --format all
 ```
 
 `all` expands to `pdf,html,site,epub`. `typst` is not included: it needs the optional Typst CLI and produces the same artifact as `pdf`, so `--format all` would fail on any machine without Typst installed. Request it explicitly with `--format typst`.
+
+The `typst` backend parses chapters with the same Markdown parser as the other formats (GFM tables, task lists, strikethrough, footnotes) and passes all text to Typst literally, so characters Typst treats as markup — `//`, `~`, `--`, `[`, `#`, `$` — print exactly as written. Remote images are downloaded and `data:` images decoded into the build (an image that cannot be fetched or is missing is replaced by its alt text, with a warning). Every heading carries the same id it has on the site, so links to a heading (`#setup`), to another chapter (`install.md`) and to a heading in another chapter (`install.md#setup`) jump to it inside the PDF; a link whose target does not exist keeps its text and is reported with a warning.
+
+Math is typeset natively, offline, and is found with the same delimiter rules as in the HTML output (`$…$` inline, `$$…$$` on its own line for display). The common LaTeX subset is supported: sub- and superscripts, `\frac`, `\sqrt`, Greek letters, operators, relations and arrows, sums, products, integrals and `\lim` with their bounds, `\left…\right`, `\mathbf`/`\mathrm`/`\mathbb`/`\mathcal`, `\text`, accents such as `\hat` and `\vec`, and the `matrix`/`pmatrix`/`bmatrix`/`vmatrix`, `cases`, `aligned`/`align` and `equation` environments. A formula that uses anything else is printed as its LaTeX source, with a warning naming the unsupported command.
+
+In raw HTML, `<img>` (including `width`), `<br>`, `<b>`/`<strong>`, `<i>`/`<em>`, `<sub>`/`<sup>`, `<kbd>`, `<code>`/`<pre>`, `<a href>` and `align="center"` are rendered; any other tag is dropped and its text kept, and scripts, styles and comments are left out.
+
+A failed or timed-out build leaves the previous `book-typst.pdf` in place; raise `output.pdf_timeout` if a large book needs longer than the default 120 seconds.
 
 ## Output Path
 
@@ -79,3 +87,13 @@ both via `style.header`/`style.footer` (see the
 [configuration reference](../reference/configuration.md)). The new `output.tagged_pdf`
 option defaults to `true` (accessible tagged PDF); set it to `false` for noticeably
 smaller files.
+
+## ePub Validity
+
+Bookstores (Apple Books, Kobo, Google Play Books) run the W3C validator, [epubcheck](https://www.w3.org/publishing/epubcheck/), on every upload, and markup that browsers accept is not all valid EPUB. mdPress rewrites what EPUB 3 rejects, so the book you write for the web also passes as an ePub:
+
+- **Obsolete presentational HTML becomes CSS.** `<div align="center">`, `<img align="right" hspace="8">`, `<td valign="top" nowrap>`, `<table border="1" cellspacing="0" bgcolor="#eee">`, `<center>`, `<font color="red">`, `<tt>`, `<strike>` and `<a name="…">` are converted to equivalent styles and elements. Any `style` you wrote yourself still wins.
+- **Remote content is packaged or turned into a link.** Remote images are downloaded into the book. One that cannot be downloaded becomes a link to it, because EPUB forbids remote images. Remote `<audio>`/`<video>` in an EPUB core format (MP3, AAC, Ogg, Opus, MP4, WebM) stays and is declared in the manifest. Remote `<iframe>`, `<embed>`, `<object>` and other media formats become links.
+- **Links never point at missing anchors.** A link to an anchor that does not exist in the target chapter (most often the chapter's own `# Title`, which the book's chapter title replaces) lands at the top of that chapter instead.
+
+The project's CI builds a fixture book full of these constructs, plus this manual, and fails on any epubcheck error or warning. To check your own book, run `epubcheck book.epub`. Install it with `brew install epubcheck`, or download it from the [W3C releases page](https://github.com/w3c/epubcheck/releases).

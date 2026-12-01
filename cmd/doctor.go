@@ -3,12 +3,15 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -17,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/pdf"
+	"github.com/yeasy/mdpress/internal/plantuml"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -80,17 +84,22 @@ func init() {
 }
 
 type doctorReport struct {
-	Platform          string `json:"platform"`
-	GoVersion         string `json:"go_version"`
-	CacheDir          string `json:"cache_dir,omitempty"`
-	CacheDisabled     bool   `json:"cache_disabled"`
+	Platform      string `json:"platform"`
+	GoVersion     string `json:"go_version"`
+	CacheDir      string `json:"cache_dir,omitempty"`
+	CacheDisabled bool   `json:"cache_disabled"`
+	// CacheStatus says why the cache is disabled, or that it does not
+	// exist yet. Empty for a usable cache that exists.
+	CacheStatus       string `json:"cache_status,omitempty"`
 	ChromiumAvailable bool   `json:"chromium_available"`
 	TypstAvailable    bool   `json:"typst_available"`
 	TypstVersion      string `json:"typst_version,omitempty"`
 	CJKFontsAvailable bool   `json:"cjk_fonts_available"`
-	// PlantUMLNeeded reports that the project contains plantuml blocks,
-	// which mdpress publishes as plain code rather than rendering.
-	PlantUMLNeeded     bool                     `json:"plantuml_needed"`
+	// PlantUMLNeeded reports that the project contains plantuml blocks.
+	PlantUMLNeeded bool `json:"plantuml_needed"`
+	// PlantUMLRenderer names what will render them ("" when nothing can,
+	// in which case they are published as code blocks).
+	PlantUMLRenderer   string                   `json:"plantuml_renderer,omitempty"`
 	GoVersionCheck     string                   `json:"go_version_check,omitempty"`
 	GitAvailable       bool                     `json:"git_available"`
 	NetworkAvailable   bool                     `json:"network_available"`
@@ -98,6 +107,7 @@ type doctorReport struct {
 	DiskSpaceOK        bool                     `json:"disk_space_ok"`
 	PluginsValid       bool                     `json:"plugins_valid"`
 	PluginCount        int                      `json:"plugin_count,omitempty"`
+	Plugins            []doctorPlugin           `json:"plugins,omitempty"`
 	BookYAMLFound      bool                     `json:"book_yaml_found"`
 	SummaryFound       bool                     `json:"summary_found"`
 	LangsFound         bool                     `json:"langs_found"`
@@ -139,19 +149,22 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	}
 
 	report := doctorReport{
-		Platform:      fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		GoVersion:     runtime.Version(),
-		CacheDir:      utils.CacheRootDir(),
-		CacheDisabled: utils.CacheDisabled(),
+		Platform:  fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
+		GoVersion: runtime.Version(),
+		CacheDir:  utils.CacheRootDir(),
 	}
+	report.CacheDisabled, report.CacheStatus = doctorCacheStatus(report.CacheDir)
 
 	utils.Header("mdpress Environment Check")
 	fmt.Println()
 	utils.Success("Platform: %s", report.Platform)
 	utils.Success("Go version: %s", report.GoVersion)
-	if report.CacheDisabled {
-		utils.Warning("Runtime cache is disabled")
-	} else {
+	switch {
+	case report.CacheDisabled:
+		utils.Warning("Runtime cache is disabled: %s", report.CacheStatus)
+	case report.CacheStatus != "":
+		utils.Success("Runtime cache: %s (%s)", report.CacheDir, report.CacheStatus)
+	default:
 		utils.Success("Runtime cache: %s", report.CacheDir)
 	}
 
@@ -214,7 +227,7 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	}
 
 	// Check PlantUML availability for diagram rendering.
-	checkPlantUML(absDir, &report)
+	checkPlantUML(absDir, doctorCfg, &report)
 
 	// Check plugins availability
 	checkPlugins(absDir, doctorCfg, &report)
@@ -639,8 +652,23 @@ func checkPlugins(targetDir string, cfg *config.BookConfig, report *doctorReport
 				fmt.Sprintf("Plugin %q does not speak the mdpress plugin protocol", pluginCfg.Name))
 			continue
 		}
+		report.Plugins = append(report.Plugins, doctorPlugin{
+			Name:       pluginCfg.Name,
+			Version:    probe.Version,
+			Hooks:      len(probe.Hooks),
+			Persistent: probe.Persistent,
+		})
+		// Persistent mode (one process for the whole build instead of one
+		// per hook call) is what makes a plugin cheap on a large book, so
+		// say which mode each plugin runs in.
+		mode := "one process per hook call"
+		if probe.Persistent {
+			mode = "persistent mode"
+		}
 		if verbose {
-			utils.Success("Plugin %q responds (version %s, %d hook(s))", pluginCfg.Name, probe.Version, len(probe.Hooks))
+			utils.Success("Plugin %q responds (version %s, %d hook(s), %s)", pluginCfg.Name, probe.Version, len(probe.Hooks), mode)
+		} else {
+			utils.Success("Plugin %q: %s", pluginCfg.Name, mode)
 		}
 	}
 
@@ -651,6 +679,68 @@ func checkPlugins(targetDir string, cfg *config.BookConfig, report *doctorReport
 		report.PluginsValid = false
 		report.addDoctorError(fmt.Sprintf("%d plugin(s) have issues", len(cfg.Plugins)))
 	}
+}
+
+// doctorPlugin is one configured plugin that answered the metadata handshake.
+type doctorPlugin struct {
+	Name       string `json:"name"`
+	Version    string `json:"version,omitempty"`
+	Hooks      int    `json:"hooks"`
+	Persistent bool   `json:"persistent"`
+}
+
+// doctorCacheStatus reports whether builds would use the cache at root, and
+// why not (or that it does not exist yet), without changing anything.
+//
+// utils.CacheDisabled answers the same question but creates the root as a
+// side effect, which a diagnostic command must not do: doctor run in a
+// sandbox, a container or on a read-only home left a cache directory behind
+// (or failed to) just by looking. This applies the same rules to what is on
+// disk: the explicit opt-out, then a directory this user owns that no one
+// else can write to.
+func doctorCacheStatus(root string) (disabled bool, status string) {
+	if utils.CacheOptedOut() {
+		return true, "MDPRESS_DISABLE_CACHE is set"
+	}
+	if root == "" {
+		return true, "no cache directory could be determined"
+	}
+	info, err := os.Stat(root)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, "not created yet; the first build creates it"
+	case err != nil:
+		return true, "cannot be inspected: " + err.Error()
+	case !info.IsDir():
+		return true, "is not a directory"
+	}
+	if uid, ok := fileOwnerUID(info); ok {
+		if self := os.Getuid(); self >= 0 && uid != uint64(self) {
+			return true, "is owned by another user"
+		}
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
+		return true, "is writable by other users"
+	}
+	return false, ""
+}
+
+// fileOwnerUID returns the uid owning info, read from the syscall.Stat_t
+// behind FileInfo.Sys() on Unix. Windows has no uid, so ok is false there.
+func fileOwnerUID(info os.FileInfo) (uint64, bool) {
+	sys := info.Sys()
+	if sys == nil {
+		return 0, false
+	}
+	value := reflect.Indirect(reflect.ValueOf(sys))
+	if value.Kind() != reflect.Struct {
+		return 0, false
+	}
+	field := value.FieldByName("Uid")
+	if !field.IsValid() || !field.CanUint() {
+		return 0, false
+	}
+	return field.Uint(), true
 }
 
 func isExecutable(mode os.FileMode) bool {
@@ -669,24 +759,38 @@ func isPluginExecutable(path string, mode os.FileMode) bool {
 	return isExecutable(mode)
 }
 
-// checkPlantUML reports that PlantUML blocks are published as plain code.
+// checkPlantUML reports what will render the project's PlantUML blocks.
 //
-// mdpress ships a PlantUML renderer that no production path constructs — the
-// package is not linked into the binary — so a ```plantuml fence renders as a
-// code block. This check used to probe for Java, PLANTUML_JAR and the plantuml
-// command and tell the user to `brew install plantuml`, which meant they could
-// install the toolchain, write diagrams, and only discover from the finished
-// artifact that nothing had been drawn.
-func checkPlantUML(targetDir string, report *doctorReport) {
+// It runs the same discovery as the build (plantuml.server, plantuml.jar,
+// PLANTUML_JAR, then `plantuml` on PATH), so doctor's answer is the build's
+// answer: a local renderer, a configured server — which receives the diagram
+// source, so doctor says so — or nothing, in which case the blocks are
+// published as code and doctor prints the build's warning.
+func checkPlantUML(targetDir string, cfg *config.BookConfig, report *doctorReport) {
 	if !hasPlantUMLBlocks(targetDir) {
 		return
 	}
 	report.PlantUMLNeeded = true
-	utils.Warning("PlantUML blocks found — mdpress publishes them as plain code, not diagrams")
-	report.Warnings = append(report.Warnings,
-		"PlantUML blocks are published as plain code; mdpress does not render PlantUML")
-	fmt.Println("    Pre-render the diagrams and reference the images instead, or use ```mermaid,")
-	fmt.Println("    which mdpress does render.")
+	if cfg == nil {
+		cfg = config.DefaultConfig()
+	}
+	r := plantuml.New(plantUMLOptions(cfg))
+	switch r.Backend() {
+	case plantuml.BackendLocal:
+		report.PlantUMLRenderer = r.Describe()
+		utils.Success("PlantUML diagrams will be rendered locally with %s", r.Describe())
+	case plantuml.BackendServer:
+		report.PlantUMLRenderer = r.Describe()
+		utils.Success("PlantUML diagrams will be rendered by %s", r.Describe())
+		fmt.Println("    The server receives the source of every diagram; remove plantuml.server")
+		fmt.Println("    to render locally instead.")
+	default:
+		utils.Warning("PlantUML blocks found but no renderer is available — they are published as code blocks")
+		fmt.Printf("    %s\n", r.Reason())
+		fmt.Printf("    To render them, %s\n", plantuml.InstallHint)
+		// doctor only detects that blocks exist, so the warning has no count.
+		report.Warnings = append(report.Warnings, plantUMLUnavailableMessage(0, r.Reason()))
+	}
 }
 
 // hasPlantUMLBlocks checks if any markdown files in the directory contain plantuml code blocks.
@@ -820,6 +924,9 @@ func renderDoctorMarkdown(report doctorReport) string {
 	if report.CacheDir != "" {
 		fmt.Fprintf(&b, "- Cache dir: %s\n", report.CacheDir)
 	}
+	if report.CacheStatus != "" {
+		fmt.Fprintf(&b, "- Cache status: %s\n", report.CacheStatus)
+	}
 	fmt.Fprintf(&b, "- Chromium available: %t\n", report.ChromiumAvailable)
 	fmt.Fprintf(&b, "- Typst available: %t\n", report.TypstAvailable)
 	if report.TypstVersion != "" {
@@ -832,10 +939,20 @@ func renderDoctorMarkdown(report doctorReport) string {
 		fmt.Fprintf(&b, "- Disk space available: %.2f GB\n", report.DiskSpaceGB)
 	}
 	fmt.Fprintf(&b, "- Disk space OK: %t\n", report.DiskSpaceOK)
-	fmt.Fprintf(&b, "- PlantUML blocks present (published as plain code): %t\n", report.PlantUMLNeeded)
+	fmt.Fprintf(&b, "- PlantUML blocks present: %t\n", report.PlantUMLNeeded)
+	if report.PlantUMLNeeded {
+		renderer := report.PlantUMLRenderer
+		if renderer == "" {
+			renderer = "none (published as code blocks)"
+		}
+		fmt.Fprintf(&b, "- PlantUML renderer: %s\n", renderer)
+	}
 	fmt.Fprintf(&b, "- Plugins valid: %t\n", report.PluginsValid)
 	if report.PluginCount > 0 {
 		fmt.Fprintf(&b, "- Plugin count: %d\n", report.PluginCount)
+	}
+	for _, p := range report.Plugins {
+		fmt.Fprintf(&b, "- Plugin %q: version %s, %d hook(s), persistent mode: %t\n", p.Name, p.Version, p.Hooks, p.Persistent)
 	}
 	fmt.Fprintf(&b, "- book.yaml found: %t\n", report.BookYAMLFound)
 	fmt.Fprintf(&b, "- SUMMARY.md found: %t\n", report.SummaryFound)

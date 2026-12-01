@@ -3,6 +3,7 @@ package typst
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,6 +43,9 @@ type TypstTemplateData struct {
 	// by renderTypstDocument so the template never interpolates a raw CSS
 	// font stack (which is invalid Typst).
 	FontLine string
+	// Leading is the Typst paragraph leading that yields LineHeight; it is
+	// computed by renderTypstDocument.
+	Leading string
 	// DocumentLine is the fully-rendered Typst "#set document(...)" call
 	// (including a trailing newline), or empty when there is no metadata to
 	// record. Typst maps it onto the PDF document information dictionary.
@@ -67,7 +71,7 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
   lang: "{{ .Language }}",
 )
 
-#set par(leading: {{ .LineHeight }}em)
+#set par(leading: {{ .Leading }})
 
 // Heading styles
 #set heading(numbering: "1.1.1")
@@ -85,9 +89,13 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
   radius: 2pt,
 )
 
-// Title and metadata
+// Table header row, as in the HTML output
+#show table.cell.where(y: 0): strong
+
+// Title and metadata. The title is set as text, not as a heading: a heading
+// would be numbered "1" and listed in the outline as if it were a chapter.
 #align(center)[
-  = {{ .Title }}
+  #text(size: 2em, weight: "bold")[{{ .Title }}]
 
   {{ if .Subtitle }}#emph[{{ .Subtitle }}]{{ end }}
 
@@ -101,8 +109,9 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
 #pagebreak()
 
 // Table of contents
+// The title is left to Typst, which words it in the language of the document
+// ("Contents", "目录", "目次", "Table des matières", …).
 #outline(
-  title: "Contents",
   depth: 3,
 )
 
@@ -112,45 +121,23 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
 __MDPRESS_CONTENT_PLACEHOLDER__
 `
 
-// typstTextReplacer escapes Typst control characters in user-supplied metadata
-// to prevent code injection via fields like Title or Author.
-// It also strips Go template delimiters to prevent text/template injection,
-// and replaces newlines with spaces to prevent breaking heading syntax.
-var typstTextReplacer = strings.NewReplacer(
-	"\\", "\\\\",
-	"#", "\\#",
-	"$", "\\$",
-	"=", "\\=",
-	"@", "\\@",
-	"<", "\\<",
-	">", "\\>",
-	"_", "\\_",
-	"*", "\\*",
-	"\n", " ",
-	"\r", " ",
-	"{{", "",
-	"}}", "",
-)
-
+// sanitizeTypstText escapes user-supplied metadata (title, author, ...) for the
+// markup positions of the template, with the same escaping the converter gives
+// body text: every Typst markup character is backslash-escaped, so a title like
+// "C++ // Go" neither swallows the rest of the title block into a comment nor
+// injects code. Line breaks become spaces so a value cannot end the heading it
+// sits in. The values need no protection from text/template itself: they are
+// data passed to Execute, never parsed as template source.
 func sanitizeTypstText(s string) string {
-	return typstTextReplacer.Replace(s)
+	return escapeTypstText(s)
 }
 
-// typstStringLiteralReplacer escapes a value for use inside a Typst double-quoted
-// string. Markup escaping (sanitizeTypstText) must not be used there: inside a
-// string literal a "\#" would show up verbatim in the PDF metadata.
-var typstStringLiteralReplacer = strings.NewReplacer(
-	"\\", "\\\\",
-	`"`, `\"`,
-	"\n", " ",
-	"\r", " ",
-	"{{", "",
-	"}}", "",
-)
-
-// typstStringLiteral quotes s as a Typst string literal.
+// typstStringLiteral quotes s as a Typst string literal for the template's
+// code positions (the PDF document information). Markup escaping must not be
+// used there: inside a string literal a "\#" would show up verbatim in the PDF
+// metadata. Line breaks become spaces, since metadata fields are single lines.
 func typstStringLiteral(s string) string {
-	return `"` + typstStringLiteralReplacer.Replace(s) + `"`
+	return typstString(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s))
 }
 
 // buildDocumentLine renders the "#set document(...)" call that gives the PDF its
@@ -216,11 +203,14 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 
 	// Sanitize user-supplied metadata to prevent Typst injection.
 	data.Title = sanitizeTypstText(data.Title)
-	data.Subtitle = sanitizeTypstText(data.Subtitle)
+	// The subtitle opens a content block, where "1." would start a list.
+	data.Subtitle = escapeEnumMarker(sanitizeTypstText(data.Subtitle))
 	data.Author = sanitizeTypstText(data.Author)
 	data.Version = sanitizeTypstText(data.Version)
 	data.Date = sanitizeTypstText(data.Date)
-	data.Language = sanitizeTypstText(data.Language)
+	// The language sits inside the template's string literal.
+	lang := typstStringLiteral(data.Language)
+	data.Language = lang[1 : len(lang)-1]
 
 	// Sanitize dimension fields against Typst code injection.
 	data.PageWidth = sanitizeDimension(data.PageWidth, "210mm")
@@ -240,6 +230,7 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 	if data.LineHeight < 0.5 || data.LineHeight > 5.0 {
 		data.LineHeight = 1.6
 	}
+	data.Leading = typstLeading(data.LineHeight)
 
 	// Save content before template execution — it is injected via string
 	// replacement afterwards to avoid text/template interpreting any
@@ -260,6 +251,24 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 	// Inject the body content safely outside the template engine.
 	result := strings.Replace(buf.String(), contentPlaceholder, content, 1)
 	return result, nil
+}
+
+// typstCapHeight approximates the height, in em, of the line box Typst
+// measures leading from: by default a line's box runs from the baseline to
+// the cap height.
+const typstCapHeight = 0.7
+
+// typstLeading converts a line height — CSS's line-height, the distance from
+// one baseline to the next as a multiple of the font size, which is what the
+// theme specifies — to Typst's paragraph leading, the gap between one line's
+// box and the next. Using the line height itself as the leading, as the
+// template used to, spaced a theme's 1.6 lines about 2.3em apart.
+func typstLeading(lineHeight float64) string {
+	leading := lineHeight - typstCapHeight
+	if leading < 0.2 {
+		leading = 0.2
+	}
+	return strconv.FormatFloat(math.Round(leading*100)/100, 'f', -1, 64) + "em"
 }
 
 // writeTypstFile writes Typst content to a file.

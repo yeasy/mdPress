@@ -43,6 +43,7 @@ var bookConfigTopLevelKeys = map[string]bool{
 	"style":    true,
 	"output":   true,
 	"markdown": true,
+	"plantuml": true,
 }
 
 // collectDocFiles returns every Markdown file that ships as user-facing

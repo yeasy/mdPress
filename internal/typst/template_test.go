@@ -34,10 +34,10 @@ func TestRenderTypstDocument_BasicMetadata(t *testing.T) {
 				LineHeight:   1.5,
 			},
 			shouldContain: []string{
-				"= Test Title",
+				`#text(size: 2em, weight: "bold")[Test Title]`,
 				"Test Subtitle",
 				"John Doe",
-				"2026-03-21",
+				`2026\-03\-21`, // escaped: the date is set as markup
 				"Version 1.0.0",
 				"= Introduction",
 				"width: 210mm",
@@ -62,7 +62,7 @@ func TestRenderTypstDocument_BasicMetadata(t *testing.T) {
 				LineHeight:   1.5,
 			},
 			shouldContain: []string{
-				"= Minimal",
+				`#text(size: 2em, weight: "bold")[Minimal]`,
 				"Hello world",
 			},
 		},
@@ -86,7 +86,7 @@ func TestRenderTypstDocument_BasicMetadata(t *testing.T) {
 				LineHeight:   1.5,
 			},
 			shouldContain: []string{
-				"= Only Title",
+				`#text(size: 2em, weight: "bold")[Only Title]`,
 				"Body",
 			},
 		},
@@ -481,11 +481,21 @@ func TestSanitizeTypstText(t *testing.T) {
 		{"greater than escaped", "a>b", `a\>b`},
 		{"underscore escaped", "_italic_", `\_italic\_`},
 		{"asterisk escaped", "**bold**", `\*\*bold\*\*`},
-		{"go template open stripped", "{{inject}}", "inject"},
-		{"go template close stripped", "prefix}}", "prefix"},
+		// Values are Execute data, never template source: braces are text.
+		{"go template braces kept", "{{inject}}", "{{inject}}"},
 		{"empty string", "", ""},
-		{"injection attempt stripped", "{{#import bad}}", `\#import bad`},
+		{"code injection escaped", "#import \"bad\"", `\#import "bad"`},
 		{"multiple specials", "#$@", `\#\$\@`},
+		// Each of these used to reach Typst unescaped: "//" and "/*" opened a
+		// comment that swallowed the rest of the title block (including the
+		// closing bracket), "~" became a non-breaking space, "]" closed the
+		// title block early.
+		{"line comment", "C++ // Go", `C\+\+ \/\/ Go`},
+		{"block comment", "src/*.go", `src\/\*.go`},
+		{"tilde", "~/notes", `\~\/notes`},
+		{"brackets", "[draft] v2]", `\[draft\] v2\]`},
+		{"dashes", "a -- b", `a \-\- b`},
+		{"backtick", "`x`", "\\`x\\`"},
 		{"newline replaced with space", "Line1\nLine2", "Line1 Line2"},
 		{"carriage return replaced with space", "Line1\rLine2", "Line1 Line2"},
 		{"crlf replaced with spaces", "Line1\r\nLine2", "Line1  Line2"},
@@ -597,5 +607,20 @@ func TestRenderTypstDocument_LineHeight(t *testing.T) {
 				t.Error("Expected title in output")
 			}
 		})
+	}
+}
+
+// The theme's line height is CSS's (baseline to baseline); Typst's leading is
+// the gap between line boxes. Passing one as the other spaced lines — and
+// the rows of an aligned equation — about 2.3em apart.
+func TestRenderTypstDocumentLeadingFromLineHeight(t *testing.T) {
+	for lineHeight, want := range map[float64]string{1.6: "0.9em", 1.5: "0.8em", 1.2: "0.5em", 0.6: "0.2em", 9: "0.9em"} {
+		out, err := renderTypstDocument(TypstTemplateData{Content: "Body", LineHeight: lineHeight})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line := "#set par(leading: " + want + ")"; !strings.Contains(out, line) {
+			t.Errorf("line height %v: document lacks %q", lineHeight, line)
+		}
 	}
 }

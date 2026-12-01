@@ -175,12 +175,12 @@ func TestSiteMutedTextMeetsAA(t *testing.T) {
 		{".search-result-path", lightPage},
 		{".search-empty", lightPage},
 		{".search-footer", lightPage},
-		{"html.dark .bc-sep", darkPage},
-		{"html.dark .page-meta, html.dark .build-meta", darkPage},
-		{"html.dark .page-toc-nav a", darkPage},
-		{"html.dark .search-result-path", darkPage},
-		{"html.dark .search-empty", darkPage},
-		{"html.dark .search-status", darkPage},
+		{"html[data-theme=\"dark\"] .bc-sep", darkPage},
+		{"html[data-theme=\"dark\"] .page-meta, html[data-theme=\"dark\"] .build-meta", darkPage},
+		{"html[data-theme=\"dark\"] .page-toc-nav a", darkPage},
+		{"html[data-theme=\"dark\"] .search-result-path", darkPage},
+		{"html[data-theme=\"dark\"] .search-empty", darkPage},
+		{"html[data-theme=\"dark\"] .search-status", darkPage},
 	}
 
 	for _, tc := range cases {

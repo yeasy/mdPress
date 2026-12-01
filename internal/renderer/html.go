@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -62,6 +64,10 @@ type templateData struct {
 	FooterText       string
 	Watermark        string
 	WatermarkOpacity float64
+	// NeedsMermaid is set when a diagram was left for the browser to draw
+	// (build-time rendering was unavailable or rejected it); only then does
+	// the document load the Mermaid script.
+	NeedsMermaid bool
 }
 
 type templateChapter struct {
@@ -75,10 +81,7 @@ func NewHTMLRenderer(cfg *config.BookConfig, thm *theme.Theme) (*HTMLRenderer, e
 	if cfg == nil {
 		return nil, errors.New("config must not be nil")
 	}
-	// Substitute CDN URL placeholders so the template does not need to import
-	// the utils package at template execution time.
-	resolvedTemplate := utils.ResolveCDNPlaceholders(htmlTemplate)
-	tmpl, err := template.New("book").Parse(resolvedTemplate)
+	tmpl, err := newPDFTemplate(utils.ResolveCDNPlaceholders)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse HTML template: %w", err)
 	}
@@ -112,15 +115,44 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 
 	// Convert chapter data.
-	chapters := make([]templateChapter, len(parts.ChaptersHTML))
+	contents := make([]string, len(parts.ChaptersHTML))
 	for i, ch := range parts.ChaptersHTML {
 		namespacer.MarkChapter(ch.ID)
-		content, _ := namespacer.Rewrite(ch.ID, ch.Content)
+		contents[i], _ = namespacer.Rewrite(ch.ID, ch.Content)
+	}
+	// Cross-chapter links can only be resolved once every chapter's ids are
+	// known: a link may point forward into a chapter not yet namespaced.
+	chapters := make([]templateChapter, len(parts.ChaptersHTML))
+	var mathMarkup strings.Builder
+	for i, ch := range parts.ChaptersHTML {
+		content := namespacer.ResolveLinks(contents[i])
+		// Typeset math now, in Go, the way the ePub and single-file HTML do.
+		// The PDF used to fetch KaTeX from a CDN at print time, without an
+		// integrity check, and Chrome was never told to wait for it: a slow
+		// network printed raw LaTeX with no warning at all.
+		if strings.Contains(content, `class="math math-`) {
+			rendered, mathErrs := katex.RenderMathSpans(content)
+			for _, mathErr := range mathErrs {
+				slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
+					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
+			}
+			content = rendered
+			mathMarkup.WriteString(content)
+		}
 		chapters[i] = templateChapter{
 			Title:   ch.Title,
 			ID:      ch.ID,
 			Content: template.HTML(content),
 		}
+	}
+	// The KaTeX stylesheet carries its fonts as data URIs, so only a book
+	// with a formula pays for it.
+	if mathMarkup.Len() > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
+		if err != nil {
+			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
+		}
+		fullCSS = mathCSS + "\n" + fullCSS
 	}
 	tocHTML := namespacer.RemapTOC(parts.TOCHTML, r.config.Output.TOCMaxDepth)
 
@@ -148,6 +180,7 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 		FooterText:       footerText,
 		Watermark:        r.config.Output.Watermark,
 		WatermarkOpacity: opacity,
+		NeedsMermaid:     chaptersNeedMermaid(parts.ChaptersHTML),
 	}
 
 	var result strings.Builder
@@ -275,4 +308,15 @@ func printableImageHeightMM(pageSize string, margins pageMargins) float64 {
 		h = minH
 	}
 	return h
+}
+
+// chaptersNeedMermaid reports whether any chapter still holds a Mermaid source
+// block for the client-side loader; diagrams drawn at build time do not.
+func chaptersNeedMermaid(chapters []ChapterHTML) bool {
+	for _, ch := range chapters {
+		if markdown.NeedsMermaid(ch.Content) {
+			return true
+		}
+	}
+	return false
 }

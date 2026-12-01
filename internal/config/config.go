@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,6 +55,8 @@ type BookConfig struct {
 	Style    StyleConfig    `yaml:"style"`
 	Output   OutputConfig   `yaml:"output"`
 	Markdown MarkdownConfig `yaml:"markdown"`
+	// PlantUML controls how ```plantuml blocks are rendered.
+	PlantUML PlantUMLConfig `yaml:"plantuml"`
 	// Plugins lists the plugins to run during the build, in declaration order.
 	Plugins []PluginConfig `yaml:"plugins"`
 	// Variables are user-defined template variables, usable in Markdown as
@@ -66,6 +69,13 @@ type BookConfig struct {
 
 	// baseDir is the directory that contains the config file.
 	baseDir string `yaml:"-"`
+	// summaryFile and readmeFile locate the table of contents and the README
+	// when book.json renames or relocates them (structure.summary,
+	// structure.readme, root); empty means the defaults in baseDir.
+	// summaryExplicit records that the author named the summary file.
+	summaryFile     string `yaml:"-"`
+	readmeFile      string `yaml:"-"`
+	summaryExplicit bool   `yaml:"-"`
 
 	// setKeys holds the dotted paths the project's own config actually
 	// contained, so "the user chose this" can be told apart from "this is
@@ -96,6 +106,33 @@ type MarkdownConfig struct {
 	// AllowHTML controls whether raw HTML written in Markdown reaches the
 	// output. A nil pointer means "not configured" and keeps the default.
 	AllowHTML *bool `yaml:"allow_html"`
+}
+
+// PlantUMLConfig controls build-time rendering of ```plantuml blocks.
+//
+// Diagrams are rendered by a local PlantUML installation by default, so their
+// source never leaves the machine. A server is used only when one is named
+// here, because the server receives every diagram's source.
+type PlantUMLConfig struct {
+	// Server is the base URL of a PlantUML server, e.g.
+	// "http://localhost:8080" for the plantuml/plantuml-server Docker image.
+	// Empty (the default) disables remote rendering. When set, it is used
+	// instead of a local installation.
+	Server string `yaml:"server"`
+	// Jar is the path to plantuml.jar (relative to book.yaml), run with
+	// `java -jar`. Empty falls back to the PLANTUML_JAR environment variable,
+	// then to the `plantuml` command on PATH.
+	Jar string `yaml:"jar"`
+}
+
+// PlantUMLJarPath returns plantuml.jar resolved against the project
+// directory, or "" when it is not configured.
+func (c *BookConfig) PlantUMLJarPath() string {
+	jar := strings.TrimSpace(c.PlantUML.Jar)
+	if jar == "" {
+		return ""
+	}
+	return c.ResolvePath(jar)
 }
 
 // AllowRawHTML reports whether raw HTML embedded in Markdown should be
@@ -349,27 +386,20 @@ func Load(path string) (*BookConfig, error) {
 		return nil, fmt.Errorf("config file exceeds size limit during read (%d bytes; max %d)", len(data), maxConfigSize)
 	}
 
-	cfg := DefaultConfig()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
+	cfg, unknown, err := decodeConfig(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse config file: %w (check the YAML syntax in %s)", err, path)
 	}
-	// Remember which keys the document actually carried. Unmarshalling happens
-	// over DefaultConfig, so afterwards nothing in cfg can tell a value the
-	// user wrote from one mdpress supplied; every later "did they configure
-	// this?" decision reads cfg.IsSet instead.
-	cfg.setKeys = collectSetKeys(data)
 	// A key mdpress does not recognize is almost always a typo or wrong
 	// nesting, and silently dropping it is the worst outcome: the user edits
 	// book.yaml, rebuilds, sees no change, and has nothing to go on. Report it
 	// as a warning rather than an error so an unknown key never breaks a build
 	// that used to work.
-	if unknown := FindUnknownKeys(data); len(unknown) > 0 {
-		for _, key := range unknown {
-			slog.Warn("unknown key in config file; it will be ignored",
-				slog.String("config", path),
-				slog.String("key", key.Path),
-				slog.String("hint", key.Hint()))
-		}
+	for _, key := range unknown {
+		slog.Warn("unknown key in config file; it will be ignored",
+			slog.String("config", path),
+			slog.String("key", key.Path),
+			slog.String("hint", key.Hint()))
 	}
 
 	// Resolve the config base directory.
@@ -411,19 +441,48 @@ func (c *BookConfig) SetBaseDir(dir string) {
 	c.baseDir = dir
 }
 
+// decodeConfig parses a book.yaml document once and reads everything Load
+// needs from the one node tree: the config itself (decoded over
+// DefaultConfig), which keys the document actually carried, and the keys
+// mdpress does not recognize.
+func decodeConfig(data []byte) (*BookConfig, []UnknownKey, error) {
+	doc, err := parseYAMLDocument(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg := DefaultConfig()
+	if resolveYAMLNode(doc) == nil {
+		return cfg, nil, nil // an empty document configures nothing
+	}
+	if err := doc.Decode(cfg); err != nil {
+		return nil, nil, err
+	}
+	// Remember which keys the document actually carried. Decoding happens
+	// over DefaultConfig, so afterwards nothing in cfg can tell a value the
+	// user wrote from one mdpress supplied; every later "did they configure
+	// this?" decision reads cfg.IsSet instead.
+	cfg.setKeys = collectSetKeys(doc)
+	return cfg, findUnknownKeys(doc), nil
+}
+
 // detectAuxFiles auto-detects GLOSSARY.md and LANGS.md in the base directory
-// and sets the corresponding config fields if the files exist.
+// and sets the corresponding config fields if the files exist. A file already
+// chosen (book.json's structure.glossary / structure.languages) is kept.
 func (c *BookConfig) detectAuxFiles() {
 	if c.baseDir == "" {
 		return
 	}
-	glossaryPath := filepath.Join(c.baseDir, "GLOSSARY.md")
-	if _, err := os.Stat(glossaryPath); err == nil {
-		c.GlossaryFile = glossaryPath
+	if c.GlossaryFile == "" {
+		glossaryPath := filepath.Join(c.baseDir, "GLOSSARY.md")
+		if _, err := os.Stat(glossaryPath); err == nil {
+			c.GlossaryFile = glossaryPath
+		}
 	}
-	langsPath := filepath.Join(c.baseDir, "LANGS.md")
-	if _, err := os.Stat(langsPath); err == nil {
-		c.LangsFile = langsPath
+	if c.LangsFile == "" {
+		langsPath := filepath.Join(c.baseDir, "LANGS.md")
+		if _, err := os.Stat(langsPath); err == nil {
+			c.LangsFile = langsPath
+		}
 	}
 }
 
@@ -575,6 +634,12 @@ func (c *BookConfig) Validate() error {
 		}
 		if _, err := utils.SafeJoin(c.baseDir, ref.value); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", ref.key, err))
+		}
+	}
+
+	if server := strings.TrimSpace(c.PlantUML.Server); server != "" {
+		if u, err := url.Parse(server); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("plantuml.server %q must be an http:// or https:// URL", server))
 		}
 	}
 

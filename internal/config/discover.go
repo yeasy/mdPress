@@ -63,23 +63,40 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		}
 	}
 
-	// Priority 3: load SUMMARY.md (can coexist with book.json).
+	// Priority 3: load SUMMARY.md (can coexist with book.json). book.json may
+	// move the book's content into a subdirectory ("root") and rename the
+	// summary and README ("structure"); LoadBookJSON resolved both.
+	contentDir := absDir
 	summaryPath := filepath.Join(absDir, "SUMMARY.md")
-	if _, err := os.Stat(summaryPath); err == nil {
+	readmePath := filepath.Join(absDir, "README.md")
+	if cfg != nil {
+		contentDir = cfg.baseDir
+		if cfg.summaryFile != "" {
+			summaryPath = cfg.summaryFile
+		}
+		if cfg.readmeFile != "" {
+			readmePath = cfg.readmeFile
+		}
+	}
+	summaryName := filepath.Base(summaryPath)
+	_, summaryErr := os.Stat(summaryPath)
+	if summaryErr != nil && cfg != nil && cfg.summaryExplicit {
+		return nil, fmt.Errorf("book.json structure.summary names %s, which does not exist", summaryPath)
+	}
+	if summaryErr == nil {
 		chapters, err := ParseSummary(summaryPath)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
+			return nil, fmt.Errorf("failed to parse %s: %w", summaryName, err)
 		}
 		// If we have chapters from SUMMARY.md, use them
 		if len(chapters) > 0 {
 			if cfg == nil {
 				cfg = DefaultConfig()
 			}
-			cfg.baseDir = absDir
+			cfg.baseDir = contentDir
 			cfg.Chapters = chapters
 
 			// Extract rich metadata from README.md.
-			readmePath := filepath.Join(absDir, "README.md")
 			meta := ExtractReadmeMetadata(ctx, readmePath)
 			if cfg.Book.Title == "" || cfg.Book.Title == DefaultBookTitle {
 				if meta.Title != "" {
@@ -122,7 +139,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			cfg.detectAuxFiles()
 
 			if err := cfg.Validate(); err != nil {
-				return nil, fmt.Errorf("SUMMARY.md config validation failed: %w", err)
+				return nil, fmt.Errorf("%s config validation failed: %w", summaryName, err)
 			}
 			return cfg, nil
 		}
@@ -322,17 +339,27 @@ func fileNameToTitle(path string) string {
 	return name
 }
 
+// gitCommand builds a git command scoped to dir, with the repository-selecting
+// environment variables cleared so "-C <dir>" is authoritative. A caller such
+// as a git pre-commit hook exports GIT_DIR, which silently overrides "-C" and
+// would make these helpers report the hook's repository instead of the book's.
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	// Prefix with "./" to prevent a directory named "-foo" from being
+	// interpreted as a git flag.
+	full := append([]string{"-C", safeDirArg(dir)}, args...)
+	cmd := exec.CommandContext(ctx, "git", full...) //nolint:gosec // args are fixed literals plus a sanitized dir
+	cmd.Env = utils.SanitizedGitEnv()
+	return cmd
+}
+
 // gitLatestTag returns the latest semver-like git tag (e.g. "v1.7.0" → "1.7.0"),
 // or an empty string when git is unavailable or no tags exist.
 func gitLatestTag(ctx context.Context, dir string) string {
 	// Enforce a short timeout to prevent blocking on SSH passphrase prompts etc.
 	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
 	defer cancel()
-	// Prefix with "./" to prevent a directory named "-foo" from being
-	// interpreted as a git flag.
-	dir = safeDirArg(dir)
 	// Use describe to find the most recent tag reachable from HEAD.
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "describe", "--tags", "--abbrev=0").Output()
+	out, err := gitCommand(ctx, dir, "describe", "--tags", "--abbrev=0").Output()
 	if err != nil {
 		return ""
 	}
@@ -346,8 +373,7 @@ func gitLatestTag(ctx context.Context, dir string) string {
 func gitConfigAuthor(ctx context.Context, dir string) string {
 	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
 	defer cancel()
-	dir = safeDirArg(dir)
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "config", "user.name").Output()
+	out, err := gitCommand(ctx, dir, "config", "user.name").Output()
 	if err != nil {
 		return ""
 	}
@@ -360,8 +386,7 @@ func gitConfigAuthor(ctx context.Context, dir string) string {
 func gitRemoteOwner(ctx context.Context, dir string) string {
 	ctx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
 	defer cancel()
-	dir = safeDirArg(dir)
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "remote", "get-url", "origin").Output()
+	out, err := gitCommand(ctx, dir, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return ""
 	}

@@ -162,7 +162,7 @@ https://docs.example.com/en/
 https://docs.example.com/zh/
 ```
 
-The switcher at the root is a real `index.html`, so a web server serves it without extra configuration. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
+The switcher at the root is a real `index.html`, so a web server serves it without extra configuration. After a moment it redirects to the first language's site, or to its single-file HTML when no site was built; every output of every language stays linked from it. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
 
 ## Troubleshooting
 

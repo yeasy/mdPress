@@ -58,7 +58,7 @@ func TestNewHTMLRenderer_NilTheme(t *testing.T) {
 // TestNewHTMLRenderer_InvalidTemplate tests handling of invalid template
 func TestNewHTMLRenderer_InvalidTemplate(t *testing.T) {
 	// This test verifies that the template parsing works
-	// The actual template is in htmlTemplate string
+	// The template is assets/pdf.html.tmpl with its pdf.css partial.
 	cfg := newTestConfig()
 	thm := newTestTheme(t)
 

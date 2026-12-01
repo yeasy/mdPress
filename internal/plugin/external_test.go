@@ -18,7 +18,7 @@ import (
 func stubMetaQueries(t *testing.T) {
 	t.Helper()
 	origMeta, origHooks := pluginMetaQueryFn, pluginHooksQueryFn
-	pluginMetaQueryFn = func(string) (string, string) { return "0.1.0", "" }
+	pluginMetaQueryFn = func(string) pluginInfo { return pluginInfo{Version: "0.1.0"} }
 	pluginHooksQueryFn = func(string) []Phase { return allPhases() }
 	t.Cleanup(func() {
 		pluginMetaQueryFn = origMeta

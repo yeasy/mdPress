@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/pdf"
+
 	"github.com/spf13/cobra"
 
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -25,7 +27,7 @@ var cacheCmd = &cobra.Command{
 
 Subcommands:
   cache info   Show the cache location, entry count, and size
-  cache clear  Delete every cached entry
+  cache clear  Delete mdpress's cached entries
 
 mdpress caches parsed chapters (and other build intermediates) under a runtime
 cache directory so unchanged chapters are not re-rendered. Entries unused for
@@ -62,8 +64,15 @@ var cacheInfoCmd = &cobra.Command{
 
 var cacheClearCmd = &cobra.Command{
 	Use:   "clear",
-	Short: "Delete every cached entry",
-	Args:  cobra.NoArgs,
+	Short: "Delete mdpress's cached entries",
+	Long: `Delete the entries mdpress keeps in its cache directory.
+
+Only mdpress's own subdirectories (parsed-chapters, images, chrome-runtime,
+plantuml, mermaid, pdf-toc-pages) are deleted, and the cache directory itself is removed once it is empty. If the
+directory is not tagged as an mdpress cache (CACHEDIR.TAG) and holds anything
+mdpress did not create (say --cache-dir points at a book project, or at a shared
+directory such as ~/.cache), nothing is deleted and the command fails.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return executeCacheClear(utils.CacheRootDir())
 	},
@@ -161,11 +170,20 @@ func executeCacheInfo(root string) error {
 	fmt.Println()
 	fmt.Printf("  Location: %s\n", root)
 
-	if utils.CacheDisabled() {
+	// Inspecting the cache must not change it. utils.CacheDisabled() creates a
+	// missing cache root (it vets the directory by making it), so consult it
+	// only once the root is known to exist; before that, the explicit opt-out
+	// is the only reason caching could be off.
+	_, statErr := os.Stat(root)
+	exists := statErr == nil
+	switch {
+	case utils.CacheOptedOut():
 		utils.Warning("Caching is disabled for this command (--no-cache / MDPRESS_DISABLE_CACHE)")
+	case exists && utils.CacheDisabled():
+		utils.Warning("Caching is disabled: the cache directory is not private to this user")
 	}
 
-	if _, err := os.Stat(root); os.IsNotExist(err) {
+	if os.IsNotExist(statErr) {
 		fmt.Println("  Entries:  0 (cache directory does not exist yet)")
 		return nil
 	}
@@ -199,18 +217,167 @@ func executeCacheInfo(root string) error {
 	return nil
 }
 
-func executeCacheClear(root string) error {
-	usage, err := measureCacheDir(root)
+// mdpressCacheSubdirs is every directory mdpress creates directly under the
+// cache root, current and legacy. `cache clear` deletes these and nothing else:
+//   - parsed-chapters: cmd/chapter_cache.go
+//   - images:          remote images downloaded for a build (pkg/utils/image.go,
+//     cmd/chapter_pipeline.go)
+//   - chrome-runtime:  per-run Chrome profiles for PDF output (internal/pdf)
+//   - plantuml:        rendered PlantUML diagrams (cmd/chapter_plantuml.go)
+//   - mermaid:         rendered Mermaid diagrams (cmd/chapter_mermaid.go)
+//   - pdf-toc-pages:   remembered PDF table-of-contents page numbers
+//     (internal/pdf/toc_cache.go)
+//   - build:           written by releases before v0.6.7; no longer created
+var mdpressCacheSubdirs = []string{"parsed-chapters", "images", "chrome-runtime", plantUMLCacheSubdir, mermaidCacheSubdir, pdf.TOCPageCacheSubdir, "build"}
+
+// cacheNeutralEntries are files the operating system drops into any directory
+// a file manager has opened. They are not evidence that someone else uses the
+// directory, and they do not keep an otherwise empty cache root alive.
+var cacheNeutralEntries = map[string]bool{
+	".DS_Store":   true,
+	"Thumbs.db":   true,
+	"desktop.ini": true,
+}
+
+func isMdpressCacheSubdir(name string) bool {
+	for _, sub := range mdpressCacheSubdirs {
+		if name == sub {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMdpressCacheTag reports whether root carries a CACHEDIR.TAG written by
+// mdpress: the spec's signature followed by a comment naming mdpress. A tag
+// from another tool marks someone else's cache, not ours.
+func hasMdpressCacheTag(root string) bool {
+	data, err := os.ReadFile(filepath.Join(root, utils.CacheDirTagName))
 	if err != nil {
-		return fmt.Errorf("failed to measure cache directory: %w", err)
+		return false
 	}
-	if err := os.RemoveAll(root); err != nil {
-		return fmt.Errorf("failed to remove cache directory %s: %w", root, err)
+	content := string(data)
+	return strings.HasPrefix(content, utils.CacheDirTagSignature) && strings.Contains(content, "mdpress")
+}
+
+// cacheRootContents splits a cache root's entries into what mdpress owns and
+// what it does not. An entry with a known subdirectory name only counts as
+// mdpress's when it is a real directory: a symlink or a file of that name was
+// put there by someone else.
+type cacheRootContents struct {
+	tagged  bool
+	owned   []string // mdpress subdirectories present under root
+	foreign []string // everything mdpress did not create
+}
+
+func inspectCacheRoot(root string) (cacheRootContents, error) {
+	var contents cacheRootContents
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return contents, err
 	}
+	contents.tagged = hasMdpressCacheTag(root)
+	for _, entry := range entries {
+		name := entry.Name()
+		switch {
+		case isMdpressCacheSubdir(name) && entry.IsDir():
+			contents.owned = append(contents.owned, name)
+		case name == utils.CacheDirTagName && contents.tagged, cacheNeutralEntries[name]:
+			// Neither ours to report nor someone else's.
+		default:
+			contents.foreign = append(contents.foreign, name)
+		}
+	}
+	return contents, nil
+}
+
+// executeCacheClear deletes mdpress's cache entries under root.
+//
+// root comes from --cache-dir or MDPRESS_CACHE_DIR and can be anything — the
+// book project (`--cache-dir .`), a shared directory such as ~/.cache, or the
+// home directory. This used to os.RemoveAll it. Now mdpress only deletes what
+// it can prove it created:
+//
+//   - only its own subdirectories (mdpressCacheSubdirs), never other entries;
+//   - only when the root is tagged as an mdpress cache or holds nothing but
+//     mdpress entries. An untagged root with anything else in it is refused
+//     outright, because a known name is not proof of ownership there: a book
+//     project has its own images/ directory;
+//   - the root itself only once it is empty apart from the tag and OS metadata.
+func executeCacheClear(root string) error {
+	contents, err := inspectCacheRoot(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			utils.Success("Cache is already empty: %s", root)
+			return nil
+		}
+		return fmt.Errorf("failed to read cache directory %s: %w", root, err)
+	}
+
+	if !contents.tagged && len(contents.foreign) > 0 {
+		return refuseForeignCacheRoot(root, contents.foreign)
+	}
+
+	var usage cacheUsage
+	for _, name := range contents.owned {
+		sub, err := measureCacheDir(filepath.Join(root, name))
+		if err != nil {
+			return fmt.Errorf("failed to measure cache directory: %w", err)
+		}
+		usage.Files += sub.Files
+		usage.Bytes += sub.Bytes
+	}
+	for _, name := range contents.owned {
+		dir := filepath.Join(root, name)
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("failed to remove cache directory %s: %w", dir, err)
+		}
+	}
+	if len(contents.foreign) == 0 {
+		removeEmptiedCacheRoot(root)
+	}
+
 	if usage.Files == 0 {
 		utils.Success("Cache is already empty: %s", root)
 		return nil
 	}
 	utils.Success("Cleared %d cache entries (%s) from %s", usage.Files, formatCacheSize(usage.Bytes), root)
 	return nil
+}
+
+// refuseForeignCacheRoot explains why an untagged cache root was left alone.
+func refuseForeignCacheRoot(root string, foreign []string) error {
+	sort.Strings(foreign)
+	shown := foreign
+	const maxShown = 5
+	more := ""
+	if len(shown) > maxShown {
+		more = fmt.Sprintf(", and %d more", len(shown)-maxShown)
+		shown = shown[:maxShown]
+	}
+	return fmt.Errorf("refusing to clear %s: it holds files mdpress did not create (%s%s)\n\n"+
+		"mdpress only clears a directory it can identify as its own cache. Point --cache-dir or\n"+
+		"MDPRESS_CACHE_DIR at a dedicated directory, or delete mdpress's subdirectories there\n"+
+		"yourself: %s",
+		root, strings.Join(shown, ", "), more, strings.Join(mdpressCacheSubdirs, ", "))
+}
+
+// removeEmptiedCacheRoot deletes root once nothing but the cache tag and OS
+// metadata remains. Best-effort: a root that cannot be removed is still a
+// cleared cache.
+func removeEmptiedCacheRoot(root string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != utils.CacheDirTagName && !cacheNeutralEntries[name] {
+			return
+		}
+	}
+	for _, entry := range entries {
+		_ = os.Remove(filepath.Join(root, entry.Name()))
+	}
+	_ = os.Remove(root)
 }

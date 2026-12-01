@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-07-23
+> Updated: 2026-11-28
 > Maintainer: mdPress product team
 
 ---
@@ -52,6 +52,11 @@ v0.7.15 ████████████████████████
 v0.8.0 ██████████████████████████████████████████ released (2026-07-23)
 v0.8.1 ██████████████████████████████████████████ released (2026-07-23)
 v0.8.2 ██████████████████████████████████████████ released (2026-07-24)
+v0.8.3 ██████████████████████████████████████████ released (2026-11-23)
+v0.8.4 ██████████████████████████████████████████ released (2026-11-23)
+v0.8.5 ██████████████████████████████████████████ released (2026-11-23)
+v0.9.0 ██████████████████████████████████████████ released (2026-11-28)
+v0.10.0 ██████████████████████████████████████████ released (2026-11-28)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1214,6 +1219,57 @@ v0.7.10 is a security and stability release. It hardens HTML/CSS escaping in the
 | `mdpress migrate` | Resolves GitBook `{{ book.x }}` variables instead of shipping literal text, and says so in its report |
 | Release safety | `make bump VERSION=x.y.z` replaces nine hand-edited files; the pipeline now downloads a published artifact and asserts it reports its own tag — the hole that shipped `<tag>+dirty` twice |
 | Docs match the binary | Removed keys that do not exist, corrected stale defaults, and documented every 0.8.0 feature the manual never mentioned, in both languages |
+
+---
+
+## v0.8.3 — Fourth-Audit Fixes, GitBook Math And A Clean Vulnerability Scan
+
+**Release date**: 2026-11-23
+**Theme**: a fourth audit across twelve expert lenses, every finding verified against a real build; inline math aligned with GitBook; every reachable vulnerability cleared
+
+### Changes
+
+| Change | Description |
+| --- | --- |
+| Inline math matches GitBook | A `$$...$$` that shares its line with text renders inline instead of splitting the sentence into display blocks; an escaped `\$` stays a literal dollar; KaTeX renders only the spans the Markdown stage marked, so prices in prose are never paired into formulas |
+| Offline math | ePub and portable HTML typeset formulas at build time and need no CDN or JavaScript |
+| Security | `golang.org/x/net` 0.62.0 and Go 1.26.11 (toolchain and Docker builder); `govulncheck` runs in CI and reports nothing reachable; every GitHub Action pinned to a commit SHA |
+| Performance | Site builds on books with images ~16x faster; peak memory on an image-heavy book from 5.38 GB to 38 MB |
+| Site and serve | Korean and French UI; `serve` previews the multi-language site; deleted chapters are removed from an existing output directory; social-share metadata; localized accessibility labels |
+| PDF and ePub | Contents keep SUMMARY part headings; code identifiers are no longer chopped mid-token; primary outputs are written atomically |
+| Migration and config | `migrate` converts `{% hint %}` blocks and accepts an array `author`; misplaced and misspelled config keys are reported with a suggestion |
+
+---
+
+## v0.8.4 — chromedp 0.24
+
+**Release date**: 2026-11-23
+**Theme**: move the Chrome driver to chromedp 0.24 with no change in output
+
+### Changes
+
+| Change | Description |
+| --- | --- |
+| chromedp 0.24 | The PDF printer and the Mermaid validator use chromedp's generic action API and typed protocol commands; a sample book prints page-for-page and text-for-text the same as before |
+| Dependencies | goldmark 1.8.7, `golang.org/x/net` 0.63.0, pflag 1.1.0 |
+
+---
+
+## v0.8.5 — CJK site typography
+
+Chinese, Japanese, and Korean site pages now use a shared ideographic width for prose and headings on wide screens. The release also updates cdproto to v0.160.6.
+
+---
+
+## v0.9.0 — Full audit, build-time diagrams and a complete Typst backend
+
+A whole-tree audit fixed 110 commits' worth of reproduced bugs across every output format. Typst now converts from the Markdown syntax tree, typesets LaTeX math natively and resolves links between chapters. PlantUML is rendered at build time, locally by default. The site and PDF typeset math at build time. `build`, `serve` and `validate` now share one project resolver and one chapter loader. The PDF of an image-heavy book builds 60× faster, and serve rebuilds 25× faster. Remote SVGs can no longer run script, and the preview server is hardened against DNS rebinding. See the CHANGELOG for the full list, including the upgrade notes on heading ids, glossary matching and dark-mode selectors.
+
+---
+
+## v0.10.0 — Self-contained diagrams and store-ready ePubs
+
+Mermaid diagrams are now rendered at build time to inline SVG in every format, using the Chrome mdPress already drives for PDFs, so a published book needs no CDN for diagrams and the ePub shows them instead of their source. Every ePub passes epubcheck, the validator bookstores run on upload: obsolete presentational HTML becomes CSS, unpackageable remote content becomes links, and links never point at missing anchors. CI runs a pinned epubcheck over a fixture book and both manuals. `validate` and the build now agree on what they report.
 
 ---
 

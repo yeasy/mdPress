@@ -120,6 +120,9 @@ edit docs/ARCHITECTURE_zh.md "document header" \
 	"s/^> 版本: v$old\$/> 版本: v$new/" \
 	"s/^> 更新日期: .*\$/> 更新日期: $date_today/"
 
+edit docs/manual/en/book.yaml "manual version" "s/^  version: \"$old\"\$/  version: \"$new\"/"
+edit docs/manual/zh/book.yaml "manual version" "s/^  version: \"$old\"\$/  version: \"$new\"/"
+
 # CHANGELOG: add the stanza above the previous release, then move the compare
 # links. Both are skipped by hand-bumps often enough to be worth automating.
 tmp="$(mktemp "$stagedir/tmp.XXXXXX")"

@@ -9,13 +9,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/server"
-	"github.com/yeasy/mdpress/internal/source"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -34,6 +34,9 @@ var (
 	serveHost string
 	serveDir  string
 	serveOpen bool
+	// serveAllowedHosts are extra Host header names the preview answers to,
+	// for a tunnel or reverse proxy in front of it.
+	serveAllowedHosts []string
 )
 
 // serveOptions encapsulates configuration for the serve command.
@@ -43,6 +46,9 @@ type serveOptions struct {
 	OutputDir   string
 	AutoOpen    bool
 	PortChanged bool
+	// AllowedHosts are extra Host header names (port optional) the server
+	// accepts on top of loopback names and the --host address.
+	AllowedHosts []string
 }
 
 var serveCmd = &cobra.Command{
@@ -60,6 +66,7 @@ Examples:
   mdpress serve --port 9000
   mdpress serve --host 0.0.0.0
   mdpress serve --open
+  mdpress serve --allowed-host preview.example.com
   mdpress serve --config path/to/book.yaml
   mdpress serve https://github.com/yeasy/agentic_ai_guide
   mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main`,
@@ -69,11 +76,12 @@ Examples:
 			inputSource = args[0]
 		}
 		opts := serveOptions{
-			Port:        servePort,
-			Host:        serveHost,
-			OutputDir:   serveDir,
-			AutoOpen:    serveOpen,
-			PortChanged: cmd.Flags().Changed("port"),
+			Port:         servePort,
+			Host:         serveHost,
+			OutputDir:    serveDir,
+			AutoOpen:     serveOpen,
+			PortChanged:  cmd.Flags().Changed("port"),
+			AllowedHosts: serveAllowedHosts,
 		}
 		return executeServe(cmd.Context(), inputSource, opts)
 	},
@@ -84,6 +92,7 @@ func init() {
 	serveCmd.Flags().StringVar(&serveHost, "host", defaultServeHost, "HTTP listen address")
 	serveCmd.Flags().StringVarP(&serveDir, "output", "o", "", "Directory to write the generated site (default _book)")
 	serveCmd.Flags().BoolVar(&serveOpen, "open", false, "Open the browser automatically (default false)")
+	serveCmd.Flags().StringSliceVar(&serveAllowedHosts, "allowed-host", nil, "Extra host name the preview answers to, e.g. a tunnel or reverse proxy (repeatable; localhost and the --host address are always allowed)")
 	serveCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	serveCmd.Flags().StringVar(&buildBranch, "branch", "", "Git branch name (GitHub sources only)")
 	serveCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
@@ -97,90 +106,27 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	logger := initLogger()
 
-	// ========== 1. Resolve the input source ==========
-	var workDir string
-	var srcCleanup func() error
-
-	if inputSource != "" {
-		sourceOpts := source.Options{
-			Branch: buildBranch,
-			SubDir: buildSubDir,
-		}
-		src, err := source.Detect(inputSource, sourceOpts)
-		if err != nil {
-			return fmt.Errorf("failed to parse input source: %w", err)
-		}
-		// Record whether the resolved source is remote so the orchestrator can
-		// gate plugin execution from untrusted remote projects.
-		buildSourceIsRemote = src.Type() != "local"
-		srcCleanup = src.Cleanup
-
-		workDir, err = src.Prepare()
-		if err != nil {
-			return fmt.Errorf("failed to prepare source directory: %w", err)
-		}
-		logger.Info("Source directory is ready", slog.String("type", src.Type()), slog.String("dir", workDir))
-	} else {
-		// Default to the current directory (always a local source).
-		buildSourceIsRemote = false
-		var absErr error
-		workDir, absErr = filepath.Abs(".")
-		if absErr != nil {
-			return fmt.Errorf("failed to resolve current directory: %w", absErr)
-		}
+	// ========== 1. Resolve the source and load its config ==========
+	// Exactly as `build` does: the preview used to resolve the source on its
+	// own, ignored --subdir for a local project (previewing the parent
+	// directory instead) and silently accepted --branch without a source.
+	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
+	proj, err := openProject(req, logger)
+	if err != nil {
+		return err
 	}
+	defer proj.Close(logger)
+	workDir := proj.Dir
 
-	defer func() {
-		if srcCleanup != nil {
-			if err := srcCleanup(); err != nil {
-				logger.Debug("Failed to clean up source", slog.Any("error", err))
-			}
-		}
-	}()
-
-	// ========== 2. Load config (supports zero-config mode) ==========
+	// The config is reloaded on every rebuild, so edits to book.yaml and
+	// SUMMARY.md show up in the preview.
 	loadConfig := func() (*config.BookConfig, error) {
-		// An explicit --config wins over the source directory's own book.yaml.
-		sourceDir := ""
-		if inputSource != "" {
-			sourceDir = workDir
-		}
-		configPath, allowDiscovery := resolveConfigPath(sourceDir)
-		if !allowDiscovery && !utils.FileExists(configPath) {
-			return nil, errExplicitConfigMissing(configPath)
-		}
-
-		var cfg *config.BookConfig
-		var err error
-		if utils.FileExists(configPath) {
-			cfg, err = config.Load(configPath)
-		} else {
-			cfg, err = config.Discover(ctx, workDir)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to load or discover book config: %w", err)
-		}
-
-		// Handle explicit --summary flag.
-		if buildSummary != "" {
-			summaryPath, err := filepath.Abs(buildSummary)
-			if err != nil {
-				return nil, fmt.Errorf("failed to resolve summary path: %w", err)
-			}
-			chapters, err := config.ParseSummary(summaryPath)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
-			}
-			cfg.Chapters = chapters
-			slog.Default().Info("Loaded chapters from SUMMARY.md", slog.String("path", summaryPath), slog.Int("chapters", len(chapters)))
-		}
-
-		return cfg, nil
+		return proj.loadConfig(ctx, req, logger)
 	}
 
 	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 
 	// Resolve the output directory.
@@ -215,6 +161,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	srv := server.NewServer(opts.Host, opts.Port, workDir, outputDir, logger)
 	srv.AutoOpen = opts.AutoOpen
+	srv.AllowedHosts = opts.AllowedHosts
 
 	var ln net.Listener
 	if opts.PortChanged {
@@ -235,8 +182,15 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		}
 	}()
 
+	// standalone.html is written in the background after each build; see
+	// standaloneWriter.
+	standalone := &standaloneWriter{logger: logger}
+	defer standalone.Cancel()
+
 	// Register the rebuild callback with atomic directory swap for safety.
 	srv.BuildFunc = func() error {
+		// Nothing may write into the output directory while it is swapped.
+		standalone.Cancel()
 		// Reload the config on every rebuild.
 		newCfg, err := loadConfig()
 		if err != nil {
@@ -247,7 +201,8 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err != nil {
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
-		if buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger); buildErr != nil {
+		render, buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger)
+		if buildErr != nil {
 			// Clean up the failed temp build, keep the previous good output.
 			staging.Discard(logger)
 			return buildErr
@@ -258,16 +213,21 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err := swapSiteDir(staging, outputDir, logger); err != nil {
 			// Rename can fail across devices; fall back to building in place.
 			logger.Debug("Atomic site swap failed, rebuilding in place", slog.Any("error", err))
-			return buildServeOutput(ctx, newCfg, outputDir, logger)
+			if render, err = buildServeOutput(ctx, newCfg, outputDir, logger); err != nil {
+				return err
+			}
 		}
+		standalone.Start(ctx, render, outputDir)
 		return nil
 	}
 
 	// Initial build.
 	logger.Info("Running initial site build", slog.String("title", cfg.Book.Title))
-	if err := buildServeOutput(ctx, cfg, outputDir, logger); err != nil {
+	render, err := buildServeOutput(ctx, cfg, outputDir, logger)
+	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
+	standalone.Start(ctx, render, outputDir)
 
 	listenerOwned = false
 	return srv.StartWithListener(ctx, ln)
@@ -300,77 +260,142 @@ func cleanupServeLeftovers(outputDir string, logger *slog.Logger) {
 // entirely, auto-discovering the root as one book — 60 mixed-language sidebar
 // links, no sections, no switcher — while the identical directory built
 // correctly, so what the author previewed was not what they would ship.
-func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) error {
+//
+// The returned function renders the preview's standalone.html; it is nil when
+// the preview has none (a multi-language tree).
+func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) (standaloneRender, error) {
 	if cfg.LangsFile != "" {
 		langs, err := i18n.ParseLangsFile(cfg.LangsFile)
 		if err != nil {
 			logger.Warn("failed to parse LANGS.md, previewing as a single-language project", slog.Any("error", err))
 		} else if len(langs) > 0 {
-			return buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger)
+			return nil, buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger)
 		}
 	}
 	return buildSiteForServe(ctx, cfg, outputDir, logger)
 }
 
-// buildSiteForServe builds the single-language preview HTML site.
-func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) error {
+// standaloneRender renders the single-file standalone.html the preview offers
+// beside the site.
+type standaloneRender func(ctx context.Context) ([]byte, error)
+
+// buildSiteForServe builds the single-language preview site. It assembles the
+// book with the same assembleBook the build uses — the preview used to run its
+// own chapter loop, which had no glossary page, so every glossary link in the
+// preview was dead — and writes the site with file-referenced images.
+//
+// The standalone HTML needs every image embedded, which used to be done for
+// the whole book on every save even though the site itself does not need it.
+// It is returned as a function instead, so the caller can produce it off the
+// save-to-reload path.
+func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger) (standaloneRender, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	// Initialize the orchestrator.
 	orchestrator, err := newBuildOrchestrator(cfg, logger)
 	if err != nil {
-		return fmt.Errorf("failed to create build orchestrator: %w", err)
+		return nil, fmt.Errorf("failed to create build orchestrator: %w", err)
 	}
 	// Ensure plugin cleanup runs when the build finishes, matching the build command.
-	if orchestrator.PluginManager != nil {
-		defer func() {
-			if cleanupErr := orchestrator.PluginManager.CleanupAll(); cleanupErr != nil {
-				logger.Warn("Plugin cleanup failed", slog.Any("error", cleanupErr))
-			}
-		}()
-	}
+	defer orchestrator.cleanupPlugins()
 
-	// Use the chapter pipeline for consistent processing.
-	// Note: Pipeline always uses ParseWithDiagnostics and performs full validation.
-	// For serve, we ignore the issues but benefit from consistent processing.
-	result, err := orchestrator.ProcessChapters(ctx)
+	book, err := assembleBook(ctx, orchestrator)
 	if err != nil {
-		return fmt.Errorf("failed to process chapters: %w", err)
+		return nil, fmt.Errorf("failed to process chapters: %w", err)
 	}
-
-	chaptersHTML := result.Chapters
-	chapterFiles := result.ChapterFiles
-	chapterMarkdown := result.ChapterMarkdown
-
+	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	sitePages := sitePageFilenames(chapterFiles)
-	siteChapters := rewriteChapterLinksForSite(chaptersHTML, chapterFiles, sitePages)
-	if err := generateSiteOutput(cfg, orchestrator.Theme, customCSS, outputDir, siteChapters, chapterFiles, sitePages, chapterMarkdown); err != nil {
-		return fmt.Errorf("failed to generate site output: %w", err)
+	if err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown); err != nil {
+		return nil, fmt.Errorf("failed to generate site output: %w", err)
 	}
-
-	// Also generate a standalone HTML file for convenient reading.
-	standaloneRenderer, err := renderer.NewStandaloneHTMLRenderer(cfg, orchestrator.Theme)
-	if err != nil {
-		return fmt.Errorf("failed to create standalone HTML renderer: %w", err)
-	}
-	standaloneHTML, err := standaloneRenderer.Render(&renderer.RenderParts{
-		ChaptersHTML: rewriteChapterLinks(chaptersHTML, chapterFiles),
-		CustomCSS:    customCSS,
-	})
-	if err != nil {
-		logger.Warn("Failed to generate standalone HTML", slog.Any("error", err))
-	} else {
-		standalonePath := filepath.Join(outputDir, "standalone.html")
-		if writeErr := os.WriteFile(standalonePath, []byte(standaloneHTML), 0o644); writeErr != nil {
-			logger.Warn("Failed to write standalone HTML", slog.Any("error", writeErr))
-		}
-	}
-
 	logger.Info("Site build completed", slog.String("output", outputDir))
 
-	return nil
+	return func(ctx context.Context) ([]byte, error) {
+		chapters, err := book.singleDocumentChapters(ctx, cfg, logger)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		standaloneRenderer, err := renderer.NewStandaloneHTMLRenderer(cfg, thm)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create standalone HTML renderer: %w", err)
+		}
+		html, err := standaloneRenderer.Render(&renderer.RenderParts{ChaptersHTML: chapters, CustomCSS: customCSS})
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate standalone HTML: %w", err)
+		}
+		return []byte(html), nil
+	}, nil
+}
+
+// standaloneWriter produces the preview's standalone.html in the background,
+// so a save reloads the browser as soon as the site is ready instead of after
+// every image in the book has been base64-encoded.
+//
+// Only the latest render may write. Cancel supersedes any pending render
+// without waiting for it to wind down — the next rebuild must not stall
+// behind a render of a book that is already stale — and returns only once no
+// superseded render can write any more, so the caller may swap the output
+// directory right after.
+type standaloneWriter struct {
+	logger *slog.Logger
+
+	mu     sync.Mutex // held while writing, and to change generation
+	gen    uint64     // identifies the render allowed to write
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// Start renders and writes outputDir/standalone.html in the background,
+// superseding any render still pending. A nil render does nothing.
+func (w *standaloneWriter) Start(parent context.Context, render standaloneRender, outputDir string) {
+	w.Cancel()
+	if render == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(parent)
+	w.mu.Lock()
+	w.cancel = cancel
+	gen := w.gen
+	w.mu.Unlock()
+
+	w.wg.Go(func() {
+		defer cancel()
+		html, err := render(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				w.logger.Warn("Failed to generate standalone HTML", slog.Any("error", err))
+			}
+			return
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.gen != gen || ctx.Err() != nil {
+			return // superseded while rendering
+		}
+		if err := utils.WriteFileAtomic(filepath.Join(outputDir, "standalone.html"), html, 0o644); err != nil {
+			w.logger.Warn("Failed to write standalone HTML", slog.Any("error", err))
+		}
+	})
+}
+
+// Cancel supersedes the pending render, if any. When it returns, no render
+// started before it can write.
+func (w *standaloneWriter) Cancel() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.gen++
+	if w.cancel != nil {
+		w.cancel()
+		w.cancel = nil
+	}
+}
+
+// Wait blocks until every render goroutine has exited.
+func (w *standaloneWriter) Wait() {
+	w.wg.Wait()
 }

@@ -73,7 +73,8 @@ mdpress upgrade          # 检查并安装最新版本
 mdpress upgrade --check  # 仅检查是否有新版本，不安装
 ```
 
-Homebrew 或 `go install` 管理的安装会分别通过 `brew upgrade` 或再次运行 `go install` 来更新。
+归包管理器（Homebrew、`go install`、`.deb`/`.rpm`/`.apk` 包）或容器镜像所有的安装会交由其所有者
+更新：`mdpress upgrade` 会打印应当执行的命令，例如 `brew upgrade --cask mdpress`。
 
 ## 环境变量
 

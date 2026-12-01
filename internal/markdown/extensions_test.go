@@ -167,11 +167,11 @@ func TestHeadingIDTransformer_GenerateUniqueID_SpecialCharacters(t *testing.T) {
 	}{
 		{"Hello, World!", "hello-world"},
 		{"C++ Programming", "c-programming"},
-		{"API & SDKs", "api-sdks"},
+		{"API & SDKs", "api--sdks"},
 		{"Code: Example (v1.0)", "code-example-v10"},
-		{"Multiple   Spaces", "multiple-spaces"},
-		{"---Dashes---", "dashes"},
-		{"_Underscores_", "underscores"},
+		{"Multiple   Spaces", "multiple---spaces"},
+		{"---Dashes---", "---dashes---"},
+		{"_Underscores_", "_underscores_"},
 	}
 
 	for _, tt := range tests {
@@ -357,8 +357,8 @@ func TestHeadingIDTransformer_WhitespaceHandling(t *testing.T) {
 		{"  Leading spaces", "leading-spaces"},
 		{"Trailing spaces  ", "trailing-spaces"},
 		{"  Both sides  ", "both-sides"},
-		{"\tTab\tCharacters", "tab-characters"},
-		{"\nNewline\nCharacters", "newline-characters"},
+		{"\tTab\tCharacters", "tabcharacters"},
+		{"\nNewline\nCharacters", "newlinecharacters"},
 	}
 
 	for _, tt := range tests {
@@ -398,16 +398,18 @@ func TestHeadingIDTransformer_ThreadSafety(t *testing.T) {
 	}
 }
 
+// TestHeadingIDTransformer_HyphenTrimming pins that hyphens are kept as
+// written, as GitHub keeps them.
 func TestHeadingIDTransformer_HyphenTrimming(t *testing.T) {
 	tests := []struct {
 		text     string
 		expected string
 	}{
-		{"-Leading", "leading"},
-		{"Trailing-", "trailing"},
-		{"-Both-", "both"},
+		{"-Leading", "-leading"},
+		{"Trailing-", "trailing-"},
+		{"-Both-", "-both-"},
 		{"Normal-Text", "normal-text"},
-		{"---Multiple---", "multiple"},
+		{"---Multiple---", "---multiple---"},
 	}
 
 	for _, tt := range tests {

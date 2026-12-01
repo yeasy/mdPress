@@ -6,10 +6,158 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-A follow-up audit fanned twelve expert lenses across the tree and adversarially verified every finding against a real build. These are the confirmed fixes.
+---
+
+## [0.10.0] - 2026-11-28
+
+Every output is now self-contained: Mermaid diagrams are drawn at build time like PlantUML and math. Every ePub passes the W3C validator that bookstores run on upload.
+
+### Added
+
+- **Mermaid diagrams are rendered at build time** to inline SVG, in the PDF, single-file HTML, site, ePub and Typst outputs. mdPress drives the Chrome it already uses for PDFs, with network access blocked. It runs a vendored copy of Mermaid 11.16.0, byte-identical to the pinned CDN file (a test checks its SRI hash).
+  - **Output:** diagrams are sanitized and cached on disk, and identical across builds. A fully rendered book makes no request to jsDelivr. The ePub shows diagrams instead of their source.
+  - **Errors:** a diagram Mermaid rejects gets a warning naming the chapter, diagram number and Mermaid's message, and stays a source block. `validate` checks diagrams with the same renderer, so the two always agree, and no longer needs the network.
+  - **Without Chrome:** output is as before, except for one note explaining why diagrams were not prerendered: the browser renders them from the CDN, and the ePub shows source.
+  - **Cost:** the first diagram in a build costs about a second (starting Chrome), and later ones 5–30 ms each. The single-file HTML grows by about 16 KB per diagram, against the 3.5 MB script readers used to download.
+
+### Fixed
+
+- **ePubs pass epubcheck.** A feature-rich book produced 35 epubcheck errors, each enough for Apple Books, Kobo or Google Play to refuse the upload:
+  - **Obsolete presentational HTML is rewritten to CSS.** Authors write `<div align>`, `<img align hspace>`, `<td valign nowrap>`, `<table border cellspacing bgcolor>`, `<center>`, `<font>`, `<tt>`, `<strike>` and `<a name>` all the time. Your own `style` still wins.
+  - **Unusable remote content becomes a link.** That covers a remote image that could not be downloaded, and remote `<iframe>`, `<embed>`, `<object>` and non-core media. Remote MP3/AAC/Ogg/Opus/MP4/WebM audio and video stay, and are declared in the manifest.
+  - **Links to anchors a chapter does not carry land on the chapter.** The usual case is a chapter's own title heading, which the book's chapter title replaces.
+- **Diagnostics ignore Markdown shown inside code.** The ordered-list and GitBook-tag checks judged fenced examples as content. They now skip exactly what goldmark parses as code.
+- **`validate` warns about GitBook tags outside code,** which reach the reader as literal text. Only the build reported them, so `validate --strict` passed this manual while a mis-nested fence in the GitBook migration guide had left a `{% hint %}` exposed. That fence is fixed too.
+- **The build no longer warns that a SUMMARY label differs from the page heading.** `validate` stopped reporting this in v0.8.3, because a short sidebar label over a longer heading is normal. The build still printed it, 15 times on this manual.
+- **The Mermaid bracket check no longer flags ER diagrams or mind maps,** whose cardinality markers (`||--o{`) and shapes (`)cloud(`) are unbalanced by design.
+
+### Changed
+
+- **CI runs epubcheck.** The Linux job pins epubcheck 5.4.0 by SHA-256. `TestEpubcheckConformance` builds a fixture book of everything that used to fail, plus both manuals and the examples, and fails on any epubcheck error or warning. Locally it runs when `epubcheck` is on `PATH` or `EPUBCHECK_JAR` is set.
+
+---
+
+## [0.9.0] - 2026-11-28
+
+A full audit of every package, followed by 110 commits of fixes. Each bug was reproduced against a real build first, and each fix carries a regression test. The release also ships features that were missing: PlantUML rendered at build time, a Typst backend that typesets math and links chapters together, and math in the site and PDF that no longer needs a network.
+
+Some output changes, so this is a minor bump. No `book.yaml` needs editing. Check the items below if you link to heading anchors from outside the book, ship custom dark-mode CSS, or script `mdpress upgrade` or `cache clear`.
+
+### Upgrading
+
+- **Heading ids follow GitHub's slug rules.** `## my_func` is now `#my_func`, not `#myfunc`. `## Foo & Bar` is now `#foo--bar`. Links that GitHub or GitBook generated now land; external links to the old ids of headings containing `_` or punctuation need updating. Duplicate headings still get `-2`, `-3`, …
+- **Glossary terms match with case rules.** A term with capitals inside it, or written all in capitals (`API`, `IT`), matches only as written, so "it" is no longer linked to the term "IT". Other terms match their lower-case and capitalized forms. Terms with symbols (`C++`, `C#`, `.NET`) now match. Colliding anchors (`C++` and `C`) get distinct ids.
+- **Dark mode is `html[data-theme="dark"]` in every output.** The site and the single-file HTML both use it. `html.dark` is still set as a deprecated alias, so existing custom CSS keeps working.
+- **`mdpress cache clear` deletes only what mdpress owns.** It used to `rm -rf` whatever `--cache-dir` or `MDPRESS_CACHE_DIR` pointed at (`--cache-dir .` deleted the project). It now removes only mdpress's own subdirectories, and refuses a directory that holds anything else unless the directory carries mdpress's `CACHEDIR.TAG`. New cache roots get that tag automatically.
+- **`mdpress upgrade` defers to package managers.** It now detects deb/rpm/apk installs and the container image, as it already did for Homebrew and `go install`, and prints the right command instead of overwriting a file the package manager owns (`--force` overrides). A symlinked install now has its target replaced instead of the link.
+- **`mdpress serve` answers only to known host names.** This blocks DNS-rebinding attacks. Requests for any name other than loopback names and the `--host` address get `403`. To reach the preview through a tunnel or reverse proxy, pass `--allowed-host <name>`.
+- **A multi-language build lands on the site.** When a site and the single-file HTML are built together, the language landing page now points at the site.
+- **Front matter must be YAML.** A chapter that opens with a `---` thematic break no longer loses everything up to the next `---`. A leading block counts as front matter only when it parses as a YAML mapping.
 
 ### Security
 
+- **Remote SVGs can no longer run script in the published book.** A downloaded SVG containing CJK text was inlined into the page as raw markup, so its `<script>` and `onload=` ran in the site and the single-file HTML, and in Chrome while it printed the PDF. Remote SVGs are never inlined now. Local SVGs pass through a new parser-based allowlist sanitizer (fuzz-tested), which PlantUML output also uses.
+- **The dev server checks the `Host` header.** WebSocket upgrades were already origin-checked, but a page whose domain re-resolved to 127.0.0.1 could read the preview over plain HTTP. Every request is now held to the allowlist above, and the same check guards the PDF generator's temporary local server.
+- **Signed upgrades.** When `cosign` is on `PATH`, `mdpress upgrade` verifies the release's keyless signature on `checksums.txt` against the release workflow's identity, and a bad signature stops the upgrade. Without cosign it prints the command to verify by hand.
+- **Math and diagrams in the PDF no longer depend on an unchecked CDN.** The PDF loaded KaTeX and auto-render from jsDelivr with no integrity check. Math is now typeset at build time, and Mermaid carries an SRI hash.
+- **`gorilla/websocket` moved past GO-2026-6278.** The advisory turned the weekly `govulncheck` job red. mdpress only uses the server side, so it was not exploitable.
+
+### Added
+
+- **PlantUML is rendered at build time, privately by default.** Diagrams are drawn by a local `plantuml` or `plantuml.jar` (set `plantuml.jar` or `PLANTUML_JAR`) and inlined as sanitized SVG in the PDF, single-file HTML, site, ePub and Typst outputs. PlantUML runs in `SANDBOX` mode with a per-diagram timeout, at most four processes at once, and an on-disk cache. Diagram source goes to a server only when `plantuml.server` is set. Without a renderer the blocks stay as code, with one warning per book that explains how to install one. `doctor` and `validate` say which renderer will be used.
+- **Typst typesets math natively.** LaTeX is converted to Typst math by a new offline converter. It covers fractions, roots, scripts, big operators with limits, `\left…\right`, font styles, accents, braces, `\color`, and the matrix, cases and align families. Anything unsupported falls back to its LaTeX source with one warning, and never breaks the compile.
+- **Typst resolves links.** Every heading gets the same id as in the HTML outputs, namespaced per chapter. `#frag`, `other.md` and `other.md#frag` become working PDF links.
+- **Typst renders raw HTML.** `<img>`, `<br>`, `<sub>`, `<sup>`, `<kbd>`, `<a>` and inline formatting are now rendered.
+- **`serve --allowed-host`.** See Upgrading.
+- **Persistent plugins.** A plugin that advertises `"persistent": true` in `--mdpress-info` is started once per build and answers one JSON request per line, instead of one process per hook per chapter. Existing plugins run exactly as before. `doctor` shows the mode.
+- **The single-file HTML speaks the book's language.** Its interface is translated into en/zh/ja/ko/fr like the site, and it gains a skip link and labelled landmarks. Both outputs now draw their wording from one table in `internal/i18n`.
+
+### Fixed
+
+- **Typst output keeps all of its text.** The converter only escaped six characters. `src/*.go` opened a comment that silently swallowed the rest of the book, `a // b` printed "a", `~/.bashrc` lost its tilde, and a lone `]` failed the build. It now converts from goldmark's syntax tree with complete escaping, and also handles tables, footnotes, setext headings, `~~~` fences and CJK line wrapping.
+- **Typst builds are safer.** A failed compile used to delete the previous PDF; it now compiles to a temporary file. Remote images are downloaded, where they used to fail the build. A timeout names `output.pdf_timeout`. The title is no longer printed twice as chapter 1, and the contents heading follows the book's language.
+- **Cross-chapter links in the single-file HTML and PDF reach the right chapter.** `[x](part2/README.md#overview)` jumped to the first chapter's "Overview". Every id is now namespaced, footnotes included, so two chapters' `[^1]` no longer collide.
+- **`serve` previews what `build` publishes.** Build, serve and validate each resolved the project and read chapters on their own, and had drifted apart:
+  - `serve` had no glossary page, so every term link in the preview was dead.
+  - `serve --subdir` was ignored for local folders.
+  - `validate` reported anchors that the build did produce: in CR-line-ending files, and in headings using `{{ book.version }}`.
+  All three now share one project resolver and one chapter loader.
+- **Math.**
+  - `` `kill $$` `` inside inline code no longer becomes a formula.
+  - Prices like `$5/$10` follow Pandoc's dollar rules and stay text.
+  - A formula in an image's alt text no longer breaks the tag.
+  - Variables and math inside indented code blocks are left alone.
+- **Glossary links stay out of formulas, scripts and styles.**
+- **Cross-references.** Numbering after a repeated heading no longer shifts. `{{ref:简介}}` and other Unicode ids resolve, and unresolved ones are reported. Placeholders shown inside code samples are left alone.
+- **`SUMMARY.md` follows CommonMark.** Links with `#anchors`, `%20`, `<paths with spaces>` or titles used to stop the build with "missing file". `book.json`'s `root` and `structure.summary` are honored by `build` and `migrate`, and a custom glossary path is no longer overwritten.
+- **ePub manifests declare what chapters contain.** Chapters with MathML, inline SVG or scripts now declare `mathml`, `svg` or `scripted`, which epubcheck requires (OPF-014). Callouts and diagrams are styled.
+- **Site search highlighting no longer garbles entities.** A query such as "amp" turned `&amp;` into literal `&<mark>amp</mark>;`. Single-file HTML search now names the nearest heading above a match, not the chapter top.
+- **Site URLs.** `canonical`, `og:url` and the sitemap share one RFC 3986-encoded URL. Sitemap `lastmod` is the source file's date, and both it and the ePub timestamp honor `SOURCE_DATE_EPOCH` for reproducible builds.
+- **The preview rebuilds after a chapter directory is moved or deleted, or after `book.json` changes.** A directory change followed by a CSS edit now reloads the page instead of only swapping CSS.
+- **Remote images work behind a local proxy.** With `HTTPS_PROXY=http://127.0.0.1:7890`, a common setup, the SSRF guard used to reject the proxy itself, so every remote image silently stayed a link. Downloads now stop on Ctrl+C. Only transient errors are retried, with backoff and with `Retry-After` honored.
+- **Long lines.** A line over 64 KiB (such as an inline data URI) used to fail `validate` and silently switch off the build's unresolved-link warnings.
+- **Interrupts.** After Ctrl+C, the formats that already finished are kept and listed, and only partly written files are removed.
+- **Assorted fixes.**
+  - The Mermaid sanitizer no longer deletes diagram text such as `= true`.
+  - A repeated chapter title no longer adds a stray sidebar entry pointing at another chapter.
+  - Link rewriting leaves code samples alone and keeps authors' link titles.
+  - The PDF metadata scanner reads hex strings inside dictionaries.
+  - Plugin output over 10 MB is reported as such instead of as a JSON parse error.
+  - `cache info` and `doctor` no longer create the cache directory.
+
+### Performance
+
+- **Glossary linking: 6.8 s to 8 ms** per 270 KB chapter with 300 terms. It now makes one pass with a first-rune index, instead of rescanning the chapter once per term.
+- **The chapter pipeline runs once for every format.** `--format pdf,html` used to parse, process images and fire plugin hooks twice. The chapter stage is about 2× faster.
+- **PDFs with images: 77.8 s / 3.8 GB to 1.2 s / 312 MB** on a 100-chapter book referencing 20 large PNGs. Chrome now reads local images from the generator's server instead of base64 copies in the HTML. Multi-language builds share one Chrome. The table-of-contents second print pass is skipped when page numbers have not moved since the last build.
+- **`serve` rebuilds on an image-heavy book: 21.9 s to under 0.8 s.** The preview keeps images as files, and renders the single-file HTML after the reload instead of before it.
+- **Smaller outputs.**
+  - The site search index is 55% smaller (527 KB to 240 KB for this manual); heading records now point into their page's text.
+  - Books with math ship only the KaTeX fonts their formulas use: ePub −40%, single-file HTML −31% on a sample book.
+  - The site renders math at build time and ships KaTeX with the book, so formulas need no CDN and pages no longer reflow as they load.
+- **Mermaid offline: 15 s to 1 s per PDF pass** when the CDN is unreachable.
+- **Smaller speedups.** Math placeholder restore (3,000 formulas): 121 ms to 0.24 ms. GFM alerts: 365 ms to 4.5 ms. `book.yaml` is parsed once instead of three times. One Markdown parser is shared by all chapter workers.
+
+### Changed
+
+- **Front-end code lives in real files.** The site, single-file HTML and PDF templates, about 6,000 lines of CSS, JS and HTML, moved from Go string literals into embedded files. Shared callout styles and page helpers are written once in `internal/webassets`, and unreachable CSS and JS are gone. Output was verified identical with computed-style and rasterized-page diffs.
+- **`cmd/build_run.go` is split up** (1,702 to 819 lines), and `executeValidate` and `executeBuildForConfig` are broken into named steps.
+- **CI runs real PlantUML.** The Linux job installs Graphviz and a SHA-256-pinned `plantuml.jar`, and proves that diagrams, including the C4 library under `SANDBOX`, render.
+- **The manual's version follows releases.** It printed "0.7.9" on its title page. `make bump` now updates it, and the version-consistency test covers it.
+- **Removed dead code:** the unused `output.Registry`, `HTMLGenerator` and the unwired PlantUML plugin, which defaulted to sending diagrams to plantuml.com.
+
+---
+
+## [0.8.5] - 2026-11-23
+
+### Fixed
+
+- Use the same ideographic reading width for prose and headings on Chinese, Japanese, and Korean sites. Tables, code blocks, and figures can still use the full column.
+
+### Changed
+
+- Update the Chrome DevTools Protocol dependency to cdproto v0.160.6.
+
+---
+
+## [0.8.4] - 2026-11-23
+
+A dependency release: the Chrome driver moves to chromedp 0.24, and three routine updates land with it.
+
+### Changed
+
+- Dependencies: chromedp 0.16.0 → 0.24.0 and cdproto to v0.160.1. The PDF printer and the Mermaid validator move to the new generic action API and typed protocol commands; the PDF of a sample book is page-for-page and text-for-text identical to the one built before the upgrade.
+- Dependencies: goldmark 1.8.5 → 1.8.7, `golang.org/x/net` 0.62.0 → 0.63.0, pflag 1.0.10 → 1.1.0.
+
+---
+
+## [0.8.3] - 2026-11-23
+
+A follow-up audit fanned twelve expert lenses across the tree and adversarially verified every finding against a real build; these are the confirmed fixes. The release also brings inline math in line with GitBook and clears every reachable vulnerability.
+
+### Security
+
+- **`golang.org/x/net` moved from 0.58.0 to 0.62.0, and the Go toolchain from 1.26.7 to 1.26.11.** `govulncheck` had failed on every run since 2026-10-26: GO-2026-6860, a quadratic-complexity text-node coalescing bug in `x/net/html`, is reached through the ePub writer's `html.ParseFragment`. The pinned 1.26.7 toolchain also carried 14 reachable standard-library vulnerabilities fixed in later 1.26 patch releases, and the Docker builder image (which ignores the `toolchain` line) was still on 1.26.3; both now build with 1.26.11. `govulncheck` reports no vulnerabilities
 - **The pinned Go toolchain moved from 1.26.3 to 1.26.7.** `govulncheck` — newly wired into CI — reports seven standard-library vulnerabilities in 1.26.3 that mdPress actually reaches, including an unbounded recursion in `encoding/asn1` reached from the dev server and the `golang.org/x/net/idna` Punycode issue reached from remote-image downloads. The `toolchain` directive selects that release for anyone building from source or via `go install`, regardless of the Go installed locally. No reachable vulnerabilities remain after the bump
 - **CI now fails on a known vulnerability and on a coverage regression.** A `govulncheck` job runs on every push and pull request plus a weekly schedule, so an advisory disclosed after the last commit still surfaces; coverage is enforced through `codecov.yml` against a pull request's base commit, replacing an 80% threshold that lived in a script no workflow ever invoked
 - **Every GitHub Action is pinned to a commit SHA.** Floating tags are mutable, and the release job's token carries `contents:write`, `packages:write`, an OIDC identity and a cross-repo PAT
@@ -20,6 +168,9 @@ A follow-up audit fanned twelve expert lenses across the tree and adversarially 
 - **Books with images no longer consume memory in proportion to (images x references).** The site and ePub both publish images as files, but the pipeline handed them every image base64-encoded into the chapter HTML, which each then decoded straight back out to disk — a round trip whose effect on the output is nil. base64 is 4/3 the size and every reference carried its own copy, so a 200-chapter book sharing 4.4 MB of images held 1.16 GB of encoded image data at once and peaked at **5.38 GB**, against 32 MB for the same book without images. Local images now stay as authored paths whenever portable HTML — the one format that genuinely needs the bytes inlined — is not requested. Peak memory on that book fell to **38 MB** and the site build to 0.52s. Site output is byte-identical; the ePub is equivalent, with asset names now derived from the original filenames
 
 ### Fixed
+- **An escaped dollar stays a dollar.** `\$` neither opens nor closes inline math, so a price written as `\$8/\$40` renders as "$8/$40" instead of being paired into a formula that KaTeX rejected, leaving a red parse error and a stray backslash in the PDF, site and ePub
+- **KaTeX renders only the formulas the Markdown stage marked.** The PDF and site pages ran KaTeX auto-render over whole chapters, so any two literal dollars in prose, including an unescaped one restored from `\$`, were paired into a formula: "$8/$40" printed as math "8/" followed by "40". Auto-render now runs on the `.math` spans only
+- **`$$...$$` inside a sentence renders inline, as it does on GitBook.** GitBook does not recognize single-dollar delimiters, so books written for it use `$$` for inline math too, and GitBook draws a `$$` that shares its line with other text inside that text. mdPress made every `$$` a display formula, so "rate is $$10^{-7}$$ per day" came out of the PDF, site and ePub as three paragraphs. A `$$...$$` is now display math only when it stands on its own line (single-line, or opened and closed by `$$` lines, blockquote markers allowed); anything sharing a line with text, a list marker or a table cell is inline. Display formulas are unchanged
 - **ePub math renders with no network and no JavaScript.** Formulas were drawn by KaTeX's scripts, stylesheet and fonts fetched from jsDelivr when the reader opened the book, so every equation needed the reader to be online — something an EPUB has no business assuming, and EPUB 3.3 does not permit it, since a publication is meant to carry its resources. It also meant formulas only ever appeared in the minority of reading systems that execute scripts. mdPress now typesets the math during the build, running the vendored KaTeX in a JavaScript interpreter, and packages only the stylesheet and fonts the finished markup is drawn with (MIT license included, and nothing at all in a book without formulas). The math chapter's manifest entry no longer declares `scripted` or `remote-resources` — the book contains neither. A book with five formulas went from 350 KB to 275 KB. Verified in headless Chrome with scripting switched off and all external DNS blackholed, against a canary page proving scripts really were disabled: every formula renders and is laid out, with its MathML twin present for assistive technology. A malformed formula is reported as a build warning naming the chapter and the formula, and still ships KaTeX's own error marker rather than failing the build
 - **The portable HTML build stopped needing a CDN for math.** The single-file `html` format inlines images, styles and scripts so it can be mailed around, yet it fetched KaTeX at view time — so the one format whose entire point is being self-contained showed raw LaTeX source to anyone reading it offline. Formulas are now typeset during the build and the KaTeX stylesheet is embedded with its fonts as data URIs. A book with formulas grows from 87 KB to 458 KB; a book without them got 2 KB *smaller*, having shed the CDN loader it never needed. Verified by opening the built file over `file://` in headless Chrome with all external DNS blackholed. Mermaid stays on the CDN deliberately: at 3.4 MB minified, inlining it would burden every portable file, including the majority that contain no diagram — diagrams still degrade to their source with the existing notice, which the documentation now says plainly
 - **`validate` stopped second-guessing sidebar labels, and CI now validates the manual.** The "Title mismatch" warning fired 29 times on the project's own manual — every hit a deliberate short sidebar label over a longer page heading, a shape GitBook explicitly supports — drowning the checks that catch real breakage. It is gone, and with the noise removed both manuals now run through `mdpress validate --strict` on every CI push
@@ -1225,7 +1376,12 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/yeasy/mdpress/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/yeasy/mdpress/compare/v0.8.5...v0.9.0
+[0.8.5]: https://github.com/yeasy/mdpress/compare/v0.8.4...v0.8.5
+[0.8.4]: https://github.com/yeasy/mdpress/compare/v0.8.3...v0.8.4
+[0.8.3]: https://github.com/yeasy/mdpress/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/yeasy/mdpress/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/yeasy/mdpress/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/yeasy/mdpress/compare/v0.7.15...v0.8.0

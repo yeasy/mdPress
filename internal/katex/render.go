@@ -147,10 +147,15 @@ func RenderMathSpans(fragment string) (string, []error) {
 	defer rendererPool.Put(renderer)
 
 	var errs []error
-	out := mathSpanPattern.ReplaceAllStringFunc(fragment, func(span string) string {
-		m := mathSpanPattern.FindStringSubmatch(span)
-		display := m[1] == "display"
-		tex := strings.TrimSpace(html.UnescapeString(m[2]))
+	var out strings.Builder
+	out.Grow(len(fragment))
+	last := 0
+	// One pass over the submatch indexes: ReplaceAllStringFunc only hands the
+	// callback the whole match, so the old code re-ran the regexp on every
+	// span just to recover its groups.
+	for _, m := range mathSpanPattern.FindAllStringSubmatchIndex(fragment, -1) {
+		display := fragment[m[2]:m[3]] == "display"
+		tex := strings.TrimSpace(html.UnescapeString(fragment[m[4]:m[5]]))
 		// Strip the delimiters the pipeline wrote around the formula.
 		if display {
 			tex = strings.TrimSuffix(strings.TrimPrefix(tex, "$$"), "$$")
@@ -162,9 +167,12 @@ func RenderMathSpans(fragment string) (string, []error) {
 			errs = append(errs, fmt.Errorf("%s: %w", strings.TrimSpace(tex), latexErr))
 		}
 		if markup == "" {
-			return span
+			continue
 		}
-		return markup
-	})
-	return out, errs
+		out.WriteString(fragment[last:m[0]])
+		out.WriteString(markup)
+		last = m[1]
+	}
+	out.WriteString(fragment[last:])
+	return out.String(), errs
 }
