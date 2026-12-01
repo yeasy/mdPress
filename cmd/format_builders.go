@@ -284,7 +284,7 @@ const pdfTotalPagesSpan = `<span class='totalPages'></span>`
 
 // defaultPDFFooterTemplate is the out-of-the-box PDF footer: a centered page
 // number in subtle small print.
-const defaultPDFFooterTemplate = `<div style='width:100%;text-align:center;font-size:9px;color:#9aa5b1;font-family:-apple-system,Arial,sans-serif;'>` + pdfPageNumberSpan + `</div>`
+const defaultPDFFooterTemplate = `<div style='width:100%;text-align:center;font-size:11px;color:#52606d;font-family:-apple-system,Arial,sans-serif;'>` + pdfPageNumberSpan + `</div>`
 
 // pdfHeaderFooterTemplates derives the Chrome print header/footer templates
 // from the book configuration. The output.header/output.footer booleans act

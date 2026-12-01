@@ -824,6 +824,13 @@ func numberTOCChapters(headings []toc.HeadingInfo) []toc.HeadingInfo {
 		if !heading.Chapter {
 			continue
 		}
+		// Recognize leading front matter without advancing the chapter counter.
+		if next == 1 {
+			switch strings.ToLower(strings.TrimSpace(heading.Text)) {
+			case "preface", "foreword", "前言", "序言", "序":
+				continue
+			}
+		}
 		if seq, ok := extractTitleSequence(heading.Text); ok {
 			root, _, _ := strings.Cut(seq, ".")
 			if value, err := strconv.Atoi(root); err == nil && value <= math.MaxInt-len(numbered) {

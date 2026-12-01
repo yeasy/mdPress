@@ -276,6 +276,7 @@
     }
 
     pre code {
+      font-size: inherit;
       background: none;
       padding: 0;
       color: #333;
@@ -435,10 +436,19 @@
 
          Keep the rule only for elements that are bounded by construction (a
          table row, a list item, a figure), and use orphans/widows for the rest,
-         which degrades gracefully when the content does not fit. */
+         which degrades gracefully when the content does not fit. Chroma
+         uses a flex box per code line, so the preserved newlines need to
+         form one inline text flow for widow and orphan control to apply. */
       p, li, blockquote {
         orphans: 3;
         widows: 3;
+      }
+      pre.chroma .line {
+        display: inline;
+      }
+      pre, pre code {
+        orphans: 4;
+        widows: 4;
       }
       tr, li, figure, .alert {
         page-break-inside: avoid;

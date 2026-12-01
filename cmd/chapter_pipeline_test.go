@@ -1347,6 +1347,11 @@ func TestPrintedTOCUsesChapterStructureEvenWhenSourceHasNoH1(t *testing.T) {
 
 func TestNumberTOCChaptersKeepsAuthoredPrefixes(t *testing.T) {
 	headings := []toc.HeadingInfo{
+		{Level: 1, Text: " Preface ", Chapter: true},
+		{Level: 1, Text: "Foreword", Chapter: true},
+		{Level: 1, Text: "前言", Chapter: true},
+		{Level: 1, Text: "序言", Chapter: true},
+		{Level: 1, Text: "序", Chapter: true},
 		{Level: 1, Text: "Introduction", Chapter: true},
 		{Level: 2, Text: "A body heading", Subheading: true},
 		{Level: 2, Text: "A nested chapter"},
@@ -1359,7 +1364,7 @@ func TestNumberTOCChaptersKeepsAuthoredPrefixes(t *testing.T) {
 		{Level: 1, Text: "Glossary", Ungrouped: true},
 	}
 	numbered := numberTOCChapters(headings)
-	want := []int{1, 0, 0, 0, 8, 0, 0, 0, 12, 0}
+	want := []int{0, 0, 0, 0, 0, 1, 0, 0, 0, 8, 0, 0, 0, 12, 0}
 	for i := range numbered {
 		if numbered[i].Number != want[i] {
 			t.Errorf("%q number = %d, want %d", numbered[i].Text, numbered[i].Number, want[i])

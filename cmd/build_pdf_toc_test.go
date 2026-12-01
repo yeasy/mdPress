@@ -56,6 +56,8 @@ func TestBuildPDFTableOfContents(t *testing.T) {
   author: "Tester"
   language: "en"
 chapters:
+  - title: "Preface"
+    file: "preface.md"
   - title: "Configured First"
     file: "one.md"
   - title: "Configured Second"
@@ -65,6 +67,7 @@ output:
   toc: true
   cover: true
 `)
+	write("preface.md", "# Preface\n\nA word before Chapter 1.\n")
 	write("one.md", "# File Heading One\n\nStart.\n\n"+filler+"## Section One\n\nEnd.\n")
 	write("two.md", "# File Heading Two\n\nStart.\n\n"+filler+"## Section Two\n\nEnd.\n")
 
@@ -96,10 +99,10 @@ output:
 		t.Errorf("the table of contents uses the file h1 instead of the book.yaml title:\n%s", toc)
 	}
 
-	entryLine := regexp.MustCompile(`(?m)^\s*(?:(Chapter [12])\s+)?(Configured First|Configured Second|Section One|Section Two)\s+(\d+)\s*$`)
+	entryLine := regexp.MustCompile(`(?m)^\s*(?:(Chapter [12])\s+)?(Preface|Configured First|Configured Second|Section One|Section Two)\s+(\d+)\s*$`)
 	matches := entryLine.FindAllStringSubmatch(toc, -1)
-	if len(matches) != 4 {
-		t.Fatalf("expected 4 table-of-contents entries ending in a page number, got %d:\n%s",
+	if len(matches) != 5 {
+		t.Fatalf("expected 5 table-of-contents entries ending in a page number, got %d:\n%s",
 			len(matches), toc)
 	}
 

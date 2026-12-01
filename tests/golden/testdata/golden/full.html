@@ -269,6 +269,7 @@
     }
 
     pre code {
+      font-size: inherit;
       background: none;
       padding: 0;
       color: #333;
@@ -403,6 +404,13 @@
       p, li, blockquote {
         orphans: 3;
         widows: 3;
+      }
+      pre.chroma .line {
+        display: inline;
+      }
+      pre, pre code {
+        orphans: 4;
+        widows: 4;
       }
       tr, li, figure, .alert {
         page-break-inside: avoid;
