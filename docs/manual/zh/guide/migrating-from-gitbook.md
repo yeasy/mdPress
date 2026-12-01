@@ -14,6 +14,10 @@ mdPress 迁移命令自动转换：
 插件**不会**被转换：mdPress 没有与 GitBook 插件体系对应的机制，因此 migrate 只会把发现的
 每个插件作为告警报告出来，剩下的交给你处理。
 
+### 不迁移直接构建
+
+`mdpress build` 也可以直接读取 GitBook 项目。它从 `book.json` 读取标题、作者、描述、语言和版本，并遵循 GitBook 的布局设置：`root`（存放 `README.md`、`SUMMARY.md` 和各章节的目录）以及 `structure.readme`、`structure.summary`、`structure.glossary` 和 `structure.languages`（这些文件的自定义文件名）。若 `structure.summary` 指向的文件不存在，会报错。
+
 ## 运行迁移
 
 使用 `mdpress migrate` 命令转换你的 GitBook 文档。
@@ -26,6 +30,12 @@ mdpress migrate ./gitbook-project
 
 这会**就地**转换项目：`book.json` 转为 `book.yaml`，GitBook 模板标签在你现有的
 Markdown 文件中被直接改写。migrate 没有 `--output` 参数，也不会把项目复制到新目录。
+
+`book.yaml` 写在 `book.json` 旁边。若 `book.json` 用 `root` 把内容放到子目录，或用
+`structure.summary` 重命名了目录文件，migrate 会读取该目录文件，把章节显式写入
+`book.yaml`（路径相对于项目目录），从而迁移后构建出的章节与之前一致。`root` 指向项目之外，
+或 `structure.summary` 指向不存在的文件时，迁移会报错终止。被重命名或位于 `root` 下的
+术语表或 `LANGS.md` 会以告警提示：请把它移到 `book.yaml` 旁边并命名为 `GLOSSARY.md` / `LANGS.md`。
 
 > **先备份。** 由于转换会改写源文件，请在运行前提交代码（或复制一份目录），
 > 并且始终先用 `--dry-run` 预览。
@@ -259,7 +269,14 @@ SUMMARY.md 在 GitBook 和 mdPress 之间具有兼容的语法，因此需要最
 - [Chapter Title](path/to/file.md)
 ```
 
-mdPress 自动解析这些链接，因此无需转换。
+mdPress 自动解析这些链接，因此无需转换。链接目标按 CommonMark 的规则解析：
+
+- 链接标题会被忽略：`[Intro](intro.md "Introduction")` 指向 `intro.md`；
+- 百分号编码会被解码，尖括号内允许空格：`[Two](ch%202.md)` 和 `[Two](<ch 2.md>)` 都指向 `ch 2.md`；
+- `#片段` 不属于文件名。指向已列出章节内部的条目（例如 `[Guide](guide.md)` 下的 `[Install](guide.md#install)`）不会再次添加该章节；
+- 指向网页（`https://…`）和仅含锚点（`#intro`）的链接会被跳过。
+
+条目可以使用任意列表标记：`*`、`-`、`+`，或有序的 `1.` / `1)`。
 
 ## 资源文件处理
 
@@ -467,20 +484,19 @@ GitBook 中的自定义 CSS 将不会自动转换。选项：
 
 改为为每个选项使用 H3 标题：
 
-```markdown
+````markdown
 ## Installation
 
 ### Using npm
 ```bash
 npm install my-package
 ```
-```
 
 ### Using yarn
 ```bash
 yarn add my-package
 ```
-```
+````
 
 ### 标注块
 

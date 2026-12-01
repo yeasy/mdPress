@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="{{if .Language}}{{.Language}}{{else}}en{{end}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="author" content="{{.Author}}">
+  {{if .Description}}<meta name="description" content="{{.Description}}">{{end}}
+  <title>{{.Title}}</title>
+  <!--
+    Prevent theme flash (FOUC): read theme setting from localStorage and apply immediately before page renders.
+    This script must be placed inside <head> and executed before any CSS.
+  -->
+  <script>
+  (function() {
+    try {
+      var t = localStorage.getItem('mdpress-theme') || 'system';
+      var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      // Dark mode is data-theme="dark" on <html>; the "dark" class is a
+      // deprecated alias for custom CSS written against html.dark.
+      if (dark) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.classList.add('dark');
+      }
+    } catch(e) {}
+  })();
+  </script>
+  <style>
+{{template "standalone.css"}}
+{{template "content.css"}}
+    /* ============================================================
+       Custom Theme Overrides
+       ============================================================ */
+    {{.CSS}}
+    </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">{{.UI.SkipToContent}}</a>
+
+  <!-- Reading progress bar -->
+  <div id="reading-progress"></div>
+
+  <!-- Top toolbar -->
+  <header class="toolbar">
+    <button class="toolbar-btn icon-only" id="btn-sidebar" title="{{.UI.ToggleTOC}}" aria-label="{{.UI.ToggleTOC}}" aria-controls="left-sidebar">☰</button>
+    <a class="toolbar-brand" href="#">{{.Title}}</a>
+    <button class="toolbar-btn" id="btn-search" title="{{.UI.SearchTitle}}" aria-label="{{.UI.Search}}">🔍 {{.UI.Search}}</button>
+    <button class="toolbar-btn icon-only" id="btn-theme" title="{{.UI.ToggleTheme}}" aria-label="{{.UI.ToggleTheme}}">🌙</button>
+  </header>
+
+  <!-- Mobile sidebar overlay -->
+  <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+  <!-- Left sidebar: global TOC sidebar -->
+  <nav id="left-sidebar" aria-label="{{.UI.TableOfContents}}">
+    <div id="sidebar-nav">
+      {{.SidebarHTML}}
+    </div>
+  </nav>
+
+  <!-- Center: main content area -->
+  <main id="main-content" tabindex="-1">
+    {{if .HasCover}}
+    <!-- Cover hero: synthesized from book metadata (excluded from search/TOC).
+         Titles use <div> so they never enter the document outline. -->
+    <section class="cover-hero" aria-label="{{.UI.BookCover}}">
+      <div class="cover-hero-inner">
+        {{if .CoverImage}}<img class="cover-hero-image" src="{{.CoverImage}}" alt="">{{end}}
+        {{if .Title}}<div class="cover-hero-title">{{.Title}}</div>{{end}}
+        {{if .Subtitle}}<div class="cover-hero-subtitle">{{.Subtitle}}</div>{{end}}
+        <div class="cover-hero-divider"></div>
+        <div class="cover-hero-meta">
+          {{if .Author}}<div class="cover-hero-meta-item">{{.Author}}</div>{{end}}
+          {{if .Version}}<div class="cover-hero-meta-item">{{.Version}}</div>{{end}}
+        </div>
+      </div>
+    </section>
+    {{end}}
+    {{range .Chapters}}
+    <article class="chapter" id="{{.ID}}" data-title="{{.Title}}">
+      <h1 class="chapter-title">{{.Title}}</h1>
+      <div class="chapter-content">
+        {{.Content | safeHTML}}
+      </div>
+      {{if or .PrevTitle .NextTitle}}
+      <nav class="chapter-nav">
+        {{if .PrevTitle}}
+        <a href="#{{.PrevID}}" class="nav-prev">
+          <div class="nav-label">{{$.UI.PrevChapter}}</div>
+          <div class="nav-title">{{.PrevTitle}}</div>
+        </a>
+        {{end}}
+        {{if .NextTitle}}
+        <a href="#{{.NextID}}" class="nav-next">
+          <div class="nav-label">{{$.UI.NextChapter}}</div>
+          <div class="nav-title">{{.NextTitle}}</div>
+        </a>
+        {{end}}
+      </nav>
+      {{end}}
+    </article>
+    {{end}}
+  </main>
+
+  <!-- Right sidebar: current page TOC -->
+  <nav id="right-toc-nav" aria-label="{{.UI.OnThisPage}}">
+    <div class="toc-title">{{.UI.OnThisPage}}</div>
+    <div id="toc-list" class="toc-list"></div>
+  </nav>
+
+  <!-- Search dialog -->
+  <div id="search-overlay" class="search-dialog" role="dialog" aria-modal="true" aria-label="{{.UI.Search}}">
+    <div class="search-box">
+      <input
+        id="search-input"
+        type="text"
+        class="search-input"
+        placeholder="{{.UI.SearchDialogPlaceholder}}"
+        aria-label="{{.UI.Search}}"
+        autocomplete="off"
+      >
+      <div class="search-count-label" id="search-count-label" aria-live="polite"></div>
+      <div class="search-results-list" id="search-results-list"></div>
+    </div>
+  </div>
+
+  <!-- Image lightbox -->
+  <div class="img-lightbox" id="img-lightbox" role="dialog" aria-modal="true" aria-label="{{.UI.ImagePreview}}">
+    <img id="img-lightbox-src" src="" alt="">
+  </div>
+
+  <!-- Back to top -->
+  <button id="back-to-top" aria-label="{{.UI.BackToTop}}">↑</button>
+
+  <script>
+  // Interface labels in the book's language.
+  var __ui = {
+    themeLight: "{{.UI.ThemeLight}}",
+    themeDark: "{{.UI.ThemeDark}}",
+    themeSystem: "{{.UI.ThemeSystem}}",
+    themeTitle: "{{.UI.ThemeTitle}}",
+    copyCode: "{{.UI.CopyCode}}",
+    resultsOne: "{{.UI.SearchResultsOne}}",
+    results: "{{.UI.SearchResults}}",
+    capped: "{{.UI.SearchCapped}}",
+    noResults: "{{.UI.NoResults}}",
+    noResultsHint: "{{.UI.NoResultsHint}}",
+    mermaidFailed: "{{.UI.MermaidFailed}}"
+  };
+
+{{template "common.js"}}
+{{template "standalone.js"}}
+    </script>
+
+  {{if .NeedsMermaid}}
+  <!-- Mermaid loading, only for diagrams that were not drawn at build time:
+       version-pinned, integrity-checked, with a visible fallback when the CDN
+       is unreachable or blocked. Math needs none of this — it was already
+       rendered when the file was built. -->
+  <style>
+  .mermaid[data-mdpress-asset-error] {
+    display: block; white-space: pre; overflow-x: auto; text-align: left;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 0.85rem; background: #f6f8fa; border: 1px solid #e1e4e8;
+    border-radius: 4px; padding: 12px 14px;
+  }
+  .asset-error {
+    display: block; margin: 1em 0 0.35em; padding: 8px 12px;
+    border-left: 3px solid #b26a00; background: #fff8e6; color: #6b4500;
+    font-size: 0.85rem; border-radius: 0 4px 4px 0;
+  }
+  @media print { .asset-error { border-left-color: #666; background: none; color: #444; } }
+  </style>
+  <script>
+  if (document.querySelector('.mermaid')) {
+    var s = document.createElement('script');
+    s.src = '{{MERMAID_CDN_URL}}';
+    s.integrity = '{{MERMAID_SRI}}';
+    s.crossOrigin = 'anonymous';
+    s.referrerPolicy = 'no-referrer';
+    s.addEventListener('load', function() { mermaid.initialize({startOnLoad:true, theme:'default', securityLevel:'strict', themeVariables:{fontFamily:'"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif'}}); }, { once: true });
+    s.addEventListener('error', function() {
+      mdpress.markAssetFailure('.mermaid', __ui.mermaidFailed);
+    }, { once: true });
+    document.body.appendChild(s);
+  }
+  </script>
+  {{end}}
+</body>
+</html>

@@ -154,7 +154,7 @@ func TestProcessHTMLNoTerms(t *testing.T) {
 	}
 }
 
-// TestProcessHTMLSkipsTags guards the tag/anchor skipping in highlightTerm: a
+// TestProcessHTMLSkipsTags guards the tag/anchor skipping in ProcessHTML: a
 // glossary term that also occurs inside a tag's attribute value must never be
 // linked there. Injecting the link inside the tag corrupts the markup — with
 // skipping off, term "test" against `<a href="test">link</a>` comes back as
@@ -239,9 +239,10 @@ func TestRenderHTMLEscaping(t *testing.T) {
 }
 
 // TestProcessHTMLMatchingRules pins the matching rules the manual states in
-// "Glossary Terms Auto-Linking": case-insensitive, whole-word, longest term
-// first. The page used to document a book.yaml `glossary:` key instead, so
-// none of this was written down anywhere a reader could check it.
+// "Glossary Terms Auto-Linking": acronyms match exactly as written,
+// whole-word, longest term first. The page used to document a book.yaml
+// `glossary:` key instead, so none of this was written down anywhere a reader
+// could check it.
 func TestProcessHTMLMatchingRules(t *testing.T) {
 	g := &Glossary{
 		Terms: []Term{
@@ -258,10 +259,10 @@ func TestProcessHTMLMatchingRules(t *testing.T) {
 	if strings.Contains(result, ">APIs<") || strings.Contains(result, `>API</a>s`) {
 		t.Errorf("APIs is not the term API, got: %s", result)
 	}
-	if !strings.Contains(result, `>api</a>`) {
-		t.Errorf("matching should be case-insensitive, got: %s", result)
+	if strings.Contains(result, `>api</a>`) {
+		t.Errorf("an acronym must match only as written, got: %s", result)
 	}
-	if got := strings.Count(result, `class="glossary-term"`); got != 2 {
+	if got := strings.Count(result, `class="glossary-term"`); got != 1 {
 		t.Errorf("expected 2 linked occurrences, got %d: %s", got, result)
 	}
 }

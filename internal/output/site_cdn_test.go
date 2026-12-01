@@ -66,16 +66,14 @@ func TestSiteCDNAssetsArePinnedAndIntegrityChecked(t *testing.T) {
 // TestSiteCDNFailureIsVisibleToTheReader checks that an unreachable or
 // tampered CDN degrades into something the reader can see and act on. It used
 // to produce only a console.warn: an offline reader got a blank area where the
-// diagram should be and raw "$E = mc^2$" where the formula should be, with
+// diagram should be, with
 // nothing on the page explaining why.
 func TestSiteCDNFailureIsVisibleToTheReader(t *testing.T) {
 	page := buildCDNTestSite(t, "en-US")
 
 	for _, want := range []string{
 		"markAssetFailure('.mermaid'",
-		"markAssetFailure('.math'",
 		"Diagram not rendered: the Mermaid library could not be loaded",
-		"Some formulas on this page are not rendered: the KaTeX library could not be loaded",
 		".content .asset-error",
 	} {
 		if !strings.Contains(page, want) {

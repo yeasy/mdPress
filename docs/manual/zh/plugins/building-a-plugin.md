@@ -175,12 +175,13 @@ plugins:
 
 ```console
 $ mdpress doctor --verbose
-  ✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s))
+  ✓ Plugin "reading-time" responds (version 1.0.0, 1 hook(s), one process per hook call)
   ✓ All 1 plugin(s) are valid
 ```
 
-`doctor` 会真的去跑那两个探测标志，所以这一行能证明握手是通的。不加 `--verbose`
-就只有汇总行。两个标志都不回答的插件会被报告为：
+`doctor` 会真的去跑那两个探测标志，所以这一行能证明握手是通的。它还会说明插件是以常驻模式
+（整个构建只启动一个进程）运行，还是每次调用钩子都启动一个进程。不加 `--verbose` 时这一行
+缩短为 `Plugin "reading-time": one process per hook call`。两个标志都不回答的插件会被报告为：
 
 ```
 ⚠ Plugin "reading-time" does not speak the mdpress plugin protocol

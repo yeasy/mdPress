@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
+
+	"github.com/yeasy/mdpress/internal/i18n"
 )
 
 // buildSidebar renders the sidebar navigation HTML.
@@ -67,16 +69,24 @@ func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteCh
 			if g.isChapterBranchActive(ch, activeFile) {
 				expanded = "true"
 			}
-			fmt.Fprintf(b, `<button class="nav-toggle" type="button" aria-label="Toggle section" aria-expanded="%s"></button>`, expanded)
+			fmt.Fprintf(b, `<button class="nav-toggle" type="button" aria-label="%s" aria-expanded="%s"></button>`,
+				template.HTMLEscapeString(i18n.UIFor(g.Meta.Language).ToggleSection), expanded)
 		}
 		escapedFilename := template.HTMLEscapeString(filename)
 		escapedHref := template.HTMLEscapeString(href)
+		// The link to the page being shown says so to assistive technology;
+		// the site script moves it on client-side navigation.
+		current := ""
+		if ch.Filename != "" && ch.Filename == activeFile {
+			current = ` aria-current="page"`
+		}
 		fmt.Fprintf(b,
-			`<a class="nav-item nav-chapter nav-depth-%d" href="%s" data-file="%s" data-group-link="%t">%s</a>`,
+			`<a class="nav-item nav-chapter nav-depth-%d" href="%s" data-file="%s" data-group-link="%t"%s>%s</a>`,
 			ch.Depth+1,
 			escapedHref,
 			escapedFilename,
 			hasChildren,
+			current,
 			template.HTMLEscapeString(ch.Title))
 		b.WriteString(`</div>`)
 

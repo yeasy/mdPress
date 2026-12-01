@@ -100,12 +100,16 @@ func (s *sourceIndex) lineCol(offset int) (int, int) {
 func collectDiagnostics(document ast.Node, source []byte) []Diagnostic {
 	index := newSourceIndex(source)
 	lines := strings.Split(string(source), "\n")
-	diagnostics := collectOrderedListDiagnostics(lines, index)
+	// Which lines are code, by goldmark's own block parser: fences inside
+	// lists and blockquotes, fences that interrupt a paragraph, ```` runs and
+	// indented blocks included. Examples of Markdown shown in code are
+	// documentation, not content, and must not raise content warnings.
+	isCode := sourceCodeLines(string(source), len(lines))
+	diagnostics := collectOrderedListDiagnostics(lines, isCode)
 	diagnostics = append(diagnostics, collectMermaidDiagnostics(lines)...)
 	diagnostics = append(diagnostics, collectUnclosedFenceDiagnostics(lines)...)
-	diagnostics = append(diagnostics, collectPlantUMLDiagnostics(lines)...)
 	diagnostics = append(diagnostics, collectLongHeadingDiagnostics(document, source, index)...)
-	diagnostics = append(diagnostics, collectGitBookTagDiagnostics(lines)...)
+	diagnostics = append(diagnostics, collectGitBookTagDiagnostics(lines, isCode)...)
 	slices.SortStableFunc(diagnostics, func(a, b Diagnostic) int {
 		if c := cmp.Compare(a.Line, b.Line); c != 0 {
 			return c
@@ -118,11 +122,24 @@ func collectDiagnostics(document ast.Node, source []byte) []Diagnostic {
 	return diagnostics
 }
 
-func collectOrderedListDiagnostics(lines []string, _ *sourceIndex) []Diagnostic {
+// sourceCodeLines reports, for each of n lines (as strings.Split on "\n"
+// yields them), whether it belongs to a code block.
+func sourceCodeLines(md string, n int) []bool {
+	isCode := make([]bool, n)
+	copy(isCode, codeLines(md, splitLinesKeepEndings(md)))
+	return isCode
+}
+
+func collectOrderedListDiagnostics(lines []string, isCode []bool) []Diagnostic {
 	diagnostics := make([]Diagnostic, 0)
 
 	lastMarkerByIndent := make(map[int]int)
 	for i, rawLine := range lines {
+		if isCode[i] {
+			// A code block inside a list item does not end the list, and the
+			// numbers of a list shown as an example are not this list's.
+			continue
+		}
 		lineText := strings.TrimRight(rawLine, "\r")
 		match := orderedListMarkerPattern.FindStringSubmatchIndex(lineText)
 		if match == nil {
@@ -164,47 +181,6 @@ type mermaidFence struct {
 	content     []string
 }
 
-// collectPlantUMLDiagnostics reports plantuml fences.
-//
-// mdpress ships a PlantUML renderer but never links it: no production path
-// constructs it, so a ```plantuml block renders as a plain code block. The
-// documentation and `mdpress doctor` claimed otherwise, which meant an author
-// could install PlantUML, write diagrams, and only discover from the finished
-// artifact that none of them had been drawn. Saying so at build time is the
-// least a user needs.
-func collectPlantUMLDiagnostics(lines []string) []Diagnostic {
-	var diagnostics []Diagnostic
-	inFence := false
-	var fenceChar byte
-	var fenceLen int
-
-	for i, rawLine := range lines {
-		line := strings.TrimRight(rawLine, "\r")
-		if !inFence {
-			info, ok := parseFenceOpen(line)
-			if !ok {
-				continue
-			}
-			inFence = true
-			fenceChar = info.marker[0]
-			fenceLen = len(info.marker)
-			if strings.EqualFold(firstFenceToken(info.rest), "plantuml") {
-				diagnostics = append(diagnostics, Diagnostic{
-					Rule:    "plantuml-not-rendered",
-					Line:    i + 1,
-					Column:  len(info.indent) + 1,
-					Message: "mdpress does not render PlantUML; this block is published as plain code",
-				})
-			}
-			continue
-		}
-		if isFenceClose(line, fenceChar, fenceLen) {
-			inFence = false
-		}
-	}
-	return diagnostics
-}
-
 // collectUnclosedFenceDiagnostics reports a code fence that is never closed.
 //
 // Everything after the opening delimiter is swallowed into the code block, so
@@ -219,27 +195,13 @@ func collectPlantUMLDiagnostics(lines []string) []Diagnostic {
 // author gets no signal that "mdpress migrate" would have converted the file.
 // Tags inside code fences or inline code spans are documentation about the
 // syntax, not stray markup, and stay silent.
-func collectGitBookTagDiagnostics(lines []string) []Diagnostic {
+func collectGitBookTagDiagnostics(lines []string, isCode []bool) []Diagnostic {
 	var diagnostics []Diagnostic
-	var (
-		inFence   bool
-		fenceChar byte
-		fenceLen  int
-	)
 	for i, rawLine := range lines {
+		if isCode[i] {
+			continue
+		}
 		line := strings.TrimRight(rawLine, "\r")
-		if inFence {
-			if isFenceClose(line, fenceChar, fenceLen) {
-				inFence = false
-			}
-			continue
-		}
-		if info, ok := parseFenceOpen(line); ok {
-			inFence = true
-			fenceChar = info.marker[0]
-			fenceLen = len(info.marker)
-			continue
-		}
 		stripped := inlineCodeSpanPattern.ReplaceAllString(line, "")
 		m := gitBookTagPattern.FindStringSubmatchIndex(stripped)
 		if m == nil {
@@ -422,8 +384,10 @@ func validateMermaidFence(block *mermaidFence) []Diagnostic {
 		})
 	}
 
-	if diag, ok := findMermaidBracketIssue(block); ok {
-		diagnostics = append(diagnostics, diag)
+	if mermaidBracketsBalance(firstContent) {
+		if diag, ok := findMermaidBracketIssue(block); ok {
+			diagnostics = append(diagnostics, diag)
+		}
 	}
 
 	return diagnostics
@@ -452,6 +416,22 @@ func isKnownMermaidDiagram(line string) bool {
 		}
 	}
 	return false
+}
+
+// mermaidBracketsBalance reports whether brackets in this diagram type are
+// expected to pair up. In an entity-relationship diagram the cardinality
+// markers are unbalanced by design (CUSTOMER ||--o{ ORDER : places), and a
+// mind map draws shapes with reversed or doubled ones ()bang(, )cloud(), so
+// the balance check only raised false alarms there. Those diagrams are still
+// checked for real by the Mermaid renderer itself.
+func mermaidBracketsBalance(firstLine string) bool {
+	lower := strings.ToLower(strings.TrimSpace(firstLine))
+	for _, kind := range []string{"erdiagram", "mindmap"} {
+		if lower == kind || strings.HasPrefix(lower, kind+" ") {
+			return false
+		}
+	}
+	return true
 }
 
 type mermaidBracket struct {

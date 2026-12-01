@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
@@ -42,6 +43,9 @@ type standaloneData struct {
 	CSS         template.CSS
 	Chapters    []standaloneChapter
 	SidebarHTML template.HTML
+	UI          i18n.UI
+	// NeedsMermaid is set when a diagram was left for the browser to draw.
+	NeedsMermaid bool
 }
 
 // standaloneChapter stores chapter rendering data (with prev/next navigation).
@@ -63,16 +67,7 @@ type standaloneSidebarChapter struct {
 
 // NewStandaloneHTMLRenderer creates a single-page HTML renderer.
 func NewStandaloneHTMLRenderer(cfg *config.BookConfig, thm *theme.Theme) (*StandaloneHTMLRenderer, error) {
-	// Compose the complete template from separate parts
-	standaloneHTMLTemplate := standaloneHTMLHead + standaloneCSS + standaloneHTMLMiddle + standaloneJS + standaloneHTMLTail
-
-	// Substitute CDN URL placeholders before parsing the template so that the
-	// template engine never needs to evaluate them as Go template expressions.
-	resolved := utils.ResolveCDNPlaceholders(standaloneHTMLTemplate)
-
-	tmpl, err := template.New("standalone").Funcs(template.FuncMap{
-		"safeHTML": func(s template.HTML) template.HTML { return s },
-	}).Parse(resolved)
+	tmpl, err := newStandaloneTemplate(utils.ResolveCDNPlaceholders)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse standalone HTML template: %w", err)
 	}
@@ -113,10 +108,15 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		navChapters[i].Content = content
 		navChapters[i].Headings = remapHeadings(navChapters[i].Headings, mapping)
 	}
+	// Cross-chapter links can only be resolved once every chapter's ids are
+	// known: a link may point forward into a chapter not yet namespaced.
+	for i := range navChapters {
+		navChapters[i].Content = namespacer.ResolveLinks(navChapters[i].Content)
+	}
 
 	// Convert chapter data and pre-compute prev/next navigation info.
 	chapters := make([]standaloneChapter, 0, len(navChapters))
-	hasMath := false
+	var mathMarkup strings.Builder
 	for i, ch := range navChapters {
 		chID := ch.ID
 		if chID == "" {
@@ -154,7 +154,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			hasMath = true
+			mathMarkup.WriteString(content)
 		}
 
 		chapters = append(chapters, standaloneChapter{
@@ -182,17 +182,18 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		cssBuilder.WriteString(markdown.HighlightCSSDark(r.theme.CodeTheme))
 		cssBuilder.WriteString("\n")
 	}
+	cssBuilder.WriteString("\n")
 	cssBuilder.WriteString(standaloneWebReset)
 	cssBuilder.WriteString("\n")
 	// book.cover.background applies to every other format; honor it here too.
 	// It has to override the dark-mode palette as well, hence both selectors.
 	if bg := coverBackgroundColor(r.config); bg != "" {
-		fmt.Fprintf(&cssBuilder, ":root, :root[data-theme=\"dark\"] {\n  --color-cover-bg: %s;\n}\n", bg)
+		fmt.Fprintf(&cssBuilder, ":root, html[data-theme=\"dark\"] {\n  --color-cover-bg: %s;\n}\n", bg)
 	}
 	// The KaTeX stylesheet carries ~390 KB of base64 fonts, so it is only
 	// worth its weight when the book has a formula to typeset.
-	if hasMath {
-		mathCSS, err := katexInlineStylesheet()
+	if mathMarkup.Len() > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}
@@ -225,6 +226,9 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		CSS:         template.CSS(cssBuilder.String()),
 		Chapters:    chapters,
 		SidebarHTML: template.HTML(r.buildSidebar(navChapters)),
+		UI:          i18n.UIFor(r.config.Book.Language),
+
+		NeedsMermaid: chaptersNeedMermaid(parts.ChaptersHTML),
 	}
 
 	var result strings.Builder

@@ -301,7 +301,10 @@ func scanPDFToken(b []byte, i int) (int, bool) {
 				if depth == 0 {
 					return i, true
 				}
-			case b[i] == '(':
+			case b[i] == '(' || b[i] == '<':
+				// A single '<' opens a hex string. Scan it as a unit: in
+				// "<FEFF0041>>>" its closing '>' must not pair with the next
+				// one and be mistaken for this dictionary's ">>".
 				end, ok := scanPDFToken(b, i)
 				if !ok {
 					return 0, false

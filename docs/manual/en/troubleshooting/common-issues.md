@@ -394,10 +394,14 @@ mdpress build --format typst
 
 ## Mermaid Diagram Errors
 
-**Error message:**
+**Warning:**
 ```
-[WARN] Failed to render Mermaid diagram: Invalid diagram syntax
+⚠ guide.md: document issue: Mermaid diagram not drawn at build time, published as source:
+  diagram 2 (flowchart): Parse error on line 2: ... Expecting 'AMP', ... got 'PS' (rule: mermaid-render-failed)
 ```
+
+The diagram is published as its source and drawn in the reader's browser
+instead, where Mermaid shows the same error. `mdpress validate` reports it too.
 
 **Causes:**
 - Incorrect Mermaid syntax
@@ -451,14 +455,15 @@ graph TD
   B["Cost: $1000"]
 ```
 
-### Disable Mermaid if Not Available
+### Diagrams Load from a CDN or Show as Source in the ePub
 
-If Mermaid isn't installed, diagrams render as code blocks:
-
-```markdown
-For diagrams, use a pre-rendered image instead:
-![Architecture](../assets/architecture.png)
-```
+mdPress draws Mermaid diagrams at build time in headless Chrome. When Chrome is
+missing or cannot start, the build prints one note (rule
+`mermaid-not-prerendered`) naming the reason; the site, HTML and PDF then draw
+the diagrams in the browser with Mermaid from the jsDelivr CDN, and the ePub
+shows their source. Install Google Chrome or Chromium, or point
+`MDPRESS_CHROME_PATH` at an existing binary, and rebuild. `mdpress doctor`
+shows whether Chrome is found.
 
 ## Images Not Showing
 
@@ -633,17 +638,21 @@ mdpress upgrade --verbose
 
 ### Backup Recovery
 
-If upgrade failed and left a backup:
+The upgrade keeps the previous binary beside the new one as `mdpress.old` until the new one
+has passed a smoke test, and restores it automatically if it fails. On Windows the `.old`
+file stays until the next `mdpress upgrade` (which removes it, along with a `.backup` left by
+releases up to v0.8.5), because a running program cannot be deleted there. If a crash left
+one behind:
 
 ```bash
-# List the binary and backup
+# List the binary and any leftover
 ls -la $(which mdpress)*
 
-# If new binary works, remove backup
-rm $(which mdpress).backup
+# If the new binary works, remove the leftover
+rm -f $(which mdpress).old $(which mdpress).backup
 
-# If new binary is broken, restore
-mv $(which mdpress).backup $(which mdpress)
+# If the new binary is broken, restore the previous one
+mv $(which mdpress).old $(which mdpress)
 mdpress --version
 ```
 

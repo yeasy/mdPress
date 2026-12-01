@@ -23,10 +23,10 @@ func Expand(source []byte, cfg *config.BookConfig) []byte {
 // did not recognize, so the caller can warn instead of shipping a literal
 // "{{ book.autor }}" to the reader.
 //
-// Substitution deliberately skips fenced code blocks and inline code spans. A
-// book that documents a templating syntax — including mdpress's own manual —
-// shows that syntax inside code, and rewriting it there corrupts the example
-// the page exists to display.
+// Substitution deliberately skips code blocks (fenced and indented) and inline
+// code spans. A book that documents a templating syntax — including mdpress's
+// own manual — shows that syntax inside code, and rewriting it there corrupts
+// the example the page exists to display.
 func ExpandWithUnknown(source []byte, cfg *config.BookConfig) ([]byte, []string) {
 	if cfg == nil {
 		return source, nil
@@ -37,14 +37,20 @@ func ExpandWithUnknown(source []byte, cfg *config.BookConfig) ([]byte, []string)
 	seen := map[string]bool{}
 
 	substitute := func(segment string) string {
-		return varPattern.ReplaceAllStringFunc(segment, func(match string) string {
-			parts := varPattern.FindStringSubmatch(match)
-			if len(parts) < 2 {
-				return match
-			}
-			key := strings.TrimSpace(parts[1])
+		locs := varPattern.FindAllStringSubmatchIndex(segment, -1)
+		if locs == nil {
+			return segment
+		}
+		var b strings.Builder
+		b.Grow(len(segment))
+		last := 0
+		for _, loc := range locs {
+			b.WriteString(segment[last:loc[0]])
+			last = loc[1]
+			key := segment[loc[2]:loc[3]]
 			if val, ok := vars[key]; ok {
-				return val
+				b.WriteString(val)
+				continue
 			}
 			// Leave unknown variables unchanged, but tell the caller: a typo
 			// that renders as literal braces looks like a mdpress bug to the
@@ -53,8 +59,10 @@ func ExpandWithUnknown(source []byte, cfg *config.BookConfig) ([]byte, []string)
 				seen[key] = true
 				unknown = append(unknown, key)
 			}
-			return match
-		})
+			b.WriteString(segment[loc[0]:loc[1]])
+		}
+		b.WriteString(segment[last:])
+		return b.String()
 	}
 
 	result := markdown.ProcessOutsideCode(string(source), func(chunk string) string {

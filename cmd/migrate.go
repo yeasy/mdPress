@@ -69,16 +69,27 @@ func init() {
 
 // gitBookConfig represents the structure of a GitBook book.json file.
 type gitBookConfig struct {
-	Title       string         `json:"title"`
-	Description string         `json:"description"`
-	Author      gitBookAuthor  `json:"author"`
-	Language    string         `json:"language"`
-	Plugins     []string       `json:"plugins"`
-	GitBook     string         `json:"gitbook"`
-	Structure   map[string]any `json:"structure"`
-	Links       map[string]any `json:"links"`
-	Styles      map[string]any `json:"styles"`
-	Variables   map[string]any `json:"variables"`
+	Title       string           `json:"title"`
+	Description string           `json:"description"`
+	Author      gitBookAuthor    `json:"author"`
+	Language    string           `json:"language"`
+	Version     string           `json:"version"`
+	Plugins     []string         `json:"plugins"`
+	GitBook     string           `json:"gitbook"`
+	Root        string           `json:"root"`
+	Structure   gitBookStructure `json:"structure"`
+	Links       map[string]any   `json:"links"`
+	Styles      map[string]any   `json:"styles"`
+	Variables   map[string]any   `json:"variables"`
+}
+
+// gitBookStructure is book.json's `structure`, which renames the book's
+// special files. Paths are relative to the content root.
+type gitBookStructure struct {
+	Readme    string `json:"readme"`
+	Summary   string `json:"summary"`
+	Glossary  string `json:"glossary"`
+	Languages string `json:"languages"`
 }
 
 // gitBookAuthor decodes book.json's `author`, which GitBook permits to be
@@ -252,6 +263,23 @@ func migrateBookJSON(bookJSONPath, projectDir string, dryRun, force bool, report
 			"toc": true,
 		},
 	}
+	if v := strings.TrimPrefix(strings.TrimSpace(gb.Version), "v"); v != "" {
+		bookYAML["book"].(map[string]any)["version"] = v
+	}
+
+	// GitBook's `root` moves the book's content into a subdirectory and
+	// `structure.summary` renames the table of contents. A book.yaml without
+	// chapters only looks for SUMMARY.md next to itself, so for such a book
+	// the migrated config built nothing (or the wrong thing). Read the
+	// summary the way the book.json loader does and write the chapters out
+	// explicitly, relative to the project directory.
+	chapters, err := gitBookChapters(&gb, projectDir, report)
+	if err != nil {
+		return nil, err
+	}
+	if chapters != nil {
+		bookYAML["chapters"] = chapters
+	}
 
 	// GitBook references a book.json "variables": {"NAME": ...} entry from
 	// Markdown as {{ book.NAME }}, so the key must be stored under the
@@ -273,10 +301,9 @@ func migrateBookJSON(bookJSONPath, projectDir string, dryRun, force bool, report
 	// Anything that has no mdpress equivalent is called out rather than
 	// dropped in silence: the user needs to know what to re-create by hand.
 	for key, present := range map[string]bool{
-		"styles":    len(gb.Styles) > 0,
-		"structure": len(gb.Structure) > 0,
-		"links":     len(gb.Links) > 0,
-		"plugins":   len(gb.Plugins) > 0,
+		"styles":  len(gb.Styles) > 0,
+		"links":   len(gb.Links) > 0,
+		"plugins": len(gb.Plugins) > 0,
 	} {
 		if present {
 			report.addWarning(fmt.Sprintf("book.json %q has no direct mdpress equivalent and was not converted", key))
@@ -317,6 +344,110 @@ func migrateBookJSON(bookJSONPath, projectDir string, dryRun, force bool, report
 	}
 	report.addCreated("book.yaml")
 	return &gb, nil
+}
+
+// gitBookChapters returns the chapter list book.yaml must spell out for a
+// book whose content does not sit in the default place: a `root`
+// subdirectory, or a summary renamed through `structure.summary`. It returns
+// nil when the defaults apply, since book.yaml then finds SUMMARY.md itself.
+// Paths are resolved exactly as config.LoadBookJSON does for `mdpress build`,
+// so a migrated book builds the same chapters the unmigrated one did.
+func gitBookChapters(gb *gitBookConfig, projectDir string, report *migrateReport) ([]any, error) {
+	// SafeJoin resolves symlinks; compare like with like.
+	if resolved, err := filepath.EvalSymlinks(projectDir); err == nil {
+		projectDir = resolved
+	}
+	contentDir := projectDir
+	if gb.Root != "" {
+		root, err := utils.SafeJoin(projectDir, gb.Root)
+		if err != nil {
+			return nil, fmt.Errorf("invalid root in book.json: %w", err)
+		}
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("book.json root %q is not a directory", gb.Root)
+		}
+		contentDir = root
+	}
+
+	// Files book.yaml cannot point at: mdpress looks for GLOSSARY.md and
+	// LANGS.md only next to book.yaml.
+	for _, f := range []struct{ key, name, def string }{
+		{"structure.glossary", gb.Structure.Glossary, "GLOSSARY.md"},
+		{"structure.languages", gb.Structure.Languages, "LANGS.md"},
+	} {
+		name := nonEmpty(f.name, f.def)
+		path, err := utils.SafeJoin(contentDir, name)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s in book.json: %w", f.key, err)
+		}
+		if path != filepath.Join(projectDir, f.def) && utils.FileExists(path) {
+			report.addWarning(fmt.Sprintf("%s is not read from %s by book.yaml; move or rename it to %s next to book.yaml",
+				name, relOrAbs(projectDir, path), f.def))
+		}
+	}
+	if gb.Structure.Readme != "" {
+		report.addNote(fmt.Sprintf("book.json structure.readme %q: list it in chapters if it should be part of the book", gb.Structure.Readme))
+	}
+
+	summaryName := nonEmpty(gb.Structure.Summary, "SUMMARY.md")
+	summaryPath, err := utils.SafeJoin(contentDir, summaryName)
+	if err != nil {
+		return nil, fmt.Errorf("invalid structure.summary in book.json: %w", err)
+	}
+	if contentDir == projectDir && summaryName == "SUMMARY.md" {
+		return nil, nil
+	}
+	if !utils.FileExists(summaryPath) {
+		if gb.Structure.Summary != "" {
+			return nil, fmt.Errorf("book.json structure.summary names %s, which does not exist", summaryPath)
+		}
+		report.addWarning(fmt.Sprintf("no %s found under book.json root %q; add chapters to book.yaml by hand", summaryName, gb.Root))
+		return nil, nil
+	}
+	defs, err := config.ParseSummary(summaryPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse %s: %w", relOrAbs(projectDir, summaryPath), err)
+	}
+	prefix, err := filepath.Rel(projectDir, contentDir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot relate root %q to %s: %w", gb.Root, projectDir, err)
+	}
+	report.addNote(fmt.Sprintf("chapters read from %s and written to book.yaml (book.json root/structure.summary)",
+		relOrAbs(projectDir, summaryPath)))
+	return chapterDefsToYAML(defs, prefix), nil
+}
+
+// chapterDefsToYAML converts chapter definitions to plain maps for
+// yaml.Marshal, with each file path made relative to the project directory
+// and empty fields left out.
+func chapterDefsToYAML(defs []config.ChapterDef, prefix string) []any {
+	out := make([]any, 0, len(defs))
+	for _, d := range defs {
+		m := map[string]any{}
+		if d.Title != "" {
+			m["title"] = d.Title
+		}
+		if d.File != "" {
+			m["file"] = filepath.ToSlash(filepath.Join(prefix, filepath.FromSlash(d.File)))
+		}
+		if d.Section != "" {
+			m["section"] = d.Section
+		}
+		if len(d.Sections) > 0 {
+			m["sections"] = chapterDefsToYAML(d.Sections, prefix)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// relOrAbs returns path relative to base, or path itself when it has no
+// relative form.
+func relOrAbs(base, path string) string {
+	if rel, err := filepath.Rel(base, path); err == nil {
+		return filepath.ToSlash(rel)
+	}
+	return path
 }
 
 // nonEmpty returns s when non-empty, otherwise returns fallback.

@@ -26,9 +26,10 @@ mdpress serve [source] [flags]
 | `--port <number>` | `9000` | HTTP 服务端口。未显式指定时，会从 `9000` 开始自动寻找可用端口。 |
 | `-o, --output <dir>` | `<project>/_book` | 预览站点输出目录。 |
 | `--open` | 关闭 | 启动后自动打开浏览器。默认不会自动打开浏览器。 |
+| `--allowed-host <name>` | 无 | 预览服务器额外接受的主机名，例如你自己控制的隧道或反向代理（可重复）。`localhost`、回环地址和 `--host` 地址总是允许。 |
 | `--summary <path>` | 自动检测 | 显式指定 `SUMMARY.md` 文件路径。会覆盖 `book.yaml` 中的章节定义或自动发现结果。 |
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
-| `--subdir <path>` | 仓库根目录 | 指定仓库内的子目录，仅对远程仓库输入生效。 |
+| `--subdir <path>` | 源根目录 | 书所在的源子目录（本地目录或远程仓库均可），不能越出源目录。 |
 | `--allow-plugins` | 关闭 | 执行远程项目 `book.yaml` 中声明的插件（任意代码）。本地项目始终执行插件。 |
 | `--config <path>` | `book.yaml` | 本地项目使用的配置文件路径。 |
 | `-v, --verbose` | 关闭 | 输出详细日志。 |

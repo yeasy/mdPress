@@ -6,7 +6,7 @@ mdPress 通过强大的功能扩展标准 Markdown，包括数学方程、图表
 
 使用 KaTeX 语法编写数学方程。支持内联和展示模式。
 
-公式如何抵达读者取决于格式。PDF 在构建时排版完成；ePub 和便携 HTML 也一样 —— mdPress 在构建期运行 KaTeX，交付的是排好的公式，因此既不需要联网，也不需要阅读器支持脚本（这对电子阅读器尤其重要，它们大多不执行 JavaScript）。不含公式的书不会附带任何相关资源。只有多页站点仍在打开页面时从 CDN 加载 KaTeX —— 对一个本来就在浏览器里阅读的东西，这是合适的取舍。
+公式如何抵达读者取决于格式。PDF 在构建时排版完成；ePub 和便携 HTML 也一样 —— mdPress 在构建期运行 KaTeX，交付的是排好的公式，因此既不需要联网，也不需要阅读器支持脚本（这对电子阅读器尤其重要，它们大多不执行 JavaScript）。多页站点也一样：随站点一起发布 KaTeX 样式表以及公式实际用到的字体，因此发布后的站点同样不依赖 CDN 来显示公式。不含公式的书不会附带任何相关资源。
 
 ### 内联数学
 
@@ -157,37 +157,95 @@ pie title 浏览器市场份额
 ​```
 ```
 
-### 支持的图表类型
+### 图表如何绘制
 
-mdPress 中的 Mermaid 图表支持：流程图、序列图、状态图、类图、实体关系图、git 图、用户旅程和饼图。根据你的 mdPress 版本，可能还支持其他图表类型。
+与 PlantUML 一样，mdPress 在构建时把 Mermaid 图表绘制成 SVG 并嵌入输出：PDF、
+便携 HTML、站点、ePub 和 Typst PDF 中都是绘制好的图。显示图表不再从 CDN 加载任何
+内容，PDF 打印前也不必等待脚本；ePub 阅读器虽然不运行 JavaScript，也能显示图表。
 
-## 不支持 PlantUML
+绘制在无头 Chrome（即打印 PDF 所用的浏览器）中进行，使用 mdPress 内置的 Mermaid
+（11.16.0，与客户端回退方案加载的是同一个文件），并且屏蔽了网络。Mermaid 以 `strict`
+安全级别运行、标签绘制为 SVG 文本，每张图在嵌入前都会经过清理。输出可复现：同样的
+源码每次构建都得到同样的 SVG。绘制结果缓存在 mdPress 缓存目录（`mermaid/`）中，未改动
+的图在下次构建或 `mdpress serve` 刷新时不再重画。
 
-mdPress 不渲染 PlantUML。```plantuml 代码块在所有输出格式中都按普通代码块发布，
-读者看到的是图的源码而不是图。
+构建时绘制的图表类型：流程图（`graph`）、序列图、类图、状态图、实体关系图、甘特图、
+饼图、git 图、思维导图、时间线、象限图、XY 图、桑基图、块图、看板、架构图、数据包图、
+需求图、C4 和雷达图。深色模式下，图表放在白色卡片上，保持绘制时的配色。
 
-请改用下面两种方式之一：
+以下情况仍由读者的浏览器绘制（与以前一样，从 jsDelivr CDN 加载锁定版本并做完整性
+校验的 Mermaid），ePub 中则显示图表源码：
 
-**Mermaid** —— mdPress 会渲染它：
+- **没有 Chrome。** 未安装 Chrome/Chromium 或无法启动时，构建时不绘制任何图表，构建会
+  提示一次。安装 Chrome（或设置 `MDPRESS_CHROME_PATH`）即可嵌入。
+- **Mermaid 拒绝的图表。** 构建会给出警告，指明章节、第几张图以及 Mermaid 的报错，例如
+  `diagram 3 (flowchart): Parse error on line 2: … Expecting 'AMP', … got 'PS'`。
+  `mdpress validate` 会报告同样的错误。
+- **用户旅程图（journey）。** Mermaid 把它的标签绘制为 HTML，无法安全地内联，因此
+  仍由浏览器绘制。
+
+## PlantUML 图表
+
+mdPress 在构建时把 ```plantuml 代码块渲染成 SVG，图直接成为输出的一部分 ——
+PDF、便携 HTML、站点、ePub 和 Typst PDF 中都一样 —— 读者的浏览器无需运行任何 JavaScript。
 
 ```markdown
-​```mermaid
-sequenceDiagram
-    User->>WebApp: 点击按钮
-    WebApp->>Server: 发送请求
-    Server-->>WebApp: 返回响应
+​```plantuml
+Alice -> Bob: 请求
+Bob --> Alice: 响应
 ​```
 ```
 
-**预先渲染的图片** —— 如果确实需要 PlantUML 的 UML 覆盖面，把它作为构建步骤自行
-运行，然后引用产物：
+`@startuml` / `@enduml` 标记可以省略，缺少时 mdPress 会自动补上。PlantUML 自带的
+标准库（`!include <C4/C4_Container>`）和内置主题（`!theme plain`）都可以使用。
 
-```markdown
-![组件图](images/components.svg)
+### 本地渲染（默认）
+
+图由运行构建的机器上安装的 PlantUML 绘制，源码不会离开这台机器。mdPress 依次查找：
+
+1. `book.yaml` 中的 `plantuml.jar`，用 `java -jar` 运行
+2. 环境变量 `PLANTUML_JAR`，用 `java -jar` 运行
+3. `PATH` 上的 `plantuml` 命令
+
+用包管理器安装 PlantUML（`brew install plantuml`、`apt install plantuml`），或者从
+plantuml.com 下载 `plantuml.jar`（需要 Java；除序列图外的大多数图还需要 Graphviz）：
+
+```yaml
+plantuml:
+  jar: tools/plantuml.jar   # 相对于 book.yaml
 ```
 
-`mdpress build` 会为每个 PlantUML 代码块发出一次警告，`mdpress doctor` 也会报告
-它们的存在，所以书里还残留哪些块很容易找到。
+渲染结果会被缓存（见 `mdpress cache info`），之后的构建或 `mdpress serve` 重新加载时，
+只有新增或改动过的图才需要再运行 PlantUML。
+
+### 使用服务器渲染（需显式开启）
+
+只有在你明确指定时才会使用 PlantUML 服务器。**服务器会收到书中每一张图的源码**，
+所以非公开的书不要指向 plantuml.com 这类公共服务。使用服务器的私密做法是自己运行
+一个，例如用 Docker：
+
+```yaml
+plantuml:
+  server: http://localhost:8080   # docker run -p 8080:8080 plantuml/plantuml-server
+```
+
+允许使用 `localhost` 上的服务器；其他私有地址和链路本地地址会被拒绝，指向它们的
+重定向也不会被跟随。设置了 `plantuml.server` 时，它优先于本地安装。
+
+### 无法渲染时
+
+既没有本地 PlantUML 也没有配置服务器时，每个代码块按普通代码块发布，`mdpress build`
+为整本书只输出一条警告，给出图的数量以及安装 PlantUML 的方法。`mdpress validate` 和
+`mdpress doctor` 会报告同样的内容。PlantUML 拒绝的图（语法错误）也会保留为代码块，
+并单独给出一条警告，注明所在章节和 PlantUML 的报错信息。
+
+### 安全
+
+图的源码被视为不可信输入。可能读取文件、访问 URL 或读取环境变量的预处理指令会在渲染前
+被替换为注释：引用路径或 URL 的 `!include`、`!includeurl`、`!import`、`!theme … from`、
+`!define`、`!function`、`!procedure`、`!pragma`、`%getenv`、`%load_json` 等。条件和循环
+（`!if`、`!foreach` 等）会保留。PlantUML 以 `SANDBOX` 安全配置运行，它返回的 SVG 在进入
+书之前也会像其他内联 SVG 一样经过清理。
 
 ## 提示框(GFM Alerts)
 
@@ -296,7 +354,14 @@ JavaScript 对象表示法 - 一种轻量级数据交换格式。
 - 追加一个自动生成的**词汇表**章节，列出所有术语；
 - 把正文中出现的每个术语链接到对应条目，并把定义作为鼠标悬停提示。
 
-匹配不区分大小写，并要求完整单词（`API` 也匹配 `api`，但不匹配 `APIs`）；CJK 术语不受单词边界限制。较长的术语优先，因此 `REST API` 会作为一个术语链接，而不是拆成 `REST` 和 `API`。出现在你自己写的链接内部的术语不会被再次链接。
+匹配规则如下：
+
+- **大小写。** 首字母之后还有大写字母、或全部为大写的术语（`API`、`IT`、`C`、`JavaScript`）被视为缩写或专有名词，只按原样匹配，因此术语 `IT` 不会链接单词 “it”。其他术语（`markdown`、`Markdown`、`container`）匹配全小写形式以及首字母大写形式（如句首），但不匹配 `MARKDOWN` 等其他写法。
+- **完整单词。** 匹配两侧的字符不能是字母、数字或下划线（`API` 不会匹配 `APIs` 或 `API_KEY` 的一部分）。边界判断支持 Unicode，术语可以包含标点：`C++`、`C#` 和 `.NET` 都能被链接，但 `ASP.NET` 中不会找到 `.NET`。CJK 文本没有空格，因此 CJK 字符本身就算边界：`调用API时` 中的 `API` 和 `机器学习系统` 中的 `机器学习` 都会被链接。
+- **长者优先。** 较长的术语优先，因此 `REST API` 会作为一个术语链接，而不是拆成 `REST` 和 `API`。
+- **跳过的区域。** 代码、标题、公式、脚本以及你自己写的链接中的术语不会被链接。
+
+每个条目的锚点是 `glossary-` 加上术语的 slug。slug 相同的术语（`C`、`C#` 和 `C++` 都化为 `c`）按名称字母顺序依次加上 `-2`、`-3` 等后缀。
 
 ### 手工编写词汇表章节
 
@@ -383,7 +448,8 @@ flowchart LR
 
 ### 图表未显示
 
-- 验证代码块语言标识符是 `mermaid`（`plantuml` 不会被渲染）
+- 验证代码块语言标识符是 `mermaid` 或 `plantuml`
+- 对于 PlantUML，运行 `mdpress doctor` 查看会由哪个渲染器（如果有）来绘制
 - 根据官方文档检查语法
 - 先用更简单的图表测试
 - 检查浏览器控制台的错误消息

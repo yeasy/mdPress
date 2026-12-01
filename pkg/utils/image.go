@@ -42,9 +42,25 @@ var ImgSrcRegex = regexp.MustCompile(`<img\s+([^>]*\s+)?src=["']([^"']+)["']([^>
 // plain text.  Shared across cmd and internal/output packages.
 var HTMLTagPattern = regexp.MustCompile(`<(?:[^>"']|"[^"]*"|'[^']*')*>`)
 
-// StripHTMLTags removes all HTML tags from s, returning plain text.
+// nonTextElementPattern matches a <style> or <script> element with its
+// content. Inline SVG diagrams carry a <style> sheet, whose CSS is not text a
+// reader sees.
+var nonTextElementPattern = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style\s*>|<script\b[^>]*>.*?</script\s*>`)
+
+// StripNonTextElements removes <style> and <script> elements, content
+// included, so that stripping the remaining tags leaves only visible text.
+func StripNonTextElements(s string) string {
+	if !strings.Contains(s, "<style") && !strings.Contains(s, "<script") &&
+		!strings.Contains(s, "<STYLE") && !strings.Contains(s, "<SCRIPT") {
+		return s
+	}
+	return nonTextElementPattern.ReplaceAllString(s, " ")
+}
+
+// StripHTMLTags removes all HTML tags from s, returning plain text. The
+// content of <style> and <script> elements is removed with them.
 func StripHTMLTags(s string) string {
-	return HTMLTagPattern.ReplaceAllString(s, "")
+	return HTMLTagPattern.ReplaceAllString(StripNonTextElements(s), "")
 }
 
 const (
@@ -56,8 +72,6 @@ const (
 	maxConcurrentDownloadsLimit = 32
 	// imageDownloadTimeout is the timeout for downloading a single image.
 	imageDownloadTimeout = 30 * time.Second
-	// imageDownloadRetryDelay is the delay before retrying a failed image download.
-	imageDownloadRetryDelay = 1 * time.Second
 	// mimeSniffMaxBytes is the maximum number of bytes used for MIME type detection.
 	mimeSniffMaxBytes = 512
 	// ssrfDNSTimeout is the timeout for DNS resolution in SSRF-safe operations.
@@ -66,56 +80,140 @@ const (
 	ssrfDialTimeout = 10 * time.Second
 )
 
-// ssrfSafeTransport validates resolved IP addresses at connection time to prevent
-// DNS rebinding attacks (TOCTOU between DNS check and HTTP connection).
-// It clones http.DefaultTransport to inherit sensible defaults (TLS timeouts,
-// idle connection limits, etc.) and overrides only DialContext.
-var ssrfSafeTransport = func() *http.Transport {
+// ErrSSRFBlocked marks a request refused because its target is a private,
+// loopback or link-local address. It is never worth retrying.
+var ErrSSRFBlocked = errors.New("blocked by SSRF protection")
+
+// ssrfSafeTransport is the shared SSRF-safe transport; see newSSRFSafeTransport.
+var ssrfSafeTransport = newSSRFSafeTransport(http.ProxyFromEnvironment)
+
+// newSSRFSafeTransport clones http.DefaultTransport (TLS timeouts, idle
+// connection limits, ...) and enforces the SSRF policy on every request:
+//
+//   - Direct connections are validated at dial time against the resolved IP
+//     addresses, which also closes the DNS-rebinding window between a URL
+//     pre-check and the connection.
+//   - When a request is routed through a proxy (HTTP_PROXY / HTTPS_PROXY), the
+//     dial goes to the proxy, which is very often on loopback
+//     (HTTPS_PROXY=http://127.0.0.1:7890). The proxy address is the user's own
+//     configuration and is allowed; the target, which the proxy resolves, is
+//     validated with CheckURLNotPrivate instead. Transport consults Proxy for
+//     every request, so redirects are covered too.
+//
+// proxy may be nil to disable proxying.
+func newSSRFSafeTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	dt, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		dt = &http.Transport{}
 	}
 	t := dt.Clone()
+	var proxyAddrs sync.Map // canonical host:port of proxies in use -> struct{}
+	t.Proxy = nil
+	if proxy != nil {
+		t.Proxy = func(req *http.Request) (*url.URL, error) {
+			u, err := proxy(req)
+			if err != nil {
+				return nil, err
+			}
+			if !ssrfCheckEnabled.Load() {
+				return u, nil
+			}
+			if u == nil {
+				// A direct request whose target is literally a proxy address
+				// would skip the dial-time check below; check it here instead.
+				if _, isProxy := proxyAddrs.Load(canonicalHostPort(req.URL)); isProxy {
+					if err := CheckURLNotPrivate(req.URL); err != nil {
+						return nil, err
+					}
+				}
+				return nil, nil
+			}
+			if err := CheckURLNotPrivate(req.URL); err != nil {
+				return nil, err
+			}
+			proxyAddrs.Store(canonicalHostPort(u), struct{}{})
+			return u, nil
+		}
+	}
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if ssrfCheckEnabled.Load() {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse address %q: %w", addr, err)
-			}
-			resolveCtx, cancel := context.WithTimeout(ctx, ssrfDNSTimeout)
-			defer cancel()
-			ips, err := net.DefaultResolver.LookupHost(resolveCtx, host)
-			if err != nil {
-				return nil, fmt.Errorf("dns resolution failed for %q: %w", host, err)
-			}
-			for _, ipStr := range ips {
-				ip := net.ParseIP(ipStr)
-				if ip == nil {
-					continue
+			if _, isProxy := proxyAddrs.Load(addr); !isProxy {
+				resolved, err := resolveNonPrivateAddr(ctx, addr)
+				if err != nil {
+					return nil, err
 				}
-				if v4 := ip.To4(); v4 != nil {
-					ip = v4
-				}
-				if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-					ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-					return nil, fmt.Errorf("connection to private address %s is not allowed", ipStr)
-				}
-				// Block "this network" (0.0.0.0/8) — on Linux, addresses like 0.0.0.1
-				// can reach localhost services, bypassing the loopback check above.
-				if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
-					return nil, fmt.Errorf("connection to 'this network' address %s is not allowed", ipStr)
-				}
+				addr = resolved
 			}
-			// Connect directly to the first validated IP to avoid a second DNS lookup.
-			if len(ips) == 0 {
-				return nil, fmt.Errorf("dns returned no addresses for %q", host)
-			}
-			addr = net.JoinHostPort(ips[0], port)
 		}
 		return (&net.Dialer{Timeout: ssrfDialTimeout}).DialContext(ctx, network, addr)
 	}
 	return t
-}()
+}
+
+// resolveNonPrivateAddr resolves host:port, rejects it if any address is
+// private, and returns the first address so the dial does not repeat the
+// lookup (which a rebinding DNS server could answer differently).
+func resolveNonPrivateAddr(ctx context.Context, addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse address %q: %w", addr, err)
+	}
+	resolveCtx, cancel := context.WithTimeout(ctx, ssrfDNSTimeout)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupHost(resolveCtx, host)
+	if err != nil {
+		return "", fmt.Errorf("dns resolution failed for %q: %w", host, err)
+	}
+	for _, ipStr := range ips {
+		if err := checkIPNotPrivate(ipStr); err != nil {
+			return "", fmt.Errorf("connection to %w", err)
+		}
+	}
+	if len(ips) == 0 {
+		return "", fmt.Errorf("dns returned no addresses for %q", host)
+	}
+	return net.JoinHostPort(ips[0], port), nil
+}
+
+// checkIPNotPrivate returns an error wrapping ErrSSRFBlocked when ipStr is a
+// loopback, private, link-local, unspecified or "this network" address.
+func checkIPNotPrivate(ipStr string) error {
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
+		return nil
+	}
+	// Check IPv4-mapped IPv6 addresses (e.g., ::ffff:10.0.0.1).
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return fmt.Errorf("private/internal address %s is not allowed: %w", ipStr, ErrSSRFBlocked)
+	}
+	// Block "this network" (0.0.0.0/8) — on Linux, addresses like 0.0.0.1
+	// can reach localhost services, bypassing the loopback check above.
+	if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
+		return fmt.Errorf("'this network' address %s is not allowed: %w", ipStr, ErrSSRFBlocked)
+	}
+	return nil
+}
+
+// canonicalHostPort returns u's host:port with the scheme's default port
+// filled in, matching the address http.Transport dials for it.
+func canonicalHostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "socks5", "socks5h":
+			port = "1080"
+		default:
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
 
 // imageHTTPClient is a shared HTTP client for image downloads, enabling TCP
 // connection reuse across multiple downloads from the same host.
@@ -177,148 +275,25 @@ type ImageProcessingOptions struct {
 	// still does not. Empty falls back to the chapter directory, which silently
 	// dropped every parent-relative image.
 	ContainmentRoot string
-}
-
-// DownloadImage downloads an image from a URL and returns the local path.
-func DownloadImage(urlStr string, destDir string) (string, error) {
-	// Validate the URL first.
-	if !IsRemoteURL(urlStr) {
-		return "", fmt.Errorf("invalid URL: %q", urlStr)
-	}
-
-	// Parse the URL.
-	parsedURL, err := url.Parse(urlStr)
-	if err != nil {
-		return "", fmt.Errorf("failed to parse URL %q: %w", urlStr, err)
-	}
-
-	// SSRF prevention: block requests to private/internal network addresses.
-	if ssrfCheckEnabled.Load() {
-		if err := CheckURLNotPrivate(parsedURL); err != nil {
-			return "", fmt.Errorf("blocked image download from %q: %w", urlStr, err)
-		}
-	}
-
-	// Ensure the destination directory exists.
-	if err := EnsureDir(destDir); err != nil {
-		return "", fmt.Errorf("failed to create destination directory: %w", err)
-	}
-
-	// Derive a unique file name from the URL to avoid collisions.
-	fileName := filepath.Base(parsedURL.Path)
-	if fileName == "" || fileName == "/" || fileName == "." {
-		// Use a hash of the full URL to generate a unique filename.
-		fileName = fmt.Sprintf("image-%x.png", fnv32a(urlStr))
-	} else {
-		// Prefix with a URL hash to avoid collisions when multiple URLs share the same basename.
-		ext := filepath.Ext(fileName)
-		base := strings.TrimSuffix(fileName, ext)
-		fileName = fmt.Sprintf("%s-%x%s", base, fnv32a(urlStr), ext)
-	}
-
-	// Build the destination path.
-	destPath := filepath.Join(destDir, fileName)
-	if !CacheDisabled() {
-		if info, err := os.Stat(destPath); err == nil && !info.IsDir() && info.Size() > 0 {
-			return destPath, nil
-		}
-		if matches, err := filepath.Glob(filepath.Join(destDir, strings.TrimSuffix(fileName, filepath.Ext(fileName))+".*")); err == nil {
-			for _, match := range matches {
-				if info, statErr := os.Stat(match); statErr == nil && !info.IsDir() && info.Size() > 0 {
-					return match, nil
-				}
-			}
-		}
-	}
-
-	// Download with a timeout so unresponsive servers do not hang forever.
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, urlStr, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to create request for image download: %w", err)
-	}
-	resp, err := imageHTTPClient.Do(req)
-	if err != nil {
-		// Close response body if there was an error but resp is not nil.
-		if resp != nil {
-			resp.Body.Close() //nolint:errcheck
-		}
-		// Retry once for transient network errors.
-		time.Sleep(imageDownloadRetryDelay)
-		// Create a fresh context for the retry instead of reusing the original one,
-		// which may have consumed its timeout or been canceled during the first attempt.
-		retryCtx, retryCancel := context.WithTimeout(context.Background(), imageDownloadTimeout)
-		defer retryCancel() // cancel runs at function exit, after body is consumed
-		req, err := http.NewRequestWithContext(retryCtx, http.MethodGet, urlStr, nil)
-		if err != nil {
-			return "", fmt.Errorf("failed to create request for image download (retry): %w", err)
-		}
-		resp, err = imageHTTPClient.Do(req)
-		if err != nil {
-			// Close response body if there was an error on retry but resp is not nil.
-			if resp != nil {
-				resp.Body.Close() //nolint:errcheck
-			}
-			return "", fmt.Errorf("failed to download image %q (after retry): %w", urlStr, err)
-		}
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	// Require a successful HTTP status.
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("image download failed with HTTP %d %s for %q", resp.StatusCode, http.StatusText(resp.StatusCode), urlStr)
-	}
-
-	if filepath.Ext(fileName) == "" {
-		if ext := imageExtensionForContentType(resp.Header.Get("Content-Type")); ext != "" {
-			fileName += ext
-			destPath = filepath.Join(destDir, fileName)
-			if !CacheDisabled() {
-				if info, err := os.Stat(destPath); err == nil && !info.IsDir() && info.Size() > 0 {
-					return destPath, nil
-				}
-			}
-		}
-	}
-
-	// Create the destination file.
-	tmpFile, err := os.CreateTemp(destDir, "mdpress-image-*")
-	if err != nil {
-		return "", fmt.Errorf("failed to create file %q: %w", destPath, err)
-	}
-	tmpPath := tmpFile.Name()
-	renamed := false
-	defer func() {
-		tmpFile.Close() //nolint:errcheck
-		if !renamed {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	// Copy the response body into the file with a size limit to prevent disk exhaustion.
-	limitedReader := io.LimitReader(resp.Body, MaxImageSize+1)
-	written, err := io.Copy(tmpFile, limitedReader)
-	if err != nil {
-		return "", fmt.Errorf("failed to save image: %w", err)
-	}
-	if written > MaxImageSize {
-		return "", fmt.Errorf("image exceeds maximum allowed size of %d bytes: %q", MaxImageSize, urlStr)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return "", fmt.Errorf("failed to finalize image download: %w", err)
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		// Another process may have won the race and written the same cache file.
-		// Let defer clean up tmpPath; the winner's file at destPath is valid.
-		if !CacheDisabled() {
-			if info, statErr := os.Stat(destPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
-				return destPath, nil
-			}
-		}
-		return "", fmt.Errorf("failed to move cached image into place: %w", err)
-	}
-	renamed = true
-
-	return destPath, nil
+	// LocalURLPrefix, when set (and neither EmbedLocalAsBase64 nor
+	// RewriteLocalToFileURL is), rewrites each local image to LocalURLPrefix
+	// followed by its path relative to ContainmentRoot (or the chapter
+	// directory when that is empty). It is meant for a document served over
+	// HTTP from that root, such as the PDF generator's local server
+	// (pdf.AssetURLPrefix with pdf.WithAssetRoot): the browser then loads each
+	// file once instead of decoding a base64 copy per reference. SVGs with CJK
+	// text are still inlined, as with EmbedLocalAsBase64.
+	LocalURLPrefix string
+	// Context, when set, bounds remote image downloads: canceling it (for
+	// example on Ctrl+C) aborts in-flight transfers and pending retries, and
+	// no new download starts. Nil means context.Background().
+	Context context.Context
+	// QuietUnresolved suppresses the warning for a local image that cannot be
+	// found or resolves outside ContainmentRoot. It is meant for a second pass
+	// over HTML whose images an earlier pass already reported, so each broken
+	// reference is reported once rather than once per pass. Other warnings
+	// (an image that exists but cannot be embedded) are still logged.
+	QuietUnresolved bool
 }
 
 // ImageToBase64 converts an image file to a base64 data URI.
@@ -422,8 +397,8 @@ var svgTextLengthPattern = regexp.MustCompile(` textLength="[^"]*"`)
 // imgWidthPattern extracts width from an <img> tag's attributes.
 var imgWidthPattern = regexp.MustCompile(`width=["'](\d+)["']`)
 
-// tryInlineCJKSVG reads an SVG file and, if it contains CJK characters,
-// returns the SVG content inlined directly into the HTML (replacing the <img>
+// tryInlineCJKSVG reads a local SVG file and, if it contains CJK characters,
+// returns the sanitized SVG content inlined directly into the HTML (replacing the <img>
 // tag).  Inlining allows the SVG to inherit the page's CJK @font-face rules
 // which are inaccessible when the SVG is isolated inside <img src="data:...">.
 // Returns "" if the file is not an SVG or contains no CJK text.
@@ -440,6 +415,13 @@ func tryInlineCJKSVG(path string, originalImgTag string) string {
 	}
 	content := string(data)
 	if !ContainsCJK(content) {
+		return ""
+	}
+	// Inline markup executes with the page's privileges, unlike an SVG
+	// loaded through <img>. Strip script, event handlers and external
+	// references with a parser-based allowlist before it reaches the page.
+	content, err = SanitizeSVG(content)
+	if err != nil {
 		return ""
 	}
 	// Remove textLength constraints that cause CJK text to be compressed
@@ -618,9 +600,9 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 			}
 			switch {
 			case options.EmbedRemoteAsBase64:
-				if inlined := tryInlineCJKSVG(localPath, match); inlined != "" {
-					return inlined
-				}
+				// Remote SVGs are never inlined: third-party markup inside the
+				// page runs with the page's privileges, while the same SVG in an
+				// <img src="data:..."> is a static picture.
 				dataURI, err := ImageToBase64(localPath)
 				if err != nil {
 					if options.Logger != nil {
@@ -651,7 +633,7 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 			// Silence here is how a broken image reaches the reader: the <img>
 			// tag looks right in view-source and nothing in the build says
 			// otherwise.
-			if options.Logger != nil {
+			if options.Logger != nil && !options.QuietUnresolved {
 				reason := "file not found"
 				switch {
 				case targetPath == "" && isRootedImagePath(decodedSrc):
@@ -685,6 +667,16 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, dataURI, suffix)
 		case options.RewriteLocalToFileURL:
 			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, filePathToURL(targetPath), suffix)
+		case options.LocalURLPrefix != "":
+			if inlined := tryInlineCJKSVG(targetPath, match); inlined != "" {
+				return inlined
+			}
+			root := options.ContainmentRoot
+			if root == "" {
+				root = baseDir
+			}
+			rel := filepath.ToSlash(RelPath(root, targetPath))
+			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, options.LocalURLPrefix+escapeImageHref(rel), suffix)
 		default:
 			newSrc := escapeImageHref(RelPath(baseDir, targetPath))
 			return fmt.Sprintf(`<img %ssrc="%s"%s>`, prefix, newSrc, suffix)
@@ -714,6 +706,11 @@ func prefetchRemoteImages(matches [][]string, options ImageProcessingOptions) ma
 		return nil
 	}
 
+	ctx := options.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	results := make(map[string]string, len(unique))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -732,12 +729,19 @@ func prefetchRemoteImages(matches [][]string, options ImageProcessingOptions) ma
 					slog.Error("panic in image prefetch goroutine", slog.String("src", src), slog.Any("panic", r))
 				}
 			}()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
 
-			localPath, err := DownloadImage(src, options.CacheDir)
+			localPath, err := DownloadImageContext(ctx, src, options.CacheDir)
 			if err != nil {
-				if logger != nil {
+				if logger != nil && ctx.Err() == nil {
 					logger.Warn("Failed to download remote image, keeping original URL", slog.String("src", src), slog.Any("error", err))
 				}
 				return
@@ -897,7 +901,7 @@ func CheckURLNotPrivate(u *url.URL) error {
 	// Block known internal hostnames.
 	lower := strings.ToLower(host)
 	if lower == "localhost" || strings.HasSuffix(lower, ".local") {
-		return fmt.Errorf("requests to %q are not allowed", host)
+		return fmt.Errorf("requests to %q are not allowed: %w", host, ErrSSRFBlocked)
 	}
 
 	// Resolve and check IP addresses (with timeout to prevent DNS hang).
@@ -909,21 +913,8 @@ func CheckURLNotPrivate(u *url.URL) error {
 		return fmt.Errorf("dns resolution failed for %q: %w", host, err)
 	}
 	for _, ipStr := range ips {
-		ip := net.ParseIP(ipStr)
-		if ip == nil {
-			continue
-		}
-		// Check IPv4-mapped IPv6 addresses (e.g., ::ffff:10.0.0.1)
-		if v4 := ip.To4(); v4 != nil {
-			ip = v4
-		}
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return fmt.Errorf("requests to private/internal address %s are not allowed", ipStr)
-		}
-		// Block "this network" (0.0.0.0/8) — on Linux, addresses like 0.0.0.1
-		// can reach localhost services, bypassing the loopback check above.
-		if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
-			return fmt.Errorf("requests to 'this network' address %s are not allowed", ipStr)
+		if err := checkIPNotPrivate(ipStr); err != nil {
+			return fmt.Errorf("requests to %w", err)
 		}
 	}
 	return nil

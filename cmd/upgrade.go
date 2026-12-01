@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -70,10 +71,10 @@ const (
 var upgradeCheckOnly bool
 
 // upgradeForce bypasses the package-manager install-method guard and forces the
-// binary-replacement path even for Homebrew/go-install managed installs.
+// binary-replacement path even for package-manager or container managed installs.
 var upgradeForce bool
 
-// upgradeSkipChecksum bypasses checksum verification. Verification fails hard by
+// upgradeSkipChecksum bypasses checksum and signature verification. Verification fails hard by
 // default (including when the checksum asset is missing or its download fails);
 // this flag exists only as an explicit escape hatch.
 var upgradeSkipChecksum bool
@@ -92,9 +93,11 @@ To only check without installing:
 The upgrade command:
   - Fetches the latest release from the GitHub API
   - Compares with the current version
-  - Detects package-manager installs (Homebrew, go install) and defers to them
+  - Detects managed installs (Homebrew, go install, .deb/.rpm/.apk packages,
+    the container image) and prints the command that upgrades them instead
   - Downloads the appropriate binary for your OS/arch
-  - Verifies the download against the published checksums
+  - Verifies the download against the published checksums, and the checksums
+    against the release workflow's cosign signature when cosign is installed
   - Replaces the current mdpress binary
   - Shows progress during the download`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -104,8 +107,8 @@ The upgrade command:
 
 func init() {
 	upgradeCmd.Flags().BoolVar(&upgradeCheckOnly, "check", false, "Only check for updates, do not install")
-	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "Force binary replacement even for Homebrew/go-install managed installs")
-	upgradeCmd.Flags().BoolVar(&upgradeSkipChecksum, "skip-checksum", false, "Skip checksum verification of the downloaded binary (not recommended)")
+	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "Replace the binary even when a package manager or container image owns it")
+	upgradeCmd.Flags().BoolVar(&upgradeSkipChecksum, "skip-checksum", false, "Skip checksum and signature verification of the download (not recommended)")
 }
 
 // gitHubRelease represents a GitHub release from the API.
@@ -123,6 +126,12 @@ func executeUpgrade(ctx context.Context, checkOnly bool) error {
 
 	slog.Info("checking for newer version", slog.String("current_version", Version))
 	utils.Success("Current version: %s", Version)
+
+	// On Windows the previous upgrade could not delete the binary it replaced
+	// (it was running); now it is not, so finish the job.
+	if target, err := resolveUpgradeTarget(); err == nil {
+		cleanupStaleUpgradeFiles(target)
+	}
 
 	// Fetch the latest release from GitHub.
 	latestRelease, err := fetchLatestRelease(ctx)
@@ -261,11 +270,12 @@ func parseVersion(version string) []int {
 // installNewVersion downloads and installs the new binary.
 // Uses atomic file replacement to prevent corruption if the process crashes mid-write.
 func installNewVersion(ctx context.Context, release *gitHubRelease, newVersion string) error {
-	// Classify how mdpress was installed. Overwriting a Homebrew keg or a
-	// go-install binary desyncs from the package manager, so defer to it unless
-	// the user explicitly forces a binary replacement with --force.
+	// Classify how mdpress was installed. Overwriting a binary that a package
+	// manager (Homebrew, dpkg/rpm/apk, go install) or a container image owns
+	// desyncs it from its owner, so defer to it unless the user explicitly
+	// forces a binary replacement with --force.
 	if !upgradeForce {
-		if method, advice := upgradeDetectInstallMethod(); method != upgradeInstallBinary {
+		if method, advice := upgradeDetectInstallMethod(release.TagName); method != upgradeInstallBinary {
 			fmt.Println()
 			utils.Warning("%s", advice)
 			fmt.Println()
@@ -278,7 +288,7 @@ func installNewVersion(ctx context.Context, release *gitHubRelease, newVersion s
 	// Find the appropriate asset for this OS/arch.
 	assetURL, assetName := findAssetForPlatform(release)
 	if assetURL == "" {
-		return fmt.Errorf("no binary found for %s/%s in release assets", runtime.GOOS, runtime.GOARCH)
+		return fmt.Errorf("no binary found for %s/%s in release assets", platformOS, platformArch)
 	}
 
 	slog.Info("found asset", slog.String("asset", assetName))
@@ -321,73 +331,147 @@ func installNewVersion(ctx context.Context, release *gitHubRelease, newVersion s
 		return fmt.Errorf("refusing to install: %w", err)
 	}
 
-	// Find the current mdpress executable.
-	currentPath, err := os.Executable()
+	// Replace the file the running mdpress actually is, not the path it was
+	// started through (see resolveUpgradeTarget).
+	currentPath, err := resolveUpgradeTarget()
 	if err != nil {
-		return fmt.Errorf("cannot determine current executable path: %w", err)
+		return err
 	}
-
-	// Use atomic rename: write to temp file, then rename to target.
-	// This prevents corruption if the process crashes mid-write.
-	tempFile, err := os.CreateTemp(filepath.Dir(currentPath), "mdpress-upgrade-*.tmp")
-	if err != nil {
-		return fmt.Errorf("failed to create temporary file: %w", err)
+	if err := replaceExecutable(ctx, currentPath, binaryData); err != nil {
+		return err
 	}
-	tempPath := tempFile.Name()
-	tempFile.Close() //nolint:errcheck
-
-	// Write the new binary to a temporary file.
-	if err := writeBinaryFile(tempPath, binaryData); err != nil {
-		// Clean up temp file if write failed.
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to write temporary binary: %w", err)
-	}
-
-	slog.Info("wrote temporary binary", slog.String("path", tempPath))
-
-	// Create a backup of the current binary.
-	backupPath := currentPath + ".backup"
-	if err := os.Rename(currentPath, backupPath); err != nil {
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to create backup: %w", err)
-	}
-
-	slog.Info("created backup", slog.String("path", backupPath))
-
-	// Atomically replace the old binary with the new one.
-	if err := os.Rename(tempPath, currentPath); err != nil {
-		// Try to restore from backup on error.
-		if restoreErr := os.Rename(backupPath, currentPath); restoreErr != nil {
-			return fmt.Errorf("failed to install binary (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
-		}
-		return fmt.Errorf("failed to install binary (backup restored): %w", err)
-	}
-
-	// Verify the new binary is functional before removing the backup.
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, binaryVerifyTimeout)
-	defer verifyCancel()
-	if out, err := exec.CommandContext(verifyCtx, currentPath, "version").CombinedOutput(); err != nil {
-		slog.Error("new binary verification failed", slog.String("output", string(out)), slog.Any("error", err))
-		// Restore the backup since the new binary is broken.
-		if restoreErr := os.Rename(backupPath, currentPath); restoreErr != nil {
-			return fmt.Errorf("new binary verification failed (%w), and restore failed (%w); backup at %s", err, restoreErr, backupPath)
-		}
-		return fmt.Errorf("new binary verification failed (backup restored): %w", err)
-	}
-
-	slog.Info("new binary verified successfully")
 	utils.Success("Installed to %s", currentPath)
-
-	// Try to clean up the backup (non-fatal if it fails).
-	if err := os.Remove(backupPath); err != nil {
-		slog.Debug("failed to remove backup", slog.String("path", backupPath), slog.Any("error", err))
-	}
 
 	fmt.Println()
 	utils.Success("Upgrade complete! Version: %s", newVersion)
 	fmt.Println()
 	fmt.Println("Verify the upgrade with: mdpress --version")
 
+	return nil
+}
+
+// upgradeExecutable reports the running executable's path. A variable so tests
+// can point the upgrade at a scratch binary instead of the real mdpress.
+var upgradeExecutable = os.Executable
+
+// upgradeVerifyBinary smoke-tests a freshly installed binary before the
+// previous one is discarded. A variable so tests need not execute a real
+// mdpress.
+var upgradeVerifyBinary = func(ctx context.Context, path string) error {
+	verifyCtx, cancel := context.WithTimeout(ctx, binaryVerifyTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(verifyCtx, path, "version").CombinedOutput()
+	if err != nil {
+		slog.Error("new binary verification failed", slog.String("output", string(out)), slog.Any("error", err))
+	}
+	return err
+}
+
+// resolveUpgradeTarget returns the file to replace: the running executable
+// with every symlink resolved.
+//
+// os.Executable may return the symlink the binary was started through
+// (/opt/homebrew/bin/mdpress -> ../Caskroom/mdpress/X/mdpress, or a
+// ~/bin/mdpress link into a versioned directory). Renaming over that path
+// replaced the symlink with a plain file: the package manager's link was gone
+// and the real binary it pointed to was left stale.
+func resolveUpgradeTarget() (string, error) {
+	exe, err := upgradeExecutable()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine current executable path: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve current executable %s: %w", exe, err)
+	}
+	return resolved, nil
+}
+
+// upgradeOldSuffix names the previous binary while it is being replaced.
+//
+// The running executable cannot be deleted on Windows, but it can be renamed.
+// So the old binary is moved aside to <name>.old, the new one takes its name,
+// and the .old file is deleted right away where the OS allows it (Unix) or by
+// the next 'mdpress upgrade' (Windows), once it is no longer running.
+const upgradeOldSuffix = ".old"
+
+// upgradeLegacyBackupSuffix is what releases up to v0.8.5 called the moved-aside
+// binary. On Windows it could never be deleted and was left behind for good.
+const upgradeLegacyBackupSuffix = ".backup"
+
+// upgradeRemoveFile deletes a moved-aside binary. A variable so tests can
+// reproduce Windows refusing to delete the image of a running process.
+var upgradeRemoveFile = os.Remove
+
+// cleanupStaleUpgradeFiles deletes the previous binary an earlier upgrade left
+// beside target because it was still running at the time. Best-effort.
+func cleanupStaleUpgradeFiles(target string) {
+	for _, suffix := range []string{upgradeOldSuffix, upgradeLegacyBackupSuffix} {
+		stale := target + suffix
+		info, err := os.Lstat(stale)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := upgradeRemoveFile(stale); err != nil {
+			slog.Debug("failed to remove previous binary", slog.String("path", stale), slog.Any("error", err))
+			continue
+		}
+		slog.Debug("removed previous binary", slog.String("path", stale))
+	}
+}
+
+// replaceExecutable atomically swaps the binary at target for data.
+//
+// The new binary is written to a temp file beside target, the old one is
+// renamed to target.old, and the temp file is renamed into place, so target is
+// never a half-written file. If the new binary fails its smoke test the old
+// one is put back.
+func replaceExecutable(ctx context.Context, target string, data []byte) error {
+	// A .old left by an earlier upgrade would make the rename below fail on
+	// Windows.
+	cleanupStaleUpgradeFiles(target)
+
+	tempFile, err := os.CreateTemp(filepath.Dir(target), "mdpress-upgrade-*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary file: %w", err)
+	}
+	tempPath := tempFile.Name()
+	tempFile.Close() //nolint:errcheck
+
+	if err := writeBinaryFile(tempPath, data); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("failed to write temporary binary: %w", err)
+	}
+	slog.Info("wrote temporary binary", slog.String("path", tempPath))
+
+	oldPath := target + upgradeOldSuffix
+	if err := os.Rename(target, oldPath); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("failed to move the current binary aside: %w", err)
+	}
+	slog.Info("moved current binary aside", slog.String("path", oldPath))
+
+	if err := os.Rename(tempPath, target); err != nil {
+		_ = os.Remove(tempPath)
+		if restoreErr := os.Rename(oldPath, target); restoreErr != nil {
+			return fmt.Errorf("failed to install binary (%w), and restore failed (%w); previous binary at %s", err, restoreErr, oldPath)
+		}
+		return fmt.Errorf("failed to install binary (previous binary restored): %w", err)
+	}
+
+	if err := upgradeVerifyBinary(ctx, target); err != nil {
+		if restoreErr := os.Rename(oldPath, target); restoreErr != nil {
+			return fmt.Errorf("new binary verification failed (%w), and restore failed (%w); previous binary at %s", err, restoreErr, oldPath)
+		}
+		return fmt.Errorf("new binary verification failed (previous binary restored): %w", err)
+	}
+	slog.Info("new binary verified successfully")
+
+	if err := upgradeRemoveFile(oldPath); err != nil {
+		// Expected on Windows: oldPath is this very process's image.
+		slog.Debug("previous binary is still in use; the next 'mdpress upgrade' removes it",
+			slog.String("path", oldPath), slog.Any("error", err))
+	}
 	return nil
 }
 
@@ -404,6 +488,13 @@ const (
 	// upgradeInstallGoInstall means mdpress was placed by `go install`; the Go
 	// tooling and module cache own it.
 	upgradeInstallGoInstall
+	// upgradeInstallSystemPackage means mdpress lives in a directory the Linux
+	// distribution's package manager owns (/usr/bin), normally because it was
+	// installed from the release's .deb/.rpm/.apk; dpkg/rpm/apk own it.
+	upgradeInstallSystemPackage
+	// upgradeInstallContainer means mdpress is the binary baked into the
+	// mdpress container image; replacing it dies with the container.
+	upgradeInstallContainer
 )
 
 // upgradeReadBuildInfo is a hook allowing tests to inject build info. It returns
@@ -417,9 +508,10 @@ var upgradeReadBuildInfo = func() (version string, mainPath string, ok bool) {
 }
 
 // upgradeDetectInstallMethod classifies the current executable's install method
-// and returns human-readable advice when it is package-manager managed.
-func upgradeDetectInstallMethod() (method upgradeInstallMethod, advice string) {
-	exePath, err := os.Executable()
+// and returns human-readable advice when it is package-manager managed. tag is
+// the release being installed, used to name the exact package to fetch.
+func upgradeDetectInstallMethod(tag string) (method upgradeInstallMethod, advice string) {
+	exePath, err := upgradeExecutable()
 	if err != nil {
 		// Cannot determine the executable path; fall through to binary replacement.
 		return upgradeInstallBinary, ""
@@ -435,7 +527,10 @@ func upgradeDetectInstallMethod() (method upgradeInstallMethod, advice string) {
 	goBinDirs := upgradeGoBinDirs()
 	version, mainPath, hasBuildInfo := upgradeReadBuildInfo()
 
-	return upgradeClassifyInstallPath(exePath, resolvedPath, upgradeHomebrewPrefixes(), goBinDirs, version, mainPath, hasBuildInfo)
+	if method, advice := upgradeClassifyInstallPath(exePath, resolvedPath, upgradeHomebrewPrefixes(), goBinDirs, version, mainPath, hasBuildInfo); method != upgradeInstallBinary {
+		return method, advice
+	}
+	return upgradeClassifySystemInstall(resolvedPath, upgradeSystemRoot, tag)
 }
 
 // upgradeClassifyInstallPath is the path-based core of install-method detection,
@@ -488,6 +583,110 @@ func upgradeIsBrewManaged(path string, brewPrefixes []string) bool {
 			continue
 		}
 		if upgradePathUnderAny(path, []string{filepath.Join(prefix, "Caskroom"), filepath.Join(prefix, "Cellar")}) {
+			return true
+		}
+	}
+	return false
+}
+
+// upgradeSystemRoot is the filesystem root the system-install probes look
+// under. Tests point it at a scratch tree that mimics /usr/bin, dpkg's
+// database or a container marker.
+var upgradeSystemRoot = string(filepath.Separator)
+
+// upgradeContainerImageBinary is where the mdpress container image (see
+// Dockerfile) installs the binary.
+const upgradeContainerImageBinary = "usr/local/bin/mdpress"
+
+// upgradeSystemBinDirs are the Linux directories that belong to the
+// distribution's package manager under the FHS. The release's .deb/.rpm/.apk
+// install into /usr/bin; nothing else should be writing there.
+var upgradeSystemBinDirs = []string{"usr/bin", "bin", "usr/sbin", "sbin"}
+
+// upgradeClassifySystemInstall recognizes Linux installs that a package
+// manager or a container image owns. sysRoot is normally "/"; every probe is
+// relative to it so the classification is testable on a fake tree.
+func upgradeClassifySystemInstall(resolvedPath, sysRoot, tag string) (upgradeInstallMethod, string) {
+	if !strings.EqualFold(platformOS, "linux") || resolvedPath == "" {
+		return upgradeInstallBinary, ""
+	}
+	clean := filepath.Clean(resolvedPath)
+	version := strings.TrimPrefix(tag, "v")
+
+	if upgradeInContainer(sysRoot) && clean == filepath.Join(sysRoot, upgradeContainerImageBinary) {
+		image := "ghcr.io/yeasy/mdpress:latest"
+		if version != "" {
+			image = "ghcr.io/yeasy/mdpress:" + version
+		}
+		return upgradeInstallContainer, fmt.Sprintf(
+			"mdpress is running from the mdpress container image; a replaced binary would be lost with the container.\n"+
+				"    Pull the new image instead: docker pull %s (append -full to the tag for the image with Chromium)", image)
+	}
+
+	dir := filepath.Dir(clean)
+	for _, sysDir := range upgradeSystemBinDirs {
+		if dir == filepath.Join(sysRoot, sysDir) {
+			return upgradeInstallSystemPackage, upgradeSystemPackageAdvice(clean, upgradeLinuxPackageFormat(sysRoot), tag, version)
+		}
+	}
+	return upgradeInstallBinary, ""
+}
+
+// upgradeSystemPackageAdvice names the package-manager command that upgrades
+// mdpress, down to the release asset to install when the format is known.
+func upgradeSystemPackageAdvice(exePath, format, tag, version string) string {
+	var install string
+	switch format {
+	case "deb":
+		install = "sudo apt install ./%s"
+	case "rpm":
+		install = "sudo rpm -U ./%s"
+	case "apk":
+		install = "sudo apk add --allow-untrusted ./%s"
+	default:
+		return fmt.Sprintf("mdpress is installed in %s, which belongs to the system package manager.\n"+
+			"    Upgrade it with the package manager that installed it (the release publishes .deb, .rpm and .apk packages)", filepath.Dir(exePath))
+	}
+	if version == "" || tag == "" {
+		return fmt.Sprintf("mdpress was installed from the .%s package -- upgrade it with the newer .%s from https://github.com/yeasy/mdpress/releases", format, format)
+	}
+	file := fmt.Sprintf("mdpress_%s_linux_%s.%s", version, platformArch, format)
+	return fmt.Sprintf("mdpress was installed from the .%s package -- upgrade it with the package manager:\n"+
+		"    curl -fLO https://github.com/yeasy/mdpress/releases/download/%s/%s\n"+
+		"    "+install, format, tag, file, file)
+}
+
+// upgradeLinuxPackageFormat reports which package format installed mdpress:
+// "deb" when dpkg has a file list for it, "apk" when apk's database lists it,
+// "rpm" on an rpm-based system, or "" when none can be told.
+func upgradeLinuxPackageFormat(sysRoot string) string {
+	if matches, _ := filepath.Glob(filepath.Join(sysRoot, "var", "lib", "dpkg", "info", "mdpress*.list")); len(matches) > 0 {
+		for _, m := range matches {
+			if base := filepath.Base(m); base == "mdpress.list" || strings.HasPrefix(base, "mdpress:") {
+				return "deb"
+			}
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(sysRoot, "lib", "apk", "db", "installed")); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.TrimSpace(line) == "P:mdpress" {
+				return "apk"
+			}
+		}
+	}
+	for _, db := range []string{filepath.Join("var", "lib", "rpm"), filepath.Join("usr", "lib", "sysimage", "rpm")} {
+		if info, err := os.Stat(filepath.Join(sysRoot, db)); err == nil && info.IsDir() {
+			return "rpm"
+		}
+	}
+	return ""
+}
+
+// upgradeInContainer reports whether mdpress runs inside a Docker or Podman
+// container, by the marker files each runtime creates.
+func upgradeInContainer(sysRoot string) bool {
+	for _, marker := range []string{".dockerenv", filepath.Join("run", ".containerenv")} {
+		if _, err := os.Stat(filepath.Join(sysRoot, marker)); err == nil {
 			return true
 		}
 	}
@@ -853,6 +1052,17 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 		return fmt.Errorf("failed to download checksum file: %w", err)
 	}
 
+	// The checksum file is only as trustworthy as its origin: anyone able to
+	// replace a release asset can replace checksums.txt too. Check its
+	// signature before believing it.
+	signatureVerified, err := verifyChecksumsSignature(ctx, release, checksumFileName, checksumData)
+	if err != nil {
+		return fmt.Errorf("signature verification failed: %w", err)
+	}
+	if signatureVerified {
+		utils.Success("Signature verified: %s was signed by the mdpress release workflow", checksumFileName)
+	}
+
 	// Parse the checksum file and look for a matching entry.
 	checksumContent := string(checksumData)
 	for _, line := range strings.Split(checksumContent, "\n") {
@@ -882,6 +1092,9 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 			if strings.EqualFold(actualHashStr, expectedHash) {
 				slog.Info("checksum verified", slog.String("hash", actualHashStr))
 				utils.Success("Checksum verified")
+				if !signatureVerified {
+					printManualSignatureVerification(checksumFileName, release.TagName)
+				}
 				return nil
 			}
 
@@ -890,6 +1103,133 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 	}
 
 	return fmt.Errorf("%s: %w", assetName, errNoChecksumEntry)
+}
+
+// The release workflow signs checksums.txt with cosign keyless signing
+// (.goreleaser.yml signs:, .github/workflows/release.yml): Fulcio issues a
+// short-lived certificate to the workflow's GitHub OIDC identity, published
+// beside the signature as checksums.txt.pem. Verifying it proves the checksums
+// came from mdpress's own release workflow for that tag, not merely from
+// whoever could upload release assets.
+const (
+	releaseSigningWorkflow = "https://github.com/yeasy/mdPress/.github/workflows/release.yml"
+	releaseSigningIssuer   = "https://token.actions.githubusercontent.com"
+	cosignVerifyTimeout    = 2 * time.Minute
+)
+
+// releaseTagPattern bounds the tag spliced into the expected identity.
+var releaseTagPattern = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+-]*$`)
+
+// upgradeLookPath finds the cosign binary; upgradeRunCosign runs it. Variables
+// so tests can stand in for cosign.
+//
+// Verification shells out to cosign rather than linking sigstore-go: that
+// library brings in TUF, protobuf/gRPC and Rekor client trees several times
+// larger than all of mdpress's current dependencies, for a check that people
+// who care about it can run with the tool they already have.
+var (
+	upgradeLookPath  = exec.LookPath
+	upgradeRunCosign = func(ctx context.Context, cosign string, args []string) ([]byte, error) {
+		return exec.CommandContext(ctx, cosign, args...).CombinedOutput()
+	}
+)
+
+// releaseSigningIdentity is the certificate identity (SAN) the release
+// workflow signs with when run for tag.
+func releaseSigningIdentity(tag string) string {
+	return releaseSigningWorkflow + "@refs/tags/" + tag
+}
+
+// cosignVerifyBlobArgs builds the cosign command line that checks checksumFile
+// was signed by the mdpress release workflow for tag.
+func cosignVerifyBlobArgs(checksumFile, signatureFile, certificateFile, tag string) []string {
+	return []string{
+		"verify-blob",
+		"--certificate", certificateFile,
+		"--signature", signatureFile,
+		"--certificate-identity", releaseSigningIdentity(tag),
+		"--certificate-oidc-issuer", releaseSigningIssuer,
+		checksumFile,
+	}
+}
+
+// findReleaseAssetURL returns the download URL of the asset called name.
+func findReleaseAssetURL(release *gitHubRelease, name string) string {
+	for _, asset := range release.Assets {
+		if asset.Name == name {
+			return asset.URL
+		}
+	}
+	return ""
+}
+
+// verifyChecksumsSignature checks checksumData against its cosign signature
+// when cosign is installed. It reports false with no error when cosign is not
+// available, so the caller can tell the user how to check by hand. With cosign
+// present, a missing or invalid signature is an error: an attacker who can
+// replace checksums.txt can also delete its signature.
+func verifyChecksumsSignature(ctx context.Context, release *gitHubRelease, checksumName string, checksumData []byte) (bool, error) {
+	cosign, err := upgradeLookPath("cosign")
+	if err != nil {
+		slog.Debug("cosign not found; skipping signature verification", slog.Any("error", err))
+		return false, nil
+	}
+	if !releaseTagPattern.MatchString(release.TagName) {
+		return false, fmt.Errorf("unexpected release tag %q", release.TagName)
+	}
+
+	sigName, certName := checksumName+".sig", checksumName+".pem"
+	sigURL, certURL := findReleaseAssetURL(release, sigName), findReleaseAssetURL(release, certName)
+	if sigURL == "" || certURL == "" {
+		return false, fmt.Errorf("release %s publishes no signature for %s (expected %s and %s)", release.TagName, checksumName, sigName, certName)
+	}
+	if !isGitHubDownloadURL(sigURL) || !isGitHubDownloadURL(certURL) {
+		return false, errors.New("signature URL has unexpected host (expected github.com or *.githubusercontent.com)")
+	}
+	sigData, err := downloadBinary(ctx, sigURL)
+	if err != nil {
+		return false, fmt.Errorf("failed to download %s: %w", sigName, err)
+	}
+	certData, err := downloadBinary(ctx, certURL)
+	if err != nil {
+		return false, fmt.Errorf("failed to download %s: %w", certName, err)
+	}
+
+	dir, err := os.MkdirTemp("", "mdpress-upgrade-verify-*")
+	if err != nil {
+		return false, fmt.Errorf("failed to create a directory for signature verification: %w", err)
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck
+	// Fixed local names: the asset names come from the network.
+	checksumFile := filepath.Join(dir, "checksums.txt")
+	sigFile := filepath.Join(dir, "checksums.txt.sig")
+	certFile := filepath.Join(dir, "checksums.txt.pem")
+	for file, data := range map[string][]byte{checksumFile: checksumData, sigFile: sigData, certFile: certData} {
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			return false, fmt.Errorf("failed to stage %s for verification: %w", filepath.Base(file), err)
+		}
+	}
+
+	verifyCtx, cancel := context.WithTimeout(ctx, cosignVerifyTimeout)
+	defer cancel()
+	out, err := upgradeRunCosign(verifyCtx, cosign, cosignVerifyBlobArgs(checksumFile, sigFile, certFile, release.TagName))
+	if err != nil {
+		return false, fmt.Errorf("cosign could not verify that %s was signed by %s: %w\n%s",
+			checksumName, releaseSigningIdentity(release.TagName), err, strings.TrimSpace(string(out)))
+	}
+	slog.Info("checksum file signature verified", slog.String("identity", releaseSigningIdentity(release.TagName)))
+	return true, nil
+}
+
+// printManualSignatureVerification tells a user without cosign how to check
+// the release signature themselves.
+func printManualSignatureVerification(checksumName, tag string) {
+	utils.Warning("cosign not found: the signature on %s was not verified", checksumName)
+	fmt.Println("    To verify it yourself, install cosign (https://docs.sigstore.dev/cosign/system_config/installation/),")
+	fmt.Printf("    download %[1]s, %[1]s.sig and %[1]s.pem from the %[2]s release, and run:\n", checksumName, tag)
+	fmt.Printf("      cosign verify-blob --certificate %[1]s.pem --signature %[1]s.sig \\\n", checksumName)
+	fmt.Printf("        --certificate-identity %s \\\n", releaseSigningIdentity(tag))
+	fmt.Printf("        --certificate-oidc-issuer %s %s\n", releaseSigningIssuer, checksumName)
 }
 
 // writeBinaryFile writes binary data to a file with executable permissions.

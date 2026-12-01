@@ -5,6 +5,7 @@ package output
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,7 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/yeasy/mdpress/internal/webassets"
 
 	"github.com/yeasy/mdpress/internal/colorutil"
 	"github.com/yeasy/mdpress/internal/katex"
@@ -86,6 +88,8 @@ type EpubGenerator struct {
 	// thm is the active document theme; when set the generator can derive
 	// EPUB-appropriate CSS from it (reader-friendly, literal values).
 	thm *theme.Theme
+	// ctx bounds remote image downloads; nil means context.Background().
+	ctx context.Context
 }
 
 type epubAsset struct {
@@ -106,6 +110,8 @@ type epubAssetCollector struct {
 	// across chapters otherwise paid DownloadImage's retry delay once per
 	// reference.
 	failedRemote map[string]bool
+	// ctx bounds remote image downloads.
+	ctx context.Context
 }
 
 // NewEpubGenerator creates an ePub generator.
@@ -134,6 +140,13 @@ func (g *EpubGenerator) SetTheme(thm *theme.Theme) {
 // directories is used as the containment base.
 func (g *EpubGenerator) SetBookRoot(root string) {
 	g.bookRoot = root
+}
+
+// SetContext bounds the remote image downloads Generate performs: once ctx
+// is canceled (for example on Ctrl+C) in-flight transfers and pending retries
+// stop and Generate returns ctx's error instead of waiting on the network.
+func (g *EpubGenerator) SetContext(ctx context.Context) {
+	g.ctx = ctx
 }
 
 // AddChapter appends a chapter.
@@ -281,13 +294,20 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 		return fmt.Errorf("failed to write style.css: %w", err)
 	}
 
-	// 9. Chapter XHTML documents.
+	// 9. Chapter XHTML documents. Every document is built before any is
+	// written, so links can be checked against the ids the whole book
+	// actually carries.
+	docs := make(map[string]string, len(chapters))
 	for _, ch := range chapters {
 		// Reject chapter filenames that could escape the OEBPS directory.
 		if strings.Contains(ch.Filename, "..") || filepath.IsAbs(ch.Filename) {
 			return fmt.Errorf("invalid chapter filename: %s", ch.Filename)
 		}
-		xhtml := g.wrapXHTML(ch.Title, ch.HTML)
+		docs[ch.Filename] = g.wrapXHTML(ch.Title, ch.HTML)
+	}
+	docs = repairDanglingFragments(docs)
+	for _, ch := range chapters {
+		xhtml := docs[ch.Filename]
 		if err := validateXHTML("OEBPS/"+ch.Filename, xhtml); err != nil {
 			return err
 		}
@@ -435,7 +455,7 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	if g.meta.Description != "" {
 		fmt.Fprintf(&b, "    <dc:description>%s</dc:description>\n", utils.EscapeXML(g.meta.Description))
 	}
-	fmt.Fprintf(&b, "    <meta property=\"dcterms:modified\">%s</meta>\n", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
+	fmt.Fprintf(&b, "    <meta property=\"dcterms:modified\">%s</meta>\n", buildTime().Format("2006-01-02T15:04:05Z"))
 	if coverAsset != nil {
 		b.WriteString("    <meta name=\"cover\" content=\"cover-image\"/>\n")
 	}
@@ -452,6 +472,10 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	}
 
 	b.WriteString("    <item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n")
+	for i, item := range remoteMediaItems(chapters) {
+		fmt.Fprintf(&b, "    <item id=\"remote-media-%d\" href=\"%s\" media-type=\"%s\"/>\n",
+			i+1, utils.EscapeXML(item.href), item.mediaType)
+	}
 
 	for _, asset := range chapterAssets {
 		fmt.Fprintf(&b, "    <item id=\"%s\" href=\"%s\" media-type=\"%s\"/>\n",
@@ -463,19 +487,9 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	}
 
 	for i, ch := range chapters {
-		// EPUB 3 requires a manifest item to advertise what its document does.
-		// Math used to imply "scripted" because KaTeX ran in the reader; it is
-		// rendered at build time now, so no document in the book is scripted
-		// and claiming otherwise only invites a reading system to warn about
-		// scripting the book never uses. "remote-resources" is independent and
-		// still needed whenever a chapter points off the network — an image
-		// that could not be downloaded degrades to the original
-		// <img src="https://…"> — or epubcheck reports OPF-014 on a book
-		// mdpress just called successful.
-		var properties []string
-		if epubChapterHasRemoteResource(ch.HTML) {
-			properties = append(properties, "remote-resources")
-		}
+		// Math is rendered at build time, so it makes a chapter "mathml", not
+		// "scripted"; see epubManifestProperties.
+		properties := epubManifestProperties(ch.HTML)
 		var props string
 		if len(properties) > 0 {
 			props = fmt.Sprintf(` properties="%s"`, strings.Join(properties, " "))
@@ -729,33 +743,28 @@ const epubKaTeXDir = "katex/"
 // epubKaTeXAssets returns the KaTeX files to package, or nil when no chapter
 // contains math.
 //
-// Only the presentation half ships: the stylesheet, the WOFF2 fonts it names,
-// and the MIT license that travels with them. katex.Assets also offers the two
-// scripts, for callers that render in a browser; an EPUB renders its formulas
-// during the build, so shipping them would be 275 KB of code no reading system
-// is required to run. Filtering here rather than in internal/katex keeps that
-// package usable by both kinds of caller.
+// Only the presentation half ships: the stylesheet, the WOFF2 faces of the
+// font families the book's formulas actually use, and the MIT license that
+// travels with them. Every formula used to pull in all twenty faces (~260 KB);
+// a book of ordinary algebra needs KaTeX_Main and KaTeX_Math only. The
+// formulas are rendered during the build, so KaTeX's scripts never ship.
 func epubKaTeXAssets(chapters []EpubChapter) ([]*epubAsset, error) {
-	var hasMath bool
+	var markup strings.Builder
 	for _, ch := range chapters {
 		if epubChapterHasRenderedMath(ch.HTML) {
-			hasMath = true
-			break
+			markup.WriteString(ch.HTML)
 		}
 	}
-	if !hasMath {
+	if markup.Len() == 0 {
 		return nil, nil
 	}
 
-	files, err := katex.Assets()
+	files, err := katex.SubsetAssets(markup.String())
 	if err != nil {
 		return nil, err
 	}
 	assets := make([]*epubAsset, 0, len(files))
 	for i, f := range files {
-		if strings.HasSuffix(f.Path, ".js") {
-			continue
-		}
 		assets = append(assets, &epubAsset{
 			// A distinct prefix from the image collector's "asset-img-%03d",
 			// so a manifest id can never be claimed twice.
@@ -801,14 +810,9 @@ func (g *EpubGenerator) wrapXHTML(title, body string) string {
   <meta charset="UTF-8" />
 `)
 	fmt.Fprintf(&b, "  <title>%s</title>\n", utils.EscapeXML(title))
-	// Base styles for images and captions. These act as fallback when no
-	// external stylesheet is provided; the user's style.css can override them.
-	b.WriteString("  <style>\n")
-	b.WriteString("    img { max-width: 100%; height: auto; }\n")
-	b.WriteString("    figure { margin: 1rem 0; text-align: center; }\n")
-	b.WriteString("    figcaption { text-align: center; font-size: 0.9em; color: #666; margin-top: 0.5rem; font-style: italic; }\n")
-	b.WriteString("  </style>\n")
-	// style.css is always packaged (theme-derived or minimal fallback).
+	// style.css is always packaged (theme-derived or minimal fallback) and
+	// starts with the image and caption base rules every chapter used to
+	// repeat in its own <style> block.
 	b.WriteString("  <link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/>\n")
 	// The formulas are pre-rendered spans whose layout is entirely CSS; without
 	// this stylesheet and the fonts it names they collapse into stacked glyphs.
@@ -911,15 +915,54 @@ func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
 	return b.String()
 }
 
-// epubRemoteResourcePattern matches an http(s) URL in a src/href/poster
-// attribute — what is left in a chapter when a remote asset could not be
-// packaged locally.
-var epubRemoteResourcePattern = regexp.MustCompile(`(?i)\s(?:src|href|poster)\s*=\s*["']https?://`)
+// epubRemoteResourcePattern matches an http(s) URL in an attribute that makes
+// the reading system fetch a resource — what is left in a chapter when a
+// remote asset could not be packaged locally. A hyperlink (<a href>) is not a
+// resource: following it leaves the book, and declaring remote-resources for
+// one is itself an epubcheck warning (OPF-018).
+var epubRemoteResourcePattern = regexp.MustCompile(`(?i)\s(?:src|srcset|poster|data)\s*=\s*["']\s*https?://|<link\b[^>]*\shref\s*=\s*["']https?://`)
 
 // epubChapterHasRemoteResource reports whether a chapter still points at a
 // resource outside the container.
 func epubChapterHasRemoteResource(html string) bool {
 	return epubRemoteResourcePattern.MatchString(html)
+}
+
+// epubMathMLPattern, epubSVGPattern and epubScriptPattern match a real
+// element. Code samples have their "<" escaped, so they never match.
+var (
+	epubMathMLPattern = regexp.MustCompile(`(?i)<(?:[a-z]+:)?math[\s>/]`)
+	epubSVGPattern    = regexp.MustCompile(`(?i)<(?:[a-z]+:)?svg[\s>/]`)
+	epubScriptPattern = regexp.MustCompile(`(?i)<script[\s>/]`)
+)
+
+// epubManifestProperties returns the EPUB 3 manifest properties a chapter
+// document needs. EPUB 3 requires a manifest item to advertise what its
+// document does: epubcheck reports OPF-014 when a property is missing and
+// OPF-018 when one is claimed for nothing.
+//
+//   - mathml: KaTeX's output carries a MathML twin for assistive technology,
+//     so every chapter with a formula contains <math>.
+//   - remote-resources: an image whose download failed degrades to the
+//     original <img src="https://…">.
+//   - scripted: normalizeHTMLForXHTML drops <script>, so this only fires if
+//     that ever changes; it keeps the manifest honest regardless.
+//   - svg: inline diagrams and raw <svg> blocks.
+func epubManifestProperties(html string) []string {
+	var properties []string
+	if epubMathMLPattern.MatchString(html) {
+		properties = append(properties, "mathml")
+	}
+	if epubChapterHasRemoteResource(html) {
+		properties = append(properties, "remote-resources")
+	}
+	if epubScriptPattern.MatchString(html) {
+		properties = append(properties, "scripted")
+	}
+	if epubSVGPattern.MatchString(html) {
+		properties = append(properties, "svg")
+	}
+	return properties
 }
 
 // epubChapterHasRenderedMath reports whether chapter HTML carries KaTeX output.
@@ -1007,6 +1050,15 @@ table th, table td { border: 1px solid #cccccc; padding: 0.55em 0.85em; text-ali
 blockquote { border-left: 3px solid #cccccc; margin: 1.2em 0; padding: 0.2em 0 0.2em 1.1em; }
 `
 
+// epubBaseCSS keeps images inside the page and centers figures and their
+// captions. It used to be an identical inline <style> in every chapter.
+const epubBaseCSS = `/* Images and figures. */
+img { max-width: 100%; height: auto; }
+figure { margin: 1rem 0; text-align: center; }
+figcaption { text-align: center; font-size: 0.9em; color: #666; margin-top: 0.5rem; font-style: italic; }
+
+`
+
 // epubMermaidCSS styles the Mermaid source blocks that EPUB ships instead of
 // rendered diagrams. Without it a reader's default <pre> styling still applies,
 // but the block is indistinguishable from prose in themes that reset <pre>.
@@ -1024,7 +1076,15 @@ const epubMermaidCSS = `
 // stylesheet returns the full content of OEBPS/style.css: the theme-derived
 // reader stylesheet followed by the user's custom CSS so custom rules win.
 func (g *EpubGenerator) stylesheet() string {
-	css := g.epubThemeCSS() + epubMermaidCSS
+	// The base rules come first so the theme and the user's CSS still win,
+	// exactly as when they sat in an inline <style> ahead of the link.
+	css := epubBaseCSS + g.epubThemeCSS() + epubMermaidCSS
+	// GFM callouts (> [!NOTE] …) and build-time diagrams are emitted as classed
+	// markup and were unstyled in the ePub. Package the shared light rules
+	// only when a chapter uses one; reading systems apply their own night mode.
+	if g.hasContentComponents() {
+		css += "\n/* Callouts and diagrams */\n" + webassets.ContentLightCSS()
+	}
 	// Chapters carry chroma class markup, so without these rules every code
 	// block in the book renders as undifferentiated plain text. Only the light
 	// palette is packaged: reading systems apply their own night mode over it.
@@ -1035,6 +1095,18 @@ func (g *EpubGenerator) stylesheet() string {
 		css += "\n/* Custom user CSS */\n" + g.css
 	}
 	return css
+}
+
+// hasContentComponents reports whether any chapter contains a GFM callout or
+// a build-time diagram, the components webassets.ContentLightCSS styles.
+func (g *EpubGenerator) hasContentComponents() bool {
+	for _, ch := range g.chapters {
+		if strings.Contains(ch.HTML, `class="alert `) || strings.Contains(ch.HTML, `class="plantuml-diagram"`) ||
+			strings.Contains(ch.HTML, `class="mermaid-diagram"`) {
+			return true
+		}
+	}
+	return false
 }
 
 // codeTheme returns the chroma theme the chapters were highlighted with,
@@ -1317,6 +1389,22 @@ func normalizeISBN(isbn string) string {
 	}
 }
 
+// slugify lowercases s, turns spaces into hyphens and drops ASCII punctuation,
+// keeping Unicode letters so CJK text stays readable.
+func slugify(s string) string {
+	s = strings.ToLower(s)
+	s = strings.ReplaceAll(s, " ", "-")
+	return strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		if r > 127 { // Preserve Unicode characters.
+			return r
+		}
+		return -1
+	}, s)
+}
+
 // urnSegment makes a slug safe to embed in a URN. Slugs keep Unicode so that
 // CJK titles stay readable in file names, but a URN is ASCII-only, so a book
 // titled in Chinese produced an identifier no reading system could match
@@ -1371,7 +1459,12 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 		return nil, nil, fmt.Errorf("create temporary EPUB asset directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(remoteTempDir) }()
+	ctx := g.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	collector := &epubAssetCollector{
+		ctx:          ctx,
 		cache:        make(map[string]*epubAsset),
 		failedRemote: make(map[string]bool),
 	}
@@ -1389,6 +1482,12 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 		}
 		chapters[i].HTML = updated
 		assets = append(assets, chapterAssets...)
+	}
+	// Images whose remote source could not be downloaded become links: a
+	// remote <img> makes the whole book fail epubcheck.
+	for i := range chapters {
+		chapters[i].HTML = degradeFailedRemoteImages(chapters[i].HTML, collector.failedRemote)
+		chapters[i].HTML = degradeRemoteEmbeds(chapters[i].HTML)
 	}
 
 	return chapters, assets, nil
@@ -1495,7 +1594,7 @@ func (c *epubAssetCollector) assetForSource(src string, sourceDir string, contai
 	if c.failedRemote[src] {
 		return nil, false, nil
 	}
-	key, asset, err := buildImageAssetFromSource(src, sourceDir, containBase, remoteTempDir, c.nextIndex)
+	key, asset, err := buildImageAssetFromSource(c.ctx, src, sourceDir, containBase, remoteTempDir, c.nextIndex)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1513,14 +1612,19 @@ func (c *epubAssetCollector) assetForSource(src string, sourceDir string, contai
 	return asset, true, nil
 }
 
-func buildImageAssetFromSource(src string, sourceDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
+func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
 	if strings.HasPrefix(src, "data:") {
 		asset, err := buildDataURIImageAsset(src, index)
 		return "data:" + src, asset, err
 	}
 	if utils.IsRemoteURL(src) {
-		asset, err := buildRemoteImageAsset(src, remoteTempDir, index)
+		asset, err := buildRemoteImageAsset(ctx, src, remoteTempDir, index)
 		if err != nil {
+			// A canceled build is not a missing image: stop instead of
+			// warning about every remaining one.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", nil, ctxErr
+			}
 			// An unreachable host, a proxy, an offline CI runner or a hotlinked
 			// image whose server is down used to fail the whole ePub build while
 			// pdf/html/site built the same sources fine. Degrade like the local
@@ -1709,12 +1813,12 @@ func buildFileImageAsset(src string, index int) (*epubAsset, error) {
 	return buildImageAssetFromBytes(data, src, mediaType, index), nil
 }
 
-func buildRemoteImageAsset(src string, remoteTempDir string, index int) (*epubAsset, error) {
+func buildRemoteImageAsset(ctx context.Context, src string, remoteTempDir string, index int) (*epubAsset, error) {
 	if remoteTempDir == "" {
 		return nil, errors.New("temporary directory for remote EPUB assets is not available")
 	}
 
-	localPath, err := utils.DownloadImage(src, remoteTempDir)
+	localPath, err := utils.DownloadImageContext(ctx, src, remoteTempDir)
 	if err != nil {
 		return nil, fmt.Errorf("download remote image %q: %w", src, err)
 	}

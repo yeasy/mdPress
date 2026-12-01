@@ -15,6 +15,8 @@ This page documents `book.yaml`. Paths are relative to the config file. If `chap
 - `output.generate_bookmarks`: `true`
 - `output.show_theme_badge`: `false`
 - `markdown.allow_html`: `true`
+- `plantuml.server`: empty — no remote rendering; diagrams are rendered locally only
+- `plantuml.jar`: empty — falls back to `PLANTUML_JAR`, then `plantuml` on `PATH`
 
 `mdpress config show` prints the effective configuration for a project — every default
 above as it actually resolved, plus the theme source and the file each format would be
@@ -123,6 +125,21 @@ submissions) should turn that off; each HTML block is then replaced with an
 ```yaml
 markdown:
   allow_html: false
+```
+
+## `plantuml`
+
+Controls how ```plantuml blocks are rendered to SVG at build time (see
+[Markdown Extensions](../guide/markdown-extensions.md#plantuml-diagrams)).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `jar` | string | Path to `plantuml.jar` (relative to `book.yaml`), run with `java -jar`. Unset falls back to the `PLANTUML_JAR` environment variable, then the `plantuml` command on `PATH`. |
+| `server` | string | Base URL (`http://` or `https://`) of a PlantUML server. Empty by default, so diagrams are never sent anywhere. When set it is used instead of a local installation, and **the server receives every diagram's source**. `localhost` is allowed; other private addresses are refused. |
+
+```yaml
+plantuml:
+  server: http://localhost:8080   # self-hosted: docker run -p 8080:8080 plantuml/plantuml-server
 ```
 
 ## `variables`

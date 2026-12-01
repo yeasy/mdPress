@@ -98,59 +98,70 @@ func stripChromaPreStyle(html string) string {
 //	<p class="alert-title">ℹ️ Note</p>
 //	<p>This is a note.</p>
 //	</div>
+//
+// The page is scanned once: each alert is converted in place and the scan
+// resumes after it, and an alert's own content is converted recursively, so
+// alerts nested in alerts are handled without rescanning from the start.
 func processAlerts(html string) string {
-	// Find all alert blockquote start positions.
-	for {
-		loc := alertPattern.FindStringSubmatchIndex(html)
-		if loc == nil {
-			break
+	locs := alertPattern.FindAllStringSubmatchIndex(html, -1)
+	if locs == nil {
+		return html
+	}
+	var b strings.Builder
+	b.Grow(len(html) + 64*len(locs))
+	const openTag, closeTag = "<blockquote", "</blockquote>"
+	pos := 0
+	for _, loc := range locs {
+		// loc[0]:loc[1] = full match, loc[2]:loc[3] = alert type name.
+		// A match that lies inside an alert already converted was handled by
+		// the recursive call for that alert's content.
+		if loc[0] < pos {
+			continue
 		}
-
-		// loc[0]:loc[1] = full match
-		// loc[2]:loc[3] = alert type name (NOTE/TIP/...)
-		alertType := html[loc[2]:loc[3]]
-		style, ok := alertTypes[alertType]
-		if !ok {
-			break
-		}
-
-		// Find the matching </blockquote>, accounting for nested blockquotes.
-		startIdx := loc[0]
-		closeTag := "</blockquote>"
-		openTag := "<blockquote"
-		closeIdx := findMatchingClose(html[startIdx:], openTag, closeTag)
+		closeIdx := findMatchingClose(html[loc[0]:], openTag, closeTag)
 		if closeIdx == -1 {
 			break
 		}
-		closeIdx += startIdx
+		closeIdx += loc[0]
+		alertType := html[loc[2]:loc[3]]
+		b.WriteString(html[pos:loc[0]])
+		writeAlert(&b, alertType, processAlerts(html[loc[1]:closeIdx]))
+		pos = closeIdx + len(closeTag)
+	}
+	b.WriteString(html[pos:])
+	return b.String()
+}
 
-		// Extract inner content of the blockquote.
-		inner := html[loc[1]:closeIdx]
+// writeAlert writes one converted alert. inner is the blockquote's content
+// after the [!TYPE] marker.
+func writeAlert(b *strings.Builder, alertType, inner string) {
+	style := alertTypes[alertType]
 
-		// Strip any leading newline/whitespace after the [!TYPE] marker.
-		inner = strings.TrimPrefix(inner, "\n")
+	// Strip any leading newline/whitespace after the [!TYPE] marker.
+	inner = strings.TrimPrefix(inner, "\n")
 
-		// The pattern consumed the first paragraph's opening <p> along with
-		// the marker, so it must be restored — otherwise the first body
-		// paragraph ships as bare text with an orphaned </p>. When the marker
-		// had a paragraph to itself ("> [!TIP]" followed by a blank quote
-		// line), what remains starts with that paragraph's own </p>; dropping
-		// it is the counterpart move, since its <p> is gone the same way.
-		if rest, ok := strings.CutPrefix(inner, "</p>"); ok {
-			inner = strings.TrimPrefix(rest, "\n")
-		} else if inner != "" {
-			inner = "<p>" + inner
-		}
-
-		// Build the alert div. Styling is by class only — see alertTypes.
-		alertHTML := "<div class=\"alert alert-" + strings.ToLower(alertType) + "\">\n" +
-			"<p class=\"alert-title\">" + style.icon + " " + style.label + "</p>\n" +
-			inner + "\n</div>"
-
-		html = html[:startIdx] + alertHTML + html[closeIdx+len(closeTag):]
+	// The pattern consumed the first paragraph's opening <p> along with the
+	// marker, so it must be restored — otherwise the first body paragraph
+	// ships as bare text with an orphaned </p>. When the marker had a
+	// paragraph to itself ("> [!TIP]" followed by a blank quote line), what
+	// remains starts with that paragraph's own </p>; dropping it is the
+	// counterpart move, since its <p> is gone the same way.
+	if rest, ok := strings.CutPrefix(inner, "</p>"); ok {
+		inner = strings.TrimPrefix(rest, "\n")
+	} else if inner != "" {
+		inner = "<p>" + inner
 	}
 
-	return html
+	// Styling is by class only — see alertTypes.
+	b.WriteString("<div class=\"alert alert-")
+	b.WriteString(strings.ToLower(alertType))
+	b.WriteString("\">\n<p class=\"alert-title\">")
+	b.WriteString(style.icon)
+	b.WriteString(" ")
+	b.WriteString(style.label)
+	b.WriteString("</p>\n")
+	b.WriteString(inner)
+	b.WriteString("\n</div>")
 }
 
 // mermaidPattern matches <pre><code class="language-mermaid">...</code></pre>
@@ -158,61 +169,46 @@ func processAlerts(html string) string {
 var mermaidPattern = regexp.MustCompile(
 	`<pre[^>]*><code[^>]*class="[^"]*language-mermaid[^"]*"[^>]*>([\s\S]*?)</code></pre>`)
 
+// htmlTagPattern matches one HTML tag. Inside rendered code every literal '<'
+// is escaped, so any tag there is highlighting markup, not diagram text.
+var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
+
 // processMermaid converts mermaid code blocks to <div class="mermaid"> elements
 // for client-side rendering by the Mermaid JS library.
+//
+// The diagram source is recovered as plain text (highlighting markup removed,
+// entities decoded) and written back HTML-escaped. Mermaid reads the
+// element's textContent, which the browser has already decoded, so escaped
+// markup parses correctly; emitting raw text instead corrupts the DOM — a
+// class diagram's `<<interface>>` is parsed as an HTML tag and swallowed.
+//
+// Escaping is also the whole of the safety story, and it is complete: escaped
+// text is inert, so if Mermaid fails to load the reader sees the diagram
+// source, never markup. When Mermaid does load, every initialization in
+// mdpress uses securityLevel:'strict', which sanitizes labels and disables
+// click handlers. The regex "sanitizer" that used to run here protected
+// nothing beyond that and corrupted diagrams: its event-handler pattern read
+// "Note over A: set online = true" as an onfoo= attribute and cut it to
+// "set".
 func processMermaid(html string) string {
-	return mermaidPattern.ReplaceAllStringFunc(html, func(match string) string {
-		parts := mermaidPattern.FindStringSubmatch(match)
-		if len(parts) < 2 {
-			return match
-		}
-		// Unescape to normalize and sanitize the diagram source, then escape it
-		// again on the way out.
-		//
-		// Mermaid reads the element's textContent, which the browser has
-		// already decoded from entities, so escaped markup parses correctly.
-		// Emitting the raw text instead corrupts the DOM: a class diagram's
-		// `<<interface>>` is parsed as an HTML tag and swallowed, taking the
-		// annotation — and the diagram's validity — with it.
-		//
-		// Primary XSS protection is Mermaid's securityLevel:'strict' mode.
-		// As defense-in-depth (e.g. if Mermaid CDN fails to load), strip
-		// <script> tags and event handler attributes from the unescaped content.
-		code := parts[1]
-		code = htmlpkg.UnescapeString(code)
-		code = strings.TrimSpace(code)
-		code = sanitizeMermaidCode(code)
-
-		return "<div class=\"mermaid\">\n" + htmlpkg.EscapeString(code) + "\n</div>"
-	})
-}
-
-// dangerousTagPattern matches HTML tags that can execute code, load external
-// resources, or inject styles: <script>, <iframe>, <object>, <embed>, <form>,
-// <base>, <link>, <meta>, <style>. Mermaid diagrams never need these tags;
-// stripping them prevents XSS/CSS-injection when Mermaid JS fails to load and
-// the browser renders the raw HTML.
-// The pattern handles '>' inside quoted attribute values to avoid premature
-// match termination (e.g. <script data-x="a>b">).
-var dangerousTagPattern = regexp.MustCompile(
-	`(?i)</?(?:script|iframe|object|embed|form|base|link|meta|style)\b(?:[^>"']|"[^"]*"|'[^']*')*>`)
-
-// eventHandlerPattern matches HTML event handler attributes like onclick, onload, etc.
-var eventHandlerPattern = regexp.MustCompile(`(?i)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]*)`)
-
-// jsURIPattern matches href or src attributes with javascript:, vbscript:,
-// or data: URIs. The full match covers the attribute name + value (including
-// quotes), so ReplaceAllString replaces the entire attribute cleanly.
-var jsURIPattern = regexp.MustCompile(`(?i)(?:href|src)\s*=\s*(?:"[^"]*(?:javascript|vbscript|data)\s*:[^"]*"|'[^']*(?:javascript|vbscript|data)\s*:[^']*'|[^\s>]*(?:javascript|vbscript|data)\s*:[^\s>]*)`)
-
-// sanitizeMermaidCode strips dangerous HTML tags, event handler attributes,
-// and javascript:/data: URIs from Mermaid diagram code as defense-in-depth
-// against XSS if Mermaid JS fails to load.
-func sanitizeMermaidCode(code string) string {
-	code = dangerousTagPattern.ReplaceAllString(code, "")
-	code = eventHandlerPattern.ReplaceAllString(code, "")
-	code = jsURIPattern.ReplaceAllString(code, "data-blocked-uri=\"removed\"")
-	return code
+	locs := mermaidPattern.FindAllStringSubmatchIndex(html, -1)
+	if locs == nil {
+		return html
+	}
+	var b strings.Builder
+	b.Grow(len(html))
+	last := 0
+	for _, loc := range locs {
+		b.WriteString(html[last:loc[0]])
+		code := htmlTagPattern.ReplaceAllString(html[loc[2]:loc[3]], "")
+		code = strings.TrimSpace(htmlpkg.UnescapeString(code))
+		b.WriteString("<div class=\"mermaid\">\n")
+		b.WriteString(htmlpkg.EscapeString(code))
+		b.WriteString("\n</div>")
+		last = loc[1]
+	}
+	b.WriteString(html[last:])
+	return b.String()
 }
 
 // mermaidScript returns the <script> tags needed to load and initialize Mermaid.
@@ -230,28 +226,35 @@ func NeedsMermaid(html string) bool {
 // findMatchingClose finds the position of the closing tag that matches the
 // first opening tag in s, correctly handling nested tags of the same type.
 // s is expected to start at or before the first opening tag.
-// Returns -1 if no matching close tag is found.
+// Returns -1 if no matching close tag is found. Each tag is located once, so
+// the cost is linear in the length of the matched element.
 func findMatchingClose(s, openTag, closeTag string) int {
 	depth := 0
 	i := 0
+	nextOpen := -2 // absolute index of the next opening tag; -2 = not searched
 	for i < len(s) {
-		openIdx := strings.Index(s[i:], openTag)
 		closeIdx := strings.Index(s[i:], closeTag)
-
 		if closeIdx == -1 {
 			return -1
 		}
+		closeIdx += i
+		if nextOpen == -2 || (nextOpen >= 0 && nextOpen < i) {
+			nextOpen = strings.Index(s[i:], openTag)
+			if nextOpen >= 0 {
+				nextOpen += i
+			}
+		}
 
 		// If there's no more open tags, or close comes first.
-		if openIdx == -1 || closeIdx < openIdx {
+		if nextOpen == -1 || closeIdx < nextOpen {
 			depth--
 			if depth <= 0 {
-				return i + closeIdx
+				return closeIdx
 			}
-			i += closeIdx + len(closeTag)
+			i = closeIdx + len(closeTag)
 		} else {
 			depth++
-			i += openIdx + len(openTag)
+			i = nextOpen + len(openTag)
 		}
 	}
 	return -1

@@ -25,7 +25,7 @@ mdPress 的 Web 输出（`site`、独立 `html` 和 `serve` 预览）内置深�
 }
 
 /* 深色模式 */
-html.dark .chapter-content {
+html[data-theme="dark"] .chapter-content {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
 }
 ```
@@ -84,8 +84,8 @@ style:
 ```css
 /* styles/overrides.css */
 
-/* 通过 html.dark 类调整深色模式 */
-html.dark {
+/* 通过 data-theme 属性调整深色模式 */
+html[data-theme="dark"] {
   --md-accent: #7cb7ff;
 }
 
@@ -97,7 +97,7 @@ html.dark {
 }
 ```
 
-凡是希望页面内切换器能控制的样式，优先使用 `html.dark` 选择器；仅用 `prefers-color-scheme` 无法响应切换器。
+凡是希望页面内切换器能控制的样式，优先使用 `html[data-theme="dark"]` 选择器；仅用 `prefers-color-scheme` 无法响应切换器。它在网站和单文件 HTML 中的效果相同。旧的 `html.dark` 类仍会在两者上设置，作为已弃用的别名，因此已有的自定义 CSS 依然有效。
 
 ## 测试深色模式
 

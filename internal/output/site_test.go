@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestSiteGeneratorIndexPage verifies that index.html renders the first chapter
@@ -911,6 +910,11 @@ func TestExtractDescription(t *testing.T) {
 			expected: "This is HTML content with tags .",
 		},
 		{
+			name:     "Inline SVG style sheet is not text",
+			input:    `<div class="mermaid-diagram"><svg><style>#m{font-family:x;fill:#333}</style><text>Start</text></svg></div><p>Body</p>`,
+			expected: "Start Body",
+		},
+		{
 			name:     "Multiple whitespace collapsed",
 			input:    "This   has    multiple\n\nwhitespace\t\tand\r\nnewlines.",
 			expected: "This has multiple whitespace and newlines.",
@@ -1109,9 +1113,10 @@ func TestSiteGeneratorSitemapAndSearchIndex(t *testing.T) {
 	if strings.Contains(sitemapContent, `<loc>ch1.html</loc>`) {
 		t.Error("sitemap.xml must not contain relative <loc> entries")
 	}
-	lastMod := fmt.Sprintf("<lastmod>%s</lastmod>", time.Now().Format("2006-01-02"))
-	if !strings.Contains(sitemapContent, lastMod) {
-		t.Errorf("sitemap.xml should contain %s", lastMod)
+	// No chapter has a source file on disk, so no page has a true
+	// modification date to report; the build date is not one.
+	if strings.Contains(sitemapContent, "<lastmod>") {
+		t.Errorf("sitemap.xml must not invent a <lastmod> for pages without a source:\n%s", sitemapContent)
 	}
 	if !strings.Contains(sitemapContent, `</urlset>`) {
 		t.Error("sitemap.xml should close with </urlset>")
@@ -1758,10 +1763,10 @@ func TestSiteGeneratorDarkModeTableOverrides(t *testing.T) {
 		t.Fatalf("Generate failed: %v", err)
 	}
 	html := readSiteBundle(t, dir, "ch1.html")
-	if !strings.Contains(html, "html.dark .content table tbody tr:nth-child(even) td") {
+	if !strings.Contains(html, `html[data-theme="dark"] .content table tbody tr:nth-child(even) td`) {
 		t.Error("dark mode CSS should override zebra-row TD backgrounds set by theme CSS")
 	}
-	if !strings.Contains(html, "html.dark .content table th { background-color: #262637;") {
+	if !strings.Contains(html, `html[data-theme="dark"] .content table th { background-color: #262637;`) {
 		t.Error("dark mode CSS should override table header backgrounds")
 	}
 }
@@ -1823,14 +1828,14 @@ func TestSearchEntriesForHeadingsHTMLEntities(t *testing.T) {
 		},
 	}
 	plainText := "Introduction C++ & Go are popular languages for systems programming"
-	entries := searchEntriesForHeadings(page, plainText)
+	entries := searchEntriesForHeadings(page, plainText, 0)
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(entries))
 	}
-	if !strings.Contains(entries[0].Text, "C++ & Go") {
-		t.Errorf("snippet should contain heading text, got %q", entries[0].Text)
+	if !strings.Contains(jsSnippet(plainText, entries[0]), "C++ & Go") {
+		t.Errorf("snippet should contain heading text, got %q", jsSnippet(plainText, entries[0]))
 	}
-	if entries[0].Text == "C++ & Go" {
+	if jsSnippet(plainText, entries[0]) == "C++ & Go" {
 		t.Errorf("snippet should include context beyond the heading title")
 	}
 }

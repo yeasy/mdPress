@@ -153,6 +153,25 @@ func TestExpandSkipsCode(t *testing.T) {
 	}
 }
 
+// TestExpandSkipsIndentedCode pins that a CommonMark indented code block is
+// code too, while an indented list-item paragraph is prose.
+func TestExpandSkipsIndentedCode(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Book.Title = "MyBook"
+
+	source := "Prose: {{ book.title }}\n\n" +
+		"    indented: {{ book.title }}\n\n" +
+		"1. Item\n\n    item paragraph: {{ book.title }}\n"
+	got := string(Expand([]byte(source), cfg))
+
+	if !strings.Contains(got, "    indented: {{ book.title }}") {
+		t.Errorf("variable inside an indented code block was substituted:\n%s", got)
+	}
+	if !strings.Contains(got, "Prose: MyBook") || !strings.Contains(got, "item paragraph: MyBook") {
+		t.Errorf("prose variables were not substituted:\n%s", got)
+	}
+}
+
 func TestExpandWithUnknownReportsTypos(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Book.Author = "Ann"
@@ -171,5 +190,15 @@ func TestExpandCustomVariables(t *testing.T) {
 	got := string(Expand([]byte("{{ product }} / {{ book.title }}"), cfg))
 	if got != "Widget Pro / Overridden" {
 		t.Errorf("got %q; user-defined variables should work and should win over built-ins", got)
+	}
+}
+
+// BenchmarkExpand expands 5000 variables in a ~250 KB chapter.
+func BenchmarkExpand(b *testing.B) {
+	cfg := newTestConfig()
+	src := []byte(strings.Repeat("Prose about {{ book.title }} by {{book.author}} and {{ book.missing }} with more words here.\n\n", 2500))
+	b.SetBytes(int64(len(src)))
+	for i := 0; i < b.N; i++ {
+		_, _ = ExpandWithUnknown(src, cfg)
 	}
 }

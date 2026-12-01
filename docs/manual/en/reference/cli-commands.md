@@ -28,10 +28,13 @@ Build documents from the current directory, a local directory, or a GitHub URL.
 Key flags:
 
 - `-f, --format` accepts comma-separated formats such as `pdf,html,epub` or `all`.
-- `--branch` and `--subdir` apply to GitHub sources.
+- `--branch` selects the branch of a GitHub source; it is rejected without one.
+- `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `-o, --output` sets the output target: an existing directory (or a path with a trailing slash) receives the files, and site pages are written into it directly; any other path acts as a filename base (`manual.pdf`, `manual.html`, `manual_site/`). When `site` is the only requested format, the path is used as the site directory as-is (`--format site -o ./dist` writes `dist/index.html`). Without `--output`, the site format goes to `_book/` under the project directory.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--allow-plugins` executes plugins declared by a remote project's `book.yaml` (they are skipped by default because plugins are arbitrary executables; local projects always run plugins).
+
+Interrupting a build (Ctrl+C) stops it at the next stage boundary and exits with status 130. Formats that had already finished are kept and listed; a file the interrupted build had only partly written is removed.
 
 ### `serve`
 
@@ -50,7 +53,8 @@ Key flags:
 - `-o, --output` sets the preview output directory (default `_book/`).
 - `--open` opens the browser automatically.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
-- `--branch` and `--subdir` apply to GitHub sources.
+- `--branch` selects the branch of a GitHub source; it is rejected without one.
+- `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `--allow-plugins` executes plugins declared by a remote project's `book.yaml`.
 
 ### `init`
@@ -127,12 +131,20 @@ mdpress cache clear
 ```
 
 mdPress caches parsed chapters and other build intermediates so unchanged chapters are not
-re-rendered. `cache info` prints the location, entry count and size; `cache clear` deletes
-every entry. Entries unused for two weeks are pruned automatically, so this is for
-reclaiming space now or forcing a fully cold rebuild.
+re-rendered. `cache info` prints the location, entry count and size without creating or
+changing anything; `cache clear` deletes the cached entries. Entries unused for two weeks
+are pruned automatically, so this is for reclaiming space now or forcing a fully cold
+rebuild.
 
 The location is `--cache-dir` or `MDPRESS_CACHE_DIR`; `--no-cache` bypasses the cache for a
 single command without deleting anything.
+
+`cache clear` only deletes what mdPress created: its own subdirectories (`parsed-chapters/`,
+`images/`, `chrome-runtime/`, rendered `plantuml/` and `mermaid/` diagrams, `pdf-toc-pages/`), then the cache directory itself once it is empty. If the
+directory is not tagged as an mdPress cache (a `CACHEDIR.TAG` file naming mdPress) and holds
+anything else (for example `--cache-dir .` inside a book project, or a shared directory such
+as `~/.cache`), nothing is deleted and the command exits with an error. Point the cache at a
+directory of its own.
 
 ## doctor
 
@@ -176,8 +188,8 @@ mdpress upgrade [flags]
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `--check` | off | Only check for updates, do not install |
-| `--force` | off | Force binary replacement even for Homebrew/`go install` managed installs |
-| `--skip-checksum` | off | Skip checksum verification of the downloaded binary (not recommended) |
+| `--force` | off | Replace the binary even when a package manager or container image owns it |
+| `--skip-checksum` | off | Skip checksum and signature verification of the download (not recommended) |
 | `-v, --verbose` | off | Enable verbose output |
 | `-q, --quiet` | off | Print errors only |
 
@@ -193,6 +205,29 @@ mdpress --version
 ```
 
 Features: automatic platform detection, backup and restore, semantic version comparison, progress feedback. Supports Linux, macOS, and Windows on x86_64 and ARM64.
+
+**Managed installs.** When mdpress belongs to a package manager, `upgrade` leaves it alone and
+prints the command that upgrades it instead: `brew upgrade --cask mdpress` for Homebrew,
+`go install github.com/yeasy/mdpress@latest` for `go install`, the `apt`/`rpm`/`apk` command
+for the release's `.deb`/`.rpm`/`.apk` packages (anything in `/usr/bin` on Linux), and
+`docker pull` inside the mdpress container image. `--force` replaces the binary anyway.
+A symlinked install (such as `~/bin/mdpress` pointing into a versioned directory) keeps its
+link; the file it points to is the one replaced.
+
+**Verification.** The download is checked against the release's `checksums.txt`. If
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is on `PATH`, the
+signature on `checksums.txt` is verified too, and the upgrade is refused if it is missing or
+was not made by the mdpress release workflow. Without cosign, `upgrade` prints the command to
+verify it yourself:
+
+```bash
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+```
+
+**Windows.** A running program cannot be deleted on Windows, so the previous binary is kept
+as `mdpress.exe.old` and removed the next time `mdpress upgrade` runs.
 
 ## migrate
 

@@ -14,6 +14,10 @@ The mdPress migration command automatically converts:
 Plugins are **not** converted: mdPress has no equivalent for the GitBook plugin system, so
 migrate reports each plugin it found as a warning and leaves it to you.
 
+### Building Without Migrating
+
+`mdpress build` also reads a GitBook project as it is. From `book.json` it takes the title, author, description, language and version, and it honors GitBook's layout settings: `root` (the directory that holds `README.md`, `SUMMARY.md` and the chapters) and `structure.readme`, `structure.summary`, `structure.glossary` and `structure.languages` (renamed copies of those files). A `structure.summary` that names a missing file is reported as an error.
+
 ## Running the Migration
 
 Use the `mdpress migrate` command to convert your GitBook documentation.
@@ -28,6 +32,15 @@ This converts the project **in place**: `book.json` becomes `book.yaml`, and
 GitBook template tags are rewritten inside your existing Markdown files.
 There is no `--output` flag — migrate does not copy the project to a new
 directory.
+
+`book.yaml` is written next to `book.json`. When `book.json` moves the content
+with `root` or renames the table of contents with `structure.summary`, migrate
+reads that summary and writes the chapters into `book.yaml` explicitly (paths
+relative to the project directory), so the migrated book builds the same
+chapters as before. A `root` outside the project, or a `structure.summary` that
+names a missing file, stops the migration with an error. A glossary or
+`LANGS.md` that is renamed or lives under `root` is reported as a warning: move
+it next to `book.yaml` as `GLOSSARY.md` / `LANGS.md`.
 
 > **Back up first.** Because the conversion rewrites your source files,
 > commit your work (or copy the directory) before running it, and always
@@ -266,7 +279,14 @@ Both systems use relative file paths:
 - [Chapter Title](path/to/file.md)
 ```
 
-mdPress automatically resolves these links, so no conversion is necessary.
+mdPress automatically resolves these links, so no conversion is necessary. Link destinations are read the way CommonMark reads them:
+
+- a link title is ignored: `[Intro](intro.md "Introduction")` names `intro.md`;
+- percent-encoding is decoded and angle brackets allow spaces: `[Two](ch%202.md)` and `[Two](<ch 2.md>)` both name `ch 2.md`;
+- a `#fragment` is not part of the file name. An entry that links into a chapter already listed, as in `[Install](guide.md#install)` under `[Guide](guide.md)`, does not add that chapter a second time;
+- links to web pages (`https://…`) and anchor-only links (`#intro`) are skipped.
+
+Entries may use any list marker: `*`, `-`, `+`, or numbered `1.` / `1)`.
 
 ## Asset File Handling
 
@@ -476,20 +496,19 @@ Convert GitBook tabs to mdPress:
 
 Instead of tabs, use H3 headings for each option:
 
-```markdown
+````markdown
 ## Installation
 
 ### Using npm
 ```bash
 npm install my-package
 ```
-```
 
 ### Using yarn
 ```bash
 yarn add my-package
 ```
-```
+````
 
 ### Callout Blocks
 

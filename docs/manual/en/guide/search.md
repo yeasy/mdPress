@@ -4,42 +4,22 @@ mdPress includes built-in full-text search that works entirely in the browser wi
 
 ## How Search Works
 
-The search functionality in mdPress is client-side, meaning all search operations happen in your browser without contacting a server.
+Search runs entirely in the reader's browser; there is no server to deploy and no query ever leaves the page.
 
-### Search Index
+### The Site: `search-index.json`
 
-When you build your documentation, mdPress generates a search index file called `search-index.json`. This file contains:
+A `site` build writes one `search-index.json` next to `index.html`. It holds two kinds of records:
 
-- All headings and subheadings from your documentation
-- Full text content from each section
-- Page metadata (titles, URLs, chapter hierarchy)
-- Word frequency data for relevance ranking
+- **One record per page**: the page title, its file name, its breadcrumb path (part and chapter titles), and the page's plain text. Code, markup and formulas are stripped first, so typeset math never pollutes results.
+- **One record per heading**: the heading title and its anchor, plus a pointer (page number and character range) into its page's text instead of a second copy of that text. The browser expands these pointers when the index loads.
 
-The search index is automatically included in your site and single-file HTML output.
+The pointer form keeps the file small: for this manual (about 30 pages and 550 headings) the index is about 240 KB, roughly 77 KB over the wire with the gzip compression every static host applies. Expect it to grow linearly with the amount of prose in the book.
 
-### Index Generation
+The index is fetched the first time the reader opens the search panel, not on page load, and the browser caches it like any other static file.
 
-The search index is created during the build process:
+### The Single-File HTML
 
-```bash
-mdpress build --format site
-```
-
-mdPress automatically:
-1. Extracts all text content from your Markdown
-2. Indexes headings with higher weight than body text
-3. Creates entry points for each section
-4. Compresses the index for fast loading
-5. Embeds the index in your output files
-
-### Index Size
-
-The search index size depends on your documentation:
-- Small documentation (10-50 pages): 100-300KB
-- Medium documentation (50-200 pages): 300KB-1MB
-- Large documentation (200+ pages): 1-5MB
-
-The index is only loaded when needed and cached in the browser.
+The portable `html` output has no separate index: its search box scans the text of the document that is already open, and each hit links to the nearest heading above the match.
 
 ## Using the Search Feature
 
@@ -184,46 +164,22 @@ Search depends on the e-reader application:
 - Quality depends on the device
 - Works offline on the device
 
-## Performance and Optimization
+## Performance
 
-### Lazy Loading the Index
-
-The search index is lazy-loaded, meaning:
-- It's not loaded until the user opens search
-- First search may take 100-500ms to load the index
-- Subsequent searches are instant
-- The index is cached for the session
-
-### Search Response Times
-
-Typical search response times:
-- Indexing on build: 1-5 seconds for most projects
-- First search (cold): 100-500ms
-- Subsequent searches (warm): 10-50ms
-- Displaying results: <100ms
+The index is downloaded once, the first time a reader opens the search panel, and then served from the browser cache. Matching is a linear scan over the records in memory, which stays well under a frame for books of a few hundred pages; there is nothing to tune.
 
 ## Troubleshooting
 
 ### Search Not Working
 
 Verify that:
-1. JavaScript is enabled in your browser
-2. The search index file is present (check in browser DevTools Network tab)
-3. The search panel opens (try Cmd/Ctrl+K)
-4. Try in a different browser
-
-If search still doesn't work, rebuild your documentation:
-```bash
-mdpress build --format site
-```
+1. JavaScript is enabled in the browser.
+2. The site is served over HTTP(S). Browsers refuse to `fetch()` `search-index.json` from a `file://` page, so open the site through `mdpress serve` or any static server rather than double-clicking `index.html`. (The single-file `html` output has no such restriction.)
+3. `search-index.json` sits next to `index.html` in the deployed site, and the DevTools Network tab shows it loading with status 200.
 
 ### Slow Search Performance
 
-For large documentation (500+ pages):
-1. Limit max results in configuration
-2. Reduce index size by excluding sections
-3. Clear browser cache and reload
-4. Use a modern browser (Chrome, Firefox, Safari, Edge)
+Search time grows with the amount of text in the book. If a very large book (thousands of pages) feels slow, split it into several books, or into one book per language with `LANGS.md`; each gets its own, smaller index.
 
 ### Incorrect Search Results
 

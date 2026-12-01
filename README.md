@@ -122,14 +122,20 @@ Since v0.7.12, releases also ship Linux packages (`.deb`, `.rpm`, `.apk`) and a 
 
 #### Verify Your Download
 
-Every release publishes a `checksums.txt` with a SHA-256 for each asset. Verify what you downloaded before running it — this is also the check to add to any CI step that installs mdPress with `curl`:
+Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass before using the file.
 
 ```bash
-VERSION=0.8.5
-BASE=https://github.com/yeasy/mdpress/releases/download/v${VERSION}
+VERSION=0.10.0
+BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
+curl -fsSLO "${BASE}/checksums.txt.pem"
+curl -fsSLO "${BASE}/checksums.txt.sig"
+
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 
 # Linux
 sha256sum --ignore-missing -c checksums.txt
@@ -138,8 +144,6 @@ shasum -a 256 --ignore-missing -c checksums.txt
 ```
 
 The command must print `OK` for the file you downloaded. `--ignore-missing` lets you verify a single asset against the full list.
-
-> Releases are not signed and the macOS binaries are not notarized yet, so `checksums.txt` protects against a corrupted or truncated download, not against a compromised release. Build from source if you need a stronger guarantee.
 
 > **macOS Gatekeeper note:** binaries are not notarized yet. The Homebrew cask clears the quarantine flag for you; if you download the binary directly and macOS blocks it, clear the flag once:
 >
@@ -200,7 +204,7 @@ mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. Zero-co
 | Format | Command | Result |
 | --- | --- | --- |
 | PDF | `mdpress build --format pdf` | A printable book with cover, TOC, page numbers, margins, and optional watermarks |
-| HTML | `mdpress build --format html` | A single `.html` file you can email or upload (math and diagrams load from a CDN — see below) |
+| HTML | `mdpress build --format html` | A single self-contained `.html` file you can email or upload |
 | Site | `mdpress build --format site` | A multi-page website ready for GitHub Pages or Netlify |
 | ePub | `mdpress build --format epub` | An ebook for Kindle, Apple Books, etc. |
 | Typst | `mdpress build --format typst` | PDF backend via the Typst CLI as a Chromium-free alternative |
@@ -210,7 +214,7 @@ mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. Zero-co
 
 - **`html`** produces a single `.html` file with all chapters on one page, a sidebar for navigation, and images, styles and scripts inlined. Great for sharing via email or uploading to a file host.
 
-  One caveat: a book containing math or Mermaid diagrams loads KaTeX and Mermaid from a public CDN when the reader opens it. Those requests are version-pinned and integrity-checked, and a reader who cannot reach the CDN sees an explanatory notice and the raw source rather than a blank space — but the page is not fully offline, and opening it tells the CDN the reader's IP. A book with neither math nor diagrams makes no network requests at all.
+  Math is typeset and Mermaid diagrams are drawn to SVG at build time, so formulas and diagrams need no network and no scripting, and the page makes no network requests at all. Drawing diagrams uses the Chrome mdPress already uses for PDF; on a machine without Chrome the diagrams fall back to loading Mermaid from a public CDN when the reader opens the page (version-pinned and integrity-checked, with the diagram source shown if the CDN is unreachable), and the build says so.
 
 - **`site`** produces a multi-page static website with one HTML file per chapter, an index page, and sidebar navigation. Designed for deployment to GitHub Pages, Netlify, or any static hosting platform.
 

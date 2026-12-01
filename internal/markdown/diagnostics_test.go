@@ -436,34 +436,6 @@ func TestCollectUnclosedFenceDiagnostics(t *testing.T) {
 	}
 }
 
-// TestCollectPlantUMLDiagnostics covers a false promise: mdpress ships a
-// PlantUML renderer that no production path constructs, so a ```plantuml block
-// is published as plain code. The docs and `mdpress doctor` said otherwise, so
-// an author could install PlantUML, write diagrams, and only find out from the
-// finished artifact that none of them had been drawn.
-func TestCollectPlantUMLDiagnostics(t *testing.T) {
-	got := collectPlantUMLDiagnostics(strings.Split(
-		"# T\n\n```plantuml\n@startuml\nAlice -> Bob\n@enduml\n```\n\n```go\nfunc x() {}\n```\n", "\n"))
-	if len(got) != 1 {
-		t.Fatalf("expected exactly one diagnostic, got %+v", got)
-	}
-	if got[0].Rule != "plantuml-not-rendered" {
-		t.Errorf("rule = %q", got[0].Rule)
-	}
-	if got[0].Line != 3 {
-		t.Errorf("line = %d, want 3 (the opening fence)", got[0].Line)
-	}
-}
-
-// A plantuml word inside another block must not trip the check.
-func TestCollectPlantUMLDiagnosticsIgnoresContent(t *testing.T) {
-	got := collectPlantUMLDiagnostics(strings.Split(
-		"```text\nplantuml is not rendered\n```\n", "\n"))
-	if len(got) != 0 {
-		t.Errorf("unexpected diagnostics: %+v", got)
-	}
-}
-
 // TestGitBookTagDiagnostics: raw GitBook liquid tags ship as literal text with
 // no signal that migrate would convert them; fenced or inline-code examples of
 // the syntax must stay silent.
@@ -493,6 +465,44 @@ func TestGitBookTagDiagnostics(t *testing.T) {
 	for _, g := range got {
 		if strings.Contains(g, "tabs") || strings.Contains(g, "embed") {
 			t.Errorf("fenced/inline-code examples must not be flagged: %q", g)
+		}
+	}
+}
+
+// ER cardinality markers and mind-map shapes use unbalanced brackets by
+// design; the balance check used to flag every such diagram.
+func TestParseWithDiagnosticsMermaidUnbalancedByDesign(t *testing.T) {
+	parser := NewParser()
+	for name, md := range map[string]string{
+		"er":      "```mermaid\nerDiagram\n    CUSTOMER ||--o{ ORDER : places\n    ORDER }|..|{ LINE-ITEM : contains\n```\n",
+		"mindmap": "```mermaid\nmindmap\n  root((mdpress))\n    )Cloud(\n    ))Bang((\n```\n",
+	} {
+		_, _, diagnostics, err := parser.ParseWithDiagnostics([]byte(md))
+		if err != nil {
+			t.Fatalf("%s: parse failed: %v", name, err)
+		}
+		for _, diag := range diagnostics {
+			if diag.Rule == "mermaid-bracket-mismatch" {
+				t.Errorf("%s: false bracket diagnostic: %+v", name, diag)
+			}
+		}
+	}
+}
+
+// Markdown shown inside code is documentation: a nested list example in a
+// fence, or a fence inside a list item, must not raise content warnings.
+func TestParseWithDiagnosticsSkipsCodeExamples(t *testing.T) {
+	parser := NewParser()
+	md := "1. Step one\n\n   ```markdown\n   1. a\n   1. b\n   ```\n\n2. Step two\n\n" +
+		"```markdown\n1. First\n2. Second\n   1. Nested\n   2. Nested\n3. Third\n```\n\n" +
+		"GitBook:\n```\n{% hint style=\"danger\" %}\nx\n{% endhint %}\n```\n"
+	_, _, diagnostics, err := parser.ParseWithDiagnostics([]byte(md))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range diagnostics {
+		if d.Rule == "ordered-list-sequence" || d.Rule == "gitbook-tag" {
+			t.Errorf("false diagnostic inside code: %+v", d)
 		}
 	}
 }

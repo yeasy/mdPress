@@ -161,7 +161,7 @@ func (g *Generator) renderEntries(buf *strings.Builder, entries []TOCEntry, dept
 		buf.WriteString(itemIndent + `<li>`)
 		// The title, the dot leader and the page-number slot are three flex
 		// items so the number is flushed right and the leader stretches
-		// between them; see the .toc rules in internal/renderer/template.go.
+		// between them; see the .toc rules in internal/renderer/assets/pdf.css.
 		pageNum := ""
 		if entry.PageNum > 0 {
 			pageNum = strconv.Itoa(entry.PageNum)

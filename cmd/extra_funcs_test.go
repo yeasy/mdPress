@@ -189,6 +189,18 @@ func TestDefaultLanguageTarget(t *testing.T) {
 	if got == "" {
 		t.Error("expected non-empty target when html output present")
 	}
+
+	// With both, the landing page (the root of a deployed tree) opens the
+	// site, the browsable edition, rather than the single-file download.
+	both := []languageBuildSummary{
+		{Name: "English", Dir: "en", Outputs: map[string]string{
+			"html": filepath.Join("/landing", "en", "book.html"),
+			"site": filepath.Join("/landing", "en", "index.html"),
+		}},
+	}
+	if got := defaultLanguageTarget("/landing", both); got != "en/index.html" {
+		t.Errorf("defaultLanguageTarget with site and html = %q, want the site en/index.html", got)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -540,44 +552,6 @@ func TestToNavHeadings_RoundTrip(t *testing.T) {
 	}
 	if len(rNavs[1].Children) != 1 {
 		t.Errorf("children count: %d", len(rNavs[1].Children))
-	}
-}
-
-// ---------------------------------------------------------------------------
-// buildMermaidValidationHTML
-// ---------------------------------------------------------------------------
-
-func TestBuildMermaidValidationHTML(t *testing.T) {
-	body := `<div class="mermaid">graph TD; A-->B;</div>`
-	html := buildMermaidValidationHTML(body)
-
-	if !strings.Contains(html, "<!DOCTYPE html>") {
-		t.Error("missing DOCTYPE")
-	}
-	if !strings.Contains(html, body) {
-		t.Error("body content not embedded")
-	}
-	if !strings.Contains(html, "__mdpressMermaidStatus") {
-		t.Error("missing status tracking variable")
-	}
-}
-
-func TestBuildMermaidValidationHTML_EmptyBody(t *testing.T) {
-	html := buildMermaidValidationHTML("")
-	if !strings.Contains(html, "<!DOCTYPE html>") {
-		t.Error("missing DOCTYPE")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// validateRenderedMermaidHTML
-// ---------------------------------------------------------------------------
-
-func TestValidateRenderedMermaidHTML_EmptyContent(t *testing.T) {
-	// Empty content is a no-op; chromium is not required.
-	err := validateRenderedMermaidHTML("")
-	if err != nil {
-		t.Errorf("expected nil for empty content, got %v", err)
 	}
 }
 

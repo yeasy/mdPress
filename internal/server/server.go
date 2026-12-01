@@ -109,6 +109,11 @@ type Server struct {
 	AutoOpen    bool   // Whether to open the browser automatically.
 	browserHost string
 
+	// AllowedHosts lists extra Host header names (port optional) the server
+	// answers to, for example a reverse-proxy or tunnel host name. Loopback
+	// names and the --host address are always allowed; see hostAllowed.
+	AllowedHosts []string
+
 	// BuildFunc is provided by the caller and rebuilds the project output.
 	BuildFunc func() error
 
@@ -119,9 +124,18 @@ type Server struct {
 	upgrader  websocket.Upgrader // WebSocket upgrader.
 
 	// Debounce state for file-change rebuilds.
-	debounceTimer    *time.Timer
-	debounceMu       sync.Mutex
-	lastTriggeredExt string
+	debounceTimer *time.Timer
+	debounceMu    sync.Mutex
+	// pendingFullReload records that the current debounce window contains at
+	// least one change other than a stylesheet, so the browser needs a full
+	// reload rather than a CSS hot-swap. Guarded by debounceMu.
+	pendingFullReload bool
+
+	// watchedDirs remembers every directory added to the fsnotify watcher.
+	// A removed path can no longer be stat'ed, so this is how a Remove or
+	// Rename event is recognized as a directory even when its name contains
+	// a dot (chapter slugs like "02_reasoning-2.4_reflexion").
+	watchedDirs sync.Map // string -> struct{}
 
 	// buildMu serializes the actual rebuild work. The debounce timer only
 	// coalesces changes within its window; once a timer fires a change that
@@ -277,7 +291,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	server := &http.Server{
 		Addr:              ln.Addr().String(),
-		Handler:           mux,
+		Handler:           s.hostGuard(mux),
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
@@ -516,239 +530,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 // injectLiveReload injects live-reload JavaScript into HTML responses.
 func (s *Server) injectLiveReload(next http.Handler) http.Handler {
-	// Browser-side script: connect over WebSocket and reload on change.
-	serveInfoJSON, _ := json.Marshal(map[string]string{ //nolint:errchkjson // map[string]string cannot fail
-		"address": s.browserURL(),
-	})
-	reloadScript := `
-<!-- mdpress live reload (WebSocket) -->
-<script>
-(function() {
-  'use strict';
-  var scheme = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-  var wsURL = scheme + window.location.host + '/__mdpress_ws';
-  var reconnectInterval = 2000;
-  var maxReconnectInterval = 30000;
-  var currentInterval = reconnectInterval;
-  var serveInfo = ` + strings.ReplaceAll(string(serveInfoJSON), "</", `<\/`) + `;
-  var serveStatusKey = 'mdpress-serve-flash';
-  var serveUI = null;
-  var serveState = { ws: 'connecting', last: 'Waiting for changes', error: '' };
-
-  function ensureServeUI() {
-    if (serveUI) return serveUI;
-    var style = document.createElement('style');
-    style.textContent =
-      '#mdpress-serve-status{position:fixed;top:0;left:0;right:0;z-index:99997;display:none;padding:10px 16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.16)}' +
-      '#mdpress-serve-status[data-kind="building"]{background:#1d4ed8}' +
-      '#mdpress-serve-status[data-kind="success"]{background:#15803d}' +
-      '#mdpress-serve-status[data-kind="error"]{background:#b91c1c}' +
-      '#mdpress-serve-status[data-kind="warning"]{background:#92400e}' +
-      '#mdpress-serve-status .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}' +
-      '#mdpress-serve-status .text{font-weight:600}' +
-      '#mdpress-serve-status .meta{opacity:.85;font-size:12px}' +
-      '#mdpress-serve-status .actions{margin-left:auto;display:flex;gap:8px}' +
-      '#mdpress-serve-status button{border:0;background:rgba(255,255,255,.18);color:inherit;padding:4px 10px;border-radius:999px;cursor:pointer;font:inherit}' +
-      '#mdpress-serve-status pre{display:none;width:100%;margin:10px 0 0;padding:10px 12px;border:0;border-radius:10px;background:rgba(0,0,0,.18);color:#fff;white-space:pre-wrap;overflow:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}' +
-      '#mdpress-serve-status.show-details pre{display:block}' +
-      '#mdpress-serve-panel-toggle{position:fixed;right:18px;bottom:18px;z-index:99996;border:1px solid rgba(0,0,0,.06);border-radius:999px;background:rgba(255,255,255,.82);color:#6b7280;padding:7px 10px;cursor:pointer;font:600 10px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.10);opacity:.32;transition:opacity .15s ease, transform .15s ease, background .15s ease}' +
-      '#mdpress-serve-panel-toggle:hover,#mdpress-serve-panel-toggle:focus-visible{opacity:.92;transform:translateY(-1px);background:rgba(255,255,255,.96);outline:none}' +
-      '#mdpress-serve-panel{position:fixed;right:18px;bottom:56px;z-index:99996;width:min(320px,calc(100vw - 24px));background:rgba(255,255,255,.96);color:#374151;border:1px solid rgba(0,0,0,.08);border-radius:14px;padding:12px 13px;box-shadow:0 18px 40px rgba(0,0,0,.18);backdrop-filter:blur(14px);display:none;font:12px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}' +
-      '#mdpress-serve-panel.open{display:block}' +
-      '#mdpress-serve-panel h2{margin:0 0 8px;font-size:12px;color:#111827}' +
-      '#mdpress-serve-panel .line{margin:6px 0}' +
-      '#mdpress-serve-panel .label{display:block;color:#6b7280;font-size:10px;text-transform:uppercase;letter-spacing:.05em}' +
-      '#mdpress-serve-panel .value{display:block;color:#111827;word-break:break-word}' +
-      '#mdpress-serve-panel details{margin-top:8px}' +
-      '#mdpress-serve-panel summary{cursor:pointer;color:#4b5563;font-weight:600}' +
-      '#mdpress-serve-panel .hint{margin-top:8px;color:#6b7280;font-size:11px}';
-    document.head.appendChild(style);
-
-    var status = document.createElement('div');
-    status.id = 'mdpress-serve-status';
-    status.innerHTML = '<div class="row"><span class="text"></span><span class="meta"></span><div class="actions"><button type="button" class="details">Details</button><button type="button" class="dismiss">Dismiss</button></div></div><pre></pre>';
-    document.body.appendChild(status);
-
-    var toggle = document.createElement('button');
-    toggle.id = 'mdpress-serve-panel-toggle';
-    toggle.type = 'button';
-    toggle.textContent = 'Dev';
-    document.body.appendChild(toggle);
-
-    var panel = document.createElement('section');
-    panel.id = 'mdpress-serve-panel';
-    panel.innerHTML = '<h2>Live Preview</h2>' +
-      '<div class="line"><span class="label">Status</span><span class="value" data-field="status"></span></div>' +
-      '<div class="line"><span class="label">Page</span><span class="value" data-field="page"></span></div>' +
-      '<div class="line"><span class="label">WebSocket</span><span class="value" data-field="ws"></span></div>' +
-      '<div class="line"><span class="label">Address</span><span class="value" data-field="address"></span></div>' +
-      '<div class="hint">Serve-only tools and rebuild state live here. Static site output is unchanged.</div>';
-    document.body.appendChild(panel);
-
-    toggle.addEventListener('click', function() {
-      panel.classList.toggle('open');
-    });
-    status.querySelector('.dismiss').addEventListener('click', function() {
-      status.style.display = 'none';
-      status.classList.remove('show-details');
-    });
-    status.querySelector('.details').addEventListener('click', function() {
-      status.classList.toggle('show-details');
-    });
-
-    serveUI = {
-      status: status,
-      text: status.querySelector('.text'),
-      meta: status.querySelector('.meta'),
-      detail: status.querySelector('pre'),
-      detailsBtn: status.querySelector('.details'),
-      panel: panel,
-      statusField: panel.querySelector('[data-field="status"]'),
-      addressField: panel.querySelector('[data-field="address"]'),
-      pageField: panel.querySelector('[data-field="page"]'),
-      wsField: panel.querySelector('[data-field="ws"]')
-    };
-    refreshServePanel();
-    restoreServeFlash();
-    return serveUI;
-  }
-
-  function refreshServePanel() {
-    var ui = ensureServeUI();
-    ui.statusField.textContent = serveState.last || 'Waiting for changes';
-    ui.addressField.textContent = serveInfo.address;
-    ui.pageField.textContent = window.location.pathname + window.location.hash;
-    ui.wsField.textContent = serveState.ws;
-  }
-  window.__mdpressRefreshServePanel = refreshServePanel;
-
-  function setServeStatus(kind, text, detail, sticky) {
-    var ui = ensureServeUI();
-    serveState.last = text;
-    if (detail) serveState.error = detail;
-    ui.status.dataset.kind = kind;
-    ui.text.textContent = text;
-    ui.meta.textContent = new Date().toLocaleTimeString();
-    ui.detail.textContent = detail || '';
-    ui.detailsBtn.style.display = detail ? '' : 'none';
-    ui.status.classList.toggle('show-details', !!detail && kind === 'error');
-    ui.status.style.display = 'block';
-    refreshServePanel();
-    if (!sticky) {
-      window.setTimeout(function() {
-        if (ui.status.dataset.kind === kind) {
-          ui.status.style.display = 'none';
-          ui.status.classList.remove('show-details');
-        }
-      }, 2200);
-    }
-  }
-
-  function rememberServeFlash(kind, text) {
-    try {
-      sessionStorage.setItem(serveStatusKey, JSON.stringify({ kind: kind, text: text, ts: Date.now() }));
-    } catch (e) {}
-  }
-
-  function restoreServeFlash() {
-    try {
-      var raw = sessionStorage.getItem(serveStatusKey);
-      if (!raw) return;
-      sessionStorage.removeItem(serveStatusKey);
-      var payload = JSON.parse(raw);
-      if (!payload || (Date.now() - payload.ts) > 5000) return;
-      setServeStatus(payload.kind || 'success', payload.text || 'Updated', '', false);
-    } catch (e) {}
-  }
-
-  // Perform a live reload.  When the SPA navigation hook is available
-  // (site output), re-fetch and swap only the page content so the reader
-  // keeps their scroll position and reading flow is not disrupted.  Falls
-  // back to a full page reload otherwise.
-  function doReload() {
-    if (typeof window.__mdpressLiveReload === 'function') {
-      window.__mdpressLiveReload();
-      setServeStatus('success', 'Content updated', '', false);
-    } else {
-      rememberServeFlash('success', 'Rebuild complete');
-      location.reload();
-    }
-  }
-
-  // Tracks whether this tab has ever had a live connection.  A *re*-connect
-  // means the server went away and came back — typically the user restarted
-  // "mdpress serve" — so whatever this tab is showing predates the new
-  // server and must be refreshed.  Without this the tab stays stale forever.
-  var everConnected = false;
-
-  function connect() {
-    var ws = new WebSocket(wsURL);
-
-    ws.onopen = function() {
-      console.log('[mdpress] WebSocket connected');
-      serveState.ws = 'connected';
-      currentInterval = reconnectInterval;
-      refreshServePanel();
-      if (everConnected) {
-        doReload();
-      }
-      everConnected = true;
-    };
-
-    ws.onmessage = function(e) {
-      var data = e.data;
-      // Support both legacy string and JSON messages.
-      if (data === 'reload') {
-        doReload();
-        return;
-      }
-      try {
-        var msg = JSON.parse(data);
-        if (msg.type === '` + msgTypeBuildStart + `') {
-          setServeStatus('building', 'Rebuilding…', '', true);
-        } else if (msg.type === 'reload') {
-          doReload();
-        } else if (msg.type === 'css-update') {
-          setServeStatus('success', 'Styles updated', '', false);
-          // Reload all stylesheets without page flash.
-          var links = document.querySelectorAll('link[rel="stylesheet"]');
-          links.forEach(function(link) {
-            var href = link.getAttribute('href');
-            if (href) {
-              link.setAttribute('href', href.split('?')[0] + '?t=' + Date.now());
-            }
-          });
-          // Also reload inline styles from server
-          console.log('[mdpress] CSS updated without page reload');
-        } else if (msg.type === 'build-error') {
-          console.error('[mdpress] Build error:', msg.error);
-          setServeStatus('error', 'Build failed', msg.error, true);
-        }
-      } catch(err) {
-        // Unknown message format, ignore.
-      }
-    };
-
-    ws.onclose = function() {
-      serveState.ws = 'reconnecting';
-      refreshServePanel();
-      console.log('[mdpress] WebSocket disconnected, retrying in ' + (currentInterval/1000) + 's...');
-      setTimeout(function() {
-        currentInterval = Math.min(currentInterval * 1.5, maxReconnectInterval);
-        connect();
-      }, currentInterval);
-    };
-
-    ws.onerror = function() {
-      ws.close();
-    };
-  }
-
-  ensureServeUI();
-  connect();
-})();
-</script>
-`
+	reloadScript := s.liveReloadScript()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Proxy non-HTML requests directly. Missing *page* URLs are the one
@@ -990,21 +772,20 @@ func (s *Server) stopDebounceTimer() {
 
 // debouncedRebuild resets the debounce timer and schedules a rebuild after
 // debounceInterval. triggerFile is the file that changed (used for logging).
-// ext is the lowercased file extension of the trigger (e.g. ".css", ".md").
-// When ext is ".css" and no non-CSS change was batched, only a CSS-only update
-// is sent; otherwise a full page reload is triggered.
+// ext is the lowercased file extension of the trigger (e.g. ".css", ".md", or
+// "" for a directory). Only when every change in the window is a stylesheet is
+// a CSS-only update sent; any other change makes it a full page reload.
 func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) {
 	s.debounceMu.Lock()
 	s.stopDebounceTimer()
 
-	// Track the "most significant" extension in the current debounce window.
-	// A non-CSS change escalates any pending CSS-only update to a full reload.
+	// A non-CSS change escalates the window to a full reload, and nothing
+	// later in the window de-escalates it. An explicit flag is needed because
+	// directory events carry an empty extension, which the previous "last
+	// extension" bookkeeping also used to mean "nothing pending".
 	if ext != ".css" {
-		s.lastTriggeredExt = ext
-	} else if s.lastTriggeredExt == "" {
-		s.lastTriggeredExt = ext
+		s.pendingFullReload = true
 	}
-	// else: keep the previous non-CSS ext so a full reload is triggered
 
 	s.debounceTimer = time.AfterFunc(debounceInterval, func() {
 		if ctx.Err() != nil {
@@ -1014,8 +795,8 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 		// debounce mutex, so escalations that arrived during the window are
 		// honored and the next cycle starts clean even on build failure.
 		s.debounceMu.Lock()
-		capturedExt := s.lastTriggeredExt
-		s.lastTriggeredExt = ""
+		fullReload := s.pendingFullReload
+		s.pendingFullReload = false
 		s.debounceMu.Unlock()
 
 		// Serialize the actual build so a callback scheduled while a slow
@@ -1048,10 +829,10 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 		fmt.Printf("  ↻ %s changed — rebuilt in %s\n", filepath.Base(triggerFile), time.Since(rebuildStart).Round(time.Millisecond))
 		s.logger.Info("Build completed, notifying browser to reload")
 		s.setLastBuildErr("")
-		if capturedExt == ".css" {
-			s.notifyCSSUpdate()
-		} else {
+		if fullReload {
 			s.notifyClients()
+		} else {
+			s.notifyCSSUpdate()
 		}
 	})
 	s.debounceMu.Unlock()
@@ -1148,13 +929,31 @@ func isWatchedExtension(ext string) bool {
 	switch ext {
 	case ".md", ".yaml", ".yml", ".css":
 		return true
+	// book.json is the GitBook-compatible configuration the loader reads
+	// alongside book.yaml, SUMMARY.md, GLOSSARY.md and LANGS.md.
+	case ".json":
+		return true
 	// Images are part of the content: replacing a screenshot while the preview
 	// is open should refresh it, not require a manual restart.
-	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif":
+	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico":
 		return true
 	default:
 		return false
 	}
+}
+
+// isRelevantRemoval reports whether a Remove or Rename event for path should
+// rebuild. Renaming or deleting a chapter directory produces exactly one such
+// event, on the directory's own (usually extensionless) name, and the files
+// inside it never report individually; filtering by extension dropped it and
+// the moved chapter kept being served from its old location.
+func (s *Server) isRelevantRemoval(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == "" || isWatchedExtension(ext) {
+		return true
+	}
+	_, wasDir := s.watchedDirs.Load(path)
+	return wasDir
 }
 
 // addWatchDirRecursive walks root and adds every non-skipped directory
@@ -1174,7 +973,9 @@ func (s *Server) addWatchDirRecursive(watcher *fsnotify.Watcher, root string) {
 		}
 		if addErr := watcher.Add(path); addErr != nil {
 			s.logger.Warn("failed to watch directory", slog.String("path", path), slog.Any("error", addErr))
+			return nil
 		}
+		s.watchedDirs.Store(path, struct{}{})
 		return nil
 	}); err != nil {
 		s.logger.Warn("failed to walk directory during watch setup", slog.String("root", root), slog.Any("error", err))
@@ -1238,17 +1039,29 @@ func (s *Server) watchFilesWithFsnotify(ctx context.Context) {
 				}
 			}
 
-			// Only rebuild on changes to .md, .yaml, .yml, and .css files.
 			ext := strings.ToLower(filepath.Ext(event.Name))
-			if !isWatchedExtension(ext) {
+
+			// React to removals and renames too: deleting or moving a chapter
+			// (or the directory holding it) must rebuild, otherwise the old
+			// page keeps being served and the sidebar keeps listing it. (The
+			// polling fallback already detects deletions.)
+			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				if !s.isRelevantRemoval(event.Name) {
+					continue
+				}
+				s.watchedDirs.Delete(event.Name)
+				s.logger.Debug("Detected removal", slog.String("path", event.Name), slog.String("op", event.Op.String()))
+				// A vanished path may have been a directory of chapters;
+				// always reload the page fully.
+				s.debouncedRebuild(ctx, event.Name, "")
 				continue
 			}
 
-			// React to removals and renames too: deleting or moving a chapter
-			// must rebuild, otherwise the deleted page keeps being served and
-			// the sidebar keeps listing it. (The polling fallback already
-			// detects deletions.)
-			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) == 0 {
+			// Otherwise only rebuild on content, config, style and image files.
+			if !isWatchedExtension(ext) {
+				continue
+			}
+			if event.Op&(fsnotify.Write|fsnotify.Create) == 0 {
 				continue
 			}
 

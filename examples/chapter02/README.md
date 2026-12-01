@@ -132,6 +132,21 @@ sequenceDiagram
     Renderer-->>User: Output Files
 ```
 
+PlantUML diagrams are rendered to SVG at build time by a local PlantUML
+installation (`brew install plantuml`), so they appear in every format,
+including PDF and ePub. Without PlantUML the block is kept as code and the
+build says so once:
+
+```plantuml
+actor Author
+participant "mdpress" as M
+database Cache
+Author -> M : mdpress build
+M -> Cache : diagram already rendered?
+Cache --> M : SVG (or miss: run PlantUML)
+M --> Author : book with inline SVG
+```
+
 ## 2.6 Footnotes[^1]
 
 mdpress fully supports Markdown footnote syntax. Footnotes are automatically numbered and displayed at the bottom of the page or end of the chapter.

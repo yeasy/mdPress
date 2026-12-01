@@ -10,9 +10,10 @@ How the formulas reach the reader depends on the format. The PDF is typeset at
 build time. So are the ePub and the portable HTML file: mdPress runs KaTeX
 during the build and ships finished formulas, so both work with no network
 connection and no scripting — which matters for e-readers, most of which run no
-JavaScript at all. A book that contains no formula carries none of this. Only
-the multi-page site still loads KaTeX from a CDN when a page is opened, which is
-the right trade for something already being read in a browser.
+JavaScript at all. The multi-page site does the same and ships the KaTeX
+stylesheet with only the font families your formulas use, so a published site
+needs no CDN for math either. A book that contains no formula carries none of
+this.
 
 ### Inline Math
 
@@ -163,38 +164,114 @@ pie title Browser Market Share
 ​```
 ```
 
-### Supported Diagram Types
+### How Diagrams Are Drawn
 
-Mermaid diagrams in mdPress support: flowchart, sequence, state, class, entity-relationship, git graph, user journey, and pie charts. Additional diagram types may be available depending on your mdPress version.
+mdPress draws Mermaid diagrams to SVG at build time and embeds them in the
+output, like PlantUML diagrams: the PDF, the portable HTML, the site, the ePub
+and the Typst PDF all carry the finished picture. Nothing is loaded from a CDN
+to show a diagram, the PDF does not wait for a script before printing, and an
+ePub shows the diagram even though reading systems run no JavaScript.
 
-## PlantUML Is Not Supported
+Drawing happens in headless Chrome — the browser the PDF is printed with —
+using the Mermaid release bundled into mdPress (11.16.0, the same file the
+client-side fallback would load), with the network blocked. Mermaid runs with
+its `strict` security level and draws labels as SVG text, and every diagram is
+sanitized before it is inlined. The output is reproducible: the same source
+gives the same SVG on every build. Rendered diagrams are cached in the mdPress
+cache directory (`mermaid/`), so an unchanged diagram costs nothing on the next
+build or `mdpress serve` reload.
 
-mdPress does not render PlantUML. A ```plantuml block is published as a plain
-code block in every output format, so readers see the diagram's source instead
-of a diagram.
+Diagram types drawn at build time: flowchart (`graph`), sequence, class,
+state, entity-relationship, Gantt, pie, git graph, mind map, timeline,
+quadrant, XY chart, Sankey, block, kanban, architecture, packet, requirement,
+C4 and radar. In dark mode a diagram sits on a white card, the colors it was
+drawn with.
 
-Reach for one of these:
+A few cases are left to the reader's browser, which draws them with Mermaid
+from the jsDelivr CDN (version-pinned and integrity-checked) as before; the
+ePub shows their source:
 
-**Mermaid**, which mdPress does render:
+- **No Chrome.** When Chrome or Chromium is not installed or cannot start, no
+  diagram is drawn at build time and the build says so once. Install Chrome
+  (or set `MDPRESS_CHROME_PATH`) to embed them.
+- **A diagram Mermaid rejects.** The build prints a warning naming the
+  chapter, the diagram and Mermaid's message, for example
+  `diagram 3 (flowchart): Parse error on line 2: … Expecting 'AMP', … got 'PS'`.
+  `mdpress validate` reports the same errors.
+- **User journey diagrams.** Mermaid draws their labels as HTML, which cannot
+  be inlined safely, so they stay in the browser.
+
+## PlantUML Diagrams
+
+mdPress renders ```plantuml blocks to SVG at build time, so the diagram is part
+of the output itself — in the PDF, the portable HTML, the site, the ePub and the
+Typst PDF alike — with no JavaScript in the reader's browser.
 
 ```markdown
-​```mermaid
-sequenceDiagram
-    User->>WebApp: Click button
-    WebApp->>Server: Send request
-    Server-->>WebApp: Response
+​```plantuml
+Alice -> Bob: Request
+Bob --> Alice: Response
 ​```
 ```
 
-**A pre-rendered image**, if you need PlantUML's UML coverage — run it yourself
-as a build step and reference the output:
+The `@startuml` / `@enduml` markers are optional; mdPress adds them when they are
+missing. The bundled standard library (`!include <C4/C4_Container>`) and
+built-in themes (`!theme plain`) are available.
 
-```markdown
-![Component diagram](images/components.svg)
+### Rendering Locally (Default)
+
+Diagrams are drawn by a PlantUML installation on the machine running the build,
+so their source never leaves it. mdPress looks for, in order:
+
+1. `plantuml.jar` in `book.yaml`, run with `java -jar`
+2. the `PLANTUML_JAR` environment variable, run with `java -jar`
+3. the `plantuml` command on `PATH`
+
+Install PlantUML with your package manager (`brew install plantuml`,
+`apt install plantuml`) or download `plantuml.jar` from plantuml.com (it needs Java,
+and Graphviz for most diagram types other than sequence diagrams):
+
+```yaml
+plantuml:
+  jar: tools/plantuml.jar   # relative to book.yaml
 ```
 
-`mdpress build` warns once per PlantUML block, and `mdpress doctor` reports
-their presence, so a book that still contains them is easy to find.
+Rendered diagrams are cached (see `mdpress cache info`), so only new or changed
+diagrams cost a PlantUML run on the next build or `mdpress serve` reload.
+
+### Rendering on a Server (Opt-In)
+
+A PlantUML server is used only when you name one. **The server receives the source
+of every diagram in the book**, so do not point it at a public service such as
+plantuml.com for a book that is not public. The private way to use a server is to
+run one yourself, for example with Docker:
+
+```yaml
+plantuml:
+  server: http://localhost:8080   # docker run -p 8080:8080 plantuml/plantuml-server
+```
+
+A server on `localhost` is allowed; other private and link-local addresses are
+refused, and redirects to them are not followed. When `plantuml.server` is set,
+it is used instead of a local installation.
+
+### When Nothing Can Render
+
+Without a local PlantUML or a configured server, each block is published as a
+plain code block and `mdpress build` prints one warning for the whole book, with
+the number of diagrams and how to install PlantUML. `mdpress validate` and
+`mdpress doctor` report the same. A diagram PlantUML rejects (a syntax error) is
+also kept as code, with its own warning naming the chapter and PlantUML's message.
+
+### Security
+
+Diagram sources are treated as untrusted. Preprocessor directives that can read
+files, fetch URLs or read environment variables are replaced with a comment before
+rendering: `!include` of a path or URL, `!includeurl`, `!import`, `!theme … from`,
+`!define`, `!function`, `!procedure`, `!pragma`, `%getenv`, `%load_json` and
+similar. Conditionals and loops (`!if`, `!foreach`, …) are kept. PlantUML runs with
+its `SANDBOX` security profile, and the SVG it returns is sanitized like any other
+inlined SVG before it reaches the book.
 
 ## Callouts (GFM Alerts)
 
@@ -305,7 +382,14 @@ Every level-2 heading is a term, and the text under it is its definition. When t
 - appends a generated **Glossary** chapter listing every term, and
 - turns each occurrence of a term in your chapters into a link to its entry there, with the definition as a tooltip for pointer users.
 
-Matching is case-insensitive and whole-word (`API` also matches `api`, but not `APIs`); CJK terms match without word boundaries. Longer terms win over shorter ones they contain, so `REST API` is linked as one term rather than as `REST` plus `API`. A term inside a link you wrote yourself is left alone.
+Matching follows these rules:
+
+- **Case.** A term with a capital after its first letter, or written entirely in capitals (`API`, `IT`, `C`, `JavaScript`), is treated as an acronym or proper name and matches only exactly as written, so the term `IT` never links the word "it". Any other term (`markdown`, `Markdown`, `container`) matches its lower-case form and the same form with a capital first letter, as at the start of a sentence — but not other casings such as `MARKDOWN`.
+- **Whole words.** The characters on either side of a match must not be letters, digits or underscores (`API` does not match inside `APIs` or `API_KEY`). Boundaries are Unicode-aware, and terms may contain punctuation: `C++`, `C#` and `.NET` are linked, but `.NET` is not found inside `ASP.NET`. CJK characters count as boundaries because CJK text has no spaces, so `API` in `调用API时` and `机器学习` in `机器学习系统` are both linked.
+- **Longest first.** Longer terms win over shorter ones they contain, so `REST API` is linked as one term rather than as `REST` plus `API`.
+- **Skipped regions.** Terms inside code, headings, formulas, scripts and links you wrote yourself are left alone.
+
+Each entry's anchor is `glossary-` plus the term's slug. Terms whose names reduce to the same slug (`C`, `C#` and `C++` all reduce to `c`) get `-2`, `-3`, … suffixes in alphabetical order of their names.
 
 ### Writing the Glossary Chapter Yourself
 
@@ -392,7 +476,8 @@ Test: $x + y = z$
 
 ### Diagrams Not Displaying
 
-- Verify the code block language identifier is `mermaid` (`plantuml` is not rendered)
+- Verify the code block language identifier is `mermaid` or `plantuml`
+- For PlantUML, run `mdpress doctor` to see which renderer (if any) will draw it
 - Check the syntax against official documentation
 - Test with simpler diagrams first
 - Check browser console for error messages

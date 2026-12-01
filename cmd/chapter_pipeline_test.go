@@ -1050,6 +1050,20 @@ func TestFirstHeadingMatch(t *testing.T) {
 			wantInner: "Project",
 		},
 		{
+			name:      "closing tag case differs",
+			html:      `<H2 id="x">Mixed</h2>`,
+			wantFound: true,
+			wantLevel: 2,
+			wantInner: "Mixed",
+		},
+		{
+			name:      "header element is not a heading",
+			html:      `<header>Site</header><h3>Real</h3>`,
+			wantFound: true,
+			wantLevel: 3,
+			wantInner: "Real",
+		},
+		{
 			name:      "case insensitive",
 			html:      `<H1>UPPER</H1>`,
 			wantFound: true,
@@ -1161,6 +1175,20 @@ func TestStripDuplicateLeadingH1(t *testing.T) {
 			want:         `<p>content</p>`,
 		},
 		{
+			// Only a heading that opens the chapter echoes its title; one
+			// further down is content and must survive.
+			name:         "matching h2 after prose kept",
+			html:         `<p>Intro paragraph.</p><h2>Section</h2><p>content</p>`,
+			summaryTitle: "Section",
+			want:         `<p>Intro paragraph.</p><h2>Section</h2><p>content</p>`,
+		},
+		{
+			name:         "matching h2 after text-free badges stripped",
+			html:         `<p><a href="ci"><img src="badge.svg" alt="ci"></a></p><h2>Section</h2><p>content</p>`,
+			summaryTitle: "Section",
+			want:         `<p><a href="ci"><img src="badge.svg" alt="ci"></a></p><p>content</p>`,
+		},
+		{
 			name:         "whitespace-padded summary title matches",
 			html:         `<h1>Chapter One</h1><p>content</p>`,
 			summaryTitle: "  Chapter One  ",
@@ -1175,6 +1203,14 @@ func TestStripDuplicateLeadingH1(t *testing.T) {
 				t.Errorf("stripDuplicateLeadingH1() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func BenchmarkStripDuplicateLeadingH1(b *testing.B) {
+	body := `<div align="center"><img src="logo.png"></div><h1 id="t">Title</h1>` +
+		strings.Repeat("<p>Paragraph text with <code>code</code> and <a href=\"#x\">links</a>.</p>\n<h2 id=\"s\">Section</h2>\n", 400)
+	for b.Loop() {
+		stripDuplicateLeadingH1(body, "Title")
 	}
 }
 
@@ -1330,5 +1366,57 @@ func TestChapterPipelineLoneCRLineEndings(t *testing.T) {
 	}
 	if len(result.Chapters[0].Headings) == 0 {
 		t.Error("Expected at least one heading; the TOC and search index would be empty")
+	}
+}
+
+// Heading ids are unique only within a chapter. When two chapters both have a
+// "Setup" section, a {{ref:setup}} written in the second chapter means the
+// second chapter's section, not the first one the book happened to register.
+func TestChapterPipelineCrossReferenceScopedToChapter(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	chapters := map[string]string{
+		"ch1.md": "# Chapter One\n\n## Setup\n\nFirst setup.\n",
+		"ch2.md": "# Chapter Two\n\n## Intro\n\nText.\n\n## Setup\n\nSee {{ref:setup}}.\n",
+	}
+	for name, body := range chapters {
+		if err := os.WriteFile(filepath.Join(tmpDir, name), []byte(body), 0o644); err != nil {
+			t.Fatalf("failed to write %s: %v", name, err)
+		}
+	}
+
+	cfg := &config.BookConfig{
+		Book: config.BookMeta{Title: "Test Book", Language: "en-US"},
+		Chapters: []config.ChapterDef{
+			{Title: "Chapter One", File: "ch1.md"},
+			{Title: "Chapter Two", File: "ch2.md"},
+		},
+	}
+	cfg.SetBaseDir(tmpDir)
+
+	thm, err := theme.NewThemeManager().Get("technical")
+	if err != nil {
+		t.Fatalf("failed to get theme: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	pipeline := newChapterPipeline(cfg, thm, markdown.NewParser(), nil, logger, nil)
+	result, err := pipeline.Process(context.Background())
+	if err != nil {
+		t.Fatalf("pipeline process failed: %v", err)
+	}
+
+	// Numbering: ch1 = 1, its Setup = 1.1; ch2 = 2, Intro = 2.1, Setup = 2.2.
+	second := result.Chapters[1].Content
+	if !strings.Contains(second, `class="ref-section">§2.2</a>`) {
+		t.Errorf("{{ref:setup}} in chapter 2 should resolve to chapter 2's Setup (§2.2):\n%s", second)
+	}
+	if strings.Contains(second, "§1.1") {
+		t.Errorf("{{ref:setup}} in chapter 2 resolved to chapter 1's Setup:\n%s", second)
+	}
+	for _, issue := range result.Issues {
+		if issue.Rule == "unresolved-cross-reference" {
+			t.Errorf("unexpected unresolved reference: %+v", issue)
+		}
 	}
 }

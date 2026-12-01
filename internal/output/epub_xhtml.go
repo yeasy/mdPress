@@ -74,6 +74,7 @@ func normalizeHTMLForXHTML(fragment string) string {
 	var b strings.Builder
 	for _, n := range nodes {
 		rewriteMermaidBlocks(n)
+		rewriteObsoleteHTML(n)
 	}
 	rewriteInvalidIDs(nodes)
 	for _, n := range nodes {

@@ -63,23 +63,40 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 		}
 	}
 
-	// Priority 3: load SUMMARY.md (can coexist with book.json).
+	// Priority 3: load SUMMARY.md (can coexist with book.json). book.json may
+	// move the book's content into a subdirectory ("root") and rename the
+	// summary and README ("structure"); LoadBookJSON resolved both.
+	contentDir := absDir
 	summaryPath := filepath.Join(absDir, "SUMMARY.md")
-	if _, err := os.Stat(summaryPath); err == nil {
+	readmePath := filepath.Join(absDir, "README.md")
+	if cfg != nil {
+		contentDir = cfg.baseDir
+		if cfg.summaryFile != "" {
+			summaryPath = cfg.summaryFile
+		}
+		if cfg.readmeFile != "" {
+			readmePath = cfg.readmeFile
+		}
+	}
+	summaryName := filepath.Base(summaryPath)
+	_, summaryErr := os.Stat(summaryPath)
+	if summaryErr != nil && cfg != nil && cfg.summaryExplicit {
+		return nil, fmt.Errorf("book.json structure.summary names %s, which does not exist", summaryPath)
+	}
+	if summaryErr == nil {
 		chapters, err := ParseSummary(summaryPath)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse SUMMARY.md: %w", err)
+			return nil, fmt.Errorf("failed to parse %s: %w", summaryName, err)
 		}
 		// If we have chapters from SUMMARY.md, use them
 		if len(chapters) > 0 {
 			if cfg == nil {
 				cfg = DefaultConfig()
 			}
-			cfg.baseDir = absDir
+			cfg.baseDir = contentDir
 			cfg.Chapters = chapters
 
 			// Extract rich metadata from README.md.
-			readmePath := filepath.Join(absDir, "README.md")
 			meta := ExtractReadmeMetadata(ctx, readmePath)
 			if cfg.Book.Title == "" || cfg.Book.Title == DefaultBookTitle {
 				if meta.Title != "" {
@@ -122,7 +139,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			cfg.detectAuxFiles()
 
 			if err := cfg.Validate(); err != nil {
-				return nil, fmt.Errorf("SUMMARY.md config validation failed: %w", err)
+				return nil, fmt.Errorf("%s config validation failed: %w", summaryName, err)
 			}
 			return cfg, nil
 		}

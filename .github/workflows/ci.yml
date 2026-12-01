@@ -46,6 +46,46 @@ jobs:
     - name: Run go vet
       run: go vet ./...
 
+    # PlantUML renders at build time through a local JVM. Without a real
+    # PlantUML the renderer is only ever exercised against a fake executable,
+    # so the Linux job pins the official jar (by digest) and the guarded
+    # TestRealPlantUML proves real diagrams — including the C4 standard
+    # library under SANDBOX mode — still render.
+    - name: Install PlantUML
+      if: matrix.os == 'ubuntu-latest'
+      env:
+        PLANTUML_VERSION: '1.2026.10'
+        PLANTUML_SHA256: 'e9bc9e6b2eb715e8c0c929f3dcb5fc1923be13f37599b09c293c66d354e88686'
+      run: |
+        set -euo pipefail
+        # Graphviz lays out every diagram type except sequence diagrams (C4 included).
+        sudo apt-get update -qq && sudo apt-get install -y -qq graphviz
+        jar="$RUNNER_TEMP/plantuml.jar"
+        curl -fsSL -o "$jar" "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
+        echo "${PLANTUML_SHA256}  $jar" | sha256sum -c -
+        echo "PLANTUML_JAR=$jar" >> "$GITHUB_ENV"
+
+    # Bookstores (Apple Books, Kobo, Google Play) run the W3C validator on
+    # upload, and markup browsers accept is not all valid EPUB. The Linux job
+    # pins epubcheck (by digest) so TestEpubcheckConformance builds the
+    # fixture book, both manuals and the examples, and fails on any epubcheck
+    # error or warning.
+    - name: Install epubcheck
+      if: matrix.os == 'ubuntu-latest'
+      env:
+        EPUBCHECK_VERSION: '5.4.0'
+        EPUBCHECK_SHA256: '33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c'
+      run: |
+        set -euo pipefail
+        zip="$RUNNER_TEMP/epubcheck.zip"
+        curl -fsSL -o "$zip" "https://github.com/w3c/epubcheck/releases/download/v${EPUBCHECK_VERSION}/epubcheck-${EPUBCHECK_VERSION}.zip"
+        echo "${EPUBCHECK_SHA256}  $zip" | sha256sum -c -
+        unzip -q "$zip" -d "$RUNNER_TEMP"
+        jar="$RUNNER_TEMP/epubcheck-${EPUBCHECK_VERSION}/epubcheck.jar"
+        test -f "$jar"
+        java -jar "$jar" --version
+        echo "EPUBCHECK_JAR=$jar" >> "$GITHUB_ENV"
+
     - name: Run tests (with coverage)
       if: matrix.os == 'ubuntu-latest'
       run: go test -v -race -coverprofile=coverage.txt -covermode=atomic ./...
