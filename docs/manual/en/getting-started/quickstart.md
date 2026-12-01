@@ -5,11 +5,10 @@ Create a sample project with:
 ```bash
 mdpress quickstart my-book
 cd my-book
-mdpress build
-mdpress serve --open
+mdpress serve
 ```
 
-`quickstart` creates `book.yaml`, `README.md`, `preface.md`, `chapter01/README.md`, `chapter02/README.md`, `chapter03/README.md`, `images/README.md`, and `images/cover.svg`.
+Open the URL printed by the server. Edit `preface.md` to see the preview update.
 
 The generated config uses the project name as the PDF filename base and is ready for editing immediately.
 
@@ -18,5 +17,5 @@ The generated config uses the project name as the PDF filename base and is ready
 ## Next Steps
 
 - Edit `book.yaml` for title, author, theme, and output settings.
-- Replace the sample Markdown files with your own content.
-- Run `mdpress validate` before building if you want a quick sanity check.
+- To add a new chapter, create its Markdown file and add it to the existing `chapters` list in `book.yaml`. The generated `README.md` includes a copyable example.
+- Press Ctrl+C to stop the preview. Run `mdpress validate --strict` to catch unlisted chapters, then `mdpress build --format html` to export the book.

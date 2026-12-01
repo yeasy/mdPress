@@ -162,18 +162,11 @@ func executeQuickstart(dir string) error {
 	fmt.Println()
 	fmt.Println("  Run the following commands to preview the sample project:")
 	fmt.Println()
-	if colorEnabled := utils.IsColorEnabled(); colorEnabled {
-		fmt.Printf("    %s\n", utils.Cyan("cd "+dir))
-		fmt.Printf("    %s\n", utils.Cyan("mdpress build --format html"))
-		fmt.Printf("    %s\n", utils.Cyan("mdpress serve"))
-	} else {
-		fmt.Printf("    cd %s\n", dir)
-		fmt.Println("    mdpress build --format html")
-		fmt.Println("    mdpress serve")
-	}
+	fmt.Printf("    %s\n", utils.Cyan("cd "+dir))
+	fmt.Printf("    %s\n", utils.Cyan("mdpress serve"))
 	fmt.Println()
-	fmt.Printf("  %s Edit book.yaml to update metadata and edit the .md files to add content\n", utils.Dim("Tip:"))
-	fmt.Printf("  %s Run mdpress validate to verify the project configuration\n", utils.Dim("Tip:"))
+	fmt.Println("  To add a chapter, list its .md file under chapters in book.yaml. See README.md for an example.")
+	fmt.Println("  Before publishing, run mdpress validate --strict to catch unlisted chapters.")
 	fmt.Println()
 
 	return nil
@@ -226,17 +219,29 @@ This is a sample book project created with [mdpress](https://github.com/yeasy/md
 
 ## Quick Start
 
-Build and preview the HTML version:
+Start the live preview:
 
 `+"```bash"+`
-mdpress build --format html
 mdpress serve
 `+"```"+`
 
-Build the PDF version:
+Open the local URL printed by the server. Edit `+"`preface.md`"+` to see the preview update.
+
+## Add a chapter
+
+Create `+"`field-notes.md`"+` beside `+"`book.yaml`"+`. Start it with `+"`# Field Notes`"+` and add your text below the heading.
+Append this entry to the existing `+"`chapters`"+` list in `+"`book.yaml`"+`, keeping the indentation:
+
+`+"```yaml"+`
+  - title: "Field Notes"
+    file: field-notes.md
+`+"```"+`
+
+The chapter appears in the preview sidebar. Press Ctrl+C to stop the server, then check the chapter list and export a single HTML file:
 
 `+"```bash"+`
-mdpress build --format pdf
+mdpress validate --strict
+mdpress build --format html
 `+"```"+`
 
 ## Project Structure

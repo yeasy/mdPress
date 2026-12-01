@@ -73,6 +73,14 @@ jobs:
       - name: Install cosign (checksum signing)
         uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
 
+      - name: Build the English and Chinese user manual in four formats
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+          go run . build docs/manual --format site,pdf,html,epub --output "$PWD/_output/manual"
+          cd _output
+          python3 -m zipfile -c mdpress-user-manual.zip manual
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
         with:
@@ -109,7 +117,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Download the published Linux artifacts
+      - name: Download the published Linux artifacts and user manual
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -117,6 +125,7 @@ jobs:
           gh release download "${GITHUB_REF_NAME}" --repo "${{ github.repository }}" --dir published \
             --pattern 'mdpress_*_linux_amd64.tar.gz' \
             --pattern 'mdpress_*_linux_amd64.deb' \
+            --pattern 'mdpress-user-manual.zip' \
             --pattern 'checksums.txt'
           ls -la published
 
@@ -127,6 +136,7 @@ jobs:
           # Check only the lines for the files downloaded here; checksums.txt
           # covers every platform.
           grep -E ' +mdpress_.*_linux_amd64\.(tar\.gz|deb)$' checksums.txt > subset.txt
+          grep -F '  mdpress-user-manual.zip' checksums.txt >> subset.txt
           cat subset.txt
           sha256sum -c subset.txt
 

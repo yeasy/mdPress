@@ -45,6 +45,18 @@ $ mdpress build --format site,pdf,html,epub
 
 ## 场景展示
 
+### 用同一本手册对照四种成品
+
+mdPress 用户手册提供[中文书稿](docs/manual/zh/SUMMARY.md)和[英文书稿](docs/manual/en/SUMMARY.md)。从启用手册打包的首个版本起，可在[发布页](https://github.com/yeasy/mdPress/releases)的 **Assets** 下载 `mdpress-user-manual.zip`，两种语言的四种成品都在包内。
+
+解压后进入 `manual/zh/` 或 `manual/en/`。打开 PDF 检查打印分页，用电子书阅读器打开 `.epub` 看字号调整后的排版，或用浏览器打开单文件 `mdPress-*.html`。要体验多页站点的全文搜索，在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1 --directory manual`，然后打开 `http://127.0.0.1:8000/zh/`。
+
+本地已安装 mdPress 和 Chrome 时，在仓库根目录运行以下命令即可生成同样的四种成品。
+
+```bash
+mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/manual"
+```
+
 ### 技术文档
 
 - 主题：`technical`
@@ -162,22 +174,23 @@ cd my-book
 mdpress serve
 ```
 
-在浏览器中打开 `http://127.0.0.1:9000` 即可看到实时预览站点。编辑任何 `.md` 文件，浏览器自动刷新。如果希望 mdPress 自动拉起浏览器，请使用 `mdpress serve --open`：
+在浏览器中打开 `http://127.0.0.1:9000`，编辑 `preface.md` 即可看到预览更新。也可以用 `mdpress serve --open` 自动打开浏览器。
 
-```mermaid
-flowchart LR
-    A["编辑 .md 文件"] --> B["mdPress 检测到变更"]
-    B --> C["重新构建 HTML"]
-    C --> D["浏览器自动刷新"]
+要加入自己的章节，在 `book.yaml` 同目录新建 `field-notes.md`，首行写 `# 现场笔记`，下面写正文。在 `book.yaml` 现有的 `chapters` 列表末尾加入以下两行，保留缩进：
+
+```yaml
+  - title: "现场笔记"
+    file: field-notes.md
 ```
 
-准备好发布时：
+保存配置后，在预览侧栏打开「现场笔记」。按 Ctrl+C 停止预览，然后检查是否有遗漏的章节，再导出单文件 HTML：
 
 ```bash
-mdpress build --format pdf,html
+mdpress validate --strict
+mdpress build --format html
 ```
 
-就这样。你现在有了一个可打印的 PDF 和一个单文件 HTML 文档。
+打开 `my-book.html` 即可阅读或分享整本书。已安装 Chrome 或 Chromium 时，运行 `mdpress build --format pdf,html` 可同时生成可打印的 PDF。
 
 ## 已有项目
 

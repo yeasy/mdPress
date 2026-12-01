@@ -53,9 +53,10 @@ mdpress quickstart ./examples/demo-book
 
 ```bash
 cd my-book
-mdpress build --format html
 mdpress serve
 ```
+
+按照生成的 `README.md` 中的示例添加自己的章节，发布前运行 `mdpress validate --strict` 检查是否有遗漏的文件。
 
 ## 注意事项
 

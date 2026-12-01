@@ -45,6 +45,18 @@ Use `book.yaml` for full control, `SUMMARY.md` for GitBook-style projects, or ze
 
 ## Showcase
 
+### Read the same manual in four formats
+
+Compare the [English source](docs/manual/en/SUMMARY.md) or [Chinese source](docs/manual/zh/SUMMARY.md) with the finished mdPress user manual. Releases built with manual packaging include `mdpress-user-manual.zip` under **Assets** on the [Releases page](https://github.com/yeasy/mdPress/releases).
+
+After extracting the archive, open `manual/en/` or `manual/zh/`. Read the PDF to check pagination, open the `.epub` in an ebook reader to try reflowing text, or open the single-file `mdPress-*.html` in a browser. To try the multi-page site with full-text search, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory manual` from the extracted folder and open `http://127.0.0.1:8000/en/`.
+
+With mdPress and Chrome installed, run this command from the repository root to build all four formats locally.
+
+```bash
+mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/manual"
+```
+
 ### Technical Docs
 
 - Theme: `technical`
@@ -162,22 +174,23 @@ cd my-book
 mdpress serve
 ```
 
-Open `http://127.0.0.1:9000` in your browser to see the live-preview site. Edit any `.md` file and the browser refreshes automatically. If you want mdPress to launch the browser for you, run `mdpress serve --open`:
+Open `http://127.0.0.1:9000` and edit `preface.md` to see the preview update. Use `mdpress serve --open` to open the browser automatically.
 
-```mermaid
-flowchart LR
-    A["Edit .md file"] --> B["mdPress detects change"]
-    B --> C["Rebuilds HTML"]
-    C --> D["Browser auto-refreshes"]
+To add your own chapter, create `field-notes.md` beside `book.yaml`. Start it with `# Field Notes` and add your text below the heading. Append this entry to the existing `chapters` list in `book.yaml`, keeping the indentation:
+
+```yaml
+  - title: "Field Notes"
+    file: field-notes.md
 ```
 
-When you are ready to publish:
+Save the config and open **Field Notes** in the preview sidebar. Press Ctrl+C to stop the server, then check for unlisted chapters and build the portable HTML:
 
 ```bash
-mdpress build --format pdf,html
+mdpress validate --strict
+mdpress build --format html
 ```
 
-That's it. You now have a printable PDF and a single-file HTML document.
+Open `my-book.html` to read or share the whole book. With Chrome or Chromium installed, use `mdpress build --format pdf,html` to publish a printable PDF alongside it.
 
 ## Existing Projects
 
