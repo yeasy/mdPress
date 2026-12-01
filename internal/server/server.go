@@ -125,6 +125,8 @@ type Server struct {
 	// PublishCheck reads the saved project and reports publishing issues.
 	// Configure it before starting the server to enable the local preview tool.
 	PublishCheck func(context.Context) ([]PublishIssue, error)
+	// PublishedPage returns the generated URL from the last successful build.
+	PublishedPage func(string) string
 	// The CLI binds these to the active source of the local editable book.
 	ReadOutline       func(context.Context) (*config.EditableOutline, error)
 	AddOutlineChapter func(context.Context, config.AddOutlineChapterRequest) error

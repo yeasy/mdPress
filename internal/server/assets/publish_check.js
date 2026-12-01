@@ -53,13 +53,15 @@
   let request;
   let refreshNavigation = false;
   const flashKey = 'mdpress-outline-saved';
-  function chapterAdded(file, source) {
+  let savedChapter;
+  function chapterAdded(file, source, title) {
     refreshNavigation = true;
     if (!dialog.open) return;
     const text = t(`${file} was added to ${source}.`, `已将 ${file} 加入 ${source}。`);
     feedback.textContent = text;
     feedback.hidden = false;
-    try { sessionStorage.setItem(flashKey, JSON.stringify({text, page: location.pathname, at: Date.now()})); } catch (_) {}
+    savedChapter = {file, title, text, page: location.pathname, at: Date.now()};
+    try { sessionStorage.setItem(flashKey, JSON.stringify(savedChapter)); } catch (_) {}
     rerun.focus();
     runCheck();
   }
@@ -72,6 +74,7 @@
     const saved = JSON.parse(sessionStorage.getItem(flashKey));
     sessionStorage.removeItem(flashKey);
     if (saved?.page === location.pathname && Date.now() - saved.at < 60000) {
+      savedChapter = saved;
       dialog.showModal();
       feedback.textContent = saved.text;
       feedback.hidden = false;
@@ -83,6 +86,7 @@
     request?.abort();
     request = null;
     feedback.hidden = true;
+    savedChapter = null;
     try { sessionStorage.removeItem(flashKey); } catch (_) {}
   });
 
@@ -100,7 +104,14 @@
     }
   }
 
-  function showResult({issues, editMode, outlineEditable}) {
+  function showResult({issues, editMode, outlineEditable, page}) {
+    const chapter = savedChapter && chapterPath(page);
+    if (chapter && savedChapter.file) {
+      const link = document.createElement('a');
+      link.href = chapter;
+      link.textContent = t(`Open “${savedChapter.title}”`, `打开《${savedChapter.title}》`);
+      feedback.replaceChildren(savedChapter.text + ' ', link);
+    }
     const errors = issues.filter(issue => issue.severity === 'error');
     const warnings = issues.filter(issue => issue.severity === 'warning');
     status.dataset.state = errors.length ? 'error' : warnings.length ? 'warning' : 'clean';
@@ -179,7 +190,9 @@
     dialog.querySelector('.publish-check-results').scrollTop = 0;
     let failure = t('Could not check the saved source.', '无法检查已保存的源文件。');
     try {
-      const response = await fetch(new URL('/__mdpress_publish_check', location.origin), {
+      const url = new URL('/__mdpress_publish_check', location.origin);
+      if (savedChapter?.file) url.searchParams.set('chapter', savedChapter.file);
+      const response = await fetch(url, {
         headers: {'X-Mdpress-Publish-Check': '1'},
         redirect: 'error',
         signal: controller.signal

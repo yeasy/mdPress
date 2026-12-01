@@ -86,9 +86,14 @@ func (s *Server) servePublishCheck(w http.ResponseWriter, r *http.Request) {
 	if issues == nil {
 		issues = []PublishIssue{}
 	}
+	var page string
+	if file := r.URL.Query().Get("chapter"); file != "" && s.PublishedPage != nil {
+		page = s.PublishedPage(file)
+	}
 	_ = json.NewEncoder(w).Encode(struct {
+		Page            string         `json:"page,omitempty"`
 		Issues          []PublishIssue `json:"issues"`
 		EditMode        bool           `json:"editMode,omitempty"`
 		OutlineEditable bool           `json:"outlineEditable,omitempty"`
-	}{Issues: issues, EditMode: s.Editor != nil, OutlineEditable: s.canEditOutline()})
+	}{Page: page, Issues: issues, EditMode: s.Editor != nil, OutlineEditable: s.canEditOutline()})
 }

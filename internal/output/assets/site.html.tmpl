@@ -30,8 +30,7 @@
 <body{{if .ReadingPreview}} data-reading-preview{{end}}{{if .ReadingFile}} data-reading-file{{end}}>
   <a href="#main-content" class="skip-link"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.SkipToContent}}</a>
 
-  <div class="search-backdrop" id="search-backdrop"></div>
-  <div class="search-inline" id="search-overlay"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} role="search" aria-label="{{.UI.Search}}">
+  <dialog class="search-inline" id="search-overlay"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.Search}}">
     <div class="search-header">
       <span class="search-icon">&#128269;</span>
       <input type="text" class="search-input" id="search-input" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
@@ -46,7 +45,7 @@
       <span><kbd>↵</kbd> {{.UI.SearchOpen}}</span>
       <span><kbd>esc</kbd> {{.UI.SearchClose}}</span>
     </div>
-  </div>
+  </dialog>
 
   <div class="route-progress" id="route-progress" aria-hidden="true">
     <div class="route-progress-bar"></div>

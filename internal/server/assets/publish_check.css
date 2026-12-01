@@ -54,6 +54,7 @@
 #mdpress-publish-check-dialog {
   box-sizing: border-box;
   width: min(38rem, calc(100% - 2rem));
+  margin: auto;
   max-height: calc(100dvh - 2rem);
   padding: 0;
   border: 1px solid var(--reader-line, #d8dfe6);
@@ -129,6 +130,7 @@ html[data-theme="dark"] #mdpress-publish-check-dialog {
 #mdpress-publish-check-issues p { margin: .1rem 0; }
 #mdpress-publish-check-issues .publish-check-severity { font-size: .78rem; font-weight: 650; }
 #mdpress-publish-check-issues .publish-check-source { font: .78rem/1.55 ui-monospace, monospace; }
+#mdpress-publish-check-feedback a,
 #mdpress-publish-check-issues a { color: var(--reader-link, #2b5388); text-decoration: underline; }
 #mdpress-publish-check-issues span.publish-check-source { color: var(--reader-muted, #566575); }
 

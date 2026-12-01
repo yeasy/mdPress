@@ -37,6 +37,12 @@ func TestPublishCheckOutlineBrowser(t *testing.T) {
 		}
 		return []PublishIssue{{Severity: "warning", File: "notes.md", Message: "Unlisted chapter", Kind: "unlisted-chapter", OutlineSource: "book.yaml"}}, nil
 	}
+	s.PublishedPage = func(file string) string {
+		if file != "notes.md" || attempts.Load() < 2 {
+			t.Errorf("lookup of unpublished chapter %q", file)
+		}
+		return "published/field-guide.html"
+	}
 	s.ReadOutline = func(context.Context) (*config.EditableOutline, error) {
 		revision := "original"
 		if attempts.Load() > 0 {
@@ -77,7 +83,9 @@ func TestPublishCheckOutlineBrowser(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`document.querySelector('.publish-outline-form fieldset')?.disabled === false`),
 		click(".publish-outline-form [type=submit]"),
 		chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-publish-check-status')?.dataset.state === 'clean' &&
-			document.querySelector('#mdpress-publish-check-feedback')?.textContent.includes('已将 notes.md 加入 book.yaml')`)); err != nil {
+			document.querySelector('#mdpress-publish-check-feedback')?.textContent.includes('已将 notes.md 加入 book.yaml') &&
+			document.querySelector('#mdpress-publish-check-feedback a')?.textContent === '打开《Field guide》' &&
+			document.querySelector('#mdpress-publish-check-feedback a')?.pathname === '/published/field-guide.html'`)); err != nil {
 		t.Fatal(err)
 	}
 }

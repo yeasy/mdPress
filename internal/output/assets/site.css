@@ -697,7 +697,6 @@ body.sidebar-open::before {
     font-size: 0.88rem;
   }
   .search-inline { width: 100%; }
-  .search-backdrop.open { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -731,7 +730,9 @@ select:focus-visible {
 .search-inline {
   display: none;
   position: fixed;
-  top: 0; right: 0; bottom: 0;
+  inset: 0 0 0 auto;
+  margin: 0; padding: 0; border: 0; color: inherit;
+  height: 100%; max-height: none;
   width: 460px;
   max-width: 100vw;
   z-index: 202;
@@ -740,14 +741,8 @@ select:focus-visible {
   border-left: 1px solid #e5e7eb;
   box-shadow: -4px 0 24px rgba(15, 23, 42, 0.10);
 }
-.search-inline.open { display: flex; }
-.search-backdrop {
-  display: none;
-  position: fixed;
-  top: 0; left: 0; right: 460px; bottom: 0;
-  z-index: 201;
-}
-.search-backdrop.open { display: block; }
+.search-inline[open] { display: flex; }
+.search-inline::backdrop { background: transparent; }
 .search-header {
   display: flex;
   align-items: center;

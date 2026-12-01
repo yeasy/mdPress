@@ -264,6 +264,9 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 				return config.AddOutlineChapter(current, current.OutlineFile, request)
 			}
 		}
+		srv.PublishedPage = func(file string) string {
+			return publishedPages.Load().(previewPages)[linkrewrite.NormalizePath(file)]
+		}
 		srv.PublishCheck = func(ctx context.Context) ([]server.PublishIssue, error) {
 			current, err := loadConfig(ctx)
 			if err != nil {

@@ -113,7 +113,7 @@ export async function editOutline(row, action, file, source, t, onSaved) {
         method: 'POST', redirect: 'error', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(chapter)
       });
       if (response.ok) {
-        onSaved(file, outline.source);
+        onSaved(file, outline.source, chapter.title);
         return;
       }
       const data = await response.json();

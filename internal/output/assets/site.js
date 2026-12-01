@@ -1127,7 +1127,7 @@
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && sidebar) {
       var searchOverlay = document.getElementById('search-overlay');
-      if (searchOverlay && searchOverlay.classList.contains('open')) return;
+      if (searchOverlay && searchOverlay.open) return;
       if (isMobile() && sidebar.classList.contains('open')) {
         toggleSidebar(false);
       } else if (!isMobile() && !body.classList.contains('sidebar-collapsed')) {
@@ -1363,11 +1363,8 @@
       });
     }
 
-    var backdrop = document.getElementById('search-backdrop');
-
     window.openSearch = function(initialQuery) {
-      overlay.classList.add('open');
-      backdrop.classList.add('open');
+      if (!overlay.open) overlay.showModal();
       modalInput.value = initialQuery || '';
       activeIdx = -1;
       loadIndex().catch(function() {});
@@ -1380,24 +1377,33 @@
     };
 
     function closeSearch() {
-      if (overlay.contains(document.activeElement) && headerSearchBtn) headerSearchBtn.focus({ preventScroll: true });
-      overlay.classList.remove('open');
-      backdrop.classList.remove('open');
+      overlay.close();
       activeIdx = -1;
     }
 
-    backdrop.addEventListener('click', function() {
-      closeSearch();
+    overlay.addEventListener('click', function(e) {
+      const rect = overlay.getBoundingClientRect();
+      if (e.target === overlay && (e.clientX < rect.left || e.clientX > rect.right)) closeSearch();
     });
 
     overlay.querySelector('.search-esc').addEventListener('click', closeSearch);
+    overlay.addEventListener('keydown', function(e) {
+      // Keep chapter navigation shortcuts outside the search dialog.
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSearch();
+      }
+      if (e.key === 'Tab') {
+        const last = resultsBox.querySelector('.search-result:last-child') || overlay.querySelector('.search-esc');
+        if ((e.shiftKey && e.target === modalInput) || (!e.shiftKey && e.target === last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : modalInput).focus();
+        }
+      }
+    });
 
     modalInput.addEventListener('keydown', function(e) {
-      // Closing the overlay must consume the keystroke: without
-      // stopPropagation the document-level Escape handler fires next, sees
-      // the overlay already closed, and collapses the sidebar — persisting
-      // that state across visits.
-      if (e.key === 'Escape') { e.stopPropagation(); closeSearch(); return; }
       var items = resultsBox.querySelectorAll('.search-result');
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -1586,6 +1592,7 @@
       if (!link) return;
       e.preventDefault();
       closeSearch();
+      if (headerSearchBtn) headerSearchBtn.focus({ preventScroll: true });
       var href = link.getAttribute('href');
       try {
         sessionStorage.setItem(searchJumpKey, JSON.stringify(modalInput.value.trim()));
@@ -1603,12 +1610,6 @@
       }
     });
 
-    // Global ESC closes search
-    document.addEventListener('keydown', function(e) {
-      if (e.key === 'Escape' && overlay.classList.contains('open')) {
-        closeSearch();
-      }
-    });
   })();
 
   /* ===== Sticky Header Height ===== */
