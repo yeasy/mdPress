@@ -1,12 +1,15 @@
 package renderer
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
@@ -102,5 +105,58 @@ func TestStandaloneSearchHighlightKeepsEntities(t *testing.T) {
 		if !strings.Contains(r.Excerpt, "ex<mark>amp</mark>le") {
 			t.Errorf("the real match should be highlighted: %s", r.Excerpt)
 		}
+	}
+}
+
+func TestStandaloneNavigationScrollsReadingPane(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	renderer, err := NewStandaloneHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	filler := strings.Repeat("<p>Reading pane content.</p>", 45)
+	document, err := renderer.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
+		{Title: "Introduction", ID: "intro", Content: filler},
+		{Title: "第一章", ID: "第一章", Content: filler + `<h2 id="usage">Usage</h2><p>Try the navigationneedle command.</p>` + filler},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "book.html")
+	if err := os.WriteFile(path, []byte(document), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var chapterVisible, previousVisible, resultVisible bool
+	var search string
+	if err := chromedp.Do(ctx,
+		func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
+			return cdp.Call(c, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+				Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}},
+			})
+		},
+		chromedp.Navigate("file://"+path),
+		chromedp.WaitReady(chromedp.CSS("#search-input")),
+		evalInto(`(function() {
+			var chapter = document.getElementById('第一章');
+			document.querySelector('#sidebar-nav a[href="#第一章"]').click();
+			return document.getElementById('main-content').scrollTop > 0 && chapter.getBoundingClientRect().top < 250;
+		})()`, &chapterVisible),
+		evalInto(`(function() {
+			document.querySelector('.nav-prev').click();
+			return document.getElementById('intro').getBoundingClientRect().top < 250;
+		})()`, &previousVisible),
+		evalInto(strings.Replace(standaloneSearchProbeJS, "%s", `"navigationneedle"`, 1), &search,
+			func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+		evalInto(`(function() {
+			document.querySelector('.search-result[data-target="usage"]').click();
+			var top = document.getElementById('usage').getBoundingClientRect().top;
+			return top >= 60 && top < 250;
+		})()`, &resultVisible),
+	); err != nil {
+		t.Fatalf("navigation probe failed: %v", err)
+	}
+	if !chapterVisible || !previousVisible || !resultVisible {
+		t.Errorf("reading pane did not reach all targets: chapter=%t previous=%t search=%t", chapterVisible, previousVisible, resultVisible)
 	}
 }

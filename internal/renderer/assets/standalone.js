@@ -181,15 +181,9 @@
   function handleAnchorClick(e) {
     var href = this.getAttribute('href');
     if (!href || href.charAt(0) !== '#') return;
-    var targetId = href.slice(1);
-    var targetEl = document.getElementById(targetId);
+    var targetEl = scrollToId(href.slice(1));
     if (!targetEl) return;
     e.preventDefault();
-
-    // Smooth scroll with offset for sticky header (80px)
-    var offsetY = 80;
-    var elementPosition = targetEl.getBoundingClientRect().top + window.scrollY - offsetY;
-    window.scrollTo({ top: elementPosition, behavior: 'smooth' });
 
     // Update address bar hash without triggering default jump
     if (history.pushState) history.pushState(null, '', href);
@@ -209,7 +203,7 @@
       link.addEventListener('click', handleAnchorClick);
     });
     // Previous/next chapter navigation buttons.
-    document.querySelectorAll('.chapter-nav-btn').forEach(function(link) {
+    document.querySelectorAll('.chapter-nav a[href^="#"]').forEach(function(link) {
       link.addEventListener('click', handleAnchorClick);
     });
   }
@@ -703,7 +697,7 @@
     searchOverlay.classList.remove('visible');
     searchFocusIdx = -1;
     if (searchPrevFocus && typeof searchPrevFocus.focus === 'function') {
-      searchPrevFocus.focus();
+      searchPrevFocus.focus({ preventScroll: true });
     }
   }
 
@@ -772,10 +766,12 @@
 
   function scrollToId(id) {
     var el = document.getElementById(id);
-    if (!el) return;
-    var offsetY = 80;
-    var elementPosition = el.getBoundingClientRect().top + window.scrollY - offsetY;
-    window.scrollTo({ top: elementPosition, behavior: 'smooth' });
+    if (!el) return null;
+    // The chapter pane scrolls independently of the viewport. Its headings
+    // and chapters already provide their own scroll margins.
+    var byMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    el.scrollIntoView({ block: 'start', behavior: byMotion });
+    return el;
   }
 
   var escapeRe = mdpress.escapeRegExp;
