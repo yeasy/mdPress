@@ -38,8 +38,23 @@ final class DesktopExport {
 
     func makeSample(in folder: URL) async throws -> URL {
         let book = folder.appendingPathComponent("Sample Book", isDirectory: true)
-        try await run(["quickstart", book.path], in: folder)
+        try await run(["quickstart", book.path, "--lang", words("en-US", "zh-CN")], in: folder)
         return book
+    }
+
+    func createManuscript(at destination: URL) async throws -> URL {
+        let files = FileManager.default
+        let stage = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                  appropriateFor: destination.deletingLastPathComponent(), create: true)
+        defer { try? files.removeItem(at: stage) }
+        let source = stage.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
+        try await run(["quickstart", source.path, "--lang", words("en-US", "zh-CN")], in: stage)
+        try Task.checkCancellation()
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST { throw DesktopError.websiteDestinationExists }
+            throw DesktopError.saveFailed
+        }
+        return destination.appendingPathComponent("preface.md")
     }
 
     func makePreview(book: URL) async throws -> URL {
@@ -68,10 +83,12 @@ final class DesktopExport {
         }
     }
 
-    func export(book: URL, format: BookFormat, to destination: URL) async throws {
-        try checkManuscript(book)
+    func export(book: URL, file: String? = nil, format: BookFormat, to destination: URL) async throws {
+        if file == nil { try checkManuscript(book) }
+        var arguments = ["build", book.path, "--format", format.rawValue, "--quiet", "--no-plugins"]
+        if let file { arguments += ["--file", file] }
         if format == .site {
-            try await exportWebsite(book: book, to: destination)
+            try await exportWebsite(arguments: arguments, to: destination)
             return
         }
         let files = FileManager.default
@@ -79,8 +96,8 @@ final class DesktopExport {
         defer { try? files.removeItem(at: folder) }
 
         let artifact = folder.appendingPathComponent("Book.\(format.rawValue)")
-        try await run(["build", book.path, "--format", format.rawValue, "--output", artifact.path,
-                       "--quiet", "--no-plugins"], in: folder)
+        try await run(arguments + ["--output", artifact.path], in: folder)
+        try Task.checkCancellation()
         do {
             let contents = try Data(contentsOf: artifact, options: .mappedIfSafe)
             guard !contents.isEmpty else { throw DesktopError.saveFailed }
@@ -90,7 +107,7 @@ final class DesktopExport {
         }
     }
 
-    private func exportWebsite(book: URL, to destination: URL) async throws {
+    private func exportWebsite(arguments: [String], to destination: URL) async throws {
         let files = FileManager.default
         let destinationPath = destination.path
         var entry = stat()
@@ -107,8 +124,7 @@ final class DesktopExport {
         defer { try? files.removeItem(at: folder) }
 
         let site = folder.appendingPathComponent("Website", isDirectory: true)
-        try await run(["build", book.path, "--format", BookFormat.site.rawValue, "--output", site.path,
-                       "--quiet", "--no-plugins"], in: folder)
+        try await run(arguments + ["--output", site.path], in: folder)
         let index = site.appendingPathComponent("index.html")
         guard let values = try? index.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { throw DesktopError.saveFailed }

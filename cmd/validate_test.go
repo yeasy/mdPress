@@ -233,6 +233,12 @@ func TestParseMarkdownLinkRef(t *testing.T) {
 			expected: "Chapter.MD",
 		},
 		{
+			name:     "encoded markdown chapter with query",
+			input:    "user%20guide.MARKDOWN?os=linux#install",
+			expected: "user guide.MARKDOWN",
+			fragment: "install",
+		},
+		{
 			name:     "relative with dots",
 			input:    "../chapters/intro.md",
 			expected: "../chapters/intro.md",
@@ -352,7 +358,7 @@ Some text`,
 				t.Fatalf("failed to write test file: %v", err)
 			}
 
-			refs, err := scanMarkdownRefs(filePath)
+			refs, err := newChapterParser(&config.BookConfig{}, nil, nil).scanMarkdownRefs(filePath)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("scanMarkdownRefs() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -369,9 +375,31 @@ Some text`,
 }
 
 func TestScanMarkdownRefs_FileNotFound(t *testing.T) {
-	_, err := scanMarkdownRefs("/nonexistent/file.md")
+	_, err := newChapterParser(&config.BookConfig{}, nil, nil).scanMarkdownRefs("/nonexistent/file.md")
 	if err == nil {
 		t.Error("expected error for non-existent file")
+	}
+}
+
+func TestValidateResolvesReferenceLinksAtTheirUse(t *testing.T) {
+	dir := t.TempDir()
+	source := "# Chapter\n\nSee [Deploy guide][deploy].\nThen [Check][]. See [FAQ].\n\n" +
+		"[deploy]: missing.md\n[check]: chapter.md#gone\n[FAQ]: chapter.md#chapter\n[unused]: unused.md\n" +
+		"\n`[Check][]` and ![image][deploy] are not chapter links.\n"
+	if err := os.WriteFile(filepath.Join(dir, "chapter.md"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.BookConfig{Chapters: []config.ChapterDef{{File: "chapter.md"}}}
+	cfg.SetBaseDir(dir)
+	unresolved, dead, err := findMarkdownLinkIssues(cfg, map[string]map[string]struct{}{"chapter.md": {"chapter": {}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unresolved) != 1 || unresolved[0].Target != "missing.md" || unresolved[0].Line != 3 {
+		t.Errorf("missing chapter should be reported at its reference: %+v", unresolved)
+	}
+	if len(dead) != 1 || dead[0].Link != "chapter.md#gone" || dead[0].Line != 4 {
+		t.Errorf("missing heading should be reported at its reference: %+v", dead)
 	}
 }
 

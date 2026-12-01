@@ -29,7 +29,7 @@ mdPress 开箱即用，无需配置。只需指向一个 Markdown 文件目录�
 按[安装指南](getting-started/installation.md)下载适合你系统的版本。下面的命令适用于已能在终端直接运行 `mdpress` 的环境。下载解压后直接使用的命令也在安装指南中。
 
 ```bash
-mdpress quickstart my-book
+mdpress quickstart my-book --lang zh-CN
 mdpress build my-book --format html
 ```
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -28,6 +29,7 @@ _book/
 // quickstartForce permits scaffolding into a non-empty directory.  Individual
 // existing files are still never overwritten.
 var quickstartForce bool
+var quickstartLanguage string
 
 // quickstartCmd creates a sample book project.
 var quickstartCmd = &cobra.Command{
@@ -39,6 +41,7 @@ You can build and preview it immediately.
 
 Examples:
   mdpress quickstart my-book
+  mdpress quickstart my-book --lang zh-CN
   mdpress quickstart my-book --force
   mdpress quickstart`,
 	Args: cobra.MaximumNArgs(1),
@@ -52,6 +55,7 @@ Examples:
 }
 
 func init() {
+	quickstartCmd.Flags().StringVar(&quickstartLanguage, "lang", "en-US", "Sample language: en-US or zh-CN")
 	quickstartCmd.Flags().BoolVar(&quickstartForce, "force", false, "Allow scaffolding into a non-empty directory (never overwrites existing files)")
 }
 
@@ -83,132 +87,126 @@ func executeQuickstart(dir string) error {
 
 	projectName := filepath.Base(absDir)
 
-	// quickstartWriteFile writes a scaffolded file but never overwrites an
-	// existing one, so --force can populate a non-empty directory without
-	// clobbering user files.
-	quickstartWriteFile := func(path string, data []byte) error {
+	book, err := newQuickstartBook(projectName, quickstartLanguage)
+	if err != nil {
+		return err
+	}
+	message := func(english, chinese string) string {
+		if book.language == "zh-CN" {
+			return chinese
+		}
+		return english
+	}
+	utils.Header(message("mdpress Quickstart", "mdpress 快速开始"))
+	utils.Info(message("Creating sample project: %s", "正在创建示例书 %s"), projectName)
+	fmt.Println()
+
+	type sampleFile struct{ name, contents string }
+	files := []sampleFile{{"book.yaml", book.config(projectName)}, {"README.md", book.readme}}
+	for _, chapter := range book.chapters {
+		files = append(files, sampleFile{chapter.file, chapter.body})
+	}
+	files = append(files, sampleFile{"images/README.md", book.imageGuide})
+	for _, file := range files {
+		path := filepath.Join(absDir, file.name)
 		if utils.FileExists(path) {
 			return fmt.Errorf("refusing to overwrite existing file %q", path)
 		}
-		return utils.WriteFile(path, data)
+		if err := utils.WriteFile(path, []byte(file.contents)); err != nil {
+			return fmt.Errorf("failed to create %s: %w", file.name, err)
+		}
+		utils.Success("%s", file.name)
 	}
 
-	utils.Header("mdpress Quickstart")
-	utils.Info("Creating sample project: %s", projectName)
-	fmt.Println()
-
-	// 1. Create book.yaml.
-	bookYAML := generateQuickstartBookYAML(projectName)
-	if err := quickstartWriteFile(filepath.Join(absDir, "book.yaml"), []byte(bookYAML)); err != nil {
-		return fmt.Errorf("failed to create book.yaml: %w", err)
-	}
-	utils.Success("book.yaml - book configuration")
-
-	// 2. Create README.md.
-	readmeContent := generateQuickstartREADME(projectName)
-	if err := quickstartWriteFile(filepath.Join(absDir, "README.md"), []byte(readmeContent)); err != nil {
-		return fmt.Errorf("failed to create README.md: %w", err)
-	}
-	utils.Success("README.md - project overview")
-
-	// 3. Create the preface.
-	prefaceContent := generateQuickstartPreface()
-	if err := quickstartWriteFile(filepath.Join(absDir, "preface.md"), []byte(prefaceContent)); err != nil {
-		return fmt.Errorf("failed to create preface.md: %w", err)
-	}
-	utils.Success("preface.md - preface")
-
-	// 4. Create chapter 1.
-	ch01Content := generateQuickstartChapter01()
-	if err := quickstartWriteFile(filepath.Join(absDir, "chapter01", "README.md"), []byte(ch01Content)); err != nil {
-		return fmt.Errorf("failed to create chapter01: %w", err)
-	}
-	utils.Success("chapter01/README.md - Chapter 1: Getting Started")
-
-	// 5. Create chapter 2.
-	ch02Content := generateQuickstartChapter02()
-	if err := quickstartWriteFile(filepath.Join(absDir, "chapter02", "README.md"), []byte(ch02Content)); err != nil {
-		return fmt.Errorf("failed to create chapter02: %w", err)
-	}
-	utils.Success("chapter02/README.md - Chapter 2: Advanced Usage")
-
-	// 6. Create chapter 3.
-	ch03Content := generateQuickstartChapter03()
-	if err := quickstartWriteFile(filepath.Join(absDir, "chapter03", "README.md"), []byte(ch03Content)); err != nil {
-		return fmt.Errorf("failed to create chapter03: %w", err)
-	}
-	utils.Success("chapter03/README.md - Chapter 3: Best Practices")
-
-	// 7. Create the image directory and placeholder notes.
-	imgPlaceholder := generateImagePlaceholder()
-	if err := quickstartWriteFile(filepath.Join(absDir, "images", "README.md"), []byte(imgPlaceholder)); err != nil {
-		return fmt.Errorf("failed to create images directory notes: %w", err)
-	}
-	utils.Success("images/ - image assets directory")
-
-	// 8. Create .gitignore so default build artifacts are not committed.
+	// Create .gitignore so default build artifacts are not committed.
 	// Skip silently when one already exists (e.g. --force into a Git repo).
 	gitignorePath := filepath.Join(absDir, ".gitignore")
 	if !utils.FileExists(gitignorePath) {
 		if err := utils.WriteFile(gitignorePath, []byte(scaffoldGitignore)); err != nil {
 			return fmt.Errorf("failed to create .gitignore: %w", err)
 		}
-		utils.Success(".gitignore - ignores build artifacts")
+		utils.Success(".gitignore")
 	}
 
 	// Print completion details and next steps.
 	fmt.Println()
-	utils.Header("Project Ready")
+	utils.Header(message("Project Ready", "示例书已创建"))
 	fmt.Println()
-	fmt.Println("  Run the following commands to preview the sample project:")
+	fmt.Println(message("  Run the following commands to preview the sample project:", "  运行以下命令，在浏览器中预览示例书。"))
 	fmt.Println()
 	fmt.Printf("    %s\n", utils.Cyan("cd "+dir))
 	fmt.Printf("    %s\n", utils.Cyan("mdpress serve"))
 	fmt.Println()
-	fmt.Println("  To add a chapter, list its .md file under chapters in book.yaml. See README.md for an example.")
-	fmt.Println("  Before publishing, open Publish check in the local preview to catch unlisted chapters and broken references.")
+	fmt.Println(message("  To add a chapter, list its .md file under chapters in book.yaml. See README.md for an example.", "  编辑 preface.md 写下第一段正文。新增章节的方法见 README.md。"))
+	fmt.Println(message("  Before publishing, open Publish check in the local preview to catch unlisted chapters and broken references.", "  在预览页打开「发布检查」，检查遗漏的章节和失效的链接。"))
 	fmt.Println()
 
 	return nil
 }
 
-// generateQuickstartBookYAML returns the quickstart book.yaml content.
-func generateQuickstartBookYAML(projectName string) string {
+type quickstartChapter struct {
+	file, title, body string
+}
+
+type quickstartBook struct {
+	language, subtitle, author, description string
+	readme, imageGuide                      string
+	chapters                                []quickstartChapter
+}
+
+func newQuickstartBook(name, language string) (quickstartBook, error) {
+	switch strings.ToLower(language) {
+	case "zh", "zh-cn":
+		return chineseQuickstartBook(name), nil
+	case "en", "en-us":
+		return quickstartBook{
+			language: "en-US", subtitle: "Learning mdpress by example", author: "Your Name",
+			description: "A working example book that walks through mdpress features, from chapters and images to themes and multi-format publishing",
+			readme:      generateQuickstartREADME(name), imageGuide: generateImagePlaceholder(),
+			chapters: []quickstartChapter{
+				{"preface.md", "Preface", generateQuickstartPreface()},
+				{"chapter01/README.md", "Chapter 1: Getting Started", generateQuickstartChapter01()},
+				{"chapter02/README.md", "Chapter 2: Advanced Usage", generateQuickstartChapter02()},
+				{"chapter03/README.md", "Chapter 3: Best Practices", generateQuickstartChapter03()},
+			},
+		}, nil
+	default:
+		return quickstartBook{}, fmt.Errorf("unsupported quickstart language %q; choose en-US or zh-CN", language)
+	}
+}
+
+func (book quickstartBook) config(name string) string {
+	var chapters strings.Builder
+	for _, chapter := range book.chapters {
+		fmt.Fprintf(&chapters, "  - title: %q\n    file: %q\n", chapter.title, chapter.file)
+	}
 	return fmt.Sprintf(`# mdpress book configuration
 # Docs: https://github.com/yeasy/mdpress
 
 book:
-  title: "%s"
-  subtitle: "Learning mdpress by example"
-  author: "Your Name"
+  title: %q
+  subtitle: %q
+  author: %q
   version: "1.0.0"
-  language: "en-US"
-  description: "A working example book that walks through mdpress features, from chapters and images to themes and multi-format publishing"
+  language: %q
+  description: %q
   # A styled cover is generated from the metadata above by default.
   # cover:
   #   image: "images/cover.png"  # use a custom cover image
   #   background: "#102a43"      # override the default cover background color
 
 chapters:
-  - title: "Preface"
-    file: "preface.md"
-  - title: "Chapter 1: Getting Started"
-    file: "chapter01/README.md"
-  - title: "Chapter 2: Advanced Usage"
-    file: "chapter02/README.md"
-  - title: "Chapter 3: Best Practices"
-    file: "chapter03/README.md"
-
+%s
 style:
   theme: "technical"   # technical | elegant | minimal
   page_size: "A4"
   # custom_css: "custom.css"
 
 output:
-  filename: "%s.pdf"
+  filename: %q
   toc: true
   cover: true
-`, projectName, projectName)
+`, name, book.subtitle, book.author, book.language, book.description, chapters.String(), name+".pdf")
 }
 
 // generateQuickstartREADME returns the sample project README.

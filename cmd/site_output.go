@@ -175,6 +175,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	siteGen.BookRoot = cfg.BaseDir()
 	siteGen.ReadingPreview = mode.readingPreview
 	siteGen.ReadingFile = mode.readingFile
+	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport()
 	if mode.readingPreview {
 		siteGen.ReaderUILanguage = os.Getenv("MDPRESS_READER_UI_LANGUAGE")
 	}

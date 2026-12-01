@@ -335,27 +335,27 @@
     setGroupExpanded(group, shouldExpand);
   }
 
+  function hashTarget(hash) {
+    var id = hash.slice(1);
+    try { id = decodeURIComponent(id); } catch (e) {}
+    return document.getElementById(id);
+  }
+
   function scrollToHashTarget(hash, shouldPushHistory) {
     if (!hash) {
       window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       return;
     }
 
-    var targetId = hash.charAt(0) === '#' ? hash.slice(1) : hash;
-    var target = targetId ? document.getElementById(targetId) : null;
-    if (!target) {
-      if (shouldPushHistory) {
-        window.history.pushState(null, '', '#' + targetId);
-      }
-      return;
-    }
+    var target = hashTarget(hash);
+    if (!target) return;
 
     target.scrollIntoView({
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
       block: 'start'
     });
     if (shouldPushHistory) {
-      window.history.pushState(null, '', '#' + targetId);
+      window.history.pushState(null, '', hash);
     }
   }
 
@@ -777,8 +777,8 @@
     updateActiveNavigation();
     ensureMermaid();
 
-    if (window.innerWidth <= 768) {
-      sidebar.classList.remove('open');
+    if (isMobile()) {
+      toggleSidebar(false);
     }
 
     if (options.updateHistory === 'push') {
@@ -985,7 +985,7 @@
 
     if (target.file === currentFile) {
       if (target.hash) {
-        var samePageTarget = document.getElementById(target.hash.slice(1));
+        var samePageTarget = hashTarget(target.hash);
         if (samePageTarget) {
           e.preventDefault();
           expandGroupChain(link.closest('.nav-group'));
@@ -1068,18 +1068,31 @@
     }
   } catch (e) {}
 
-  function isMobile() { return window.innerWidth <= 768; }
+  var mobileSidebar = window.matchMedia('(max-width: 768px)');
+  function isMobile() { return mobileSidebar.matches; }
+
+  function syncSidebarState() {
+    if (!sidebar) return;
+    var open = isMobile() && sidebar.classList.contains('open');
+    var expanded = isMobile() ? open : !body.classList.contains('sidebar-collapsed');
+    body.classList.toggle('sidebar-open', open);
+    if (!expanded && sidebar.contains(document.activeElement) && sidebarToggle) {
+      sidebarToggle.focus({ preventScroll: true });
+    }
+    sidebar.inert = !expanded;
+    if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', String(expanded));
+  }
+  syncSidebarState();
+  mobileSidebar.addEventListener('change', function() {
+    if (sidebar) sidebar.classList.remove('open');
+    syncSidebarState();
+  });
 
   function toggleSidebar(forceState) {
     if (!sidebar) return;
     if (isMobile()) {
-      if (typeof forceState === 'boolean') {
-        sidebar.classList.toggle('open', forceState);
-        body.classList.toggle('sidebar-open', forceState);
-      } else {
-        var isOpen = sidebar.classList.toggle('open');
-        body.classList.toggle('sidebar-open', isOpen);
-      }
+      var open = typeof forceState === 'boolean' ? forceState : !sidebar.classList.contains('open');
+      sidebar.classList.toggle('open', open);
       // A desktop-collapse preference persisted from a wide viewport must not
       // pin the drawer off-screen here: body.sidebar-collapsed's
       // translateX(-100%) outranks .sidebar.open, so the reader would get the
@@ -1092,10 +1105,7 @@
       body.classList.toggle('sidebar-collapsed', shouldCollapse);
       try { window.localStorage.setItem(sidebarCollapsedKey, shouldCollapse ? '1' : '0'); } catch (e) {}
     }
-    if (sidebarToggle) {
-      var expanded = isMobile() ? sidebar.classList.contains('open') : !body.classList.contains('sidebar-collapsed');
-      sidebarToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    }
+    syncSidebarState();
   }
 
   if (sidebarToggle) {
@@ -1301,13 +1311,25 @@
         if (!query) return;
         var content = document.querySelector('.content');
         if (!content) return;
+        var target = location.hash ? hashTarget(location.hash) : content;
+        if (!target) return;
         var notice = document.createElement('div');
         notice.className = 'search-jump-notice';
         notice.textContent = __ui.searchMatched.replace('%s', query);
-        content.insertBefore(notice, content.firstChild);
-        setTimeout(function() {
-          if (notice.parentNode) notice.parentNode.removeChild(notice);
-        }, 2400);
+        notice.setAttribute('role', 'status');
+        var observer = new IntersectionObserver(function(entries) {
+          if (!entries[0].isIntersecting || !target.isConnected) return;
+          observer.disconnect();
+          // Let the next Tab continue from the passage the reader selected.
+          if (document.activeElement === document.body || document.activeElement === headerSearchBtn) {
+            if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+            target.focus({ preventScroll: true });
+          }
+          content.appendChild(notice);
+          setTimeout(function() { notice.remove(); }, 2400);
+        });
+        observer.observe(target);
+        setTimeout(function() { observer.disconnect(); }, 3000);
       } catch (e) {}
     }
 
@@ -1358,6 +1380,7 @@
     };
 
     function closeSearch() {
+      if (overlay.contains(document.activeElement) && headerSearchBtn) headerSearchBtn.focus({ preventScroll: true });
       overlay.classList.remove('open');
       backdrop.classList.remove('open');
       activeIdx = -1;
@@ -1367,14 +1390,7 @@
       closeSearch();
     });
 
-    var leaveTimer = null;
-    overlay.addEventListener('mouseleave', function() {
-      if (document.activeElement === modalInput) return;
-      leaveTimer = setTimeout(closeSearch, 500);
-    });
-    overlay.addEventListener('mouseenter', function() {
-      if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; }
-    });
+    overlay.querySelector('.search-esc').addEventListener('click', closeSearch);
 
     modalInput.addEventListener('keydown', function(e) {
       // Closing the overlay must consume the keystroke: without

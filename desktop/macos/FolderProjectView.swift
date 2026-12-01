@@ -88,6 +88,16 @@ struct FolderProjectView: View {
         if !term.isEmpty {
             if let matches = currentResults, matches.isEmpty {
                 status(words("No matching files", "没有匹配的文件"), icon: "magnifyingglass")
+                if index?.isPartial == true, snapshot.files.contains(where: { $0.kind == .table }) {
+                    status(words("Some text wasn't indexed", "部分正文未纳入索引"),
+                           detail: words("Open a table below to search the full file.", "可打开下方表格，搜索完整文件。"),
+                           icon: "tablecells")
+                    list {
+                        ForEach(snapshot.files.filter { $0.kind == .table }) { file in
+                            fileButton(file, match: FolderProjectSearchMatch(item: file), depth: 0)
+                        }
+                    }
+                }
                 Spacer(minLength: 0)
             } else if let matches = currentResults {
                 list {
@@ -240,6 +250,7 @@ struct FolderProjectView: View {
         switch kind {
         case .folder: "folder"
         case .markdown, .text: "doc.text"
+        case .table: "tablecells"
         case .pdf: "doc.richtext"
         case .other: "doc"
         }

@@ -112,20 +112,22 @@ func (p *chapterParser) Load(path, name string) (*chapterDocument, error) {
 	}
 	if hit && cacheErr == nil {
 		doc.HTML, doc.Headings, doc.Diagnostics = cached.HTML, cached.Headings, cached.Diagnostics
-		return doc, nil
+	} else {
+		doc.HTML, doc.Headings, doc.Diagnostics, err = p.parser.ParseWithDiagnostics(content)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse chapter %q: %w", name, err)
+		}
+		if storeErr := storeParsedChapterCache(path, expanded, p.cacheKey, &cachedParsedChapter{
+			HTML:        doc.HTML,
+			Headings:    doc.Headings,
+			Diagnostics: doc.Diagnostics,
+		}); storeErr != nil {
+			p.logger.Debug("Parsed chapter cache write failed", slog.String("file", name), slog.Any("error", storeErr))
+		}
 	}
-
-	doc.HTML, doc.Headings, doc.Diagnostics, err = p.parser.ParseWithDiagnostics(content)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse chapter %q: %w", name, err)
-	}
-	if storeErr := storeParsedChapterCache(path, expanded, p.cacheKey, &cachedParsedChapter{
-		HTML:        doc.HTML,
-		Headings:    doc.Headings,
-		Diagnostics: doc.Diagnostics,
-	}); storeErr != nil {
-		p.logger.Debug("Parsed chapter cache write failed", slog.String("file", name), slog.Any("error", storeErr))
-	}
+	doc.HTML, doc.Diagnostics = markdown.ResolveWikiImages(doc.HTML, doc.Diagnostics, func(image string) string {
+		return resolveWikiImage(p.cfg.BaseDir(), name, image)
+	})
 	return doc, nil
 }
 

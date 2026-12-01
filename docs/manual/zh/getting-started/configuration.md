@@ -1,6 +1,10 @@
 # 配置
 
-mdPress 首先读取项目根目录下的 `book.yaml`。如果 `book.yaml` 不存在，发现流程会依次回退到 `book.json`（兼容 GitBook）、`SUMMARY.md`，最后是自动发现的 Markdown 文件。
+mdPress 优先读取项目根目录的 `book.yaml`，随后依次检查 GitBook 配置（`book.json` 或 `.gitbook.yaml`）、根目录的 `SUMMARY.md` 和 MkDocs 配置（`mkdocs.yml` 或 `mkdocs.yaml`）。没有目录配置时，自动查找 Markdown 文件。
+
+迁移 MkDocs 项目时，在配置文件所在目录运行构建。mdPress 读取 `docs_dir`（默认 `docs/`）下由 `nav` 列出的本地 Markdown 页面，保留顺序和标题。多层分组会显示完整路径，例如 `指南 / API`。未列入导航的页面不收入书中。如果导航依赖外部网址或插件，可在配置文件旁创建 `SUMMARY.md`，按顺序列出要发布的页面。
+
+Obsidian 双链（如 `[[主题/安装#环境|查看要求]]`）可跳转到网站、HTML 和 EPUB 中的相应章节。普通图片嵌入（如 `![[图片/示例.png]]`）支持从项目根目录开始的路径，单独写文件名也可引用笔记旁边的图片。嵌入其他笔记、PDF 或带尺寸参数的图片时，可改用标准 Markdown 链接或图片写法。
 
 ## 最小示例
 

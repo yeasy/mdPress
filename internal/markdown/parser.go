@@ -138,6 +138,7 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	// A BOM or a front matter block is not prose. Left in place, the BOM stops
 	// the first "# Heading" from being a heading, and the front matter renders
 	// verbatim into the page, the search index and the PDF.
+	original := source
 	source, _ = StripLeadingMetadata(source)
 	if len(source) == 0 {
 		return "", []HeadingInfo{}, nil, nil
@@ -148,6 +149,11 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	mathProc := newMathPreprocessor()
 	document, processedSource := p.parseDocument(source, mathProc)
 	diagnostics := collectDiagnostics(document, processedSource)
+	if offset := bytes.Count(original[:len(original)-len(source)], []byte("\n")); offset > 0 {
+		for i := range diagnostics {
+			diagnostics[i].Line += offset
+		}
+	}
 
 	headings := p.documentHeadings(document, processedSource, mathProc)
 

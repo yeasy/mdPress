@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"gopkg.in/yaml.v3"
 )
 
 func TestQuickstartCreatesProject(t *testing.T) {
@@ -53,6 +54,49 @@ func TestQuickstartCreatesProject(t *testing.T) {
 	gitignorePath := filepath.Join(projectDir, ".gitignore")
 	if _, err := os.Stat(gitignorePath); err != nil {
 		t.Errorf(".gitignore should exist: %v", err)
+	}
+}
+
+func TestQuickstartChineseSample(t *testing.T) {
+	lang := quickstartCmd.Flags().Lookup("lang")
+	if lang == nil {
+		t.Fatal("quickstart is missing --lang")
+	}
+	previous := lang.Value.String()
+	t.Cleanup(func() { _ = lang.Value.Set(previous) })
+	if err := lang.Value.Set("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "我的 手册")
+	if err := quickstartCmd.RunE(quickstartCmd, []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Book.Language != "zh-CN" || cfg.Book.Title != filepath.Base(dir) || cfg.Output.Filename != filepath.Base(dir)+".pdf" || len(cfg.Chapters) != 4 {
+		t.Fatalf("unexpected sample language or chapters: %s, %v", cfg.Book.Language, cfg.Chapters)
+	}
+	for _, chapter := range cfg.Chapters {
+		body, err := os.ReadFile(cfg.ResolvePath(chapter.File))
+		if err != nil || !strings.HasPrefix(string(body), "# "+chapter.Title+"\n") {
+			t.Fatalf("sample chapter %q: %s (%v)", chapter.Title, body, err)
+		}
+	}
+	readme, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	if err != nil || !strings.Contains(string(readme), "发布检查") {
+		t.Fatalf("Chinese publishing instructions missing: %s (%v)", readme, err)
+	}
+	if err := lang.Value.Set("unknown"); err != nil {
+		t.Fatal(err)
+	}
+	invalid := filepath.Join(t.TempDir(), "invalid")
+	if err := quickstartCmd.RunE(quickstartCmd, []string{invalid}); err == nil {
+		t.Fatal("unsupported sample language was accepted")
+	}
+	if _, err := os.Stat(invalid); !os.IsNotExist(err) {
+		t.Fatalf("unsupported language created a partial project: %v", err)
 	}
 }
 
@@ -636,6 +680,19 @@ func TestBookYAMLContent(t *testing.T) {
 			},
 		},
 		{
+			name:        "quoted book title",
+			projectName: `我的 "手册"`,
+			checks: func(t *testing.T, content string) {
+				var cfg config.BookConfig
+				if err := yaml.Unmarshal([]byte(content), &cfg); err != nil {
+					t.Fatal(err)
+				}
+				if cfg.Book.Title != `我的 "手册"` || cfg.Output.Filename != `我的 "手册".pdf` {
+					t.Errorf("unexpected quoted title or filename: %q, %q", cfg.Book.Title, cfg.Output.Filename)
+				}
+			},
+		},
+		{
 			name:        "special characters in name",
 			projectName: "project-with-dashes_and_underscores",
 			checks: func(t *testing.T, content string) {
@@ -648,7 +705,11 @@ func TestBookYAMLContent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			yaml := generateQuickstartBookYAML(tt.projectName)
+			book, err := newQuickstartBook(tt.projectName, "en-US")
+			if err != nil {
+				t.Fatal(err)
+			}
+			yaml := book.config(tt.projectName)
 			tt.checks(t, yaml)
 		})
 	}

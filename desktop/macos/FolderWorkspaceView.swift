@@ -4,6 +4,7 @@ struct FolderWorkspaceView: View {
     @ObservedObject var folder: FolderSession
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let openBook: () -> Void
+    let createManuscript: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
@@ -22,9 +23,12 @@ struct FolderWorkspaceView: View {
             if folder.isOpeningBook {
                 ProgressView(words("Preparing the chapter outline…", "正在打开图书目录…"))
             } else if folder.snapshot?.files.isEmpty == true {
-                message(words("No files to show", "暂无文件"), icon: "folder",
-                        detail: words("Open a different folder, or add files in Finder and reopen this one.",
-                                      "可打开其他文件夹，也可以在访达中添加文件后重新打开。"))
+                VStack(spacing: 12) {
+                    message(words("No files to show", "暂无文件"), icon: "folder",
+                            detail: words("Create a manuscript here, or add files in Finder and reopen the folder.",
+                                          "可在这里创建书稿，也可以在访达中添加文件后重新打开。"))
+                    Button(words("Create Manuscript…", "创建书稿…"), action: createManuscript)
+                }
             } else {
                 message(words("Choose a file", "选择一个文件"), icon: "doc.text",
                         detail: words("Open a file from the sidebar to start reading.", "从侧栏选择文件即可阅读。"))
@@ -55,6 +59,11 @@ struct FolderWorkspaceView: View {
         case .external:
             VStack(spacing: 12) {
                 message(folder.selected?.name ?? words("File", "文件"), icon: "doc", detail: nil)
+                if folder.selected?.kind == .table, let hit = folder.searchRequest?.hit {
+                    Text(hit.before + hit.text + hit.after)
+                        .textSelection(.enabled)
+                        .lineLimit(3)
+                }
                 Button(words("Open in Default App", "用默认应用打开")) {
                     folder.openInDefaultApp()
                 }

@@ -11,14 +11,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// gitBookLayout describes the content of one GitBook space.
-type gitBookLayout struct {
-	root    string
-	readme  string
-	summary string
+// GitBookLayout describes the content of one GitBook space.
+type GitBookLayout struct {
+	Root         string
+	readme       string
+	Summary      string
+	HasRedirects bool
 }
 
-func discoverGitBookLayout(dir string) (*gitBookLayout, error) {
+// DiscoverGitBookLayout returns the configured space layout, or nil if no manifest exists.
+func DiscoverGitBookLayout(dir string) (*GitBookLayout, error) {
 	for _, name := range []string{".gitbook.yaml", ".gitbook.yml"} {
 		info, err := os.Lstat(filepath.Join(dir, name))
 		if errors.Is(err, os.ErrNotExist) {
@@ -32,7 +34,7 @@ func discoverGitBookLayout(dir string) (*gitBookLayout, error) {
 	return nil, nil
 }
 
-func loadGitBookLayout(dir, name string, size int64) (*gitBookLayout, error) {
+func loadGitBookLayout(dir, name string, size int64) (*GitBookLayout, error) {
 	const maxSize = 1024 * 1024
 	if size > maxSize {
 		return nil, fmt.Errorf("%s exceeds the %d byte size limit", name, maxSize)
@@ -51,7 +53,8 @@ func loadGitBookLayout(dir, name string, size int64) (*gitBookLayout, error) {
 	}
 
 	var raw struct {
-		Root      string `yaml:"root"`
+		Root      string    `yaml:"root"`
+		Redirects yaml.Node `yaml:"redirects"`
 		Structure struct {
 			Readme  string `yaml:"readme"`
 			Summary string `yaml:"summary"`
@@ -60,21 +63,21 @@ func loadGitBookLayout(dir, name string, size int64) (*gitBookLayout, error) {
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse %s: %w", name, err)
 	}
-	root, err := gitBookPath(dir, raw.Root, ".")
+	root, err := localContentPath(dir, raw.Root, ".")
 	if err != nil {
 		return nil, fmt.Errorf("invalid root in %s: %w", name, err)
 	}
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("root %q in %s is not a directory", raw.Root, name)
 	}
-	summary, err := gitBookPath(root, raw.Structure.Summary, "SUMMARY.md")
+	summary, err := localContentPath(root, raw.Structure.Summary, "SUMMARY.md")
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.summary in %s: %w", name, err)
 	}
 	if info, err := os.Stat(summary); err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s navigation file %s is missing or unreadable", name, summary)
 	}
-	readme, err := gitBookPath(root, raw.Structure.Readme, "README.md")
+	readme, err := localContentPath(root, raw.Structure.Readme, "README.md")
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure.readme in %s: %w", name, err)
 	}
@@ -84,10 +87,10 @@ func loadGitBookLayout(dir, name string, size int64) (*gitBookLayout, error) {
 		}
 		readme = ""
 	}
-	return &gitBookLayout{root: root, readme: readme, summary: summary}, nil
+	return &GitBookLayout{Root: root, readme: readme, Summary: summary, HasRedirects: len(raw.Redirects.Content) > 0}, nil
 }
 
-func gitBookPath(root, path, fallback string) (string, error) {
+func localContentPath(root, path, fallback string) (string, error) {
 	if path == "" {
 		path = fallback
 	}
@@ -98,11 +101,11 @@ func gitBookPath(root, path, fallback string) (string, error) {
 	return utils.SafeJoin(root, path)
 }
 
-func (layout *gitBookLayout) chapters(chapters []ChapterDef) ([]ChapterDef, error) {
+func (layout *GitBookLayout) chapters(chapters []ChapterDef) ([]ChapterDef, error) {
 	readmeListed := false
 	// Markdown links in a nested summary are usually relative to that file.
 	// Also accept content-root-relative links used by GitBook repositories.
-	summaryDir, err := filepath.Rel(layout.root, filepath.Dir(layout.summary))
+	summaryDir, err := filepath.Rel(layout.Root, filepath.Dir(layout.Summary))
 	if err != nil {
 		return nil, err
 	}
@@ -112,16 +115,16 @@ func (layout *gitBookLayout) chapters(chapters []ChapterDef) ([]ChapterDef, erro
 			chapter := &chapters[i]
 			file := filepath.FromSlash(chapter.File)
 			if filepath.IsAbs(file) || filepath.VolumeName(file) != "" {
-				return fmt.Errorf("absolute chapter path %q in %s", chapter.File, layout.summary)
+				return fmt.Errorf("absolute chapter path %q in %s", chapter.File, layout.Summary)
 			}
 			var matched bool
 			for _, rel := range []string{filepath.Join(summaryDir, file), filepath.Clean(file)} {
 				if !filepath.IsLocal(rel) {
 					continue
 				}
-				resolved, err := utils.SafeJoin(layout.root, rel)
+				resolved, err := utils.SafeJoin(layout.Root, rel)
 				if err != nil {
-					return fmt.Errorf("chapter path %q in %s: %w", chapter.File, layout.summary, err)
+					return fmt.Errorf("chapter path %q in %s: %w", chapter.File, layout.Summary, err)
 				}
 				if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() {
 					continue
@@ -132,7 +135,7 @@ func (layout *gitBookLayout) chapters(chapters []ChapterDef) ([]ChapterDef, erro
 				break
 			}
 			if !matched {
-				return fmt.Errorf("chapter file %q in %s is missing or outside the content root", chapter.File, layout.summary)
+				return fmt.Errorf("chapter file %q in %s is missing or outside the content root", chapter.File, layout.Summary)
 			}
 			if err := resolve(chapter.Sections); err != nil {
 				return err
@@ -146,7 +149,7 @@ func (layout *gitBookLayout) chapters(chapters []ChapterDef) ([]ChapterDef, erro
 	if layout.readme == "" || readmeListed {
 		return chapters, nil
 	}
-	file, err := filepath.Rel(layout.root, layout.readme)
+	file, err := filepath.Rel(layout.Root, layout.readme)
 	if err != nil {
 		return nil, err
 	}

@@ -54,7 +54,11 @@ func reportBuildIssues(logger *slog.Logger, issues []projectIssue) {
 		if issue.Rule == "book-title-style" && titleStyleCount > 10 {
 			continue
 		}
-		logger.Warn("document issue",
+		issueLogger := logger
+		if issue.Line > 0 {
+			issueLogger = logger.With(slog.Int("line", issue.Line))
+		}
+		issueLogger.Warn("document issue",
 			slog.String("rule", issue.Rule),
 			slog.String("file", issue.File),
 			slog.String("detail", issue.Message))

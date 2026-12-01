@@ -734,7 +734,7 @@ select:focus-visible {
   top: 0; right: 0; bottom: 0;
   width: 460px;
   max-width: 100vw;
-  z-index: 200;
+  z-index: 202;
   flex-direction: column;
   background: #fff;
   border-left: 1px solid #e5e7eb;
@@ -745,7 +745,7 @@ select:focus-visible {
   display: none;
   position: fixed;
   top: 0; left: 0; right: 460px; bottom: 0;
-  z-index: 199;
+  z-index: 201;
 }
 .search-backdrop.open { display: block; }
 .search-header {
@@ -766,6 +766,7 @@ select:focus-visible {
 }
 .search-input::placeholder { color: #aaa; }
 .search-esc {
+  min-height: 32px; min-width: 36px; cursor: pointer;
   font-size: 11px;
   color: #6a6a6a;
   background: #f0f0f0;
@@ -846,7 +847,8 @@ select:focus-visible {
   font-size: 0.9rem;
 }
 .search-jump-notice {
-  margin: 0 0 14px;
+  position: fixed; bottom: 1rem; right: 1rem; z-index: 51; pointer-events: none;
+  margin: 0;
   padding: 10px 12px;
   border-left: 3px solid var(--color-accent, #4285f4);
   border-radius: 10px;

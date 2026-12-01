@@ -3,14 +3,14 @@
 用以下命令创建一个示例项目：
 
 ```bash
-mdpress quickstart my-book
+mdpress quickstart my-book --lang zh-CN
 cd my-book
 mdpress serve
 ```
 
 在浏览器中打开命令输出的网址，编辑 `preface.md` 即可看到预览更新。
 
-生成的配置以项目名作为 PDF 文件名的基础名，可以立即编辑。
+示例章节和预览按钮均为中文。正式发布前，可在 `book.yaml` 的 `book.author` 中填写自己的署名。
 
 `mdpress quickstart` 默认在 `my-book` 目录创建项目。它会拒绝写入非空目录。
 

@@ -28,7 +28,8 @@ var migrateCmd = &cobra.Command{
 	Long: `Detect a GitBook or HonKit project and convert it to mdpress format.
 
 What migrate does:
-  1. Reads book.json and converts it to book.yaml.
+  1. Uses the content root and navigation from .gitbook.yaml for Git Sync spaces,
+     or converts a legacy book.json to book.yaml.
   2. Rewrites GitBook template tags in Markdown files:
        {% hint style="info" %}...{% endhint %}  →  GFM alert (> [!NOTE])
        {% tabs %}...{% endtabs %}               →  kept with a comment
@@ -187,10 +188,23 @@ func executeMigrate(dir string, dryRun, force bool) error {
 	summaryPath := filepath.Join(absDir, "SUMMARY.md")
 
 	hasBookJSON := utils.FileExists(bookJSONPath)
+	contentDir := absDir
+	if !hasBookJSON {
+		layout, err := config.DiscoverGitBookLayout(absDir)
+		if err != nil {
+			return err
+		}
+		if layout != nil {
+			contentDir, summaryPath = layout.Root, layout.Summary
+			if layout.HasRedirects {
+				report.addWarning("GitBook redirects are not exported; configure the old URLs on your static host")
+			}
+		}
+	}
 	hasSummary := utils.FileExists(summaryPath)
 
 	if !hasBookJSON && !hasSummary {
-		return fmt.Errorf("no GitBook project detected in %s (expected book.json or SUMMARY.md)", absDir)
+		return fmt.Errorf("no GitBook project detected in %s (expected .gitbook.yaml, book.json or SUMMARY.md)", absDir)
 	}
 
 	var gb *gitBookConfig
@@ -205,11 +219,11 @@ func executeMigrate(dir string, dryRun, force bool) error {
 	}
 
 	if hasSummary {
-		report.addSkipped("SUMMARY.md is already compatible with mdpress — no changes needed")
+		report.addSkipped(filepath.Base(summaryPath) + " is already compatible with mdpress — no changes needed")
 	}
 
 	// Rewrite GitBook template tags in all Markdown files.
-	if err := migrateMarkdownFiles(absDir, dryRun, report); err != nil {
+	if err := migrateMarkdownFiles(contentDir, dryRun, report); err != nil {
 		return fmt.Errorf("migrate markdown files: %w", err)
 	}
 
@@ -221,7 +235,6 @@ func executeMigrate(dir string, dryRun, force bool) error {
 	if gb != nil {
 		summarisePluginWarnings(gb, report)
 	}
-	warnUntranslatedGitBookYAML(absDir, report)
 
 	report.print()
 
@@ -569,7 +582,7 @@ func migrateMarkdownFiles(projectDir string, dryRun bool, report *migrateReport)
 			}
 			return nil
 		}
-		if strings.ToLower(filepath.Ext(path)) != ".md" {
+		if !d.Type().IsRegular() || strings.ToLower(filepath.Ext(path)) != ".md" {
 			return nil
 		}
 
@@ -618,17 +631,6 @@ func migrateMarkdownFiles(projectDir string, dryRun bool, report *migrateReport)
 
 // summarisePluginWarnings warns about GitBook plugins that have no known mdpress equivalent.
 // It accepts the already-parsed gitBookConfig to avoid redundantly re-reading book.json.
-// warnUntranslatedGitBookYAML reports a .gitbook.yaml, which mdpress does not
-// read at all. Leaving it unmentioned let users assume its redirects and root
-// settings had been carried over.
-func warnUntranslatedGitBookYAML(projectDir string, report *migrateReport) {
-	for _, name := range []string{".gitbook.yaml", ".gitbook.yml"} {
-		if utils.FileExists(filepath.Join(projectDir, name)) {
-			report.addWarning(name + " is not read by mdpress; re-create its redirects and root settings in book.yaml by hand")
-		}
-	}
-}
-
 func summarisePluginWarnings(gb *gitBookConfig, report *migrateReport) {
 	if gb == nil {
 		return

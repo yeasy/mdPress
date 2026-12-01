@@ -54,6 +54,9 @@ type buildOrchestrator struct {
 //     is the configured theme name (the default "technical" when unset).
 //     When the file exists it replaces the built-in theme of the same name.
 func customThemePath(cfg *config.BookConfig) string {
+	if cfg.IsSingleFileExport() {
+		return ""
+	}
 	name := cfg.Style.Theme
 	if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
 		return cfg.ResolvePath(name)

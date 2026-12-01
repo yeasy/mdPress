@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/util"
 )
 
 // SourceHeading identifies a heading by its rendered anchor and physical source
@@ -17,6 +18,49 @@ type SourceHeading struct {
 // SourceHeadings locates headings in LF-normalized source, including any front
 // matter in its line numbering. It uses the same AST and IDs as publication.
 func (p *Parser) SourceHeadings(source []byte) []SourceHeading {
+	doc, lineOf := p.sourceDocument(source)
+	var headings []SourceHeading
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		h, ok := n.(*ast.Heading)
+		if !ok || !entering {
+			return ast.WalkContinue, nil
+		}
+		attr, _ := h.AttributeString("id")
+		id, _ := attr.([]byte)
+		headings = append(headings, SourceHeading{ID: string(id), Level: h.Level, Line: lineOf(h.Pos())})
+		return ast.WalkSkipChildren, nil
+	})
+	return headings
+}
+
+// SourceLink is a rendered Markdown link and its one-based source line.
+type SourceLink struct {
+	Destination string
+	Line        int
+}
+
+// SourceLinks resolves reference and inline links using the publishing parser.
+// Unused definitions, images and code examples do not create link nodes.
+func (p *Parser) SourceLinks(source []byte) []SourceLink {
+	if bytes.IndexByte(source, '[') < 0 {
+		return nil
+	}
+	doc, lineOf := p.sourceDocument(source)
+	var links []SourceLink
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if link, ok := n.(*ast.Link); entering && ok {
+			links = append(links, SourceLink{
+				Destination: string(util.URLEscape(link.Destination, true)),
+				Line:        lineOf(link.Pos()),
+			})
+		}
+		return ast.WalkContinue, nil
+	})
+	return links
+}
+
+// sourceDocument maps parsed node positions back to physical source lines.
+func (p *Parser) sourceDocument(source []byte) (ast.Node, func(int) int) {
 	body, _ := StripLeadingMetadata(source)
 	firstLine := 1 + bytes.Count(source[:len(source)-len(body)], []byte("\n"))
 	// A multiline formula turns into a single token before block parsing.
@@ -45,17 +89,8 @@ func (p *Parser) SourceHeadings(source []byte) []SourceHeading {
 	}
 
 	index := newSourceIndex(processed)
-	var headings []SourceHeading
-	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		h, ok := n.(*ast.Heading)
-		if !ok || !entering {
-			return ast.WalkContinue, nil
-		}
-		line, _ := index.lineCol(h.Pos())
-		attr, _ := h.AttributeString("id")
-		id, _ := attr.([]byte)
-		headings = append(headings, SourceHeading{ID: string(id), Level: h.Level, Line: lineNumbers[line-1]})
-		return ast.WalkSkipChildren, nil
-	})
-	return headings
+	return doc, func(pos int) int {
+		line, _ := index.lineCol(pos)
+		return lineNumbers[line-1]
+	}
 }

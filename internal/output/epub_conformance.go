@@ -338,7 +338,7 @@ var epubFragmentHrefPattern = regexp.MustCompile(`\shref="([^"#:]*)#([^"]*)"`)
 // chapter is what the reader wanted in almost every such case.
 //
 // docs maps each document's archive name (relative to OEBPS) to its XHTML.
-func repairDanglingFragments(docs map[string]string) map[string]string {
+func repairDanglingFragments(docs map[string]string, renamedIDs map[string]map[string]string) map[string]string {
 	ids := make(map[string]map[string]bool, len(docs))
 	for name, doc := range docs {
 		set := make(map[string]bool)
@@ -367,6 +367,9 @@ func repairDanglingFragments(docs map[string]string) map[string]string {
 			fragment := html.UnescapeString(frag)
 			if unescaped, err := url.PathUnescape(fragment); err == nil {
 				fragment = unescaped
+			}
+			if replacement, ok := renamedIDs[target][fragment]; ok {
+				return ` href="` + path + "#" + (&url.URL{Fragment: replacement}).EscapedFragment() + `"`
 			}
 			if fragment == "" || set[fragment] {
 				return attr

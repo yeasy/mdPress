@@ -163,7 +163,7 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(Fil
 		return false, nil
 	}
 	ext := strings.ToLower(path.Ext(u.Path))
-	if ext == "" || ext == ".md" || ext == ".html" || ext == ".htm" || ext == ".xhtml" {
+	if ext == "" || ext == ".md" || ext == ".markdown" || ext == ".html" || ext == ".htm" || ext == ".xhtml" {
 		return false, nil // Chapter and page links are handled by their own renderer.
 	}
 	mediaType := mediaTypes[ext]

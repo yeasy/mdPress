@@ -574,12 +574,13 @@ func findMarkdownLinkIssues(cfg *config.BookConfig, anchorsByChapter map[string]
 	// or reported on, twice.
 	scans := make(map[string]markdownRefs, len(flatChapters))
 	var order []config.ChapterDef
+	parser := newChapterParser(cfg, nil, nil)
 	for _, ch := range flatChapters {
 		key := linkrewrite.NormalizePath(ch.File)
 		if _, done := scans[key]; done {
 			continue
 		}
-		refs, err := scanMarkdownRefs(cfg.ResolvePath(ch.File))
+		refs, err := parser.scanMarkdownRefs(cfg.ResolvePath(ch.File))
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to extract markdown links from %s: %w", ch.File, err)
 		}
@@ -665,35 +666,25 @@ type markdownRefs struct {
 // scanMarkdownRefs reads a chapter file once and collects its intra-book links
 // and its hand-written HTML anchors, skipping fenced code and inline code so
 // examples in a book about Markdown are not mistaken for real references.
-func scanMarkdownRefs(filePath string) (markdownRefs, error) {
-	lines, err := readMarkdownLines(filePath)
+func (p *chapterParser) scanMarkdownRefs(filePath string) (markdownRefs, error) {
+	source, _, err := readChapterSource(p.cfg, filePath)
 	if err != nil {
 		return markdownRefs{}, fmt.Errorf("failed to read markdown link file: %w", err)
 	}
 
 	var refs markdownRefs
+	for _, link := range p.parser.SourceLinks(source) {
+		if ref, ok := parseMarkdownLinkRef(link.Destination); ok {
+			ref.Line = link.Line
+			refs.Links = append(refs.Links, ref)
+		}
+	}
 	var fences fenceTracker
-	for i, rawLine := range lines {
-		// Examples inside code fences are not real references.
+	for i, rawLine := range strings.Split(string(source), "\n") {
 		line := scannableLine(rawLine, &fences)
 		if line == "" {
 			continue
 		}
-
-		matches := mdLinkPattern.FindAllStringSubmatchIndex(line, -1)
-		for _, m := range matches {
-			if len(m) < 6 {
-				continue
-			}
-			if m[0] > 0 && line[m[0]-1] == '!' {
-				continue
-			}
-			if ref, ok := parseMarkdownLinkRef(line[m[4]:m[5]]); ok {
-				ref.Line = i + 1
-				refs.Links = append(refs.Links, ref)
-			}
-		}
-
 		htmlMatches := htmlLinkHrefPattern.FindAllStringSubmatch(line, -1)
 		for _, m := range htmlMatches {
 			if len(m) < 2 {
@@ -712,6 +703,7 @@ func scanMarkdownRefs(filePath string) (markdownRefs, error) {
 		}
 	}
 
+	slices.SortStableFunc(refs.Links, func(a, b markdownLinkRef) int { return a.Line - b.Line })
 	return refs, nil
 }
 
@@ -750,7 +742,12 @@ func parseMarkdownLinkRef(raw string) (markdownLinkRef, bool) {
 		}
 		return markdownLinkRef{Fragment: fragment, Raw: trimmed}, true
 	}
-	if strings.ToLower(filepath.Ext(target)) != ".md" {
+	target, _, _ = strings.Cut(target, "?")
+	if decoded, err := url.PathUnescape(target); err == nil {
+		target = decoded
+	}
+	ext := strings.ToLower(filepath.Ext(target))
+	if ext != ".md" && ext != ".markdown" {
 		return markdownLinkRef{}, false
 	}
 	return markdownLinkRef{Target: target, Fragment: fragment, Raw: trimmed}, true
@@ -788,6 +785,7 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 	// parser options) produced heading ids the published page does not have,
 	// and the link check then reported live anchors as dead.
 	chapters := newChapterParser(cfg, nil, nil)
+	wiki := wikiLinkResolver{config: cfg}
 	headingIDs = make(map[string]map[string]struct{})
 	attachmentFormat := "site"
 	if containsBuildFormat(cfg.Output.Formats, "epub") {
@@ -809,6 +807,9 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 			return issues, warnings, headingIDs, loadErr
 		}
 		htmlContent, headings, diagnostics := doc.HTML, doc.Headings, doc.Diagnostics
+		htmlContent = wiki.publishedContent(file, htmlContent, func(message string) {
+			warnings = append(warnings, chapterFindingAt(file, 0, "%s: %s", file, message))
+		})
 		if _, err := attachment.Rewrite(htmlContent, cfg.BaseDir(), filepath.Dir(file), attachmentFormat, nil); err != nil {
 			issues = append(issues, chapterFindingAt(file, 0, "%s: %v", file, err))
 		}
@@ -850,6 +851,8 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 				// Silently swallows the rest of the chapter, so it belongs in
 				// the report a user runs precisely to catch that.
 				issues = append(issues, chapterFindingAt(file, diag.Line, "Unclosed code block in %s at %d:%d: %s", file, diag.Line, diag.Column, diag.Message))
+			case diag.Rule == "unsupported-wiki-embed":
+				warnings = append(warnings, chapterFindingAt(file, diag.Line, "%s:%d:%d: %s", file, diag.Line, diag.Column, diag.Message))
 			case diag.Rule == "gitbook-tag":
 				// The tag reaches the reader as literal text. The build warned
 				// about it while validate stayed silent, so the CI gate passed
@@ -919,7 +922,6 @@ var (
 	relaxedChineseTitleSequencePattern = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百零〇两\d]+)\s*([章节篇部卷])(?:\s+|$)`)
 	mdImagePattern                     = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
 	htmlImgSrcPattern                  = regexp.MustCompile(`<img[^>]+src=["']([^"']+)["']`)
-	mdLinkPattern                      = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 	htmlLinkHrefPattern                = regexp.MustCompile(`<a[^>]+href=["']([^"']*)["']`)
 	// htmlAnchorIDPattern finds anchors an author declared by hand in raw
 	// HTML, which the renderer passes straight through to the page.

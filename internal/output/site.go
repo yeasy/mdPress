@@ -106,6 +106,8 @@ type SiteGenerator struct {
 	ReadingPreview bool
 	// ReadingFile renders a single Markdown file within the desktop folder browser.
 	ReadingFile bool
+	// A single-file export publishes referenced downloads without the rest of static/.
+	SkipUnreferencedStatic bool
 	// ReaderUILanguage sets the desktop controls' language independently of the book.
 	ReaderUILanguage string
 }
@@ -249,7 +251,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// A project's static/ directory is copied verbatim into the site root, so
 	// CNAME, .nojekyll and friends survive the build's atomic swap.
-	if !g.ReadingFile {
+	if !g.ReadingFile && !g.SkipUnreferencedStatic {
 		if copied, err := copyStaticDir(g.BookRoot, outputDir); err != nil {
 			return err
 		} else if copied > 0 {

@@ -1,6 +1,10 @@
 # Configuration
 
-mdPress reads `book.yaml` in the project root first. If `book.yaml` is missing, discovery can fall back to `book.json` for GitBook compatibility, then `SUMMARY.md`, and finally auto-discovered Markdown files.
+mdPress first reads `book.yaml`, then checks for GitBook configuration (`book.json` or `.gitbook.yaml`), a root `SUMMARY.md`, and MkDocs configuration (`mkdocs.yml` or `mkdocs.yaml`). Without an outline it discovers Markdown files.
+
+For a MkDocs project, build from the directory containing the configuration. mdPress reads the local Markdown pages in `nav` from `docs_dir` (default `docs/`), preserving their order and labels. Nested group names appear together, for example `Guide / API`. Unlisted pages are outside this book. For navigation that uses external URLs or plugins, create a `SUMMARY.md` next to the configuration and list the pages to publish.
+
+Obsidian note links such as `[[topics/Setup#Install|Instructions]]` resolve to chapters in the published website, HTML and EPUB. A plain image embed such as `![[assets/diagram.png]]` uses a path from the project root. A bare image filename can also refer to a file beside the note. For inline content from another note, a PDF, or an image with an Obsidian size modifier, use a standard Markdown link or image.
 
 ## Minimal Example
 

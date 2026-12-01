@@ -32,7 +32,7 @@ func TestNormalizeHTMLForXHTMLRewritesObsoletePresentation(t *testing.T) {
 		{"svg align untouched", `<svg><text align="x">t</text></svg>`, nil, nil},
 	}
 	for _, tc := range cases {
-		got := normalizeHTMLForXHTML(tc.in)
+		got, _ := normalizeHTMLForXHTML(tc.in)
 		for _, w := range tc.want {
 			if !strings.Contains(got, w) {
 				t.Errorf("%s: output lacks %q:\n%s", tc.name, w, got)
@@ -78,7 +78,7 @@ func TestRepairDanglingFragments(t *testing.T) {
 		"b.xhtml":  `<h2 id="there">T</h2> <a href="%E5%BC%95%E8%A8%80.xhtml#%E5%BC%95%E8%A8%80">intro</a> <a href="%E5%BC%95%E8%A8%80.xhtml#%E5%B0%8F%E8%8A%82">sub</a>`,
 		"引言.xhtml": `<h2 id="小节">S</h2>`,
 	}
-	got := repairDanglingFragments(docs)
+	got := repairDanglingFragments(docs, nil)
 	for name, want := range map[string][]string{
 		"a.xhtml": {`href="b.xhtml#there"`, `href="b.xhtml">gone`, `href="#here"`, `href="a.xhtml">self gone`, `href="https://e.com/#x"`, `href="style.css#x"`},
 		"b.xhtml": {`href="%E5%BC%95%E8%A8%80.xhtml">intro`, `href="%E5%BC%95%E8%A8%80.xhtml#%E5%B0%8F%E8%8A%82">sub`},

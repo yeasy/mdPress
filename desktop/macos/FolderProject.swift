@@ -3,7 +3,7 @@ import Foundation
 
 struct FolderProjectItem: Identifiable, Hashable, Sendable {
     enum Kind: Hashable, Sendable {
-        case folder, markdown, text, pdf, other
+        case folder, markdown, text, table, pdf, other
 
         fileprivate init(url: URL, isPackage: Bool) {
             if isPackage {
@@ -12,6 +12,7 @@ struct FolderProjectItem: Identifiable, Hashable, Sendable {
                 switch url.pathExtension.lowercased() {
                 case "md", "markdown": self = .markdown
                 case "txt", "text": self = .text
+                case "csv", "tsv": self = .table
                 case "pdf": self = .pdf
                 default: self = .other
                 }
@@ -65,7 +66,7 @@ struct FolderProjectSnapshot: Sendable {
         let bookCandidate: BookCandidate
         if rootFiles.contains("LANGS.md") {
             bookCandidate = .multilingual
-        } else if !rootFiles.isDisjoint(with: ["book.yaml", "book.json", "SUMMARY.md"]) || hasGitBookConfig(in: root) {
+        } else if !rootFiles.isDisjoint(with: ["book.yaml", "book.json", "SUMMARY.md", "mkdocs.yml", "mkdocs.yaml"]) || hasGitBookConfig(in: root) {
             bookCandidate = .book
         } else {
             bookCandidate = .none
@@ -225,7 +226,7 @@ struct FolderProjectIndex: Sendable {
         for (index, item) in snapshot.files.enumerated() {
             if index.isMultiple(of: 16) { try Task.checkCancellation() }
             var contents: String?
-            if item.kind == .markdown || item.kind == .text {
+            if item.kind == .markdown || item.kind == .text || item.kind == .table {
                 let limit = min(remaining, maxFileBytes)
                 if limit > 0, let handle = openTextFile(item.relativePath, in: root) {
                     defer { try? handle.close() }

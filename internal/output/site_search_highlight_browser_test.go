@@ -101,3 +101,47 @@ func TestSiteSearchHighlightKeepsEntities(t *testing.T) {
 		t.Errorf("heading snippet should come from under the heading: %s", heading.Snippet)
 	}
 }
+
+// Exercise the journey from a different chapter. A correct URL alone does not
+// prove the router scrolled a percent-encoded heading into the reader's view.
+func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "首页", Filename: "intro.html", Content: "<h1>首页</h1>"})
+	gen.AddChapter(SiteChapter{
+		Title: "预览", Filename: "preview.html",
+		Content: "<h1>预览</h1>" + strings.Repeat("<p>正文。</p>", 90) +
+			`<h2 id="发布前检查">发布前检查</h2><p>检查遗漏的章节。</p>` + strings.Repeat("<p>附录。</p>", 40),
+		Headings: []SiteNavHeading{{Title: "发布前检查", ID: "发布前检查"}},
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(390, 844),
+		chromedp.Navigate(srv.URL+"/index.html"),
+		chromedp.WaitReady(chromedp.CSS(".sidebar[inert]")),
+		chromedp.Click(chromedp.CSS(".sidebar-toggle")),
+		chromedp.WaitReady(chromedp.CSS(".sidebar.open:not([inert])")),
+		chromedp.Click(chromedp.CSS(".sidebar-toggle")),
+		chromedp.WaitReady(chromedp.CSS(".sidebar[inert]")),
+		chromedp.Click(chromedp.CSS("#header-search-btn")),
+		chromedp.Click(chromedp.CSS(".search-esc")),
+		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay.open")),
+		chromedp.Click(chromedp.CSS("#header-search-btn")),
+		chromedp.SendKeys(chromedp.CSS("#search-input"), "发布前检查"),
+		chromedp.Click(chromedp.CSS(".search-result[href*='#']")),
+		chromedp.WaitVisible(chromedp.CSS(".search-jump-notice")),
+		chromedp.Poll[chromedp.Void](`(() => {
+		  const heading = document.getElementById("发布前检查");
+		  if (!heading || document.activeElement !== heading) return false;
+		  const rect = heading.getBoundingClientRect();
+		  return rect.top >= document.querySelector(".page-header").getBoundingClientRect().bottom - 1 && rect.bottom < innerHeight;
+		})()`),
+	); err != nil {
+		t.Fatal(err)
+	}
+}

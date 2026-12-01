@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/config"
 )
 
 func TestReadingFilePreviewWikiLinks(t *testing.T) {
@@ -70,5 +72,54 @@ func TestReadingFilePreviewWikiLinks(t *testing.T) {
 	}
 	if got := build(); !strings.Contains(got, `href="mdpress-project://file/archive/Archive.md">Archive</a>`) {
 		t.Error("removing a duplicate did not resolve the Wikilink on the next build")
+	}
+}
+
+func TestPublishedWikiLinksAndEmbedWarnings(t *testing.T) {
+	project := t.TempDir()
+	writeMigrateFixture(t, project, map[string]string{
+		"SUMMARY.md":      "* [Start](notes/start.md)\n* [Other](topics/Other.md)\n",
+		"notes/start.md":  "---\ntitle: Start\n---\n# Start\n\n[[Other#Details|Read more]] [[Other#Other|Chapter]] [[Secret|Hidden]]\n\n![[Attachment.pdf]] and `![[Example.pdf]]`.\n\n![[images/Diagram.svg]]\n",
+		"topics/Other.md": "# Other\n\n## Details {#custom-details}\n", "Secret.md": "# Private draft\n", "images/Diagram.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>`,
+	})
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	site := filepath.Join(t.TempDir(), "site")
+	rootCmd.SetArgs([]string{"build", project, "--format", "site", "--output", site})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile(filepath.Join(site, "notes/start.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`href="../topics/Other.html#custom-details">Read more</a>`, `href="../topics/Other.html">Chapter</a>`, `>Hidden</span>`, "![[Attachment.pdf]]", "<code>![[Example.pdf]]</code>", `alt="Diagram.svg"`} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("published page missing %q", want)
+		}
+	}
+	cfg, err := config.Discover(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, warnings, _, err := validateChapterContentAndSequence(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := strings.Join(warnings, "\n")
+	if !strings.Contains(msg, "notes/start.md:8:1") || !strings.Contains(msg, "[label](relative/file)") || !strings.Contains(msg, "[[Secret]]") || strings.Contains(msg, "Example.pdf") || strings.Contains(msg, "Diagram.svg") {
+		t.Errorf("invalid migration warnings: %s", msg)
+	}
+	if err := os.Remove(filepath.Join(project, "images/Diagram.svg")); err != nil {
+		t.Fatal(err)
+	}
+	_, warnings, _, err = validateChapterContentAndSequence(cfg)
+	if err != nil || !strings.Contains(strings.Join(warnings, "\n"), "![[images/Diagram.svg]]") {
+		t.Errorf("missing image should be diagnosed even with cached Markdown: %v, %v", warnings, err)
+	}
+	writeTestFile(t, filepath.Join(project, "images/Diagram.svg"), `<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	_, warnings, _, err = validateChapterContentAndSequence(cfg)
+	if err != nil || strings.Contains(strings.Join(warnings, "\n"), "Diagram.svg") {
+		t.Errorf("restored image still diagnosed: %v, %v", warnings, err)
 	}
 }

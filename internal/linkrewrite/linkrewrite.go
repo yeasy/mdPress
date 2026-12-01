@@ -240,7 +240,8 @@ func rewriteHref(href string, currentFile string, currentDir string, targets map
 		pathPart = decoded
 	}
 
-	if pathPart == "" || strings.ToLower(filepath.Ext(pathPart)) != ".md" {
+	ext := strings.ToLower(filepath.Ext(pathPart))
+	if pathPart == "" || (ext != ".md" && ext != ".markdown") {
 		return hrefResult{}
 	}
 

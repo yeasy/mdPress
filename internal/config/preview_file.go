@@ -62,3 +62,21 @@ func PreviewFile(dir, relativeFile string) (*BookConfig, error) {
 // IsFilePreview reports whether the current configuration was created to read
 // a single Markdown file in the desktop folder browser.
 func (c *BookConfig) IsFilePreview() bool { return c.filePreview }
+
+// ExportFile builds only the selected manuscript and its referenced assets.
+// Publishing uses normal links and page templates rather than native reader controls.
+func ExportFile(dir, relativeFile string) (*BookConfig, error) {
+	cfg, err := PreviewFile(dir, relativeFile)
+	if err != nil {
+		return nil, err
+	}
+	cfg.filePreview = false
+	cfg.singleFileExport = true
+	cfg.Book.Title = cfg.Chapters[0].Title
+	cfg.Output.TOC = false
+	cfg.Output.Formats = []string{"pdf"}
+	return cfg, nil
+}
+
+// IsSingleFileExport limits publishing to the explicitly selected manuscript and its assets.
+func (c *BookConfig) IsSingleFileExport() bool { return c.singleFileExport }

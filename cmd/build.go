@@ -35,6 +35,7 @@ var (
 	buildReadingPreview bool
 	// buildReadingFile selects one Markdown file for a desktop folder preview.
 	buildReadingFile string
+	buildFile        string
 )
 
 // buildCmd is the main build subcommand.
@@ -44,7 +45,7 @@ var buildCmd = &cobra.Command{
 	Long: `Build high-quality documents from a local directory or GitHub repository.
 
 Supported input sources:
-  Local directory (current directory by default)
+  Local directory (current directory by default) or a single Markdown file
   GitHub repository URL
 
 Output formats:
@@ -62,11 +63,13 @@ Output paths (--output):
   site goes to a "<base>_site/" sibling and the build says so.
 
 Zero-config mode:
-  If neither book.yaml nor SUMMARY.md exists, mdpress auto-discovers .md files.
+  Without book.yaml, mdpress reads GitBook metadata, SUMMARY.md or MkDocs nav
+  before falling back to Markdown file discovery.
 
 Examples:
   mdpress build
   mdpress build --format html
+  mdpress build notes.md --format html
   mdpress build --format site --output ./dist
   mdpress build --format pdf,html,epub
   mdpress build --format all
@@ -89,6 +92,9 @@ Examples:
 		}
 		if cmd.Flags().Changed("reading-file") && buildReadingFile == "" {
 			return fmt.Errorf("--reading-file requires a relative Markdown path")
+		}
+		if cmd.Flags().Changed("file") && buildFile == "" {
+			return fmt.Errorf("--file requires a relative Markdown path")
 		}
 		return executeBuild(cmd.Context(), inputSource)
 	},
@@ -159,6 +165,8 @@ func init() {
 	buildCmd.MarkFlagsMutuallyExclusive("allow-plugins", "reading-preview")
 	buildCmd.Flags().StringVar(&buildReadingFile, "reading-file", "", "Preview one Markdown file in a local folder")
 	_ = buildCmd.Flags().MarkHidden("reading-file")
+	buildCmd.Flags().StringVar(&buildFile, "file", "", "Publish only this Markdown file and its referenced assets, relative to the source directory")
+	buildCmd.MarkFlagsMutuallyExclusive("file", "reading-preview")
 
 	// --format takes a comma-separated list, so complete element by element.
 	_ = buildCmd.RegisterFlagCompletionFunc("format", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -179,6 +187,22 @@ func executeBuild(ctx context.Context, inputSource string) error {
 
 	// ========== 1. Resolve the source and load its config ==========
 	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
+	file := buildFile
+	ext := strings.ToLower(filepath.Ext(inputSource))
+	if ext == ".md" || ext == ".markdown" {
+		if info, err := os.Stat(inputSource); err == nil && !info.IsDir() {
+			if file != "" || buildReadingPreview || req.SubDir != "" {
+				return fmt.Errorf("a Markdown file source cannot be combined with --file, --reading-preview or --subdir")
+			}
+			req.Source, file = filepath.Dir(inputSource), filepath.Base(inputSource)
+		}
+	}
+	if file != "" {
+		if req.Summary != "" || configExplicitlySet() {
+			return fmt.Errorf("single-file builds cannot use --summary or --config")
+		}
+		req.LocalOnly = true
+	}
 	if buildReadingFile != "" {
 		if !buildReadingPreview || strings.TrimSpace(buildOutput) == "" {
 			return fmt.Errorf("--reading-file requires --reading-preview and --output")
@@ -194,6 +218,8 @@ func executeBuild(ctx context.Context, inputSource string) error {
 	var cfg *config.BookConfig
 	if buildReadingFile != "" {
 		cfg, err = config.PreviewFile(proj.Dir, buildReadingFile)
+	} else if file != "" {
+		cfg, err = config.ExportFile(proj.Dir, file)
 	} else {
 		cfg, err = proj.loadConfig(ctx, req, logger)
 	}

@@ -56,9 +56,9 @@ var xmlNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9._-]*(?::[A-Za-z_][
 // markup XML cannot represent. Mermaid blocks are also switched to <pre> here
 // because EPUB has no Mermaid runtime and readers collapse the whitespace of
 // the <div> the site output uses.
-func normalizeHTMLForXHTML(fragment string) string {
+func normalizeHTMLForXHTML(fragment string) (string, map[string]string) {
 	if strings.TrimSpace(fragment) == "" {
-		return fragment
+		return fragment, nil
 	}
 
 	context := &html.Node{Type: html.ElementNode, DataAtom: atom.Body, Data: "body"}
@@ -68,7 +68,7 @@ func normalizeHTMLForXHTML(fragment string) string {
 		// ever does, keep the original markup so no content is lost. The
 		// well-formedness guard in Generate reports the resulting document.
 		slog.Warn("Failed to parse chapter HTML for EPUB; writing it unchanged", slog.Any("error", err))
-		return fragment
+		return fragment, nil
 	}
 
 	var b strings.Builder
@@ -76,11 +76,11 @@ func normalizeHTMLForXHTML(fragment string) string {
 		rewriteMermaidBlocks(n)
 		rewriteObsoleteHTML(n)
 	}
-	rewriteInvalidIDs(nodes)
+	renames := rewriteInvalidIDs(nodes)
 	for _, n := range nodes {
 		writeXHTMLNode(&b, n)
 	}
-	return b.String()
+	return b.String(), renames
 }
 
 // rewriteInvalidIDs replaces id values that XML cannot accept and repoints the
@@ -91,7 +91,7 @@ func normalizeHTMLForXHTML(fragment string) string {
 // ("fn:1", "fnref:1" — a colon is not allowed in an NCName) and any heading
 // written "## 1. Install" (an id may not start with a digit). mdPress reported a
 // clean build and the store that runs epubcheck on submission rejected the file.
-func rewriteInvalidIDs(nodes []*html.Node) {
+func rewriteInvalidIDs(nodes []*html.Node) map[string]string {
 	renamed := make(map[string]string)
 	taken := make(map[string]bool)
 	for _, n := range nodes {
@@ -117,7 +117,7 @@ func rewriteInvalidIDs(nodes []*html.Node) {
 		})
 	}
 	if len(renamed) == 0 {
-		return
+		return nil
 	}
 	for _, n := range nodes {
 		forEachElement(n, func(el *html.Node) {
@@ -125,36 +125,18 @@ func rewriteInvalidIDs(nodes []*html.Node) {
 			if !ok {
 				return
 			}
-			if rewritten, changed := rewriteFragment(href, renamed); changed {
-				setAttrValue(el, "href", rewritten)
+			fragment, local := strings.CutPrefix(href, "#")
+			if !local {
+				return
+			}
+			decoded, err := url.PathUnescape(fragment)
+			if replacement, ok := renamed[decoded]; err == nil && ok {
+				setAttrValue(el, "href", "#"+(&url.URL{Fragment: replacement}).EscapedFragment())
 			}
 		})
 	}
-}
-
-// rewriteFragment points a link at an id's new spelling. Links into another
-// chapter are covered too: sanitizeXMLID is deterministic, so the fragment of
-// `other.xhtml#1-install` maps to the same id that chapter now carries.
-func rewriteFragment(href string, renamed map[string]string) (string, bool) {
-	base, fragment, found := strings.Cut(href, "#")
-	if !found || fragment == "" {
-		return href, false
-	}
-	// Fragments are percent-encoded while ids are not, so a CJK anchor arrives
-	// here as %E4%BF%A1… and has to be decoded before it can be compared with
-	// an id — otherwise a perfectly valid link looks invalid and gets mangled.
-	decoded, err := url.PathUnescape(fragment)
-	if err != nil || isValidXMLID(decoded) {
-		return href, false
-	}
-	replacement, ok := renamed[decoded]
-	if !ok {
-		replacement = sanitizeXMLID(decoded)
-	}
-	if replacement == decoded {
-		return href, false
-	}
-	return base + "#" + (&url.URL{Fragment: replacement}).EscapedFragment(), true
+	// Other chapters resolve their links against this document's actual IDs.
+	return renamed
 }
 
 // sanitizeXMLID turns an arbitrary id into a valid XML NCName: characters XML

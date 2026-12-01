@@ -2,7 +2,9 @@ package markdown
 
 import (
 	"bytes"
+	"fmt"
 	"html"
+	"path"
 	"regexp"
 	"strings"
 
@@ -14,7 +16,7 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-// WithWikiLinks recognizes Obsidian-style links in the local folder reader.
+// WithWikiLinks recognizes Obsidian-style links in project Markdown.
 func WithWikiLinks() ParserOption {
 	return func(p *Parser) { p.wikiLinks = true }
 }
@@ -25,6 +27,7 @@ type wikiLink struct {
 	label       string
 	literal     string
 	embed       bool
+	offset      int
 }
 
 var kindWikiLink = ast.NewNodeKind("WikiLink")
@@ -45,7 +48,7 @@ func (e wikiLinkExtension) Extend(md goldmark.Markdown) {
 func (wikiLinkExtension) Trigger() []byte { return []byte{'[', '!'} }
 
 func (wikiLinkExtension) Parse(_ ast.Node, reader text.Reader, _ parser.Context) ast.Node {
-	line, _ := reader.PeekLine()
+	line, segment := reader.PeekLine()
 	embed := bytes.HasPrefix(line, []byte("![["))
 	open := 2
 	if embed {
@@ -61,6 +64,10 @@ func (wikiLinkExtension) Parse(_ ast.Node, reader text.Reader, _ parser.Context)
 	if !bytes.HasPrefix(line[end:], []byte("]]")) {
 		return nil
 	}
+	// A bracketed label is legal inside an ordinary Markdown link.
+	if !embed && len(line) > end+2 && (line[end+2] == '(' || line[end+2] == '[') {
+		return nil
+	}
 	link, label, hasLabel := strings.Cut(string(line[open:end]), "|")
 	if hasLabel {
 		link = strings.TrimSuffix(link, "\\")
@@ -74,7 +81,7 @@ func (wikiLinkExtension) Parse(_ ast.Node, reader text.Reader, _ parser.Context)
 		label = link
 	}
 	reader.Advance(end + 2)
-	return &wikiLink{destination: link, label: label, literal: string(line[:end+2]), embed: embed}
+	return &wikiLink{destination: link, label: label, literal: string(line[:end+2]), embed: embed, offset: segment.Start}
 }
 
 const wikiPlaceholder = `<span data-mdpress-wikilink="`
@@ -88,6 +95,10 @@ func renderWikiLink(w util.BufWriter, _ []byte, node ast.Node, entering bool) (a
 		return ast.WalkContinue, nil
 	}
 	n := node.(*wikiLink)
+	if name := n.imageName(); name != "" {
+		_, err := w.WriteString(wikiImageMarker(name))
+		return ast.WalkContinue, err
+	}
 	if n.isLiteral() {
 		_, err := w.WriteString(html.EscapeString(n.literal))
 		return ast.WalkContinue, err
@@ -100,15 +111,58 @@ func renderWikiLink(w util.BufWriter, _ []byte, node ast.Node, entering bool) (a
 }
 
 func (n *wikiLink) isLiteral() bool {
-	if n.embed {
-		return true
-	}
+	return n.embed || n.inLinkLabel()
+}
+
+func (n *wikiLink) inLinkLabel() bool {
 	for parent := n.Parent(); parent != nil; parent = parent.Parent() {
 		if parent.Kind() == ast.KindLink || parent.Kind() == ast.KindImage {
 			return true
 		}
 	}
 	return false
+}
+
+func (n *wikiLink) imageName() string {
+	if !n.embed || n.inLinkLabel() || n.literal != "![["+n.destination+"]]" || strings.ContainsAny(n.destination, "#?|:\\") {
+		return ""
+	}
+	switch strings.ToLower(path.Ext(n.destination)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+		return n.destination
+	}
+	return ""
+}
+
+func wikiImageMarker(name string) string {
+	return `<span data-mdpress-wiki-image="` + html.EscapeString(name) + `"></span>`
+}
+
+// ResolveWikiImages checks local files after loading the cached parse so adding
+// or moving an image takes effect without editing the note.
+func ResolveWikiImages(content string, diagnostics []Diagnostic, resolve func(string) string) (string, []Diagnostic) {
+	if !strings.Contains(content, `<span data-mdpress-wiki-image="`) {
+		return content, diagnostics
+	}
+	var replacements []string
+	warnings := make([]Diagnostic, 0, len(diagnostics))
+	for _, diag := range diagnostics {
+		name := diag.WikiImage
+		if name != "" {
+			replacement := html.EscapeString("![[" + name + "]]")
+			if href := resolve(name); href != "" {
+				replacement = `<img src="` + html.EscapeString(href) + `" alt="` + html.EscapeString(path.Base(name)) + `">`
+				replacements = append(replacements, wikiImageMarker(name), replacement)
+				continue
+			}
+			replacements = append(replacements, wikiImageMarker(name), replacement)
+		}
+		warnings = append(warnings, diag)
+	}
+	if len(replacements) != 0 {
+		content = strings.NewReplacer(replacements...).Replace(content)
+	}
+	return content, warnings
 }
 
 var wikiPlaceholderPattern = regexp.MustCompile(regexp.QuoteMeta(wikiPlaceholder) + `([^"]+)">([^<]*)</span>`)
@@ -124,4 +178,23 @@ func ResolveWikiLinks(content string, resolve func(string) (address, reason stri
 		}
 		return `<a href="` + html.EscapeString(address) + `">` + matches[2] + "</a>"
 	})
+}
+
+// Unsupported embeds remain visible in the output. Locate them through the
+// parsed AST so examples inside code, escaped text and link labels stay quiet.
+func wikiEmbedDiagnostics(document ast.Node, index *sourceIndex) []Diagnostic {
+	var diagnostics []Diagnostic
+	_ = ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering || node.Kind() == ast.KindLink || node.Kind() == ast.KindImage {
+			return ast.WalkSkipChildren, nil
+		}
+		if link, ok := node.(*wikiLink); ok && link.embed {
+			line, column := index.lineCol(link.offset)
+			diagnostics = append(diagnostics, Diagnostic{Rule: "unsupported-wiki-embed", Line: line, Column: column,
+				WikiImage: link.imageName(),
+				Message:   fmt.Sprintf("Obsidian embed %s is published as text. Use ![description](relative/image.png) for images or [label](relative/file) for other files.", link.literal)})
+		}
+		return ast.WalkContinue, nil
+	})
+	return diagnostics
 }

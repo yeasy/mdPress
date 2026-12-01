@@ -397,6 +397,11 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		resolver.RegisterFromHTML(parsed.htmlContent)
 	}
 
+	wiki := wikiLinkResolver{config: p.Config, headings: make(map[string][]markdown.HeadingInfo, len(parsedChapters))}
+	for _, parsed := range parsedChapters {
+		wiki.headings[filepath.ToSlash(filepath.Clean(parsed.chDef.File))] = parsed.headings
+	}
+
 	// Process results in order
 	for i, parsed := range parsedChapters {
 		if err := ctx.Err(); err != nil {
@@ -423,6 +428,11 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 
 		chDef := parsed.chDef
 		htmlContent := parsed.htmlContent
+		if !p.Config.IsFilePreview() {
+			htmlContent = wiki.publishedContent(chDef.File, htmlContent, func(message string) {
+				issues = append(issues, projectIssue{Rule: "unresolved-wikilink", File: chDef.File, Message: message})
+			})
+		}
 		headings := parsed.headings
 		diagnostics := parsed.diagnostics
 		flatChapter := flatChapters[i]

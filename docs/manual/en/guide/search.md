@@ -40,7 +40,7 @@ Alternatively, click the search button in the documentation interface (if visibl
 2. Type your search query
 3. Results appear in real-time as you type
 4. Click a result to jump to that section
-5. Press Escape to close the search panel
+5. Choose **Close** or press Escape to dismiss the panel.
 
 ### Search Query Syntax
 
@@ -76,16 +76,9 @@ Results are displayed with:
 - **Score**: Relevance ranking (higher = better match)
 - **Breadcrumb**: Chapter hierarchy showing where the result is located
 
-## Search Result Highlighting
+## Opening a search result
 
-When you navigate to a search result, the page automatically:
-
-1. Scrolls to the matching section
-2. Highlights the search terms in the content
-3. Updates the browser URL to point to the specific section
-4. Updates the table of contents to show your current position
-
-Highlighting is temporary and fades after you interact with the page.
+On a generated site, selecting a section result scrolls its heading into view. The address includes the section anchor, so you can copy the link to share that location. The reader briefly confirms the search term when the destination is visible.
 
 ## CJK Search Support
 

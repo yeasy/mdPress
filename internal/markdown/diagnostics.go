@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"regexp"
@@ -18,6 +19,8 @@ type Diagnostic struct {
 	Line    int
 	Column  int
 	Message string
+	// WikiImage identifies simple Obsidian images to check against the current project.
+	WikiImage string `json:",omitempty"`
 }
 
 var (
@@ -106,6 +109,9 @@ func collectDiagnostics(document ast.Node, source []byte) []Diagnostic {
 	// documentation, not content, and must not raise content warnings.
 	isCode := sourceCodeLines(string(source), len(lines))
 	diagnostics := collectOrderedListDiagnostics(lines, isCode)
+	if bytes.Contains(source, []byte("![[")) {
+		diagnostics = append(diagnostics, wikiEmbedDiagnostics(document, index)...)
+	}
 	diagnostics = append(diagnostics, collectMermaidDiagnostics(lines)...)
 	diagnostics = append(diagnostics, collectUnclosedFenceDiagnostics(lines)...)
 	diagnostics = append(diagnostics, collectLongHeadingDiagnostics(document, source, index)...)

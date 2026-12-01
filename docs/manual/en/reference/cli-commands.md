@@ -68,10 +68,10 @@ Scan Markdown files and generate `book.yaml`. Use `-i, --interactive` to answer 
 ### `quickstart`
 
 ```bash
-mdpress quickstart [directory] [--force]
+mdpress quickstart [directory] [--lang en-US|zh-CN] [--force]
 ```
 
-Create a sample project. `--force` allows scaffolding into a non-empty directory (existing files are never overwritten).
+Create a sample project. Use `--lang zh-CN` for a Chinese sample. The default is English (`en-US`). `--force` allows scaffolding into a non-empty directory (existing files are never overwritten).
 
 ### `validate`
 
@@ -247,7 +247,7 @@ mdpress migrate [directory]
 mdpress migrate ./gitbook-project
 ```
 
-Converts `book.json` to `book.yaml`, updates `SUMMARY.md`, maps plugin and theme settings to mdPress equivalents.
+Git Sync projects retain their `.gitbook.yaml` content root and navigation. Legacy projects can convert `book.json` to `book.yaml`. The command rewrites supported GitBook tags in Markdown and backs up modified files as `.bak`. Use `--dry-run` to preview changes.
 
 ## themes
 

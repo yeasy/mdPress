@@ -139,3 +139,36 @@ func TestExecuteMigrate_RejectsBadRootAndMissingSummary(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrateGitSyncSpaceUsesDeclaredContentRoot(t *testing.T) {
+	dir := t.TempDir()
+	const hint = "# Page\n\n{% hint style=\"info\" %}\nRead this first.\n{% endhint %}\n"
+	writeMigrateFixture(t, dir, map[string]string{
+		".gitbook.yaml": "root: docs/\nstructure: {readme: start.md, summary: toc.md}\nredirects: {old: start.md}\n",
+		"docs/toc.md":   "* [Start](start.md)\n", "docs/start.md": hint, "unrelated.md": hint,
+	})
+	for _, dryRun := range []bool{true, false} {
+		output := captureStdout(t, func() {
+			if err := executeMigrate(dir, dryRun, false); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if !strings.Contains(output, "toc.md") || !strings.Contains(output, "redirects") {
+			t.Fatalf("incomplete migration report: %s", output)
+		}
+		page, err := os.ReadFile(filepath.Join(dir, "docs/start.md"))
+		if err != nil || (dryRun && string(page) != hint) || (!dryRun && !strings.Contains(string(page), "> [!NOTE]")) {
+			t.Fatalf("dryRun=%t: page=%s, err=%v", dryRun, page, err)
+		}
+	}
+	for _, name := range []string{"unrelated.md", "docs/start.md.bak"} {
+		contents, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || string(contents) != hint {
+			t.Errorf("%s = %s, %v", name, contents, err)
+		}
+	}
+	cfg, err := config.Discover(t.Context(), dir)
+	if err != nil || len(cfg.Chapters) != 1 || cfg.Chapters[0].File != "start.md" {
+		t.Fatalf("post-migration layout: %+v, %v", cfg, err)
+	}
+}

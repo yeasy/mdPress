@@ -306,7 +306,7 @@ func TestNormalizeHTMLForXHTML(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeHTMLForXHTML(tt.input)
+			got, _ := normalizeHTMLForXHTML(tt.input)
 			for _, want := range tt.wants {
 				if !strings.Contains(got, want) {
 					t.Errorf("normalized HTML should contain %q, got:\n%s", want, got)
@@ -793,7 +793,7 @@ func TestNormalizeHTMLForXHTMLBooleanAttrEdgeCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeHTMLForXHTML(tt.input)
+			got, _ := normalizeHTMLForXHTML(tt.input)
 			for _, want := range tt.wants {
 				if !strings.Contains(got, want) {
 					t.Errorf("normalized HTML should contain %q, got:\n%s", want, got)

@@ -1,5 +1,9 @@
 import SwiftUI
 
+func words(_ english: String, _ chinese: String) -> String {
+    InterfaceLanguage.usesChinese ? chinese : english
+}
+
 enum InterfaceLanguage: String, CaseIterable {
     case system
     case english = "en"

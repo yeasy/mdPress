@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/variables"
+	"github.com/yeasy/mdpress/pkg/utils"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -65,6 +67,20 @@ func (r *wikiLinkResolver) resolve(target string) (string, string) {
 		}
 		ref.Fragment = id
 	}
+	if !r.config.IsFilePreview() {
+		// Render an ordinary chapter-relative Markdown link. Each exporter can
+		// then use its own page filenames, chapter IDs and anchor namespacing.
+		relative, err := filepath.Rel(filepath.Dir(r.current), path)
+		if err != nil {
+			return "", r.message("Cannot resolve chapter path", "无法解析章节路径")
+		}
+		ref.Path = filepath.ToSlash(relative)
+		// Published books replace the first H1 with the rendered chapter title.
+		if headings := r.headings[path]; len(headings) > 0 && headings[0].Level == 1 && ref.Fragment == headings[0].ID {
+			ref.Fragment = ""
+		}
+		return ref.String(), ""
+	}
 	if path != r.current {
 		ref.Scheme, ref.Host, ref.Path = "mdpress-project", "file", "/"+path
 	} else if ref.Fragment == "" {
@@ -86,6 +102,12 @@ func wikiKey(value string) string {
 
 func (r *wikiLinkResolver) indexNotes() {
 	r.paths, r.names = make(map[string][]string), make(map[string][]string)
+	if !r.config.IsFilePreview() {
+		for _, chapter := range config.FlattenChapters(r.config.Chapters) {
+			r.addNote(filepath.ToSlash(filepath.Clean(chapter.File)))
+		}
+		return
+	}
 	// The desktop sidebar also limits discovery so opening a home directory, for
 	// example, cannot require indexing all of its files to follow a short link.
 	const itemLimit = 80_000
@@ -126,16 +148,30 @@ func (r *wikiLinkResolver) indexNotes() {
 			return err
 		}
 		relative = filepath.ToSlash(relative)
-		fullPath := wikiKey(relative)
-		stemPath := wikiKey(strings.TrimSuffix(relative, ext))
-		for _, key := range []string{fullPath, stemPath} {
-			r.paths[key] = append(r.paths[key], relative)
-			base := filepath.Base(key)
-			r.names[base] = append(r.names[base], relative)
-		}
+		r.addNote(relative)
 		return nil
 	})
 	r.partial = r.partial || err != nil
+}
+
+func (r *wikiLinkResolver) addNote(relative string) {
+	ext := filepath.Ext(relative)
+	for _, key := range []string{wikiKey(relative), wikiKey(strings.TrimSuffix(relative, ext))} {
+		r.paths[key] = append(r.paths[key], relative)
+		base := filepath.Base(key)
+		r.names[base] = append(r.names[base], relative)
+	}
+}
+
+func (r *wikiLinkResolver) publishedContent(file, content string, warn func(string)) string {
+	r.current = filepath.ToSlash(filepath.Clean(file))
+	return markdown.ResolveWikiLinks(content, func(target string) (string, string) {
+		href, reason := r.resolve(target)
+		if reason != "" {
+			warn(fmt.Sprintf("[[%s]]: %s", target, reason))
+		}
+		return href, reason
+	})
 }
 
 func (r *wikiLinkResolver) resolveHeading(path, target string) (string, string) {
@@ -143,6 +179,8 @@ func (r *wikiLinkResolver) resolveHeading(path, target string) (string, string) 
 	if !found {
 		if r.headings == nil {
 			r.headings = make(map[string][]markdown.HeadingInfo)
+		}
+		if r.parser == nil {
 			r.parser = markdown.NewParser(markdownParserOptions(r.config, chapterCodeTheme(r.config, nil))...)
 		}
 		content, err := readWikiHeadingSource(r.config.BaseDir(), path)
@@ -211,4 +249,35 @@ func readWikiHeadingSource(root, path string) ([]byte, error) {
 		return nil, fs.ErrInvalid
 	}
 	return content, err
+}
+
+// Bare image names resolve next to the note and then at the project root.
+// Explicit vault paths are rooted there. No directory outside the project is searched.
+func resolveWikiImage(root, note, image string) string {
+	local := filepath.FromSlash(image)
+	if filepath.IsAbs(local) || filepath.VolumeName(local) != "" {
+		return ""
+	}
+	noteDir := filepath.Dir(filepath.FromSlash(note))
+	candidates := []string{local}
+	if strings.HasPrefix(image, "./") || strings.HasPrefix(image, "../") {
+		candidates = []string{filepath.Join(noteDir, local)}
+	} else if !strings.Contains(image, "/") {
+		candidates = []string{filepath.Join(noteDir, local), local}
+	}
+	for _, candidate := range candidates {
+		file, err := utils.SafeJoin(root, candidate)
+		if err != nil || !filepath.IsLocal(candidate) {
+			continue
+		}
+		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		relative, err := filepath.Rel(noteDir, candidate)
+		if err == nil {
+			ref := url.URL{Path: filepath.ToSlash(relative)}
+			return ref.String()
+		}
+	}
+	return ""
 }

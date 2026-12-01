@@ -68,7 +68,7 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 	contentDir := absDir
 	summaryPath := filepath.Join(absDir, "SUMMARY.md")
 	readmePath := filepath.Join(absDir, "README.md")
-	var gitBook *gitBookLayout
+	var gitBook *GitBookLayout
 	if cfg != nil {
 		contentDir = cfg.baseDir
 		summaryPath = filepath.Join(contentDir, "SUMMARY.md")
@@ -79,12 +79,12 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			readmePath = cfg.ReadmeFile
 		}
 	} else {
-		gitBook, err = discoverGitBookLayout(absDir)
+		gitBook, err = DiscoverGitBookLayout(absDir)
 		if err != nil {
 			return nil, err
 		}
 		if gitBook != nil {
-			contentDir, summaryPath, readmePath = gitBook.root, gitBook.summary, gitBook.readme
+			contentDir, summaryPath, readmePath = gitBook.Root, gitBook.Summary, gitBook.readme
 		}
 	}
 	summaryName := filepath.Base(summaryPath)
@@ -181,6 +181,10 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			return nil, fmt.Errorf("book.json config validation failed: %w", err)
 		}
 		return cfg, nil
+	}
+
+	if cfg, err := discoverMkDocs(ctx, absDir); err != nil || cfg != nil {
+		return cfg, err
 	}
 
 	// Priority 4: scan .md files directly.

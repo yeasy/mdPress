@@ -158,7 +158,7 @@ final class FolderSession: ObservableObject {
                     document = try value.get().map(Document.text) ?? .external
                 case .pdf:
                     document = .pdf(url)
-                case .other:
+                case .table, .other:
                     document = .external
                 case .folder:
                     document = .none

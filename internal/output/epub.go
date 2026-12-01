@@ -306,14 +306,15 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 	// written, so links can be checked against the ids the whole book
 	// actually carries.
 	docs := make(map[string]string, len(chapters))
+	renamedIDs := make(map[string]map[string]string, len(chapters))
 	for _, ch := range chapters {
 		// Reject chapter filenames that could escape the OEBPS directory.
 		if strings.Contains(ch.Filename, "..") || filepath.IsAbs(ch.Filename) {
 			return fmt.Errorf("invalid chapter filename: %s", ch.Filename)
 		}
-		docs[ch.Filename] = g.wrapXHTML(ch.Title, ch.HTML)
+		docs[ch.Filename], renamedIDs[ch.Filename] = g.wrapXHTML(ch.Title, ch.HTML)
 	}
-	docs = repairDanglingFragments(docs)
+	docs = repairDanglingFragments(docs, renamedIDs)
 	for _, ch := range chapters {
 		xhtml := docs[ch.Filename]
 		if err := validateXHTML("OEBPS/"+ch.Filename, xhtml); err != nil {
@@ -799,7 +800,7 @@ func epubKaTeXAssets(chapters []EpubChapter) ([]*epubAsset, error) {
 // wrapXHTML wraps HTML body content into a complete XHTML document.
 // A body carrying KaTeX markup gets the packaged KaTeX stylesheet linked; the
 // formulas themselves are already rendered, so nothing here is scripted.
-func (g *EpubGenerator) wrapXHTML(title, body string) string {
+func (g *EpubGenerator) wrapXHTML(title, body string) (string, map[string]string) {
 	var b strings.Builder
 	if epubChapterHasMermaid(body) {
 		// Math already warns about its CDN dependency; Mermaid degraded to raw
@@ -809,7 +810,7 @@ func (g *EpubGenerator) wrapXHTML(title, body string) string {
 			slog.Warn("ePub cannot render Mermaid diagrams; their source is shown as a preformatted code block.")
 		})
 	}
-	body = normalizeHTMLForXHTML(body)
+	body, renamedIDs := normalizeHTMLForXHTML(body)
 	hasMath := epubChapterHasRenderedMath(body)
 
 	// The chapter pipeline strips the leading <h1> because the PDF/HTML/site
@@ -841,7 +842,7 @@ func (g *EpubGenerator) wrapXHTML(title, body string) string {
 	b.WriteString("</head>\n<body>\n")
 	b.WriteString(body)
 	b.WriteString("\n</body>\n</html>\n")
-	return b.String()
+	return b.String(), renamedIDs
 }
 
 // generateCoverPage emits a generated title page for EPUB readers, styled to
@@ -1558,7 +1559,8 @@ func (g *EpubGenerator) attachmentFallback(f attachment.File, data []byte, filen
 		_ = xml.EscapeText(&escaped, data) // bytes.Buffer writes cannot fail
 		body += "<pre>" + escaped.String() + "</pre>"
 	}
-	return []byte(g.wrapXHTML(f.Name, body))
+	xhtml, _ := g.wrapXHTML(f.Name, body)
+	return []byte(xhtml)
 }
 
 // containmentBase returns the directory that resolved relative image paths must

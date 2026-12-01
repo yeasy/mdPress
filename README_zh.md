@@ -170,8 +170,8 @@ go install github.com/yeasy/mdpress@latest
 ```bash
 # 1. 安装 mdpress（见上方安装章节）
 
-# 2. 创建示例书并预览
-mdpress quickstart my-book
+# 2. 创建中文示例书并预览
+mdpress quickstart my-book --lang zh-CN
 cd my-book
 mdpress serve
 ```
@@ -203,6 +203,9 @@ mdpress build --format html
 # 实时预览已有项目
 mdpress serve ~/my-book/
 
+# 只发布选中的文稿
+mdpress build ~/my-book/notes.md --format html
+
 # 构建 HTML 输出
 mdpress build --format html ~/my-book/
 
@@ -213,7 +216,7 @@ mdpress build https://github.com/user/repo
 mdpress migrate ~/my-gitbook-project/
 ```
 
-mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。零配置发现最适合一个目录只对应一套文档或一本书的场景。
+mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。对于 MkDocs 项目，请将命令指向包含 `mkdocs.yml` 的项目根目录，以保留本地章节的导航名称和顺序。零配置发现最适合一个目录只对应一套文档或一本书的场景。
 
 ## 能生成什么
 
@@ -236,7 +239,7 @@ mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。零配置发�
 
 需要单个便携文件时用 `html`，需要正式文档网站时用 `site`。
 
-## 三种使用方式
+## 如何选择输入方式
 
 mdPress 自动识别你的项目结构：
 
@@ -246,8 +249,10 @@ flowchart TD
     B -->|"有 book.yaml"| C["使用显式配置\n（完全控制）"]
     B -->|"有 SUMMARY.md"| D["使用 GitBook 风格目录\n（方便迁移）"]
     B -->|"只有 .md 文件"| E["自动发现章节\n（适合聚焦的文档目录）"]
+    B -->|"MkDocs nav"| M["用现有目录顺序"]
     C --> F["构建任意格式"]
     D --> F
+    M --> F
     E --> F
 ```
 

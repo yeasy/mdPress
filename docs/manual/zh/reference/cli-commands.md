@@ -68,10 +68,10 @@ mdpress init [directory] [-i]
 ### `quickstart`
 
 ```bash
-mdpress quickstart [directory] [--force]
+mdpress quickstart [directory] [--lang en-US|zh-CN] [--force]
 ```
 
-创建一个示例项目。`--force` 允许在非空目录中生成脚手架（已有文件绝不会被覆盖）。
+创建一个示例项目。用 `--lang zh-CN` 创建中文样书，默认语言为英语（`en-US`）。`--force` 允许在非空目录中生成脚手架（已有文件绝不会被覆盖）。
 
 ### `validate`
 
@@ -237,7 +237,7 @@ mdpress migrate [directory]
 mdpress migrate ./gitbook-project
 ```
 
-将 `book.json` 转换为 `book.yaml`，更新 `SUMMARY.md`，并把插件和主题设置映射为 mdPress 的等价物。
+Git Sync 项目沿用 `.gitbook.yaml` 指定的内容目录和导航。旧项目可将 `book.json` 转换为 `book.yaml`。迁移命令转换 Markdown 中支持的 GitBook 标记，并为修改的文件保留 `.bak` 备份。加上 `--dry-run` 可先预览变更。
 
 ## themes
 

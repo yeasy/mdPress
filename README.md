@@ -203,6 +203,9 @@ Already have a Markdown book project? Just point mdPress at it:
 # Serve an existing project with live preview
 mdpress serve ~/my-book/
 
+# Publish only the selected manuscript
+mdpress build ~/my-book/notes.md --format html
+
 # Build HTML output
 mdpress build --format html ~/my-book/
 
@@ -213,7 +216,7 @@ mdpress build https://github.com/user/repo
 mdpress migrate ~/my-gitbook-project/
 ```
 
-mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. Zero-config discovery works best when a directory clearly maps to a single docs set or book.
+mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. For a MkDocs project, point mdPress at the directory containing `mkdocs.yml` to retain the names and order of local pages in its navigation. Zero-config discovery works best when a directory clearly maps to a single docs set or book.
 
 ## What You Get
 
@@ -236,7 +239,7 @@ mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. Zero-co
 
 Use `html` when you need a single portable file. Use `site` when you want a proper documentation website.
 
-## Three Ways To Use It
+## Choosing an input
 
 mdPress figures out your project structure automatically:
 
@@ -246,8 +249,10 @@ flowchart TD
     B -->|"Has book.yaml"| C["Use the explicit config\n(full control)"]
     B -->|"Has SUMMARY.md"| D["Use GitBook-style TOC\n(great for migration)"]
     B -->|"Just .md files"| E["Auto-discover chapters\n(best for a focused docs folder)"]
+    B -->|"MkDocs nav"| M["Use the existing navigation order"]
     C --> F["Build any format"]
     D --> F
+    M --> F
     E --> F
 ```
 

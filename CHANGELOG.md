@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+- Create a manuscript from the macOS sample, open and export an individual Markdown document, and search text in CSV and TSV files. The CLI also accepts a Markdown file as the build source.
+- Create a Chinese starter book with `mdpress quickstart my-book --lang zh-CN`.
+- Keep local MkDocs navigation when importing a project, migrate GitBook spaces with custom content roots, and publish links between Obsidian notes.
+- Strict validation now checks reference-style Markdown links. EPUB cross-chapter links retain their destination when a heading ID is renamed.
+- Website search scrolls to Chinese section headings and offers a close button. A collapsed navigation drawer no longer receives keyboard focus.
+
 - The macOS reader saves a separate position for every Markdown, text, and PDF file. Text search results open at the matching passage.
 - Exported multi-page sites can be searched when opened straight from disk, with results linking to chapter headings.
 - Open a GitBook space using its configured content root and navigation. Follow Obsidian file and heading links when browsing project notes.

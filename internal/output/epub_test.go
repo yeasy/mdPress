@@ -219,7 +219,7 @@ func TestWrapXHTMLBasic(t *testing.T) {
 	gen.SetCSS("body { color: black; }")
 
 	html := `<h1>Hello</h1><p>This is a test.</p>`
-	result := gen.wrapXHTML("Test Title", html)
+	result, _ := gen.wrapXHTML("Test Title", html)
 
 	// Check for required XHTML structure
 	if !strings.Contains(result, `<?xml version="1.0" encoding="UTF-8"?>`) {
@@ -256,7 +256,7 @@ func TestWrapXHTMLWithMath(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatalf("RenderMathSpans: %v", errs)
 	}
-	result := gen.wrapXHTML("Math Chapter", rendered)
+	result, _ := gen.wrapXHTML("Math Chapter", rendered)
 
 	if !strings.Contains(result, `href="katex/katex.min.css"`) {
 		t.Error("packaged KaTeX stylesheet not linked when the body carries math")
@@ -284,7 +284,7 @@ func TestWrapXHTMLWithoutCSS(t *testing.T) {
 	// Don't call SetCSS
 
 	html := `<p>Content without CSS</p>`
-	result := gen.wrapXHTML("No CSS", html)
+	result, _ := gen.wrapXHTML("No CSS", html)
 
 	if !strings.Contains(result, `<link rel="stylesheet" type="text/css" href="style.css"/>`) {
 		t.Error("style.css link should always be present (stylesheet is always packaged)")
@@ -298,7 +298,7 @@ func TestWrapXHTMLWithoutCSS(t *testing.T) {
 func TestWrapXHTMLLanguageDefault(t *testing.T) {
 	gen := NewEpubGenerator(EpubMeta{Title: "Test"}) // No Language specified
 
-	result := gen.wrapXHTML("Title", "<p>Content</p>")
+	result, _ := gen.wrapXHTML("Title", "<p>Content</p>")
 
 	// Should default to "en"
 	if !strings.Contains(result, `lang="en"`) {
@@ -310,7 +310,7 @@ func TestWrapXHTMLLanguageDefault(t *testing.T) {
 func TestWrapXHTMLLanguageCustom(t *testing.T) {
 	gen := NewEpubGenerator(EpubMeta{Title: "Test", Language: "fr"})
 
-	result := gen.wrapXHTML("Title", "<p>Content</p>")
+	result, _ := gen.wrapXHTML("Title", "<p>Content</p>")
 
 	if !strings.Contains(result, `lang="fr"`) {
 		t.Error("expected language 'fr', not found")
@@ -348,7 +348,7 @@ func TestNormalizeHTMLForXHTMLVoidElements(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeHTMLForXHTML(tt.input)
+			result, _ := normalizeHTMLForXHTML(tt.input)
 			if !strings.Contains(result, tt.expected) {
 				t.Errorf("expected %q to contain %q", result, tt.expected)
 			}
@@ -382,7 +382,7 @@ func TestNormalizeHTMLForXHTMLAmpersands(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeHTMLForXHTML(tt.input)
+			result, _ := normalizeHTMLForXHTML(tt.input)
 			if !strings.Contains(result, tt.expected) {
 				t.Errorf("expected %q to contain %q", result, tt.expected)
 			}
@@ -416,7 +416,7 @@ func TestNormalizeHTMLForXHTMLBooleanAttributes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := normalizeHTMLForXHTML(tt.input)
+			result, _ := normalizeHTMLForXHTML(tt.input)
 			if !strings.Contains(result, tt.expected) {
 				t.Errorf("expected %q to contain %q", result, tt.expected)
 			}
@@ -1226,7 +1226,7 @@ func TestBuildNonBase64DataURIImageAsset(t *testing.T) {
 func TestWrapXHTMLInjectsChapterTitleHeading(t *testing.T) {
 	gen := NewEpubGenerator(EpubMeta{Title: "Test", Language: "en"})
 
-	result := gen.wrapXHTML("Chapter & One", `<p>Body text.</p>`)
+	result, _ := gen.wrapXHTML("Chapter & One", `<p>Body text.</p>`)
 
 	if !strings.Contains(result, "<h1>Chapter &amp; One</h1>") {
 		t.Errorf("expected injected escaped chapter title h1, got: %s", result)
@@ -1241,7 +1241,7 @@ func TestWrapXHTMLInjectsChapterTitleHeading(t *testing.T) {
 func TestWrapXHTMLKeepsExistingHeading(t *testing.T) {
 	gen := NewEpubGenerator(EpubMeta{Title: "Test", Language: "en"})
 
-	result := gen.wrapXHTML("Chapter One", `<h1 id="x">Custom Heading</h1><p>Body</p>`)
+	result, _ := gen.wrapXHTML("Chapter One", `<h1 id="x">Custom Heading</h1><p>Body</p>`)
 
 	if got := strings.Count(result, "<h1"); got != 1 {
 		t.Errorf("expected exactly 1 h1, got %d in: %s", got, result)
@@ -1573,7 +1573,7 @@ func TestEpubChaptersAreWellFormedXML(t *testing.T) {
 // is an epubcheck error.
 func TestEpubDropsScriptFromChapters(t *testing.T) {
 	gen := NewEpubGenerator(EpubMeta{Title: "T", Language: "en"})
-	got := gen.wrapXHTML("One", `<p>a</p><script>if (1 < 2) alert("x")</script><p>b</p>`)
+	got, _ := gen.wrapXHTML("One", `<p>a</p><script>if (1 < 2) alert("x")</script><p>b</p>`)
 
 	if strings.Contains(got, "alert(") {
 		t.Errorf("author script should be removed, got:\n%s", got)
@@ -2033,7 +2033,7 @@ func TestEpubUnreachableRemoteImageDoesNotFailBuild(t *testing.T) {
 // which are rejected by the xsd:ID type the XHTML content-document schema gives
 // @id, so a store running epubcheck refuses the book.
 func TestEpubSanitizesInvalidXMLIDs(t *testing.T) {
-	got := normalizeHTMLForXHTML(
+	got, _ := normalizeHTMLForXHTML(
 		`<h3 id="1-install">1. Install</h3>` +
 			`<p>text<sup id="fnref:1"><a href="#fn:1">1</a></sup></p>` +
 			`<li id="fn:1"><a href="#fnref:1" class="footnote-backref">back</a></li>`)
@@ -2050,11 +2050,29 @@ func TestEpubSanitizesInvalidXMLIDs(t *testing.T) {
 	}
 }
 
+func TestEpubCrossChapterLinksToRenamedIDs(t *testing.T) {
+	outputPath := filepath.Join(t.TempDir(), "links.epub")
+	gen := NewEpubGenerator(EpubMeta{Title: "Manual"})
+	gen.AddChapter(EpubChapter{Title: "Intro", ID: "intro", Filename: "intro.xhtml",
+		HTML: `<a href="install.xhtml#1-start">Start</a><a href="https://example.org/#1-start">Remote</a>`})
+	gen.AddChapter(EpubChapter{Title: "Install", ID: "install", Filename: "install.xhtml",
+		HTML: `<h2 id="id-1-start">Other</h2><h2 id="1-start">Start</h2><a href="#1-start">Here</a>`})
+	if err := gen.Generate(outputPath); err != nil {
+		t.Fatal(err)
+	}
+	intro := readEpubFile(t, outputPath, "OEBPS/intro.xhtml")
+	install := readEpubFile(t, outputPath, "OEBPS/install.xhtml")
+	if !strings.Contains(intro, `href="install.xhtml#id-1-start-2"`) || !strings.Contains(install, `id="id-1-start-2"`) ||
+		!strings.Contains(install, `href="#id-1-start-2"`) || !strings.Contains(intro, `href="https://example.org/#1-start"`) {
+		t.Fatalf("misdirected section link:\n%s\n%s", intro, install)
+	}
+}
+
 // TestEpubKeepsValidUnicodeIDsAndFragments guards the sanitizer against
 // over-reach: a CJK heading id is a perfectly valid XML name, and the links to
 // it arrive percent-encoded, so neither may be rewritten.
 func TestEpubKeepsValidUnicodeIDsAndFragments(t *testing.T) {
-	got := normalizeHTMLForXHTML(
+	got, _ := normalizeHTMLForXHTML(
 		`<h2 id="信任模型">信任模型</h2>` +
 			`<h2 id="1-安装">1. 安装</h2>` +
 			`<p><a href="#%E4%BF%A1%E4%BB%BB%E6%A8%A1%E5%9E%8B">jump</a></p>`)

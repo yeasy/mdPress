@@ -11,7 +11,7 @@ import (
 func TestEpubChaptersShareTheBaseStylesheet(t *testing.T) {
 	gen := NewEpubGenerator(EpubMeta{Title: "Style"})
 	gen.SetCSS("figcaption { color: red; }")
-	xhtml := gen.wrapXHTML("One", `<figure><img src="a.png" alt="a"/><figcaption>A</figcaption></figure>`)
+	xhtml, _ := gen.wrapXHTML("One", `<figure><img src="a.png" alt="a"/><figcaption>A</figcaption></figure>`)
 	if strings.Contains(xhtml, "<style") {
 		t.Errorf("chapter should not carry an inline stylesheet:\n%s", xhtml)
 	}
