@@ -1,7 +1,8 @@
+import Darwin
 import Foundation
 
 enum BookFormat: String, CaseIterable, Identifiable {
-    case html, pdf, epub
+    case html, site, pdf, epub
 
     var id: Self { self }
     var title: String { rawValue.uppercased() }
@@ -11,6 +12,7 @@ enum DesktopError: Error {
     case missingEngine
     case unreadableManuscript
     case multilingualManuscript
+    case websiteDestinationExists
     case saveFailed
     case commandFailed(String)
 }
@@ -57,6 +59,10 @@ final class DesktopExport {
 
     func export(book: URL, format: BookFormat, to destination: URL) async throws {
         try checkManuscript(book)
+        if format == .site {
+            try await exportWebsite(book: book, to: destination)
+            return
+        }
         let files = FileManager.default
         let folder = try Self.scratchFolder()
         defer { try? files.removeItem(at: folder) }
@@ -69,6 +75,38 @@ final class DesktopExport {
             guard !contents.isEmpty else { throw DesktopError.saveFailed }
             try contents.write(to: destination, options: .atomic)
         } catch {
+            throw DesktopError.saveFailed
+        }
+    }
+
+    private func exportWebsite(book: URL, to destination: URL) async throws {
+        let files = FileManager.default
+        let destinationPath = destination.path
+        var entry = stat()
+        if lstat(destinationPath, &entry) == 0 { throw DesktopError.websiteDestinationExists }
+        guard errno == ENOENT else { throw DesktopError.saveFailed }
+
+        let folder: URL
+        do {
+            folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                   appropriateFor: destination.deletingLastPathComponent(), create: true)
+        } catch {
+            throw DesktopError.saveFailed
+        }
+        defer { try? files.removeItem(at: folder) }
+
+        let site = folder.appendingPathComponent("Website", isDirectory: true)
+        try await run(["build", book.path, "--format", BookFormat.site.rawValue, "--output", site.path,
+                       "--quiet", "--no-plugins"], in: folder)
+        let index = site.appendingPathComponent("index.html")
+        guard let values = try? index.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { throw DesktopError.saveFailed }
+
+        try Task.checkCancellation()
+        // The staging directory is on the destination volume. Publish all files in one rename,
+        // and reject a destination that appeared while the build was running.
+        if renamex_np(site.path, destinationPath, UInt32(RENAME_EXCL)) != 0 {
+            if errno == EEXIST { throw DesktopError.websiteDestinationExists }
             throw DesktopError.saveFailed
         }
     }

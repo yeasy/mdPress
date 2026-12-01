@@ -67,7 +67,9 @@ The desktop preview requires macOS 13 or later. Get the preview from a project m
 
 Click the **bookmark icon** in the toolbar or press **⌘D** to save your current location. Open the right sidebar to see this book’s bookmarks, jump back to a passage, or remove a bookmark. mdPress saves bookmarks on this Mac. You can try bookmarks in the sample book for the current session.
 
-To save a copy, choose **File → Export…** (⇧⌘E), select Web Page, PDF, or EPUB, then choose a save location. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, choose an interface language, a system, light, or dark appearance, an accent color, a reading zoom level, and a default export format. Reopen mdPress to apply a language change.
+Open **View → Knowledge Map…** to explore concepts and where they occur together in the book. mdPress builds the map locally in the background after opening the manuscript. Select a source to open its chapter or section. The back arrow returns you to your previous reading location.
+
+To save a copy, choose **File → Export…** (⇧⌘E). Choose a single web page for offline sharing, PDF for print, EPUB for e-readers, or a multi-page website for hosting. For a multi-page website, choose where to create the folder and use **Preview Website** to open its `index.html`. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, choose an interface language, a system, light, or dark appearance, an accent color, a reading zoom level, and a default export format. Reopen mdPress to apply a language change.
 
 ### Verify the download
 

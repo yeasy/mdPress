@@ -99,7 +99,7 @@ enum ReaderPositionBridge {
                 let top = saved.offset;
                 if (bounds && bounds.height > 0 && saved.passageOffset !== undefined) {
                     top = window.scrollY + bounds.top - inset + Math.min(saved.passageOffset, bounds.height - 1);
-                } else if (anchor && anchor.matches(headings)) {
+                } else if (anchor?.matches(`${headings}, #main-content dt[id]`)) {
                     top += window.scrollY + anchor.getBoundingClientRect().top - inset;
                 } else if ((saved.anchor || saved.passage) && saved.fraction !== undefined) {
                     top = Math.max(0, maxScroll()) * saved.fraction;

@@ -8,12 +8,18 @@ func words(_ english: String, _ chinese: String) -> String {
 
 extension BookFormat {
     var displayName: String {
-        self == .html ? words("Web Page", "网页") : title
+        switch self {
+        case .html: words("Single Web Page", "单文件网页")
+        case .site: words("Multi-page Website", "多页网站")
+        case .pdf, .epub: title
+        }
     }
 
     var explanation: String {
         switch self {
-        case .html: words("A single file you can read in a browser.", "单个网页文件，可用浏览器打开。")
+        case .html: words("One file to share or read offline in a browser.", "单个文件，适合发送给他人或在浏览器中离线阅读。")
+        case .site: words("A folder with separate chapter pages and assets, ready to upload to a static host.",
+                          "每章一个网页。保存网页和资源到同一文件夹，可上传到静态网站托管服务。")
         case .pdf: words("A fixed layout for printing. Uses Chrome or Chromium.", "适合打印的版式。需要 Chrome 或 Chromium。")
         case .epub: words("A reflowable book for Apple Books and other reading apps.", "适用于 Apple 图书等阅读应用的电子书。")
         }
@@ -22,6 +28,7 @@ extension BookFormat {
     var contentType: UTType {
         switch self {
         case .html: .html
+        case .site: .folder
         case .pdf: .pdf
         case .epub: .epub
         }
@@ -47,6 +54,10 @@ private struct Problem {
                 : words("Choose one language to export", "请选择一种语言导出")
             recovery = words("Open the manuscript folder and choose one of its language folders.",
                              "请选取书稿文件夹中的一个语言文件夹。")
+        case DesktopError.websiteDestinationExists:
+            title = words("A folder already uses this name", "已有同名文件夹")
+            recovery = words("Export again to create a new copy, or choose a different location.",
+                             "重新导出会另存一份，也可以选择其他保存位置。")
         case DesktopError.saveFailed:
             title = words("The book could not be saved here", "无法保存到这里")
             recovery = words("Choose a different location you can write to, such as your home folder.",
@@ -105,6 +116,9 @@ private final class Workspace: ObservableObject {
     @Published private(set) var showsBookmarks = false
     @Published private(set) var bookmarkInProgress = false
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
+    @Published var showsKnowledgeMap = false
+    @Published private(set) var knowledgeMapState: KnowledgeMapState = .loading
+    @Published private(set) var previousReadingPosition: ReadingPosition?
 
     private(set) var readingPosition: ReadingPosition?
     private var history = ReadingHistory()
@@ -113,6 +127,7 @@ private final class Workspace: ObservableObject {
     private let bookmarkStore = ReaderBookmarks()
     private var openBookBookmarkStore: ReaderBookmarks?
     private var bookmarkFeedbackTimer: Task<Void, Never>?
+    private var knowledgeMapTask: Task<Void, Never>?
 
     let readerActions = ReaderActions()
 
@@ -129,10 +144,10 @@ private final class Workspace: ObservableObject {
         recentBooks = history.books
     }
 
-    var canChooseBook: Bool { activity == nil && !choosingFormat }
+    var canChooseBook: Bool { activity == nil && !choosingFormat && !showsKnowledgeMap }
     var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
     var canExport: Bool { preview != nil && canChooseBook }
-    var canUseReader: Bool { preview != nil && !choosingFormat }
+    var canUseReader: Bool { preview != nil && !choosingFormat && !showsKnowledgeMap }
     var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress }
 
     var isUsingSample: Bool { sample != nil && manuscript == sample }
@@ -219,15 +234,55 @@ private final class Workspace: ObservableObject {
     }
 
     func openBookmark(_ bookmark: ReaderBookmark) {
+        jump(to: bookmark.position, failure: words("Couldn’t find the bookmarked chapter.", "找不到该书签所在的章节。"))
+    }
+
+    func showKnowledgeMap() {
+        guard preview != nil, canChooseBook else { return }
+        showsKnowledgeMap = true
+    }
+
+    func retryKnowledgeMap() {
+        guard let preview else { return }
+        prepareKnowledgeMap(in: preview)
+    }
+
+    func openKnowledgeMapSource(_ source: BookKnowledgeMap.Source) {
+        showsKnowledgeMap = false
+        let position = ReadingPosition(chapter: source.chapter, anchor: source.anchor, offset: source.anchor == nil ? 0 : 1,
+                                       chapterTitle: source.chapterTitle, sectionTitle: source.heading)
+        jump(to: position, failure: words("Couldn’t open the source section.", "找不到这条原文所在的小节。"))
+    }
+
+    func returnToPreviousReadingPosition() {
+        guard let previousReadingPosition else { return }
+        jump(to: previousReadingPosition, returning: true,
+             failure: words("Couldn’t return to the previous chapter.", "找不到刚才阅读的章节。"))
+    }
+
+    private func jump(to position: ReadingPosition, returning: Bool = false, failure: String) {
         guard canUseBookmarks, let directory = preview else { return }
         dismissBookmarkFeedback()
         bookmarkInProgress = true
-        readerActions.navigate(to: bookmark.position) { [weak self] opened in
-            guard let self else { return }
-            bookmarkInProgress = false
-            guard preview == directory else { return }
-            if !opened {
-                showBookmarkFeedback(words("Couldn’t find the bookmarked chapter.", "找不到该书签所在的章节。"), isError: true)
+        Task { [self] in
+            let origin = returning ? nil : await readerActions.captureBookmarkPosition()
+            guard preview == directory else {
+                bookmarkInProgress = false
+                return
+            }
+            readerActions.navigate(to: position) { [weak self] opened in
+                guard let self else { return }
+                bookmarkInProgress = false
+                guard preview == directory else { return }
+                if opened {
+                    if returning {
+                        previousReadingPosition = nil
+                    } else if let origin, !origin.isSameLocation(as: position) {
+                        previousReadingPosition = origin
+                    }
+                } else {
+                    showBookmarkFeedback(failure, isError: true)
+                }
             }
         }
     }
@@ -319,20 +374,52 @@ private final class Workspace: ObservableObject {
     private func export() {
         guard let manuscript else { return }
         let selectedFormat = format
-        let panel = NSSavePanel()
-        panel.title = words("Save your book", "保存成品")
-        panel.prompt = words("Save", "保存")
-        panel.canCreateDirectories = true
-        panel.directoryURL = saveFolder ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        panel.allowedContentTypes = [selectedFormat.contentType]
-        panel.nameFieldStringValue = "\(manuscriptName).\(selectedFormat.rawValue)"
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        let destination = selectedFormat == .site ? chooseWebsiteDestination() : chooseFileDestination(for: selectedFormat)
+        guard let destination else { return }
         saveFolder = destination.deletingLastPathComponent()
 
         perform(words("Exporting your book…", "正在导出…")) {
             try await self.engine.export(book: manuscript, format: selectedFormat, to: destination)
             self.output = destination
         }
+    }
+
+    private var exportLocation: URL? {
+        saveFolder ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    }
+
+    private func chooseFileDestination(for format: BookFormat) -> URL? {
+        let panel = NSSavePanel()
+        panel.title = words("Save your book", "保存成品")
+        panel.prompt = words("Save", "保存")
+        panel.canCreateDirectories = true
+        panel.directoryURL = exportLocation
+        panel.allowedContentTypes = [format.contentType]
+        panel.nameFieldStringValue = "\(manuscriptName).\(format.rawValue)"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func chooseWebsiteDestination() -> URL? {
+        let baseName = words("\(manuscriptName) Website", "\(manuscriptName) 网站")
+        let panel = NSOpenPanel()
+        panel.title = words("Choose where to save the website", "选择网站保存位置")
+        panel.message = words("mdPress will create a new folder for the website in this location.",
+                              "mdPress 会在所选位置为网站新建一个文件夹。")
+        panel.prompt = words("Save Here", "保存到这里")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = exportLocation
+        guard panel.runModal() == .OK, let parent = panel.url else { return nil }
+
+        var destination = parent.appendingPathComponent(baseName, isDirectory: true)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: destination.path) {
+            destination = parent.appendingPathComponent("\(baseName) \(suffix)", isDirectory: true)
+            suffix += 1
+        }
+        return destination
     }
 
     func dismissNotice() {
@@ -370,6 +457,7 @@ private final class Workspace: ObservableObject {
     }
 
     func removeTemporaryBooks() {
+        knowledgeMapTask?.cancel()
         if let sampleFolder { try? FileManager.default.removeItem(at: sampleFolder) }
         if let preview { removePreview(preview) }
     }
@@ -400,8 +488,29 @@ private final class Workspace: ObservableObject {
         recentBooks = history.books
         self.manuscript = manuscript
         preview = rendered
+        previousReadingPosition = nil
+        prepareKnowledgeMap(in: rendered)
         installed = true
         if let previous { removePreview(previous) }
+    }
+
+    private func prepareKnowledgeMap(in directory: URL) {
+        knowledgeMapTask?.cancel()
+        knowledgeMapState = .loading
+        let worker = Task.detached(priority: .utility) { try BookKnowledgeMap.build(in: directory) }
+        knowledgeMapTask = Task { [weak self] in
+            let result = await withTaskCancellationHandler {
+                await worker.result
+            } onCancel: {
+                worker.cancel()
+            }
+            guard let self, !Task.isCancelled, preview == directory else { return }
+            switch result {
+            case .success(let map): knowledgeMapState = .ready(map)
+            case .failure(let error):
+                knowledgeMapState = (error as? CocoaError)?.code == .fileReadTooLarge ? .oversized : .failed
+            }
+        }
     }
 
     private func loadBookmarks(for manuscript: URL, remember: Bool, relinking recent: RecentBook?) -> Bool {
@@ -507,6 +616,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canUseReader: Bool
     let canUseBookmarks: Bool
     let showsBookmarks: Bool
+    let canReturnToReadingPosition: Bool
     let recentBooks: [RecentBook]
 }
 
@@ -559,10 +669,15 @@ private struct WorkspaceView: View {
         .focusedSceneValue(\.readerMenuState, ReaderMenuState(
             canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader,
             canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
+            canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
             recentBooks: workspace.recentBooks
         ))
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
             exportOptions
+        }
+        .sheet(isPresented: $workspace.showsKnowledgeMap) {
+            KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
+                             openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap)
         }
         .alert(words("Clear Reading History?", "清空阅读记录？"), isPresented: $workspace.confirmingClearHistory) {
             Button(words("Cancel", "取消"), role: .cancel) {}
@@ -597,6 +712,14 @@ private struct WorkspaceView: View {
     private var readerToolbar: some ToolbarContent {
         if workspace.preview != nil {
             ToolbarItemGroup(placement: .navigation) {
+                if workspace.previousReadingPosition != nil {
+                    Button(action: workspace.returnToPreviousReadingPosition) {
+                        Label(words("Return to Reading Position", "返回刚才的位置"), systemImage: "arrow.left")
+                    }
+                    .help(words("Return to the previous passage", "返回跳转前的阅读位置"))
+                    .disabled(!workspace.canUseBookmarks)
+                }
+
                 Button(action: workspace.readerActions.toggleContents) {
                     Label(words("Toggle Contents", "切换目录"), systemImage: "sidebar.left")
                 }
@@ -629,6 +752,12 @@ private struct WorkspaceView: View {
                                     : words("Show Bookmarks", "显示书签"))
                 .help(workspace.showsBookmarks ? words("Hide Bookmarks (⌥⌘B)", "隐藏书签（⌥⌘B）")
                       : words("Show Bookmarks (⌥⌘B)", "显示书签（⌥⌘B）"))
+
+                Button(action: workspace.showKnowledgeMap) {
+                    Label(words("Knowledge Map…", "知识图谱…"), systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                .help(words("Explore this book’s knowledge map", "查看这本书的知识图谱"))
+                .disabled(!workspace.canChooseBook)
 
                 Button(action: { workspace.chooseExportFormat(defaultExportFormat) }) {
                     Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
@@ -829,12 +958,14 @@ private struct WorkspaceView: View {
     }
 
     private func outputView(_ output: URL) -> some View {
-        HStack(spacing: 12) {
+        let isWebsite = output.hasDirectoryPath
+        let openURL = isWebsite ? output.appendingPathComponent("index.html") : output
+        return HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(words("Copy Saved", "成品已保存"))
+                Text(isWebsite ? words("Website Saved", "网站已保存") : words("Copy Saved", "成品已保存"))
                     .font(.headline)
                 Text(output.lastPathComponent)
                     .lineLimit(1)
@@ -842,8 +973,8 @@ private struct WorkspaceView: View {
                     .help(output.path)
             }
             Spacer()
-            Button(words("Open Copy", "打开成品")) {
-                if !NSWorkspace.shared.open(output) {
+            Button(isWebsite ? words("Preview Website", "预览网站") : words("Open Copy", "打开成品")) {
+                if !NSWorkspace.shared.open(openURL) {
                     NSWorkspace.shared.activateFileViewerSelecting([output])
                 }
             }
@@ -927,6 +1058,15 @@ private struct ReaderCommands: Commands {
             }
             .keyboardShortcut("b", modifiers: [.command, .option])
             .disabled(menuState?.canUseReader != true)
+
+            Button(words("Knowledge Map…", "知识图谱…")) { workspace.showKnowledgeMap() }
+                .disabled(menuState?.canExport != true)
+
+            Button(words("Return to Reading Position", "返回刚才的位置")) {
+                workspace.returnToPreviousReadingPosition()
+            }
+            .keyboardShortcut("[")
+            .disabled(menuState?.canReturnToReadingPosition != true)
 
             Divider()
 
