@@ -30,12 +30,26 @@ final class ReaderActions {
         }
     }
 
-    func capturePosition(_ completion: @escaping (ReadingPosition?) -> Void) {
+    func captureBookmarkPosition() async -> ReadingPosition? {
+        await withCheckedContinuation { continuation in
+            capturePosition(includePassage: true) { continuation.resume(returning: $0) }
+        }
+    }
+
+    func capturePosition(includePassage: Bool = false, _ completion: @escaping (ReadingPosition?) -> Void) {
         guard let webView, let navigation else {
             completion(nil)
             return
         }
-        navigation.capturePosition(in: webView, completion)
+        navigation.capturePosition(in: webView, includePassage: includePassage, completion)
+    }
+
+    func navigate(to position: ReadingPosition, completion: @escaping (Bool) -> Void) {
+        guard let webView, let navigation else {
+            completion(false)
+            return
+        }
+        navigation.navigate(to: position, in: webView, completion: completion)
     }
 }
 
@@ -95,9 +109,14 @@ struct LocalBookReader: NSViewRepresentable {
         private var accent: ReaderAccent
         private weak var actions: ReaderActions?
         private let onPositionChange: (ReadingPosition) -> Void
-        private var openingPosition: ReadingPosition?
-        private var openingNavigation: WKNavigation?
+        private var destination: Destination?
         private var positionSession: String?
+
+        private struct Destination {
+            let navigation: WKNavigation
+            let position: ReadingPosition
+            let completion: ((Bool) -> Void)?
+        }
 
         init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
              actions: ReaderActions, onPositionChange: @escaping (ReadingPosition) -> Void) {
@@ -109,27 +128,52 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         func openBook(at position: ReadingPosition?, in view: WKWebView) {
-            let chapter = position.flatMap { chapterURL($0.chapter) ?? renamedChapter(titled: $0.chapterTitle) }
-            openingPosition = chapter == nil ? nil : position
-            openingNavigation = view.loadFileURL(chapter ?? directory.appendingPathComponent("index.html"),
-                                                 allowingReadAccessTo: directory)
+            let chapter = position.flatMap(resolveChapter)
+            let navigation = view.loadFileURL(chapter ?? directory.appendingPathComponent("index.html"),
+                                              allowingReadAccessTo: directory)
+            if let position, chapter != nil, let navigation {
+                destination = Destination(navigation: navigation, position: position, completion: nil)
+            }
+        }
+
+        func navigate(to position: ReadingPosition, in view: WKWebView, completion: @escaping (Bool) -> Void) {
+            guard actions?.webView === view, let chapter = resolveChapter(position) else {
+                completion(false)
+                return
+            }
+            cancelDestination()
+            if let session = positionSession, !view.isLoading,
+               view.url?.resolvingSymlinksInPath().path == chapter.resolvingSymlinksInPath().path {
+                view.callAsyncJavaScript(
+                    "return window.__mdpressJumpPosition?.(session, saved)",
+                    arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(position)],
+                    in: nil, in: ReaderPositionBridge.world,
+                    completionHandler: { result in completion((try? result.get()) as? Bool == true) }
+                )
+            } else if let navigation = view.loadFileURL(chapter, allowingReadAccessTo: directory) {
+                destination = Destination(navigation: navigation, position: position, completion: completion)
+            } else {
+                completion(false)
+            }
         }
 
         func detach(from view: WKWebView) {
             positionSession = nil
+            cancelDestination()
             if actions?.webView === view {
                 actions?.webView = nil
                 actions?.navigation = nil
             }
         }
 
-        func capturePosition(in view: WKWebView, _ completion: @escaping (ReadingPosition?) -> Void) {
+        func capturePosition(in view: WKWebView, includePassage: Bool, _ completion: @escaping (ReadingPosition?) -> Void) {
             guard actions?.webView === view, positionSession != nil else {
                 completion(nil)
                 return
             }
             view.callAsyncJavaScript(
-                "return window.__mdpressCapturePosition?.()", arguments: [:], in: nil,
+                "return window.__mdpressCapturePosition?.(includePassage)",
+                arguments: ["includePassage": includePassage], in: nil,
                 in: ReaderPositionBridge.world,
                 completionHandler: { [weak self, weak view] result in
                     guard let self, let view else {
@@ -148,6 +192,10 @@ struct LocalBookReader: NSViewRepresentable {
             applyAppearance(to: view)
         }
 
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            if let destination, destination.navigation !== navigation { cancelDestination() }
+        }
+
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             positionSession = nil
         }
@@ -155,16 +203,35 @@ struct LocalBookReader: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard actions?.webView === webView else { return }
             applyAppearance(to: webView)
-            let saved = navigation === openingNavigation ? openingPosition : nil
-            openingPosition = nil
-            openingNavigation = nil
+            let target = destination?.navigation === navigation ? destination : nil
+            if target != nil { destination = nil }
             let session = UUID().uuidString
             positionSession = session
             webView.callAsyncJavaScript(
-                "window.__mdpressStartPosition?.(session, saved)",
-                arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(saved)],
-                in: nil, in: ReaderPositionBridge.world, completionHandler: nil
+                "return window.__mdpressStartPosition?.(session, saved)",
+                arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position)],
+                in: nil, in: ReaderPositionBridge.world,
+                completionHandler: { result in target?.completion?((try? result.get()) as? Bool == true) }
             )
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if destination?.navigation === navigation { cancelDestination() }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if destination?.navigation === navigation { cancelDestination() }
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            positionSession = nil
+            cancelDestination()
+        }
+
+        private func cancelDestination() {
+            let pending = destination
+            destination = nil
+            pending?.completion?(false)
         }
 
         private func applyAppearance(to view: WKWebView) {
@@ -229,8 +296,15 @@ struct LocalBookReader: NSViewRepresentable {
                 ? String(page.resolvingSymlinksInPath().path.dropFirst(directory.path.count + 1))
                 : chapter
             guard chapterURL(path) != nil else { return nil }
+            let passageOffset = data["passageOffset"] as? Double
             return ReadingPosition(chapter: path, anchor: data["anchor"] as? String, offset: offset,
-                                   fraction: fraction, chapterTitle: data["chapterTitle"] as? String)
+                                   fraction: fraction, chapterTitle: data["chapterTitle"] as? String,
+                                   sectionTitle: data["sectionTitle"] as? String, passage: data["passage"] as? String,
+                                   passageOffset: passageOffset?.isFinite == true ? passageOffset : nil)
+        }
+
+        private func resolveChapter(_ position: ReadingPosition) -> URL? {
+            chapterURL(position.chapter) ?? renamedChapter(titled: position.chapterTitle)
         }
 
         private func chapterURL(_ path: String) -> URL? {

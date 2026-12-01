@@ -260,6 +260,9 @@ html:is(:lang(zh), :lang(ja), :lang(ko)) { --prose-measure: 60rem; }
   margin-left: -1px; transition: color 0.15s, border-color 0.15s;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* The native bookmarks pane can cross a breakpoint while a jump is in progress. */
+body[data-reading-preview] .main { transition: none; }
+
 /* Desktop commands and appearance live in native menus and settings. */
 body[data-reading-preview] .header-search-btn,
 body[data-reading-preview] .sidebar-toggle,

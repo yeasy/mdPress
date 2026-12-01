@@ -6,14 +6,30 @@ struct ReadingPosition: Codable, Equatable {
     let offset: Double
     let fraction: Double?
     let chapterTitle: String?
+    let sectionTitle: String?
+    let passage: String?
+    let passageOffset: Double?
 
     init(chapter: String, anchor: String? = nil, offset: Double = 0,
-         fraction: Double? = nil, chapterTitle: String? = nil) {
+         fraction: Double? = nil, chapterTitle: String? = nil, sectionTitle: String? = nil,
+         passage: String? = nil, passageOffset: Double? = nil) {
         self.chapter = chapter
         self.anchor = anchor
         self.offset = offset
         self.fraction = fraction
         self.chapterTitle = chapterTitle
+        self.sectionTitle = sectionTitle
+        self.passage = passage
+        self.passageOffset = passageOffset
+    }
+
+    func isSameLocation(as other: Self) -> Bool {
+        guard chapter == other.chapter else { return false }
+        if let passage, let passageOffset, let otherPassage = other.passage,
+           let otherOffset = other.passageOffset {
+            return passage == otherPassage && abs(passageOffset - otherOffset) <= 24
+        }
+        return anchor == other.anchor && abs(offset - other.offset) <= 24
     }
 }
 
@@ -22,7 +38,7 @@ struct RecentBook: Codable, Equatable, Identifiable {
     let name: String
     fileprivate let path: String
     fileprivate let bookmark: Data?
-    fileprivate let identity: FolderIdentity?
+    let identity: FolderIdentity?
     fileprivate(set) var position: ReadingPosition?
 
     var parentName: String {
@@ -126,7 +142,7 @@ struct ReadingHistory {
     }
 }
 
-private struct FolderIdentity: Codable, Equatable {
+struct FolderIdentity: Codable, Equatable {
     let inode: UInt64
     let device: UInt64
     let creationDate: Date?

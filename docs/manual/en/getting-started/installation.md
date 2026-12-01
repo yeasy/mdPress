@@ -65,6 +65,8 @@ The desktop preview requires macOS 13 or later. Get the preview from a project m
 2. **Confirm the first launch if prompted.** If macOS blocks the app, verify the preview’s source and integrity, then go to **System Settings → Privacy & Security**. Choose **Open Anyway** if it appears and confirm that you want to open the app. [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
 3. **Start reading.** Choose **Try Sample Book** or **Choose Manuscript Folder…**. The book opens in mdPress. Use its table of contents to jump between chapters. Browse **File → Open Recent** to switch between books. By default, mdPress reopens your last manuscript at its saved reading position. You can turn this off in **mdPress → Settings…** or clear the local list and positions from **Open Recent**.
 
+Click the **bookmark icon** in the toolbar or press **⌘D** to save your current location. Open the right sidebar to see this book’s bookmarks, jump back to a passage, or remove a bookmark. mdPress saves bookmarks on this Mac. You can try bookmarks in the sample book for the current session.
+
 To save a copy, choose **File → Export…** (⇧⌘E), select Web Page, PDF, or EPUB, then choose a save location. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, choose an interface language, a system, light, or dark appearance, an accent color, a reading zoom level, and a default export format. Reopen mdPress to apply a language change.
 
 ### Verify the download

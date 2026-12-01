@@ -84,6 +84,11 @@ private struct Problem {
     }
 }
 
+private struct BookmarkFeedback {
+    let message: String
+    let isError: Bool
+}
+
 @MainActor
 private final class Workspace: ObservableObject {
     @Published private(set) var manuscript: URL?
@@ -96,11 +101,18 @@ private final class Workspace: ObservableObject {
     @Published private(set) var recentBooks: [RecentBook] = []
     @Published private(set) var missingBook: RecentBook?
     @Published var confirmingClearHistory = false
+    @Published private(set) var bookmarks: [ReaderBookmark] = []
+    @Published private(set) var showsBookmarks = false
+    @Published private(set) var bookmarkInProgress = false
+    @Published private(set) var bookmarkFeedback: BookmarkFeedback?
 
     private(set) var readingPosition: ReadingPosition?
     private var history = ReadingHistory()
     private var activeBookID: UUID?
     private var didCheckLaunch = false
+    private let bookmarkStore = ReaderBookmarks()
+    private var openBookBookmarkStore: ReaderBookmarks?
+    private var bookmarkFeedbackTimer: Task<Void, Never>?
 
     let readerActions = ReaderActions()
 
@@ -121,6 +133,7 @@ private final class Workspace: ObservableObject {
     var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
     var canExport: Bool { preview != nil && canChooseBook }
     var canUseReader: Bool { preview != nil && !choosingFormat }
+    var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress }
 
     var isUsingSample: Bool { sample != nil && manuscript == sample }
 
@@ -155,7 +168,7 @@ private final class Workspace: ObservableObject {
     }
 
     func locateRecent(_ book: RecentBook) {
-        if let url = chooseFolder(relocating: book) { openManuscript(url, replacing: book.id) }
+        if let url = chooseFolder(relocating: book) { openManuscript(url, replacing: book.id, relinking: book) }
     }
 
     func removeRecent(_ book: RecentBook) {
@@ -175,6 +188,80 @@ private final class Workspace: ObservableObject {
     func rememberPosition(_ position: ReadingPosition, in directory: URL) {
         guard directory == preview, let activeBookID else { return }
         history.savePosition(position, for: activeBookID)
+    }
+
+    func toggleBookmarks() {
+        guard canUseReader else { return }
+        showsBookmarks.toggle()
+    }
+
+    func addBookmark() {
+        guard canUseBookmarks, let directory = preview, let manuscript, let store = openBookBookmarkStore else { return }
+        bookmarkInProgress = true
+        Task {
+            defer { bookmarkInProgress = false }
+            let position = await readerActions.captureBookmarkPosition()
+            guard preview == directory else { return }
+            guard let position else {
+                showBookmarkFeedback(words("The page is still loading. Try again in a moment.", "章节还在加载，请稍后再试。"), isError: true)
+                return
+            }
+            do {
+                let count = bookmarks.count
+                bookmarks = try store.add(position, for: manuscript)
+                showBookmarkFeedback(bookmarks.count == count
+                    ? words("Already bookmarked", "此处已有书签")
+                    : words("Bookmark added", "已添加书签"))
+            } catch {
+                showBookmarkFeedback(words("Couldn’t save this bookmark. Please try again.", "无法保存书签，请重试。"), isError: true)
+            }
+        }
+    }
+
+    func openBookmark(_ bookmark: ReaderBookmark) {
+        guard canUseBookmarks, let directory = preview else { return }
+        dismissBookmarkFeedback()
+        bookmarkInProgress = true
+        readerActions.navigate(to: bookmark.position) { [weak self] opened in
+            guard let self else { return }
+            bookmarkInProgress = false
+            guard preview == directory else { return }
+            if !opened {
+                showBookmarkFeedback(words("Couldn’t find the bookmarked chapter.", "找不到该书签所在的章节。"), isError: true)
+            }
+        }
+    }
+
+    func removeBookmark(_ bookmark: ReaderBookmark) {
+        guard canUseBookmarks, let manuscript, let store = openBookBookmarkStore else { return }
+        do {
+            bookmarks = try store.remove(bookmark.id, from: manuscript)
+            showBookmarkFeedback(words("Bookmark removed", "已移除书签"))
+        } catch {
+            showBookmarkFeedback(words("Couldn’t remove this bookmark. Please try again.", "无法移除书签，请重试。"), isError: true)
+        }
+    }
+
+    func dismissBookmarkFeedback() {
+        bookmarkFeedbackTimer?.cancel()
+        bookmarkFeedbackTimer = nil
+        bookmarkFeedback = nil
+    }
+
+    private func showBookmarkFeedback(_ message: String, isError: Bool = false) {
+        dismissBookmarkFeedback()
+        bookmarkFeedback = BookmarkFeedback(message: message, isError: isError)
+        if let window = NSApp.keyWindow {
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+            ])
+        }
+        guard !isError else { return }
+        bookmarkFeedbackTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.bookmarkFeedback = nil
+        }
     }
 
     private func chooseFolder(relocating book: RecentBook?) -> URL? {
@@ -287,16 +374,18 @@ private final class Workspace: ObservableObject {
         if let preview { removePreview(preview) }
     }
 
-    private func openManuscript(_ url: URL, remember: Bool = true, replacing bookID: UUID? = nil) {
+    private func openManuscript(_ url: URL, remember: Bool = true, replacing bookID: UUID? = nil,
+                                relinking recent: RecentBook? = nil) {
         guard canChooseBook else { return }
         let status = bookID == nil ? words("Opening the book…", "正在打开书稿…")
             : words("Resuming reading…", "正在恢复阅读…")
         perform(status, reading: true) {
-            try await self.loadPreview(for: url, remember: remember, replacing: bookID)
+            try await self.loadPreview(for: url, remember: remember, replacing: bookID, relinking: recent)
         }
     }
 
-    private func loadPreview(for manuscript: URL, remember: Bool, replacing bookID: UUID?) async throws {
+    private func loadPreview(for manuscript: URL, remember: Bool, replacing bookID: UUID?,
+                             relinking recent: RecentBook? = nil) async throws {
         let rendered = try await engine.makePreview(book: manuscript)
         var installed = false
         defer { if !installed { removePreview(rendered) } }
@@ -304,14 +393,42 @@ private final class Workspace: ObservableObject {
         try Task.checkCancellation()
 
         let previous = preview
-        let book = remember ? history.recordOpening(manuscript, replacing: bookID) : nil
+        let relinked = loadBookmarks(for: manuscript, remember: remember, relinking: recent)
+        let book = remember ? history.recordOpening(manuscript, replacing: relinked ? bookID : nil) : nil
         activeBookID = book?.id
-        readingPosition = book?.position
+        readingPosition = book?.position ?? recent?.position
         recentBooks = history.books
         self.manuscript = manuscript
         preview = rendered
         installed = true
         if let previous { removePreview(previous) }
+    }
+
+    private func loadBookmarks(for manuscript: URL, remember: Bool, relinking recent: RecentBook?) -> Bool {
+        dismissBookmarkFeedback()
+        let store = remember ? bookmarkStore : ReaderBookmarks(
+            file: manuscript.deletingLastPathComponent().appendingPathComponent("Bookmarks.json")
+        )
+        openBookBookmarkStore = store
+        var relinked = true
+        if let recent {
+            do {
+                try store.relink(recent, to: manuscript)
+            } catch {
+                relinked = false
+                showBookmarkFeedback(words("Couldn’t move the bookmarks. Reopen the original entry in Open Recent to retry.",
+                                           "无法迁移书签。可从「最近打开」重新定位原书稿记录后重试。"), isError: true)
+            }
+        }
+        do {
+            bookmarks = try store.bookmarks(for: manuscript)
+        } catch {
+            bookmarks = []
+            if relinked {
+                showBookmarkFeedback(words("Couldn’t load the saved bookmarks for this book.", "无法读取这本书的书签。"), isError: true)
+            }
+        }
+        return relinked
     }
 
     private func saveCurrentPosition() async {
@@ -388,6 +505,8 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canChooseBook: Bool
     let canExport: Bool
     let canUseReader: Bool
+    let canUseBookmarks: Bool
+    let showsBookmarks: Bool
     let recentBooks: [RecentBook]
 }
 
@@ -409,10 +528,19 @@ private struct WorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let preview = workspace.preview {
-                LocalBookReader(directory: preview, actions: workspace.readerActions,
-                                position: workspace.readingPosition,
-                                onPositionChange: { workspace.rememberPosition($0, in: preview) })
-                    .id(preview)
+                HStack(spacing: 0) {
+                    LocalBookReader(directory: preview, actions: workspace.readerActions,
+                                    position: workspace.readingPosition,
+                                    onPositionChange: { workspace.rememberPosition($0, in: preview) })
+                        .id(preview)
+                        .overlay(alignment: .bottom) { bookmarkFeedbackView }
+                    if workspace.showsBookmarks {
+                        Divider()
+                        BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
+                                        remove: workspace.removeBookmark)
+                            .disabled(!workspace.canUseBookmarks)
+                    }
+                }
                 if workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
                     Divider()
                     notice.padding(.horizontal, 20).padding(.vertical, 13)
@@ -430,6 +558,7 @@ private struct WorkspaceView: View {
         .toolbar { readerToolbar }
         .focusedSceneValue(\.readerMenuState, ReaderMenuState(
             canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader,
+            canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
             recentBooks: workspace.recentBooks
         ))
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
@@ -441,6 +570,26 @@ private struct WorkspaceView: View {
         } message: {
             Text(words("This removes the recent books list and their saved reading positions.",
                        "这会清空最近打开的书目及其保存的阅读位置。"))
+        }
+    }
+
+    @ViewBuilder
+    private var bookmarkFeedbackView: some View {
+        if let feedback = workspace.bookmarkFeedback {
+            HStack(spacing: 8) {
+                Label(feedback.message, systemImage: feedback.isError ? "exclamationmark.circle" : "checkmark")
+                if feedback.isError {
+                    Button(action: workspace.dismissBookmarkFeedback) { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(words("Dismiss", "关闭提示"))
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)) }
+            .padding(14)
         }
     }
 
@@ -465,6 +614,21 @@ private struct WorkspaceView: View {
                     Label(words("Find in Book…", "搜索全书…"), systemImage: "magnifyingglass")
                 }
                 .help(words("Find in Book (⌘F)", "搜索全书（⌘F）"))
+
+                Button(action: workspace.addBookmark) {
+                    Label(words("Add Bookmark", "添加书签"), systemImage: "bookmark")
+                }
+                .help(words("Add Bookmark (⌘D)", "添加书签（⌘D）"))
+                .disabled(!workspace.canUseBookmarks)
+
+                Button(action: workspace.toggleBookmarks) {
+                    Label(words("Bookmarks", "书签"), systemImage: "sidebar.right")
+                        .labelStyle(.titleAndIcon)
+                }
+                .accessibilityLabel(workspace.showsBookmarks ? words("Hide Bookmarks", "隐藏书签")
+                                    : words("Show Bookmarks", "显示书签"))
+                .help(workspace.showsBookmarks ? words("Hide Bookmarks (⌥⌘B)", "隐藏书签（⌥⌘B）")
+                      : words("Show Bookmarks (⌥⌘B)", "显示书签（⌥⌘B）"))
 
                 Button(action: { workspace.chooseExportFormat(defaultExportFormat) }) {
                     Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
@@ -753,6 +917,16 @@ private struct ReaderCommands: Commands {
             Button(words("Toggle Contents", "切换目录")) { workspace.readerActions.toggleContents() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(menuState?.canUseReader != true)
+
+            Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
+                .keyboardShortcut("d")
+                .disabled(menuState?.canUseBookmarks != true)
+
+            Button(menuState?.showsBookmarks == true ? words("Hide Bookmarks", "隐藏书签") : words("Show Bookmarks", "显示书签")) {
+                workspace.toggleBookmarks()
+            }
+            .keyboardShortcut("b", modifiers: [.command, .option])
+            .disabled(menuState?.canUseReader != true)
 
             Divider()
 
