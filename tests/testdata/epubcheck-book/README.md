@@ -2,6 +2,8 @@
 
 Intro with a footnote[^1] and an API term. Link to [deep section](第一章/deep.md#深层-标题) and [part two](part2/README.md).
 
+[下载核对表](downloads/check%20list.csv)
+
 Inline math $E = mc^2$ and display:
 
 $$

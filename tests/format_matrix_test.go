@@ -12,8 +12,10 @@ package tests
 import (
 	"archive/zip"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +69,7 @@ chapters:
 
 mdPress supports multiple output formats and does not require a browser.
 
-See [the alpha overview](alpha/overview.md) for details.
+See [the alpha overview](alpha/overview.md) for details and [download the checklist](.gitbook/assets/check%20list.csv).
 
 `+"```go\n// Build multiple formats\nfunc main() {}\n```"+`
 
@@ -80,7 +82,7 @@ $E = mc^2$
 	// derived IDs must not collide into a single output file.
 	write("alpha/overview.md", `# Overview
 
-ALPHA_UNIQUE_MARKER lives here.
+ALPHA_UNIQUE_MARKER lives here. [Download the checklist](../.gitbook/assets/check%20list.csv).
 `)
 	write("beta/overview.md", `# Overview
 
@@ -99,6 +101,7 @@ NESTED_UNIQUE_MARKER lives here.
 CJK_UNIQUE_MARKER 在这里。
 `)
 
+	write(".gitbook/assets/check list.csv", "priority,owner\n1,ops\n")
 	return dir
 }
 
@@ -222,6 +225,32 @@ func TestFormatMatrix(t *testing.T) {
 		}(),
 		"epub": epubBody,
 	}
+
+	t.Run("original downloadable attachment reaches every format", func(t *testing.T) {
+		want := "priority,owner\n1,ops\n"
+		if !strings.Contains(formats["html"], "data:text/csv;base64,"+base64.StdEncoding.EncodeToString([]byte(want))) ||
+			!strings.Contains(formats["html"], `download="check list.csv"`) {
+			t.Fatal("standalone HTML is missing the offline download or its original name")
+		}
+		for _, page := range []string{"index.html", "intro.html", "alpha/overview.html"} {
+			p := filepath.Join(dir, "_book", page)
+			href := regexp.MustCompile(`href="([^"]*check%20list\.csv)"`).FindStringSubmatch(readTextFile(t, p))
+			if len(href) != 2 {
+				t.Fatalf("missing checklist link in %s", page)
+			}
+			ref, err := url.PathUnescape(href[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := readTextFile(t, filepath.Join(filepath.Dir(p), filepath.FromSlash(ref))); got != want {
+				t.Errorf("%s points at %q, want original CSV", page, got)
+			}
+		}
+		target := regexp.MustCompile(`href="(downloads/[^"]+\.csv)"`).FindStringSubmatch(formats["epub"])
+		if len(target) != 2 || readEpubDoc(t, epubPath, "OEBPS/"+target[1]) != want {
+			t.Fatal("EPUB attachment link did not reach the original data")
+		}
+	})
 
 	for name, body := range formats {
 		t.Run(name+"/prose is not mangled by XHTML normalization", func(t *testing.T) {

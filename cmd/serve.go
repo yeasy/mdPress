@@ -320,11 +320,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		standaloneRenderer, err := renderer.NewStandaloneHTMLRenderer(cfg, thm)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create standalone HTML renderer: %w", err)
-		}
-		html, err := standaloneRenderer.Render(&renderer.RenderParts{ChaptersHTML: chapters, CustomCSS: customCSS})
+		html, err := renderStandaloneHTML(cfg, thm, &renderer.RenderParts{ChaptersHTML: chapters, CustomCSS: customCSS}, book.ChapterFiles)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate standalone HTML: %w", err)
 		}

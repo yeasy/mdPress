@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
@@ -391,11 +393,7 @@ func (b *htmlBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	outputPath := baseName + ".html"
 	bc.Logger.Info("Generating standalone HTML", slog.String("output", outputPath))
 
-	standaloneRenderer, err := renderer.NewStandaloneHTMLRenderer(bc.Config, bc.Theme)
-	if err != nil {
-		return fmt.Errorf("failed to create standalone HTML renderer: %w", err)
-	}
-	standaloneHTML, err := standaloneRenderer.Render(bc.SinglePageParts)
+	standaloneHTML, err := renderStandaloneHTML(bc.Config, bc.Theme, bc.SinglePageParts, bc.ChapterFiles)
 	if err != nil {
 		return fmt.Errorf("failed to generate standalone HTML: %w", err)
 	}
@@ -408,6 +406,32 @@ func (b *htmlBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "HTML"), slog.String("path", outputPath))
 	return nil
+}
+
+// Both the CLI and the preview's HTML download embed the same attachments.
+// This belongs to the HTML builder: an attachment too large to embed must
+// not prevent a concurrently requested site from publishing it.
+func renderStandaloneHTML(cfg *config.BookConfig, thm *theme.Theme, parts *renderer.RenderParts, files []string) (string, error) {
+	standalone, err := renderer.NewStandaloneHTMLRenderer(cfg, thm)
+	if err != nil {
+		return "", err
+	}
+	if parts == nil {
+		return standalone.Render(parts)
+	}
+	out := *parts
+	out.ChaptersHTML = slices.Clone(parts.ChaptersHTML)
+	for i, file := range files {
+		if i >= len(out.ChaptersHTML) || file == "" {
+			continue
+		}
+		ch := &out.ChaptersHTML[i]
+		ch.Content, err = attachment.Rewrite(ch.Content, cfg.BaseDir(), filepath.Dir(file), "html", attachment.Inline)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	return standalone.Render(&out)
 }
 
 // ---- Site ----

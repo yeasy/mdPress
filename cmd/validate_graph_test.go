@@ -421,3 +421,20 @@ func TestOrphanScanSkipsAssetDirectories(t *testing.T) {
 		t.Errorf("orphans = %v, want exactly [forgotten.md]", orphans)
 	}
 }
+
+func TestValidateDownloadableAttachment(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"book.json":       `{"title":"Operations","author":"Ops"}`,
+		"SUMMARY.md":      "* [Response](ops/response.md)\n",
+		"ops/response.md": "# Response\n\n[Download the checklist][checklist]\n\n[checklist]: ../assets/checklist.csv\n",
+	})
+	report, err := validateReportFor(t, dir)
+	if _, found := findResult(report, "checklist.csv"); err == nil || !found {
+		t.Fatalf("missing download passed validation: %v, %+v", err, report.Results)
+	}
+	writeProject(t, dir, map[string]string{"assets/checklist.csv": "priority,owner\n1,ops\n"})
+	if _, err := validateReportFor(t, dir); err != nil {
+		t.Fatalf("valid GitBook attachment: %v", err)
+	}
+}

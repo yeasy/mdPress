@@ -5,8 +5,10 @@ package output
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,9 +19,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/internal/webassets"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/colorutil"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/markdown"
@@ -100,6 +104,9 @@ type epubAsset struct {
 	// Synthesized marks a cover image mdPress generated itself rather than one
 	// the book supplied.
 	Synthesized bool
+	// For a downloadable document the spine refers to its original bytes,
+	// with an XHTML fallback for readers that cannot display that file type.
+	FallbackID string
 }
 
 type epubAssetCollector struct {
@@ -478,8 +485,12 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	}
 
 	for _, asset := range chapterAssets {
-		fmt.Fprintf(&b, "    <item id=\"%s\" href=\"%s\" media-type=\"%s\"/>\n",
-			utils.EscapeXML(asset.ID), epubHref(asset.Filename), utils.EscapeXML(asset.MediaType))
+		fallback := ""
+		if asset.FallbackID != "" {
+			fallback = ` fallback="` + utils.EscapeXML(asset.FallbackID) + `"`
+		}
+		fmt.Fprintf(&b, "    <item id=\"%s\" href=\"%s\" media-type=\"%s\"%s/>\n",
+			utils.EscapeXML(asset.ID), epubHref(asset.Filename), utils.EscapeXML(asset.MediaType), fallback)
 	}
 	for _, asset := range katexAssets {
 		fmt.Fprintf(&b, "    <item id=\"%s\" href=\"%s\" media-type=\"%s\"/>\n",
@@ -504,6 +515,11 @@ func (g *EpubGenerator) generateOPF(chapters []EpubChapter, coverAsset *epubAsse
 	}
 	for i := range chapters {
 		fmt.Fprintf(&b, "    <itemref idref=\"ch%d\"/>\n", i)
+	}
+	for _, asset := range chapterAssets {
+		if asset.FallbackID != "" {
+			fmt.Fprintf(&b, "    <itemref idref=\"%s\" linear=\"no\"/>\n", utils.EscapeXML(asset.ID))
+		}
 	}
 	b.WriteString("  </spine>\n</package>\n")
 
@@ -1474,11 +1490,45 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 	// lets shared images referenced above a chapter's own directory (e.g.
 	// ../images from chapters in docs/) resolve inside the book and be packaged.
 	containBase := g.containmentBase(chapters)
+	downloads := make(map[string]string)
+	publish := func(f attachment.File) (string, error) {
+		if href, ok := downloads[f.Path]; ok {
+			return href, nil
+		}
+		id := fmt.Sprintf("download-%d", len(downloads)+1)
+		data, err := f.Bytes()
+		if err != nil {
+			return "", err
+		}
+		filename := path.Join("downloads", id+strings.ToLower(path.Ext(f.Name)))
+		fallbackID := id + "-description"
+		assets = append(assets,
+			&epubAsset{ID: id, Filename: filename, MediaType: f.MediaType, Data: data, FallbackID: fallbackID},
+			&epubAsset{ID: fallbackID, Filename: fallbackID + ".xhtml", MediaType: "application/xhtml+xml", Data: g.attachmentFallback(f, data, filename)},
+		)
+		href := (&url.URL{Path: filename}).EscapedPath()
+		downloads[f.Path] = href
+		return href, nil
+	}
 
 	for i := range chapters {
 		updated, chapterAssets, err := collectImageAssetsFromHTML(chapters[i].HTML, chapters[i].SourceDir, containBase, remoteTempDir, collector)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to collect EPUB assets for chapter %q: %w", chapters[i].Title, err)
+		}
+		if chapters[i].SourceDir != "" && containBase != "" {
+			absDir, err := filepath.Abs(chapters[i].SourceDir)
+			if err != nil {
+				return nil, nil, err
+			}
+			sourceDir, err := filepath.Rel(containBase, absDir)
+			if err != nil {
+				return nil, nil, err
+			}
+			updated, err = attachment.Rewrite(updated, containBase, sourceDir, "epub", publish)
+			if err != nil {
+				return nil, nil, fmt.Errorf("chapter %q: %w", chapters[i].Title, err)
+			}
 		}
 		chapters[i].HTML = updated
 		assets = append(assets, chapterAssets...)
@@ -1491,6 +1541,23 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 	}
 
 	return chapters, assets, nil
+}
+
+// EPUB readers are not required to render foreign documents such as PDFs
+// or CSVs. The original file travels in the archive, alongside a readable
+// fallback. Small text documents can also be read directly in this fallback.
+func (g *EpubGenerator) attachmentFallback(f attachment.File, data []byte, filename string) []byte {
+	location := "<code>" + utils.EscapeXML("OEBPS/"+filename) + "</code>"
+	body := "<p>To save the original file, open a copy of this EPUB as a ZIP archive and extract " + location + ".</p>"
+	if strings.HasPrefix(strings.ToLower(g.meta.Language), "zh") {
+		body = "<p>如需保存原文件，请将本书的副本作为 ZIP 压缩包打开，解压其中的 " + location + "。</p>"
+	}
+	if strings.HasPrefix(f.MediaType, "text/") && len(data) <= 64<<10 && utf8.Valid(data) {
+		var escaped bytes.Buffer
+		_ = xml.EscapeText(&escaped, data) // bytes.Buffer writes cannot fail
+		body += "<pre>" + escaped.String() + "</pre>"
+	}
+	return []byte(g.wrapXHTML(f.Name, body))
 }
 
 // containmentBase returns the directory that resolved relative image paths must
