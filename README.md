@@ -114,6 +114,8 @@ brew install --cask mdpress
 
 The current mdPress cask installs the command-line tool. Its install hook handles the downloaded binary’s quarantine attribute, so users do not have to sign it themselves. The publisher signs and notarizes a desktop app for public distribution. [View the cask definition](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
 
+If you received a desktop preview, follow the [macOS desktop preview guide](docs/manual/en/getting-started/installation.md#macos-desktop-preview) to verify and open it.
+
 ### Docker
 
 ```bash

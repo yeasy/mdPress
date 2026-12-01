@@ -58,6 +58,25 @@ mdpress --version
 
 当前 mdPress cask 安装的是命令行版。它的安装步骤会处理下载文件的隔离标记，使用者无需自行签名。公开分发的桌面应用仍由发布者完成 Developer ID 签名和 Apple 公证。[查看 cask 配置](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
 
+## macOS 桌面预览版
+
+桌面预览版需要 macOS 13 或更新版本。如果从维护者收到名为 `mdPress-macOS-preview.zip` 的包，先将它保存到「下载」，再在「终端」运行 `shasum -a 256 "$HOME/Downloads/mdPress-macOS-preview.zip"`，把显示的 SHA-256 与维护者提供的值核对一致，再解压并双击 `mdPress.app`。
+
+打开后点「试用示例书」，再点「导出」并选择保存位置。
+
+### 处理下载隔离
+
+在自己的 Mac 上尝试打开可信的预览版后，可以在「系统设置 → 隐私与安全性」选择「仍要打开」（如果该选项出现）。如果文件校验不符或 macOS 报告文件已损坏，请重新向维护者取得一份包。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
+
+确认试用包来源和完整性后，也可以在「终端」里只移除这个应用的隔离标记。以下示例假设应用已经解压到「下载」：
+
+```bash
+xattr -dr com.apple.quarantine "$HOME/Downloads/mdPress.app"
+open "$HOME/Downloads/mdPress.app"
+```
+
+应用放在别处时，在终端中输入第一行里的 `xattr -dr com.apple.quarantine`，加一个空格，再把访达中的 `mdPress.app` 拖进终端并按回车，最后双击应用。这个操作作用于本机的这一份应用。浏览器下载到另一台 Mac 时，可能重新添加隔离标记。[Apple 对下载隔离的说明](https://developer.apple.com/forums/thread/813858)
+
 ## Docker
 
 ```bash

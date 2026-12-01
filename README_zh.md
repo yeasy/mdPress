@@ -114,6 +114,8 @@ brew install --cask mdpress
 
 当前 mdPress cask 安装的是命令行版。它的安装步骤会处理下载文件的隔离标记，使用者无需自行签名。公开分发的桌面应用仍由发布者完成 Developer ID 签名和 Apple 公证。[查看 cask 配置](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
 
+收到桌面试用包后，可按[桌面预览版指南](docs/manual/zh/getting-started/installation.md#macos-桌面预览版)核对并打开应用。
+
 ### Docker
 
 ```bash

@@ -57,6 +57,25 @@ brew install --cask mdpress
 
 The current mdPress cask installs the command-line tool. Its install hook handles the downloaded binary’s quarantine attribute, so users do not have to sign it themselves. The publisher signs and notarizes a desktop app for public distribution. [View the cask definition](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
 
+## macOS desktop preview
+
+The desktop preview requires macOS 13 or later. If a maintainer sends you `mdPress-macOS-preview.zip`, save it to **Downloads** and run `shasum -a 256 "$HOME/Downloads/mdPress-macOS-preview.zip"` in Terminal and compare the result with the maintainer’s SHA-256. If they match, extract the ZIP and double-click `mdPress.app`.
+
+Choose **Try Sample Book**, then **Export**, and pick where to save the result.
+
+### Handle download quarantine
+
+After trying to open a trusted preview on your own Mac, open **System Settings → Privacy & Security** and choose **Open Anyway** if it appears. If the checksum differs or macOS reports that the file is damaged, get a fresh copy from the maintainer. [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
+
+Once you have verified the preview’s source and integrity, you can also use Terminal to remove quarantine from this app alone. This example assumes you extracted the app into **Downloads**:
+
+```bash
+xattr -dr com.apple.quarantine "$HOME/Downloads/mdPress.app"
+open "$HOME/Downloads/mdPress.app"
+```
+
+For another location, type `xattr -dr com.apple.quarantine` followed by a space, drag `mdPress.app` from Finder into Terminal, press Return, and double-click the app. This changes the local copy. A browser can add the quarantine attribute when someone downloads the app on another Mac. [Apple’s explanation of download quarantine](https://developer.apple.com/forums/thread/813858)
+
 ## Docker
 
 ```bash
