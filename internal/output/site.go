@@ -262,14 +262,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// <img> tag and is discarded either way).
 	extracted := make([]string, len(flatPages))
 	for i, page := range flatPages {
-		pageContent, err := assets.Extract(page.Content, page.Filename)
+		pageContent, err := assets.pageContent(page, page.Filename, g.BookRoot)
 		if err != nil {
 			return err
 		}
-		// Images the pipeline left as authored paths (the site does not need
-		// them inlined) are published here, resolved against the chapter that
-		// wrote them and contained within the project.
-		pageContent = assets.ExtractLocalFiles(pageContent, page.Filename, g.BookRoot, chapterSourceDir(page))
 		// Formulas are left out of the search index: KaTeX markup is the
 		// glyphs, a MathML twin and the LaTeX source, none of it words.
 		extracted[i] = stripKaTeX(pageContent)
@@ -352,11 +348,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		// index.html repeats the first chapter, so its images need extracting
 		// relative to the site root as well (the assets are already written;
 		// this only rewrites the references).
-		firstContent, err := assets.Extract(firstPage.Content, "index.html")
+		firstContent, err := assets.pageContent(firstPage, "index.html", g.BookRoot)
 		if err != nil {
 			return err
 		}
-		firstContent = assets.ExtractLocalFiles(firstContent, "index.html", g.BookRoot, chapterSourceDir(firstPage))
 		// index.html shows the first chapter content with the sidebar active on
 		// that chapter.  The "previous" nav link is omitted; "next" points to
 		// the second page when it exists.

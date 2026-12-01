@@ -80,6 +80,19 @@ Two `output` config fields extend the site:
 - `edit_base`: a base URL such as `https://github.com/user/repo/edit/main/`. When
   set, every chapter page gets an "Edit this page" link.
 
+## Downloadable attachments
+
+A chapter can link to a document with ordinary Markdown, for example `[Incident checklist](../assets/checklist.csv)`. Paths are relative to the chapter. If both the book and its `static/` directory supply the same resolved path, the published copy in `static/` takes precedence. GitBook’s `.gitbook/assets/` directory is also supported.
+
+| Output | What the reader receives |
+| --- | --- |
+| Site | The linked document is copied with the site. Downloads supplied in `static/` keep their public paths. Links such as `manual.pdf#page=2` retain their fragment. |
+| Single-file HTML | The file is embedded and downloads with its original name, even when the HTML is opened offline. |
+| EPUB | The original is packaged with a readable fallback for reading systems that cannot display its format. The fallback gives the file’s location in the EPUB archive and shows the contents of small UTF-8 text attachments. |
+| PDF or Typst PDF | Use an HTTPS link for attachments that PDF readers should be able to download. |
+
+Portable attachments support CSV, TSV, TXT, PDF, ZIP, DOCX, XLSX, PPTX, ODT, ODS and ODP. HTML and EPUB can embed up to 50 MiB per file. For larger or other file types, link to an HTTPS download. Sites can serve other file types and larger files directly from `static/`. Run `mdpress validate --strict` to check the source files and `mdpress build --format site,html,epub` to verify delivery in those formats.
+
 ## PDF Options
 
 By default the PDF footer is a centered page number and there is no header; customize

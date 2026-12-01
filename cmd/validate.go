@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
@@ -705,6 +706,12 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 	// and the link check then reported live anchors as dead.
 	chapters := newChapterParser(cfg, nil, nil)
 	headingIDs = make(map[string]map[string]struct{})
+	attachmentFormat := "site"
+	if containsBuildFormat(cfg.Output.Formats, "epub") {
+		attachmentFormat = "epub"
+	} else if containsBuildFormat(cfg.Output.Formats, "html") {
+		attachmentFormat = "html"
+	}
 	plantUMLDiagrams := 0
 	diagrams := newMermaidValidator()
 	defer diagrams.close()
@@ -715,6 +722,9 @@ func validateChapterContentAndSequence(cfg *config.BookConfig) (issues []string,
 			return issues, warnings, headingIDs, loadErr
 		}
 		htmlContent, headings, diagnostics := doc.HTML, doc.Headings, doc.Diagnostics
+		if _, err := attachment.Rewrite(htmlContent, cfg.BaseDir(), filepath.Dir(flat.Def.File), attachmentFormat, nil); err != nil {
+			issues = append(issues, fmt.Sprintf("%s: %v", flat.Def.File, err))
+		}
 
 		ids := make(map[string]struct{}, len(headings))
 		for _, h := range headings {

@@ -76,6 +76,19 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 - `edit_base`：形如 `https://github.com/user/repo/edit/main/` 的基础 URL。
   设置后每个章节页面都会带一个“编辑此页”链接。
 
+## 可下载附件
+
+章节可用普通 Markdown 链接引用文件，例如 `[应急核对表](../assets/checklist.csv)`。相对路径以章节所在目录为准。如果书稿目录和 `static/` 下有相同的相对路径，优先使用 `static/` 中的发布版本。也支持 GitBook 的 `.gitbook/assets/` 目录。
+
+| 产物 | 读者如何获取附件 |
+| --- | --- |
+| 站点 | 附件随站点一起发布，`static/` 中的文件保留公开路径。`manual.pdf#page=2` 等链接保留页码片段。 |
+| 单文件 HTML | 附件嵌入 HTML，离线打开也可按原文件名下载。 |
+| EPUB | 电子书包含附件原件。若阅读器无法显示该格式，备用页面会给出原件在 EPUB 压缩包内的位置，并可显示较小 UTF-8 文本附件的内容。 |
+| PDF 或 Typst PDF | 需要让 PDF 读者下载附件时，请使用 HTTPS 链接。 |
+
+可嵌入的附件格式有 CSV、TSV、TXT、PDF、ZIP、DOCX、XLSX、PPTX、ODT、ODS 和 ODP。HTML 和 EPUB 每份附件最多可嵌入 50 MiB。更大文件或其他格式可使用 HTTPS 下载链接。站点也能通过 `static/` 发布其他类型或更大的文件。运行 `mdpress validate --strict` 检查源文件，再用 `mdpress build --format site,html,epub` 验证实际发布格式。
+
 ## PDF 选项
 
 默认情况下 PDF 页脚是居中页码，且没有页眉；可通过 `style.header`/`style.footer`

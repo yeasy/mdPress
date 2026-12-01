@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -122,13 +124,14 @@ var dataURIExtensions = map[string]string{
 // assetExtractor writes embedded images to disk, deduplicating by content so
 // an image used on several pages (or repeated on the homepage) is stored once.
 type assetExtractor struct {
+	downloads map[string]string // resolved source to site path, for this build only
 	outputDir string
 	// names maps content hash to the written file's name.
 	names map[string]string
 }
 
 func newAssetExtractor(outputDir string) *assetExtractor {
-	return &assetExtractor{outputDir: outputDir, names: map[string]string{}}
+	return &assetExtractor{outputDir: outputDir, names: map[string]string{}, downloads: map[string]string{}}
 }
 
 // Extract rewrites every base64 image in html to a file reference, relative to
@@ -257,6 +260,82 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 		}
 		return `<img` + prefix + `src="` + relativeSiteHref(pageFilename, siteAssetDir+"/"+name) + `"` + suffix + `>`
 	})
+}
+
+// pageContent publishes a chapter's images and downloads, resolving its source
+// paths independently from the page URL (the home page repeats chapter one).
+func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (string, error) {
+	body, err := a.Extract(page.Content, pageName)
+	if err != nil {
+		return "", err
+	}
+	dir := chapterSourceDir(page)
+	body = a.ExtractLocalFiles(body, pageName, root, dir)
+	body, err = attachment.Rewrite(body, root, dir, "site", func(f attachment.File) (string, error) {
+		return a.publishAttachment(f, pageName)
+	})
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", page.SourcePath, err)
+	}
+	return body, nil
+}
+
+// publishAttachment keeps static/ URLs stable and puts explicitly linked project
+// files under a content-addressed directory, separate from authored site files.
+func (a *assetExtractor) publishAttachment(f attachment.File, page string) (string, error) {
+	target, ok := a.downloads[f.Path]
+	if !ok {
+		var err error
+		target, err = a.storeAttachment(f)
+		if err != nil {
+			return "", err
+		}
+		a.downloads[f.Path] = target
+	}
+	href := (&url.URL{Path: relativeSiteHref(page, target)}).EscapedPath()
+	return href + f.Suffix, nil
+}
+
+func (a *assetExtractor) storeAttachment(f attachment.File) (string, error) {
+	target, isStatic := strings.CutPrefix(f.Path, staticSourceDir+"/")
+	if isStatic {
+		// copyStaticDir skips symlinks. If this was a permitted source
+		// symlink, publish it in the same way as any other explicit link.
+		isStatic = utils.FileExists(filepath.Join(a.outputDir, filepath.FromSlash(target)))
+	}
+	if !isStatic {
+		source, err := f.Open()
+		if err != nil {
+			return "", err
+		}
+		defer source.Close() //nolint:errcheck
+		temp, err := os.CreateTemp(a.outputDir, ".download-*")
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(temp.Name()) //nolint:errcheck
+		digest := sha256.New()
+		_, copyErr := io.Copy(io.MultiWriter(temp, digest), source)
+		closeErr := temp.Close()
+		if err := errors.Join(copyErr, closeErr); err != nil {
+			return "", err
+		}
+		target = path.Join(siteAssetDir, "downloads", hex.EncodeToString(digest.Sum(nil)[:8]), f.Name)
+		dest, err := utils.SafeJoin(a.outputDir, filepath.FromSlash(target))
+		if err != nil {
+			return "", err
+		}
+		if err := utils.EnsureDir(filepath.Dir(dest)); err != nil {
+			return "", err
+		}
+		if err := os.Chmod(temp.Name(), 0o644); err != nil { //nolint:gosec // Generated public download.
+			return "", err
+		}
+		if err := os.Rename(temp.Name(), dest); err != nil {
+			return "", err
+		}
+	}
+	return target, nil
 }
 
 // write stores one asset under the output directory's asset folder.
