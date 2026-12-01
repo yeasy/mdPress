@@ -54,6 +54,18 @@ var siteLayoutOverridesCSS string
 //go:embed assets/site.js
 var siteScriptFile string
 
+//go:embed assets/reader.js
+var readerShellJS string
+
+//go:embed assets/reader_notes.js
+var readerNotesJS string
+
+//go:embed assets/reader_ask.js
+var readerAskJS string
+
+//go:embed assets/reader.css
+var readerCSS string
+
 // The template files end with a newline like any text file; the rendered pages
 // do not.
 var (
@@ -65,13 +77,13 @@ var (
 // single-file HTML and with its CDN placeholders resolved, written once per
 // build to assets/mdpress-<hash>.js. It carries no per-page state; it reads
 // __mdpressPage, which each page sets inline just before loading it.
-var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile)
+var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" + readerShellJS + "\n" + readerNotesJS + "\n" + readerAskJS
 
 // siteStylesheet assembles the single stylesheet every page links to: the
 // styles shared with the other outputs, the site's own, the theme, and the
 // layout rules that must outrank the theme.
 func siteStylesheet(themeCSS string) string {
-	return webassets.ContentCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS
+	return webassets.ContentCSS() + siteBaseCSS + themeCSS + "\n" + siteLayoutOverridesCSS + "\n" + readerCSS
 }
 
 // sharedSiteAssets holds the site-root-relative paths of the stylesheet and

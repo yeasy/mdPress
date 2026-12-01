@@ -80,6 +80,20 @@ Two `output` config fields extend the site:
 - `edit_base`: a base URL such as `https://github.com/user/repo/edit/main/`. When
   set, every chapter page gets an "Edit this page" link.
 
+### Reading tools
+
+Open the generated site over HTTP, for example with `mdpress serve --open`. Select text within a paragraph to highlight it or add a note. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown.
+
+These records are kept in this browser for this book and version. Export them before clearing the site's browser storage.
+
+**Ask the book** is optional. Each reader can connect a local Ollama model. The author's publishing machine needs no model. To try it:
+
+1. Start Ollama on the computer running your browser. The Ollama desktop app starts the service, or you can run `ollama serve` from a terminal. The reader connects to `http://127.0.0.1:11434`.
+2. Download a text model, for example with `ollama pull gemma3:1b`. In **Reading settings**, select **Find local models**, choose the installed model, then select **Enable local answers**. Use an Ollama release that supports the `:local` model selector. [Example model](https://ollama.com/library/gemma3:1b)
+3. Ask a question about the book or select a passage to ask about it. The browser sends your question and relevant excerpts to Ollama. Use the source links to check the answer in context, then return to the answer to continue.
+
+If Ollama is running but the browser blocks the connection from a hosted book, add that site's exact origin (for example `https://docs.example.org`) to `OLLAMA_ORIGINS` in Ollama's environment, then restart Ollama. The protocol and port are part of the origin. Browser permissions for local network access may also apply. [Ollama configuration](https://docs.ollama.com/faq#how-can-i-allow-additional-web-origins-to-access-ollama)
+
 ## Downloadable attachments
 
 A chapter can link to a document with ordinary Markdown, for example `[Incident checklist](../assets/checklist.csv)`. Paths are relative to the chapter. If both the book and its `static/` directory supply the same resolved path, the published copy in `static/` takes precedence. GitBook’s `.gitbook/assets/` directory is also supported.

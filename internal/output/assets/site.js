@@ -4,7 +4,9 @@
   }
 
   (function() {
-    var stored = localStorage.getItem('mdpress-theme');
+    // Storage may be disabled even when the reader can open the site.
+    var stored;
+    try { stored = localStorage.getItem('mdpress-theme'); } catch (e) {}
     var prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
 
     // Dark mode is data-theme="dark" on <html>, the convention the
@@ -41,11 +43,11 @@
     }
 
     function setTheme(mode) {
-      if (mode === 'system') {
-        localStorage.removeItem('mdpress-theme');
-      } else {
-        localStorage.setItem('mdpress-theme', mode);
-      }
+      stored = mode === 'system' ? null : mode;
+      try {
+        if (stored) localStorage.setItem('mdpress-theme', stored);
+        else localStorage.removeItem('mdpress-theme');
+      } catch (e) {}
       applyTheme(mode);
       updateToggleButtons(mode);
     }
@@ -66,8 +68,7 @@
 
     // Listen for system preference changes when in system mode
     prefersDark.addEventListener('change', function() {
-      var current = localStorage.getItem('mdpress-theme');
-      if (!current) applyTheme('system');
+      if (!stored) applyTheme('system');
     });
 
     // Set up toggle buttons after DOM is ready
@@ -778,6 +779,7 @@
       window.history.replaceState({ path: targetURL.pathname }, '', targetURL.pathname + targetURL.search + targetURL.hash);
     }
 
+    document.dispatchEvent(new Event('reader-page-change'));
     if (options.hash) {
       scrollToHashTarget(options.hash, false);
     } else if (options.restoreScroll === true) {
@@ -905,7 +907,13 @@
     var targetURL = new URL(window.location.href);
     return fetchPagePayload(targetURL)
       .then(function(payload) {
+        var oldEdition = mainContent.querySelector('[data-reader-version]')?.dataset.readerVersion;
         mainContent.innerHTML = payload.contentHTML;
+        if (oldEdition !== mainContent.querySelector('[data-reader-version]')?.dataset.readerVersion) {
+          location.reload();
+          return;
+        }
+        document.dispatchEvent(new Event('reader-book-rebuild'));
         document.title = payload.title;
         var breadcrumbNav = document.querySelector('.page-breadcrumb');
         if (breadcrumbNav && payload.breadcrumbHTML) {
@@ -918,6 +926,7 @@
         setupHeadingObserver();
         updateActiveNavigation();
         ensureMermaid();
+        document.dispatchEvent(new Event('reader-page-change'));
         // Restore scroll position so the reader stays where they were.
         window.scrollTo({ top: savedScroll, behavior: 'auto' });
       })
@@ -1122,7 +1131,8 @@
     var minW = 200, maxW = Math.floor(window.innerWidth * 0.5);
 
     // Restore saved width
-    var saved = localStorage.getItem(sidebarWidthKey);
+    var saved;
+    try { saved = localStorage.getItem(sidebarWidthKey); } catch (e) {}
     if (saved) {
       var w = parseInt(saved, 10);
       if (w >= minW && w <= maxW) {
@@ -1143,7 +1153,7 @@
       handle.classList.remove('active');
       document.body.classList.remove('sidebar-resizing');
       var finalW = parseInt(sidebar.style.width, 10);
-      if (finalW) localStorage.setItem(sidebarWidthKey, finalW);
+      try { if (finalW) localStorage.setItem(sidebarWidthKey, finalW); } catch (e) {}
     }
     handle.addEventListener('mousedown', function(e) {
       e.preventDefault();
@@ -1159,7 +1169,7 @@
     handle.addEventListener('dblclick', function() {
       sidebar.style.width = '';
       document.documentElement.style.setProperty('--sidebar-width', '280px');
-      localStorage.removeItem(sidebarWidthKey);
+      try { localStorage.removeItem(sidebarWidthKey); } catch (e) {}
     });
   })();
 
@@ -1217,6 +1227,9 @@
         throw err;
       });
     }
+
+    window.__loadSearchIndex = loadIndex;
+    document.addEventListener('reader-book-rebuild', function() { searchIndex = null; searchIndexError = null; });
 
     // Whether the page was opened straight off disk. The search index cannot be
     // fetched from a file:// page, so the failure message names the fix.

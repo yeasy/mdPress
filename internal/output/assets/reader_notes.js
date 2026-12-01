@@ -1,0 +1,430 @@
+// Reader annotations live in the browser, one storage entry per mark or bookmark.
+// Separate keys let different tabs annotate the same book without replacing each other's notes.
+(function () {
+  'use strict';
+
+  function init() {
+    const reader = window.mdpressReader;
+    if (!reader || !reader.article || window.mdpressNotes) return;
+    const t = (en, zh) => reader.t(en, zh);
+    let prefix;
+    const items = new Map(), drafts = new Map();
+    const excluded = '.page-meta,.page-nav,.build-meta,nav,aside,pre,form,[aria-hidden="true"]';
+    const interactive = 'a,button,input,select,textarea,summary,[contenteditable="true"]';
+    const widgets = 'script,style,svg,math,.katex,button,input,select,textarea,[contenteditable="true"]';
+    let paragraphs = [], selected = null, frame = 0, volatile = false, reading = null;
+
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+    function button(text, action, cls = 'reader-secondary') {
+      const node = el('button', cls, text);
+      node.type = 'button'; node.addEventListener('click', action);
+      return node;
+    }
+    function safeURL(raw) {
+      if (typeof raw !== 'string' || !raw) return null;
+      try {
+        const u = new URL(raw, location.href);
+        if (['http:', 'https:', 'file:'].includes(u.protocol) && u.origin === location.origin && u.protocol === location.protocol) return u;
+      } catch { /* Invalid or obsolete record. */ }
+      return null;
+    }
+    function decode(id, raw) {
+      try {
+        const i = JSON.parse(raw);
+        if (i && i.id === id && typeof i.chapter === 'string' && typeof i.title === 'string' &&
+            typeof i.url === 'string' && safeURL(i.url) &&
+            (i.type === 'bookmark' || (i.type === 'mark' && typeof i.quote === 'string' && i.quote &&
+             typeof i.body === 'string' && Number.isInteger(i.paragraph) && Number.isInteger(i.start)))) return i;
+      } catch { /* One malformed entry must not discard the rest. */ }
+      return null;
+    }
+    function loadEdition() {
+      const scope = 'mdpress:reader-notes:v1:' + encodeURIComponent(reader.bookId) + ':' + encodeURIComponent(reader.version || '') + ':';
+      if (prefix === scope) return;
+      const switching = prefix !== undefined;
+      prefix = scope; items.clear(); drafts.clear(); volatile = false;
+      try {
+        for (let n = 0; n < localStorage.length; n++) {
+          const key = localStorage.key(n);
+          if (!key?.startsWith(prefix)) continue;
+          const item = decode(key.slice(prefix.length), localStorage.getItem(key));
+          if (item) items.set(item.id, item);
+        }
+      } catch { volatile = true; }
+      if (switching) document.dispatchEvent(new CustomEvent('reader-notes-change'));
+    }
+    function persist(item, remove, message) {
+      if (remove) items.delete(item.id); else items.set(item.id, item);
+      try {
+        if (remove) localStorage.removeItem(prefix + item.id);
+        else localStorage.setItem(prefix + item.id, JSON.stringify(item));
+      } catch { volatile = true; }
+      reader.notify(volatile ? t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。') : message);
+      document.dispatchEvent(new CustomEvent('reader-notes-change'));
+    }
+    function sourceInfo() {
+      return {chapter: reader.chapterId, title: reader.chapterTitle, order: Number(reader.chapterNumber) || 0,
+        url: new URL(reader.chapterUrl || location.href, location.href).href};
+    }
+    function marks() {
+      return Array.from(items.values()).filter(i => i.type === 'mark').sort((a,b) =>
+        a.order - b.order || a.chapter.localeCompare(b.chapter) || a.paragraph - b.paragraph || a.start - b.start);
+    }
+    // Prefer the recorded position. A shifted paragraph can be recovered from a
+    // unique quote, but an ambiguous match is never presented as the original.
+    function offsetIn(p, i) {
+      const text = p.textContent;
+      if (text.slice(i.start, i.start + i.quote.length) === i.quote) return i.start;
+      const pos = text.indexOf(i.quote);
+      return pos >= 0 && text.indexOf(i.quote, pos + 1) === -1 ? pos : -1;
+    }
+    function locate(i) {
+      if (i.chapter !== reader.chapterId) return null;
+      let p = paragraphs[i.paragraph];
+      if (!p || offsetIn(p, i) < 0) {
+        const matches = paragraphs.filter(n => n.textContent.includes(i.quote));
+        if (matches.length !== 1) return null;
+        p = matches[0];
+      }
+      const start = offsetIn(p, i);
+      return start < 0 ? null : {p, start, end: start + i.quote.length};
+    }
+    function listFor(p) {
+      return Array.from(items.values()).filter(i => i.type === 'mark' && i.chapter === reader.chapterId)
+        .map(item => ({item, span: locate(item)})).filter(x => x.span?.p === p)
+        .sort((a,b) => a.span.start - b.span.start);
+    }
+
+    function render(p, entries) {
+      // Only unwrap our own nodes. Authored links, emphasis, inline code and
+      // event handlers stay attached to their original DOM elements.
+      for (const mark of p.querySelectorAll('mark.reader-mark[data-reader-note]')) mark.replaceWith(...mark.childNodes);
+      p.normalize();
+      if (p.nextElementSibling?.matches('button.reader-margin-note[data-reader-generated]')) p.nextElementSibling.remove();
+      if (!entries.length) return;
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+      let offset = 0;
+      const accessible = new Set();
+      for (const node of nodes) {
+        const value = node.data, end = offset + value.length;
+        const hits = entries.filter(x => x.span.start < end && x.span.end > offset);
+        if (hits.length && !node.parentElement.closest(widgets)) {
+          const frag = document.createDocumentFragment(); let cursor = 0;
+          for (const {item, span} of hits) {
+            const from = Math.max(cursor, 0, span.start - offset), to = Math.min(value.length, span.end - offset);
+            if (to <= from) continue;
+            frag.append(value.slice(cursor, from));
+            const mark = el('mark', 'reader-mark' + (item.body ? ' has-note' : ''), value.slice(from, to));
+            mark.dataset.readerNote = item.id;
+            // A link inside a highlighted passage still navigates to its target.
+            if (!node.parentElement.closest(interactive)) {
+              mark.setAttribute('role', 'button');
+              mark.setAttribute('aria-label', (item.body ? t('Open note: ', '打开旁注：') : t('Open highlight: ', '打开高亮：')) + item.quote);
+              mark.tabIndex = accessible.has(item.id) ? -1 : 0; accessible.add(item.id);
+            }
+            frag.append(mark); cursor = to;
+          }
+          frag.append(value.slice(cursor)); node.replaceWith(frag);
+        }
+        offset = end;
+      }
+      const annotated = entries.map(x => x.item).filter(i => i.body);
+      if (annotated.length) {
+        const margin = button(t('Notes · ', '旁注 · ') + annotated.length,
+          () => annotated.length === 1 ? detail(annotated[0]) : list(annotated), 'reader-margin-note');
+        margin.dataset.readerGenerated = ''; p.after(margin);
+      }
+    }
+    function updateParagraph(item) {
+      const target = locate(item);
+      if (target) render(target.p, listFor(target.p));
+    }
+
+    // A selection is saved as text offsets before focus moves to the toolbar.
+    const tools = el('div', 'reader-selection-tools');
+    tools.setAttribute('role', 'toolbar'); tools.setAttribute('aria-label', t('Selected text', '选段操作')); tools.hidden = true;
+    for (const [action, label] of [['highlight', t('Highlight', '高亮')], ['note', t('Add note', '写旁注')], ['ask', t('Ask about this', '问这段')]]) {
+      const b = button(label, () => act(action), 'reader-selection-action'); b.dataset.action = action; tools.append(b);
+    }
+    const askButton = tools.querySelector('[data-action="ask"]');
+    function aiChanged() { askButton.hidden = !reader.aiEnabled(); }
+    aiChanged(); document.body.append(tools);
+    function hide() { tools.hidden = true; selected = null; }
+    function clear() { hide(); window.getSelection()?.removeAllRanges(); }
+    function capture() {
+      const sel = window.getSelection();
+      if (!sel?.rangeCount || sel.isCollapsed) { if (!tools.contains(document.activeElement)) hide(); return; }
+      const range = sel.getRangeAt(0);
+      const block = n => (n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement)?.closest('p');
+      const p = block(range.startContainer), end = block(range.endContainer);
+      if (!p || !end || !paragraphs.includes(p) || !paragraphs.includes(end)) { hide(); return; }
+      const rect = range.getBoundingClientRect();
+      if (!rect.height || rect.bottom < 0 || rect.top > innerHeight) { hide(); return; }
+      if (p !== end || Array.from(p.querySelectorAll(widgets)).some(n => range.intersectsNode(n))) selected = {unsupported:true};
+      else {
+        const before = document.createRange(); before.selectNodeContents(p); before.setEnd(range.startContainer, range.startOffset);
+        const raw = range.toString(), quote = raw.trim();
+        if (!quote) { hide(); return; }
+        const heading = reader.headingFor(p);
+        selected = {...sourceInfo(), paragraph: paragraphs.indexOf(p), start: before.toString().length + raw.indexOf(quote),
+          heading: heading?.label || '', sectionUrl: safeURL(heading?.url)?.href || '', quote};
+      }
+      aiChanged(); tools.hidden = false;
+      const width = tools.offsetWidth, height = tools.offsetHeight;
+      tools.style.left = Math.max(6, Math.min(innerWidth - width - 6, rect.left + (rect.width - width) / 2)) + 'px';
+      tools.style.top = Math.max(6, rect.top > height + 8 ? rect.top - height - 6 : Math.min(innerHeight - height - 6, rect.bottom + 6)) + 'px';
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; capture(); }); }
+    function act(action) {
+      const target = selected; clear(); if (!target) return;
+      if (target.unsupported) { reader.notify(t('Select ordinary text within one paragraph.', '请在同一段中选择正文文字。')); return; }
+      const p = paragraphs[target.paragraph];
+      if (action === 'ask') { if (reader.aiEnabled()) reader.ask(target.quote, p); return; }
+      const existing = listFor(p).find(x => x.span.start < target.start + target.quote.length && x.span.end > target.start);
+      if (existing) {
+        if (existing.span.start === target.start && existing.item.quote === target.quote) {
+          if (action === 'note') edit(existing.item); else detail(existing.item);
+        } else reader.notify(t('The selection overlaps an existing mark. Open that mark or select a separate passage.', '选区与已有标记部分重叠。可打开原标记，或另选一段文字。'));
+        return;
+      }
+      const id = 'n-' + (window.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
+      const i = {...target, id, type:'mark', body:''};
+      if (action === 'note') edit(i);
+      else { persist(i, false, t('Highlight saved.', '高亮已保存。')); updateParagraph(i); }
+    }
+
+    function locationLabel(i) { return i.heading && i.heading !== i.title ? i.title + ' · ' + i.heading : i.title; }
+    function quote(i) { return el('blockquote', 'reader-note-quote', i.quote); }
+    function edit(i) {
+      const pending = Array.from(drafts.values()).find(d => d.item.chapter === i.chapter &&
+        d.item.paragraph === i.paragraph && d.item.start === i.start && d.item.quote === i.quote);
+      if (pending) i = pending.item;
+      const panel = reader.openPanel(t('Write a note', '写旁注'));
+      const field = el('textarea', 'reader-note-input');
+      field.id = 'mdpress-reader-note-text'; field.rows = 5; field.value = pending?.body ?? i.body;
+      const label = el('label', 'reader-note-label', t('Your note', '我的旁注')); label.htmlFor = field.id;
+      const submit = button(t('Save note', '保存旁注'), () => {
+        const body = field.value.trim(); if (!body) return;
+        i.body = body; drafts.delete(i.id); persist(i, false, t('Note saved.', '旁注已保存。')); updateParagraph(i); detail(i);
+      }, 'reader-primary');
+      submit.disabled = !field.value.trim();
+      field.addEventListener('input', () => {
+        submit.disabled = !field.value.trim();
+        if (field.value !== i.body && field.value.trim()) drafts.set(i.id, {item:i, body:field.value});
+        else drafts.delete(i.id);
+      });
+      field.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submit.click(); } });
+      panel.append(el('p','reader-note-meta',locationLabel(i)), quote(i), label, field, submit); field.focus();
+    }
+    function detail(i) {
+      const panel = reader.openPanel(i.body ? t('Note', '旁注') : t('Highlight', '高亮'));
+      const actions = el('div','reader-note-actions');
+      panel.append(el('p','reader-note-meta',locationLabel(i)), quote(i));
+      if (i.body) panel.append(el('p','reader-note-body',i.body));
+      actions.append(button(t('Go to passage', '回到原文'), () => jump(i), 'reader-primary'),
+        button(i.body ? t('Edit note', '编辑旁注') : t('Add note', '写旁注'), () => edit(i)),
+        button(t('Delete mark', '删除标记'), () => {
+          const place = locate(i); drafts.delete(i.id); persist(i, true, t('Mark deleted.', '标记已删除。'));
+          if (place) render(place.p, listFor(place.p)); if (reading === i.id) stopReading(); list();
+        }, 'reader-text-action'));
+      panel.append(actions);
+    }
+    function bookmarkID() { return 'b-' + reader.chapterId; }
+    function isBookmarked() { return items.has(bookmarkID()); }
+    function bookmark() {
+      const active = isBookmarked();
+      persist({...sourceInfo(), id:bookmarkID(), type:'bookmark'}, active,
+        active ? t('Bookmark removed.', '已取消本章收藏。') : t('Chapter bookmarked.', '已收藏本章。'));
+      return !active;
+    }
+
+    const bar = el('div','reader-reread-bar');
+    bar.setAttribute('role','region'); bar.setAttribute('aria-label',t('Reread highlights','沿划线重读')); bar.hidden = true;
+    const previous = button(t('Previous','上一条'), () => step(-1)), next = button(t('Next','下一条'), () => step(1));
+    const progress = el('span','reader-reread-progress'); progress.setAttribute('aria-live','polite');
+    bar.append(previous, progress, next, button(t('Finish','结束重读'), () => stopReading(true))); document.body.append(bar);
+    function step(delta) {
+      const sequence = marks(), index = sequence.findIndex(i => i.id === reading);
+      if (index >= 0 && sequence[index + delta]) jump(sequence[index + delta], true);
+    }
+    function stopReading(focusPassage = false) {
+      const last = reading; reading = null; bar.hidden = true;
+      if (location.hash.startsWith('#mdpress-reread-')) history.replaceState(history.state, '', location.pathname + location.search);
+      if (focusPassage && last) focusMark(items.get(last));
+    }
+    function focusMark(i) {
+      if (!i) return;
+      const place = locate(i);
+      if (!place) { reader.notify(t('The passage has moved. Its quotation is still in My notes.', '原文位置已变动，摘录仍保存在「我的笔记」中。')); return; }
+      const mark = Array.from(place.p.querySelectorAll('mark.reader-mark')).find(n => n.dataset.readerNote === i.id);
+      const target = mark || place.p;
+      if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+      target.focus({preventScroll:true}); target.scrollIntoView({block:'center', behavior:'instant'});
+    }
+    function land(i, reread) {
+      reading = reread ? i.id : null; bar.hidden = !reread;
+      if (reread) {
+        const sequence = marks(), index = sequence.findIndex(x => x.id === i.id);
+        previous.disabled = index <= 0; next.disabled = index === sequence.length - 1;
+        progress.textContent = t('Highlight ', '划线 ') + (index + 1) + ' / ' + sequence.length;
+      }
+      requestAnimationFrame(() => focusMark(i));
+    }
+    function jump(i, reread = false) {
+      const url = safeURL(i.url); if (!url) return;
+      url.hash = (reread ? 'mdpress-reread-' : 'mdpress-mark-') + i.id;
+      reader.closePanel(); clear();
+      if (i.chapter !== reader.chapterId) { location.assign(url); return; }
+      if (location.hash !== url.hash) history.pushState(history.state, '', url.hash);
+      land(i, reread);
+    }
+    function readHash() {
+      const match = /^#mdpress-(reread|mark)-(n-[\w-]+)$/.exec(location.hash);
+      const i = match && items.get(match[2]);
+      if (i && i.chapter === reader.chapterId) land(i, match[1] === 'reread');
+      else { reading = null; bar.hidden = true; }
+    }
+    function exportMarkdown() {
+      const escape = s => String(s).replace(/[\\`*_\[\]<>#!|]/g, '\\$&');
+      const heading = t('My notes', '我的笔记');
+      const lines = ['# ' + heading, ''];
+      for (const i of Array.from(items.values()).sort((a,b) => a.order - b.order || (a.paragraph ?? -1) - (b.paragraph ?? -1) || (a.start || 0) - (b.start || 0))) {
+        const url = safeURL(i.sectionUrl) || safeURL(i.url);
+        const type = i.type === 'bookmark' ? t('Chapter bookmark','章节收藏') : i.body ? t('Note','旁注') : t('Highlight','高亮');
+        lines.push('## ' + type + ' · ' + escape(locationLabel(i)).replace(/\s+/g, ' '), '');
+        if (i.quote) lines.push(...i.quote.split(/\r?\n/).map(line => '> ' + escape(line)), '');
+        if (i.body) lines.push(escape(i.body), '');
+        if (url) lines.push('[' + t('Source','原文位置') + '](<' + url.href + '>)', '');
+      }
+      const blob = new Blob([lines.join('\n')], {type:'text/markdown;charset=utf-8'});
+      const href = URL.createObjectURL(blob), link = el('a');
+      link.download = 'mdpress-notes.md'; link.href = href; document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    }
+    function list(subset) {
+      clear();
+      const all = !Array.isArray(subset), records = all ? marks() : subset;
+      const panel = reader.openPanel(all ? t('My notes','我的笔记') : t('Notes on this paragraph','本段旁注'));
+      if (volatile) panel.append(el('p','reader-note-meta',t('Browser storage is unavailable. Changes last only on this page.', '浏览器存储不可用，本次更改仅保留在当前页面。')));
+      if (all && records.length) panel.append(button(t('Reread highlights','沿划线重读'), () => jump(records[0], true), 'reader-primary'));
+      if (all && items.size) panel.append(button(t('Export Markdown','导出 Markdown'), exportMarkdown));
+      if (all) {
+        for (const [id, d] of drafts) {
+          const card = el('article','reader-note-card');
+          card.append(el('p','reader-note-meta',t('Unsaved draft · ','本页草稿 · ') + locationLabel(d.item)), quote(d.item),
+            el('p','reader-note-body',d.body), button(t('Continue writing','继续写'), () => edit(d.item), 'reader-text-action'),
+            button(t('Discard draft','丢弃草稿'), () => { drafts.delete(id); list(); }, 'reader-text-action')); panel.append(card);
+        }
+        const bookmarks = Array.from(items.values()).filter(i => i.type === 'bookmark').sort((a,b) => a.order - b.order);
+        for (const i of bookmarks) {
+          const card = el('article','reader-note-card');
+          const a = el('a','reader-text-action',t('Read chapter','阅读本章')); a.href = i.url;
+          card.append(el('p','reader-note-meta',t('Chapter bookmark','章节收藏')), el('strong','',i.title), a,
+            button(t('Remove bookmark','取消收藏'), () => { persist(i, true, t('Bookmark removed.','已取消本章收藏。')); list(); }, 'reader-text-action'));
+          panel.append(card);
+        }
+      }
+      for (const i of records) {
+        const card = el('article','reader-note-card'), actions = el('div','reader-note-actions');
+        card.append(el('p','reader-note-meta',(i.body ? t('Note · ','旁注 · ') : t('Highlight · ','高亮 · ')) + locationLabel(i)), quote(i));
+        if (i.body) card.append(el('p','reader-note-body',i.body));
+        actions.append(button(t('Go to passage','回到原文'), () => jump(i), 'reader-text-action'),
+          button(i.body ? t('View note','查看旁注') : t('View highlight','查看高亮'), () => detail(i), 'reader-text-action'));
+        card.append(actions); panel.append(card);
+      }
+      if (!panel.querySelector('.reader-note-card')) panel.append(el('p','reader-notes-empty',
+        t('Select text in a paragraph to highlight or annotate it, or bookmark a chapter.', '选中段落中的文字即可高亮或写旁注，也可以收藏整章。')));
+    }
+    function refresh(restoreHash = true) {
+      loadEdition();
+      hide();
+      paragraphs = Array.from(reader.article.querySelectorAll('p')).filter(p => !p.closest(excluded));
+      for (const p of paragraphs) {
+        if (!p.hasAttribute('tabindex')) {
+          p.dataset.readerParagraph = ''; p.tabIndex = -1;
+          p.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight');
+        }
+      }
+      // One tab stop for the prose. Arrow keys move between paragraphs while
+      // the book's own links and other controls retain their normal tab order.
+      const managed = paragraphs.filter(p => p.hasAttribute('data-reader-paragraph'));
+      if (managed.length && !managed.some(p => p.tabIndex === 0)) managed[0].tabIndex = 0;
+      const groups = new Map();
+      for (const i of items.values()) {
+        if (i.type !== 'mark' || i.chapter !== reader.chapterId) continue;
+        const span = locate(i); if (!span) continue;
+        if (!groups.has(span.p)) groups.set(span.p, []);
+        groups.get(span.p).push({item:i, span});
+      }
+      for (const p of paragraphs) {
+        const entries = groups.get(p);
+        if (entries || p.querySelector('mark.reader-mark')) render(p, (entries || []).sort((a,b) => a.span.start - b.span.start));
+      }
+      if (restoreHash) readHash();
+    }
+
+    tools.addEventListener('pointerdown', e => { if (e.button === 0) e.preventDefault(); });
+    tools.addEventListener('focusout', e => { if (e.relatedTarget && !tools.contains(e.relatedTarget) && !tools.hidden) clear(); });
+    document.addEventListener('pointerdown', e => { if (!tools.contains(e.target) && !tools.hidden) hide(); });
+    document.addEventListener('selectionchange', schedule);
+    window.addEventListener('resize', schedule);
+    document.addEventListener('scroll', () => { if (!tools.hidden) schedule(); }, {capture:true, passive:true});
+    document.addEventListener('reader-ai-change', aiChanged);
+    document.addEventListener('reader-page-change', refresh);
+    window.addEventListener('hashchange', readHash);
+    window.addEventListener('storage', e => {
+      if (e.key === null) items.clear();
+      else if (e.key.startsWith(prefix)) {
+        const id = e.key.slice(prefix.length), item = decode(id, e.newValue);
+        if (item) items.set(id,item); else items.delete(id);
+      } else return;
+      refresh(false); document.dispatchEvent(new CustomEvent('reader-notes-change'));
+    });
+    document.addEventListener('focusin', e => {
+      if (!e.target.matches?.('p[data-reader-paragraph]') || !paragraphs.includes(e.target)) return;
+      for (const p of paragraphs) if (p.hasAttribute('data-reader-paragraph')) p.tabIndex = p === e.target ? 0 : -1;
+    });
+    function markFor(target) { return target.closest?.('mark.reader-mark[data-reader-note][role="button"]'); }
+    document.addEventListener('click', e => {
+      const mark = markFor(e.target);
+      if (mark && !window.getSelection()?.toString()) { const i = items.get(mark.dataset.readerNote); if (i) detail(i); }
+    });
+    document.addEventListener('keydown', e => {
+      const p = e.target, sel = window.getSelection();
+      if (p.matches?.('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
+        const index = paragraphs.indexOf(p), neighbor = paragraphs[index + (e.key === 'ArrowDown' ? 1 : -1)];
+        if (neighbor) { e.preventDefault(); clear(); neighbor.focus(); }
+        return;
+      }
+      if (p.tagName === 'P' && paragraphs.includes(p) && ['ArrowLeft','ArrowRight'].includes(e.key) && typeof sel?.modify === 'function') {
+        e.preventDefault();
+        if (!sel.rangeCount || !p.contains(sel.focusNode)) {
+          const r = document.createRange(); r.selectNodeContents(p); r.collapse(e.key === 'ArrowRight'); sel.removeAllRanges(); sel.addRange(r);
+        }
+        sel.modify(e.shiftKey ? 'extend' : 'move', e.key === 'ArrowRight' ? 'right' : 'left', e.ctrlKey || e.altKey ? 'word' : 'character');
+        schedule(); return;
+      }
+      if (e.key === 'Escape' && !tools.hidden) { clear(); return; }
+      if (e.key === 'Tab' && !e.shiftKey && !tools.contains(document.activeElement)) {
+        if (frame) capture();
+        if (selected && !tools.hidden) { e.preventDefault(); tools.querySelector('button').focus(); return; }
+      }
+      const mark = markFor(p);
+      if (mark && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mark.click(); }
+    });
+    window.mdpressNotes = {list, bookmark, isBookmarked, refresh};
+    refresh();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, {once:true});
+  else init();
+  // The host may initialize after this script or activate on the first SPA navigation.
+  document.addEventListener('reader-page-change', () => { if (!window.mdpressNotes) init(); });
+})();

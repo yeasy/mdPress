@@ -90,6 +90,8 @@ mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/man
 - `Cmd/Ctrl+K` 全文搜索
 - 侧边栏导航和本页目录
 - 深色模式
+- 读者可高亮原文、写旁注、收藏整章，记录保存在自己的浏览器中
+- 可选用读者电脑上的模型问书，并从回答跳回引用原文。[阅读工具使用说明](docs/manual/zh/guide/output-formats.md#阅读工具)
 
 ## 安装
 

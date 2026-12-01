@@ -1963,6 +1963,9 @@ func TestSecurityHeaders(t *testing.T) {
 	if !strings.Contains(csp, "default-src 'self'") {
 		t.Errorf("CSP missing default-src directive: %s", csp)
 	}
+	if !strings.Contains(csp, "connect-src 'self' http://127.0.0.1:11434;") {
+		t.Errorf("preview must allow the local reader endpoint: %s", csp)
+	}
 	if !strings.Contains(csp, "https://cdn.jsdelivr.net") {
 		t.Errorf("CSP missing CDN allowlist for Mermaid/KaTeX: %s", csp)
 	}

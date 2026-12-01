@@ -1,0 +1,165 @@
+// Reader controls live outside the chapter so the site router can replace its contents.
+(function () {
+  'use strict';
+  const article = document.getElementById('main-content');
+  if (!article || !article.querySelector('[data-reader-chapter]')) return;
+  const root = new URL('../', document.currentScript.src).href;
+  const book = document.querySelector('meta[property="og:site_name"]').content;
+  const chinese = /^zh\b/i.test(document.documentElement.lang);
+  const t = (english, zh) => chinese ? zh : english;
+  const narrow = matchMedia('(max-width: 900px)');
+  const meta = () => article.querySelector('[data-reader-chapter]').dataset;
+  const chapterUrl = () => new URL(meta().readerChapter.split('/').map(encodeURIComponent).join('/'), root).href;
+  const icons = {
+    notes: 'M4 3h13l3 3v15H4zM8 9h7m-7 4h8m-8 4h5',
+    ask: 'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
+    bookmark: 'M6 3h12v18l-6-4-6 4z',
+    settings: 'M3 7h7m5 0h6M3 17h11m5 0h2M10 4v6h5V4zM14 14v6h5v-6z',
+    back: 'm10 5-7 7 7 7M3 12h13q5 0 5-5',
+    close: 'm5 5 14 14m0-14L5 19'
+  };
+  function element(tag, className, text) {
+    const el = document.createElement(tag);
+    el.className = className;
+    if (text) el.textContent = text;
+    return el;
+  }
+  function action(id, icon, title, handler, className = 'reader-action') {
+    const button = element('button', className);
+    button.type = 'button';
+    button.id = id;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('width','17');
+    svg.setAttribute('height','17');
+    svg.setAttribute('fill','none');
+    svg.setAttribute('stroke','currentColor');
+    svg.setAttribute('stroke-width','1.7');
+    svg.setAttribute('stroke-linecap','round');
+    svg.setAttribute('stroke-linejoin','round');
+    svg.setAttribute('aria-hidden','true');
+    path.setAttribute('d',icons[icon]);
+    svg.append(path);
+    button.append(svg, element('span','',title));
+    button.addEventListener('click',handler);
+    return button;
+  }
+
+  const panel = element('aside', 'reader-panel');
+  panel.id = 'reader-panel';
+  panel.hidden = true;
+  panel.setAttribute('aria-labelledby','reader-panel-title');
+  const head = element('div','reader-panel-head');
+  const title = element('h2','');
+  title.id = 'reader-panel-title';
+  title.tabIndex = -1;
+  const body = element('div','reader-panel-body');
+  body.id = 'reader-panel-body';
+  const scrim = element('div','reader-scrim');
+  scrim.hidden = true;
+  scrim.addEventListener('click',() => closePanel());
+  const status = element('div','reader-status');
+  status.id = 'reader-status';
+  status.hidden = true;
+  status.setAttribute('role','status');
+  head.append(title,action('reader-close','close',t('Close','关闭'),() => closePanel()));
+  panel.append(head,body);
+  document.querySelector('.main-body').append(panel);
+  document.body.append(scrim,status);
+  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar'), document.querySelector('.sidebar-toggle'),document.querySelector('#page-toc')].filter(Boolean);
+  let opener, timer;
+  function syncModal() {
+    const modal = !panel.hidden && narrow.matches;
+    scrim.hidden = !modal;
+    panel.setAttribute('role',modal ? 'dialog' : 'complementary');
+    if (modal) panel.setAttribute('aria-modal','true'); else panel.removeAttribute('aria-modal');
+    inertOutside.forEach(el => { el.inert = modal; });
+  }
+  narrow.addEventListener('change',syncModal);
+  function openPanel(label) {
+    if (panel.hidden) opener = document.activeElement;
+    else document.dispatchEvent(new Event('reader-panel-close'));
+    panel.hidden = false;
+    title.textContent = label;
+    body.replaceChildren();
+    panel.scrollTop = body.scrollTop = 0;
+    syncModal();
+    title.focus({preventScroll:true});
+    return body;
+  }
+  function closePanel(restore = true) {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    syncModal();
+    document.dispatchEvent(new Event('reader-panel-close'));
+    if (restore) {
+      const target = opener && opener !== document.body && opener.getClientRects().length ? opener : article;
+      if (target === article) article.tabIndex = -1;
+      target.focus({preventScroll:true});
+    }
+  }
+  document.addEventListener('keydown', e => {
+    if (panel.hidden || e.defaultPrevented || e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); closePanel(); }
+    if (e.key !== 'Tab' || !narrow.matches) return;
+    const controls = [...panel.querySelectorAll('button:not(:disabled),a[href],textarea,input,select,summary,[tabindex="0"]')].filter(el=>el.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === title)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+  function headingFor(el) {
+    let heading;
+    for (const h of article.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]')) {
+      if (h === el || h.contains(el) || (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) heading = h;
+      else break;
+    }
+    const id = heading?.id || '';
+    const label = heading?.textContent.replace(/#\s*$/,'').trim() || meta().readerTitle;
+    return {id, label, url:chapterUrl() + (id ? '#' + encodeURIComponent(id) : '')};
+  }
+  window.mdpressReader = {
+    root, article, t, openPanel, closePanel, headingFor,
+    bookId: JSON.stringify([root, book]),
+    get version() { return meta().readerVersion; },
+    get chapterId() { return meta().readerChapter; },
+    get chapterTitle() { return meta().readerTitle; },
+    get chapterNumber() { return Number(meta().readerNumber); },
+    get chapterUrl() { return chapterUrl(); },
+    aiEnabled: () => !!window.mdpressAsk?.enabled(),
+    ask: (quote, el) => window.mdpressAsk?.open(quote,el),
+    notify(message) {
+      clearTimeout(timer); status.hidden = false; status.textContent = message;
+      timer = setTimeout(() => { status.hidden = true; }, 3600);
+    }
+  };
+  const ask = action('reader-ask','ask',t('Ask this book','问这本书'),() => window.mdpressAsk.open());
+  const back = action('reader-return','back',t('Return to answer','返回回答'),() => window.mdpressAsk.returnToAnswer());
+  const notes = action('reader-notes','notes',t('My notes','我的笔记'),() => window.mdpressNotes.list());
+  const settings = action('reader-settings','settings',t('Reading settings','阅读设置'),() => window.mdpressAsk.settings());
+  for (const button of [ask,back,notes,settings]) button.setAttribute('aria-controls',panel.id);
+  ask.hidden = back.hidden = true;
+  document.querySelector('.header-right').prepend(back,ask,notes,settings);
+  function refreshButtons() {
+    ask.hidden = !window.mdpressAsk?.enabled();
+    back.hidden = !window.mdpressAsk?.canReturn();
+    const saved = !!window.mdpressNotes?.isBookmarked();
+    let bookmark = article.querySelector('.reader-bookmark');
+    if (!bookmark) {
+      bookmark = action('reader-bookmark','bookmark','',() => { window.mdpressNotes.bookmark(); refreshButtons(); },'reader-bookmark');
+      const h = article.querySelector('h1');
+      if (h) h.after(bookmark); else article.prepend(bookmark);
+    }
+    const label = saved ? t('Chapter bookmarked','已收藏本章') : t('Bookmark chapter','收藏本章');
+    bookmark.title = label;
+    bookmark.setAttribute('aria-label',label);
+    bookmark.setAttribute('aria-pressed',String(saved));
+    bookmark.querySelector('span').textContent = label;
+  }
+  document.addEventListener('reader-page-change',() => { closePanel(false); refreshButtons(); });
+  // Both reader modules register their listeners before the initial render.
+  document.addEventListener('DOMContentLoaded', () => queueMicrotask(refreshButtons));
+  for (const event of ['reader-ai-change','reader-answer-change','reader-notes-change']) document.addEventListener(event,refreshButtons);
+})();

@@ -76,6 +76,20 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 - `edit_base`：形如 `https://github.com/user/repo/edit/main/` 的基础 URL。
   设置后每个章节页面都会带一个“编辑此页”链接。
 
+### 阅读工具
+
+通过 HTTP 打开站点，例如运行 `mdpress serve --open`。在正文中选中同一段里的文字，即可高亮或写旁注。章标题旁的收藏按钮保存整章。打开**我的笔记**，选择**沿划线重读**，即可按章节和段落顺序逐条回到原文。也可以将高亮、旁注和章节收藏导出为 Markdown。
+
+这些记录保存在当前浏览器中，按书和版本区分。清除这个站点的浏览器数据前，可先导出一份。
+
+**问这本书**是可选功能。读者可以连接自己电脑上的 Ollama 模型，作者发布站点时无需安装模型。首次使用时，按以下步骤连接。
+
+1. 在运行浏览器的电脑上启动 Ollama。可以打开 Ollama 桌面应用，也可以在终端运行 `ollama serve`。阅读站连接的地址为 `http://127.0.0.1:11434`。
+2. 下载文本模型，例如运行 `ollama pull gemma3:1b`。打开**阅读设置**，点击**查找本地模型**，选中已下载的模型，再点击**启用本机问答**。Ollama 版本需支持 `:local` 本地模型选择器。[示例模型说明](https://ollama.com/library/gemma3:1b)
+3. 针对全书提问，或选中一段原文后提问。浏览器会把问题及相关原文片段发送给 Ollama。点击回答中的引用可核对上下文，再返回回答继续阅读。
+
+如果 Ollama 已运行，但浏览器拦截了来自已部署站点的连接，可在 Ollama 的环境变量 `OLLAMA_ORIGINS` 中添加阅读站的确切来源，例如 `https://docs.example.org`，然后重启 Ollama。来源包含协议和端口，部分浏览器还需允许访问本地网络。[Ollama 配置说明](https://docs.ollama.com/faq#how-can-i-allow-additional-web-origins-to-access-ollama)
+
 ## 可下载附件
 
 章节可用普通 Markdown 链接引用文件，例如 `[应急核对表](../assets/checklist.csv)`。相对路径以章节所在目录为准。如果书稿目录和 `static/` 下有相同的相对路径，优先使用 `static/` 中的发布版本。也支持 GitBook 的 `.gitbook/assets/` 目录。

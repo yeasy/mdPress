@@ -139,6 +139,7 @@ func generateBookSite(cfg *config.BookConfig, thm *theme.Theme, customCSS, outpu
 func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, outputDir string, chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string, chapterMarkdown []string) error {
 	siteGen := output.NewSiteGenerator(output.SiteMeta{
 		Title:            cfg.Book.Title,
+		Version:          cfg.Book.Version,
 		Subtitle:         cfg.Book.Subtitle,
 		Description:      cfg.Book.Description,
 		Author:           cfg.Book.Author,

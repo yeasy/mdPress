@@ -90,6 +90,8 @@ Generated sites include:
 - full-text search with `Cmd/Ctrl+K`
 - sidebar navigation and per-page table of contents
 - dark mode
+- private passage highlights, notes and chapter bookmarks in the reader's browser
+- optional questions with links back to the book, using a model on the reader's own machine. [Set up the reading tools](docs/manual/en/guide/output-formats.md#reading-tools)
 
 ## Installation
 

@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Readers of generated sites can highlight passages, write private margin notes, bookmark chapters, revisit highlights in book order, and export their notes as Markdown.
+- Readers can optionally connect a local Ollama model to ask about a selection or the book. Answers link to cited passages, and readers can return to the answer with their draft intact.
+
 ---
 
 ## [0.10.0] - 2026-11-28

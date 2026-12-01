@@ -55,6 +55,7 @@ type SiteNavHeading struct {
 
 // SiteMeta stores site-wide metadata.
 type SiteMeta struct {
+	Version     string // Book edition used to scope reader annotations.
 	Title       string
 	Subtitle    string
 	Description string
@@ -293,6 +294,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		sidebarHTML := g.buildSidebar(g.Chapters, page.Filename)
 		data := pageData{
 			SiteTitle:        g.Meta.Title,
+			BookVersion:      g.Meta.Version,
 			SiteSubtitle:     g.Meta.Subtitle,
 			SiteDescription:  g.Meta.Description,
 			Author:           g.Meta.Author,
@@ -366,6 +368,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		}
 		idxData := pageData{
 			SiteTitle:        g.Meta.Title,
+			BookVersion:      g.Meta.Version,
 			SiteSubtitle:     g.Meta.Subtitle,
 			SiteDescription:  g.Meta.Description,
 			Author:           g.Meta.Author,
@@ -514,6 +517,7 @@ type breadcrumb struct {
 // pageData contains all the information needed to render a single page of the site,
 // including site metadata, page content, navigation elements, and styling.
 type pageData struct {
+	BookVersion      string
 	SiteTitle        string
 	SiteSubtitle     string
 	SiteDescription  string

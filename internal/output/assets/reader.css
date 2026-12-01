@@ -1,0 +1,181 @@
+/* Reader controls share the site's theme, but keep annotations distinct from search results. */
+:root {
+  --reader-paper: #fff;
+  --reader-soft: #f5f7fa;
+  --reader-ink: #263342;
+  --reader-muted: #566575;
+  --reader-line: #d8dfe6;
+  --reader-link: var(--color-link, #2b5388);
+  --reader-on-link: #fff;
+  --reader-mark: #ffedac;
+  --reader-mark-ink: #493b12;
+  --reader-mark-line: #a67f23;
+}
+html[data-theme="dark"] {
+  --reader-paper: #242535;
+  --reader-soft: #2e3042;
+  --reader-ink: #dce1f2;
+  --reader-muted: #adb5cc;
+  --reader-line: #45495f;
+  --reader-link: #accbff;
+  --reader-on-link: #172537;
+  --reader-mark: #584817;
+  --reader-mark-ink: #ffedba;
+  --reader-mark-line: #d9ae49;
+}
+
+.reader-action, .reader-bookmark, .reader-primary, .reader-secondary, .reader-text-action,
+.reader-ask-citation, .reader-margin-note, .reader-panel-head button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .38rem;
+  box-sizing: border-box; min-height: 32px; padding: .35rem .6rem; margin: 0;
+  font-family: inherit; font-size: .82rem; font-weight: 550; line-height: 1.35;
+  border: 1px solid var(--reader-line); border-radius: 6px; background: var(--reader-paper);
+  color: var(--reader-link); cursor: pointer; text-align: start;
+}
+.reader-action svg, .reader-bookmark svg, .reader-panel-head svg {
+  flex: none; width: 16px; height: 16px; stroke: currentColor; fill: none;
+  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+.reader-action { flex: none; white-space: nowrap; }
+#reader-settings { padding-inline: .4rem; }
+#reader-settings span { display: none; }
+.reader-text-action { border-color: transparent; background: transparent; }
+.reader-primary { border-color: var(--reader-link); background: var(--reader-link); color: var(--reader-on-link); }
+:is(.reader-action,.reader-bookmark,.reader-secondary,.reader-text-action,.reader-panel-head button):hover,
+.reader-action[aria-expanded="true"], .reader-bookmark[aria-pressed="true"] { background: var(--reader-soft); border-color: var(--reader-link); }
+.reader-primary:hover { filter: brightness(.92); }
+#reader-panel button:disabled { opacity: .5; cursor: default; }
+.reader-action[hidden], #reader-panel[hidden], #reader-panel [hidden], .reader-scrim[hidden], #reader-status[hidden],
+.reader-selection-tools[hidden], .reader-selection-tools button[hidden] { display: none; }
+:is(.reader-action,.reader-bookmark,.reader-margin-note,.reader-mark,.reader-selection-tools button,#reader-panel :is(a,button,input,textarea,select,summary)):focus-visible {
+  outline: 2px solid var(--reader-link); outline-offset: 3px;
+}
+.page-header:has(.reader-action) .page-breadcrumb {
+  min-width: 0; white-space: nowrap; overflow: hidden;
+}
+.page-header:has(.reader-action) .page-breadcrumb a { overflow: hidden; text-overflow: ellipsis; }
+.content .reader-bookmark { margin: .15rem 0 .85rem; }
+
+#reader-panel {
+  box-sizing: border-box; position: sticky; top: var(--header-h, 64px); align-self: start;
+  max-height: calc(100dvh - var(--header-h, 64px)); min-width: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  border-left: 1px solid var(--reader-line); background: var(--reader-paper); color: var(--reader-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  font-size: .9rem; line-height: 1.65; overflow-wrap: anywhere;
+}
+.main-body:has(> #reader-panel:not([hidden])) > .page-toc { display: none; }
+.reader-panel-head {
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: .5rem;
+  padding: .9rem 1rem; border-bottom: 1px solid var(--reader-line);
+}
+.reader-panel-head :is(h2,h3) { margin: 0; color: var(--reader-ink); font-size: 1.02rem; line-height: 1.4; }
+.reader-panel-head button { padding-inline: .5rem; }
+#reader-panel-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .95rem 1rem 1.4rem; }
+#reader-panel-body :is(p,blockquote) { margin: .4rem 0 .8rem; }
+#reader-panel-body :is(h3,h4) { font-size: .98rem; color: var(--reader-ink); margin: .85rem 0 .35rem; }
+#reader-panel-body label { display: block; margin: .5rem 0 .25rem; }
+#reader-panel-body :is(input:not([type="checkbox"],[type="radio"]), select, textarea) {
+  box-sizing: border-box; width: 100%; max-width: 100%; min-height: 36px;
+  padding: .45rem .55rem; border: 1px solid var(--reader-line); border-radius: 5px;
+  background: var(--reader-paper); color: var(--reader-ink); font: inherit;
+}
+#reader-panel-body textarea { min-height: 5rem; resize: vertical; }
+#reader-panel-body :is(input,textarea)::placeholder { color: var(--reader-muted); }
+#reader-panel-body input:is([type="checkbox"],[type="radio"]) { accent-color: var(--reader-link); }
+.reader-note-card, .reader-ask-answer {
+  margin: 0 0 .8rem; padding: .8rem; border: 1px solid var(--reader-line);
+  border-radius: 7px; background: var(--reader-soft);
+}
+#reader-panel-body :is(.reader-note-quote,.reader-ask-quote) {
+  padding: .2rem 0 .2rem .7rem; border-left: 3px solid var(--reader-mark-line); color: var(--reader-ink);
+}
+.reader-note-body, .reader-ask-answer { white-space: pre-wrap; }
+.reader-note-meta, .reader-ask-status, #reader-panel-body small { font-size: .78rem; color: var(--reader-muted); }
+.reader-note-actions, .reader-ask-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-top: .55rem; }
+.reader-note-input { margin-bottom: .55rem; }
+.reader-ask-citation { min-height: 26px; padding: .15rem .4rem; background: var(--reader-soft); }
+.reader-ask-sources { margin-block: .65rem; }
+#reader-panel-body summary { cursor: pointer; color: var(--reader-link); }
+
+.content mark.reader-mark { color: var(--reader-mark-ink); background: var(--reader-mark); border-radius: 2px; cursor: pointer; }
+.content mark.reader-mark.has-note { text-decoration: underline dotted var(--reader-mark-line); text-underline-offset: 3px; }
+.content .reader-ask-target {
+  background: var(--reader-soft); outline: 2px solid var(--reader-link); outline-offset: 4px;
+  border-radius: 2px; scroll-margin-top: calc(var(--header-h, 64px) + 12px);
+}
+.content .reader-margin-note {
+  display: flex; width: max-content; margin: -.35rem 0 .7rem auto; padding: .15rem .45rem;
+  min-height: 26px; background: var(--reader-mark); border-color: var(--reader-mark-line);
+  color: var(--reader-mark-ink); font-size: .75rem;
+}
+.reader-selection-tools {
+  position: fixed; z-index: 325; display: flex; gap: 3px; max-width: calc(100vw - 16px); padding: 4px;
+  border: 1px solid var(--reader-line); border-radius: 7px; background: var(--reader-paper);
+  box-shadow: 0 3px 14px #15233429;
+}
+.reader-selection-tools button { padding: .35rem .55rem; min-height: 30px; border: 0; border-radius: 4px; background: transparent; color: var(--reader-link); font: inherit; font-size: .82rem; cursor: pointer; }
+.reader-selection-tools button:hover { background: var(--reader-soft); }
+.reader-reread-bar {
+  position: fixed; z-index: 220; left: 50%; bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: .4rem;
+  width: max-content; max-width: calc(100vw - 16px); padding: .4rem .55rem;
+  border: 1px solid var(--reader-line); border-radius: 8px; background: var(--reader-paper);
+  color: var(--reader-ink); box-shadow: 0 3px 16px #15233426; font-size: .86rem;
+}
+.reader-reread-bar[hidden] { display: none; }
+.reader-reread-progress { font-variant-numeric: tabular-nums; white-space: nowrap; }
+body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
+#reader-status:not(:empty) {
+  position: fixed; z-index: 340; bottom: max(1rem, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+  max-width: calc(100vw - 24px); width: max-content; padding: .45rem .85rem;
+  border-radius: 6px; background: var(--reader-ink); color: var(--reader-paper); font-size: .86rem;
+  pointer-events: none;
+}
+.reader-scrim { display: none; }
+
+@media (min-width: 901px) {
+  .main-body:has(> #reader-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(272px, 25vw, 364px); }
+  #reader-panel { height: calc(100dvh - var(--header-h, 64px)); }
+}
+@media (max-width: 1240px) {
+  .page-header:has(.reader-action) .header-right { gap: 5px; }
+  .page-header:has(.reader-action) .header-search-btn :is(span,kbd) { display: none; }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  .main-body:has(> #reader-panel:not([hidden])) > .content { padding-inline: 1.35rem; }
+}
+@media (max-width: 900px) {
+  #reader-panel {
+    position: fixed; z-index: 331; inset: auto 0 0; width: 100%; max-height: 74dvh;
+    border: 1px solid var(--reader-line); border-bottom: 0; border-radius: 13px 13px 0 0;
+    box-shadow: 0 -5px 24px #15233425; padding-bottom: env(safe-area-inset-bottom);
+  }
+  .reader-scrim:not([hidden]) {
+    display: block; position: fixed; z-index: 330; inset: 0; width: 100%; height: 100%;
+    border: 0; margin: 0; padding: 0; background: #17283a55;
+  }
+  #reader-panel-body :is(textarea,input,select) { font-size: 1rem; }
+}
+@media (max-width: 600px) {
+  .page-header:has(.reader-action) { gap: 5px; padding-right: 7px; }
+  .page-header:has(.reader-action) .header-right { gap: 3px; }
+  .reader-action { min-width: 30px; padding-inline: 5px; }
+  .reader-action span { display: none; }
+  .reader-action, .reader-panel-head button, .reader-primary, .reader-secondary, .reader-text-action { min-height: 36px; }
+  .page-header:has(.reader-action) .header-search-btn { padding-inline: 6px; }
+  .page-header:has(.reader-action) .theme-toggle button { padding-inline: 5px; }
+  .reader-reread-bar { gap: .2rem; flex-wrap: wrap; }
+}
+@media print {
+  .reader-action, .reader-bookmark, #reader-panel, .reader-selection-tools, .reader-margin-note,
+  .reader-scrim, .reader-reread-bar, #reader-status { display: none !important; }
+  .main-body:has(> #reader-panel:not([hidden])) { display: block; }
+  .content mark.reader-mark { color: inherit; background: transparent; text-decoration: none; }
+  .content .reader-ask-target { background: transparent; outline: 0; }
+}
+@media (forced-colors: active) {
+  .content mark.reader-mark { color: MarkText; background: Mark; forced-color-adjust: none; }
+  .content mark.reader-mark.has-note { text-decoration-color: MarkText; }
+  .content .reader-ask-target { outline-color: Highlight; }
+}
