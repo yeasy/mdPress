@@ -20,22 +20,34 @@ type HeadingInfo struct {
 	// an unlinked group label; it used to be dropped, flattening a grouped
 	// book into one undifferentiated list.
 	Section string
+	// Chapter marks a top-level authored chapter. Number is its generated label's ordinal.
+	Chapter bool
+	Number  int
+	// Ungrouped ends the preceding part, for example before a generated glossary.
+	Ungrouped bool
+	// The print renderer uses the owning chapter to resolve colliding heading IDs.
+	SourceChapter string
+	Subheading    bool
 }
 
 // TOCEntry represents one node in the TOC tree.
 type TOCEntry struct {
-	Level    int        // Heading level from 1 to 6.
-	Title    string     // Heading text.
-	ID       string     // Unique identifier used for anchor links.
-	Section  string     // Part heading this entry opens; see HeadingInfo.Section.
-	PageNum  int        // Optional page number for print-oriented output.
-	Children []TOCEntry // Child entries.
+	Level         int
+	Title         string
+	ID            string
+	Section       string
+	Chapter       bool
+	Number        int
+	Ungrouped     bool
+	SourceChapter string
+	Subheading    bool
+	PageNum       int
+	Children      []TOCEntry
 }
 
 // Generator builds hierarchical TOC trees from flat heading lists.
 type Generator struct {
-	// language is a book language code such as "en" or "zh-CN". It only
-	// selects the wording of the rendered "Contents" heading.
+	// language selects the table title and chapter labels.
 	language string
 }
 
@@ -69,11 +81,62 @@ var contentsHeadings = map[string]string{
 
 // contentsHeading returns the localized "Contents" wording for language.
 func contentsHeading(language string) string {
-	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(language)), "-")
-	if heading, ok := contentsHeadings[base]; ok {
+	if heading, ok := contentsHeadings[baseLanguage(language)]; ok {
 		return heading
 	}
 	return contentsHeadings["en"]
+}
+
+func baseLanguage(language string) string {
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(language)), "-")
+	return base
+}
+
+var chapterLabelFormats = map[string]string{
+	"ja": "第%d章", "ko": "제%d장", "fr": "Chapitre %d", "de": "Kapitel %d",
+	"es": "Capítulo %d", "pt": "Capítulo %d", "it": "Capitolo %d", "ru": "Глава %d",
+}
+
+func chapterLabel(language string, number int) string {
+	base := baseLanguage(language)
+	if base == "zh" {
+		return "第" + chineseNumber(number) + "章"
+	}
+	if format := chapterLabelFormats[base]; format != "" {
+		return fmt.Sprintf(format, number)
+	}
+	return "Chapter " + strconv.Itoa(number)
+}
+
+func chineseNumber(number int) string {
+	if number >= 10000 {
+		return strconv.Itoa(number)
+	}
+	digits := []rune("零一二三四五六七八九")
+	units := []rune("十百千")
+	var label strings.Builder
+	pendingZero := false
+	divisor := 1000
+	for place := 3; place >= 0; place-- {
+		digit := number / divisor
+		number %= divisor
+		divisor /= 10
+		if digit == 0 {
+			pendingZero = label.Len() > 0
+			continue
+		}
+		if pendingZero {
+			label.WriteRune(digits[0])
+			pendingZero = false
+		}
+		if digit != 1 || place != 1 || label.Len() > 0 {
+			label.WriteRune(digits[digit])
+		}
+		if place > 0 {
+			label.WriteRune(units[place-1])
+		}
+	}
+	return label.String()
 }
 
 // Generate builds a hierarchical TOC tree from document-order headings.
@@ -88,11 +151,16 @@ func (g *Generator) Generate(headings []HeadingInfo) []TOCEntry {
 
 	for _, heading := range headings {
 		entry := &TOCEntry{
-			Level:    heading.Level,
-			Title:    heading.Text,
-			ID:       heading.ID,
-			Section:  heading.Section,
-			Children: []TOCEntry{},
+			Level:         heading.Level,
+			Title:         heading.Text,
+			ID:            heading.ID,
+			Section:       heading.Section,
+			Chapter:       heading.Chapter,
+			Number:        heading.Number,
+			Ungrouped:     heading.Ungrouped,
+			SourceChapter: heading.SourceChapter,
+			Subheading:    heading.Subheading,
+			Children:      []TOCEntry{},
 		}
 
 		// Pop until the parent level is lower than the current entry level.
@@ -129,7 +197,7 @@ func (g *Generator) RenderHTML(entries []TOCEntry) string {
 	var buf strings.Builder
 	buf.WriteString(`<nav class="toc">` + "\n")
 	fmt.Fprintf(&buf, "  <h1 class=\"toc-title\">%s</h1>\n", utils.EscapeHTML(contentsHeading(g.language)))
-	g.renderEntries(&buf, entries, 0)
+	g.renderEntries(&buf, entries, "toc-list", "  ")
 	buf.WriteString(`</nav>` + "\n")
 
 	return buf.String()
@@ -142,46 +210,64 @@ func (g *Generator) RenderHTML(entries []TOCEntry) string {
 // layout, and therefore cannot invalidate the very page numbers being written.
 const PageSlotAttr = "data-toc-page"
 
-// renderEntries renders TOC entries recursively.
-func (g *Generator) renderEntries(buf *strings.Builder, entries []TOCEntry, depth int) {
-	if len(entries) == 0 {
-		return
+const (
+	// ChapterTargetAttr marks a link to the unique chapter container.
+	ChapterTargetAttr = "data-toc-chapter"
+	// SubheadingTargetAttr gives the owner of a raw heading ID.
+	SubheadingTargetAttr = "data-toc-subheading"
+)
+
+func (g *Generator) renderEntries(buf *strings.Builder, entries []TOCEntry, listClass, indent string) {
+	fmt.Fprintf(buf, "%s<ul class=\"%s\">\n", indent, listClass)
+	itemIndent := indent + "  "
+	for i := 0; i < len(entries); {
+		entry := entries[i]
+		if listClass == "toc-list" && entry.Section != "" {
+			end := i + 1
+			for end < len(entries) && entries[end].Section == "" && !entries[end].Ungrouped {
+				end++
+			}
+			fmt.Fprintf(buf, "%s<li class=\"toc-section\"><span class=\"toc-section-title\">%s</span>\n", itemIndent, utils.EscapeHTML(entry.Section))
+			g.renderEntries(buf, entries[i:end], "toc-part-entries", itemIndent+"  ")
+			fmt.Fprintf(buf, "%s</li>\n", itemIndent)
+			i = end
+			continue
+		}
+		g.renderEntry(buf, entry, itemIndent)
+		i++
 	}
+	fmt.Fprintf(buf, "%s</ul>\n", indent)
+}
 
-	indent := strings.Repeat("  ", depth+1)
-	buf.WriteString(indent + `<ul>` + "\n")
-
-	for _, entry := range entries {
-		itemIndent := strings.Repeat("  ", depth+2)
-		// A part heading renders as an unlinked list item ahead of the chapter
-		// that opens the part — no anchor, no page number, valid inside <ul>.
-		if depth == 0 && entry.Section != "" {
-			fmt.Fprintf(buf, "%s<li class=\"toc-section\">%s</li>\n", itemIndent, utils.EscapeHTML(entry.Section))
-		}
-		buf.WriteString(itemIndent + `<li>`)
-		// The title, the dot leader and the page-number slot are three flex
-		// items so the number is flushed right and the leader stretches
-		// between them; see the .toc rules in internal/renderer/assets/pdf.css.
-		pageNum := ""
-		if entry.PageNum > 0 {
-			pageNum = strconv.Itoa(entry.PageNum)
-		}
-		fmt.Fprintf(buf,
-			`<a href="#%s"><span class="toc-entry-title">%s</span><span class="toc-leader"></span><span class="toc-pageno" %s="%s">%s</span></a>`,
-			utils.EscapeAttr(entry.ID), utils.EscapeHTML(entry.Title),
-			PageSlotAttr, utils.EscapeAttr(entry.ID), pageNum)
-
-		// Render child entries recursively when present.
-		if len(entry.Children) > 0 {
-			buf.WriteString("\n")
-			g.renderEntries(buf, entry.Children, depth+1)
-			buf.WriteString(itemIndent)
-		}
-
-		buf.WriteString(`</li>` + "\n")
+func (g *Generator) renderEntry(buf *strings.Builder, entry TOCEntry, indent string) {
+	item := "<li>"
+	if entry.Chapter {
+		item = `<li class="toc-chapter">`
 	}
-
-	buf.WriteString(indent + `</ul>` + "\n")
+	id := utils.EscapeAttr(entry.ID)
+	fmt.Fprintf(buf, `%s%s<a href="#%s">`, indent, item, id)
+	if entry.Number > 0 {
+		fmt.Fprintf(buf, `<span class="toc-entry-number">%s</span> `, utils.EscapeHTML(chapterLabel(g.language, entry.Number)))
+	}
+	buf.WriteString(`<span class="toc-entry-title"`)
+	if entry.SourceChapter != "" {
+		attr := ChapterTargetAttr
+		if entry.Subheading {
+			attr = SubheadingTargetAttr
+		}
+		fmt.Fprintf(buf, ` %s="%s"`, attr, utils.EscapeAttr(entry.SourceChapter))
+	}
+	page := ""
+	if entry.PageNum > 0 {
+		page = strconv.Itoa(entry.PageNum)
+	}
+	fmt.Fprintf(buf, `>%s</span><span class="toc-leader"></span><span class="toc-pageno" %s="%s">%s</span></a>`, utils.EscapeHTML(entry.Title), PageSlotAttr, id, page)
+	if len(entry.Children) > 0 {
+		buf.WriteByte('\n')
+		g.renderEntries(buf, entry.Children, "toc-subentries", indent+"  ")
+		buf.WriteString(indent)
+	}
+	buf.WriteString("</li>\n")
 }
 
 // getEntry performs a depth-first lookup by entry ID.

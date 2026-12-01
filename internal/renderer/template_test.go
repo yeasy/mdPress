@@ -214,7 +214,9 @@ func TestTemplateTOCStyles(t *testing.T) {
 		".toc-title",
 		".toc ul",
 		".toc a",
-		".toc > ul > li > a",
+		".toc-chapter > a",
+		".toc-section-title",
+		".toc-entry-number",
 		"list-style: none;",
 	}
 

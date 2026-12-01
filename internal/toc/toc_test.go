@@ -164,7 +164,7 @@ func TestRenderHTMLNested(t *testing.T) {
 	html := g.RenderHTML(entries)
 
 	// Should have nested ul elements
-	ulCount := strings.Count(html, "<ul>")
+	ulCount := strings.Count(html, "<ul ")
 	if ulCount < 2 {
 		t.Errorf("nested TOC should have at least 2 ul tags: got %d", ulCount)
 	}
@@ -426,7 +426,7 @@ func TestRenderHTMLDeepNesting(t *testing.T) {
 	}
 
 	// Check nested ul tags
-	ulCount := strings.Count(html, "<ul>")
+	ulCount := strings.Count(html, "<ul ")
 	if ulCount < 4 {
 		t.Errorf("4-level nesting should have at least 4 ul tags: got %d", ulCount)
 	}
@@ -590,33 +590,49 @@ func TestRenderHTMLReservesPageNumberSlots(t *testing.T) {
 	}
 }
 
-// TestRenderHTMLEmitsSectionHeadings pins the printed contents' part labels.
-// SUMMARY.md "## Part" headings reach the chapter's own TOC entry as Section;
-// they render as unlinked items ahead of the chapter that opens the part —
-// the grouping the site sidebar has always shown, previously dropped here.
-func TestRenderHTMLEmitsSectionHeadings(t *testing.T) {
-	g := NewGenerator()
+func TestRenderHTMLGroupsChaptersAndLeavesGlossaryOutsideThePart(t *testing.T) {
+	g := NewGeneratorForLanguage("zh-Hans")
 	entries := g.Generate([]HeadingInfo{
-		{Level: 1, Text: "Introduction", ID: "intro"},
-		{Level: 1, Text: "Installation", ID: "install", Section: "Getting Started"},
-		{Level: 2, Text: "Homebrew", ID: "brew"},
-		{Level: 1, Text: "Theming", ID: "theming", Section: "Guides"},
+		{Level: 1, Text: "简介", ID: "intro", Chapter: true, Number: 1, SourceChapter: "intro"},
+		{Level: 1, Text: "安装", ID: "install", Section: "快速入门", Chapter: true, Number: 2},
+		{Level: 2, Text: "Homebrew", ID: "brew", SourceChapter: "install", Subheading: true},
+		{Level: 1, Text: "配置", ID: "configure", Chapter: true, Number: 3},
+		{Level: 1, Text: "主题", ID: "themes", Section: "用户指南", Chapter: true, Number: 4},
+		{Level: 1, Text: "术语表", ID: "glossary", Ungrouped: true, SourceChapter: "glossary"},
 	})
 	html := g.RenderHTML(entries)
-
 	for _, want := range []string{
-		`<li class="toc-section">Getting Started</li>`,
-		`<li class="toc-section">Guides</li>`,
+		`<li class="toc-section"><span class="toc-section-title">快速入门</span>` + "\n      " + `<ul class="toc-part-entries">`,
+		`<ul class="toc-subentries">`,
+		`<span class="toc-entry-number">第一章</span> <span class="toc-entry-title" data-toc-chapter="intro">简介</span>`,
+		`<span class="toc-entry-title" data-toc-subheading="install">Homebrew</span>`,
+		`</ul>` + "\n    </li>\n    " + `<li><a href="#glossary">`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("missing %q in:\n%s", want, html)
 		}
 	}
-	// The label precedes its chapter, and a nested heading never emits one.
-	if strings.Index(html, "Getting Started</li>") > strings.Index(html, `href="#install"`) {
-		t.Errorf("section label should precede the chapter that opens it:\n%s", html)
+	if count := strings.Count(html, `class="toc-entry-number"`); count != 4 {
+		t.Errorf("expected four numbered chapters, got %d:\n%s", count, html)
 	}
-	if strings.Count(html, "toc-section") != 2 {
-		t.Errorf("expected exactly 2 section labels, got %d:\n%s", strings.Count(html, "toc-section"), html)
+}
+
+func TestChapterLabels(t *testing.T) {
+	for _, tt := range []struct {
+		lang   string
+		number int
+		label  string
+	}{
+		{"en-GB", 1, "Chapter 1"},
+		{"zh", 9, "第九章"},
+		{"zh-Hans", 10, "第十章"},
+		{"zh-Hant", 29, "第二十九章"},
+		{"zh", 110, "第一百一十章"},
+		{"zh", 1008, "第一千零八章"},
+		{"zh", 10000, "第10000章"},
+	} {
+		if label := chapterLabel(tt.lang, tt.number); label != tt.label {
+			t.Errorf("chapterLabel(%q, %d) = %q, want %q", tt.lang, tt.number, label, tt.label)
+		}
 	}
 }

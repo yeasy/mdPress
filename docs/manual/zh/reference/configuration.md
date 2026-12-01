@@ -89,7 +89,8 @@ chapters:
 | `filename` | string | 生成输出的基础文件名。 |
 | `formats` | list[string] | 支持的值：`pdf`、`html`、`site`、`epub`、`typst`。 |
 | `toc` | bool | 包含目录。 |
-| `toc_max_depth` | int | 范围 `1` 到 `6`。 |
+| `toc_max_depth` | int | PDF 目录的最大层级，范围 `1` 到 `6`。`1` 只列顶层章节。 |
+| `toc_chapter_numbers` | bool | 默认为 `true`，在 PDF 目录中为顶层章节添加「第一章」等章号。设为 `false` 时仅显示章节标题。 |
 | `cover` | bool | 包含封面页。 |
 | `header` | bool | 启用页眉。 |
 | `footer` | bool | 启用页脚。 |

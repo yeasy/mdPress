@@ -160,3 +160,23 @@ func TestRender_DuplicateHeadingIDsAcrossChapters(t *testing.T) {
 		t.Errorf("expected the TOC entry and the chapter's own link to be remapped, got %d", got)
 	}
 }
+
+func TestRemapTOCExplicitChapterTargets(t *testing.T) {
+	ns := newAnchorNamespacer()
+	ns.Reserve("start")
+	ns.Reserve("results")
+	ns.MarkChapter("start")
+	ns.Rewrite("start", `<h2 id="results">Omitted heading</h2>`)
+	ns.MarkChapter("results")
+	ns.Rewrite("results", `<h2 id="results">First heading of this chapter</h2>`)
+	entries := []toc.TOCEntry{{
+		Title: "Results", ID: "results", SourceChapter: "results",
+		Children: []toc.TOCEntry{{Title: "Details", ID: "results", SourceChapter: "results", Subheading: true}},
+	}}
+	got := ns.RemapTOC(toc.NewGenerator().RenderHTML(entries), 2)
+	for _, want := range []string{`href="#results"`, `href="#results--results"`, `data-toc-page="results--results"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+}

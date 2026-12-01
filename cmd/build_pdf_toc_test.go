@@ -96,15 +96,19 @@ output:
 		t.Errorf("the table of contents uses the file h1 instead of the book.yaml title:\n%s", toc)
 	}
 
-	entryLine := regexp.MustCompile(`(?m)^\s*(Configured First|Configured Second|Section One|Section Two)\s+(\d+)\s*$`)
+	entryLine := regexp.MustCompile(`(?m)^\s*(?:(Chapter [12])\s+)?(Configured First|Configured Second|Section One|Section Two)\s+(\d+)\s*$`)
 	matches := entryLine.FindAllStringSubmatch(toc, -1)
 	if len(matches) != 4 {
 		t.Fatalf("expected 4 table-of-contents entries ending in a page number, got %d:\n%s",
 			len(matches), toc)
 	}
 
+	chapters := map[string]string{"Configured First": "Chapter 1", "Configured Second": "Chapter 2"}
 	for _, m := range matches {
-		title, page := m[1], m[2]
+		label, title, page := m[1], m[2], m[3]
+		if want := chapters[title]; label != want {
+			t.Errorf("%q has label %q, want %q", title, label, want)
+		}
 		pageNum, err := strconv.Atoi(page)
 		if err != nil {
 			t.Fatalf("page number %q for %q is not a number", page, title)

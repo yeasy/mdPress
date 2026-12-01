@@ -124,7 +124,8 @@ Any GitHub personal access token or fine-grained token with `contents:read` scop
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `output.toc_max_depth` | `2` | Maximum heading level to include in the table of contents (1–6). For example, `2` includes h1 and h2; `3` also includes h3. |
+| `output.toc_max_depth` | `2` | Maximum nesting level in the PDF contents (1–6). `1` lists top-level chapters. Deeper levels include nested chapters and body headings. |
+| `output.toc_chapter_numbers` | `true` | Automatically number top-level chapters in the PDF contents. Existing chapter numbers are kept. |
 | `output.pdf_timeout` | `120` | Maximum seconds to wait for Chromium to finish rendering a PDF page. Increase for very large books. |
 
 ### PDF Watermarks

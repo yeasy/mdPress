@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
+	"github.com/yeasy/mdpress/internal/toc"
 )
 
 // TestChapterPipelineBasic tests basic chapter processing with a simple markdown file.
@@ -1287,6 +1289,84 @@ func TestChapterPipelineTOCHeadingsMatchTheRenderedPages(t *testing.T) {
 	}
 	if idByTitle["Getting Started"] == idByTitle["Going Further"] {
 		t.Errorf("both chapters share the TOC anchor #%s", idByTitle["Getting Started"])
+	}
+}
+
+func TestPrintedTOCUsesChapterStructureEvenWhenSourceHasNoH1(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "parent.md"), "# Start\n\n## Details\n\nParent prose.\n")
+	writeTestFile(t, filepath.Join(dir, "nested.md"), "## First Section\n\nNested prose.\n\n###### Deep Detail\n\n# Another Heading\n")
+	writeTestFile(t, filepath.Join(dir, "end.md"), "A chapter with prose and no heading.\n")
+	writeTestFile(t, filepath.Join(dir, "source-title.md"), "# Source Title\n\nA chapter without a configured title.\n")
+	writeTestFile(t, filepath.Join(dir, "finale.md"), "A file with neither configured nor source title.\n")
+
+	cfg := config.DefaultConfig()
+	cfg.SetBaseDir(dir)
+	cfg.Chapters = []config.ChapterDef{
+		{Title: "Parent", File: "parent.md", Section: "Part One", Sections: []config.ChapterDef{
+			{Title: "Child", File: "nested.md"},
+		}},
+		{Title: "End", File: "end.md"},
+		{File: "source-title.md"},
+		{File: "finale.md"},
+	}
+	thm, err := theme.NewThemeManager().Get("technical")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	pipeline := newChapterPipeline(cfg, thm, markdown.NewParser(), nil, logger, nil)
+	result, err := pipeline.Process(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A source H2 and the chapter containing it can share the same raw ID.
+	// Preserving the owner and kind lets the PDF renderer resolve both anchors.
+	want := []toc.HeadingInfo{
+		{Level: 1, Text: "Parent", ID: "start", Section: "Part One", Chapter: true, SourceChapter: "start"},
+		{Level: 2, Text: "Details", ID: "details", Subheading: true, SourceChapter: "start"},
+		{Level: 2, Text: "Child", ID: "first-section", SourceChapter: "first-section"},
+		{Level: 3, Text: "First Section", ID: "first-section", Subheading: true, SourceChapter: "first-section"},
+		{Level: 7, Text: "Deep Detail", ID: "deep-detail", Subheading: true, SourceChapter: "first-section"},
+		{Level: 3, Text: "Another Heading", ID: "another-heading", Subheading: true, SourceChapter: "first-section"},
+		{Level: 1, Text: "End", ID: "chapter-3", Chapter: true, SourceChapter: "chapter-3"},
+		{Level: 1, Text: "Source Title", ID: "source-title", Chapter: true, SourceChapter: "source-title"},
+		{Level: 1, Text: "Finale", ID: "chapter-5", Chapter: true, SourceChapter: "chapter-5"},
+	}
+	if !slices.Equal(result.AllHeadings, want) {
+		t.Fatalf("TOC headings = %+v, want %+v", result.AllHeadings, want)
+	}
+	if got := tocHeadingsForBook(result.AllHeadings, false, 6); len(got) != len(want)-1 {
+		t.Errorf("toc_max_depth 6 retained a nested H6 at level 7: %+v", got)
+	}
+	if got := tocHeadingsForBook(result.AllHeadings, false, 1); !slices.Equal(got, append([]toc.HeadingInfo{want[0]}, want[6:]...)) {
+		t.Errorf("toc_max_depth 1 should retain both configured top-level chapters: %+v", got)
+	}
+}
+
+func TestNumberTOCChaptersKeepsAuthoredPrefixes(t *testing.T) {
+	headings := []toc.HeadingInfo{
+		{Level: 1, Text: "Introduction", Chapter: true},
+		{Level: 2, Text: "A body heading", Subheading: true},
+		{Level: 2, Text: "A nested chapter"},
+		{Level: 1, Text: "Chapter 7: Basics", Chapter: true, Section: "Part One"},
+		{Level: 1, Text: "Basics continued", Chapter: true},
+		{Level: 1, Text: "第九章进阶", Chapter: true},
+		{Level: 1, Text: "Chapter Ten", Chapter: true},
+		{Level: 1, Text: "Chapter XI. Advanced", Chapter: true},
+		{Level: 1, Text: "Conclusion", Chapter: true},
+		{Level: 1, Text: "Glossary", Ungrouped: true},
+	}
+	numbered := numberTOCChapters(headings)
+	want := []int{1, 0, 0, 0, 8, 0, 0, 0, 12, 0}
+	for i := range numbered {
+		if numbered[i].Number != want[i] {
+			t.Errorf("%q number = %d, want %d", numbered[i].Text, numbered[i].Number, want[i])
+		}
+		if numbered[i].Text != headings[i].Text || headings[i].Number != 0 {
+			t.Errorf("chapter numbering modified the original heading or title: %+v vs %+v", numbered[i], headings[i])
+		}
 	}
 }
 

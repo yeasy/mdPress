@@ -124,7 +124,8 @@ Token 不会被嵌入 clone URL。mdPress 始终 clone 普通的 `https://github
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `output.toc_max_depth` | `2` | 目录中包含的最大标题层级（1–6）。例如 `2` 表示包含 h1 和 h2；`3` 还会包含 h3。 |
+| `output.toc_max_depth` | `2` | PDF 目录的最大层级（1–6）。`1` 列出顶层章节，更深的层级还可包含子章节和正文标题。 |
+| `output.toc_chapter_numbers` | `true` | 在 PDF 目录中自动为顶层章节编号，保留作者已有的章号。 |
 | `output.pdf_timeout` | `120` | 等待 Chromium 完成 PDF 页面渲染的最大秒数。对于很大的书籍可以增加此值。 |
 
 ### PDF 水印

@@ -56,13 +56,20 @@
     }
 
     .toc-title {
-      font-size: 2em;
+      font-size: 1.7em;
       font-weight: 700;
-      margin-bottom: 2rem;
-      text-align: center;
+      margin: 0 0 1.15em;
+      text-align: left;
     }
 
-    /* Table of contents — the generator emits <nav class="toc"><ul><li><a>. */
+    .toc {
+      --toc-number-width: 5.75em;
+    }
+
+    .toc:lang(zh), .toc:lang(ja), .toc:lang(ko) {
+      --toc-number-width: 5.15em;
+    }
+
     .toc ul {
       list-style: none;
       margin: 0;
@@ -70,80 +77,83 @@
     }
 
     .toc li {
-      margin: 0.4rem 0;
+      margin: 0.36em 0;
       line-height: 1.5;
     }
 
-    /* SUMMARY part headings, rendered as unlinked items between chapter
-       groups — the same grouping the site sidebar shows. */
-    .toc li.toc-section {
-      margin: 1.1rem 0 0.35rem;
-      font-size: 0.72em;
+    .toc-list > .toc-section {
+      margin-top: 0.95em;
+    }
+
+    .toc-section-title {
+      display: block;
+      margin-bottom: 0.28em;
+      color: var(--color-heading, #14263b);
       font-weight: 700;
-      letter-spacing: 0.09em;
-      text-transform: uppercase;
-      color: var(--color-muted, #5b6b7c);
       page-break-after: avoid;
+      break-after: avoid-page;
+    }
+
+    .toc .toc-part-entries,
+    .toc .toc-subentries {
+      padding-inline-start: 1.2em;
+    }
+
+    .toc-chapter:has(> a > .toc-entry-number) > .toc-subentries {
+      padding-inline-start: calc(var(--toc-number-width) + 0.8em);
     }
 
     .toc a {
-      color: var(--color-heading, #14263b);
+      color: var(--color-text, #1f2933);
       text-decoration: none;
-      /* Title, dot leader and page number sit on one baseline so the number
-         is flushed to the right margin the way a printed book sets it. */
       display: flex;
       align-items: baseline;
-      gap: 0.35rem;
+      align-items: last baseline;
+      gap: 0.45em;
+    }
+
+    .toc-chapter > a {
+      font-weight: 500;
+    }
+
+    .toc-subentries a {
+      font-size: 0.95em;
+    }
+
+    .toc-entry-number {
+      flex: 0 0 auto;
+      align-self: flex-start;
+      min-width: var(--toc-number-width);
+      color: var(--color-heading, #14263b);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
 
     .toc-entry-title {
       flex: 0 1 auto;
+      min-width: 0;
     }
 
     .toc-leader {
       flex: 1 1 auto;
-      min-width: 1rem;
-      /* An empty flex item takes its baseline from its bottom edge, so the
-         dots land on the text baseline the way a printed TOC sets them. */
+      min-width: 0.65em;
       border-bottom: 1px dotted currentColor;
-      opacity: 0.35;
+      opacity: 0.3;
     }
 
     .toc-pageno {
-      /* Reserved even while empty: the first print pass measures the layout
-         that the second pass fills in, so the two must be identical. */
-      flex: 0 0 auto;
-      min-width: 2.2em;
+      /* The first PDF pass leaves the slot empty. Filling it during the
+         second pass must not rewrap titles or move entries across pages. */
+      flex: 0 0 5ch;
+      min-width: 0;
       text-align: right;
       font-variant-numeric: tabular-nums;
       font-weight: 400;
+      white-space: nowrap;
     }
 
-    /* No page number could be resolved — do not lead the eye to a blank. */
     .toc a:has(.toc-pageno:empty) .toc-leader {
-      border-bottom: none;
-    }
-
-    /* Top-level entries (chapters) stand out. */
-    .toc > ul > li {
-      margin-top: 0.85rem;
-    }
-
-    .toc > ul > li > a {
-      font-weight: 600;
-      font-size: 1.08em;
-    }
-
-    /* Nested entries: indented and lighter. */
-    .toc ul ul {
-      padding-left: 1.4rem;
-      margin-top: 0.15rem;
-    }
-
-    .toc ul ul a {
-      color: #4a5561;
-      font-weight: 400;
-      font-size: 0.97em;
+      border-bottom-color: transparent;
     }
 
     /* ============================================
@@ -437,9 +447,16 @@
          table of contents: a chapter's li nests every one of its sub-entries,
          so it can be taller than a page, and avoid then ejects the whole
          group — the manual's contents came out as 24 ragged pages, one of
-         them holding a single line. Let TOC entries flow. */
+         them holding a single line. Let TOC entries flow, keeping short flat
+         parts together so a lone continued row keeps its section label. */
       .toc li {
         page-break-inside: auto;
+      }
+      .toc a, .toc-section-title {
+        break-inside: avoid;
+      }
+      .toc-section:not(:has(.toc-subentries)):has(> .toc-part-entries > li:nth-child(-n+3):last-child) {
+        break-inside: avoid-page;
       }
       /* Repeat table headers when a table does spill across pages. */
       thead {

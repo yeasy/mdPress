@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -362,7 +365,7 @@ type builtBook struct {
 	Chapters        []renderer.ChapterHTML
 	ChapterFiles    []string
 	ChapterMarkdown []string
-	// AllHeadings is every heading of every chapter, for the printed TOC. The
+	// AllHeadings contains chapter roots and body headings for the printed TOC. The
 	// glossary appendix is not in it; see tocHeadingsForBook.
 	AllHeadings []toc.HeadingInfo
 	Issues      []projectIssue
@@ -466,6 +469,9 @@ func buildCanceledOr(ctx context.Context, err error) error {
 func renderBookTOC(cfg *config.BookConfig, allHeadings []toc.HeadingInfo, hasGlossary bool, logger *slog.Logger) string {
 	if !cfg.Output.TOC {
 		return ""
+	}
+	if cfg.Output.TOCChapterNumbers {
+		allHeadings = numberTOCChapters(allHeadings)
 	}
 	tocHeadings := tocHeadingsForBook(allHeadings, hasGlossary, cfg.Output.TOCMaxDepth)
 	tocGen := toc.NewGeneratorForLanguage(cfg.Book.Language)
@@ -807,6 +813,30 @@ func warnTOCSettingsIgnored(cfg *config.BookConfig, formats []string, logger *sl
 		slog.Any("formats", affected))
 }
 
+// Preserve English ordinals and uppercase Roman numeral chapter prefixes in
+// addition to the numeric chapter titles recognized by extractTitleSequence.
+var writtenChapterNumber = regexp.MustCompile(`^\s*(?i:chapter)\s+(?:(?i:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)|[IVXLCDM]+)\b`)
+
+func numberTOCChapters(headings []toc.HeadingInfo) []toc.HeadingInfo {
+	numbered := slices.Clone(headings)
+	next := 1
+	for i, heading := range numbered {
+		if !heading.Chapter {
+			continue
+		}
+		if seq, ok := extractTitleSequence(heading.Text); ok {
+			root, _, _ := strings.Cut(seq, ".")
+			if value, err := strconv.Atoi(root); err == nil && value <= math.MaxInt-len(numbered) {
+				next = max(next, value)
+			}
+		} else if !writtenChapterNumber.MatchString(heading.Text) {
+			numbered[i].Number = next
+		}
+		next++
+	}
+	return numbered
+}
+
 // tocHeadingsForBook returns the headings the printed table of contents is
 // built from, capped at maxDepth when the book sets output.toc_max_depth.
 //
@@ -819,9 +849,12 @@ func tocHeadingsForBook(allHeadings []toc.HeadingInfo, hasGlossary bool, maxDept
 	headings := allHeadings
 	if hasGlossary {
 		headings = append(slices.Clone(headings),
-			toc.HeadingInfo{Level: 1, Text: glossaryChapterTitle, ID: glossaryChapterID})
+			toc.HeadingInfo{
+				Level: 1, Text: glossaryChapterTitle, ID: glossaryChapterID,
+				Ungrouped: true, SourceChapter: glossaryChapterID,
+			})
 	}
-	if maxDepth <= 0 || maxDepth >= 6 {
+	if maxDepth <= 0 {
 		return headings
 	}
 	filtered := make([]toc.HeadingInfo, 0, len(headings))

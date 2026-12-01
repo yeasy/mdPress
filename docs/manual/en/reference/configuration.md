@@ -90,7 +90,8 @@ chapters:
 | `filename` | string | Base filename for generated output. |
 | `formats` | list[string] | Supported values: `pdf`, `html`, `site`, `epub`, `typst`. |
 | `toc` | bool | Include a table of contents. |
-| `toc_max_depth` | int | Range `1` to `6`. |
+| `toc_max_depth` | int | Maximum PDF contents depth, from `1` (top-level chapters) to `6`. |
+| `toc_chapter_numbers` | bool | Default `true`. Adds chapter labels such as `Chapter 1` to the PDF contents. Set to `false` to use chapter titles alone. |
 | `cover` | bool | Include the cover page. |
 | `header` | bool | Enable the page header. |
 | `footer` | bool | Enable the page footer. |

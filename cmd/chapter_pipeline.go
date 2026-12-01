@@ -477,24 +477,6 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// silently drops a whole chapter, so de-duplicate across the book.
 		chapterID = uniqueChapterID(chapterID, seenChapterIDs)
 
-		// Collect the headings the table of contents is built from. The
-		// chapter's own leading h1 is not what the reader sees: the template
-		// prints book.yaml's title as <h1 class="chapter-title"> and
-		// stripDuplicateLeadingH1 deletes the file's h1, so a TOC built from
-		// the parsed h1 named chapters differently from the page, the site
-		// navigation and the ePub. Its anchor is the chapter <div> id too,
-		// which is the de-duplicated one — linking to the raw heading id broke
-		// whenever two chapters shared a title.
-		for hi, h := range headings {
-			entry := toc.HeadingInfo{Level: h.Level, Text: h.Text, ID: h.ID}
-			if hi == 0 && h.Level == 1 && strings.TrimSpace(chDef.Title) != "" {
-				entry.Text = chDef.Title
-				entry.ID = chapterID
-				entry.Section = chDef.Section
-			}
-			allHeadings = append(allHeadings, entry)
-		}
-
 		// Process cross-references and glossary.
 		var unresolvedRefs []string
 		htmlContent, unresolvedRefs = resolver.ProcessChapterHTMLWithUnresolved(chDef.File, htmlContent)
@@ -513,7 +495,43 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// Remove duplicate leading h1 if it matches the SUMMARY title.
 		// The template already renders chDef.Title as <h1 class="chapter-title">,
 		// so having the same h1 in the content creates a duplicate.
-		htmlContent = stripDuplicateLeadingH1(htmlContent, chDef.Title)
+		bodyHTML := stripDuplicateLeadingH1(htmlContent, chDef.Title)
+
+		// The printed chapter title comes from the chapter definition, even
+		// when the Markdown starts with prose or a lower-level heading. Give
+		// that title its own entry before adding surviving body headings.
+		tocTitle := chDef.Title
+		if strings.TrimSpace(tocTitle) == "" {
+			tocTitle = inferTitleFromPath(chDef.File)
+			if len(headings) > 0 && headings[0].Level == 1 && strings.TrimSpace(headings[0].Text) != "" {
+				tocTitle = headings[0].Text
+			}
+		}
+		allHeadings = append(allHeadings, toc.HeadingInfo{
+			Level:         flatChapter.Depth + 1,
+			Text:          tocTitle,
+			ID:            chapterID,
+			Section:       chDef.Section,
+			Chapter:       flatChapter.Depth == 0,
+			SourceChapter: chapterID,
+		})
+		bodyHeadings := headings
+		if len(bodyHeadings) > 0 {
+			first := bodyHeadings[0]
+			if first.Level == 1 || (bodyHTML != htmlContent &&
+				!strings.Contains(bodyHTML, ` id="`+utils.EscapeAttr(first.ID)+`"`)) {
+				bodyHeadings = bodyHeadings[1:]
+			}
+		}
+		for _, h := range bodyHeadings {
+			allHeadings = append(allHeadings, toc.HeadingInfo{
+				Level:         flatChapter.Depth + max(2, h.Level),
+				Text:          h.Text,
+				ID:            h.ID,
+				SourceChapter: chapterID,
+				Subheading:    true,
+			})
+		}
 
 		// Build heading tree for navigation. The chapter root is recognized by
 		// its own heading id, not the book-wide chapterID: when two chapters
@@ -528,7 +546,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		chaptersHTML = append(chaptersHTML, renderer.ChapterHTML{
 			Title:    chDef.Title,
 			ID:       chapterID,
-			Content:  htmlContent,
+			Content:  bodyHTML,
 			Depth:    flatChapter.Depth,
 			Headings: toRendererNavHeadings(headingTree),
 			Section:  chDef.Section,

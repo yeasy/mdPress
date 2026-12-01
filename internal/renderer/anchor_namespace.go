@@ -265,6 +265,8 @@ var tocEntryPattern = regexp.MustCompile(`(?s)(<a href="#)([^"]*)(">.*?</a>)`)
 // page number would still be looked up under the colliding id.
 var tocPageSlotIDPattern = regexp.MustCompile(`(\s` + regexp.QuoteMeta(toc.PageSlotAttr) + `=")([^"]*)(")`)
 
+var tocSourcePattern = regexp.MustCompile(`\s(` + toc.ChapterTargetAttr + `|` + toc.SubheadingTargetAttr + `)="([^"]*)"`)
+
 // RemapTOC rewrites a table of contents that was generated from the per-chapter
 // heading ids so it points at the ids the assembled document now carries.
 //
@@ -274,10 +276,9 @@ var tocPageSlotIDPattern = regexp.MustCompile(`(\s` + regexp.QuoteMeta(toc.PageS
 // Chrome derives from the headings themselves, show the right page. The
 // document contradicts itself and nothing in the build output says so.
 //
-// The TOC is a depth-filtered subsequence of the document's anchors in order,
-// so entries are matched by walking both lists with a forward-only cursor.
-// maxDepth replays the filter cmd applied when generating the TOC; pass 0 when
-// no filter was applied. An entry that cannot be matched is left untouched.
+// The generated TOC identifies each subheading's source chapter explicitly.
+// For a TOC without those markers, replay the old document-order depth filter.
+// An entry that cannot be matched is left untouched.
 func (a *anchorNamespacer) RemapTOC(tocHTML string, maxDepth int) string {
 	if tocHTML == "" || len(a.anchors) == 0 {
 		return tocHTML
@@ -302,11 +303,19 @@ func (a *anchorNamespacer) RemapTOC(tocHTML string, maxDepth int) string {
 		}
 		original := parts[2]
 		unique := original
-		for i := cursor; i < len(candidates); i++ {
-			if candidates[i].original == original {
-				unique = candidates[i].unique
-				cursor = i + 1
-				break
+		if source := tocSourcePattern.FindStringSubmatch(parts[3]); len(source) == 3 {
+			if source[1] == toc.SubheadingTargetAttr {
+				if renamed, ok := a.chapters[stdhtml.UnescapeString(source[2])][anchorKey(original)]; ok {
+					unique = renamed
+				}
+			}
+		} else {
+			for i := cursor; i < len(candidates); i++ {
+				if candidates[i].original == original {
+					unique = candidates[i].unique
+					cursor = i + 1
+					break
+				}
 			}
 		}
 		if unique == original {

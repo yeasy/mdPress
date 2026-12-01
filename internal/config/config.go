@@ -249,7 +249,8 @@ type HeaderFooterStyle struct {
 type OutputConfig struct {
 	Filename          string   `yaml:"filename"`
 	TOC               bool     `yaml:"toc"`
-	TOCMaxDepth       int      `yaml:"toc_max_depth"` // Maximum heading level to include in TOC (1-6, default 2). Level 1 = h1 only, 2 = h1+h2, etc.
+	TOCMaxDepth       int      `yaml:"toc_max_depth"`       // Maximum nesting level in the PDF TOC (1-6, default 2).
+	TOCChapterNumbers bool     `yaml:"toc_chapter_numbers"` // Number top-level chapters in the PDF TOC (default true).
 	Cover             bool     `yaml:"cover"`
 	Header            bool     `yaml:"header"`
 	Footer            bool     `yaml:"footer"`
@@ -334,15 +335,16 @@ func DefaultConfig() *BookConfig {
 			// default of "output.pdf" forced the build to special-case that
 			// exact string as "unset", which silently ignored users who really
 			// did write `filename: "output.pdf"` in book.yaml.
-			Filename:         "",
-			TOC:              true,
-			TOCMaxDepth:      2,
-			Cover:            true,
-			Header:           true,
-			Footer:           true,
-			PDFTimeout:       120,
-			Watermark:        "",
-			WatermarkOpacity: 0.1,
+			Filename:          "",
+			TOC:               true,
+			TOCMaxDepth:       2,
+			TOCChapterNumbers: true,
+			Cover:             true,
+			Header:            true,
+			Footer:            true,
+			PDFTimeout:        120,
+			Watermark:         "",
+			WatermarkOpacity:  0.1,
 			// Unset means "use style.margin". A literal default here is
 			// indistinguishable from a user's explicit choice, so it would
 			// override style.margin on every build — the same trap the
