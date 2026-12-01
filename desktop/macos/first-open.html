@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>打开 mdPress</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #f5f7fb;
+      --ink: #17243a;
+      --muted: #465672;
+      --surface: #fff;
+      --line: #dce3ef;
+      --accent: #17488e;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #111929;
+        --ink: #f0f4ff;
+        --muted: #b7c4dc;
+        --surface: #192338;
+        --line: #394967;
+        --accent: #adcbff;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 100% / 1.65 system-ui, sans-serif;
+      overflow-wrap: anywhere;
+    }
+
+    main { width: min(100%, 46rem); margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 3rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: 1.25rem; }
+    nav a, summary { padding-block: .45rem; }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a[aria-current="true"] { font-weight: 700; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    h1 { margin: .12rem 0 .5rem; font-size: clamp(2rem, 7vw, 3.25rem); line-height: 1.16; letter-spacing: -.025em; }
+    h2 { margin: 0 0 .45rem; font-size: 1.13rem; line-height: 1.4; }
+    p { margin: .35rem 0 0; }
+    .system { color: var(--muted); }
+    ol { margin: 1.25rem 0; padding-inline-start: 1.5rem; }
+    li { padding-inline-start: .35rem; }
+    li + li { margin-top: .85rem; }
+    li::marker { color: var(--accent); font-weight: 700; }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .85rem;
+      padding: clamp(.85rem, 3vw, 1.25rem);
+    }
+    details { margin-top: .8rem; }
+    summary { color: var(--accent); cursor: pointer; }
+    code { font-size: .94em; }
+    article + article { margin-top: 2.5rem; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <nav aria-label="Language">
+      <a href="#zh" lang="zh-Hans">简体中文</a>
+      <a href="#en" lang="en">English</a>
+    </nav>
+
+    <article id="zh" lang="zh-Hans">
+      <p class="system">桌面试用版 · macOS 13 或更新版本</p>
+      <h1>打开 mdPress</h1>
+      <ol>
+        <li><strong>双击 mdPress.app</strong><p>应用就在这个说明旁边。</p></li>
+        <li><strong>试用示例书</strong><p>打开应用后点「试用示例书」，再点「导出」并选择保存位置。</p></li>
+      </ol>
+      <section>
+        <h2>如果 Mac 阻止打开</h2>
+        <p>确认试用包来自你信任的维护者。在尝试打开应用后，打开「系统设置 → 隐私与安全性」，如果显示「仍要打开」，可按提示确认。</p>
+        <p>如果 macOS 提示文件已损坏，请向维护者取得新的一份。<a href="https://support.apple.com/zh-cn/102445">Apple 的首次打开说明</a></p>
+      </section>
+      <details>
+        <summary>核对下载文件和其他打开方式</summary>
+        <p>可在终端运行 <code>shasum -a 256 ~/Downloads/mdPress-macOS-preview.zip</code>，与维护者提供的校验值比对。两者不一致时，请重新取得试用包。<a href="https://github.com/yeasy/mdPress/blob/main/docs/manual/zh/getting-started/installation.md#macos-%E6%A1%8C%E9%9D%A2%E9%A2%84%E8%A7%88%E7%89%88">查看完整指南</a></p>
+      </details>
+    </article>
+
+    <article id="en" lang="en">
+      <p class="system">Desktop preview · macOS 13 or later</p>
+      <h1>Open mdPress</h1>
+      <ol>
+        <li><strong>Double-click mdPress.app</strong><p>The app is next to this guide in the folder you extracted.</p></li>
+        <li><strong>Try the sample book</strong><p>Choose Try Sample Book, then Export, and pick where to save the result.</p></li>
+      </ol>
+      <section>
+        <h2>If your Mac blocks the app</h2>
+        <p>Check that the preview came from a maintainer you trust. After trying to open the app, go to System Settings → Privacy &amp; Security. If Open Anyway appears, follow the prompt to confirm.</p>
+        <p>If macOS reports that the file is damaged, request a fresh copy. <a href="https://support.apple.com/en-us/102445">Apple’s guidance for opening apps</a></p>
+      </section>
+      <details>
+        <summary>Verify your download and see other ways to open it</summary>
+        <p>In Terminal, run <code>shasum -a 256 ~/Downloads/mdPress-macOS-preview.zip</code> and compare the result with the checksum from your maintainer. If they differ, request a fresh copy. <a href="https://github.com/yeasy/mdPress/blob/main/docs/manual/en/getting-started/installation.md#macos-desktop-preview">Read the full guide</a></p>
+      </details>
+    </article>
+  </main>
+
+  <script>
+    const links = document.querySelectorAll("nav a");
+    const translations = document.querySelectorAll("main article");
+    function showLanguage() {
+      const requested = location.hash.slice(1);
+      const language = requested === "zh" || requested === "en"
+        ? requested
+        : navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+      for (const article of translations) article.hidden = article.id !== language;
+      for (const link of links) {
+        if (link.hash === "#" + language) link.setAttribute("aria-current", "true");
+        else link.removeAttribute("aria-current");
+      }
+      document.documentElement.lang = language === "zh" ? "zh-Hans" : "en";
+      document.title = language === "zh" ? "打开 mdPress" : "Open mdPress";
+    }
+    showLanguage();
+    addEventListener("hashchange", showLanguage);
+  </script>
+</body>
+</html>

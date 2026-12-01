@@ -59,22 +59,19 @@ The current mdPress cask installs the command-line tool. Its install hook handle
 
 ## macOS desktop preview
 
-The desktop preview requires macOS 13 or later. If a maintainer sends you `mdPress-macOS-preview.zip`, save it to **Downloads** and run `shasum -a 256 "$HOME/Downloads/mdPress-macOS-preview.zip"` in Terminal and compare the result with the maintainer’s SHA-256. If they match, extract the ZIP and double-click `mdPress.app`.
+The desktop preview requires macOS 13 or later. Get the preview from a project maintainer you trust.
 
-Choose **Try Sample Book**, then **Export**, and pick where to save the result.
+1. **Open the app.** Double-click the ZIP in Finder to extract it, then find and double-click `mdPress.app`. If you see a `mdPress Preview` folder, it contains the app and the offline guide, `打开 mdPress.html`.
+2. **Confirm the first launch if prompted.** If macOS blocks the app, verify the preview’s source and integrity, then go to **System Settings → Privacy & Security**. Choose **Open Anyway** if it appears and confirm that you want to open the app. [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
+3. **Export your first book.** In mdPress, choose **Try Sample Book**, then **Export…**, and pick a location for the default HTML output.
 
-### Handle download quarantine
+### Verify the download
 
-After trying to open a trusted preview on your own Mac, open **System Settings → Privacy & Security** and choose **Open Anyway** if it appears. If the checksum differs or macOS reports that the file is damaged, get a fresh copy from the maintainer. [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
+To check the SHA-256, type `shasum -a 256` followed by a space in Terminal, drag the ZIP into the window, and press Return. Compare the result with the checksum supplied by the maintainer. If they differ or macOS reports that the app is damaged, get a fresh copy from the maintainer.
 
-Once you have verified the preview’s source and integrity, you can also use Terminal to remove quarantine from this app alone. This example assumes you extracted the app into **Downloads**:
+### Terminal fallback for download quarantine
 
-```bash
-xattr -dr com.apple.quarantine "$HOME/Downloads/mdPress.app"
-open "$HOME/Downloads/mdPress.app"
-```
-
-For another location, type `xattr -dr com.apple.quarantine` followed by a space, drag `mdPress.app` from Finder into Terminal, press Return, and double-click the app. This changes the local copy. A browser can add the quarantine attribute when someone downloads the app on another Mac. [Apple’s explanation of download quarantine](https://developer.apple.com/forums/thread/813858)
+If **Open Anyway** is unavailable, use this fallback only after confirming the source, checksum, and that download quarantine is blocking the app. Type `xattr -dr com.apple.quarantine` followed by a space in Terminal. Drag `mdPress.app` from Finder into the window, press Return, then double-click the app in Finder. This applies only to the copy you dragged in. [Apple’s explanation of download quarantine](https://developer.apple.com/forums/thread/813858)
 
 ## Docker
 

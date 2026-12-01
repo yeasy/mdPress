@@ -60,22 +60,19 @@ mdpress --version
 
 ## macOS 桌面预览版
 
-桌面预览版需要 macOS 13 或更新版本。如果从维护者收到名为 `mdPress-macOS-preview.zip` 的包，先将它保存到「下载」，再在「终端」运行 `shasum -a 256 "$HOME/Downloads/mdPress-macOS-preview.zip"`，把显示的 SHA-256 与维护者提供的值核对一致，再解压并双击 `mdPress.app`。
+桌面预览版需要 macOS 13 或更新版本。请从你信任的项目维护者取得试用包。
 
-打开后点「试用示例书」，再点「导出」并选择保存位置。
+1. **打开应用。** 在访达中双击 ZIP 解压，找到 `mdPress.app` 并双击。如果解压后看到 `mdPress Preview` 文件夹，应用和离线说明「打开 mdPress.html」都在里面。
+2. **按需确认首次打开。** 如果 macOS 拦截，请先核对试用包的来源和完整性，再到「系统设置 → 隐私与安全性」。如果出现「仍要打开」，点按后确认打开。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
+3. **导出第一本书。** 在 mdPress 里点「试用示例书」，再点「导出…」，为默认的 HTML 成品选择保存位置。
 
-### 处理下载隔离
+### 核对下载的文件
 
-在自己的 Mac 上尝试打开可信的预览版后，可以在「系统设置 → 隐私与安全性」选择「仍要打开」（如果该选项出现）。如果文件校验不符或 macOS 报告文件已损坏，请重新向维护者取得一份包。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
+要核对 SHA-256，请在「终端」输入 `shasum -a 256` 加一个空格，把 ZIP 拖进窗口后按回车。将显示的值与维护者提供的值比较。如果校验不符，或 macOS 提示应用已损坏，请向维护者重新取得试用包。
 
-确认试用包来源和完整性后，也可以在「终端」里只移除这个应用的隔离标记。以下示例假设应用已经解压到「下载」：
+### 下载隔离的终端备用方法
 
-```bash
-xattr -dr com.apple.quarantine "$HOME/Downloads/mdPress.app"
-open "$HOME/Downloads/mdPress.app"
-```
-
-应用放在别处时，在终端中输入第一行里的 `xattr -dr com.apple.quarantine`，加一个空格，再把访达中的 `mdPress.app` 拖进终端并按回车，最后双击应用。这个操作作用于本机的这一份应用。浏览器下载到另一台 Mac 时，可能重新添加隔离标记。[Apple 对下载隔离的说明](https://developer.apple.com/forums/thread/813858)
+如果系统没有显示「仍要打开」，且已确认试用包可信、校验一致，并且拦截来自下载隔离，可以在「终端」输入 `xattr -dr com.apple.quarantine` 加一个空格。把访达里的 `mdPress.app` 拖进窗口，按回车，然后回到访达双击应用。这个操作只作用于你拖入的这一份应用。[Apple 对下载隔离的说明](https://developer.apple.com/forums/thread/813858)
 
 ## Docker
 

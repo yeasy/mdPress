@@ -227,40 +227,53 @@ private struct WorkspaceView: View {
                 Text(words("Export a book", "导出书籍"))
                     .font(.largeTitle.weight(.semibold))
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text(words("Manuscript", "书稿"))
-                    .font(.headline)
-                Label(workspace.manuscriptName, systemImage: "folder")
-                    .foregroundStyle(workspace.manuscript == nil ? .secondary : .primary)
-                    .lineLimit(2)
-                HStack(spacing: 12) {
-                    Button(words("Choose Folder…", "选择文件夹…"), action: workspace.chooseManuscript)
-                    Button(words("Try Sample Book", "试用示例书"), action: workspace.useSample)
-                }
-            }
-            .disabled(workspace.activity != nil)
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text(words("Format", "格式"))
-                    .font(.headline)
-                Picker(words("Format", "格式"), selection: $workspace.format) {
-                    ForEach(BookFormat.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(workspace.format.explanation)
+            if workspace.manuscript == nil {
+                Text(words("Start with the sample or choose a folder containing your manuscript.",
+                           "先试用一本示例书，或选择存放自己书稿的文件夹。"))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    sampleButton
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                    chooseManuscriptButton
+                }
+                .disabled(workspace.activity != nil)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(words("Manuscript", "书稿"))
+                        .font(.headline)
+                    Label(workspace.manuscriptName, systemImage: "folder")
+                        .lineLimit(2)
+                    HStack(spacing: 12) {
+                        chooseManuscriptButton
+                        sampleButton
+                    }
+                }
+                .disabled(workspace.activity != nil)
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(words("Format", "格式"))
+                        .font(.headline)
+                    Picker(words("Format", "格式"), selection: $workspace.format) {
+                        ForEach(BookFormat.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Text(workspace.format.explanation)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .disabled(workspace.activity != nil)
             }
-            .disabled(workspace.activity != nil)
 
             if let problem = workspace.problem { problemView(problem) }
             if let output = workspace.output { outputView(output) }
 
-            HStack {
-                if let activity = workspace.activity {
+            if let activity = workspace.activity {
+                HStack {
                     ProgressView()
                         .controlSize(.small)
                         .accessibilityHidden(true)
@@ -269,18 +282,27 @@ private struct WorkspaceView: View {
                     Spacer()
                     Button(words("Cancel", "取消"), action: workspace.cancel)
                         .disabled(!workspace.canCancel)
-                } else {
+                }
+            } else if workspace.manuscript != nil {
+                HStack {
                     Spacer()
                     Button(words("Export…", "导出…"), action: workspace.export)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(workspace.manuscript == nil)
                 }
             }
         }
         .padding(28)
         .frame(width: 510, alignment: .leading)
         .tint(Color(red: 0.16, green: 0.36, blue: 0.65))
+    }
+
+    private var chooseManuscriptButton: some View {
+        Button(words("Choose Manuscript Folder…", "选择书稿文件夹…"), action: workspace.chooseManuscript)
+    }
+
+    private var sampleButton: some View {
+        Button(words("Try Sample Book", "试用示例书"), action: workspace.useSample)
     }
 
     private func problemView(_ problem: Problem) -> some View {

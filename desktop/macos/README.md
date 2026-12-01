@@ -15,6 +15,16 @@ open _output/desktop/mdPress.app
 
 The app bundles the same engine as the command-line release. A regular user can run it from a folder they own. The native open and save dialogs let that user choose a source and destination. Desktop exports run with book plugins disabled.
 
+## Package a preview
+
+Use an existing app to create a ZIP and its SHA-256 file for invited testers. Choose a new output path for each build.
+
+```sh
+./scripts/package-macos-preview.sh _output/desktop/mdPress.app _output/desktop/mdPress-macOS-preview.zip
+```
+
+The extracted `mdPress Preview` folder contains the app and its offline first-open guide, `打开 mdPress.html`.
+
 ## Public distribution
 
 The default local build is ad-hoc signed for development. Publish a ZIP containing a Developer ID-signed, Apple-notarized app. Users can extract it and open it from a folder they own.
