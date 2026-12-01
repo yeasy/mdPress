@@ -45,6 +45,18 @@ $ mdpress build --format site,pdf,html,epub
 
 ## 场景展示
 
+### 用同一本手册对照四种成品
+
+mdPress 用户手册提供[中文书稿](docs/manual/zh/SUMMARY.md)和[英文书稿](docs/manual/en/SUMMARY.md)。从启用手册打包的首个版本起，可在[发布页](https://github.com/yeasy/mdPress/releases)的 **Assets** 下载 `mdpress-user-manual.zip`，两种语言的四种成品都在包内。
+
+解压后进入 `manual/zh/` 或 `manual/en/`。打开 PDF 检查打印分页，用电子书阅读器打开 `.epub` 看字号调整后的排版，或用浏览器打开单文件 `mdPress-*.html`。要体验多页站点的全文搜索，在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1 --directory manual`，然后打开 `http://127.0.0.1:8000/zh/`。
+
+本地已安装 mdPress 和 Chrome 时，在仓库根目录运行以下命令即可生成同样的四种成品。
+
+```bash
+mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/manual"
+```
+
 ### 技术文档
 
 - 主题：`technical`

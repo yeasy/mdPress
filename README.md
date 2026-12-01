@@ -45,6 +45,18 @@ Use `book.yaml` for full control, `SUMMARY.md` for GitBook-style projects, or ze
 
 ## Showcase
 
+### Read the same manual in four formats
+
+Compare the [English source](docs/manual/en/SUMMARY.md) or [Chinese source](docs/manual/zh/SUMMARY.md) with the finished mdPress user manual. Releases built with manual packaging include `mdpress-user-manual.zip` under **Assets** on the [Releases page](https://github.com/yeasy/mdPress/releases).
+
+After extracting the archive, open `manual/en/` or `manual/zh/`. Read the PDF to check pagination, open the `.epub` in an ebook reader to try reflowing text, or open the single-file `mdPress-*.html` in a browser. To try the multi-page site with full-text search, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory manual` from the extracted folder and open `http://127.0.0.1:8000/en/`.
+
+With mdPress and Chrome installed, run this command from the repository root to build all four formats locally.
+
+```bash
+mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/manual"
+```
+
 ### Technical Docs
 
 - Theme: `technical`
