@@ -101,6 +101,7 @@
     </header>
     <div class="main-body">
       <div class="content" id="main-content">
+        <template id="mdpress-language-switcher"></template>
         <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"></span>
         {{if .ShowTitle}}<h1>{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}

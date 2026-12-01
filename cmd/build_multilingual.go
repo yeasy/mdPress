@@ -328,7 +328,6 @@ func buildLanguageSwitcherHTML(currentDir, landingPath string, summaries []langu
 	}
 
 	var b strings.Builder
-	b.WriteString(`<style>.mdpress-lang-switcher{position:sticky;top:0;z-index:9999;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px;background:#111827;color:#f9fafb;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 6px 16px rgba(0,0,0,.15)}.mdpress-lang-switcher a{color:#93c5fd;text-decoration:none}.mdpress-lang-switcher a:hover{text-decoration:underline}.mdpress-lang-switcher .current{font-weight:700;color:#fff}</style>`)
 	b.WriteString(`<nav class="mdpress-lang-switcher" aria-label="Language switcher"><span>Languages:</span>`)
 	for _, summary := range summaries {
 		target := preferredLanguageFile(summary, order...)
@@ -383,7 +382,7 @@ func injectBannerIntoOutput(targetPath string, bannerHTML string) error {
 	return os.WriteFile(targetPath, []byte(updated), 0o644)
 }
 
-// injectBannerIntoSite adds the language switcher to every page of one
+// injectBannerIntoSite adds the language switcher to generated pages of one
 // language's site. The banner is rendered per page directory rather than once
 // for the whole site: its links are relative, so a banner built for the site
 // root points one level too high from a page in a subdirectory. Injecting a
@@ -405,37 +404,34 @@ func injectBannerIntoSite(siteDir string, banner func(pageDir string) (string, e
 	})
 }
 
+const languageSwitcherSlot = `<template id="mdpress-language-switcher"></template>`
+
+const languageSwitcherStyle = `<style>
+.mdpress-lang-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem .85rem;
+  margin: 0 0 1.25rem;
+  padding: 0 0 .65rem;
+  border-bottom: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
+  font-size: .875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mdpress-lang-switcher .current { font-weight: 700; }
+.mdpress-lang-switcher a { color: var(--color-link, inherit); text-decoration: underline; text-underline-offset: .15em; }
+.mdpress-lang-switcher a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+</style>`
+
 func injectBannerIntoHTML(htmlContent string, bannerHTML string) string {
-	if strings.Contains(htmlContent, `class="mdpress-lang-switcher"`) {
+	if !strings.Contains(htmlContent, languageSwitcherSlot) {
 		return htmlContent
 	}
-	// Search for <body> or <body ...> case-insensitively without lowercasing
-	// the entire string, which would break slice indices if multi-byte
-	// characters change byte length when lowercased (e.g., Turkish capital I).
-	bodyOpen := "<body"
-	for i := 0; i <= len(htmlContent)-len(bodyOpen); i++ {
-		if !strings.EqualFold(htmlContent[i:i+len(bodyOpen)], bodyOpen) {
-			continue
-		}
-		// Found "<body" — scan forward for the closing '>'.
-		j := i + len(bodyOpen)
-		if j >= len(htmlContent) {
-			continue
-		}
-		ch := htmlContent[j]
-		if ch != '>' && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
-			continue // not a body tag (e.g., "<bodyclass")
-		}
-		for j < len(htmlContent) && htmlContent[j] != '>' {
-			j++
-		}
-		if j >= len(htmlContent) {
-			continue
-		}
-		insertAt := j + 1
-		return htmlContent[:insertAt] + bannerHTML + htmlContent[insertAt:]
-	}
-	return bannerHTML + htmlContent
+	// Keep the switcher inside the reading layout. A direct child of body
+	// competes with the chapter for a column in both HTML formats.
+	htmlContent = strings.Replace(htmlContent, languageSwitcherSlot, bannerHTML, 1)
+	return strings.Replace(htmlContent, "</head>", languageSwitcherStyle+"</head>", 1)
 }
 
 func guessLanguageCode(langDir string) string {

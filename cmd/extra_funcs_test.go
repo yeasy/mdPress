@@ -1179,7 +1179,7 @@ func TestInjectBannerIntoSiteUsesEachPagesOwnDepth(t *testing.T) {
 	rootPage := filepath.Join(enSite, "index.html")
 	deepPage := filepath.Join(enSite, "guide", "topic.html")
 	for _, p := range []string{rootPage, deepPage} {
-		if err := os.WriteFile(p, []byte("<html><body>en</body></html>"), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte("<html><head></head><body><main>"+languageSwitcherSlot+"en</main></body></html>"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

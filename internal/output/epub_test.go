@@ -1369,8 +1369,8 @@ func TestEpubCoverBackgroundValidation(t *testing.T) {
 }
 
 // TestEpubStylesheetFromTheme verifies the theme-derived stylesheet is
-// reader-friendly: literal colors (no CSS variables), no page margins, no
-// absolute font sizes, underlined links, and custom CSS appended last.
+// reader-friendly: paired code colors, reader-controlled page colors, no page
+// margins, relative font sizes, underlined links, and custom CSS appended last.
 func TestEpubStylesheetFromTheme(t *testing.T) {
 	thm := &theme.Theme{
 		Name:       "test",
@@ -1404,16 +1404,21 @@ func TestEpubStylesheetFromTheme(t *testing.T) {
 	if strings.Contains(css, "pt;") {
 		t.Error("EPUB stylesheet must not use absolute pt font sizes")
 	}
-	if !strings.Contains(css, "#123456") {
-		t.Error("theme link color should be emitted as a literal value")
+	if !strings.Contains(css, "a {\n  color: inherit;\n  text-decoration: underline;") {
+		t.Error("links must remain distinguishable without forcing the reader's foreground color")
 	}
-	if !strings.Contains(css, "text-decoration: underline") {
-		t.Error("links must be underlined (WCAG 1.4.1)")
+	for _, unwanted := range []string{"#111111", "#fafafa", "#222222", "#123456", "table tbody tr:nth-child(even) td"} {
+		if strings.Contains(css, unwanted) {
+			t.Errorf("reader-controlled page or table colors must not contain %q", unwanted)
+		}
 	}
-	if strings.Contains(css, "background-color: #fafafa") {
-		t.Error("theme background must not be forced on the body (breaks reader night modes)")
+	if !strings.Contains(css, "color: #333333;\n  background-color: #eeeeee;") {
+		t.Error("explicit code colors must include both a foreground and a background")
 	}
-	themeIdx := strings.Index(css, "#123456")
+	if !strings.Contains(css, "border-bottom: 2px solid #445566;") {
+		t.Error("table header must retain a distinct border")
+	}
+	themeIdx := strings.Index(css, "#445566")
 	customIdx := strings.Index(css, "pink")
 	if customIdx < themeIdx {
 		t.Error("custom CSS should be appended after the theme-derived stylesheet")

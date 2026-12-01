@@ -1323,7 +1323,7 @@
 
     @media (max-width: 768px) {
       body {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         grid-template-rows: 52px 1fr;
       }
 
@@ -1359,8 +1359,15 @@
         display: block;
       }
 
-      #main-content {
+      #main-content, #main-content.left-expanded {
+        /* The sidebar is now fixed. Keep the reader on the only grid track. */
+        grid-column: 1;
         padding: 1.5rem 1rem;
+        overflow-wrap: anywhere;
+      }
+
+      .table-wrapper {
+        overflow-x: auto;
       }
 
       .cover-hero {

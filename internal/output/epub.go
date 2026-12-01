@@ -1071,7 +1071,7 @@ blockquote { border-left: 3px solid #cccccc; margin: 1.2em 0; padding: 0.2em 0 0
 const epubBaseCSS = `/* Images and figures. */
 img { max-width: 100%; height: auto; }
 figure { margin: 1rem 0; text-align: center; }
-figcaption { text-align: center; font-size: 0.9em; color: #666; margin-top: 0.5rem; font-style: italic; }
+figcaption { text-align: center; font-size: 0.9em; margin-top: 0.5rem; font-style: italic; }
 
 `
 
@@ -1145,12 +1145,11 @@ func epubColorOrDefault(v, def string) string {
 
 // epubThemeCSS derives a reader-friendly stylesheet from the active theme.
 // Unlike theme.ToCSS (which targets paged/print output), it:
-//   - sets no body margins and no forced body background — reading systems own
-//     page geometry and night/dark modes;
+//   - leaves page geometry and foreground/background colors to the reader;
 //   - uses only relative font sizes (em/%) so the reader's font-size
 //     preference is honored;
-//   - emits literal color values instead of CSS custom properties so older
-//     EPUB engines (RMSDK, Kindle KF8) don't silently drop every themed rule;
+//   - pairs both colors on code surfaces and uses literal values for older
+//     EPUB engines (RMSDK, Kindle KF8);
 //   - underlines links so they remain distinguishable without color
 //     (WCAG 1.4.1), e.g. on grayscale e-ink screens.
 func (g *EpubGenerator) epubThemeCSS() string {
@@ -1158,9 +1157,6 @@ func (g *EpubGenerator) epubThemeCSS() string {
 		return epubMinimalCSS
 	}
 
-	text := epubColorOrDefault(g.thm.Colors.Text, "#1F2933")
-	heading := epubColorOrDefault(g.thm.Colors.Heading, "#12344D")
-	link := epubColorOrDefault(g.thm.Colors.Link, "#1C5A9E")
 	codeBg := epubColorOrDefault(g.thm.Colors.CodeBg, "#F5F7F9")
 	codeText := epubColorOrDefault(g.thm.Colors.CodeText, "#1F2933")
 	accent := epubColorOrDefault(g.thm.Colors.Accent, "#1C5A9E")
@@ -1172,40 +1168,38 @@ func (g *EpubGenerator) epubThemeCSS() string {
 
 	var b strings.Builder
 	b.WriteString("/* mdpress EPUB stylesheet — derived from the document theme. */\n")
-	b.WriteString("/* Reader-friendly: no page margins, no forced background, relative sizes, literal colors. */\n\n")
+	b.WriteString("/* Relative sizes with reader-controlled page colors and margins. */\n\n")
 
 	b.WriteString("body {\n")
 	if ff := strings.TrimSpace(g.thm.FontFamily); ff != "" {
 		fmt.Fprintf(&b, "  font-family: %s;\n", ff)
 	}
 	fmt.Fprintf(&b, "  line-height: %.2f;\n", lineHeight)
-	fmt.Fprintf(&b, "  color: %s;\n", text)
 	b.WriteString("}\n\n")
 
 	// Headings with a modest relative scale — no renderer-level CSS layer
 	// exists for EPUB, so the scale lives here.
-	fmt.Fprintf(&b, "h1, h2, h3, h4, h5, h6 {\n  color: %s;\n  font-weight: 600;\n  line-height: 1.35;\n}\n\n", heading)
+	b.WriteString("h1, h2, h3, h4, h5, h6 {\n  font-weight: 600;\n  line-height: 1.35;\n}\n\n")
 	b.WriteString("h1 { font-size: 1.8em; }\n")
 	b.WriteString("h2 { font-size: 1.45em; }\n")
 	b.WriteString("h3 { font-size: 1.2em; }\n")
 	b.WriteString("h4, h5, h6 { font-size: 1em; }\n\n")
 
-	fmt.Fprintf(&b, "a {\n  color: %s;\n  text-decoration: underline;\n}\n\n", link)
+	b.WriteString("a {\n  color: inherit;\n  text-decoration: underline;\n}\n\n")
 
-	fmt.Fprintf(&b, "code, pre {\n  font-family: %s;\n  color: %s;\n}\n\n", epubMonoFontFamily, codeText)
+	fmt.Fprintf(&b, "code, pre {\n  font-family: %s;\n  color: %s;\n  background-color: %s;\n}\n\n", epubMonoFontFamily, codeText, codeBg)
 
 	// Inline code chip; reset inside pre (avoids :not(), which some older
 	// EPUB engines do not support).
-	fmt.Fprintf(&b, "code {\n  background-color: %s;\n  padding: 0.12em 0.36em;\n  border-radius: 4px;\n  font-size: 0.88em;\n}\n\n", codeBg)
+	b.WriteString("code {\n  padding: 0.12em 0.36em;\n  border-radius: 4px;\n  font-size: 0.88em;\n}\n\n")
 	fmt.Fprintf(&b, "pre {\n  padding: 0.9em 1.1em;\n  font-size: 0.82em;\n  line-height: 1.55;\n  border: 1px solid %s;\n  border-radius: 6px;\n  overflow-x: auto;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n", border)
 	b.WriteString("pre code {\n  background: none;\n  padding: 0;\n  border-radius: 0;\n  font-size: 1em;\n}\n\n")
 
-	fmt.Fprintf(&b, "blockquote {\n  border-left: 3px solid %s;\n  margin: 1.2em 0;\n  padding: 0.2em 0 0.2em 1.1em;\n  color: %s;\n  opacity: 0.78;\n}\n\n", accent, text)
+	fmt.Fprintf(&b, "blockquote {\n  border-left: 3px solid %s;\n  margin: 1.2em 0;\n  padding: 0.2em 0 0.2em 1.1em;\n}\n\n", accent)
 
 	b.WriteString("table {\n  border-collapse: collapse;\n  width: 100%;\n  margin: 1.2em 0;\n  font-size: 0.96em;\n}\n\n")
 	fmt.Fprintf(&b, "table th, table td {\n  border: 1px solid %s;\n  padding: 0.55em 0.85em;\n  text-align: left;\n  overflow-wrap: anywhere;\n  word-break: break-word;\n}\n\n", border)
-	fmt.Fprintf(&b, "table th {\n  background-color: %s;\n  color: %s;\n  font-weight: 600;\n  border-bottom: 2px solid %s;\n}\n\n", codeBg, heading, accent)
-	fmt.Fprintf(&b, "table tbody tr:nth-child(even) td {\n  background-color: %s;\n}\n\n", codeBg)
+	fmt.Fprintf(&b, "table th {\n  font-weight: 600;\n  border-bottom: 2px solid %s;\n}\n\n", accent)
 
 	b.WriteString("img {\n  max-width: 100%;\n  height: auto;\n}\n")
 

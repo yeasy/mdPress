@@ -11,4 +11,4 @@ style:
 
 output:
   toc: true
-  toc_max_depth: 3
+  toc_max_depth: 1

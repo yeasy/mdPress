@@ -699,87 +699,21 @@ func TestWriteMultilingualLandingPage_DirectoryOverrideWritesIndex(t *testing.T)
 	}
 }
 
-// Tests for injectBannerIntoHTML
 func TestInjectBannerIntoHTML(t *testing.T) {
-	tests := []struct {
-		name           string
-		htmlContent    string
-		bannerHTML     string
-		expectedBefore string
-		expectedAfter  string
-		shouldContain  string
-	}{
-		{
-			name:           "inject after body tag",
-			htmlContent:    `<html><body>Content</body></html>`,
-			bannerHTML:     `<nav>Banner</nav>`,
-			expectedBefore: "<body>",
-			expectedAfter:  "<nav>Banner</nav>",
-			shouldContain:  `<nav>Banner</nav>Content`,
-		},
-		{
-			name:          "inject before body tag (lowercase)",
-			htmlContent:   `<html><body>Content</body></html>`,
-			bannerHTML:    `<div>Nav</div>`,
-			shouldContain: `<body><div>Nav</div>Content`,
-		},
-		{
-			name:          "inject before body tag (uppercase)",
-			htmlContent:   `<html><BODY>Content</BODY></html>`,
-			bannerHTML:    `<nav>Banner</nav>`,
-			shouldContain: `<BODY><nav>Banner</nav>Content`,
-		},
-		{
-			name:          "no body tag - prepend",
-			htmlContent:   `<html>Content</html>`,
-			bannerHTML:    `<nav>Banner</nav>`,
-			shouldContain: `<nav>Banner</nav><html>Content`,
-		},
-		{
-			name:          "banner already exists - no injection",
-			htmlContent:   `<html><body><nav class="mdpress-lang-switcher">Existing</nav>Content</body></html>`,
-			bannerHTML:    `<nav>New</nav>`,
-			shouldContain: `<nav class="mdpress-lang-switcher">Existing</nav>Content`,
-		},
-		{
-			name:          "empty banner",
-			htmlContent:   `<html><body>Content</body></html>`,
-			bannerHTML:    ``,
-			shouldContain: `<body>Content`,
-		},
-		{
-			name:          "empty html",
-			htmlContent:   ``,
-			bannerHTML:    `<nav>Banner</nav>`,
-			shouldContain: `<nav>Banner</nav>`,
-		},
-		{
-			name:          "mixed case body tag preserves original",
-			htmlContent:   `<html><Body>Content</Body></html>`,
-			bannerHTML:    `<nav>Banner</nav>`,
-			shouldContain: `<Body><nav>Banner</nav>Content`,
-		},
-		{
-			name:          "body tag with class attribute",
-			htmlContent:   `<html><body class="dark">Content</body></html>`,
-			bannerHTML:    `<nav>Banner</nav>`,
-			shouldContain: `<body class="dark"><nav>Banner</nav>Content`,
-		},
-		{
-			name:          "body tag with multiple attributes",
-			htmlContent:   `<html><body id="main" data-theme="light">Content</body></html>`,
-			bannerHTML:    `<nav>Banner</nav>`,
-			shouldContain: `<body id="main" data-theme="light"><nav>Banner</nav>Content`,
-		},
+	const banner = `<nav class="mdpress-lang-switcher">English</nav>`
+	const outside = `<html><head></head><body>Custom HTML</body></html>`
+	if got := injectBannerIntoHTML(outside, banner); got != outside {
+		t.Fatalf("unmarked HTML changed: %s", got)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := injectBannerIntoHTML(tt.htmlContent, tt.bannerHTML)
-			if tt.shouldContain != "" && !strings.Contains(result, tt.shouldContain) {
-				t.Errorf("result does not contain %q\ngot: %q", tt.shouldContain, result)
-			}
-		})
+	fixture := `<html><head></head><body><main>` + languageSwitcherSlot + `Content</main></body></html>`
+	got := injectBannerIntoHTML(fixture, banner)
+	if !strings.Contains(got, `<main>`+banner+`Content</main>`) ||
+		!strings.Contains(got, languageSwitcherStyle+`</head>`) || strings.Contains(got, languageSwitcherSlot) {
+		t.Fatalf("switcher should be inside main with its styles in head: %s", got)
+	}
+	if again := injectBannerIntoHTML(got, banner); again != got {
+		t.Fatal("repeated injection changed the document")
 	}
 }
 

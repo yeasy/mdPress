@@ -940,22 +940,25 @@
       });
   };
 
+  // Language links open a different edition with its own navigation and search index.
+  var chapterLinks = '.sidebar-nav a, .page-nav a, .content a:not(.mdpress-lang-switcher a)';
+
   document.addEventListener('mouseover', function(e) {
-    var link = e.target.closest('.sidebar-nav a, .page-nav a, .content a');
+    var link = e.target.closest(chapterLinks);
     if (!link) return;
     prefetchPage(link.href);
     warmPageCache(link.href);
   }, { passive: true });
 
   document.addEventListener('focusin', function(e) {
-    var link = e.target.closest('.sidebar-nav a, .page-nav a, .content a');
+    var link = e.target.closest(chapterLinks);
     if (!link) return;
     prefetchPage(link.href);
     warmPageCache(link.href);
   });
 
   document.addEventListener('touchstart', function(e) {
-    var link = e.target.closest('.sidebar-nav a, .page-nav a, .content a');
+    var link = e.target.closest(chapterLinks);
     if (!link) return;
     prefetchPage(link.href);
     warmPageCache(link.href);
@@ -966,7 +969,7 @@
     if (e.button !== 0) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 
-    var link = e.target.closest('.sidebar-nav a, .page-nav a, .content a');
+    var link = e.target.closest(chapterLinks);
     if (!link) return;
     if (link.target && link.target !== '_self') return;
     if (link.hasAttribute('download')) return;
