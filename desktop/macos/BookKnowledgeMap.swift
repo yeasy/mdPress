@@ -12,42 +12,84 @@ struct BookKnowledgeMap: Sendable {
     }
 
     struct Concept: Identifiable, Hashable, Sendable {
+        enum Kind: Sendable { case concept, document }
+
         let id: String
         let title: String
+        let kind: Kind
         let sources: [Source]
     }
 
-    struct Connection: Identifiable, Hashable, Sendable {
-        let id: String
-        let title: String
+    struct Edge: Identifiable, Hashable, Sendable {
+        enum Kind: String, Sendable {
+            case reference, contains, coMention
+        }
+
+        let source: String
+        let target: String
+        let kind: Kind
+        let strength: Double
         let sources: [Source]
+
+        var id: String { "\(kind.rawValue)\u{0}\(source)\u{0}\(target)" }
+
+        func neighbor(of node: String) -> String {
+            source == node ? target : source
+        }
     }
 
     let concepts: [Concept]
+    let edges: [Edge]
     let isPartial: Bool
-    private let neighbors: [String: [Connection]]
+    private let neighbors: [String: [Edge]]
 
-    func connections(for conceptID: String) -> [Connection] {
+    func connections(for conceptID: String) -> [Edge] {
         neighbors[conceptID] ?? []
     }
 
-    static func build(in directory: URL) throws -> BookKnowledgeMap {
+    static func build(in directory: URL, projectFiles: Bool = false) throws -> BookKnowledgeMap {
         try Task.checkCancellation()
         let url = directory.appendingPathComponent("search-index.json")
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 24 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
-        let index = try JSONDecoder().decode([IndexEntry].self, from: Data(contentsOf: url, options: .mappedIfSafe))
-        return try Builder(index: index, directory: directory).build()
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let decoder = JSONDecoder()
+        if projectFiles {
+            let project = try decoder.decode(ProjectIndex.self, from: data)
+            return try Builder(index: project.entries, directory: directory, projectFiles: true, isPartial: project.partial).build()
+        }
+        let index = try decoder.decode([IndexEntry].self, from: data)
+        return try Builder(index: index, directory: directory, projectFiles: false, isPartial: false).build()
+    }
+
+    private struct ProjectIndex: Decodable {
+        let entries: [IndexEntry]
+        let partial: Bool
     }
 
     private struct IndexEntry: Decodable {
         let t: String
         let f: String?
         let x: String?
+        let l: [IndexLink]?
+        let g: [String]?
         let i: Int?
         let h: String?
         let o: Int?
         let e: Int?
+    }
+
+    private struct IndexLink: Decodable {
+        let t: String
+        let f: String?
+        let s: String?
+        let h: String?
+        let x: String?
+    }
+
+    private struct Location: Hashable {
+        let chapter: String
+        let anchor: String?
     }
 
     private struct Pair: Hashable {
@@ -68,8 +110,9 @@ struct BookKnowledgeMap: Sendable {
     private struct Candidate {
         let title: String
         var mentions = 0
-        var authored: Source?
+        var authored: [Source] = []
         var inGlossary = false
+        var isTagged = false
     }
 
     private final class Builder {
@@ -93,15 +136,20 @@ struct BookKnowledgeMap: Sendable {
 
         private let index: [IndexEntry]
         private let directory: URL
+        private let projectFiles: Bool
         private let sentences = NLTokenizer(unit: .sentence)
         private let words = NLTokenizer(unit: .word)
         private var candidates: [String: Candidate] = [:]
         private var passages: [Source] = []
-        private var isPartial = false
+        private var chapterSources: [Source] = []
+        private var authoredTerms: [Location: String] = [:]
+        private var isPartial: Bool
 
-        init(index: [IndexEntry], directory: URL) {
+        init(index: [IndexEntry], directory: URL, projectFiles: Bool, isPartial: Bool) {
             self.index = index
             self.directory = directory
+            self.projectFiles = projectFiles
+            self.isPartial = isPartial
         }
 
         func build() throws -> BookKnowledgeMap {
@@ -115,7 +163,7 @@ struct BookKnowledgeMap: Sendable {
             var remainingPages = 0
             for (number, entry) in index.enumerated() {
                 if number.isMultiple(of: 256) { try Task.checkCancellation() }
-                if let file = entry.f, !file.isEmpty, file != "glossary.html" { remainingPages += 1 }
+                if let file = entry.f, !file.isEmpty, (projectFiles || file != "glossary.html") { remainingPages += 1 }
                 if let page = entry.i, index.indices.contains(page), entry.h?.isEmpty == false {
                     headingsByPage[page, default: []].append(entry)
                 }
@@ -126,11 +174,17 @@ struct BookKnowledgeMap: Sendable {
                 try Task.checkCancellation()
                 let page = Source(id: "\(chapter)#title", chapter: chapter, chapterTitle: entry.t,
                                   anchor: nil, heading: nil, excerpt: entry.t)
-                if chapter == "glossary.html" {
+                if !projectFiles && chapter == "glossary.html" {
                     addGlossary(page)
                     continue
                 }
+                chapterSources.append(page)
                 addTitle(page)
+                for (tagIndex, tag) in (entry.g ?? []).enumerated() {
+                    let source = Source(id: "\(chapter)#tag:\(tagIndex)", chapter: chapter,
+                                        chapterTitle: entry.t, anchor: nil, heading: nil, excerpt: "#\(tag)")
+                    addAuthored(tag, source: source, glossary: false, tag: true)
+                }
                 let text = (entry.x ?? "") as NSString
                 // Share the scan budget across chapters so the end of a long book still contributes.
                 let endOfScan = min(text.length, textLeft / remainingPages)
@@ -172,14 +226,26 @@ struct BookKnowledgeMap: Sendable {
             sentences.string = text
             var seenExcerpts = Set<String>()
             for (ordinal, span) in sentences.tokens(for: text.startIndex..<text.endIndex).enumerated() {
-                let sentence = text[span].trimmingCharacters(in: .whitespacesAndNewlines)
-                guard sentence.count >= 8 else { continue }
-                if sentence.count > 280 { isPartial = true }
-                let snippet = String(sentence.prefix(280))
-                guard seenExcerpts.insert(snippet.lowercased()).inserted else { continue }
-                guard passages.count < limit else { isPartial = true; break }
-                passages.append(Source(id: "\(page.chapter)#\(range.lowerBound):\(ordinal)", chapter: page.chapter,
-                                       chapterTitle: page.chapterTitle, anchor: heading?.h, heading: heading?.t, excerpt: snippet))
+                var rest = text[span]
+                var chunk = 0
+                // The renderer flattens Markdown into text, so a sentence can
+                // span blocks without terminal punctuation. Keep those terms
+                // searchable while bounding each excerpt and tokenization.
+                while !rest.isEmpty {
+                    let section = rest.prefix(280)
+                    let end = section.count == 280 && section.endIndex < rest.endIndex
+                        ? section.lastIndex(where: \.isWhitespace).flatMap { index in
+                            rest.distance(from: rest.startIndex, to: index) > 140 ? index : nil
+                        } ?? section.endIndex
+                        : section.endIndex
+                    let snippet = rest[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+                    rest = rest[end...]
+                    chunk += 1
+                    guard snippet.count >= 8, seenExcerpts.insert(snippet.lowercased()).inserted else { continue }
+                    guard passages.count < limit else { isPartial = true; return }
+                    passages.append(Source(id: "\(page.chapter)#\(range.lowerBound):\(ordinal):\(chunk)", chapter: page.chapter,
+                                           chapterTitle: page.chapterTitle, anchor: heading?.h, heading: heading?.t, excerpt: snippet))
+                }
             }
         }
 
@@ -217,17 +283,22 @@ struct BookKnowledgeMap: Sendable {
                 .replacingOccurrences(of: "&amp;", with: "&")
         }
 
-        private func addAuthored(_ title: String, source: Source, glossary: Bool) {
+        private func addAuthored(_ title: String, source: Source, glossary: Bool, tag: Bool = false) {
             let key = title.lowercased()
-            guard glossary || (title.count <= 34 && validTerm(key) && key.split(separator: " ").count <= 5),
+            guard glossary || tag || (title.count <= 34 && validTerm(key) && key.split(separator: " ").count <= 5),
                   !title.isEmpty, title.count <= 64 else { return }
-            if var old = candidates[key] {
-                if glossary || old.authored == nil { old.authored = source }
-                old.inGlossary = old.inGlossary || glossary
-                candidates[key] = old
-            } else {
-                candidates[key] = Candidate(title: title, authored: source, inGlossary: glossary)
+            if !tag {
+                authoredTerms[Location(chapter: source.chapter, anchor: source.anchor)] = key
             }
+            var candidate = candidates[key, default: Candidate(title: title)]
+            if glossary {
+                candidate.authored.insert(source, at: 0)
+            } else if candidate.authored.count < Self.evidenceLimit {
+                candidate.authored.append(source)
+            }
+            candidate.inGlossary = candidate.inGlossary || glossary
+            candidate.isTagged = candidate.isTagged || tag
+            candidates[key] = candidate
         }
 
         private func countTerms() throws {
@@ -270,7 +341,7 @@ struct BookKnowledgeMap: Sendable {
         private func makeMap() throws -> BookKnowledgeMap {
             try Task.checkCancellation()
             let ranked = candidates.filter { key, candidate in
-                candidate.authored != nil || candidate.mentions >= (isPhrase(key) ? 2 : 3)
+                !candidate.authored.isEmpty || candidate.mentions >= (isPhrase(key) ? 2 : 3)
             }
                 .sorted { (lhs, rhs) in
                     let left = rank(lhs.key, lhs.value), right = rank(rhs.key, rhs.value)
@@ -280,7 +351,7 @@ struct BookKnowledgeMap: Sendable {
             for term in ranked {
                 if selected.count == Self.conceptLimit { break }
                 // Prefer a phrase over a shorter token when both occur in the same passages.
-                if term.value.authored == nil && selected.contains(where: {
+                if term.value.authored.isEmpty && selected.contains(where: {
                     $0.value.mentions >= term.value.mentions && containsTerm(term.key, in: $0.key)
                 }) { continue }
                 selected.append(term)
@@ -303,53 +374,91 @@ struct BookKnowledgeMap: Sendable {
             }
             let concepts = selected.compactMap { key, term -> Concept? in
                 var sources = occurrences[key] ?? []
-                if let authored = term.authored, !sources.contains(where: {
-                    $0.chapter == authored.chapter && $0.anchor == authored.anchor
-                }) {
+                var locations = Set(sources.map { Location(chapter: $0.chapter, anchor: $0.anchor) })
+                for authored in term.authored.reversed() where locations.insert(
+                    Location(chapter: authored.chapter, anchor: authored.anchor)).inserted {
                     sources.insert(authored, at: 0)
                 }
                 guard !sources.isEmpty else { return nil }
-                return Concept(id: key, title: term.title, sources: sources)
+                return Concept(id: conceptID(key), title: term.title, kind: .concept,
+                               sources: Array(sources.prefix(Self.evidenceLimit)))
             }
-            let titles = Dictionary(uniqueKeysWithValues: concepts.map { ($0.id, $0.title) })
-            var neighbors: [String: [Connection]] = [:]
-            var scores: [String: [String: Double]] = [:]
+            let documents = chapterSources.map {
+                Concept(id: documentID($0.chapter), title: $0.chapterTitle, kind: .document, sources: [$0])
+            }
+            let ids = Set((concepts + documents).map(\.id))
+            var edges: [Edge] = []
             for (pair, evidence) in pairs {
-                guard let first = titles[pair.first], let second = titles[pair.second] else { continue }
-                neighbors[pair.first, default: []].append(Connection(id: pair.second, title: second, sources: evidence.sources))
-                neighbors[pair.second, default: []].append(Connection(id: pair.first, title: first, sources: evidence.sources))
-                scores[pair.first, default: [:]][pair.second] = association(for: pair.second, matches: evidence.mentions)
-                scores[pair.second, default: [:]][pair.first] = association(for: pair.first, matches: evidence.mentions)
+                let first = conceptID(pair.first), second = conceptID(pair.second)
+                guard ids.contains(first), ids.contains(second) else { continue }
+                let firstTerm = candidates[pair.first], secondTerm = candidates[pair.second]
+                let bothAuthored = firstTerm?.authored.isEmpty == false && secondTerm?.authored.isEmpty == false
+                guard evidence.mentions >= 2 || bothAuthored else { continue }
+                let frequency = max(firstTerm?.mentions ?? 1, secondTerm?.mentions ?? 1)
+                let strength = Double(evidence.mentions) / sqrt(Double(max(1, frequency)))
+                edges.append(Edge(source: first, target: second, kind: .coMention,
+                                  strength: strength, sources: evidence.sources))
             }
-            for key in Array(neighbors.keys) {
-                let weights = scores[key] ?? [:]
-                neighbors[key]?.sort {
-                    let left = weights[$0.id, default: 0], right = weights[$1.id, default: 0]
-                    return left == right ? $0.id < $1.id : left > right
+            for concept in concepts {
+                let byChapter = Dictionary(grouping: concept.sources, by: \.chapter)
+                for (chapter, sources) in byChapter where ids.contains(documentID(chapter)) {
+                    edges.append(Edge(source: documentID(chapter), target: concept.id, kind: .contains,
+                                      strength: Double(sources.count), sources: sources))
                 }
             }
-            // Prefer a connected starting concept in the initial view. Keep disconnected
-            // authored topics available in the list and in search.
-            let connected = concepts.filter { neighbors[$0.id] != nil }.sorted {
-                let left = priority($0, neighbors: neighbors), right = priority($1, neighbors: neighbors)
-                return left == right ? $0.id < $1.id : left > right
+            edges.append(contentsOf: try references(limitedTo: ids))
+            let priorities: [Edge.Kind: Int] = [.reference: 0, .contains: 1, .coMention: 2]
+            edges.sort {
+                if $0.kind != $1.kind { return priorities[$0.kind, default: 0] < priorities[$1.kind, default: 0] }
+                if $0.strength != $1.strength { return $0.strength > $1.strength }
+                return $0.id < $1.id
             }
-            let isolated = concepts.filter { neighbors[$0.id] == nil }
-            return BookKnowledgeMap(concepts: connected + isolated, isPartial: isPartial, neighbors: neighbors)
+
+            var neighbors: [String: [Edge]] = [:]
+            for edge in edges {
+                neighbors[edge.source, default: []].append(edge)
+                neighbors[edge.target, default: []].append(edge)
+            }
+            return BookKnowledgeMap(concepts: concepts + documents, edges: edges, isPartial: isPartial, neighbors: neighbors)
         }
 
-        private func association(for key: String, matches: Int) -> Double {
-            let candidate = candidates[key]
-            let authoredBonus: Double = candidate?.authored == nil ? 0 : 1
-            // Repeated co-mentions matter, with a penalty for terms found everywhere in a book.
-            return Double(matches) / sqrt(Double(max(1, candidate?.mentions ?? matches))) + authoredBonus
+        private func references(limitedTo ids: Set<String>) throws -> [Edge] {
+            var references: [Pair: Evidence] = [:]
+            for entry in index {
+                try Task.checkCancellation()
+                guard let chapter = entry.f, let links = entry.l else { continue }
+                let document = documentID(chapter)
+                for (index, link) in links.enumerated() {
+                    let target = documentID(link.t)
+                    guard ids.contains(document), ids.contains(target) else { continue }
+                    let source = Source(id: "\(chapter)#link:\(index)", chapter: chapter, chapterTitle: entry.t,
+                                        anchor: link.s, heading: link.h, excerpt: link.x ?? "")
+                    let origin = anchorNode(in: chapter, anchor: link.s, limitedTo: ids)
+                    let destination = anchorNode(in: link.t, anchor: link.f, limitedTo: ids)
+                    if document != target {
+                        references[Pair(first: document, second: target), default: Evidence()]
+                            .record(source, limit: Self.evidenceLimit)
+                    }
+                    if origin != destination, origin != document || destination != target {
+                        references[Pair(first: origin, second: destination), default: Evidence()]
+                            .record(source, limit: Self.evidenceLimit)
+                    }
+                }
+            }
+            return references.map { pair, evidence in
+                Edge(source: pair.first, target: pair.second, kind: .reference,
+                     strength: Double(evidence.mentions), sources: evidence.sources)
+            }
         }
 
-        private func priority(_ concept: Concept, neighbors: [String: [Connection]]) -> Int {
-            guard let candidate = candidates[concept.id] else { return 0 }
-            let degree = min(5, neighbors[concept.id]?.count ?? 0)
-            return rank(concept.id, candidate) + degree * 4
+        private func anchorNode(in chapter: String, anchor: String?, limitedTo ids: Set<String>) -> String {
+            if let anchor, let term = authoredTerms[Location(chapter: chapter, anchor: anchor)],
+               ids.contains(conceptID(term)) { return conceptID(term) }
+            return documentID(chapter)
         }
+
+        private func documentID(_ path: String) -> String { "document:\(path)" }
+        private func conceptID(_ term: String) -> String { "concept:\(term)" }
 
         private func isPhrase(_ key: String) -> Bool {
             key.contains(" ") || key.unicodeScalars.filter(Self.isCJK).count >= 3
@@ -357,7 +466,7 @@ struct BookKnowledgeMap: Sendable {
 
         private func rank(_ key: String, _ candidate: Candidate) -> Int {
             let phraseBonus = isPhrase(key) ? 16 : 0
-            let authorBonus = candidate.inGlossary ? 200 : candidate.authored == nil ? 0 : 80
+            let authorBonus = candidate.inGlossary ? 200 : candidate.isTagged ? 120 : candidate.authored.isEmpty ? 0 : 80
             return min(candidate.mentions, 20) * 3 + phraseBonus + authorBonus
         }
 

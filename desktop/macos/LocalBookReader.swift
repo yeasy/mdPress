@@ -36,6 +36,16 @@ final class ReaderActions {
         }
     }
 
+    func captureMarkdownSource() async -> String? {
+        guard let view = webView, !view.isLoading else { return nil }
+        let page = view.url
+        let source = try? await view.callAsyncJavaScript(
+            "return document.querySelector('#main-content > [data-reader-chapter]')?.dataset.readerSource ?? null",
+            arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+        guard webView === view, !view.isLoading, view.url == page else { return nil }
+        return source as? String
+    }
+
     func capturePosition(includePassage: Bool = false, _ completion: @escaping (ReadingPosition?) -> Void) {
         guard let webView, let navigation else {
             completion(nil)
@@ -367,7 +377,30 @@ struct LocalBookReader: NSViewRepresentable {
 }
 
 struct ReaderSettings: View {
+    private enum Pane: String, CaseIterable {
+        case general, reading, export, shortcuts
+
+        var title: String {
+            switch self {
+            case .general: words("General", "通用")
+            case .reading: words("Reading", "阅读")
+            case .export: words("Export", "导出")
+            case .shortcuts: words("Shortcuts", "快捷键")
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .reading: "book"
+            case .export: "square.and.arrow.up"
+            case .shortcuts: "keyboard"
+            }
+        }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
+    @SceneStorage("readerSettingsPane") private var pane: Pane = .general
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
@@ -375,37 +408,112 @@ struct ReaderSettings: View {
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     var body: some View {
-        Form {
-            Section(words("Interface", "界面")) {
-                LanguageSettingsRow()
-                Picker(words("Appearance", "外观"), selection: $appearance) {
-                    ForEach(ReaderAppearance.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                Picker(words("Accent Color", "强调色"), selection: $accent) {
-                    ForEach(ReaderAccent.allCases, id: \.self) { preset in
-                        Text(preset.title).tag(preset)
-                    }
-                }
+        HStack(spacing: 0) {
+            List(Pane.allCases, id: \.self, selection: paneSelection) { item in
+                Label(item.title, systemImage: item.symbol)
+                    .font(.body.weight(item == pane ? .semibold : .regular))
+                    .tag(item)
             }
-            Section(words("Reading", "阅读")) {
-                Picker(words("Page Zoom", "阅读缩放"), selection: $zoom) {
-                    ForEach(ReadingZoom.levels, id: \.self) { level in
-                        Text(level.formatted(.percent.precision(.fractionLength(0)))).tag(level)
+            .listStyle(.sidebar)
+            .accessibilityLabel(words("Settings categories", "设置分类"))
+            .frame(width: 168)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(pane.title)
+                    .font(.title.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
+                Form {
+                    switch pane {
+                    case .general: general
+                    case .reading: reading
+                    case .export: export
+                    case .shortcuts: shortcuts
                     }
                 }
+                .formStyle(.grouped)
+                .id(pane)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(width: 680, height: 516)
+        .preferredColorScheme(appearance.colorScheme)
+        .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
+    }
+
+    private var paneSelection: Binding<Pane?> {
+        Binding(get: { pane }, set: { if let selected = $0 { pane = selected } })
+    }
+
+    private var general: some View {
+        Group {
+            Section(words("Language", "语言")) {
+                LanguageSettingsRow()
+            }
+            Section(words("Startup", "启动")) {
                 Toggle(words("Continue Reading on Launch", "启动时继续阅读"), isOn: $resumeLastBook)
             }
-            Section(words("Export", "导出")) {
-                Picker(words("Default Format", "默认导出格式"), selection: $defaultExportFormat) {
-                    ForEach(BookFormat.allCases) { Text($0.displayName).tag($0) }
+        }
+    }
+
+    private var reading: some View {
+        Section {
+            Picker(words("Appearance", "外观"), selection: $appearance) {
+                ForEach(ReaderAppearance.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            Picker(words("Accent Color", "强调色"), selection: $accent) {
+                ForEach(ReaderAccent.allCases, id: \.self) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+            Picker(words("Page Zoom", "阅读缩放"), selection: $zoom) {
+                ForEach(ReadingZoom.levels, id: \.self) { level in
+                    Text(level.formatted(.percent.precision(.fractionLength(0)))).tag(level)
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 430, height: 450)
-        .preferredColorScheme(appearance.colorScheme)
-        .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
+    }
+
+    private var export: some View {
+        Section {
+            Picker(words("Default Format", "默认导出格式"), selection: $defaultExportFormat) {
+                ForEach(BookFormat.allCases) { Text($0.displayName).tag($0) }
+            }
+            Text(defaultExportFormat.explanation)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var shortcuts: some View {
+        Group {
+            Section(words("Markdown", "Markdown")) {
+                shortcut(words("Edit or Preview Markdown", "编辑或预览 Markdown"), keys: "⌘E")
+                shortcut(words("Save Markdown", "保存 Markdown"), keys: "⌘S")
+            }
+            Section(words("Project", "项目")) {
+                shortcut(words("Open a Manuscript", "打开书稿"), keys: "⌘O")
+                shortcut(words("Graph", "图谱"), keys: "⌥⌘G")
+                shortcut(words("Export", "导出"), keys: "⇧⌘E")
+            }
+            Section(words("Reading", "阅读")) {
+                shortcut(words("Find in Book", "搜索全书"), keys: "⌘F")
+                shortcut(words("Add Bookmark", "添加书签"), keys: "⌘D")
+                shortcut(words("Show or Hide Bookmarks", "显示或隐藏书签"), keys: "⌥⌘B")
+            }
+        }
+    }
+
+    private func shortcut(_ title: String, keys: String) -> some View {
+        LabeledContent(title) {
+            Text(keys)
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
     }
 }

@@ -11,6 +11,7 @@ package markdown
 import (
 	"bytes"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -24,6 +25,7 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 type FrontMatter struct {
 	Title       string
 	Description string
+	Tags        []string
 }
 
 // StripLeadingMetadata removes a UTF-8 BOM and a leading YAML front matter
@@ -101,7 +103,7 @@ func splitFrontMatter(source []byte) (body, block []byte, found bool) {
 	}
 }
 
-// parseFrontMatter reads the handful of scalar keys mdpress uses from the
+// parseFrontMatter reads the metadata keys mdpress uses from the
 // block's mapping. Every other key is ignored: the block belongs to the wider
 // ecosystem, and failing on a key meant for another tool would be wrong.
 func parseFrontMatter(mapping *yaml.Node) FrontMatter {
@@ -111,14 +113,26 @@ func parseFrontMatter(mapping *yaml.Node) FrontMatter {
 	}
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		key, value := mapping.Content[i], mapping.Content[i+1]
-		if value.Kind != yaml.ScalarNode {
-			continue
-		}
 		switch strings.ToLower(strings.TrimSpace(key.Value)) {
 		case "title":
-			fm.Title = strings.TrimSpace(value.Value)
+			if value.Kind == yaml.ScalarNode {
+				fm.Title = strings.TrimSpace(value.Value)
+			}
 		case "description":
-			fm.Description = strings.TrimSpace(value.Value)
+			if value.Kind == yaml.ScalarNode {
+				fm.Description = strings.TrimSpace(value.Value)
+			}
+		case "tags":
+			if value.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, item := range value.Content {
+				tag := strings.TrimPrefix(strings.TrimSpace(item.Value), "#")
+				if item.Kind == yaml.ScalarNode && item.Tag == "!!str" && tag != "" &&
+					strings.IndexFunc(tag, unicode.IsSpace) == -1 {
+					fm.Tags = append(fm.Tags, tag)
+				}
+			}
 		}
 	}
 	return fm

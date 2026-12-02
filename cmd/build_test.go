@@ -180,6 +180,10 @@ Finish the following exercises.
 			t.Fatal(err)
 		}
 		body := string(chapter)
+		if !strings.Contains(string(index), `data-reader-source="README.md"`) ||
+			!strings.Contains(body, `data-reader-source="04_machine_learning/4.2_supervised.md"`) {
+			t.Error("desktop reading pages should identify their original Markdown source")
+		}
 		for _, page := range []string{string(index), body} {
 			if !strings.Contains(page, "<body data-reading-preview>") {
 				t.Error("reader pages should use the desktop presentation")

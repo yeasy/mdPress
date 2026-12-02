@@ -14,6 +14,7 @@ struct AuthorWorkflows {
         precondition(map.concepts.first { $0.title == "显存管理" }?.sources.first?.excerpt.contains("6.6.2") == true)
 
         let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        try await verifyKnowledgeMap(in: root, engine: engine)
         for name in ["mkdocs.yml", "mkdocs.yaml"] {
             let mkdocs = root.appendingPathComponent(name)
             try "site_name: Docs".write(to: mkdocs, atomically: true, encoding: .utf8)
@@ -74,5 +75,128 @@ struct AuthorWorkflows {
         } catch DesktopError.websiteDestinationExists {}
         let next = ExportCollection(parent: root, name: collection.name, formats: Set(collection.formats))
         precondition(next.directory != collection.directory)
+
+        try verifyMarkdownEditing(in: root)
+    }
+
+    @MainActor
+    private static func verifyKnowledgeMap(in root: URL, engine: DesktopExport) async throws {
+        let folder = root.appendingPathComponent("Graph", isDirectory: true)
+        let notes = folder.appendingPathComponent("notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        let summary = folder.appendingPathComponent("SUMMARY.md")
+        try """
+        # Index
+
+        ## Reading order
+
+        - [[notes/向量.md#详细算法|邻接索引]]
+        - [Storage][storage]
+
+        [storage]: notes/Storage.markdown
+
+        `[[Unlinked]]`
+        """.write(to: summary, atomically: true, encoding: .utf8)
+        try """
+        ---
+        tags:
+          - 数据结构
+        ---
+        # 向量
+
+        ## 详细算法 {#algo}
+
+        层次索引和向量检索互相关联。层次索引能加快向量检索。
+
+        ```text
+        SnippetNoise first token.
+        SnippetNoise second token.
+        SnippetNoise third token.
+        SnippetNoise fourth token.
+        ```
+        """.write(to: notes.appendingPathComponent("向量.md"), atomically: true, encoding: .utf8)
+        try """
+        ---
+        tags: [数据结构]
+        ---
+        # Storage
+        """.write(to: notes.appendingPathComponent("Storage.markdown"), atomically: true, encoding: .utf8)
+        try "# Unlinked".write(to: folder.appendingPathComponent("Unlinked.md"), atomically: true, encoding: .utf8)
+
+        let first = try await engine.makeProjectKnowledgeMap(project: folder)
+        precondition(first.concepts.allSatisfy { !$0.title.localizedStandardContains("SnippetNoise") })
+        let documents = first.concepts.filter { $0.kind == .document }
+        precondition(Set(documents.compactMap { $0.sources.first?.chapter }) ==
+            ["SUMMARY.md", "notes/向量.md", "notes/Storage.markdown", "Unlinked.md"])
+        let index = documents.first { $0.sources.first?.chapter == "SUMMARY.md" }!
+        let references = first.connections(for: index.id).filter { $0.kind == .reference }
+        let linkedFiles = Set(references.compactMap { edge in
+            documents.first { $0.id == edge.target }?.sources.first?.chapter
+        })
+        precondition(linkedFiles == ["notes/向量.md", "notes/Storage.markdown"])
+        precondition(references.allSatisfy { $0.source == index.id && $0.sources.first?.anchor == "reading-order" })
+        let algorithm = first.concepts.first { $0.kind == .concept && $0.title == "详细算法" }!
+        precondition(algorithm.sources.first?.anchor == "algo")
+        precondition(first.connections(for: algorithm.id).contains {
+            $0.kind == .reference && $0.target == algorithm.id && $0.sources.first?.excerpt == "邻接索引"
+        })
+        let tag = first.concepts.first { $0.kind == .concept && $0.title == "数据结构" }!
+        precondition(tag.sources.count == 2 && tag.sources.allSatisfy { $0.excerpt == "#数据结构" })
+
+        try "# Index\n\n[[Unlinked]]".write(to: summary, atomically: true, encoding: .utf8)
+        let revised = try await engine.makeProjectKnowledgeMap(project: folder)
+        let updates = revised.connections(for: index.id).filter { $0.kind == .reference }
+        precondition(updates.count == 1 && updates.first?.target == documents.first { $0.title == "Unlinked" }?.id)
+    }
+
+    private static func verifyMarkdownEditing(in root: URL) throws {
+        let file = root.appendingPathComponent("Working draft.md")
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let original = "# 书稿\r\n\r\nIntroduction\r\n"
+        try (bom + Data(original.utf8)).write(to: file)
+        var draft = try MarkdownDraft(contentsOf: file)
+        precondition(draft.text == original && !draft.isDirty)
+
+        let updated = original + "A paragraph with \"straight quotes\".\n"
+        draft.text = updated
+        precondition(draft.isDirty)
+        try draft.save(to: file)
+        let saved = try Data(contentsOf: file)
+        precondition(saved == bom + Data((original + "A paragraph with \"straight quotes\".\r\n").utf8) && !draft.isDirty)
+
+        let external = Data("# Edited outside the app\n".utf8)
+        try external.write(to: file, options: .atomic)
+        draft.text += "Draft that must survive a save conflict"
+        do {
+            try draft.save(to: file)
+            preconditionFailure("Saving replaced a newer file")
+        } catch MarkdownDraft.Issue.changedOnDisk {}
+        let remaining = try Data(contentsOf: file)
+        precondition(remaining == external && draft.isDirty && draft.text.hasSuffix("a save conflict"))
+
+        let newFile = root.appendingPathComponent("Outline.markdown")
+        let newPath = try MarkdownDraft.create(at: newFile, in: root)
+        precondition(newPath == "Outline.markdown")
+        var newDraft = try MarkdownDraft(contentsOf: newFile)
+        precondition(newDraft.text.isEmpty && !newDraft.isDirty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: newFile.path)
+        if !FileManager.default.isWritableFile(atPath: newFile.path) {
+            newDraft.text = "Text that must remain a draft"
+            do {
+                try newDraft.save(to: newFile)
+                preconditionFailure("Saving replaced a read-only file")
+            } catch let error as CocoaError where error.code == .fileWriteNoPermission {}
+            let unchanged = try Data(contentsOf: newFile)
+            precondition(unchanged.isEmpty && newDraft.isDirty)
+        }
+        do {
+            _ = try MarkdownDraft.create(at: file, in: root)
+            preconditionFailure("Creating a Markdown file replaced an existing file")
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {}
+        let outside = root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + ".md")
+        do {
+            _ = try MarkdownDraft.create(at: outside, in: root)
+            preconditionFailure("Creating a Markdown file escaped the project")
+        } catch MarkdownDraft.Issue.invalidLocation {}
     }
 }

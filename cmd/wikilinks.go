@@ -17,13 +17,15 @@ import (
 )
 
 type wikiLinkResolver struct {
-	config   *config.BookConfig
-	current  string
-	parser   *markdown.Parser
-	headings map[string][]markdown.HeadingInfo
-	paths    map[string][]string
-	names    map[string][]string
-	partial  bool
+	config       *config.BookConfig
+	current      string
+	projectGraph bool
+	notes        []string
+	parser       *markdown.Parser
+	headings     map[string][]markdown.HeadingInfo
+	paths        map[string][]string
+	names        map[string][]string
+	partial      bool
 }
 
 func (r *wikiLinkResolver) resolve(target string) (string, string) {
@@ -67,7 +69,7 @@ func (r *wikiLinkResolver) resolve(target string) (string, string) {
 		}
 		ref.Fragment = id
 	}
-	if !r.config.IsFilePreview() {
+	if !r.projectGraph && !r.config.IsFilePreview() {
 		// Render an ordinary chapter-relative Markdown link. Each exporter can
 		// then use its own page filenames, chapter IDs and anchor namespacing.
 		relative, err := filepath.Rel(filepath.Dir(r.current), path)
@@ -102,7 +104,7 @@ func wikiKey(value string) string {
 
 func (r *wikiLinkResolver) indexNotes() {
 	r.paths, r.names = make(map[string][]string), make(map[string][]string)
-	if !r.config.IsFilePreview() {
+	if !r.projectGraph && !r.config.IsFilePreview() {
 		for _, chapter := range config.FlattenChapters(r.config.Chapters) {
 			r.addNote(filepath.ToSlash(filepath.Clean(chapter.File)))
 		}
@@ -149,6 +151,9 @@ func (r *wikiLinkResolver) indexNotes() {
 		}
 		relative = filepath.ToSlash(relative)
 		r.addNote(relative)
+		if r.projectGraph {
+			r.notes = append(r.notes, relative)
+		}
 		return nil
 	})
 	r.partial = r.partial || err != nil
@@ -176,7 +181,7 @@ func (r *wikiLinkResolver) publishedContent(file, content string, warn func(stri
 
 func (r *wikiLinkResolver) resolveHeading(path, target string) (string, string) {
 	available, found := r.headings[path]
-	if !found {
+	if !found && !r.projectGraph {
 		if r.headings == nil {
 			r.headings = make(map[string][]markdown.HeadingInfo)
 		}

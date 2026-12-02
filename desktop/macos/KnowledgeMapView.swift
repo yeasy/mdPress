@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum KnowledgeMapState {
@@ -13,7 +14,6 @@ struct KnowledgeMapView: View {
     let openSource: (BookKnowledgeMap.Source) -> Void
     let retry: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
 
@@ -21,7 +21,7 @@ struct KnowledgeMapView: View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(words("Knowledge Map", "知识图谱"))
+                    Text(words("Project Graph", "项目图谱"))
                         .font(.title2.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     Text(bookTitle)
@@ -30,21 +30,19 @@ struct KnowledgeMapView: View {
                         .lineLimit(1)
                         .help(bookTitle)
                     if case .ready(let map) = state, map.isPartial {
-                        Text(words("Sampled across chapters", "长书图谱按章节抽样生成"))
+                        Text(words("Some files or passages were omitted for size", "部分文件或段落因大小限制未纳入图谱"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-                Button(words("Done", "完成")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
             Divider()
             content
         }
-        .frame(width: 668, height: 510)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(accent.tint(in: colorScheme))
     }
@@ -53,24 +51,24 @@ struct KnowledgeMapView: View {
     private var content: some View {
         switch state {
         case .loading:
-            ProgressView(words("Finding concepts in this book…", "正在整理书中概念…"))
+            ProgressView(words("Mapping documents and concepts…", "正在整理文稿与概念…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .ready(let map) where !map.concepts.isEmpty:
             KnowledgeMapExplorer(map: map, tint: accent.tint(in: colorScheme), openSource: openSource)
         case .ready:
             VStack(alignment: .center, spacing: 8) {
-                Text(words("No concepts found", "暂未找到概念"))
+                Text(words("No Markdown documents found", "未找到 Markdown 文稿"))
                     .font(.headline)
-                Text(words("Maps use chapter headings and passages in the book.", "图谱根据章节标题和书中原文整理。"))
+                Text(words("Open a folder with Markdown documents to build a map.", "打开包含 Markdown 文稿的文件夹即可生成图谱。"))
                     .foregroundStyle(.secondary)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .oversized:
             VStack(spacing: 8) {
-                Text(words("This book is too large to map", "这本书超出了图谱生成上限"))
+                Text(words("This project is too large to map", "项目超出了图谱生成上限"))
                     .font(.headline)
-                Text(words("Use the table of contents or search to explore its chapters.", "你仍可通过目录和搜索浏览各章。"))
+                Text(words("Use search to browse the documents.", "可使用搜索浏览文稿。"))
                     .foregroundStyle(.secondary)
             }
             .padding(24)
@@ -88,60 +86,116 @@ struct KnowledgeMapView: View {
 }
 
 private struct KnowledgeMapExplorer: View {
+    private enum Scope { case overview, local }
+    private enum Filter: CaseIterable {
+        case concepts, documents, all
+
+        var title: String {
+            switch self {
+            case .all: words("All Nodes", "全部节点")
+            case .documents: words("File Links", "文件链接")
+            case .concepts: words("Knowledge", "概念知识")
+            }
+        }
+
+        func includes(_ node: BookKnowledgeMap.Concept) -> Bool {
+            self == .all || (self == .documents && node.kind == .document) || (self == .concepts && node.kind == .concept)
+        }
+    }
+
     let map: BookKnowledgeMap
     let tint: Color
     let openSource: (BookKnowledgeMap.Source) -> Void
 
     private final class Selection: ObservableObject {
         @Published var query = ""
-        @Published var concept: String?
-        @Published var connection: String?
+        @Published var scope = Scope.overview
+        @Published var filter: Filter
+        @Published var focus: String?
+        @Published var selectedEdge: String?
+
+        init(filter: Filter) { self.filter = filter }
     }
 
-    @StateObject private var selection = Selection()
+    @StateObject private var selection: Selection
 
-    private var visibleConcepts: [BookKnowledgeMap.Concept] {
+    init(map: BookKnowledgeMap, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void) {
+        self.map = map
+        self.tint = tint
+        self.openSource = openSource
+        _selection = StateObject(wrappedValue: Selection(filter: map.concepts.contains { $0.kind == .concept } ? .concepts : .documents))
+    }
+
+    private var nodesByID: [String: BookKnowledgeMap.Concept] {
+        Dictionary(uniqueKeysWithValues: map.concepts.map { ($0.id, $0) })
+    }
+
+    private var visibleNodes: [BookKnowledgeMap.Concept] {
         let term = selection.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if term.isEmpty { return map.concepts }
-        return map.concepts.filter { $0.title.localizedStandardContains(term) }
+        return map.concepts.filter { node in
+            selection.filter.includes(node) && (term.isEmpty || node.title.localizedStandardContains(term) ||
+                (node.kind == .document && node.sources.first?.chapter.localizedStandardContains(term) == true))
+        }
+    }
+
+    private var focusedNode: BookKnowledgeMap.Concept? {
+        selection.focus.flatMap { nodesByID[$0] }
+    }
+
+    private var graphNodes: [BookKnowledgeMap.Concept] {
+        let visible = visibleNodes
+        if selection.scope == .local, let focus = selection.focus {
+            let indexedNodes = nodesByID
+            let matches = Set(visible.map(\.id))
+            var included: Set<String> = [focus]
+            let neighbors = map.connections(for: focus).lazy.map { $0.neighbor(of: focus) }.filter {
+                matches.contains($0) && included.insert($0).inserted
+            }
+            return [indexedNodes[focus]].compactMap { $0 } + neighbors.prefix(20).compactMap { indexedNodes[$0] }
+        }
+        // Prioritize explicit links in the overview when a large project cannot
+        // fit every label and node. All nodes remain available in search.
+        let byDegree = visible.map { node in
+            (node: node, links: map.connections(for: node.id).filter { $0.kind == .reference }.count)
+        }
+        let limit = selection.filter == .documents ? visible.count : 64
+        let overview = byDegree.enumerated().sorted { left, right in
+            left.element.links == right.element.links ? left.offset < right.offset : left.element.links > right.element.links
+        }.prefix(limit).map { $0.element.node }
+        if let focus = selection.focus, !overview.contains(where: { $0.id == focus }),
+           let selected = visible.first(where: { $0.id == focus }) {
+            return overview.dropLast() + [selected]
+        }
+        return overview
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            conceptsSidebar
-                .frame(width: 190)
-            Divider()
-            if let concept = map.concepts.first(where: { $0.id == selection.concept }) {
-                explorer(for: concept)
-            } else {
-                Text(visibleConcepts.isEmpty
-                     ? words("Try a shorter search term.", "试试更短的关键词。")
-                     : words("Choose a concept to see its sources.", "选择一个概念，查看它的原文出处。"))
-                    .foregroundStyle(.secondary)
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            HStack(spacing: 0) {
+                sidebar
+                    .frame(width: min(205, max(162, width * 0.21)))
+                Divider()
+                graphPanel
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                inspector
+                    .frame(width: min(260, max(196, width * 0.25)))
             }
         }
-        .onAppear { selection.concept = selection.concept ?? map.concepts.first?.id }
-        .onChange(of: selection.query) { _ in
-            if !visibleConcepts.contains(where: { $0.id == selection.concept }) {
-                selection.concept = visibleConcepts.first?.id
-            }
-        }
-        .onChange(of: selection.concept) { _ in selection.connection = nil }
     }
 
-    private var conceptsSidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField(words("Find a concept", "搜索概念"), text: $selection.query)
+                TextField(words("Find a node", "搜索文稿或概念"), text: $selection.query)
                     .textFieldStyle(.plain)
                 if !selection.query.isEmpty {
                     Button { selection.query = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(words("Clear search", "清除搜索"))
@@ -149,196 +203,615 @@ private struct KnowledgeMapExplorer: View {
             }
             .padding(8)
             .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-            .padding(12)
+            .padding(.bottom, 8)
+            .padding([.horizontal, .top], 12)
 
-            if visibleConcepts.isEmpty {
-                Text(words("No matching concepts", "没有匹配的概念"))
-                    .font(.callout)
+            Picker(words("Node type", "节点类型"), selection: $selection.filter) {
+                ForEach(Filter.allCases, id: \.self) { option in Text(option.title).tag(option) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding([.horizontal, .bottom], 12)
+
+            if visibleNodes.isEmpty {
+                Text(words("No matches", "没有匹配结果"))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 6)
+                    .padding(.top, 14)
                 Spacer()
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(visibleConcepts) { concept in
-                            let active = selection.concept == concept.id
-                            Button { selection.concept = concept.id } label: {
-                                Text(concept.title)
-                                    .fontWeight(active ? .semibold : .regular)
+                        ForEach(visibleNodes) { node in
+                            let active = selection.focus == node.id
+                            Button { select(node.id) } label: {
+                                Label(node.title, systemImage: node.kind == .document ? "doc.text" : "circle.circle")
+                                    .font(.callout.weight(active ? .semibold : .regular))
                                     .foregroundStyle(active ? tint : .primary)
                                     .lineLimit(2)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 9)
+                                    .padding(.horizontal, 8)
                                     .padding(.vertical, 7)
-                                    .background(active ? tint.opacity(0.14) : .clear,
-                                                in: RoundedRectangle(cornerRadius: 6))
+                                    .background(active ? tint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(active ? .isSelected : [])
-                            .help(concept.title)
+                            .help(node.kind == .document ? node.sources.first?.chapter ?? node.title : node.title)
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 8)
                     .padding(.bottom, 10)
                 }
-                .accessibilityLabel(words("Concepts in this book", "本书概念"))
             }
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
-    private func explorer(for concept: BookKnowledgeMap.Concept) -> some View {
-        let connections = Array(map.connections(for: concept.id).prefix(6))
-        let connection = connections.first(where: { $0.id == selection.connection })
-        let sources = connection?.sources ?? concept.sources
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(words("Related concepts", "相关概念"))
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if !connections.isEmpty {
-                    Text(words("Select a related concept to see shared passages", "点选相关概念查看共同出处"))
-                        .font(.callout)
+    private var graphPanel: some View {
+        let nodes = graphNodes
+        let ids = Set(nodes.map(\.id))
+        let edges = map.edges.filter { ids.contains($0.source) && ids.contains($0.target) }
+        return VStack(spacing: 0) {
+            HStack {
+                Picker(words("Map scope", "图谱范围"), selection: $selection.scope) {
+                    Text(words("Overview", "全局")).tag(Scope.overview)
+                    Text(words("Near Selection", "邻近节点")).tag(Scope.local)
+                        .disabled(selection.focus == nil)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 210)
+                Spacer(minLength: 8)
+                if selection.scope == .overview, nodes.count < visibleNodes.count {
+                    Text(words("\(nodes.count) of \(visibleNodes.count) nodes", "\(nodes.count) / \(visibleNodes.count) 个节点"))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.bottom, 10)
-            if connections.isEmpty {
-                Text(concept.title)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(2)
-                    .padding(.bottom, 3)
-                Text(words("No linked concepts in this book", "暂无共同出现的其他概念"))
-                    .font(.callout)
+            .padding(12)
+            if nodes.isEmpty {
+                Text(words("No nodes match these filters", "没有符合筛选条件的节点"))
                     .foregroundStyle(.secondary)
-                    .padding(.bottom, 15)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                KnowledgeNeighborhood(concept: concept, connections: connections, selection: $selection.connection, tint: tint)
-                    .frame(height: 155)
-                    .padding(.bottom, 15)
+                KnowledgeNetwork(nodes: nodes, edges: edges, focus: selection.focus, local: selection.scope == .local, tint: tint, select: select)
             }
-            Divider()
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(connection == nil ? words("Sources", "原文出处") : words("Shared passages", "共同出现的原文"))
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if let connection {
-                    Button(words("Explore this concept", "以此概念为中心")) {
-                        selection.query = ""
-                        selection.concept = connection.id
-                    }
-                    .buttonStyle(.link)
-                    .accessibilityLabel(words("Explore \(connection.title)", "以「\(connection.title)」为中心"))
-                }
+            HStack(spacing: 12) {
+                legendItem("arrow.right", words("Link", "引用"))
+                legendItem("line.diagonal", words("Source", "出处"))
+                legendItem("ellipsis", words("Shared passage", "共同出现"))
             }
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .onChange(of: selection.scope) { scope in
+            if scope == .local && selection.focus == nil { selection.scope = .overview }
+        }
+    }
 
-            if sources.isEmpty {
-                Text(words("No passages to show", "暂无可显示的原文"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-            } else {
+    private func legendItem(_ symbol: String, _ title: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var inspector: some View {
+        if let node = focusedNode {
+            let edges = map.connections(for: node.id)
+            let indexedNodes = nodesByID
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(node.title)
+                        .font(.headline)
+                        .lineLimit(3)
+                        .accessibilityAddTraits(.isHeader)
+                    if node.kind == .document, let source = node.sources.first {
+                        Text(source.chapter)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Button(words("Open Document", "打开文稿")) { openSource(source) }
+                            .buttonStyle(.link)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                Divider()
                 ScrollView {
-                    LazyVStack(spacing: 7) {
-                        ForEach(sources) { source in
-                            KnowledgeSourceRow(source: source, open: { openSource(source) })
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        if node.kind == .concept {
+                            detailTitle(words("Sources", "原文出处"))
+                            ForEach(node.sources) { source in
+                                KnowledgeSourceRow(source: source, open: { openSource(source) })
+                            }
+                        }
+                        if edges.isEmpty && node.kind == .document {
+                            Text(words("No connections found", "暂未发现关联"))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        if !edges.isEmpty {
+                            detailTitle(words("Connections", "关联"))
+                            ForEach(edges) { edge in
+                                if let neighbor = indexedNodes[edge.neighbor(of: node.id)] {
+                                    connectionRow(edge, from: node.id, to: neighbor)
+                                    if selection.selectedEdge == edge.id {
+                                        ForEach(edge.sources) { source in
+                                            KnowledgeSourceRow(source: source, open: { openSource(source) })
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                    .padding(12)
                 }
-                .id(connection?.id ?? concept.id)
             }
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            VStack(spacing: 6) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.title2)
+                    .accessibilityHidden(true)
+                Text(words("Select a document or concept", "选择文稿或概念"))
+                    .font(.callout)
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func detailTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.vertical, 3)
+    }
+
+    private func connectionRow(_ edge: BookKnowledgeMap.Edge, from node: String,
+                               to neighbor: BookKnowledgeMap.Concept) -> some View {
+        let active = selection.selectedEdge == edge.id
+        return HStack(spacing: 2) {
+            Button {
+                selection.selectedEdge = active ? nil : edge.id
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(neighbor.title).font(.callout.weight(.medium)).lineLimit(2)
+                    Text(relationLabel(edge, node: node))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            Button { select(neighbor.id) } label: {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 24, height: 26)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(tint)
+            .accessibilityLabel(words("Focus \(neighbor.title)", "聚焦「\(neighbor.title)」"))
+            .help(words("Focus \(neighbor.title)", "聚焦「\(neighbor.title)」"))
+        }
+        .background(active ? tint.opacity(0.13) : .primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func relationLabel(_ edge: BookKnowledgeMap.Edge, node: String) -> String {
+        switch edge.kind {
+        case .reference:
+            return edge.source == node ? words("Links to", "引用了") : words("Linked from", "被引用")
+        case .contains:
+            return edge.source == node ? words("Mentioned here", "文稿提到") : words("Source document", "出处文稿")
+        case .coMention:
+            return words("Shared passages", "原文中共同出现")
+        }
+    }
+
+    private func select(_ id: String) {
+        if let node = nodesByID[id], !selection.filter.includes(node) { selection.filter = .all }
+        if !visibleNodes.contains(where: { $0.id == id }) { selection.query = "" }
+        selection.focus = id
+        selection.selectedEdge = nil
     }
 }
 
-private struct KnowledgeNeighborhood: View {
-    let concept: BookKnowledgeMap.Concept
-    let connections: [BookKnowledgeMap.Connection]
-    @Binding var selection: String?
+private struct KnowledgeNetwork: View {
+    let nodes: [BookKnowledgeMap.Concept]
+    let edges: [BookKnowledgeMap.Edge]
+    let focus: String?
+    let local: Bool
     let tint: Color
+    let select: (String) -> Void
+
+    private struct NodeMovement {
+        let id: String
+        let offset: CGSize
+    }
+
+    private final class Viewport: ObservableObject {
+        @Published var layout: [String: CGPoint] = [:]
+        @Published var hovered: String?
+        @Published var scale: CGFloat = 1
+        @Published var offset = CGSize.zero
+        @Published var nodeMovement: NodeMovement?
+        var settling: Task<Void, Never>?
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var viewport = Viewport()
+    @GestureState private var drag = CGSize.zero
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let nodeWidth = min(133, size.width * 0.30)
-            ZStack {
+            let points = scaledPoints(in: size)
+            let spotlight = viewport.nodeMovement?.id ?? viewport.hovered ?? focus
+            let adjacent = Set(edges.filter { $0.source == spotlight || $0.target == spotlight }.flatMap { [$0.source, $0.target] })
+            let degree = Dictionary(edges.filter { $0.kind == .reference }.flatMap {
+                [($0.source, 1), ($0.target, 1)]
+            }, uniquingKeysWith: +)
+            ZStack(alignment: .topLeading) {
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 4)
+                        .updating($drag) { value, state, _ in state = value.translation }
+                        .onEnded { value in
+                            viewport.offset.width += value.translation.width
+                            viewport.offset.height += value.translation.height
+                        })
+                    .accessibilityHidden(true)
                 Canvas { context, _ in
-                    for (index, connection) in connections.enumerated() {
-                        var path = Path()
-                        path.move(to: center)
-                        path.addLine(to: position(index, in: size, nodeWidth: nodeWidth))
-                        let selected = connection.id == selection
-                        context.stroke(path, with: .color(selected ? tint : .secondary.opacity(0.36)),
-                                       lineWidth: selected ? 1.8 : 1)
+                    for edge in edges.reversed() {
+                        guard let start = points[edge.source], let end = points[edge.target] else { continue }
+                        let highlighted = edge.source == spotlight || edge.target == spotlight
+                        let isReference = edge.kind == .reference
+                        let opacity = spotlight == nil ? (isReference ? 0.48 : 0.26) : 0.12
+                        let color = highlighted ? tint.opacity(0.82) : .secondary.opacity(opacity)
+                        let radius = diameter(of: edge.target, degree: degree) / 2
+                        let path = edgePath(from: start, to: end, arrowInset: isReference ? radius + 3 : nil)
+                        context.stroke(path, with: .color(color), style: StrokeStyle(
+                            lineWidth: highlighted ? 1.9 : isReference ? 1.35 : 1,
+                            dash: edge.kind == .coMention ? [2, 3] : []))
                     }
                 }
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-                node(concept.title, emphasized: true, isCenter: true, width: nodeWidth) { selection = nil }
-                    .accessibilityLabel(words("\(concept.title), current concept, show all sources", "\(concept.title)，当前概念，显示全部出处"))
-                    .position(center)
-
-                ForEach(Array(connections.enumerated()), id: \.element.id) { index, connection in
-                    let selected = selection == connection.id
-                    node(connection.title, emphasized: selected, width: nodeWidth) {
-                        selection = selected ? nil : connection.id
+                ForEach(nodes) { node in
+                    if let point = points[node.id] {
+                        let active = focus == node.id
+                        let hovered = viewport.hovered == node.id
+                        let highlighted = spotlight == nil || spotlight == node.id || adjacent.contains(node.id)
+                        let diameter = diameter(of: node.id, degree: degree)
+                        Button {
+                            if viewport.nodeMovement?.id != node.id { select(node.id) }
+                        } label: {
+                            let color: Color = node.kind == .concept ? tint : .secondary
+                            RoundedRectangle(cornerRadius: node.kind == .document ? 3 : 10)
+                                .fill((hovered || active ? tint : color).opacity(highlighted || active ? 0.95 : 0.28))
+                                .frame(width: diameter, height: diameter)
+                                .padding(3)
+                                .background(active || hovered ? tint.opacity(active ? 0.23 : 0.13) : .clear, in: Circle())
+                                .frame(width: max(diameter + 6, nodes.count > 90 ? 18 : 24),
+                                       height: max(diameter + 6, nodes.count > 90 ? 18 : 24))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(node.title)
+                        .accessibilityValue(node.kind == .document ? words("Document", "文稿") : words("Concept", "概念"))
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .onHover { hovering in
+                            if hovering {
+                                viewport.hovered = node.id
+                                NSCursor.pointingHand.set()
+                            } else if viewport.hovered == node.id {
+                                clearHover()
+                            }
+                        }
+                        .simultaneousGesture(nodeDrag(for: node.id))
+                        .position(point)
                     }
-                    .accessibilityHint(words("Show passages that mention both concepts", "查看两个概念共同出现的原文"))
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .position(position(index, in: size, nodeWidth: nodeWidth))
+                }
+                ForEach(labels(in: size, points: points)) { label in
+                    Text(label.title)
+                        .font(.caption.weight(label.prominent ? .semibold : .medium))
+                        .foregroundStyle(label.prominent ? .primary : .secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                        .frame(maxWidth: min(160, size.width))
+                        .position(label.point)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
         }
-        .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(words("Related concept map", "相关概念图"))
-    }
-
-    private func position(_ index: Int, in size: CGSize, nodeWidth: CGFloat) -> CGPoint {
-        let leftCount = (connections.count + 1) / 2
-        let left = index < leftCount
-        let columnCount = left ? leftCount : connections.count - leftCount
-        let row = left ? index : index - leftCount
-        let x = 10 + nodeWidth / 2
-        let y = columnCount == 1 ? size.height / 2 : 27 + (size.height - 54) * CGFloat(row) / CGFloat(columnCount - 1)
-        return CGPoint(x: left ? x : size.width - x, y: y)
-    }
-
-    private func node(_ title: String, emphasized: Bool, isCenter: Bool = false, width: CGFloat,
-                      select: @escaping () -> Void) -> some View {
-        Button(action: select) {
-            Text(title)
-                .font(.callout.weight(emphasized ? .semibold : .medium))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 6)
-                .frame(width: width, height: 39)
-                .foregroundStyle(emphasized ? tint : .primary)
-                .background {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                    if isCenter {
-                        RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.12))
-                    }
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(emphasized ? tint : .secondary.opacity(0.24), lineWidth: emphasized ? 1.4 : 1)
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 8))
+        .coordinateSpace(name: "knowledgeGraphCanvas")
+        .background {
+            KnowledgeScrollWheel { delta, cursor, size in
+                zoom(exp(delta), centeredAt: cursor, in: size)
+            }
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.plain)
+        .background(.primary.opacity(0.024), in: RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .bottomTrailing) { zoomControls.padding(9) }
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(words("Relationship graph", "关系图"))
+        .task(id: layoutID) {
+            let ids = nodes.map(\.id)
+            let center = local ? focus : nil
+            let worker = Task.detached(priority: .userInitiated) {
+                Self.positions(ids: ids, edges: edges, center: center)
+            }
+            let positions = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            if !Task.isCancelled {
+                viewport.layout = positions
+                clearHover()
+                fit()
+            }
+        }
+        .onDisappear {
+            clearHover()
+            stopNodeMovement()
+        }
+    }
+
+    private func clearHover() {
+        guard viewport.hovered != nil else { return }
+        viewport.hovered = nil
+        NSCursor.arrow.set()
+    }
+
+    private func scaledPoints(in size: CGSize) -> [String: CGPoint] {
+        let width = max(0, size.width - 52) * viewport.scale
+        let height = max(0, size.height - 48) * viewport.scale
+        let center = CGPoint(x: size.width / 2 + viewport.offset.width + drag.width,
+                             y: size.height / 2 + viewport.offset.height + drag.height)
+        var points = viewport.layout.mapValues { point in
+            CGPoint(x: center.x + (point.x - 0.5) * width, y: center.y + (point.y - 0.5) * height)
+        }
+        if let movement = viewport.nodeMovement, let original = points[movement.id] {
+            points[movement.id] = CGPoint(x: original.x + movement.offset.width, y: original.y + movement.offset.height)
+        }
+        return points
+    }
+
+    private func nodeDrag(for id: String) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named("knowledgeGraphCanvas"))
+            .onChanged { value in
+                viewport.settling?.cancel()
+                viewport.nodeMovement = NodeMovement(id: id, offset: value.translation)
+                NSCursor.closedHand.set()
+            }
+            .onEnded { value in
+                if viewport.hovered == id { NSCursor.pointingHand.set() }
+                else { NSCursor.arrow.set() }
+                if reduceMotion { stopNodeMovement(); return }
+                settle(id: id, offset: value.translation)
+            }
+    }
+
+    private func settle(id: String, offset: CGSize) {
+        viewport.settling?.cancel()
+        // Update the shared point coordinates so the node and its edges settle together.
+        viewport.settling = Task { [weak viewport] in
+            let clock = ContinuousClock()
+            let start = clock.now
+            while let viewport, !Task.isCancelled {
+                let elapsed = start.duration(to: clock.now).components
+                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                let remainder = max(0, 1 - seconds / 0.23)
+                if remainder == 0 {
+                    viewport.nodeMovement = nil
+                    return
+                }
+                let factor = CGFloat(remainder * remainder * remainder)
+                viewport.nodeMovement = NodeMovement(id: id, offset: CGSize(width: offset.width * factor, height: offset.height * factor))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+    }
+
+    private func stopNodeMovement() {
+        viewport.settling?.cancel()
+        viewport.settling = nil
+        viewport.nodeMovement = nil
+    }
+
+    private func zoom(_ multiplier: CGFloat, centeredAt point: CGPoint? = nil, in size: CGSize = .zero) {
+        let previous = viewport.scale
+        let next = min(5, max(0.7, previous * multiplier))
+        let ratio = next / previous
+        let delta = point.map { CGPoint(x: $0.x - size.width / 2, y: $0.y - size.height / 2) } ?? .zero
+        viewport.offset = CGSize(width: viewport.offset.width * ratio + delta.x * (1 - ratio),
+                                 height: viewport.offset.height * ratio + delta.y * (1 - ratio))
+        viewport.scale = next
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 2) {
+            zoomButton("minus", words("Zoom out", "缩小")) { zoom(0.8) }
+                .disabled(viewport.scale <= 0.7)
+            zoomButton("plus", words("Zoom in", "放大")) { zoom(1.25) }
+                .disabled(viewport.scale >= 5)
+            zoomButton("arrow.up.left.and.down.right.magnifyingglass", words("Fit to view", "适合画布"), action: fit)
+                .disabled(viewport.scale == 1 && viewport.offset == .zero)
+        }
+        .padding(3)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func zoomButton(_ image: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: image).frame(width: 24, height: 24)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
         .help(title)
+    }
+
+    private func fit() {
+        stopNodeMovement()
+        viewport.scale = 1
+        viewport.offset = .zero
+    }
+
+    private struct NodeLabel: Identifiable {
+        let id: String
+        let title: String
+        let point: CGPoint
+        let prominent: Bool
+    }
+
+    private func labels(in size: CGSize, points: [String: CGPoint]) -> [NodeLabel] {
+        let prominent = [viewport.nodeMovement?.id, viewport.hovered, focus].compactMap { $0 }
+        let candidates = prominent + nodes.prefix(local ? 5 : 8).map(\.id)
+        var seen = Set<String>()
+        var labels: [NodeLabel] = []
+        for id in candidates where seen.insert(id).inserted {
+            guard let point = points[id], CGRect(origin: .zero, size: size).contains(point),
+                  let node = nodes.first(where: { $0.id == id }) else { continue }
+            let label = CGPoint(x: min(max(point.x, 80), max(80, size.width - 80)),
+                                y: min(point.y + 19, size.height - 10))
+            let hasPriority = prominent.contains(id)
+            if hasPriority || labels.allSatisfy({ abs($0.point.y - label.y) > 22 || abs($0.point.x - label.x) > 128 }) {
+                labels.append(NodeLabel(id: id, title: node.title, point: label, prominent: hasPriority))
+            }
+        }
+        return labels
+    }
+
+    private func diameter(of id: String, degree: [String: Int]) -> CGFloat {
+        let base: CGFloat = nodes.count > 90 ? 6 : 10
+        let size = base + min(11, sqrt(CGFloat(degree[id, default: 0])) * 1.7)
+        return id == focus ? max(size, 16) : size
+    }
+
+    private func edgePath(from start: CGPoint, to end: CGPoint, arrowInset: CGFloat?) -> Path {
+        var path = Path()
+        path.move(to: start)
+        path.addLine(to: end)
+        if let arrowInset, hypot(end.x - start.x, end.y - start.y) > arrowInset + 6 {
+            let angle = atan2(end.y - start.y, end.x - start.x)
+            let tip = CGPoint(x: end.x - arrowInset * cos(angle), y: end.y - arrowInset * sin(angle))
+            for offset: CGFloat in [-0.48, 0.48] {
+                let back = angle + offset
+                let tail = CGPoint(x: tip.x - 7 * cos(back), y: tip.y - 7 * sin(back))
+                path.move(to: tail)
+                path.addLine(to: tip)
+            }
+        }
+        return path
+    }
+
+    private var layoutID: [String] {
+        (local ? [focus ?? ""] : []) + nodes.map(\.id)
+    }
+
+    private nonisolated static func positions(ids: [String], edges: [BookKnowledgeMap.Edge], center: String?) -> [String: CGPoint] {
+        guard ids.count > 1 else { return Dictionary(uniqueKeysWithValues: ids.map { ($0, CGPoint(x: 0.5, y: 0.5)) }) }
+        let indices = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+        let origin = center.flatMap { indices[$0] }
+        let springs = edges.compactMap { edge -> (Int, Int, CGFloat)? in
+            guard let source = indices[edge.source], let target = indices[edge.target] else { return nil }
+            return (source, target, edge.kind == .reference ? 1.0 : edge.kind == .contains ? 0.65 : 0.34)
+        }
+        var points = ids.indices.map { index in
+            let angle = CGFloat(index) * 2.399963
+            let radius = 0.42 * sqrt(CGFloat(index + 1) / CGFloat(ids.count))
+            return CGPoint(x: cos(angle) * radius, y: sin(angle) * radius)
+        }
+        let repel = 0.00075 * min(1, 64 / CGFloat(ids.count))
+        for iteration in 0..<88 {
+            if Task.isCancelled { return [:] }
+            let cooling = CGFloat(88 - iteration) / 88
+            var change = points.map { CGPoint(x: -$0.x * 0.035, y: -$0.y * 0.035) }
+            for first in points.indices {
+                for second in (first + 1)..<points.count {
+                    let x = points[first].x - points[second].x, y = points[first].y - points[second].y
+                    let scale = repel / max(0.001, x * x + y * y)
+                    change[first].x += x * scale
+                    change[first].y += y * scale
+                    change[second].x -= x * scale
+                    change[second].y -= y * scale
+                }
+            }
+            for (first, second, weight) in springs {
+                let x = points[first].x - points[second].x, y = points[first].y - points[second].y
+                let distance = max(0.01, hypot(x, y))
+                let scale = (distance - 0.18) / distance * weight * 0.075
+                change[first].x -= x * scale
+                change[first].y -= y * scale
+                change[second].x += x * scale
+                change[second].y += y * scale
+            }
+            for index in points.indices {
+                if index == origin {
+                    points[index] = .zero
+                } else {
+                    points[index].x = min(0.48, max(-0.48, points[index].x + min(0.045, max(-0.045, change[index].x)) * cooling))
+                    points[index].y = min(0.48, max(-0.48, points[index].y + min(0.045, max(-0.045, change[index].y)) * cooling))
+                }
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: zip(ids, points.map { CGPoint(x: 0.5 + $0.x, y: 0.5 + $0.y) }))
+    }
+}
+
+private struct KnowledgeScrollWheel: NSViewRepresentable {
+    var zoom: (CGFloat, CGPoint, CGSize) -> Void
+
+    func makeNSView(context: Context) -> WheelView { WheelView() }
+
+    func updateNSView(_ view: WheelView, context: Context) { view.zoom = zoom }
+
+    static func dismantleNSView(_ view: WheelView, coordinator: ()) { view.stop() }
+
+    final class WheelView: NSView {
+        var zoom: ((CGFloat, CGPoint, CGSize) -> Void)?
+        private var monitor: Any?
+        override var isFlipped: Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, let window else { return event }
+                let position: CGPoint
+                if event.window === window {
+                    position = event.locationInWindow
+                } else if event.window == nil && window.isKeyWindow {
+                    position = window.convertPoint(fromScreen: event.locationInWindow)
+                } else {
+                    return event
+                }
+                let cursor = convert(position, from: nil)
+                guard bounds.contains(cursor), event.scrollingDeltaY != 0 else { return event }
+                let sensitivity: CGFloat = event.hasPreciseScrollingDeltas ? 0.007 : 0.10
+                zoom?(event.scrollingDeltaY * sensitivity, cursor, bounds.size)
+                return nil
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }
 

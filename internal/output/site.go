@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -296,7 +298,8 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		// glyphs, a MathML twin and the LaTeX source, none of it words.
 		extracted[i] = pageContent
 	}
-	backlinks := buildReaderBacklinks(flatPages, extracted)
+	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
+	backlinks := buildReaderBacklinks(flatPages, bodyLinks)
 	for i, page := range flatPages {
 		pageContent := extracted[i]
 		extracted[i] = stripKaTeX(pageContent)
@@ -334,6 +337,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
+			ReaderSource:     readerSourcePath(page.SourcePath),
 			Description:      extractDescription(extracted[i]),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
@@ -411,6 +415,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
+			ReaderSource:     readerSourcePath(firstPage.SourcePath),
 			Description:      firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent))),
 			Breadcrumbs:      nil,
 			Content:          firstContent,
@@ -490,12 +495,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	if len(flatPages) > 0 {
 		entries := make([]searchEntry, 0, len(flatPages))
 		for i, page := range flatPages {
-			plainText := htmlTagPattern.ReplaceAllString(utils.StripNonTextElements(extracted[i]), " ")
-			plainText = html.UnescapeString(plainText)
-			plainText = strings.Join(strings.Fields(plainText), " ")
-			if utf8.RuneCountInString(plainText) > maxSearchTextLength {
-				plainText = string([]rune(plainText)[:maxSearchTextLength])
-			}
 			crumbs := g.buildBreadcrumbs(g.Chapters, page.Filename)
 			var pathParts []string
 			for _, c := range crumbs {
@@ -504,13 +503,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				}
 			}
 			pathStr := strings.Join(pathParts, " > ")
-			entries = append(entries, searchEntry{
-				Title:    page.Title,
-				Filename: page.Filename,
-				Text:     plainText,
-				Path:     pathStr,
-			})
-			entries = append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
+			var links []readerBodyLink
+			if g.ReadingPreview && !g.ReadingFile {
+				links = bodyLinks[i]
+			}
+			entries = appendSearchEntries(entries, page, extracted[i], pathStr, links)
 		}
 		// The index lives in shared assets and is never inlined into HTML, so the
 		// encoder's default \u003c-style escaping of <, > and & only adds
@@ -563,6 +560,7 @@ type breadcrumb struct {
 type pageData struct {
 	ReadingPreview   bool
 	ReadingFile      bool
+	ReaderSource     string
 	Backlinks        string
 	BookVersion      string
 	SiteTitle        string
@@ -627,6 +625,13 @@ type pageData struct {
 	UI         i18n.UI
 }
 
+func readerSourcePath(source string) string {
+	if source == "" || !filepath.IsLocal(source) {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Clean(source))
+}
+
 // searchEntry is one record of search-index.json.
 //
 // A page record carries the page's text (t, f, x, p). A heading record only
@@ -636,15 +641,53 @@ type pageData struct {
 // from them when the index loads. Heading records used to repeat up to 500
 // characters of page text each, which made them 62% of the file.
 type searchEntry struct {
-	Title    string `json:"t"`
-	Filename string `json:"f,omitempty"`
-	Text     string `json:"x,omitempty"`
-	Path     string `json:"p,omitempty"`
+	Title    string           `json:"t"`
+	Filename string           `json:"f,omitempty"`
+	Text     string           `json:"x,omitempty"`
+	Path     string           `json:"p,omitempty"`
+	Links    []readerBodyLink `json:"l,omitempty"`
+	Tags     []string         `json:"g,omitempty"`
 	// Heading records only.
 	Page     *int   `json:"i,omitempty"`
 	Fragment string `json:"h,omitempty"`
 	Start    int    `json:"o,omitempty"`
 	End      int    `json:"e,omitempty"`
+}
+
+func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
+	plainText := htmlTagPattern.ReplaceAllString(utils.StripNonTextElements(body), " ")
+	plainText = html.UnescapeString(plainText)
+	plainText = strings.Join(strings.Fields(plainText), " ")
+	if utf8.RuneCountInString(plainText) > maxSearchTextLength {
+		plainText = string([]rune(plainText)[:maxSearchTextLength])
+	}
+	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Text: plainText, Path: path, Links: links})
+	return append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
+}
+
+// Filter rendered fenced and indented examples while retaining inline code
+// labels, which often name a concept in the middle of prose.
+var knowledgeCodeBlock = regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre\s*>`)
+
+// WriteProjectKnowledgeIndex writes the same compact text and heading data as
+// the reader index, with paths and authored links scoped to local notes.
+func WriteProjectKnowledgeIndex(output io.Writer, pages []SiteChapter, tagsByFile map[string][]string, partial bool) error {
+	bodies := make([]string, len(pages))
+	for i, page := range pages {
+		bodies[i] = page.Content
+	}
+	links := readerBodyLinks(pages, bodies, true, true)
+	entries := make([]searchEntry, 0, len(pages))
+	for i, page := range pages {
+		position := len(entries)
+		body := knowledgeCodeBlock.ReplaceAllString(stripKaTeX(page.Content), " ")
+		entries = appendSearchEntries(entries, page, body, "", links[i])
+		entries[position].Tags = tagsByFile[page.Filename]
+	}
+	return json.NewEncoder(output).Encode(struct {
+		Entries []searchEntry `json:"entries"`
+		Partial bool          `json:"partial"`
+	}{entries, partial})
 }
 
 // searchEntriesForHeadings returns one compact record per heading of page,

@@ -217,6 +217,7 @@ struct FolderSearchRequest: Sendable {
 }
 
 struct FolderProjectIndex: Sendable {
+    let id = UUID()
     let indexedFileCount: Int
     let isPartial: Bool
     private let entries: [Entry]

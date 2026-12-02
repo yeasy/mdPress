@@ -1,6 +1,9 @@
 package markdown
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // bom is the UTF-8 byte order mark, written as an escape so this source file
 // does not itself start with one.
@@ -36,10 +39,10 @@ func TestStripLeadingMetadata(t *testing.T) {
 			wantFM:   FrontMatter{Title: "Quoted"},
 		},
 		{
-			name:     "unknown keys are ignored, not rejected",
+			name:     "front matter tags are read and unrelated fields are ignored",
 			source:   "---\nlayout: post\ntags: [a, b]\ntitle: T\n---\nbody\n",
 			wantBody: "body\n",
-			wantFM:   FrontMatter{Title: "T"},
+			wantFM:   FrontMatter{Title: "T", Tags: []string{"a", "b"}},
 		},
 		{
 			name:     "BOM followed by front matter",
@@ -100,7 +103,7 @@ func TestStripLeadingMetadata(t *testing.T) {
 			if string(body) != tt.wantBody {
 				t.Errorf("body = %q, want %q", body, tt.wantBody)
 			}
-			if fm != tt.wantFM {
+			if !reflect.DeepEqual(fm, tt.wantFM) {
 				t.Errorf("front matter = %+v, want %+v", fm, tt.wantFM)
 			}
 		})

@@ -95,6 +95,18 @@ final class DesktopExport {
         try await makeReadingPreview(project: project, file: file)
     }
 
+    func makeProjectKnowledgeMap(project: URL) async throws -> BookKnowledgeMap {
+        let scratch = try Self.scratchFolder()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let index = scratch.appendingPathComponent("search-index.json")
+        try Data().write(to: index)
+        let output = try FileHandle(forWritingTo: index)
+        defer { try? output.close() }
+        try await run(["project-graph", project.path, "--quiet"], in: scratch, standardOutput: output)
+        let worker = Task.detached(priority: .utility) { try BookKnowledgeMap.build(in: scratch, projectFiles: true) }
+        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
     private func makeReadingPreview(project: URL, file: String? = nil) async throws -> URL {
         let folder = try Self.scratchFolder()
         let site = folder.appendingPathComponent("Reader", isDirectory: true)
@@ -204,7 +216,8 @@ final class DesktopExport {
         }
     }
 
-    private func run(_ arguments: [String], in folder: URL, readerLanguage: String? = nil) async throws {
+    private func run(_ arguments: [String], in folder: URL, readerLanguage: String? = nil,
+                     standardOutput: FileHandle? = nil) async throws {
         try Task.checkCancellation()
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw DesktopError.missingEngine
@@ -224,7 +237,7 @@ final class DesktopExport {
             environment["MDPRESS_READER_UI_LANGUAGE"] = readerLanguage
             process.environment = environment
         }
-        process.standardOutput = logHandle
+        process.standardOutput = standardOutput ?? logHandle
         process.standardError = logHandle
         activeProcess = process
         defer { activeProcess = nil }

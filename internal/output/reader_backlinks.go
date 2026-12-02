@@ -30,15 +30,45 @@ func readerText(n *dom.Node) string {
 
 // Index authored body links before the navigation and reader chrome are added.
 // The current heading is the most precise stable location to return to.
-func buildReaderBacklinks(pages []SiteChapter, bodies []string) readerBacklinks {
+func buildReaderBacklinks(pages []SiteChapter, linksByPage [][]readerBodyLink) readerBacklinks {
 	index := readerBacklinks{}
-	known := map[string]string{}
+	for source, links := range linksByPage {
+		seen := map[[2]string]bool{}
+		for _, link := range links {
+			key := [2]string{link.Target, link.Section}
+			if link.Target == pages[source].Filename || seen[key] {
+				continue
+			}
+			seen[key] = true
+			label := pages[source].Title
+			if link.Heading != "" && link.Heading != label {
+				label += " › " + link.Heading
+			}
+			index[link.Target] = append(index[link.Target], readerBacklink{pages[source].Filename, link.Section, label, link.Context})
+		}
+	}
+	return index
+}
+
+type readerBodyLink struct {
+	Target   string `json:"t"`
+	Fragment string `json:"f,omitempty"`
+	Section  string `json:"s,omitempty"`
+	Heading  string `json:"h,omitempty"`
+	Context  string `json:"x,omitempty"`
+}
+
+// Read from the rendered chapter body so escaped examples, code, and generated
+// navigation never become relationships in the knowledge map or backlinks.
+func readerBodyLinks(pages []SiteChapter, bodies []string, projectFiles, includeFragments bool) [][]readerBodyLink {
+	known := make(map[string]string, len(pages)+1)
 	for _, p := range pages {
 		known[p.Filename] = p.Filename
 	}
-	if len(pages) > 0 {
+	if !projectFiles && len(pages) > 0 {
 		known["index.html"] = pages[0].Filename
 	}
+	result := make([][]readerBodyLink, len(pages))
 	for i, p := range pages {
 		if !strings.Contains(bodies[i], "<a") {
 			continue
@@ -47,8 +77,9 @@ func buildReaderBacklinks(pages []SiteChapter, bodies []string) readerBacklinks 
 		if err != nil {
 			continue
 		}
-		section, label := "", p.Title
-		seen := map[[2]string]bool{}
+		section, heading := "", ""
+		seen := map[[3]string]bool{}
+		contexts := map[*dom.Node]string{}
 		var visit func(*dom.Node)
 		visit = func(n *dom.Node) {
 			if n.Type == dom.ElementNode {
@@ -57,24 +88,37 @@ func buildReaderBacklinks(pages []SiteChapter, bodies []string) readerBacklinks 
 					return
 				case "h1", "h2", "h3", "h4", "h5", "h6":
 					if id := readerAttr(n, "id"); id != "" {
-						section, label = id, readerText(n)
-						if label != p.Title {
-							label = p.Title + " › " + label
-						}
+						section, heading = id, readerText(n)
 					}
 				case "a":
 					for _, c := range strings.Fields(readerAttr(n, "class")) {
-						if c == "glossary-term" || c == "header-anchor" || strings.HasPrefix(c, "footnote-") {
+						if c == "glossary-term" || c == "header-anchor" || c == "broken-link" || strings.HasPrefix(c, "footnote-") {
 							return
 						}
 					}
 					href, err := url.Parse(readerAttr(n, "href"))
-					if err != nil || href.IsAbs() || href.Host != "" || href.Path == "" || strings.HasPrefix(href.Path, "/") || hasAttr(n, "download") {
+					if err != nil || hasAttr(n, "download") {
 						return
 					}
-					target := known[path.Join(path.Dir(p.Filename), href.Path)]
-					key := [2]string{target, section}
-					if target == "" || target == p.Filename || seen[key] {
+					var target string
+					switch {
+					case projectFiles && href.Scheme == "mdpress-project" && href.Host == "file":
+						target = known[strings.TrimPrefix(href.Path, "/")]
+					case href.IsAbs() || href.Host != "" || strings.HasPrefix(href.Path, "/"):
+						return
+					case href.Path == "":
+						if href.Fragment != "" && href.Fragment != "main-content" {
+							target = p.Filename
+						}
+					default:
+						target = known[path.Join(path.Dir(p.Filename), href.Path)]
+					}
+					fragment := href.Fragment
+					if !includeFragments {
+						fragment = ""
+					}
+					key := [3]string{target, section, fragment}
+					if target == "" || (target == p.Filename && fragment == "") || seen[key] {
 						return
 					}
 					seen[key] = true
@@ -85,11 +129,17 @@ func buildReaderBacklinks(pages []SiteChapter, bodies []string) readerBacklinks 
 							break
 						}
 					}
-					context := []rune(readerText(block))
-					if len(context) > 180 {
-						context = append(context[:179], '…')
+					context, found := contexts[block]
+					if !found {
+						snippet := []rune(readerText(block))
+						if len(snippet) > 180 {
+							snippet = append(snippet[:179], '…')
+						}
+						context = string(snippet)
+						contexts[block] = context
 					}
-					index[target] = append(index[target], readerBacklink{p.Filename, section, label, string(context)})
+					result[i] = append(result[i], readerBodyLink{Target: target, Fragment: fragment,
+						Section: section, Heading: heading, Context: context})
 				}
 			}
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -98,7 +148,7 @@ func buildReaderBacklinks(pages []SiteChapter, bodies []string) readerBacklinks 
 		}
 		visit(doc)
 	}
-	return index
+	return result
 }
 
 func (index readerBacklinks) render(target, from, lang string) string {

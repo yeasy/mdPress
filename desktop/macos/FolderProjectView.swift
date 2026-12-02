@@ -8,7 +8,8 @@ struct FolderProjectView: View {
     var issue: String? = nil
     let selectedFile: String?
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
-    var openBook: (() -> Void)? = nil
+    let createMarkdown: () -> Void
+    let canCreateMarkdown: Bool
 
     @StateObject private var state = SidebarState()
 
@@ -40,22 +41,23 @@ struct FolderProjectView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        HStack(spacing: 8) {
             Label(projectName, systemImage: "folder")
                 .font(.headline)
                 .lineLimit(1)
                 .help(projectName)
                 .accessibilityAddTraits(.isHeader)
-            if let openBook {
-                Button(action: openBook) {
-                    Label(words("Read as a Book", "按目录阅读"), systemImage: "book")
-                }
-                .controlSize(.small)
+            Spacer(minLength: 0)
+            Button(action: createMarkdown) {
+                Label(words("New Markdown File…", "新建 Markdown 文件…"), systemImage: "plus")
+                    .labelStyle(.iconOnly)
             }
+            .help(words("New Markdown File…", "新建 Markdown 文件…"))
+            .controlSize(.small)
+            .disabled(!canCreateMarkdown)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 
     private var searchField: some View {
@@ -258,7 +260,7 @@ struct FolderProjectView: View {
 
     private var term: String { state.query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searchKey: SearchKey {
-        SearchKey(term: term, folderReady: snapshot != nil, indexedFileCount: index?.indexedFileCount)
+        SearchKey(term: term, folderReady: snapshot != nil, indexID: index?.id)
     }
     private var currentResults: [FolderProjectSearchMatch]? {
         state.results?.key == searchKey ? state.results?.items : nil
@@ -284,7 +286,7 @@ struct FolderProjectView: View {
     private struct SearchKey: Equatable, Sendable {
         let term: String
         let folderReady: Bool
-        let indexedFileCount: Int?
+        let indexID: UUID?
     }
 
     private final class SidebarState: ObservableObject {

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import UniformTypeIdentifiers
 
 @MainActor
 final class FolderSession: ObservableObject {
@@ -16,9 +17,13 @@ final class FolderSession: ObservableObject {
     @Published private(set) var document: Document = .none
     @Published private(set) var selected: FolderProjectItem?
     @Published private(set) var searchRequest: FolderSearchRequest?
+    @Published private(set) var markdownDraft: MarkdownDraft?
+    @Published private(set) var markdownEditorIssue: String?
     @Published var issue: String?
     @Published var isOpeningBook = false
 
+    var onMarkdownSave: (() -> Void)?
+    var hasUnsavedMarkdown: Bool { markdownDraft?.isDirty == true }
     private(set) var state: FolderResumeState
     private(set) var markdownDestination: ReadingPosition?
     var filePosition: FolderFilePosition? { selected.flatMap { state.positions[$0.id] } }
@@ -38,6 +43,7 @@ final class FolderSession: ObservableObject {
     }
 
     func start(didScan: @escaping (FolderProjectSnapshot) -> Void) {
+        scanTask?.cancel()
         let path = root
         let scanner = Task.detached(priority: .userInitiated) { try FolderProjectSnapshot.scan(in: path) }
         scanTask = Task { [weak self] in
@@ -56,6 +62,7 @@ final class FolderSession: ObservableObject {
     }
 
     private func buildIndex(for snapshot: FolderProjectSnapshot) {
+        indexTask?.cancel()
         isIndexing = true
         let builder = Task.detached(priority: .utility) { try FolderProjectIndex.build(for: snapshot) }
         indexTask = Task { [weak self] in
@@ -72,7 +79,11 @@ final class FolderSession: ObservableObject {
     }
 
     func restoreFile() {
-        guard selected == nil, let snapshot, let file = state.file else { return }
+        if let selected {
+            if markdownDraft == nil, case .none = document { openFile(selected) }
+            return
+        }
+        guard let snapshot, let file = state.file else { return }
         guard let item = snapshot.item(at: file), item.kind != .folder else {
             issue = words("The previously opened file couldn’t be found. Choose a file to continue.",
                           "找不到上次打开的文件。请选择一个文件继续。")
@@ -109,20 +120,137 @@ final class FolderSession: ObservableObject {
         }
     }
 
-    func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil) {
-        guard item.kind != .folder, let url = snapshot?.fileURL(for: item.relativePath) else {
-            issue = words("This file is no longer available.", "此文件已不可用。")
+    func beginEditingMarkdown() {
+        guard let selected, selected.kind == .markdown, !openingFile, !isOpeningBook else { return }
+        openFile(selected, editing: true)
+    }
+
+    func createMarkdown() {
+        guard let snapshot, !isOpeningBook else { return }
+        let panel = NSSavePanel()
+        panel.title = words("New Markdown File", "新建 Markdown 文件")
+        panel.prompt = words("Create", "创建")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown")].compactMap { $0 }
+        panel.nameFieldStringValue = words("Untitled.md", "无标题.md")
+        panel.directoryURL = selected.flatMap { snapshot.fileURL(for: $0.relativePath) }?.deletingLastPathComponent() ?? root
+        panel.canCreateDirectories = false
+        guard panel.runModal() == .OK, let destination = panel.url, !isOpeningBook else { return }
+
+        let directory = destination.deletingLastPathComponent().standardizedFileURL.pathComponents
+        let project = root.pathComponents
+        let subfolder = directory.dropFirst(project.count).joined(separator: "/")
+        guard directory.starts(with: project), subfolder.isEmpty || snapshot.item(at: subfolder)?.kind == .folder else {
+            issue = words("Choose the project folder or a folder shown in the sidebar.", "请选择项目文件夹或侧栏中的子文件夹。")
             return
+        }
+        guard resolveUnsavedChanges() else { return }
+        do {
+            let path = try MarkdownDraft.create(at: destination, in: root)
+            clearEditor()
+            issue = nil
+            onMarkdownSave?()
+            start { [weak self] snapshot in
+                guard let self else { return }
+                guard let file = snapshot.item(at: path) else {
+                    issue = words("The file was created. Reopen the folder to find it.", "文件已创建。请重新打开文件夹查找。")
+                    return
+                }
+                openFile(file, editing: true)
+            }
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            issue = words("A file already exists with that name. Choose another name.", "已有同名文件，请使用其他名称。")
+        } catch MarkdownDraft.Issue.invalidLocation {
+            issue = words("Choose a visible Markdown file name inside the project.", "请在项目内输入一个可见的 Markdown 文件名。")
+        } catch {
+            issue = words("Couldn’t create the file. Check the folder’s write permissions and try again.",
+                          "无法创建文件。请检查文件夹的写入权限后重试。")
+        }
+    }
+
+    func updateMarkdown(_ text: String) {
+        markdownDraft?.text = text
+    }
+
+    @discardableResult
+    func saveMarkdown() -> Bool {
+        guard var draft = markdownDraft, draft.isDirty else { return true }
+        do {
+            guard let snapshot, let selected, let url = snapshot.fileURL(for: selected.relativePath) else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            try draft.save(to: url)
+            markdownDraft = draft
+            markdownEditorIssue = nil
+            buildIndex(for: snapshot)
+            onMarkdownSave?()
+            return true
+        } catch MarkdownDraft.Issue.changedOnDisk {
+            markdownEditorIssue = words("This file changed on disk. Copy your draft before reopening the updated file.",
+                                        "此文件已在磁盘上被修改。请先复制草稿，再重新打开更新后的文件。")
+        } catch MarkdownDraft.Issue.tooLarge {
+            markdownEditorIssue = words("The built-in editor can save Markdown files up to 8 MB.", "内置编辑器可保存不超过 8 MB 的 Markdown 文件。")
+        } catch {
+            markdownEditorIssue = words("Couldn’t save this file. Check that it still exists and you can write to it.",
+                                        "无法保存。请确认文件仍然存在，且你有写入权限。")
+        }
+        return false
+    }
+
+    func finishEditing() -> Bool {
+        guard resolveUnsavedChanges() else { return false }
+        clearEditor()
+        return true
+    }
+
+    private func resolveUnsavedChanges() -> Bool {
+        guard hasUnsavedMarkdown else { return true }
+        let alert = NSAlert()
+        let name = selected?.name ?? words("Markdown file", "Markdown 文件")
+        alert.messageText = words("Save changes to “\(name)”?", "保存对“\(name)”的修改？")
+        alert.informativeText = words("Your edits will be lost if you discard them.", "如果放弃，尚未保存的修改将丢失。")
+        alert.addButton(withTitle: words("Save", "保存"))
+        alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: words("Discard Changes", "放弃修改")).hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return saveMarkdown()
+        case .alertThirdButtonReturn: return true
+        default: return false
+        }
+    }
+
+    private func clearEditor() {
+        markdownDraft = nil
+        markdownEditorIssue = nil
+    }
+
+    func showMarkdownPreview() {
+        guard let selected, finishEditing() else { return }
+        openFile(selected)
+    }
+
+    @discardableResult
+    func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false) -> Bool {
+        guard item.kind != .folder, !editing || item.kind == .markdown,
+              let url = snapshot?.fileURL(for: item.relativePath) else {
+            issue = words("This file is no longer available.", "此文件已不可用。")
+            return false
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
         let search = hit.map { FolderSearchRequest(hit: $0) }
-        if selected?.id == item.id, !openingFile {
-            if case .unavailable = document {
-                // Selecting the file again retries a failed load.
-            } else {
+        if selected?.id == item.id, markdownDraft != nil, heading == nil { return true }
+        guard finishEditing() else { return false }
+        if selected?.id == item.id, !openingFile, !editing {
+            switch document {
+            case .none, .unavailable: break
+            default:
                 searchRequest = search
-                if let target { reader.navigate(to: target) { _ in } }
-                return
+                if let target {
+                    markdownDestination = target
+                    reader.navigate(to: target) { [weak self] didNavigate in
+                        if didNavigate, self?.markdownDestination == target { self?.markdownDestination = nil }
+                    }
+                }
+                return true
             }
         }
 
@@ -148,9 +276,17 @@ final class FolderSession: ObservableObject {
             do {
                 switch item.kind {
                 case .markdown:
-                    let rendered = try await engine.makeFilePreview(project: project, file: item.relativePath)
-                    if Task.isCancelled { removePreview(rendered); return }
-                    document = .markdown(rendered)
+                    if editing {
+                        let loader = Task.detached(priority: .userInitiated) { try MarkdownDraft(contentsOf: url) }
+                        let result = await withTaskCancellationHandler { await loader.result } onCancel: { loader.cancel() }
+                        guard !Task.isCancelled else { return }
+                        markdownDraft = try result.get()
+                        document = .none
+                    } else {
+                        let rendered = try await engine.makeFilePreview(project: project, file: item.relativePath)
+                        if Task.isCancelled { removePreview(rendered); return }
+                        document = .markdown(rendered)
+                    }
                 case .text, .table:
                     let reader = Task.detached(priority: .userInitiated) { try Self.readText(url) }
                     let value = await withTaskCancellationHandler { await reader.result } onCancel: { reader.cancel() }
@@ -164,14 +300,30 @@ final class FolderSession: ObservableObject {
                     document = .none
                 }
             } catch {
-                if !Task.isCancelled { document = .unavailable }
+                guard !Task.isCancelled else { return }
+                if editing { markdownEditorIssue = markdownOpenError(error) }
+                document = .unavailable
             }
+        }
+        return true
+    }
+
+    private func markdownOpenError(_ error: Error) -> String {
+        switch error {
+        case MarkdownDraft.Issue.unsupportedEncoding:
+            words("The built-in editor opens Markdown saved as UTF-8.", "内置编辑器支持 UTF-8 编码的 Markdown 文件。")
+        case MarkdownDraft.Issue.tooLarge:
+            words("The built-in editor opens Markdown files up to 8 MB.", "内置编辑器可打开不超过 8 MB 的 Markdown 文件。")
+        default:
+            words("Couldn’t read the Markdown source. Check the file in Finder and try again.",
+                  "无法读取 Markdown 源码。请在访达中检查文件后重试。")
         }
     }
 
     func remember(_ position: ReadingPosition, in directory: URL) {
-        guard markdownDirectory == directory, let file = selected?.id,
-              state.positions[file]?.markdown != position else { return }
+        guard markdownDirectory == directory, let file = selected?.id else { return }
+        markdownDestination = nil
+        guard state.positions[file]?.markdown != position else { return }
         state.positions[file, default: FolderFilePosition()].markdown = position
         save(state)
     }

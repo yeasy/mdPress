@@ -1,19 +1,100 @@
+import AppKit
 import SwiftUI
 
 struct FolderWorkspaceView: View {
     @ObservedObject var folder: FolderSession
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
-    let openBook: () -> Void
     let createManuscript: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
             FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
                               isIndexing: folder.isIndexing, issue: folder.issue, selectedFile: folder.selected?.relativePath,
-                              openFile: openFile, openBook: folder.snapshot?.bookCandidate == .book ? openBook : nil)
+                              openFile: openFile, createMarkdown: folder.createMarkdown,
+                              canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook)
             Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                if let file = folder.selected, file.kind == .markdown {
+                    markdownHeader(file)
+                    Divider()
+                }
+                if let issue = folder.markdownEditorIssue {
+                    HStack(alignment: .top, spacing: 10) {
+                        Label(issue, systemImage: "exclamationmark.circle")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if let draft = folder.markdownDraft, draft.isDirty {
+                            Button(words("Copy Draft", "复制草稿")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(draft.text, forType: .string)
+                            }
+                        }
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.quaternary.opacity(0.35))
+                    Divider()
+                }
+                Group {
+                    if let draft = folder.markdownDraft {
+                        MarkdownSourceEditor(text: draft.text, onChange: folder.updateMarkdown)
+                            .id(folder.selected?.relativePath)
+                    } else {
+                        content
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+    }
+
+    private func markdownHeader(_ file: FolderProjectItem) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(file.name)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if file.relativePath != file.name {
+                    Text(file.relativePath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(file.relativePath)
+            Spacer(minLength: 0)
+            if folder.markdownDraft != nil {
+                if folder.hasUnsavedMarkdown {
+                    Text(words("Unsaved", "未保存"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Button(action: folder.showMarkdownPreview) {
+                    Label(words("Preview", "预览"), systemImage: "eye")
+                }
+                Button { folder.saveMarkdown() } label: {
+                    Label(words("Save", "保存"), systemImage: "checkmark")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut("s")
+                .disabled(!folder.hasUnsavedMarkdown)
+            } else {
+                Button(action: folder.beginEditingMarkdown) {
+                    Label(words("Edit Markdown", "编辑 Markdown"), systemImage: "square.and.pencil")
+                }
+                .disabled(isLoadingFile || folder.isOpeningBook)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var isLoadingFile: Bool {
+        if case .loading = folder.document { return true }
+        return false
     }
 
     @ViewBuilder
@@ -36,8 +117,14 @@ struct FolderWorkspaceView: View {
         case .loading:
             ProgressView(words("Opening the file…", "正在打开文件…"))
         case .unavailable:
-            message(words("Couldn’t open this file", "无法打开此文件"), icon: "doc.badge.ellipsis",
-                    detail: words("Choose it again to retry, or open another file.", "可再次选择这个文件重试，也可以打开其他文件。"))
+            if folder.markdownEditorIssue != nil {
+                Button(action: folder.showMarkdownPreview) {
+                    Label(words("Open Preview", "打开预览"), systemImage: "eye")
+                }
+            } else {
+                message(words("Couldn’t open this file", "无法打开此文件"), icon: "doc.badge.ellipsis",
+                        detail: words("Choose it again to retry, or open another file.", "可再次选择这个文件重试，也可以打开其他文件。"))
+            }
         case .markdown(let directory):
             LocalBookReader(directory: directory, actions: folder.reader,
                             position: folder.markdownDestination ?? folder.filePosition?.markdown,
@@ -101,5 +188,49 @@ struct FolderWorkspaceView: View {
             }
         }
         .padding(24)
+    }
+}
+
+private struct MarkdownSourceEditor: NSViewRepresentable {
+    let text: String
+    let onChange: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        guard let editor = scroll.documentView as? NSTextView else { return scroll }
+        editor.isRichText = false
+        editor.importsGraphics = false
+        editor.allowsUndo = true
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isAutomaticLinkDetectionEnabled = false
+        editor.isContinuousSpellCheckingEnabled = false
+        editor.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        editor.textContainerInset = NSSize(width: 24, height: 18)
+        editor.setAccessibilityLabel(words("Markdown source", "Markdown 源码"))
+        editor.string = text
+        editor.delegate = context.coordinator
+        DispatchQueue.main.async { [weak editor] in
+            if let editor { editor.window?.makeFirstResponder(editor) }
+        }
+        return scroll
+    }
+
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.onChange = onChange
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var onChange: (String) -> Void
+
+        init(onChange: @escaping (String) -> Void) { self.onChange = onChange }
+
+        func textDidChange(_ notification: Notification) {
+            if let editor = notification.object as? NSTextView { onChange(editor.string) }
+        }
     }
 }
