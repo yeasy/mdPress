@@ -121,6 +121,8 @@ The desktop app requires macOS 13 or later and the Xcode Command Line Tools. Hom
 
 To open an existing book, run `mdpress-desktop /path/to/book` or choose **File → Open…** in the app.
 
+The [current desktop preview](desktop/macos/README.md#download-a-commit-preview) adds Markdown editing, Quick Open, an interactive knowledge graph, optional AI polishing and relationship extraction, and publication checks with outline and link impact previews.
+
 ### Docker
 
 ```bash

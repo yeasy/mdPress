@@ -121,6 +121,8 @@ mdpress-cli --version
 
 要阅读已有书稿，可运行 `mdpress-desktop /path/to/book`，也可以在应用中选择「文件 → 打开…」。
 
+[当前桌面预览](desktop/macos/README.md#download-a-commit-preview)提供 Markdown 编辑、快速打开、交互式知识图谱、可选的 AI 润色与关系提取，以及带目录和链接影响预览的发布检查。
+
 ### Docker
 
 ```bash

@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Edit, create, preview, and save Markdown files in the macOS app. Quick Open finds files, chapters, and sections. The reading, project files, and graph controls stay in the same place when switching views.
+- Explore file links and concepts on an interactive graph. Use the configured AI model to extract relationships from reviewed passages and jump from each supporting quote to its source.
+- Polish a selected Markdown passage, compare the result with the original, and decide whether to apply it. The app supports OpenAI, Anthropic, Google Gemini, and custom OpenAI-compatible endpoints, with API keys stored in macOS Keychain.
+- Run publication checks in the desktop app. Preview and apply a chapter addition to the outline, or inspect how moving or renaming a file would affect local links and outline entries.
+
 ## [0.13.0] - 2026-12-01
 
 ### Added
