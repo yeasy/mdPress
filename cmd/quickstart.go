@@ -305,7 +305,7 @@ This quickstart template demonstrates the core capabilities of mdpress:
 - **Automatic TOC**: Generate navigation from your headings
 - **Theme customization**: Choose built-in themes or add custom styles
 
-> In the macOS app, open your manuscript and choose **Open in Live Preview** to edit the chapter. Save your changes, then choose **Reading** to check the book or **Export** to share it.
+> In the macOS app, open your manuscript and click the chapter text to edit it in Live Preview. Save your changes, then choose **Reading** to check the book or **Export** to share it.
 `
 }
 

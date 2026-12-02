@@ -169,6 +169,12 @@ final class FolderSession: ObservableObject {
         }
     }
 
+    func editRenderedMarkdown(_ target: ReaderEditTarget) {
+        guard !openingFile, !isOpeningBook, let item = selected,
+              item.kind == .markdown, item.relativePath == target.source else { return }
+        openFile(item, heading: target.heading, editing: true, sourceMode: false, editTarget: target)
+    }
+
     func createMarkdown() {
         guard let snapshot, !isOpeningBook else { return }
         let panel = NSSavePanel()
@@ -483,7 +489,7 @@ final class FolderSession: ObservableObject {
 
     @discardableResult
     func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
-                  rendered: Bool = false, sourceMode: Bool? = nil) -> Bool {
+                  rendered: Bool = false, sourceMode: Bool? = nil, editTarget: ReaderEditTarget? = nil) -> Bool {
         guard !isComposingMarkdown else { return false }
         let url = snapshot?.fileURL(for: item.relativePath)
         let hasDraft = item.kind == .markdown && !rendered && isChapterDirty(item.id)
@@ -495,7 +501,7 @@ final class FolderSession: ObservableObject {
         let search = hit.map { FolderSearchRequest(hit: $0) }
         if selected?.id == item.id, let draft = markdownDraft, !rendered {
             if let sourceMode { showsMarkdownSource = usesNativeMarkdownEditor || sourceMode }
-            updateEditorDestination(search: search, heading: heading, item: item, draft: draft)
+            updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
             return true
         }
         if selected?.id == item.id, !openingFile, !editing, !rendered {
@@ -561,7 +567,7 @@ final class FolderSession: ObservableObject {
                             let draft = recovered.draft
                             usesNativeMarkdownEditor = !draft.supportsLivePreview
                             showsMarkdownSource = usesNativeMarkdownEditor || (sourceMode ?? previous?.source ?? false)
-                            updateEditorDestination(search: search, heading: heading, item: item, draft: draft)
+                            updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
                             document = .none
                             parkedDrafts[item.id] = nil
                             if !draft.isDirty, recovery.contains(item.id) { try? recovery.remove(item.id) }
@@ -605,21 +611,34 @@ final class FolderSession: ObservableObject {
         return true
     }
 
-    private func updateEditorDestination(search: FolderSearchRequest?, heading: String?, item: FolderProjectItem, draft: MarkdownDraft) {
+    private func updateEditorDestination(search: FolderSearchRequest?, heading: String?, editTarget: ReaderEditTarget?,
+                                         item: FolderProjectItem, draft: MarkdownDraft) {
         cancelHeadingLookup()
+        if let editTarget, let hit = editTarget.hit(in: usesNativeMarkdownEditor ? draft.text : draft.liveText) {
+            searchRequest = FolderSearchRequest(hit: hit)
+            return
+        }
         if let search {
             searchRequest = usesNativeMarkdownEditor ? search : draft.liveSearch(search)
             return
         }
-        guard let heading, !heading.isEmpty else { return }
+        guard let heading, !heading.isEmpty else {
+            if editTarget != nil { searchRequest = FolderSearchRequest(hit: ReaderEditTarget.caret(at: 0)) }
+            return
+        }
         let engine = DesktopExport(executable: executable)
         headingEngine = engine
         headingTask = Task { [weak self] in
             let line = try? await engine.headingLine(heading, in: draft.liveText)
             guard let self, !Task.isCancelled, selected?.id == item.id,
-                  let line, let current = markdownDraft, current.text == draft.text else { return }
+                  let current = markdownDraft, current.text == draft.text else { return }
             let source = usesNativeMarkdownEditor ? current.text : current.liveText
-            searchRequest = FolderProjectIndex.hit(at: line, in: source).map { FolderSearchRequest(hit: $0) }
+            let hit = line.flatMap { FolderProjectIndex.hit(at: $0, in: source) }
+            if editTarget != nil {
+                searchRequest = FolderSearchRequest(hit: ReaderEditTarget.caret(at: hit?.range.location ?? 0))
+            } else if let hit {
+                searchRequest = FolderSearchRequest(hit: hit)
+            }
         }
     }
 

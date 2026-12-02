@@ -1,22 +1,91 @@
 import WebKit
 
+struct ReaderEditTarget {
+    let source: String
+    let heading: String?
+    let text: String
+    let before: String
+    let after: String
+    let offset: Int
+
+    init?(_ data: [String: Any]) {
+        guard let source = data["source"] as? String, !source.isEmpty,
+              let text = data["text"] as? String, (1...160).contains(text.utf16.count),
+              let before = data["before"] as? String, before.utf16.count <= 64,
+              let after = data["after"] as? String, after.utf16.count <= 64,
+              let offset = data["offset"] as? Int, (0...text.utf16.count).contains(offset) else { return nil }
+        self.source = source
+        self.heading = data["heading"] as? String
+        self.text = text
+        self.before = before
+        self.after = after
+        self.offset = offset
+    }
+
+    func hit(in source: String) -> FolderSearchHit? {
+        let markdown = source as NSString
+        var cursor = 0
+        var best: (location: Int, score: Int)?
+        var tied = false
+        // Repeated snippets need corroborating text on either side.
+        for _ in 0..<256 {
+            let match = markdown.range(of: text, options: .literal,
+                                       range: NSRange(location: cursor, length: markdown.length - cursor))
+            if match.location == NSNotFound {
+                guard let best, !tied, Range(NSRange(location: best.location, length: 0), in: source) != nil else {
+                    return nil
+                }
+                return Self.caret(at: best.location)
+            }
+            cursor = NSMaxRange(match)
+            let leftCount = min(match.location, before.utf16.count + 3)
+            let rightCount = min(markdown.length - cursor, after.utf16.count + 3)
+            let left = markdown.substring(with: NSRange(location: match.location - leftCount, length: leftCount))
+            let right = markdown.substring(with: NSRange(location: cursor, length: rightCount))
+            let score = Self.contextScore(left.utf16.reversed(), before.utf16.reversed())
+                + Self.contextScore(right.utf16, after.utf16)
+            if score > (best?.score ?? -1) {
+                best = (match.location + offset, score)
+                tied = false
+            } else if score == best?.score {
+                tied = true
+            }
+        }
+        return nil
+    }
+
+    static func caret(at location: Int) -> FolderSearchHit {
+        FolderSearchHit(text: "", before: "", after: "", range: NSRange(location: location, length: 0))
+    }
+
+    private static func contextScore<Text: Collection>(_ actual: Text, _ expected: Text) -> Int where Text.Element == UInt16 {
+        let exact = zip(actual, expected).prefix { $0 == $1 }.count
+        // Inline emphasis and code delimiters disappear in rendered text.
+        let withoutMarkup = actual.drop(while: { [42, 95, 96, 126].contains($0) })
+        return max(exact, zip(withoutMarkup, expected).prefix { $0 == $1 }.count)
+    }
+}
+
 @MainActor
 enum ReaderPositionBridge {
     static let world = WKContentWorld.world(name: "mdpress-reading-position")
     static let messageName = "mdpressReadingPosition"
 
-    static let script = WKUserScript(source: """
+    static let script = WKUserScript(source: #"""
         (() => {
             const headings = "#main-content :is(h1, h2, h3, h4, h5, h6)[id]";
             const passages = "#main-content :is(p, pre, figcaption, li:not(:has(li, p, pre)))";
             let session;
             let timer;
             let searchBlock;
+            let editBlocks = "p, li, pre, blockquote, th, td, dt, dd, figcaption, h1, h2, h3, h4, h5, h6";
+            let editDelay = 0;
+            let pendingEdit;
             const readingInset = () => (document.querySelector(".page-header")?.offsetHeight ?? 0) + 12;
             const maxScroll = () => document.scrollingElement.scrollHeight - window.innerHeight;
 
             function excerpt(text) {
-                const compact = text.trim().replace(/\\s+/g, " ");
+                const compact = text.trim().replace(/\s+/g, " ");
                 return Array.from(compact.slice(0, 256)).slice(0, 112).join("").trimEnd();
             }
 
@@ -88,6 +157,60 @@ enum ReaderPositionBridge {
                 return true;
             }
 
+            function editAtClick(event) {
+                if (!editDelay || !event.isTrusted || event.defaultPrevented || event.button !== 0 || event.detail !== 1 ||
+                    event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+                    window.getSelection()?.isCollapsed === false) return;
+                const target = event.target;
+                if (target.closest?.("a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .build-meta")) return;
+                const block = target.closest?.(editBlocks);
+                const article = block?.closest("#main-content");
+                const source = article?.querySelector(":scope > [data-reader-source]")?.dataset.readerSource;
+                if (!source) return;
+
+                const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
+                const node = caret?.startContainer;
+                if (node?.nodeType !== Node.TEXT_NODE || !target.contains(node)) return;
+                const textRange = caret.cloneRange();
+                textRange.selectNodeContents(node);
+                if (!Array.from(textRange.getClientRects()).some(rect =>
+                    event.clientX >= rect.left && event.clientX <= rect.right &&
+                    event.clientY >= rect.top && event.clientY <= rect.bottom)) return;
+                const offset = caret.startOffset;
+                const start = Math.max(0, offset - 80);
+                const end = Math.min(node.length, offset + 80);
+                // Keep the snippet and adjacent context valid at UTF-16 boundaries.
+                const snippet = node.data.slice(start, end);
+                const text = snippet.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+                if (!text.trim()) return;
+                const from = start + (snippet.startsWith(text) ? 0 : 1);
+                const range = caret.cloneRange();
+                range.selectNodeContents(block);
+                range.setEnd(node, from);
+                const before = range.toString().slice(-64).replace(/^[\uDC00-\uDFFF]/, "");
+                range.selectNodeContents(block);
+                range.setStart(node, from + text.length);
+                const after = range.toString().slice(0, 64).replace(/[\uD800-\uDBFF]$/, "");
+                let heading;
+                for (const candidate of article.querySelectorAll(headings)) {
+                    if (candidate.contains(block) || (candidate.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+                        heading = candidate.id;
+                    } else {
+                        break;
+                    }
+                }
+                const position = capture();
+                if (!position) return;
+                // A second mouse-down starts a double-click or a new text selection.
+                pendingEdit = setTimeout(() => {
+                    if (window.getSelection()?.isCollapsed !== false) {
+                        window.webkit.messageHandlers.mdpressReadingPosition.postMessage({
+                            ...position, edit: { source, heading: heading ?? null, text, before, after, offset: offset - from }
+                        });
+                    }
+                }, editDelay);
+            }
+
             function scheduleReport() {
                 if (session && timer === undefined) timer = setTimeout(report, 200);
             }
@@ -117,7 +240,7 @@ enum ReaderPositionBridge {
             }
 
             function searchText(value) {
-                return value.normalize("NFKD").replace(/\\p{M}/gu, "").toLocaleLowerCase().replace(/\\s+/g, " ");
+                return value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase().replace(/\s+/g, " ");
             }
 
             function textRange(block, text, occurrence) {
@@ -195,10 +318,11 @@ enum ReaderPositionBridge {
             }
 
             window.__mdpressCapturePosition = capture;
-            window.__mdpressStartPosition = (id, saved, hit) => {
+            window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0) => {
                 if (saved) restore(saved);
                 if (hit) revealSearch(hit);
                 session = id;
+                editDelay = clickDelay;
                 return report();
             };
             window.__mdpressJumpPosition = (id, saved) => {
@@ -213,13 +337,17 @@ enum ReaderPositionBridge {
                 return revealSearch(hit) && report();
             };
             window.addEventListener("scroll", scheduleReport, { passive: true });
+            document.addEventListener("mousedown", event => {
+                if (event.isTrusted) clearTimeout(pendingEdit);
+            }, true);
+            document.addEventListener("click", editAtClick);
             window.addEventListener("pagehide", report);
             document.addEventListener("reader-page-change", scheduleReport);
             document.addEventListener("visibilitychange", () => {
                 if (document.visibilityState === "hidden") report();
             });
         })()
-        """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world)
+        """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world)
 
     static func restorationArguments(_ position: ReadingPosition?) -> Any {
         guard let position else { return NSNull() }

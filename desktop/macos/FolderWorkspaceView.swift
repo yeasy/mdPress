@@ -274,12 +274,6 @@ struct FolderWorkspaceView: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut("s")
                 .disabled(!folder.hasActiveChanges || folder.isComposingMarkdown)
-            } else {
-                Button(action: folder.beginEditingMarkdown) {
-                    Label(words("Open Editor", "打开编辑器"), systemImage: "doc.richtext")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isLoadingFile || folder.isOpeningBook)
             }
         }
         .padding(.horizontal, 14)
@@ -302,11 +296,6 @@ struct FolderWorkspaceView: View {
         } catch {
             polishing.issue = error.localizedDescription
         }
-    }
-
-    private var isLoadingFile: Bool {
-        if case .loading = folder.document { return true }
-        return false
     }
 
     @ViewBuilder
@@ -343,6 +332,7 @@ struct FolderWorkspaceView: View {
                             position: folder.markdownDestination ?? folder.filePosition?.markdown,
                             searchRequest: folder.searchRequest,
                             onProjectLink: folder.openLink,
+                            onEdit: folder.editRenderedMarkdown,
                             onPositionChange: { folder.remember($0, in: directory) })
                 .id(directory)
         case .text(let text):

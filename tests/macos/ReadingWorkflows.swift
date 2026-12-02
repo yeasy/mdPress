@@ -10,8 +10,23 @@ struct ReadingWorkflows {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         try verifyNotes(in: root)
+        verifyEditCaret()
         try await verifyPDFSearch()
         try await verifyPassageBridge()
+    }
+
+    static func verifyEditCaret() {
+        let text = "静水🌊"
+        let target = ReaderEditTarget([
+            "source": "river.md", "heading": "rivers", "text": text,
+            "before": "下游有", "after": "，可以通航。", "offset": text.utf16.count
+        ])!
+        let source = "# Rivers\r\n\r\n上游有静水🌊。\r\n\r\n下游有**静水🌊**，可以通航。"
+        let expected = (source as NSString).range(of: "，可以通航。").location - 2
+        let hit = target.hit(in: source)
+        precondition(hit?.range(in: source) == NSRange(location: expected, length: 0))
+        precondition(target.hit(in: "静水🌊。静水🌊。") == nil)
+        precondition(target.hit(in: "The rendered text was changed on disk.") == nil)
     }
 
     static func verifyNotes(in root: URL) throws {

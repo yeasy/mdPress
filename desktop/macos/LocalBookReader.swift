@@ -88,6 +88,7 @@ struct LocalBookReader: NSViewRepresentable {
     private let searchRequest: FolderSearchRequest?
     private let notes: [ReaderNote]?
     private let onProjectLink: ((String, String?) -> Void)?
+    private let onEdit: ((ReaderEditTarget) -> Void)?
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -96,6 +97,7 @@ struct LocalBookReader: NSViewRepresentable {
     init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil, searchRequest: FolderSearchRequest? = nil,
          notes: [ReaderNote]? = nil,
          onProjectLink: ((String, String?) -> Void)? = nil,
+         onEdit: ((ReaderEditTarget) -> Void)? = nil,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
         self.actions = actions
@@ -103,13 +105,14 @@ struct LocalBookReader: NSViewRepresentable {
         self.searchRequest = searchRequest
         self.notes = notes
         self.onProjectLink = onProjectLink
+        self.onEdit = onEdit
         self.onPositionChange = onPositionChange
     }
 
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
                    actions: actions, searchRequest: searchRequest, notes: notes,
-                   onProjectLink: onProjectLink, onPositionChange: onPositionChange)
+                   onProjectLink: onProjectLink, onEdit: onEdit, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -149,6 +152,7 @@ struct LocalBookReader: NSViewRepresentable {
         private var accent: ReaderAccent
         private weak var actions: ReaderActions?
         private let onProjectLink: ((String, String?) -> Void)?
+        private let onEdit: ((ReaderEditTarget) -> Void)?
         private let onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
         private var positionSession: String?
@@ -164,6 +168,7 @@ struct LocalBookReader: NSViewRepresentable {
         init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
              actions: ReaderActions, searchRequest: FolderSearchRequest?, notes: [ReaderNote]?,
              onProjectLink: ((String, String?) -> Void)?,
+             onEdit: ((ReaderEditTarget) -> Void)?,
              onPositionChange: @escaping (ReadingPosition) -> Void) {
             self.directory = directory.resolvingSymlinksInPath()
             self.appearance = appearance
@@ -172,6 +177,7 @@ struct LocalBookReader: NSViewRepresentable {
             self.searchRequest = searchRequest
             self.notes = notes
             self.onProjectLink = onProjectLink
+            self.onEdit = onEdit
             self.onPositionChange = onPositionChange
         }
 
@@ -298,9 +304,10 @@ struct LocalBookReader: NSViewRepresentable {
             let session = UUID().uuidString
             positionSession = session
             webView.callAsyncJavaScript(
-                "return window.__mdpressStartPosition?.(session, saved, hit)",
+                "return window.__mdpressStartPosition?.(session, saved, hit, clickDelay)",
                 arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position),
-                            "hit": ReaderPositionBridge.searchArguments(searchRequest)],
+                            "hit": ReaderPositionBridge.searchArguments(searchRequest),
+                            "clickDelay": onEdit == nil ? 0 : NSEvent.doubleClickInterval * 1000],
                 in: nil, in: ReaderPositionBridge.world,
                 completionHandler: { result in target?.completion?((try? result.get()) as? Bool == true) }
             )
@@ -379,7 +386,12 @@ struct LocalBookReader: NSViewRepresentable {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let view = message.webView,
                   let position = readingPosition(from: message.body, in: view) else { return }
-            onPositionChange(position)
+            if let data = (message.body as? [String: Any])?["edit"] as? [String: Any] {
+                guard !view.isLoading, let target = ReaderEditTarget(data) else { return }
+                onEdit?(target)
+            } else {
+                onPositionChange(position)
+            }
         }
 
         private func readingPosition(from value: Any?, in view: WKWebView) -> ReadingPosition? {

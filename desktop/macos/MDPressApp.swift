@@ -1079,9 +1079,15 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    func editReadingText(_ target: ReaderEditTarget) {
+        guard canUseReader, canToggleMarkdownMode, !isUsingSample, let folder,
+              let item = folder.snapshot?.item(at: target.source), item.kind == .markdown else { return }
+        enterProjectFiles(folder, item: item, heading: target.heading, editing: true, sourceMode: false, editTarget: target)
+    }
+
     private func enterProjectFiles(_ folder: FolderSession, item: FolderProjectItem? = nil,
                                    heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
-                                   sourceMode: Bool? = nil,
+                                   sourceMode: Bool? = nil, editTarget: ReaderEditTarget? = nil,
                                    refreshBookAfterOpen: Bool = false) {
         isChangingProjectView = true
         Task {
@@ -1102,7 +1108,8 @@ private final class Workspace: ObservableObject {
             }
             if let source {
                 let destination = followsReading ? readingPosition?.anchor : heading
-                guard folder.openFile(source, heading: destination, hit: hit, editing: editing, sourceMode: sourceMode) else { return }
+                guard folder.openFile(source, heading: destination, hit: hit, editing: editing, sourceMode: sourceMode,
+                                      editTarget: editTarget) else { return }
             } else {
                 folder.restoreFile()
             }
@@ -1663,33 +1670,36 @@ private struct WorkspaceView: View {
     }
 
     private func readingWorkspace(_ preview: URL) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                if workspace.folder?.hasUnsavedMarkdown == true {
-                    Text(words("Reading saved content", "正在阅读已保存的内容"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if workspace.isUsingSample {
-                    Button(action: workspace.createManuscriptFromSample) {
-                        Label(words("Create Editable Copy…", "创建可编辑的副本…"), systemImage: "doc.on.doc")
+        let editText: ((ReaderEditTarget) -> Void)?
+        if workspace.folder != nil && !workspace.isUsingSample {
+            editText = { target in workspace.editReadingText(target) }
+        } else {
+            editText = nil
+        }
+        return VStack(spacing: 0) {
+            if workspace.isUsingSample || workspace.folder?.hasUnsavedMarkdown == true {
+                HStack {
+                    if workspace.folder?.hasUnsavedMarkdown == true {
+                        Text(words("Reading saved content", "正在阅读已保存的内容"))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    .disabled(!workspace.canChooseBook)
-                } else {
-                    Button(action: workspace.toggleMarkdownMode) {
-                        Label(words("Open in Live Preview", "在实时预览中打开"), systemImage: "doc.richtext")
+                    Spacer()
+                    if workspace.isUsingSample {
+                        Button(action: workspace.createManuscriptFromSample) {
+                            Label(words("Create Editable Copy…", "创建可编辑的副本…"), systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!workspace.canChooseBook)
                     }
-                    .help(words("Edit this chapter in Live Preview (⌘E)", "在实时预览中编辑本章（⌘E）"))
-                    .disabled(!workspace.canToggleMarkdownMode)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                Divider()
             }
-            .buttonStyle(.borderedProminent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            Divider()
             HStack(spacing: 0) {
                 LocalBookReader(directory: preview, actions: workspace.readerActions,
                                 position: workspace.readingPosition, notes: workspace.readerNotes,
+                                onEdit: editText,
                                 onPositionChange: { workspace.rememberPosition($0, in: preview) })
                     .id(preview)
                     .overlay(alignment: .bottom) { bookmarkFeedbackView }

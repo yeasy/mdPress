@@ -348,7 +348,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                     guard (try? result.get()) as? Bool == true else { fail(); return }
                     ready = true
                     configureEditor()
-                    if pendingFocus || options.initialCaret != nil {
+                    if pendingFocus || options.initialCaret != nil || options.search?.hit.range.length == 0 {
                         pendingFocus = false
                         focus()
                     }
@@ -374,6 +374,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             if options.search?.id != appliedSearch {
                 appliedSearch = options.search?.id
                 if let range = searchRange(options.search) {
+                    if range["length"] == 0, let view { view.window?.makeFirstResponder(view) }
                     perform("window.mdpressEditor.reveal(range)", arguments: ["range": range])
                 }
             }
