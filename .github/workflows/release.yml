@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 # Default the workflow token to read-only; each job that publishes elevates its
 # own scope (goreleaser, docker). Least privilege keeps read-only jobs like
@@ -33,6 +38,10 @@ jobs:
       - name: Tag must match cmd/root.go defaultVersion
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != v* ]]; then
+            echo "::error::Run Release on a version tag, such as v0.15.0."
+            exit 1
+          fi
           VERSION="${GITHUB_REF_NAME#v}"
           SOURCE_VERSION="$(sed -n 's/^const defaultVersion = "\(.*\)"$/\1/p' cmd/root.go | head -n1)"
           echo "tag=$VERSION source=$SOURCE_VERSION"
