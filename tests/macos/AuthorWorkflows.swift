@@ -7,6 +7,12 @@ struct AuthorWorkflows {
         let files = FileManager.default
         let root = try DesktopExport.scratchFolder()
         defer { try? files.removeItem(at: root) }
+        // NLTokenizer can yield both "6.6.2" and its nested "6.2" in Chinese prose.
+        let entry = [["f": "cache.html", "t": "显存管理", "x": "6.6.2 节讲解了 KV Cache 的显存管理。"]]
+        try JSONSerialization.data(withJSONObject: entry).write(to: root.appendingPathComponent("search-index.json"))
+        let map = try BookKnowledgeMap.build(in: root)
+        precondition(map.concepts.first { $0.title == "显存管理" }?.sources.first?.excerpt.contains("6.6.2") == true)
+
         let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
         for name in ["mkdocs.yml", "mkdocs.yaml"] {
             let mkdocs = root.appendingPathComponent(name)

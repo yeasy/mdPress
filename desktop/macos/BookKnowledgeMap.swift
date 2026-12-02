@@ -243,7 +243,12 @@ struct BookKnowledgeMap: Sendable {
                         let part = text[last].lowercased()
                         let canExtend = end > start && part.first.map(Self.termSuffixes.contains) == true
                         guard part.count >= 2 || canExtend, !Self.breakWords.contains(part) else { break }
-                        if end > start, !text[ranges[end - 1].upperBound..<last.lowerBound].allSatisfy(\.isWhitespace) { break }
+                        if end > start {
+                            // The tokenizer can return overlapping words. Only join disjoint neighbors.
+                            let previousEnd = ranges[end - 1].upperBound
+                            guard previousEnd <= last.lowerBound,
+                                  text[previousEnd..<last.lowerBound].allSatisfy(\.isWhitespace) else { break }
+                        }
                         let title = String(text[first.lowerBound..<last.upperBound])
                         let key = title.lowercased()
                         guard validTerm(key), title.count <= 34, observed.insert(key).inserted else { continue }

@@ -73,7 +73,7 @@ jobs:
           test -s "$verified/Reader/index.html"
           test -s "$verified/Reader/preface.html"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopExport,FolderProject,InterfaceLanguage}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopExport,FolderProject,InterfaceLanguage,BookKnowledgeMap}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"
           "$RUNNER_TEMP/author-workflows" "$engine"
 
