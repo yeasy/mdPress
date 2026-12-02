@@ -112,6 +112,7 @@ struct FolderWorkspaceView: View {
                 Button(action: folder.beginEditingMarkdown) {
                     Label(words("Edit Markdown", "编辑 Markdown"), systemImage: "square.and.pencil")
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(isLoadingFile || folder.isOpeningBook)
             }
         }
@@ -156,7 +157,8 @@ struct FolderWorkspaceView: View {
                 }
             } else {
                 message(words("Choose a file", "选择一个文件"), icon: "doc.text",
-                        detail: words("Open a file from the sidebar to start reading.", "从侧栏选择文件即可阅读。"))
+                        detail: words("Select a file in the sidebar. For Markdown files, choose Edit Markdown above the preview.",
+                                      "从侧栏选中文件。打开 Markdown 后，可在预览上方选择「编辑 Markdown」。"))
             }
         case .loading:
             ProgressView(words("Opening the file…", "正在打开文件…"))

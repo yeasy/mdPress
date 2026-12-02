@@ -1227,19 +1227,7 @@ private struct WorkspaceView: View {
                                     createManuscript: workspace.createManuscript)
                     .id(folder.root)
             } else if let preview = workspace.preview {
-                HStack(spacing: 0) {
-                    LocalBookReader(directory: preview, actions: workspace.readerActions,
-                                    position: workspace.readingPosition,
-                                    onPositionChange: { workspace.rememberPosition($0, in: preview) })
-                        .id(preview)
-                        .overlay(alignment: .bottom) { bookmarkFeedbackView }
-                    if workspace.showsBookmarks {
-                        Divider()
-                        BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
-                                        remove: workspace.removeBookmark)
-                            .disabled(!workspace.canUseBookmarks)
-                    }
-                }
+                readingWorkspace(preview)
             } else {
                 welcomeView
                 .padding(28)
@@ -1290,6 +1278,7 @@ private struct WorkspaceView: View {
         }
         .alert(words("No Markdown Source for This Page", "当前页面没有 Markdown 源文件"),
                isPresented: $workspace.showsMissingMarkdownSource) {
+            Button(words("Open Project Files", "打开项目文件"), action: workspace.showProjectFiles)
             Button(words("OK", "好"), role: .cancel) {}
         } message: {
             Text(words("Choose a chapter or select a Markdown file in Project Files.",
@@ -1301,6 +1290,43 @@ private struct WorkspaceView: View {
         } message: {
             Text(words("This removes the recent books list and their saved reading positions.",
                        "这会清空最近打开的书目及其保存的阅读位置。"))
+        }
+    }
+
+    private func readingWorkspace(_ preview: URL) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                if workspace.isUsingSample {
+                    Button(action: workspace.createManuscript) {
+                        Label(words("Create Editable Copy…", "创建可编辑的副本…"), systemImage: "doc.on.doc")
+                    }
+                    .disabled(!workspace.canChooseBook)
+                } else {
+                    Button(action: workspace.toggleMarkdownMode) {
+                        Label(words("Edit Markdown", "编辑 Markdown"), systemImage: "square.and.pencil")
+                    }
+                    .help(words("Edit the Markdown source of this chapter (⌘E)", "编辑本章的 Markdown 源文件（⌘E）"))
+                    .disabled(!workspace.canToggleMarkdownMode)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            Divider()
+            HStack(spacing: 0) {
+                LocalBookReader(directory: preview, actions: workspace.readerActions,
+                                position: workspace.readingPosition,
+                                onPositionChange: { workspace.rememberPosition($0, in: preview) })
+                    .id(preview)
+                    .overlay(alignment: .bottom) { bookmarkFeedbackView }
+                if workspace.showsBookmarks {
+                    Divider()
+                    BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
+                                    remove: workspace.removeBookmark)
+                        .disabled(!workspace.canUseBookmarks)
+                }
+            }
         }
     }
 
@@ -1354,14 +1380,6 @@ private struct WorkspaceView: View {
                 .disabled(!workspace.canSwitchProjectViews)
 
                 if workspace.canUseReader {
-                    if workspace.folder != nil {
-                        Button(action: workspace.toggleMarkdownMode) {
-                            Label(words("Edit Markdown", "编辑 Markdown"), systemImage: "pencil")
-                                .labelStyle(.iconOnly)
-                        }
-                        .help(words("Edit the Markdown source of this chapter (⌘E)", "编辑本章的 Markdown 源文件（⌘E）"))
-                        .disabled(!workspace.canToggleMarkdownMode)
-                    }
                     Button(action: workspace.readerActions.toggleContents) {
                         Label(words("Toggle Contents", "切换目录"), systemImage: "sidebar.left")
                     }
@@ -1412,12 +1430,6 @@ private struct WorkspaceView: View {
                 .help(workspace.showsBookmarks ? words("Hide Bookmarks (⌥⌘B)", "隐藏书签（⌥⌘B）")
                       : words("Show Bookmarks (⌥⌘B)", "显示书签（⌥⌘B）"))
 
-            }
-        }
-        if workspace.isUsingSample {
-            ToolbarItem(placement: .primaryAction) {
-                Button(words("Create My Manuscript…", "用示例创建我的书稿…"), action: workspace.createManuscript)
-                    .disabled(!workspace.canChooseBook)
             }
         }
         if workspace.hasExportSelection {
