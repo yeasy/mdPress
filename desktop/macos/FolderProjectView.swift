@@ -32,7 +32,7 @@ struct FolderProjectView: View {
                     .padding(16)
             }
         }
-        .frame(width: 244)
+        .frame(minWidth: 180, idealWidth: 244, maxWidth: 420)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .controlBackgroundColor))
         .onAppear { state.reveal(selectedFile) }
@@ -65,7 +65,7 @@ struct FolderProjectView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField(words("Search files", "搜索文件"), text: $state.query)
+            TextField(words("Search file names and text", "搜索文件名和正文"), text: $state.query)
                 .textFieldStyle(.plain)
                 .onSubmit {
                     if let first = currentResults?.first { openFile(first.item, first.hit) }

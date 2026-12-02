@@ -570,9 +570,18 @@ private final class Workspace: ObservableObject {
     }
 
     func createManuscript() {
+        createManuscript(fromSample: false)
+    }
+
+    func createManuscriptFromSample() {
+        createManuscript(fromSample: true)
+    }
+
+    private func createManuscript(fromSample: Bool) {
         guard canChooseBook else { return }
         let panel = NSSavePanel()
-        panel.title = words("Create a Manuscript from the Sample", "用示例创建书稿")
+        panel.title = fromSample ? words("Create a Manuscript from the Sample", "从示例创建书稿")
+            : words("Create a Blank Manuscript", "新建空白书稿")
         panel.message = words("Name a new folder. mdPress will open the first chapter for editing.",
                               "为新文件夹命名。mdPress 会打开第一章供你编辑。")
         panel.nameFieldStringValue = words("My Book", "我的书稿")
@@ -581,7 +590,7 @@ private final class Workspace: ObservableObject {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url, confirmLeavingEditor() else { return }
         perform(words("Creating your manuscript…", "正在创建书稿…")) {
-            let firstChapter = try await self.engine.createManuscript(at: destination)
+            let firstChapter = try await self.engine.createManuscript(at: destination, fromSample: fromSample)
             try await self.loadManuscript(destination, selecting: firstChapter.lastPathComponent, editing: true)
         }
     }
@@ -1270,6 +1279,7 @@ private struct WorkspaceView: View {
         }
         .sheet(isPresented: $workspace.showsQuickOpen, onDismiss: workspace.quickOpenClosed) {
             QuickOpenView(snapshot: workspace.folder?.snapshot, index: workspace.folder?.index,
+                          isIndexing: workspace.folder?.isIndexing == true,
                           readerDirectory: workspace.preview, currentFile: workspace.folder?.selected?.relativePath,
                           finish: workspace.chooseQuickOpenResult)
         }
@@ -1301,7 +1311,7 @@ private struct WorkspaceView: View {
             HStack {
                 Spacer()
                 if workspace.isUsingSample {
-                    Button(action: workspace.createManuscript) {
+                    Button(action: workspace.createManuscriptFromSample) {
                         Label(words("Create Editable Copy…", "创建可编辑的副本…"), systemImage: "doc.on.doc")
                     }
                     .disabled(!workspace.canChooseBook)
@@ -1363,10 +1373,8 @@ private struct WorkspaceView: View {
                 .help(words("Open a folder or Markdown file…", "打开文件夹或 Markdown 文件…"))
                 .disabled(!workspace.canChooseBook)
 
-                Button(action: workspace.showQuickOpen) {
-                    Label(words("Quick Open…", "快速打开…"), systemImage: "magnifyingglass")
-                }
-                .help(words("Find a file or section (⌘P)", "查找文件或小节（⌘P）"))
+                Button(words("Quick Open", "快速打开"), action: workspace.showQuickOpen)
+                .help(words("Open files, sections, or text matches (⌘P)", "打开文件、小节或正文搜索结果（⌘P）"))
                 .disabled(!workspace.canShowQuickOpen)
 
                 Picker(words("Project View", "项目视图"), selection: Binding(
@@ -1555,9 +1563,9 @@ private struct WorkspaceView: View {
                                 .lineLimit(2)
                         }
                     } else {
-                        heading(words("Open a Manuscript", "打开书稿"))
-                        Text(words("Open a folder or Markdown file to read and export, or start a new manuscript from the sample.",
-                                   "打开文件夹或单篇 Markdown 文件即可阅读和导出，也可以用示例新建书稿。"))
+                        heading(words("Write and Publish Markdown", "写作与发布"))
+                        Text(words("Open a folder or Markdown file, or start a manuscript with a blank chapter.",
+                                   "打开文件夹或 Markdown 文件，也可以从一个空白章节开始写作。"))
                             .foregroundStyle(.primary.opacity(0.78))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1576,17 +1584,23 @@ private struct WorkspaceView: View {
                     chooseManuscriptButton
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                    sampleButton
-                        .buttonStyle(.borderless)
-                        .tint(Color(nsColor: .linkColor))
-                    Button(words("Create Manuscript…", "创建书稿…"), action: workspace.createManuscript)
-                        .buttonStyle(.borderless)
+                    Button(words("New Blank Manuscript…", "新建空白书稿…"), action: workspace.createManuscript)
+                        .buttonStyle(.bordered)
                 } else {
                     chooseManuscriptButton
                 }
             }
             .controlSize(.large)
             .disabled(!workspace.canChooseBook)
+
+            if workspace.recentBooks.isEmpty {
+                HStack(spacing: 16) {
+                    sampleButton
+                    Button(words("Create from Sample…", "从示例创建书稿…"), action: workspace.createManuscriptFromSample)
+                }
+                .buttonStyle(.link)
+                .disabled(!workspace.canChooseBook)
+            }
 
             if workspace.missingBook == nil { notice }
 
@@ -1812,7 +1826,10 @@ private struct ReaderCommands: Commands {
 
             Button(words("Open Sample Book", "打开示例书")) { workspace.useSample() }
                 .disabled(menuState?.canChooseBook != true)
-            Button(words("Create Manuscript from Sample…", "用示例新建书稿…")) { workspace.createManuscript() }
+            Button(words("New Blank Manuscript…", "新建空白书稿…"), action: workspace.createManuscript)
+                .keyboardShortcut("n")
+                .disabled(menuState?.canChooseBook != true)
+            Button(words("Create from Sample…", "从示例创建书稿…"), action: workspace.createManuscriptFromSample)
                 .keyboardShortcut("n")
                 .disabled(menuState?.canChooseBook != true)
         }

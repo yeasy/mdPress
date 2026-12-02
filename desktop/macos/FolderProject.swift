@@ -287,7 +287,7 @@ struct FolderProjectIndex: Sendable {
         return Self(indexedFileCount: indexedFileCount, isPartial: isPartial, entries: entries)
     }
 
-    func search(_ query: String) -> [FolderProjectSearchMatch] {
+    func search(_ query: String, textOnly: Bool = false) -> [FolderProjectSearchMatch] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -298,15 +298,15 @@ struct FolderProjectIndex: Sendable {
             if index.isMultiple(of: 16), Task.isCancelled { return [] }
             let rank: Int
             var exactMatch: Range<String.Index>?
-            if entry.name.hasPrefix(phrase) {
+            if !textOnly && entry.name.hasPrefix(phrase) {
                 rank = 0
-            } else if keywords.allSatisfy({ entry.path.contains($0) }) {
+            } else if !textOnly && keywords.allSatisfy({ entry.path.contains($0) }) {
                 rank = 1
             } else if let body = entry.contents, let match = body.range(of: trimmedQuery, options: FolderSearchHit.options) {
                 rank = 2
                 exactMatch = match
             } else if let body = entry.contents, zip(words, keywords).allSatisfy({ word, keyword in
-                entry.path.contains(keyword) || body.range(of: word, options: FolderSearchHit.options) != nil
+                (!textOnly && entry.path.contains(keyword)) || body.range(of: word, options: FolderSearchHit.options) != nil
             }) {
                 rank = 3
             } else {

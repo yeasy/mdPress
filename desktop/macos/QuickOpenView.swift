@@ -2,6 +2,19 @@ import AppKit
 import SwiftUI
 
 struct QuickOpenResult: Sendable, Identifiable {
+    enum Scope: CaseIterable, Sendable {
+        case all, files, chapters, text
+
+        var title: String {
+            switch self {
+            case .all: words("All", "全部")
+            case .files: words("Files", "文件")
+            case .chapters: words("Chapters", "章节")
+            case .text: words("Text", "正文")
+            }
+        }
+    }
+
     enum Target: Sendable {
         case file(FolderProjectSearchMatch)
         case chapter(Chapter)
@@ -43,11 +56,14 @@ struct QuickOpenResult: Sendable, Identifiable {
     }
 
     static func search(_ query: String, files: [FolderProjectItem], index: FolderProjectIndex?,
-                       chapters: [BookEntry], currentFile: String?) -> [Self] {
+                       chapters: [BookEntry], currentFile: String?, scope: Scope = .all) -> [Self] {
         let tokens = fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
         let phrase = tokens.joined(separator: " ")
+        if scope == .text {
+            return Array((index?.search(query, textOnly: true) ?? []).lazy.map(fileResult).prefix(60))
+        }
         var names = Array(repeating: [Self](), count: 3)
-        for (position, file) in files.enumerated() {
+        for (position, file) in (scope == .chapters ? [] : files).enumerated() {
             if position.isMultiple(of: 64), Task.isCancelled { return [] }
             let title = fold(file.name)
             let path = fold(file.relativePath)
@@ -61,7 +77,9 @@ struct QuickOpenResult: Sendable, Identifiable {
                 names[rank].append(fileResult(.init(item: file)))
             }
         }
-        if tokens.isEmpty && !files.isEmpty { return Array(names.flatMap { $0 }.prefix(24)) }
+        if scope == .files || (scope == .all && tokens.isEmpty && !files.isEmpty) {
+            return Array(names.flatMap { $0 }.prefix(tokens.isEmpty ? 24 : 60))
+        }
 
         var sections: [Self] = []
         for (position, entry) in chapters.enumerated() {
@@ -79,6 +97,7 @@ struct QuickOpenResult: Sendable, Identifiable {
                                                            section: anchor == nil ? nil : entry.t))))
         }
 
+        if scope == .chapters { return sections }
         let matchingNames = names.flatMap { $0 }
         let alreadyListed = Set(matchingNames.map(\.id))
         let passages = (index?.search(query) ?? []).map(fileResult).filter { !alreadyListed.contains($0.id) }
@@ -99,6 +118,7 @@ struct QuickOpenResult: Sendable, Identifiable {
 struct QuickOpenView: View {
     let snapshot: FolderProjectSnapshot?
     let index: FolderProjectIndex?
+    let isIndexing: Bool
     let readerDirectory: URL?
     let currentFile: String?
     let finish: (QuickOpenResult, Bool) -> Void
@@ -108,6 +128,7 @@ struct QuickOpenView: View {
 
     private final class SearchState: ObservableObject {
         @Published var query = ""
+        @Published var scope = QuickOpenResult.Scope.all
         @Published var chapters: [QuickOpenResult.BookEntry] = []
         @Published var results: [QuickOpenResult] = []
         @Published var selection: String?
@@ -116,13 +137,15 @@ struct QuickOpenView: View {
 
     private struct SearchKey: Equatable {
         let query: String
+        let scope: QuickOpenResult.Scope
         let index: UUID?
         let count: Int
         let chapterCount: Int
     }
 
     private var searchKey: SearchKey {
-        SearchKey(query: state.query, index: index?.id, count: snapshot?.files.count ?? 0, chapterCount: state.chapters.count)
+        SearchKey(query: state.query, scope: state.scope, index: index?.id,
+                  count: snapshot?.files.count ?? 0, chapterCount: state.chapters.count)
     }
 
     private var selected: QuickOpenResult? {
@@ -138,10 +161,18 @@ struct QuickOpenView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
+            Picker(words("Search Scope", "搜索范围"), selection: $state.scope) {
+                ForEach(QuickOpenResult.Scope.allCases, id: \.self) { scope in
+                    Text(scope.title).tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
             Divider()
             if state.results.isEmpty {
-                Text(state.query.isEmpty ? words("No files or sections available", "暂无文件或小节")
-                                   : words("No matching files or sections", "没有匹配的文件或小节"))
+                Text(emptyMessage)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -174,6 +205,9 @@ struct QuickOpenView: View {
             Divider()
             HStack {
                 Button(words("Cancel", "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                if let indexMessage {
+                    Text(indexMessage).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button(words("Edit Source", "编辑源码")) { open(true) }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -194,12 +228,13 @@ struct QuickOpenView: View {
         .task(id: searchKey) {
             let key = searchKey
             let query = state.query
+            let scope = state.scope
             let files = snapshot?.files ?? []
             let index = self.index
             let chapters = state.chapters
             let current = currentFile
             let worker = Task.detached(priority: .userInitiated) {
-                QuickOpenResult.search(query, files: files, index: index, chapters: chapters, currentFile: current)
+                QuickOpenResult.search(query, files: files, index: index, chapters: chapters, currentFile: current, scope: scope)
             }
             let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled else { return }
@@ -207,6 +242,23 @@ struct QuickOpenView: View {
             state.completedSearch = key
             if !matches.contains(where: { $0.id == state.selection }) { state.selection = matches.first?.id }
         }
+    }
+
+    private var emptyMessage: String {
+        if state.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return state.scope == .text ? words("Type to search the project text", "输入关键词搜索项目正文")
+                : words("No items available", "暂无可打开的内容")
+        }
+        return words("No matches in this scope", "当前范围内没有匹配项")
+    }
+
+    private var indexMessage: String? {
+        guard state.scope == .all || state.scope == .text else { return nil }
+        if isIndexing { return words("Indexing text…", "正在索引正文…") }
+        if snapshot?.isPartial == true || index?.isPartial == true {
+            return words("Some files aren’t indexed", "部分文件未纳入正文索引")
+        }
+        return nil
     }
 
     private func moveSelection(_ step: Int) {
@@ -229,7 +281,7 @@ private struct QuickOpenField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextField {
         let field = SearchField(string: text)
-        field.placeholderString = words("Find a file or section…", "查找文件或小节…")
+        field.placeholderString = words("Search the project…", "搜索项目…")
         field.setAccessibilityLabel(field.placeholderString)
         field.isBezeled = false
         field.drawsBackground = false

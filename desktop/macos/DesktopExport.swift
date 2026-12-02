@@ -147,19 +147,21 @@ final class DesktopExport {
         return book
     }
 
-    func createManuscript(at destination: URL) async throws -> URL {
+    func createManuscript(at destination: URL, fromSample: Bool = true) async throws -> URL {
         let files = FileManager.default
         let stage = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                   appropriateFor: destination.deletingLastPathComponent(), create: true)
         defer { try? files.removeItem(at: stage) }
         let source = stage.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
-        try await run(["quickstart", source.path, "--lang", words("en-US", "zh-CN")], in: stage)
+        var arguments = ["quickstart", source.path, "--lang", words("en-US", "zh-CN")]
+        if !fromSample { arguments.append("--blank") }
+        try await run(arguments, in: stage)
         try Task.checkCancellation()
         guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
             if errno == EEXIST { throw DesktopError.websiteDestinationExists }
             throw DesktopError.saveFailed
         }
-        return destination.appendingPathComponent("preface.md")
+        return destination.appendingPathComponent(fromSample ? "preface.md" : "chapter.md")
     }
 
     func makePreview(book: URL) async throws -> URL {

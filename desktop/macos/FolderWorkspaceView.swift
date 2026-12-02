@@ -15,12 +15,11 @@ struct FolderWorkspaceView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HSplitView {
             FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
                               isIndexing: folder.isIndexing, issue: folder.issue, selectedFile: folder.selected?.relativePath,
                               openFile: openFile, createMarkdown: folder.createMarkdown,
                               canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook)
-            Divider()
             VStack(spacing: 0) {
                 if let file = folder.selected, file.kind == .markdown {
                     markdownHeader(file)
@@ -191,7 +190,7 @@ struct FolderWorkspaceView: View {
                     message(words("No files to show", "暂无文件"), icon: "folder",
                             detail: words("Create a manuscript here, or add files in Finder and reopen the folder.",
                                           "可在这里创建书稿，也可以在访达中添加文件后重新打开。"))
-                    Button(words("Create Manuscript…", "创建书稿…"), action: createManuscript)
+                    Button(words("New Blank Manuscript…", "新建空白书稿…"), action: createManuscript)
                 }
             } else {
                 message(words("Choose a file", "选择一个文件"), icon: "doc.text",

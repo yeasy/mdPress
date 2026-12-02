@@ -31,6 +31,16 @@ struct AuthorWorkflows {
         let manuscript = root.appendingPathComponent("My 书稿", isDirectory: true)
         let first = try await engine.createManuscript(at: manuscript)
         precondition(first.lastPathComponent == "preface.md" && files.fileExists(atPath: first.path))
+        let blank = root.appendingPathComponent("Blank Manuscript", isDirectory: true)
+        let blankChapter = try await engine.createManuscript(at: blank, fromSample: false)
+        let blankSnapshot = try FolderProjectSnapshot.scan(in: blank)
+        precondition(blankChapter.lastPathComponent == "chapter.md" && blankSnapshot.bookCandidate == .book)
+        precondition(Set(blankSnapshot.files.map(\.relativePath)) == ["book.yaml", "chapter.md"])
+        let blankText = try String(contentsOf: blankChapter, encoding: .utf8)
+        precondition(blankText.split(whereSeparator: \.isNewline).count == 1 && blankText.hasPrefix("# "))
+        let blankPreview = try await engine.makePreview(book: blank)
+        defer { try? files.removeItem(at: blankPreview.deletingLastPathComponent()) }
+        precondition(files.fileExists(atPath: blankPreview.appendingPathComponent("chapter.html").path))
         try "Edited manually".write(to: first, atomically: true, encoding: .utf8)
         do {
             _ = try await engine.createManuscript(at: manuscript)
@@ -103,6 +113,14 @@ struct AuthorWorkflows {
         let names = QuickOpenResult.search("resume", files: snapshot.files, index: index,
                                            chapters: chapters, currentFile: nil)
         precondition(names.first?.title == "Résumé.md" && names.first?.canEdit == true && names.count == 2)
+        let filesOnly = QuickOpenResult.search("resume", files: snapshot.files, index: index,
+                                               chapters: chapters, currentFile: nil, scope: .files)
+        let textOnly = QuickOpenResult.search("resume", files: snapshot.files, index: index,
+                                              chapters: chapters, currentFile: nil, scope: .text)
+        let chaptersOnly = QuickOpenResult.search("连接池", files: snapshot.files, index: index,
+                                                  chapters: chapters, currentFile: nil, scope: .chapters)
+        precondition(filesOnly.map(\.title) == ["Résumé.md"] && textOnly.map(\.title) == ["Other.md"])
+        precondition(chaptersOnly.map(\.title) == ["连接池"])
         let result = QuickOpenResult.search("连接池", files: snapshot.files, index: index,
                                             chapters: chapters, currentFile: nil)
         guard let chapter = result.first, case .chapter(let position) = chapter.target else {

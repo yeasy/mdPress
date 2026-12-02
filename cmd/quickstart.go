@@ -30,6 +30,7 @@ _book/
 // existing files are still never overwritten.
 var quickstartForce bool
 var quickstartLanguage string
+var quickstartBlank bool
 
 // quickstartCmd creates a sample book project.
 var quickstartCmd = &cobra.Command{
@@ -42,6 +43,7 @@ You can build and preview it immediately.
 Examples:
   mdpress quickstart my-book
   mdpress quickstart my-book --lang zh-CN
+  mdpress quickstart my-book --blank
   mdpress quickstart my-book --force
   mdpress quickstart`,
 	Args: cobra.MaximumNArgs(1),
@@ -56,6 +58,7 @@ Examples:
 
 func init() {
 	quickstartCmd.Flags().StringVar(&quickstartLanguage, "lang", "en-US", "Sample language: en-US or zh-CN")
+	quickstartCmd.Flags().BoolVar(&quickstartBlank, "blank", false, "Create a manuscript with one empty chapter")
 	quickstartCmd.Flags().BoolVar(&quickstartForce, "force", false, "Allow scaffolding into a non-empty directory (never overwrites existing files)")
 }
 
@@ -98,15 +101,26 @@ func executeQuickstart(dir string) error {
 		return english
 	}
 	utils.Header(message("mdpress Quickstart", "mdpress 快速开始"))
-	utils.Info(message("Creating sample project: %s", "正在创建示例书 %s"), projectName)
+	if quickstartBlank {
+		title := message("Chapter 1", "第一章")
+		book = quickstartBook{language: book.language, chapters: []quickstartChapter{{"chapter.md", title, "# " + title + "\n\n"}}}
+		utils.Info(message("Creating manuscript: %s", "正在创建书稿 %s"), projectName)
+	} else {
+		utils.Info(message("Creating sample project: %s", "正在创建示例书 %s"), projectName)
+	}
 	fmt.Println()
 
 	type sampleFile struct{ name, contents string }
-	files := []sampleFile{{"book.yaml", book.config(projectName)}, {"README.md", book.readme}}
+	files := []sampleFile{{"book.yaml", book.config(projectName)}}
+	if !quickstartBlank {
+		files = append(files, sampleFile{"README.md", book.readme})
+	}
 	for _, chapter := range book.chapters {
 		files = append(files, sampleFile{chapter.file, chapter.body})
 	}
-	files = append(files, sampleFile{"images/README.md", book.imageGuide})
+	if !quickstartBlank {
+		files = append(files, sampleFile{"images/README.md", book.imageGuide})
+	}
 	for _, file := range files {
 		path := filepath.Join(absDir, file.name)
 		if utils.FileExists(path) {
@@ -130,6 +144,11 @@ func executeQuickstart(dir string) error {
 
 	// Print completion details and next steps.
 	fmt.Println()
+	if quickstartBlank {
+		utils.Header(message("Manuscript Ready", "书稿已创建"))
+		fmt.Println(message("  Edit chapter.md to begin writing.", "  编辑 chapter.md，开始撰写正文。"))
+		return nil
+	}
 	utils.Header(message("Project Ready", "示例书已创建"))
 	fmt.Println()
 	fmt.Println(message("  Run the following commands to preview the sample project:", "  运行以下命令，在浏览器中预览示例书。"))
@@ -286,7 +305,7 @@ This quickstart template demonstrates the core capabilities of mdpress:
 - **Automatic TOC**: Generate navigation from your headings
 - **Theme customization**: Choose built-in themes or add custom styles
 
-> In the macOS app, open your own manuscript, choose **Edit Markdown**, then **Save** and **Preview**. Choose **Export** to share the book, or run ` + "`mdpress build`" + ` in a terminal.
+> In the macOS app, open your manuscript and choose **Open in Live Preview** to edit the chapter. Save your changes, then choose **Reading** to check the book or **Export** to share it.
 `
 }
 
