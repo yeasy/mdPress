@@ -118,6 +118,8 @@ enum ReaderPositionBridge {
             }
 
             function sectionTitle(heading) {
+                const inline = heading?.querySelector(":scope > .mdpress-inline-edit");
+                if (inline) return excerpt(inline.dataset.savedText ?? "");
                 const anchor = heading?.firstChild;
                 const title = heading?.textContent ?? "";
                 return excerpt(anchor?.classList?.contains("header-anchor") ? title.slice(anchor.textContent.length) : title);
@@ -204,8 +206,10 @@ enum ReaderPositionBridge {
                 // A second mouse-down starts a double-click or a new text selection.
                 pendingEdit = setTimeout(() => {
                     if (window.getSelection()?.isCollapsed !== false) {
+                        const edit = { source, heading: heading ?? null, text, before, after, offset: offset - from };
+                        if (window.__mdpressInlineChoose?.(block, node, edit, offset, position)) return;
                         window.webkit.messageHandlers.mdpressReadingPosition.postMessage({
-                            ...position, edit: { source, heading: heading ?? null, text, before, after, offset: offset - from }
+                            ...position, edit
                         });
                     }
                 }, editDelay);
@@ -318,7 +322,8 @@ enum ReaderPositionBridge {
             }
 
             window.__mdpressCapturePosition = capture;
-            window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0) => {
+            window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0, inline = null) => {
+                window.__mdpressConfigureInline?.(inline);
                 if (saved) restore(saved);
                 if (hit) revealSearch(hit);
                 session = id;

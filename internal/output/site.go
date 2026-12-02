@@ -508,7 +508,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			if g.ReadingPreview && !g.ReadingFile {
 				links = bodyLinks[i]
 			}
+			first := len(entries)
 			entries = appendSearchEntries(entries, page, extracted[i], pathStr, links)
+			if g.ReadingPreview {
+				entries[first].Source = readerSourcePath(page.SourcePath)
+			}
 		}
 		// The index lives in shared assets and is never inlined into HTML, so the
 		// encoder's default \u003c-style escaping of <, > and & only adds
@@ -646,6 +650,7 @@ type searchEntry struct {
 	Filename string           `json:"f,omitempty"`
 	Text     string           `json:"x,omitempty"`
 	Path     string           `json:"p,omitempty"`
+	Source   string           `json:"s,omitempty"`
 	Links    []readerBodyLink `json:"l,omitempty"`
 	Tags     []string         `json:"g,omitempty"`
 	// Heading records only.

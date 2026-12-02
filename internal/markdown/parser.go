@@ -35,10 +35,16 @@ type ParserOption func(*Parser)
 
 // Parser is the Markdown parser.
 type Parser struct {
-	md        goldmark.Markdown
-	codeTheme string
-	allowHTML bool
-	wikiLinks bool
+	md           goldmark.Markdown
+	codeTheme    string
+	allowHTML    bool
+	wikiLinks    bool
+	readerRanges bool
+}
+
+// WithReaderEditRanges records exact positions of plain text in desktop reading previews.
+func WithReaderEditRanges() ParserOption {
+	return func(p *Parser) { p.readerRanges = true }
 }
 
 // NewParser creates and returns a new Markdown parser instance.
@@ -114,13 +120,17 @@ func (p *Parser) initGoldmark() {
 
 // rendererOptions returns the goldmark renderer options for this parser.
 func (p *Parser) rendererOptions() []renderer.Option {
+	var options []renderer.Option
+	if p.readerRanges {
+		options = append(options, renderer.WithNodeRenderers(util.Prioritized(readerInlineRenderer{}, 100)))
+	}
 	if !p.allowHTML {
 		// Without WithUnsafe, goldmark drops raw HTML blocks and escapes
 		// inline HTML, so <script>/<iframe>/onerror= in a Markdown source
 		// cannot reach the reader's browser.
-		return nil
+		return options
 	}
-	return []renderer.Option{html.WithUnsafe()}
+	return append(options, html.WithUnsafe())
 }
 
 // Parse parses Markdown source and returns HTML and heading information.
@@ -147,6 +157,12 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	// Pre-process math formulas: replace $$...$$ and $...$ with safe placeholder
 	// tokens to prevent goldmark from treating _ inside formulas as emphasis.
 	mathProc := newMathPreprocessor()
+	var sourceShifts []readerSourceShift
+	if p.readerRanges {
+		mathProc.onReplacement = func(from, to, width int) {
+			sourceShifts = appendReaderSourceShift(sourceShifts, from, to, width)
+		}
+	}
 	document, processedSource := p.parseDocument(source, mathProc)
 	diagnostics := collectDiagnostics(document, processedSource)
 	if offset := bytes.Count(original[:len(original)-len(source)], []byte("\n")); offset > 0 {
@@ -156,6 +172,9 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	}
 
 	headings := p.documentHeadings(document, processedSource, mathProc)
+	if p.readerRanges {
+		markReaderEditRanges(document, original, processedSource, len(original)-len(source), sourceShifts)
+	}
 
 	// Render AST to HTML.
 	var buf bytes.Buffer

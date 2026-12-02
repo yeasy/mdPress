@@ -63,6 +63,7 @@ struct FolderProjectSnapshot: Sendable {
     let isPartial: Bool
     let files: [FolderProjectItem]
     private let itemsByPath: [String: FolderProjectItem]
+    private static let bookSourceNames: Set<String> = ["LANGS.md", "book.yaml", "book.json", "SUMMARY.md", "mkdocs.yml", "mkdocs.yaml"]
 
     func item(at relativePath: String) -> FolderProjectItem? {
         itemsByPath[relativePath]
@@ -109,7 +110,7 @@ struct FolderProjectSnapshot: Sendable {
         let bookCandidate: BookCandidate
         if rootFiles.contains("LANGS.md") {
             bookCandidate = .multilingual
-        } else if !rootFiles.isDisjoint(with: ["book.yaml", "book.json", "SUMMARY.md", "mkdocs.yml", "mkdocs.yaml"]) || hasGitBookConfig(in: root) {
+        } else if !rootFiles.isDisjoint(with: bookSourceNames) || hasGitBookConfig(in: root) {
             bookCandidate = .book
         } else {
             bookCandidate = .none
@@ -118,13 +119,18 @@ struct FolderProjectSnapshot: Sendable {
                     files: scanner.files, itemsByPath: scanner.itemsByPath)
     }
 
+    static func hasBookSource(in root: URL) -> Bool {
+        bookSourceNames.contains { isRegularFile(root.appendingPathComponent($0)) } || hasGitBookConfig(in: root)
+    }
+
     private static func hasGitBookConfig(in root: URL) -> Bool {
         // These hidden files are layout markers and stay hidden in the project tree.
-        [".gitbook.yaml", ".gitbook.yml"].contains { name in
-            let file = root.appendingPathComponent(name)
-            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
-            return values.isRegularFile == true && values.isSymbolicLink != true
-        }
+        [".gitbook.yaml", ".gitbook.yml"].contains { isRegularFile(root.appendingPathComponent($0)) }
+    }
+
+    private static func isRegularFile(_ file: URL) -> Bool {
+        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+        return values.isRegularFile == true && values.isSymbolicLink != true
     }
 
     private struct Scanner {

@@ -10,9 +10,16 @@ enum ReadingZoom {
 }
 
 @MainActor
-final class ReaderActions {
+final class ReaderActions: ObservableObject {
     weak var webView: WKWebView?
     fileprivate weak var navigation: LocalBookReader.Navigation?
+    @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
+
+    var hasInlineEdit: Bool { inlineEditStatus.isActive }
+
+    func setInlineAutosave(_ enabled: Bool) { navigation?.setInlineAutosave(enabled) }
+    func saveInlineEdit() async -> Bool { await navigation?.saveInlineEdit() ?? true }
+    func finishInlineEditing() async -> Bool { await navigation?.finishInlineEditing() ?? true }
 
     func toggleContents() {
         webView?.evaluateJavaScript("document.querySelector('.sidebar-toggle')?.click()", completionHandler: nil)
@@ -89,6 +96,7 @@ struct LocalBookReader: NSViewRepresentable {
     private let notes: [ReaderNote]?
     private let onProjectLink: ((String, String?) -> Void)?
     private let onEdit: ((ReaderEditTarget) -> Void)?
+    private let inlineEdits: ReaderInlineEditSession?
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -98,6 +106,7 @@ struct LocalBookReader: NSViewRepresentable {
          notes: [ReaderNote]? = nil,
          onProjectLink: ((String, String?) -> Void)? = nil,
          onEdit: ((ReaderEditTarget) -> Void)? = nil,
+         inlineEdits: ReaderInlineEditSession? = nil,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
         self.actions = actions
@@ -106,13 +115,14 @@ struct LocalBookReader: NSViewRepresentable {
         self.notes = notes
         self.onProjectLink = onProjectLink
         self.onEdit = onEdit
+        self.inlineEdits = inlineEdits
         self.onPositionChange = onPositionChange
     }
 
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
                    actions: actions, searchRequest: searchRequest, notes: notes,
-                   onProjectLink: onProjectLink, onEdit: onEdit, onPositionChange: onPositionChange)
+                   onProjectLink: onProjectLink, onEdit: onEdit, inlineEdits: inlineEdits, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -121,6 +131,7 @@ struct LocalBookReader: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
                                                                     name: "mdpressSearchIndex")
         configuration.userContentController.addUserScript(ReaderPositionBridge.script)
+        configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
         if notes != nil { configuration.userContentController.addUserScript(ReaderNoteBridge.script) }
         configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
                                                 name: ReaderPositionBridge.messageName)
@@ -153,11 +164,16 @@ struct LocalBookReader: NSViewRepresentable {
         private weak var actions: ReaderActions?
         private let onProjectLink: ((String, String?) -> Void)?
         private let onEdit: ((ReaderEditTarget) -> Void)?
+        private let inlineEdits: ReaderInlineEditSession?
         private let onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
         private var positionSession: String?
         private var searchRequest: FolderSearchRequest?
         private var notes: [ReaderNote]?
+        private var inlineFallback: ReaderEditTarget?
+        private var inlineTask: Task<Void, Never>?
+        private var inlineComposing = false
+        private var inlineValid = true
 
         private struct Destination {
             let navigation: WKNavigation
@@ -169,6 +185,7 @@ struct LocalBookReader: NSViewRepresentable {
              actions: ReaderActions, searchRequest: FolderSearchRequest?, notes: [ReaderNote]?,
              onProjectLink: ((String, String?) -> Void)?,
              onEdit: ((ReaderEditTarget) -> Void)?,
+             inlineEdits: ReaderInlineEditSession?,
              onPositionChange: @escaping (ReadingPosition) -> Void) {
             self.directory = directory.resolvingSymlinksInPath()
             self.appearance = appearance
@@ -178,6 +195,7 @@ struct LocalBookReader: NSViewRepresentable {
             self.notes = notes
             self.onProjectLink = onProjectLink
             self.onEdit = onEdit
+            self.inlineEdits = inlineEdits
             self.onPositionChange = onPositionChange
         }
 
@@ -191,6 +209,13 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         func navigate(to position: ReadingPosition, in view: WKWebView, completion: @escaping (Bool) -> Void) {
+            if inlineEdits?.token != nil {
+                Task { [weak self, weak view] in
+                    guard let self, let view, await finishInlineEditing() else { completion(false); return }
+                    navigate(to: position, in: view, completion: completion)
+                }
+                return
+            }
             guard actions?.webView === view, let chapter = resolveChapter(position) else {
                 completion(false)
                 return
@@ -215,6 +240,7 @@ struct LocalBookReader: NSViewRepresentable {
             positionSession = nil
             cancelDestination()
             if actions?.webView === view {
+                preserveInlineDraft()
                 actions?.webView = nil
                 actions?.navigation = nil
             }
@@ -303,11 +329,18 @@ struct LocalBookReader: NSViewRepresentable {
             if target != nil { destination = nil }
             let session = UUID().uuidString
             positionSession = session
+            let inline = inlineEdits.map { edits -> [String: Any] in
+                var settings = ReaderInlineEditBridge.labels
+                settings["replay"] = edits.renderedEdits()
+                settings["autosave"] = edits.autosaveEnabled
+                return settings
+            } as Any? ?? NSNull()
             webView.callAsyncJavaScript(
-                "return window.__mdpressStartPosition?.(session, saved, hit, clickDelay)",
+                "return window.__mdpressStartPosition?.(session, saved, hit, clickDelay, inline)",
                 arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position),
                             "hit": ReaderPositionBridge.searchArguments(searchRequest),
-                            "clickDelay": onEdit == nil ? 0 : NSEvent.doubleClickInterval * 1000],
+                            "clickDelay": onEdit == nil && inlineEdits == nil ? 0 : NSEvent.doubleClickInterval * 1000,
+                            "inline": inline],
                 in: nil, in: ReaderPositionBridge.world,
                 completionHandler: { result in target?.completion?((try? result.get()) as? Bool == true) }
             )
@@ -323,6 +356,7 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            preserveInlineDraft()
             positionSession = nil
             cancelDestination()
         }
@@ -346,6 +380,18 @@ struct LocalBookReader: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if action.targetFrame?.isMainFrame == true, inlineEdits?.token != nil {
+                Task { [weak self] in
+                    guard let self, await finishInlineEditing() else { decisionHandler(.cancel); return }
+                    decideNavigation(action, decisionHandler: decisionHandler)
+                }
+                return
+            }
+            decideNavigation(action, decisionHandler: decisionHandler)
+        }
+
+        private func decideNavigation(_ action: WKNavigationAction,
+                                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let target = action.request.url else {
                 decisionHandler(.cancel)
                 return
@@ -385,13 +431,205 @@ struct LocalBookReader: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let view = message.webView,
-                  let position = readingPosition(from: message.body, in: view) else { return }
-            if let data = (message.body as? [String: Any])?["edit"] as? [String: Any] {
+                  let body = message.body as? [String: Any],
+                  let position = readingPosition(from: body, in: view) else { return }
+            if let data = body["inlineRequest"] as? [String: Any] {
+                guard !view.isLoading, let request = ReaderInlineEditRequest(data),
+                      let fallback = (body["inlineFallback"] as? [String: Any]).flatMap(ReaderEditTarget.init) else { return }
+                beginInline(request, fallback: fallback, in: view)
+            } else if let data = body["inlineEvent"] as? [String: Any] {
+                guard !view.isLoading else { return }
+                handleInline(data)
+            } else if let data = body["edit"] as? [String: Any] {
                 guard !view.isLoading, let target = ReaderEditTarget(data) else { return }
                 onEdit?(target)
             } else {
                 onPositionChange(position)
             }
+        }
+
+        func setInlineAutosave(_ enabled: Bool) {
+            guard let inlineEdits, inlineEdits.autosaveEnabled != enabled else { return }
+            inlineEdits.setAutosave(enabled)
+            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineAutosave?.(enabled)",
+                                                arguments: ["enabled": enabled], in: nil,
+                                                in: ReaderPositionBridge.world, completionHandler: nil)
+            if inlineEdits.hasPending { scheduleInlineSave() }
+        }
+
+        func saveInlineEdit() async -> Bool {
+            guard inlineEdits?.token != nil else { return true }
+            guard await synchronizeInline() else { return false }
+            return commitInline()
+        }
+
+        func finishInlineEditing() async -> Bool {
+            guard let inlineEdits, inlineEdits.token != nil else { return true }
+            guard await synchronizeInline() else { return false }
+            if inlineEdits.hasPending, !inlineEdits.autosaveEnabled {
+                let alert = NSAlert()
+                alert.messageText = words("Save changes to this passage?", "保存对这段文字的修改？")
+                alert.addButton(withTitle: words("Save", "保存"))
+                alert.addButton(withTitle: words("Keep Draft", "保留草稿"))
+                alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: break
+                case .alertSecondButtonReturn: return closeInline(keepingDraft: true)
+                default: return false
+                }
+            }
+            return commitInline() && closeInline(keepingDraft: false)
+        }
+
+        private func beginInline(_ request: ReaderInlineEditRequest, fallback: ReaderEditTarget, in view: WKWebView) {
+            guard let inlineEdits, inlineEdits.token == nil else { return }
+            do {
+                let value = try inlineEdits.begin(request)
+                inlineFallback = fallback
+                inlineValid = true
+                reportInline()
+                view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value)",
+                                         arguments: ["token": request.token, "value": value],
+                                         in: nil, in: ReaderPositionBridge.world) { [weak self] result in
+                    guard let self, inlineEdits.token == request.token else { return }
+                    if (try? result.get()) as? Bool == true { reportInline() }
+                    else { _ = closeInline(keepingDraft: false) }
+                }
+            } catch {
+                view.callAsyncJavaScript("window.__mdpressInlineUnavailable?.(token, message)",
+                                         arguments: ["token": request.token, "message": error.localizedDescription],
+                                         in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
+            }
+        }
+
+        private func handleInline(_ data: [String: Any]) {
+            guard let token = data["token"] as? String, token == inlineEdits?.token,
+                  let action = data["action"] as? String else { return }
+            if action == "compose" {
+                inlineComposing = true
+                inlineTask?.cancel()
+                reportInline()
+                return
+            }
+            if action == "cancel" { _ = closeInline(keepingDraft: false); return }
+            inlineComposing = false
+            guard let value = data["value"] as? String else { return }
+            let valid = updateInline(value, token: token)
+            if action == "transfer", let target = inlineFallback {
+                do {
+                    if !valid { try inlineEdits?.protectForSourceEditor(value, token: token) }
+                    if closeInline(keepingDraft: true) { onEdit?(target) }
+                } catch { reportInline(issue: error.localizedDescription) }
+                return
+            }
+            guard valid else { return }
+            switch action {
+            case "input": scheduleInlineSave()
+            case "save": _ = commitInline()
+            case "done":
+                if commitInline() { _ = closeInline(keepingDraft: false) }
+            default: break
+            }
+        }
+
+        private func synchronizeInline() async -> Bool {
+            guard let token = inlineEdits?.token, let view = actions?.webView,
+                  let result = try? await view.callAsyncJavaScript("return window.__mdpressInlineSnapshot?.()",
+                                                                  arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world),
+                  let data = result as? [String: Any], let value = data["value"] as? String,
+                  data["token"] as? String == token, inlineEdits?.token == token else { return false }
+            guard data["composing"] as? Bool == false else {
+                inlineComposing = true
+                reportInline(issue: words("Finish composing text first.", "请先完成当前输入。"))
+                return false
+            }
+            inlineComposing = false
+            return updateInline(value, token: token)
+        }
+
+        private func updateInline(_ value: String, token: String) -> Bool {
+            inlineTask?.cancel()
+            inlineTask = nil
+            do {
+                try inlineEdits?.update(value, token: token)
+                inlineValid = true
+                reportInline()
+                return true
+            } catch {
+                inlineValid = false
+                reportInline(issue: error.localizedDescription)
+                return false
+            }
+        }
+
+        private func scheduleInlineSave() {
+            inlineTask?.cancel()
+            guard inlineEdits?.hasPending == true, !inlineComposing, inlineValid else { return }
+            inlineTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+                guard let self, let inlineEdits, !inlineComposing, inlineValid else { return }
+                do {
+                    if inlineEdits.autosaveEnabled { _ = commitInline() }
+                    else { try inlineEdits.protectDraft() }
+                } catch { reportInline(issue: error.localizedDescription) }
+            }
+        }
+
+        private func commitInline() -> Bool {
+            guard !inlineComposing, inlineValid else { return false }
+            inlineTask?.cancel()
+            inlineTask = nil
+            do {
+                try inlineEdits?.save()
+                reportInline()
+                return true
+            } catch {
+                reportInline(issue: error.localizedDescription)
+                return false
+            }
+        }
+
+        private func closeInline(keepingDraft: Bool) -> Bool {
+            guard let inlineEdits, let token = inlineEdits.token else { return true }
+            do {
+                let text = try inlineEdits.close(keepingDraft: keepingDraft)
+                updateInlinePage(token: token, message: "", issue: false, text: text, close: true)
+                clearInline()
+                return true
+            } catch {
+                reportInline(issue: error.localizedDescription)
+                return false
+            }
+        }
+
+        private func preserveInlineDraft() {
+            _ = try? inlineEdits?.close(keepingDraft: true)
+            clearInline()
+        }
+
+        private func clearInline() {
+            inlineTask?.cancel()
+            inlineTask = nil
+            inlineFallback = nil
+            inlineComposing = false
+            inlineValid = true
+            actions?.inlineEditStatus = ReaderInlineEditStatus()
+        }
+
+        private func reportInline(issue: String? = nil) {
+            guard let inlineEdits, let token = inlineEdits.token else { return }
+            let pending = inlineEdits.hasPending
+            actions?.inlineEditStatus = ReaderInlineEditStatus(isActive: true, hasPending: pending || !inlineValid,
+                                                              isComposing: inlineComposing, issue: issue)
+            let message = issue ?? (pending ? words("Unsaved", "未保存") : words("Saved", "已保存"))
+            updateInlinePage(token: token, message: message, issue: issue != nil, text: nil, close: false)
+        }
+
+        private func updateInlinePage(token: String, message: String, issue: Bool, text: String?, close: Bool) {
+            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineUpdate?.(token, message, issue, text, close)",
+                                                arguments: ["token": token, "message": message, "issue": issue,
+                                                            "text": text as Any? ?? NSNull(), "close": close],
+                                                in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
         }
 
         private func readingPosition(from value: Any?, in view: WKWebView) -> ReadingPosition? {

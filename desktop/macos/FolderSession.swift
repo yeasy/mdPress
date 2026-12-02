@@ -104,6 +104,10 @@ final class FolderSession: ObservableObject {
         }
     }
 
+    func refreshIndex() {
+        if let snapshot { buildIndex(for: snapshot) }
+    }
+
     private func buildIndex(for snapshot: FolderProjectSnapshot) {
         indexTask?.cancel()
         isIndexing = true
@@ -114,11 +118,6 @@ final class FolderSession: ObservableObject {
             isIndexing = false
             if case .success(let index) = result { self.index = index }
         }
-    }
-
-    func preferFiles(_ prefersFiles: Bool) {
-        state.prefersFiles = prefersFiles
-        save(state)
     }
 
     func restoreFile() {
@@ -181,7 +180,7 @@ final class FolderSession: ObservableObject {
         openFile(item, heading: target.heading, editing: true, sourceMode: false, editTarget: target)
     }
 
-    func createMarkdown() {
+    func createMarkdown(onCreate: @escaping (FolderProjectItem) -> Void) {
         guard let snapshot, !isOpeningBook else { return }
         let panel = NSSavePanel()
         panel.title = words("New Markdown File", "新建 Markdown 文件")
@@ -210,7 +209,7 @@ final class FolderSession: ObservableObject {
                     issue = words("The file was created. Reopen the folder to find it.", "文件已创建。请重新打开文件夹查找。")
                     return
                 }
-                openFile(file, editing: true)
+                onCreate(file)
             }
         } catch let error as CocoaError where error.code == .fileWriteFileExists {
             issue = words("A file already exists with that name. Choose another name.", "已有同名文件，请使用其他名称。")
@@ -681,7 +680,7 @@ final class FolderSession: ObservableObject {
                     document = .markdown(preview)
                 case .text, .table:
                     guard let url else { throw CocoaError(.fileNoSuchFile) }
-                    let reader = Task.detached(priority: .userInitiated) { try Self.readText(url) }
+                    let reader = Task.detached(priority: .userInitiated) { try FolderTextReader.read(url) }
                     let value = await withTaskCancellationHandler { await reader.result } onCancel: { reader.cancel() }
                     guard !Task.isCancelled else { return }
                     document = try value.get().map(Document.text) ?? .external
@@ -827,15 +826,4 @@ final class FolderSession: ObservableObject {
         try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
     }
 
-    private nonisolated static func readText(_ url: URL) throws -> String? {
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        guard values.isRegularFile == true, (values.fileSize ?? Int.max) <= 2 * 1024 * 1024 else { return nil }
-        try Task.checkCancellation()
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if let value = String(data: data, encoding: .utf8) { return value }
-        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
-            return String(data: data, encoding: .utf16)
-        }
-        return nil
-    }
 }

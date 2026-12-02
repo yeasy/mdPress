@@ -2,10 +2,15 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -216,6 +221,57 @@ Finish the following exercises.
 			t.Fatalf("packaged CSV content = %q, err = %v", data, err)
 		}
 	})
+}
+
+func TestReadingPreviewEmitsExactSourceRanges(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	root := t.TempDir()
+	const chapter = "---\ntitle: Hidden metadata\n---\n# 第一章 🚀\n\nRepeated sentence.\n\n" +
+		"Here is $x^2$ first. **Bold words** and [a link](https://example.com) follow.\n\n" +
+		"- List item\n\nRepeated sentence.\n"
+	writeTestFile(t, filepath.Join(root, "book.yaml"), "book:\n  title: Manual\nchapters:\n  - file: guide.md\n")
+	writeTestFile(t, filepath.Join(root, "guide.md"), "\ufeff"+strings.ReplaceAll(chapter, "\n", "\r\n"))
+	preview := filepath.Join(root, "preview")
+	rootCmd.SetArgs([]string{"build", root, "--format", "site", "--output", preview, "--quiet", "--reading-preview"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(preview, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`data-mdpress-inline="([a-f0-9]{64}):([0-9]+):([0-9]+)">([^<]+)`)
+	matches := pattern.FindAllStringSubmatch(string(data), -1)
+	want := []string{"第一章 🚀", "Repeated sentence.", "Bold words", " and ", " follow.", "List item", "Repeated sentence."}
+	if len(matches) != len(want) {
+		t.Fatalf("range markers = %v, want editable text %v", matches, want)
+	}
+	source := utf16.Encode([]rune(chapter))
+	revision := fmt.Sprintf("%x", sha256.Sum256([]byte(chapter)))
+	lastEnd := 0
+	for i, match := range matches {
+		start, _ := strconv.Atoi(match[2])
+		length, _ := strconv.Atoi(match[3])
+		end := start + length
+		if start < lastEnd || end > len(source) || match[1] != revision || match[4] != want[i] || string(utf16.Decode(source[start:end])) != want[i] {
+			t.Fatalf("marker %d = %v for %q", i, match, want[i])
+		}
+		lastEnd = end
+	}
+	index, err := os.ReadFile(filepath.Join(preview, "search-index.json"))
+	if err != nil || !strings.Contains(string(index), `"s":"guide.md"`) {
+		t.Fatalf("reading index does not identify the chapter source: %s, %v", index, err)
+	}
+	published := filepath.Join(root, "published")
+	rootCmd.SetArgs([]string{"build", root, "--format", "site", "--output", published, "--quiet", "--reading-preview=false"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(filepath.Join(published, "index.html"))
+	if err != nil || strings.Contains(string(data), "data-mdpress-inline=") {
+		t.Fatalf("editing coordinates should stay in the desktop preview: %v", err)
+	}
 }
 
 func TestReadingFilePreview(t *testing.T) {

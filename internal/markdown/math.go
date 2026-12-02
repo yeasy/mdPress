@@ -50,10 +50,11 @@ const (
 // mathPreprocessor stores extracted math formulas so they can be restored after
 // goldmark has finished processing the Markdown source.
 type mathPreprocessor struct {
-	blocks      []string // display math formula contents (without $$ delimiters)
-	inlines     []string // inline math formula contents (without $ delimiters)
-	chunkStart  int
-	onMultiline func(start, end int) // optional source mapping for an editor
+	blocks        []string // display math formula contents (without $$ delimiters)
+	inlines       []string // inline math formula contents (without $ delimiters)
+	chunkStart    int
+	onMultiline   func(start, end int) // optional source mapping for an editor
+	onReplacement func(start, end, width int)
 }
 
 // newMathPreprocessor creates a new math preprocessor.
@@ -232,6 +233,7 @@ func (m *mathPreprocessor) substituteSegment(b *strings.Builder, src string, sta
 				if !display {
 					content = strings.TrimSpace(content)
 				}
+				before := b.Len()
 				if !m.add(b, display, content, src[emitted:i]) {
 					i++
 					continue
@@ -239,14 +241,21 @@ func (m *mathPreprocessor) substituteSegment(b *strings.Builder, src string, sta
 				if m.onMultiline != nil && strings.Contains(src[i:closeAt+2], "\n") {
 					m.onMultiline(m.chunkStart+i, m.chunkStart+closeAt+2)
 				}
+				if m.onReplacement != nil {
+					m.onReplacement(m.chunkStart+i, m.chunkStart+closeAt+2, b.Len()-before-(i-emitted))
+				}
 				i = closeAt + 2
 				emitted = i
 				continue
 			}
 			closeAt := findInlineMathClose(src, i, end)
+			before := b.Len()
 			if closeAt < 0 || !m.add(b, false, src[i+1:closeAt], src[emitted:i]) {
 				i++
 				continue
+			}
+			if m.onReplacement != nil {
+				m.onReplacement(m.chunkStart+i, m.chunkStart+closeAt+1, b.Len()-before-(i-emitted))
 			}
 			i = closeAt + 1
 			emitted = i

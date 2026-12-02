@@ -26,7 +26,8 @@ import (
 
 // ChapterPipelineOptions controls expensive per-chapter processing behavior.
 type chapterPipelineOptions struct {
-	ImageOptions *utils.ImageProcessingOptions
+	ImageOptions     *utils.ImageProcessingOptions
+	ReaderEditRanges bool
 	// MaxConcurrency controls how many chapters are parsed in parallel.
 	// If 0, defaults to runtime.NumCPU() (capped at 8).
 	// If negative, sequential processing (concurrency = 1).
@@ -75,8 +76,9 @@ type chapterPipeline struct {
 	// plantUML renders ```plantuml blocks; see chapter_plantuml.go.
 	plantUML plantUMLStage
 	// mermaid renders ```mermaid blocks; see chapter_mermaid.go.
-	mermaid        mermaidStage
-	mermaidBrowser *pdf.Browser
+	mermaid          mermaidStage
+	mermaidBrowser   *pdf.Browser
+	readerEditRanges bool
 }
 
 // NewChapterPipeline creates a new chapter pipeline with the given configuration.
@@ -146,7 +148,7 @@ func (p *chapterPipeline) parseChaptersParallel(
 	// builds a formatter per code block, and mdpress's heading-ID transformer,
 	// math preprocessor and heading collector keep theirs on the context or
 	// the stack. TestSharedChapterParserIsConcurrencySafe guards this.
-	chapters := newChapterParser(p.Config, p.Theme, p.Logger)
+	chapters := newChapterParserWithReaderRanges(p.Config, p.Theme, p.Logger, p.readerEditRanges)
 	var wg sync.WaitGroup
 	for i := 0; i < maxConcurrency; i++ {
 		wg.Add(1)
@@ -340,6 +342,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	seenChapterIDs := make(map[string]int, len(p.Config.Chapters))
 
 	flatChapters := flattenChaptersWithDepth(p.Config.Chapters)
+	p.readerEditRanges = options.ReaderEditRanges
 
 	// Parse chapters in parallel
 	parsedChapters, err := p.parseChaptersParallel(ctx, flatChapters, imageOptions, options.MaxConcurrency)

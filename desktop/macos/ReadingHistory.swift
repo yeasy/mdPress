@@ -42,7 +42,6 @@ struct FolderFilePosition: Codable, Equatable {
 }
 
 struct FolderResumeState: Codable, Equatable {
-    var prefersFiles: Bool?
     var file: String?
     var openChapters: [String]?
     var positions: [String: FolderFilePosition] = [:]
@@ -50,12 +49,11 @@ struct FolderResumeState: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case prefersFiles, file, openChapters, positions
+        case file, openChapters, positions
     }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        prefersFiles = try values.decodeIfPresent(Bool.self, forKey: .prefersFiles)
         file = try values.decodeIfPresent(String.self, forKey: .file)
         openChapters = try values.decodeIfPresent([String].self, forKey: .openChapters)
         positions = try values.decodeIfPresent([String: FolderFilePosition].self, forKey: .positions) ?? [:]

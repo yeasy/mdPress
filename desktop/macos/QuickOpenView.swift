@@ -41,6 +41,7 @@ struct QuickOpenResult: Sendable, Identifiable {
     struct BookEntry: Decodable, Sendable {
         let t: String
         let f: String?
+        let s: String?
         let i: Int?
         let h: String?
     }

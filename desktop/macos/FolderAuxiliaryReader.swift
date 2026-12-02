@@ -120,11 +120,37 @@ struct FolderPDFReader: NSViewRepresentable {
     }
 }
 
+@MainActor
+final class FolderTextActions: ObservableObject {
+    fileprivate weak var view: NSTextView?
+
+    func find() {
+        guard let view else { return }
+        view.window?.makeFirstResponder(view)
+        let item = NSMenuItem()
+        item.tag = NSTextFinder.Action.showFindInterface.rawValue
+        view.performTextFinderAction(item)
+    }
+}
+
 struct FolderTextReader: NSViewRepresentable {
     let text: String
     let position: Double?
     let searchRequest: FolderSearchRequest?
     let onPositionChange: (Double) -> Void
+    var actions: FolderTextActions? = nil
+
+    nonisolated static func read(_ url: URL) throws -> String? {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true, (values.fileSize ?? Int.max) <= 2 * 1024 * 1024 else { return nil }
+        try Task.checkCancellation()
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        if let value = String(data: data, encoding: .utf8) { return value }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16)
+        }
+        return nil
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(position: position, searchRequest: searchRequest, onPositionChange: onPositionChange)
@@ -150,6 +176,10 @@ struct FolderTextReader: NSViewRepresentable {
         textView.textColor = .labelColor
         textView.drawsBackground = false
         textView.string = text
+        if let actions {
+            textView.usesFindBar = true
+            actions.view = textView
+        }
         scroll.documentView = textView
 
         let coordinator = context.coordinator

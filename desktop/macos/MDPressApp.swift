@@ -39,6 +39,9 @@ private struct Problem {
 
     init(_ error: Error, reading: Bool) {
         switch error {
+        case let error as EPUBBook.OpenError:
+            title = words("Couldn’t Open EPUB", "无法打开 EPUB")
+            recovery = error.localizedDescription
         case DesktopError.missingEngine:
             title = words("The app is incomplete", "应用文件不完整")
             recovery = words("Download mdPress again and open the whole app.", "请重新下载 mdPress，并打开完整的应用。")
@@ -96,22 +99,18 @@ private struct BookmarkFeedback {
 
 private enum ProjectView {
     case reading, files, graph
-
-    var title: String {
-        switch self {
-        case .reading: words("Reading", "阅读")
-        case .files: words("Project Files", "项目文件")
-        case .graph: words("Graph", "图谱")
-        }
-    }
 }
 
 @MainActor
 private final class Workspace: ObservableObject {
     @Published private(set) var manuscript: URL?
+    @Published private(set) var standalone: StandaloneDocument?
+    @Published private(set) var epub: EPUBBook?
+    @Published private(set) var standaloneRevision = 0
     @Published private(set) var preview: URL?
     @Published private(set) var folder: FolderSession?
-    @Published private(set) var showsProjectFiles = false
+    @Published private(set) var showsFileDocument = false
+    @Published private(set) var showsFileSidebar = false
     @Published private(set) var isChangingProjectView = false
     @Published var showsMissingMarkdownSource = false
     @Published var exportFormats: Set<BookFormat> = [.html]
@@ -157,7 +156,7 @@ private final class Workspace: ObservableObject {
     private var history = ReadingHistory()
     private var activeBookID: UUID?
     private var didCheckLaunch = false
-    private var pendingFinderSelection: ManuscriptSelection?
+    private var pendingFinderSelection: ReaderSelection?
     private let bookmarkStore = ReaderBookmarks()
     private let readerNoteStore = ReaderNotes()
     private var openReaderNoteStore: ReaderNotes?
@@ -168,9 +167,17 @@ private final class Workspace: ObservableObject {
     private var bookTask: Task<Void, Never>?
     private var bookEngine: DesktopExport?
     private var folderChanges: AnyCancellable?
-    private var readingSource: String?
+    @Published private(set) var readingSource: String?
+    private var bookChapters: [String: ReadingPosition] = [:]
+    private var bookSources: [String: String] = [:]
+    private var previewNeedsRefresh = false
+    private var readerChanges: AnyCancellable?
+    private var epubChanges: AnyCancellable?
 
     let readerActions = ReaderActions()
+    let epubActions = EPUBReaderActions()
+    let standaloneActions = StandaloneReaderActions()
+    private(set) var inlineEdits: ReaderInlineEditSession?
 
     private static let engineURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mdpress")
     private let engine = DesktopExport(executable: Workspace.engineURL)
@@ -188,6 +195,8 @@ private final class Workspace: ObservableObject {
 
     init() {
         recentBooks = history.books
+        readerChanges = readerActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        epubChanges = epubActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     var canChooseBook: Bool {
@@ -195,17 +204,23 @@ private final class Workspace: ObservableObject {
             && !showsNotesOrganizer && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
-    var hasActiveMarkdownEditor: Bool { projectView == .files && folder?.markdownDraft != nil }
-    var canFindInMarkdown: Bool { hasActiveMarkdownEditor && folder?.isComposingMarkdown != true }
-    var canSaveCurrentMarkdown: Bool {
-        canChooseBook && projectView == .files && folder?.hasActiveChanges == true && folder?.isComposingMarkdown != true
+    var hasActiveMarkdownEditor: Bool {
+        readerActions.inlineEditStatus.isActive || (projectView == .files && folder?.markdownDraft != nil)
     }
-    var canSaveAllMarkdown: Bool { canChooseBook && folder?.hasUnsavedMarkdown == true && folder?.isComposingMarkdown != true }
+    var canFindInMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true }
+    var canSaveCurrentMarkdown: Bool {
+        canChooseBook && (readerActions.inlineEditStatus.hasPending ||
+            (projectView == .files && folder?.hasActiveChanges == true && folder?.isComposingMarkdown != true))
+    }
+    var canSaveAllMarkdown: Bool {
+        canChooseBook && (readerActions.inlineEditStatus.hasPending ||
+            (folder?.hasUnsavedMarkdown == true && folder?.isComposingMarkdown != true))
+    }
     var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
-    var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true }
+    var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true && !readerActions.inlineEditStatus.hasPending }
     var canSetUpPages: Bool { canCheckPublication && canExport && !isUsingSample && folder?.isComposingMarkdown != true }
     var canOrganizeNotes: Bool {
-        canSwitchProjectViews && folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true
+        canSwitchProjectViews && folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true && !readerActions.inlineEditStatus.hasPending
     }
     var engineExecutable: URL { Self.engineURL }
     var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
@@ -218,7 +233,7 @@ private final class Workspace: ObservableObject {
     var selectedExportFile: String? { exportScope == .manuscript ? exportManuscript : nil }
     var pagesCurrentFile: String? { selectedMarkdownFile }
     var hasExportSelection: Bool { hasBookView || selectedMarkdownFile != nil }
-    var canExport: Bool { canChooseBook && hasExportSelection && folder?.hasUnsavedMarkdown != true }
+    var canExport: Bool { canChooseBook && hasExportSelection && folder?.hasUnsavedMarkdown != true && !readerActions.inlineEditStatus.hasPending }
     var exportName: String {
         selectedExportFile.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? manuscriptName
     }
@@ -243,7 +258,7 @@ private final class Workspace: ObservableObject {
 
     var exportRequiresReview: Bool { exportCheckError != nil || exportDiagnostics?.issues.isEmpty == false }
     var canUseReader: Bool {
-        preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen
+        preview != nil && !showsFileDocument && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen
             && !showsNotesOrganizer && publishTool == nil
     }
     var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress && readerNoteDraft == nil }
@@ -254,7 +269,7 @@ private final class Workspace: ObservableObject {
     }
     var hasBookView: Bool { folder.map { $0.snapshot?.bookCandidate == .book } ?? (preview != nil) }
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
-    var canShowProjectFiles: Bool { folder != nil && projectView != .files && canSwitchProjectViews }
+    var canToggleProjectSidebar: Bool { folder != nil }
     var canShowProjectBook: Bool { hasBookView && projectView != .reading && canSwitchProjectViews }
     var showsMarkdownSource: Bool { projectView == .files && folder?.showsMarkdownSource == true }
     var canToggleMarkdownMode: Bool {
@@ -270,31 +285,15 @@ private final class Workspace: ObservableObject {
 
     var projectView: ProjectView {
         if showsKnowledgeMap { return .graph }
-        return showsProjectFiles ? .files : .reading
+        return showsFileDocument ? .files : .reading
     }
 
     var knowledgeMapCurrentDocument: String? {
         if let folder {
-            if !showsProjectFiles { return readingSource }
+            if !showsFileDocument { return readingSource }
             return folder.selected?.kind == .markdown ? folder.selected?.relativePath : nil
         }
         return readingPosition?.chapter
-    }
-
-    var projectViews: [ProjectView] {
-        var views: [ProjectView] = hasBookView ? [.reading] : []
-        if folder != nil { views.append(.files) }
-        views.append(.graph)
-        return views
-    }
-
-    func selectProjectView(_ view: ProjectView) {
-        guard view != projectView else { return }
-        switch view {
-        case .reading: showProjectBook()
-        case .files: showProjectFiles()
-        case .graph: showKnowledgeMap()
-        }
     }
 
     func showQuickOpen() {
@@ -307,8 +306,21 @@ private final class Workspace: ObservableObject {
         folder?.findInMarkdown(action)
     }
 
+    func findInDocument() {
+        if canFindInMarkdown { findInMarkdown(.showFindInterface) }
+        else if canFindInPDF { pdfSearch?.open() }
+        else if let standalone { standaloneActions.find(in: standalone) }
+        else if epub != nil { epubActions.findInBook() }
+        else if canUseReader { readerActions.findInBook() }
+    }
+
     func saveCurrentMarkdown() {
-        guard canSaveCurrentMarkdown, let folder else { return }
+        guard canSaveCurrentMarkdown else { return }
+        if readerActions.inlineEditStatus.isActive {
+            Task { await readerActions.saveInlineEdit() }
+            return
+        }
+        guard let folder else { return }
         if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
         else { folder.liveActions.requestSave() }
     }
@@ -316,13 +328,17 @@ private final class Workspace: ObservableObject {
     func saveAllMarkdown() {
         guard canSaveAllMarkdown, let folder else { return }
         Task {
+            if readerActions.inlineEditStatus.hasPending, !(await readerActions.saveInlineEdit()) { return }
             if projectView == .files, !(await folder.synchronizeActiveEditor()) { return }
-            guard self.folder === folder, canSaveAllMarkdown else { return }
+            guard self.folder === folder, folder.hasUnsavedMarkdown else { return }
             let wasReading = projectView == .reading
             if folder.saveAllMarkdown() {
                 if wasReading, preview == nil { prepareProjectBook(folder) }
-            } else if !showsProjectFiles {
-                showProjectFiles()
+            } else if !showsFileDocument {
+                showsFileSidebar = true
+                if let dirty = folder.openChapters.first(where: { folder.isChapterDirty($0.id) }) {
+                    openWorkspaceFile(dirty)
+                }
             }
         }
     }
@@ -349,7 +365,8 @@ private final class Workspace: ObservableObject {
     }
 
     private func openIndexedChapter(_ position: ReadingPosition) {
-        guard let preview else { return }
+        let preview = self.preview
+        guard preview != nil || hasBookView else { return }
         if canUseReader {
             jump(to: position, failure: words("Couldn’t open this section.", "无法打开这个小节。"))
             return
@@ -360,16 +377,15 @@ private final class Workspace: ObservableObject {
             defer { isChangingProjectView = false }
             if !showsKnowledgeMap, !(await saveCurrentPosition()) { return }
             guard folder?.isComposingMarkdown != true else { return }
-            let rebuild = self.preview == nil ? folder : nil
+            let rebuild = self.preview == nil || previewNeedsRefresh ? folder : nil
             guard self.preview == preview || rebuild != nil else { return }
             if let readingPosition, !readingPosition.isSameLocation(as: position) {
                 previousReadingPosition = readingPosition
             }
             readingPosition = position
-            folder?.preferFiles(false)
             showsKnowledgeMap = false
             if let rebuild { prepareProjectBook(rebuild) }
-            else { showsProjectFiles = false }
+            else { showsFileDocument = false }
         }
     }
 
@@ -465,17 +481,24 @@ private final class Workspace: ObservableObject {
     }
 
     func chooseManuscript() {
-        guard let url = chooseFolder(relocating: nil), let selection = ManuscriptSelection(url) else { return }
-        openManuscript(selection.folder, selecting: selection.file)
+        guard let url = chooseFolder(relocating: nil), let selection = ReaderSelection(url) else { return }
+        openSelection(selection)
     }
 
     func reloadManuscript() {
-        guard let manuscript, !isUsingSample else { return }
-        openManuscript(manuscript)
+        if let standalone {
+            let refreshed = ReaderSelection(standalone.url)
+            if let refreshed, case .document = refreshed { openSelection(refreshed) }
+            else { openSelection(.document(standalone)) }
+        } else if let epub {
+            openSelection(.epub(epub.source))
+        } else if let manuscript, !isUsingSample {
+            openManuscript(manuscript)
+        }
     }
 
     func receiveFinderURL(_ url: URL) {
-        guard let selection = ManuscriptSelection(url) else { return }
+        guard let selection = ReaderSelection(url) else { return }
         didCheckLaunch = true
         pendingFinderSelection = selection
         openPendingFinderURL()
@@ -484,7 +507,38 @@ private final class Workspace: ObservableObject {
     func openPendingFinderURL() {
         guard canChooseBook, !choosingDestination, let selection = pendingFinderSelection else { return }
         pendingFinderSelection = nil
-        openManuscript(selection.folder, selecting: selection.file)
+        openSelection(selection)
+    }
+
+    private func openSelection(_ selection: ReaderSelection) {
+        switch selection {
+        case .project(let manuscript):
+            openManuscript(manuscript.folder, selecting: manuscript.file)
+        case .document(let document):
+            openStandalone(document: document)
+        case .epub(let url):
+            openStandalone(epubURL: url)
+        }
+    }
+
+    private func openStandalone(document: StandaloneDocument? = nil, epubURL: URL? = nil) {
+        guard canChooseBook, confirmLeavingEditor() else { return }
+        perform(words("Opening the document…", "正在打开文档…"), reading: true) {
+            var book: EPUBBook?
+            if let epubURL {
+                book = try await EPUBBook.open(epubURL, executable: Self.engineURL)
+            }
+            guard await self.saveCurrentPosition() else { return }
+            try Task.checkCancellation()
+            self.resetPublicationRoutes()
+            self.clearWorkspace()
+            self.activeBookID = nil
+            self.readingPosition = nil
+            self.manuscript = nil
+            self.standaloneRevision += 1
+            self.standalone = document
+            self.epub = book
+        }
     }
 
     func openRecent(_ book: RecentBook) {
@@ -517,8 +571,10 @@ private final class Workspace: ObservableObject {
     }
 
     func rememberPosition(_ position: ReadingPosition, in directory: URL) {
-        guard !showsProjectFiles, directory == preview, let activeBookID else { return }
-        history.savePosition(position, for: activeBookID)
+        guard !showsFileDocument, directory == preview else { return }
+        if let activeBookID { history.savePosition(position, for: activeBookID) }
+        let source = bookSources[position.chapter]
+        if readingSource != source { readingSource = source }
     }
 
     func toggleBookmarks() {
@@ -683,6 +739,10 @@ private final class Workspace: ObservableObject {
     }
 
     func showKnowledgeMap() {
+        if showsKnowledgeMap {
+            showsKnowledgeMap = false
+            return
+        }
         guard canShowKnowledgeMap else { return }
         isChangingProjectView = true
         Task {
@@ -706,9 +766,8 @@ private final class Workspace: ObservableObject {
     func openKnowledgeMapSource(_ source: BookKnowledgeMap.Source) {
         if let folder {
             guard let item = folder.snapshot?.item(at: source.chapter), folder.finishEditing() else { return }
-            if showsProjectFiles {
+            if showsFileDocument {
                 guard folder.openFile(item, heading: source.anchor) else { return }
-                folder.preferFiles(true)
                 showsKnowledgeMap = false
             } else {
                 enterProjectFiles(folder, item: item, heading: source.anchor)
@@ -735,6 +794,10 @@ private final class Workspace: ObservableObject {
         dismissBookmarkFeedback()
         bookmarkInProgress = true
         Task { [self] in
+            guard await readerActions.finishInlineEditing() else {
+                bookmarkInProgress = false
+                return
+            }
             let origin = returning ? nil : await readerActions.captureBookmarkPosition()
             guard preview == directory else {
                 bookmarkInProgress = false
@@ -792,20 +855,20 @@ private final class Workspace: ObservableObject {
     private func chooseFolder(relocating book: RecentBook?) -> URL? {
         guard canChooseBook else { return nil }
         let panel = NSOpenPanel()
-        panel.title = book == nil ? words("Open a Folder or Markdown File", "打开文件夹或 Markdown 文件") : words("Open a Folder", "打开文件夹")
+        panel.title = book == nil ? words("Open a File or Folder", "打开文件或文件夹") : words("Open a Folder", "打开文件夹")
         if let book {
             panel.message = words("Choose the new folder for “\(book.name)”.", "请选择《\(book.name)》的新位置。")
-        } else {
-            panel.message = words("Choose a manuscript folder or a Markdown file.", "选择书稿文件夹或单篇 Markdown 文件。")
         }
         panel.prompt = words("Open", "打开")
         panel.canChooseFiles = book == nil
         if book == nil {
-            panel.allowedContentTypes = [.folder] + ["md", "markdown"].compactMap { UTType(filenameExtension: $0) }
+            panel.allowedContentTypes = ReaderSelection.contentTypes
         }
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        if let manuscript, !isUsingSample { panel.directoryURL = manuscript.deletingLastPathComponent() }
+        if let url = standalone?.url ?? epub?.source ?? (isUsingSample ? nil : manuscript) {
+            panel.directoryURL = url.deletingLastPathComponent()
+        }
         return panel.runModal() == .OK ? panel.url : nil
     }
 
@@ -852,6 +915,7 @@ private final class Workspace: ObservableObject {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url, confirmLeavingEditor() else { return }
         perform(words("Creating your manuscript…", "正在创建书稿…")) {
+            guard await self.readerActions.finishInlineEditing() else { return }
             let firstChapter = try await self.engine.createManuscript(at: destination, fromSample: fromSample)
             try await self.loadManuscript(destination, selecting: firstChapter.lastPathComponent, editing: true)
         }
@@ -1052,7 +1116,7 @@ private final class Workspace: ObservableObject {
 
     func finishBeforeQuitting(_ action: @escaping () -> Void) {
         let finish: () -> Void = {
-            if self.showsProjectFiles, let folder = self.folder {
+            if self.showsFileDocument, let folder = self.folder {
                 folder.finishReading(action)
                 return
             }
@@ -1082,7 +1146,8 @@ private final class Workspace: ObservableObject {
 
     func confirmWindowClose() async -> Bool {
         guard !isApplyingProjectChanges else { return false }
-        if hasActiveMarkdownEditor, let folder {
+        guard await readerActions.finishInlineEditing() else { return false }
+        if showsFileDocument, let folder, folder.markdownDraft != nil {
             guard await folder.synchronizeActiveEditor(), self.folder === folder else {
                 if self.folder === folder, !folder.isComposingMarkdown {
                     folder.issue = words("The editor couldn’t finish syncing. Try closing again.",
@@ -1105,7 +1170,7 @@ private final class Workspace: ObservableObject {
                                 selecting file: String? = nil, editing: Bool = false) async throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
         guard FolderIdentity(root) != nil else { throw DesktopError.unreadableManuscript }
-        await self.saveCurrentPosition()
+        guard await self.saveCurrentPosition() else { return }
         try Task.checkCancellation()
         if manuscript != root { resetPublicationRoutes() }
         self.clearWorkspace()
@@ -1117,7 +1182,7 @@ private final class Workspace: ObservableObject {
         self.readingPosition = book.position ?? recent?.position
         self.recentBooks = self.history.books
         self.manuscript = root
-        self.showsProjectFiles = true
+        self.showsFileDocument = true
         let autosave = UserDefaults.standard.object(forKey: MarkdownDraft.autosavePreference) as? Bool ?? true
         let folder = FolderSession(root: root, state: book.folder ?? recent?.folder, executable: Self.engineURL,
                                    autosaveEnabled: autosave) { [weak self] state in
@@ -1130,15 +1195,16 @@ private final class Workspace: ObservableObject {
         folder.start { [weak self, weak folder] snapshot in
             guard let self, let folder, self.folder === folder else { return }
             if let file {
-                folder.preferFiles(true)
+                self.showsFileSidebar = true
                 if let item = snapshot.item(at: file) {
                     folder.openFile(item, editing: editing)
                 } else {
                     folder.issue = words("The selected file is unavailable.", "所选文件已不可用。")
                 }
-            } else if snapshot.bookCandidate == .book, folder.state.prefersFiles != true {
+            } else if snapshot.bookCandidate == .book {
                 self.prepareProjectBook(folder)
             } else {
+                self.showsFileSidebar = true
                 if snapshot.bookCandidate == .multilingual {
                     folder.issue = words("Choose the folder for the language you want to read.",
                                          "这是多语言书稿。请打开要阅读的语言文件夹。")
@@ -1146,28 +1212,37 @@ private final class Workspace: ObservableObject {
                 if snapshot.bookCandidate == .none, book.folder == nil, let position = book.position {
                     folder.adaptLegacyPosition(position)
                 }
-                folder.restoreFile()
+                self.restoreProjectFile(folder)
             }
         }
     }
 
-    func showProjectFiles() {
-        guard canShowProjectFiles, let folder else { return }
-        if showsProjectFiles {
-            showsKnowledgeMap = false
-            return
+    private func restoreProjectFile(_ folder: FolderSession) {
+        folder.restoreFile()
+        guard folder.selected == nil, folder.state.file == nil, let files = folder.snapshot?.files else { return }
+        let readme = files.first { $0.relativePath.lowercased() == "readme.md" }
+        if let file = readme ?? files.first(where: { [.markdown, .pdf, .text, .table].contains($0.kind) }) {
+            folder.openFile(file)
         }
-        enterProjectFiles(folder)
+    }
+
+    func toggleProjectSidebar() {
+        guard canToggleProjectSidebar else { return }
+        showsFileSidebar.toggle()
+    }
+
+    func revealProjectSidebar() {
+        showsFileSidebar = true
     }
 
     func toggleMarkdownMode() {
         guard canToggleMarkdownMode, let folder else { return }
         if showsMarkdownSource {
             folder.showMarkdownPreview()
-        } else if showsProjectFiles {
+        } else if showsFileDocument {
             folder.beginEditingMarkdown()
         } else {
-            enterProjectFiles(folder, editing: true, sourceMode: false)
+            enterProjectFiles(folder, editing: true, sourceMode: true)
         }
     }
 
@@ -1192,7 +1267,7 @@ private final class Workspace: ObservableObject {
             } else {
                 source = item
             }
-            if !showsKnowledgeMap { await saveCurrentPosition() }
+            if !showsKnowledgeMap, !(await saveCurrentPosition()) { return }
             guard self.folder === folder else { return }
             if editing, source?.kind != .markdown {
                 showsMissingMarkdownSource = true
@@ -1205,8 +1280,7 @@ private final class Workspace: ObservableObject {
             } else {
                 folder.restoreFile()
             }
-            folder.preferFiles(true)
-            showsProjectFiles = true
+            showsFileDocument = true
             showsKnowledgeMap = false
             if refreshBookAfterOpen {
                 invalidateProjectBook()
@@ -1218,10 +1292,9 @@ private final class Workspace: ObservableObject {
     private func openWorkspaceFile(_ item: FolderProjectItem, hit: FolderSearchHit? = nil, editing: Bool = false,
                                    sourceMode: Bool? = nil, refreshBookAfterOpen: Bool = false) {
         guard let folder else { return }
-        if showsProjectFiles {
+        if showsFileDocument {
             guard folder.openFile(item, hit: hit, editing: editing, sourceMode: sourceMode) else { return }
             cancelBookPreparation()
-            folder.preferFiles(true)
             showsKnowledgeMap = false
             if refreshBookAfterOpen {
                 invalidateProjectBook()
@@ -1234,13 +1307,28 @@ private final class Workspace: ObservableObject {
     }
 
     func openProjectFile(_ item: FolderProjectItem, hit: FolderSearchHit? = nil) {
-        guard showsProjectFiles, !isChangingProjectView else { return }
+        guard canSwitchProjectViews else { return }
+        if hit == nil, folder?.isChapterDirty(item.id) != true, let position = bookChapters[item.relativePath] {
+            if projectView == .files, folder?.selected?.id == item.id { return }
+            if !canUseReader || readingSource != item.relativePath {
+                openIndexedChapter(position)
+            }
+            return
+        }
         openWorkspaceFile(item, hit: hit)
+    }
+
+    func createProjectMarkdown() {
+        guard canSwitchProjectViews, let folder else { return }
+        Task { [self] in
+            guard await saveCurrentPosition(), self.folder === folder else { return }
+            folder.createMarkdown { [weak self] item in self?.openWorkspaceFile(item, editing: true) }
+        }
     }
 
     func showProjectBook() {
         guard canShowProjectBook else { return }
-        if !showsProjectFiles {
+        if !showsFileDocument {
             showsKnowledgeMap = false
             return
         }
@@ -1251,13 +1339,12 @@ private final class Workspace: ObservableObject {
             if !showsKnowledgeMap, !(await folder.flushAutosave()) { return }
             guard self.folder === folder, !folder.isComposingMarkdown else { return }
             showsKnowledgeMap = false
-            folder.preferFiles(false)
-            if preview == nil {
+            if preview == nil || previewNeedsRefresh {
                 prepareProjectBook(folder)
             } else {
                 await folder.checkpoint()
                 guard self.folder === folder else { return }
-                showsProjectFiles = false
+                showsFileDocument = false
             }
         }
     }
@@ -1275,15 +1362,40 @@ private final class Workspace: ObservableObject {
                 guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
                 await folder.checkpoint()
                 guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
+                let index = await Task.detached(priority: .utility) { QuickOpenResult.chapters(in: rendered) }.value
+                guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
+                bookSources.removeAll()
+                bookChapters.removeAll()
+                for entry in index {
+                    guard let chapter = entry.f, let source = entry.s else { continue }
+                    bookSources[chapter] = source
+                    if bookChapters[source] == nil {
+                        bookChapters[source] = ReadingPosition(chapter: chapter, anchor: nil, offset: 0,
+                                                               chapterTitle: entry.t, sectionTitle: nil)
+                    }
+                }
+                readingSource = readingPosition.flatMap { self.bookSources[$0.chapter] }
+                if let preview { removePreview(preview) }
+                if let snapshot = folder.snapshot {
+                    inlineEdits = ReaderInlineEditSession(root: folder.root, snapshot: snapshot,
+                                                          autosaveEnabled: folder.autosaveEnabled) { [weak self, weak folder] _ in
+                        guard let self, let folder, self.folder === folder else { return }
+                        self.previewNeedsRefresh = true
+                        folder.refreshIndex()
+                        self.resetKnowledgeMap()
+                    }
+                }
                 preview = rendered
-                showsProjectFiles = false
+                previewNeedsRefresh = false
+                showsFileDocument = false
                 folder.isOpeningBook = false
             } catch {
                 guard !Task.isCancelled, self.folder === folder else { return }
                 folder.isOpeningBook = false
                 folder.issue = words("The book outline couldn’t be loaded. You can still open the original files.",
                                      "无法加载图书目录。仍可打开原始文件。")
-                folder.restoreFile()
+                showsFileSidebar = true
+                restoreProjectFile(folder)
             }
         }
     }
@@ -1300,7 +1412,7 @@ private final class Workspace: ObservableObject {
         let rendered = try await engine.makePreview(book: manuscript)
         var installed = false
         defer { if !installed { removePreview(rendered) } }
-        await saveCurrentPosition()
+        guard await saveCurrentPosition() else { return }
         try Task.checkCancellation()
         resetPublicationRoutes()
         clearWorkspace()
@@ -1328,10 +1440,17 @@ private final class Workspace: ObservableObject {
         folderChanges = nil
         folder = nil
         showsKnowledgeMap = false
-        showsProjectFiles = false
+        showsFileDocument = false
+        showsFileSidebar = false
+        standalone = nil
+        epub = nil
+        inlineEdits = nil
+        previewNeedsRefresh = false
         if let preview { removePreview(preview) }
         preview = nil
         readingSource = nil
+        bookSources.removeAll()
+        bookChapters.removeAll()
         previousReadingPosition = nil
         readerNotes = []
         readerNoteDraft = nil
@@ -1340,10 +1459,12 @@ private final class Workspace: ObservableObject {
     }
 
     private func invalidateProjectBook() {
-        cancelBookPreparation()
-        if let preview {
-            removePreview(preview)
-            self.preview = nil
+        if !showsFileDocument {
+            previewNeedsRefresh = true
+        } else {
+            cancelBookPreparation()
+            if let preview { removePreview(preview) }
+            preview = nil
         }
         resetKnowledgeMap()
         if showsKnowledgeMap { retryKnowledgeMap() }
@@ -1455,7 +1576,8 @@ private final class Workspace: ObservableObject {
 
     @discardableResult
     private func saveCurrentPosition() async -> Bool {
-        if showsProjectFiles, let folder {
+        guard await readerActions.finishInlineEditing() else { return false }
+        if showsFileDocument, let folder {
             if !showsKnowledgeMap, !(await folder.flushAutosave()) { return false }
             await folder.checkpoint()
             return true
@@ -1627,6 +1749,8 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
 
     let canChooseBook: Bool
     let canReloadManuscript: Bool
+    let canUseEPUBReader: Bool
+    let canFindInStandalone: Bool
     let canExport: Bool
     let canUseReader: Bool
     let canFindInMarkdown: Bool
@@ -1637,7 +1761,9 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canUseBookmarks: Bool
     let showsBookmarks: Bool
     let canReturnToReadingPosition: Bool
-    let canShowProjectFiles: Bool
+    let canToggleProjectSidebar: Bool
+    let showsFileSidebar: Bool
+    let showsKnowledgeMap: Bool
     let canShowProjectBook: Bool
     let canToggleMarkdownMode: Bool
     let showsMarkdownSource: Bool
@@ -1669,7 +1795,7 @@ private struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            projectContent
+            projectWorkspace
             if let tool = workspace.publishReturn {
                 Divider()
                 Button(words("Return to \(tool.title)", "返回\(tool.title)")) { workspace.showPublishTool(tool) }
@@ -1683,7 +1809,7 @@ private struct WorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.vertical, 8)
             }
-            if workspace.manuscript != nil,
+            if workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil,
                workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
                 Divider()
                 notice.padding(.horizontal, 20).padding(.vertical, 13)
@@ -1694,7 +1820,11 @@ private struct WorkspaceView: View {
         .background(WorkspaceWindowCloseGuard(needsCloseCheck: workspace.isApplyingProjectChanges || workspace.folder?.hasUnsavedMarkdown == true ||
                                               workspace.hasActiveMarkdownEditor,
                                               confirmClose: workspace.confirmWindowClose).allowsHitTesting(false))
-        .onChange(of: markdownAutosave) { workspace.folder?.setAutosaveEnabled($0) }
+        .onChange(of: markdownAutosave) { enabled in
+            workspace.folder?.setAutosaveEnabled(enabled)
+            workspace.readerActions.setInlineAutosave(enabled)
+            workspace.inlineEdits?.setAutosave(enabled)
+        }
         .preferredColorScheme(appearance.colorScheme)
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
         .toolbar { readerToolbar }
@@ -1722,7 +1852,7 @@ private struct WorkspaceView: View {
         }
         .alert(words("No Markdown Source for This Page", "当前页面没有 Markdown 源文件"),
                isPresented: $workspace.showsMissingMarkdownSource) {
-            Button(words("Open Project Files", "打开项目文件"), action: workspace.showProjectFiles)
+            Button(words("Show Project Sidebar", "显示项目侧栏"), action: workspace.revealProjectSidebar)
             Button(words("OK", "好"), role: .cancel) {}
         } message: {
             Text(words("Choose a chapter or select a Markdown file in Project Files.",
@@ -1737,18 +1867,37 @@ private struct WorkspaceView: View {
         }
     }
 
+    private var projectWorkspace: some View {
+        HSplitView {
+            if workspace.showsFileSidebar, let folder = workspace.folder {
+                FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
+                                  isIndexing: folder.isIndexing, issue: folder.issue,
+                                  selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
+                                  openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
+                                  canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
+                                  moveFile: moveProjectFile)
+                    .id(folder.root)
+            }
+            projectContent
+                .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
     @ViewBuilder
     private var projectContent: some View {
-        if workspace.showsKnowledgeMap {
+        if let document = workspace.standalone {
+            StandaloneReaderView(document: document, actions: workspace.standaloneActions)
+                .id(workspace.standaloneRevision)
+        } else if let book = workspace.epub {
+            EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
+        } else if workspace.showsKnowledgeMap {
             KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
                              openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
                              semanticAnalysis: workspace.graphSemanticAnalysis,
                              currentDocument: workspace.knowledgeMapCurrentDocument)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if workspace.showsProjectFiles, let folder = workspace.folder {
-            FolderWorkspaceView(folder: folder, openFile: workspace.openProjectFile,
-                                createManuscript: workspace.createManuscript,
-                                moveFile: moveProjectFile)
+        } else if workspace.showsFileDocument, let folder = workspace.folder {
+            FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript)
                 .id(folder.root)
         } else if let preview = workspace.preview {
             readingWorkspace(preview)
@@ -1768,14 +1917,19 @@ private struct WorkspaceView: View {
     private var readerMenuState: ReaderMenuState {
         ReaderMenuState(
             canChooseBook: workspace.canChooseBook,
-            canReloadManuscript: workspace.canChooseBook && workspace.manuscript != nil && !workspace.isUsingSample,
+            canReloadManuscript: workspace.canChooseBook && !workspace.isUsingSample &&
+                (workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil),
+            canUseEPUBReader: workspace.epub != nil,
+            canFindInStandalone: workspace.standalone != nil,
             canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
             canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
             canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
-            canShowProjectFiles: workspace.canShowProjectFiles,
+            canToggleProjectSidebar: workspace.canToggleProjectSidebar,
+            showsFileSidebar: workspace.showsFileSidebar,
+            showsKnowledgeMap: workspace.showsKnowledgeMap,
             canShowProjectBook: workspace.canShowProjectBook,
             canToggleMarkdownMode: workspace.canToggleMarkdownMode,
             showsMarkdownSource: workspace.showsMarkdownSource,
@@ -1836,7 +1990,7 @@ private struct WorkspaceView: View {
             HStack(spacing: 0) {
                 LocalBookReader(directory: preview, actions: workspace.readerActions,
                                 position: workspace.readingPosition, notes: workspace.readerNotes,
-                                onEdit: editText,
+                                onEdit: editText, inlineEdits: workspace.inlineEdits,
                                 onPositionChange: { workspace.rememberPosition($0, in: preview) })
                     .id(preview)
                     .overlay(alignment: .bottom) { bookmarkFeedbackView }
@@ -1880,115 +2034,108 @@ private struct WorkspaceView: View {
 
     @ToolbarContentBuilder
     private var readerToolbar: some ToolbarContent {
-        if workspace.manuscript != nil {
-            ToolbarItemGroup(placement: .navigation) {
-                Button(action: workspace.chooseManuscript) {
-                    Label(words("Open…", "打开…"), systemImage: "folder")
-                }
-                .help(words("Open a folder or Markdown file…", "打开文件夹或 Markdown 文件…"))
-                .disabled(!workspace.canChooseBook)
-
-                Button(words("Quick Open", "快速打开"), action: workspace.showQuickOpen)
-                .help(words("Open files, sections, or text matches (⌘P)", "打开文件、小节或正文搜索结果（⌘P）"))
-                .disabled(!workspace.canShowQuickOpen)
-
-                Picker(words("Project View", "项目视图"), selection: Binding(
-                    get: { workspace.projectView },
-                    set: workspace.selectProjectView
-                )) {
-                    ForEach(workspace.projectViews, id: \.self) { view in
-                        Text(view.title).tag(view)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(!workspace.canSwitchProjectViews)
-
-                if workspace.canUseReader {
-                    Button(action: workspace.readerActions.toggleContents) {
-                        Label(words("Toggle Contents", "切换目录"), systemImage: "sidebar.left")
-                    }
-                    .help(words("Show or hide the table of contents", "显示或隐藏目录"))
-                }
-
-                if workspace.canUseReader && workspace.previousReadingPosition != nil {
-                    Button(action: workspace.returnToPreviousReadingPosition) {
-                        Label(words("Return to Reading Position", "返回刚才的位置"), systemImage: "arrow.left")
-                    }
-                    .help(words("Return to the previous passage", "返回跳转前的阅读位置"))
-                    .disabled(!workspace.canUseBookmarks)
-                }
-            }
-
-        }
         if workspace.folder != nil {
+            ToolbarItem(placement: .navigation) {
+                let title = workspace.showsFileSidebar
+                    ? words("Hide Project Sidebar", "隐藏项目侧栏") : words("Show Project Sidebar", "显示项目侧栏")
+                Button(action: workspace.toggleProjectSidebar) {
+                    Label(title, systemImage: "sidebar.left").labelStyle(.iconOnly)
+                }
+                .help(title)
+            }
+        }
+        if let title = workspace.standalone?.title ?? workspace.epub?.title {
+            ToolbarItem(placement: .principal) {
+                Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
+            }
+        }
+        let hasFind = workspace.canUseReader || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil
+        if hasFind || workspace.canShowQuickOpen {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    if hasFind { workspace.findInDocument() }
+                    else { workspace.showQuickOpen() }
+                } label: {
+                    Label(hasFind ? words("Find", "查找") : words("Quick Open", "快速打开"),
+                          systemImage: hasFind ? "magnifyingglass" : "doc.text.magnifyingglass").labelStyle(.iconOnly)
+                }
+                .help(hasFind ? words("Find (⌘F)", "查找（⌘F）") : words("Quick Open (⌘P)", "快速打开（⌘P）"))
+            }
+        }
+        if let epub = workspace.epub {
+            ToolbarItem(placement: .navigation) {
+                Button(action: workspace.epubActions.toggleContents) {
+                    Label(words("Table of Contents", "图书目录"), systemImage: "sidebar.left").labelStyle(.iconOnly)
+                }
+                .help(words("Table of Contents", "图书目录"))
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: workspace.epubActions.previousChapter) {
+                    Label(words("Previous Chapter", "上一章"), systemImage: epub.rightToLeft ? "chevron.right" : "chevron.left")
+                        .labelStyle(.iconOnly)
+                }
+                .disabled(!workspace.epubActions.canGoBack)
+                .help(words("Previous Chapter", "上一章"))
+                Button(action: workspace.epubActions.nextChapter) {
+                    Label(words("Next Chapter", "下一章"), systemImage: epub.rightToLeft ? "chevron.left" : "chevron.right")
+                        .labelStyle(.iconOnly)
+                }
+                .disabled(!workspace.epubActions.canGoForward)
+                .help(words("Next Chapter", "下一章"))
+            }
+        }
+        if workspace.manuscript != nil {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
-                        .disabled(!workspace.canCheckPublication)
-                    Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
-                        .disabled(!workspace.canSetUpPages)
-                    Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
-                        .disabled(!workspace.canOrganizeProject)
-                    Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
-                        .disabled(!workspace.canOrganizeNotes)
+                    if workspace.canShowProjectBook {
+                        Button(words("Return to Book", "返回图书"), action: workspace.showProjectBook)
+                    }
+                    if workspace.canUseReader {
+                        Button(words("Table of Contents", "图书目录"), action: workspace.readerActions.toggleContents)
+                        if workspace.canToggleMarkdownMode {
+                            Button(words("Edit Chapter Source", "编辑章节源码"), action: workspace.toggleMarkdownMode)
+                        }
+                        Button(words("Add Bookmark", "添加书签"), action: workspace.addBookmark)
+                            .disabled(!workspace.canUseBookmarks)
+                        Button(workspace.showsBookmarks ? words("Hide Bookmarks", "隐藏书签") :
+                               words("Show Bookmarks", "显示书签"), action: workspace.toggleBookmarks)
+                        Button(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记") :
+                               words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
+                        if workspace.previousReadingPosition != nil {
+                            Button(words("Return to Reading Position", "返回刚才的位置"),
+                                   action: workspace.returnToPreviousReadingPosition)
+                                .disabled(!workspace.canUseBookmarks)
+                        }
+                    }
+                    if workspace.canShowQuickOpen {
+                        Button(words("Quick Open…", "快速打开…"), action: workspace.showQuickOpen)
+                    }
+                    if workspace.canShowKnowledgeMap || workspace.showsKnowledgeMap {
+                        Button(workspace.showsKnowledgeMap ? words("Close Graph", "关闭图谱") :
+                               words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
+                    }
+                    if workspace.hasExportSelection || workspace.folder != nil {
+                        Divider()
+                        if workspace.hasExportSelection {
+                            Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
+                                .disabled(!workspace.canExport)
+                        }
+                        if workspace.folder != nil {
+                            Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
+                                .disabled(!workspace.canOrganizeNotes)
+                            Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
+                                .disabled(!workspace.canCheckPublication)
+                            Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
+                                .disabled(!workspace.canSetUpPages)
+                            Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
+                                .disabled(!workspace.canOrganizeProject)
+                        }
+                    }
                 } label: {
-                    Label(words("Publication and Organization", "发布与整理"), systemImage: "checkmark.seal")
+                    Label(words("More", "更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                 }
-                .help(words("Check publication, preview outline changes, or organize notes", "运行发布检查、预览目录调整或整理笔记"))
-            }
-        }
-        if workspace.preview != nil && workspace.projectView == .reading {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: workspace.readerActions.findInBook) {
-                    Label(words("Find in Book…", "搜索全书…"), systemImage: "magnifyingglass")
-                }
-                .help(words("Find in Book (⌘F)", "搜索全书（⌘F）"))
-
-                Button(action: workspace.toggleReaderNotes) {
-                    Label(words("Reading Notes", "阅读笔记"), systemImage: "note.text")
-                }
-                .accessibilityLabel(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记")
-                                    : words("Show Reading Notes", "显示阅读笔记"))
-                .help(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记")
-                      : words("Show Reading Notes", "显示阅读笔记"))
-                .disabled(!workspace.canUseReader)
-
-                Button(action: workspace.addBookmark) {
-                    Label(words("Add Bookmark", "添加书签"), systemImage: "bookmark")
-                }
-                .help(words("Add Bookmark (⌘D)", "添加书签（⌘D）"))
-                .disabled(!workspace.canUseBookmarks)
-
-                Button(action: workspace.toggleBookmarks) {
-                    Label(words("Bookmarks", "书签"), systemImage: "sidebar.right")
-                }
-                .accessibilityLabel(workspace.showsBookmarks ? words("Hide Bookmarks", "隐藏书签")
-                                    : words("Show Bookmarks", "显示书签"))
-                .help(workspace.showsBookmarks ? words("Hide Bookmarks (⌥⌘B)", "隐藏书签（⌥⌘B）")
-                      : words("Show Bookmarks (⌥⌘B)", "显示书签（⌥⌘B）"))
-
-            }
-        }
-        if workspace.canFindInPDF {
-            ToolbarItem(placement: .primaryAction) {
-                Button { workspace.pdfSearch?.open() } label: {
-                    Label(words("Find in PDF…", "在 PDF 中查找…"), systemImage: "magnifyingglass")
-                }
-                .help(words("Find in PDF (⌘F)", "在 PDF 中查找（⌘F）"))
-            }
-        }
-        if workspace.hasExportSelection {
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: { workspace.chooseExportFormat(defaultExportFormat) }) {
-                    Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
-                        .labelStyle(.titleAndIcon)
-                }
-                .help(workspace.folder?.hasUnsavedMarkdown == true
-                      ? words("Save all chapters before exporting (⌥⌘S)", "导出前请保存全部章节（⌥⌘S）")
-                      : words("Choose what to export", "选择要导出的内容"))
-                .disabled(!workspace.canExport)
+                .menuIndicator(.hidden)
+                .help(words("More actions", "更多操作"))
             }
         }
     }
@@ -2120,8 +2267,8 @@ private struct WorkspaceView: View {
                         }
                     } else {
                         heading(words("Write and Publish Markdown", "写作与发布"))
-                        Text(words("Open a folder or Markdown file, or start a manuscript with a blank chapter.",
-                                   "打开文件夹或 Markdown 文件，也可以从一个空白章节开始写作。"))
+                        Text(words("Open a Markdown project, PDF, text file, HTML site, or EPUB.",
+                                   "打开 Markdown 项目、PDF、纯文本、HTML 站点或 EPUB。"))
                             .foregroundStyle(.primary.opacity(0.78))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2347,7 +2494,9 @@ private struct ReaderCommands: Commands {
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     private var findTitle: String {
-        if menuState?.canFindInMarkdown == true { return words("Find in Document…", "在文稿中查找…") }
+        if menuState?.canFindInMarkdown == true || menuState?.canFindInStandalone == true || menuState?.canUseEPUBReader == true {
+            return words("Find in Document…", "在文档中查找…")
+        }
         if menuState?.canFindInPDF == true { return words("Find in PDF…", "在 PDF 中查找…") }
         return words("Find in Book…", "搜索全书…")
     }
@@ -2370,7 +2519,7 @@ private struct ReaderCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(menuState?.canChooseBook != true)
 
-            Button(words("Reload Manuscript", "重新载入书稿"), action: workspace.reloadManuscript)
+            Button(words("Reload", "重新载入"), action: workspace.reloadManuscript)
                 .keyboardShortcut("r")
                 .disabled(menuState?.canReloadManuscript != true)
 
@@ -2430,13 +2579,10 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(after: .pasteboard) {
-            Button(findTitle) {
-                if workspace.canFindInMarkdown { workspace.findInMarkdown(.showFindInterface) }
-                else if workspace.canFindInPDF { workspace.pdfSearch?.open() }
-                else { workspace.readerActions.findInBook() }
-            }
+            Button(findTitle, action: workspace.findInDocument)
                 .keyboardShortcut("f")
-                .disabled(menuState?.canUseReader != true && !canNavigateFindResults)
+                .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBReader != true &&
+                          menuState?.canFindInStandalone != true && !canNavigateFindResults)
 
             Button(words("Find Next", "查找下一处")) {
                 if workspace.canFindInMarkdown { workspace.findInMarkdown(.nextMatch) }
@@ -2461,22 +2607,26 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(after: .sidebar) {
-            Button(words("Reading", "阅读")) { workspace.showProjectBook() }
+            Button(words("Return to Book", "返回图书")) { workspace.showProjectBook() }
                 .disabled(menuState?.canShowProjectBook != true)
 
-            Button(words("Project Files", "项目文件")) { workspace.showProjectFiles() }
-                .disabled(menuState?.canShowProjectFiles != true)
+            Button(menuState?.showsFileSidebar == true ? words("Hide Project Sidebar", "隐藏项目侧栏") :
+                   words("Show Project Sidebar", "显示项目侧栏"), action: workspace.toggleProjectSidebar)
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(menuState?.canToggleProjectSidebar != true)
 
-            Button(menuState?.showsMarkdownSource == true || menuState?.canUseReader == true
+            Button(menuState?.showsMarkdownSource == true
                    ? words("Open Live Preview", "打开实时预览") : words("Show Markdown Source", "显示 Markdown 源码")) {
                 workspace.toggleMarkdownMode()
             }
                 .keyboardShortcut("e")
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
-            Button(words("Toggle Contents", "切换目录")) { workspace.readerActions.toggleContents() }
-                .keyboardShortcut("s", modifiers: [.command, .option])
-                .disabled(menuState?.canUseReader != true)
+            Button(words("Table of Contents", "图书目录")) {
+                if workspace.epub != nil { workspace.epubActions.toggleContents() }
+                else { workspace.readerActions.toggleContents() }
+            }
+            .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBReader != true)
 
             Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
                 .keyboardShortcut("d")
@@ -2488,9 +2638,10 @@ private struct ReaderCommands: Commands {
             .keyboardShortcut("b", modifiers: [.command, .option])
             .disabled(menuState?.canUseReader != true)
 
-            Button(words("Graph", "图谱")) { workspace.showKnowledgeMap() }
+            Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :
+                   words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
                 .keyboardShortcut("g", modifiers: [.command, .option])
-                .disabled(menuState?.canShowKnowledgeMap != true)
+                .disabled(menuState?.canShowKnowledgeMap != true && menuState?.showsKnowledgeMap != true)
 
             Button(words("Return to Reading Position", "返回刚才的位置")) {
                 workspace.returnToPreviousReadingPosition()

@@ -216,6 +216,19 @@ final class DesktopExport {
         return folder
     }
 
+    func prepareEPUB(_ source: URL, in folder: URL, extractingTo directory: URL) async throws -> Data {
+        let metadata = folder.appendingPathComponent("epub.json")
+        try Data().write(to: metadata)
+        let output = try FileHandle(forWritingTo: metadata)
+        defer { try? output.close() }
+        try await withTaskCancellationHandler {
+            try await run(["desktop-epub", "--", source.path, directory.path], in: folder, standardOutput: output)
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+        return try Data(contentsOf: metadata)
+    }
+
     func makeSample(in folder: URL) async throws -> URL {
         let book = folder.appendingPathComponent("Sample Book", isDirectory: true)
         try await run(["quickstart", book.path, "--lang", words("en-US", "zh-CN")], in: folder)

@@ -44,6 +44,7 @@ struct AuthorWorkflows {
         let blankPreview = try await engine.makePreview(book: blank)
         defer { try? files.removeItem(at: blankPreview.deletingLastPathComponent()) }
         precondition(files.fileExists(atPath: blankPreview.appendingPathComponent("chapter.html").path))
+        precondition(QuickOpenResult.chapters(in: blankPreview).contains { $0.f == "chapter.html" && $0.s == "chapter.md" })
         try "Edited manually".write(to: first, atomically: true, encoding: .utf8)
         do {
             _ = try await engine.createManuscript(at: manuscript)
@@ -239,9 +240,9 @@ struct AuthorWorkflows {
         let snapshot = try FolderProjectSnapshot.scan(in: folder)
         let index = try FolderProjectIndex.build(for: snapshot)
         let chapters: [QuickOpenResult.BookEntry] = [
-            .init(t: "Database Systems", f: "intro.html", i: nil, h: nil),
-            .init(t: "连接池", f: nil, i: 0, h: "pool"),
-            .init(t: "连接池", f: nil, i: 99, h: "invalid"),
+            .init(t: "Database Systems", f: "intro.html", s: "intro.md", i: nil, h: nil),
+            .init(t: "连接池", f: nil, s: nil, i: 0, h: "pool"),
+            .init(t: "连接池", f: nil, s: nil, i: 99, h: "invalid"),
         ]
         let names = QuickOpenResult.search("resume", files: snapshot.files, index: index,
                                            chapters: chapters, currentFile: nil)

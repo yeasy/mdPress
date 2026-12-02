@@ -44,14 +44,24 @@ type chapterParser struct {
 // when the caller has not loaded a theme (validate); the code theme then falls
 // back to the configured one, which only affects highlighting colors.
 func newChapterParser(cfg *config.BookConfig, thm *theme.Theme, logger *slog.Logger) *chapterParser {
+	return newChapterParserWithReaderRanges(cfg, thm, logger, false)
+}
+
+func newChapterParserWithReaderRanges(cfg *config.BookConfig, thm *theme.Theme, logger *slog.Logger, readerRanges bool) *chapterParser {
 	codeTheme := chapterCodeTheme(cfg, thm)
 	if logger == nil {
 		logger = slog.Default()
 	}
+	options := markdownParserOptions(cfg, codeTheme)
+	cacheKey := parserVariantKey(cfg, codeTheme)
+	if readerRanges {
+		options = append(options, markdown.WithReaderEditRanges())
+		cacheKey += "|reader-ranges-v3"
+	}
 	return &chapterParser{
 		cfg:      cfg,
-		parser:   markdown.NewParser(markdownParserOptions(cfg, codeTheme)...),
-		cacheKey: parserVariantKey(cfg, codeTheme),
+		parser:   markdown.NewParser(options...),
+		cacheKey: cacheKey,
 		logger:   logger,
 	}
 }

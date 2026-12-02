@@ -127,6 +127,7 @@
   var desktopIndex = window.webkit && window.webkit.messageHandlers &&
     window.webkit.messageHandlers.mdpressSearchIndex;
   var localPreview = window.location.protocol === 'file:' && !desktopIndex;
+  var readingPreview = document.body.hasAttribute('data-reading-preview');
 
   /* siteRoot is the absolute URL of the site root, derived from the current
      page location and the page's site-relative path. All generated hrefs are
@@ -173,7 +174,7 @@
   } catch (e) {}
 
   function getInternalPageURL(href) {
-    if (!href || localPreview) return null;
+    if (!href || localPreview || readingPreview) return null;
     try {
       var url = new URL(href, window.location.href);
       if (url.origin !== window.location.origin) return null;
@@ -682,7 +683,7 @@
 
   function getClientNavigation(anchor) {
     // A disk preview can follow ordinary links, but cannot fetch chapter HTML.
-    if (!anchor || !anchor.href || localPreview) return null;
+    if (!anchor || !anchor.href || localPreview || readingPreview) return null;
     try {
       var url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return null;

@@ -409,8 +409,9 @@ func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shar
 	// memory proportional to (images x references).
 	imageOptions := fileRefChapterImageOptions()
 	result, err := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{
-		ImageOptions: &imageOptions,
-		Browser:      shared.PDFBrowser,
+		ImageOptions:     &imageOptions,
+		Browser:          shared.PDFBrowser,
+		ReaderEditRanges: buildReadingPreview && buildReadingFile == "",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("process chapters: %w", err)

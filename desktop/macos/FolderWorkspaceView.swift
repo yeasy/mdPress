@@ -3,21 +3,16 @@ import SwiftUI
 
 struct FolderWorkspaceView: View {
     @ObservedObject var folder: FolderSession
-    let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let createManuscript: () -> Void
-    let moveFile: ((FolderProjectItem) -> Void)?
     @ObservedObject private var editorActions: MarkdownEditorActions
     @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
     @SceneStorage("showsMarkdownOutline") private var showsOutline = false
 
-    init(folder: FolderSession, openFile: @escaping (FolderProjectItem, FolderSearchHit?) -> Void,
-         createManuscript: @escaping () -> Void, moveFile: ((FolderProjectItem) -> Void)? = nil) {
+    init(folder: FolderSession, createManuscript: @escaping () -> Void) {
         self.folder = folder
-        self.openFile = openFile
         self.createManuscript = createManuscript
-        self.moveFile = moveFile
         self.editorActions = folder.sourceActions
         self.liveActions = folder.liveActions
     }
@@ -28,52 +23,46 @@ struct FolderWorkspaceView: View {
     }
 
     var body: some View {
-        HSplitView {
-            FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
-                              isIndexing: folder.isIndexing, issue: folder.issue, selectedFile: folder.selected?.relativePath,
-                              openFile: openFile, createMarkdown: folder.createMarkdown,
-                              canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook, moveFile: moveFile)
-            VStack(spacing: 0) {
-                if !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
-                    documentBar
-                    Divider()
-                }
-                if let issue = folder.markdownEditorIssue {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Label(issue, systemImage: folder.hasDiskConflict ? "exclamationmark.circle" : "info.circle")
-                            .fixedSize(horizontal: false, vertical: true)
-                        if folder.hasActiveChanges {
-                            HStack {
-                                if folder.hasDiskConflict {
-                                    Button(words("Compare Versions…", "比较两个版本…"), action: folder.compareDiskChanges)
-                                }
-                                Button(words("Save Draft as a Copy…", "另存草稿副本…"), action: folder.saveDraftCopy)
+        VStack(spacing: 0) {
+            if !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
+                documentBar
+                Divider()
+            }
+            if let issue = folder.markdownEditorIssue {
+                VStack(alignment: .leading, spacing: 7) {
+                    Label(issue, systemImage: folder.hasDiskConflict ? "exclamationmark.circle" : "info.circle")
+                        .fixedSize(horizontal: false, vertical: true)
+                    if folder.hasActiveChanges {
+                        HStack {
+                            if folder.hasDiskConflict {
+                                Button(words("Compare Versions…", "比较两个版本…"), action: folder.compareDiskChanges)
                             }
-                            .controlSize(.small)
+                            Button(words("Save Draft as a Copy…", "另存草稿副本…"), action: folder.saveDraftCopy)
                         }
+                        .controlSize(.small)
                     }
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.quaternary.opacity(0.35))
-                    Divider()
                 }
-                HSplitView {
-                    Group {
-                        if let draft = folder.markdownDraft, let file = folder.selected?.relativePath {
-                            markdownEditor(draft, file: file).id(file)
-                        } else {
-                            content
-                        }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.quaternary.opacity(0.35))
+                Divider()
+            }
+            HSplitView {
+                Group {
+                    if let draft = folder.markdownDraft, let file = folder.selected?.relativePath {
+                        markdownEditor(draft, file: file).id(file)
+                    } else {
+                        content
                     }
-                    .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
-                    if showsOutline, folder.markdownDraft != nil {
-                        MarkdownOutlineView(outline: currentOutline, jump: jumpToHeading)
-                            .frame(minWidth: 145, idealWidth: 198, maxWidth: 290)
-                            .frame(maxHeight: .infinity)
-                            .disabled(folder.isComposingMarkdown)
-                    }
+                }
+                .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
+                if showsOutline, folder.markdownDraft != nil {
+                    MarkdownOutlineView(outline: currentOutline, jump: jumpToHeading)
+                        .frame(minWidth: 145, idealWidth: 198, maxWidth: 290)
+                        .frame(maxHeight: .infinity)
+                        .disabled(folder.isComposingMarkdown)
                 }
             }
         }
@@ -419,6 +408,12 @@ struct FolderWorkspaceView: View {
         case .none:
             if folder.isOpeningBook {
                 ProgressView(words("Preparing the chapter outline…", "正在打开图书目录…"))
+            } else if folder.snapshot == nil {
+                if let issue = folder.issue {
+                    message(words("Couldn’t open this folder", "无法打开文件夹"), icon: "exclamationmark.circle", detail: issue)
+                } else {
+                    ProgressView(words("Opening folder…", "正在打开文件夹…"))
+                }
             } else if folder.snapshot?.files.isEmpty == true {
                 VStack(spacing: 12) {
                     message(words("No files to show", "暂无文件"), icon: "folder",
