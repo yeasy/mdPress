@@ -311,6 +311,21 @@ struct FolderProjectIndex: Sendable {
         return Array(buckets.lazy.flatMap { $0 }.prefix(Self.resultLimit))
     }
 
+    func hit(at line: Int, in path: String) -> FolderSearchHit? {
+        guard line > 0, let body = entries.first(where: { $0.item.relativePath == path })?.contents else { return nil }
+        var start = body.startIndex
+        for _ in 1..<line {
+            guard start < body.endIndex else { return nil }
+            start = body.lineRange(for: start..<start).upperBound
+        }
+        guard start < body.endIndex else { return nil }
+        let bounds = body.lineRange(for: start..<start)
+        let line = body[bounds].drop(while: \.isWhitespace).prefix(180)
+        let content = line.prefix(while: { !$0.isNewline })
+        guard !content.isEmpty else { return nil }
+        return FolderSearchHit(text: String(content), before: "", after: "", range: NSRange(content.startIndex..<content.endIndex, in: body))
+    }
+
     private static func fold(_ value: String) -> String {
         value.folding(options: FolderSearchHit.options, locale: Locale.current)
     }

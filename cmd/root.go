@@ -175,6 +175,7 @@ Common commands:
 	// Register subcommands.
 	rootCmd.AddCommand(buildCmd)
 	rootCmd.AddCommand(projectGraphCmd)
+	rootCmd.AddCommand(desktopPublishCmd)
 	rootCmd.AddCommand(serveCmd)
 	rootCmd.AddCommand(initCmd)
 	rootCmd.AddCommand(quickstartCmd)

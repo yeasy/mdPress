@@ -44,6 +44,8 @@ type AddOutlineChapterRequest struct {
 	Before   string `json:"before,omitempty"`
 	AsChild  bool   `json:"asChild,omitempty"`
 	AtEnd    bool   `json:"atEnd,omitempty"`
+	// PreviewDigest binds an approved preview to the exact bytes to be saved.
+	PreviewDigest string `json:"previewDigest,omitempty"`
 }
 
 type outlineSource struct {
@@ -187,75 +189,12 @@ func readOutlineFile(root *os.Root, name string) ([]byte, os.FileInfo, error) {
 }
 
 func AddOutlineChapter(cfg *BookConfig, outlinePath string, req AddOutlineChapterRequest) error {
-	if req.AtEnd && (req.Before != "" || req.AsChild) || req.Revision == "" || req.File == "" || req.Before != "" && (req.After != "" || req.AsChild) || req.AsChild && req.After == "" {
-		return errors.New("select a file, a revision and one insertion position")
-	}
-	doc, err := readOutline(cfg, outlinePath)
+	doc, updated, err := prepareOutlineAddition(cfg, outlinePath, req)
 	if err != nil {
 		return err
 	}
-	if req.Revision != doc.Revision {
+	if req.PreviewDigest != "" && req.PreviewDigest != outlineDigest(updated) {
 		return ErrOutlineConflict
-	}
-	var found bool
-	for _, ch := range doc.Unlisted {
-		if ch.File == req.File {
-			found = true
-			if req.Title == "" {
-				req.Title = ch.Title
-			}
-			break
-		}
-	}
-	if !found {
-		return errors.New("the selected file is not an unlisted chapter")
-	}
-	req.Title = strings.TrimSpace(req.Title)
-	if req.Title == "" || strings.IndexFunc(req.Title, unicode.IsControl) >= 0 || len(req.Title) > 4096 || strings.IndexFunc(req.File, unicode.IsControl) >= 0 {
-		return errors.New("enter a single-line chapter title of up to 4096 bytes and a valid filename")
-	}
-
-	// The insertion offset and depth are also used to verify the actual
-	// document produced by each syntax before an existing file is touched.
-	anchor, insertion, depth := -1, 0, 0
-	if req.AtEnd {
-		req.After = ""
-		for i := len(doc.Chapters) - 1; i >= 0; i-- {
-			if doc.Chapters[i].Depth == 0 {
-				req.After = doc.Chapters[i].File
-				break
-			}
-		}
-	}
-	if target := req.After + req.Before; target != "" {
-		for i, ch := range doc.Chapters {
-			if ch.File == target {
-				anchor, insertion, depth = i, i, ch.Depth
-				break
-			}
-		}
-		if anchor < 0 {
-			return ErrOutlineConflict
-		}
-		if req.Before == "" {
-			insertion++
-			for insertion < len(doc.Chapters) && doc.Chapters[insertion].Depth > depth {
-				insertion++
-			}
-		}
-		if req.AsChild {
-			depth++
-		}
-	}
-	if depth > maxChapterNestingDepth {
-		return fmt.Errorf("chapter nesting exceeds %d", maxChapterNestingDepth)
-	}
-	updated, err := doc.insert(req, anchor, insertion)
-	if err != nil {
-		return err
-	}
-	if len(updated) > maxOutlineSize {
-		return errors.New("the resulting chapter list exceeds 10 MiB")
 	}
 	book, err := os.OpenRoot(cfg.BaseDir())
 	if err != nil {
@@ -284,6 +223,118 @@ func AddOutlineChapter(cfg *BookConfig, outlinePath string, req AddOutlineChapte
 		}
 		return f.Close()
 	})
+}
+
+type OutlineAdditionPreview struct {
+	FirstLine int    `json:"firstLine"`
+	Before    string `json:"before"`
+	After     string `json:"after"`
+	Digest    string `json:"digest"`
+}
+
+// PreviewOutlineAddition uses the same validated edit as AddOutlineChapter.
+// A caller can return the digest when applying the proposed bytes.
+func PreviewOutlineAddition(cfg *BookConfig, outlinePath string, req AddOutlineChapterRequest) (*OutlineAdditionPreview, error) {
+	doc, updated, err := prepareOutlineAddition(cfg, outlinePath, req)
+	if err != nil {
+		return nil, err
+	}
+	oldLines := bytes.SplitAfter(doc.raw, []byte{'\n'})
+	newLines := bytes.SplitAfter(updated, []byte{'\n'})
+	first := 0
+	for first < len(oldLines) && first < len(newLines) && bytes.Equal(oldLines[first], newLines[first]) {
+		first++
+	}
+	oldEnd, newEnd := len(oldLines), len(newLines)
+	for oldEnd > first && newEnd > first && bytes.Equal(oldLines[oldEnd-1], newLines[newEnd-1]) {
+		oldEnd--
+		newEnd--
+	}
+	before := bytes.Join(oldLines[first:oldEnd], nil)
+	after := bytes.Join(newLines[first:newEnd], nil)
+	if len(before)+len(after) > 64<<10 {
+		return nil, errors.New("the proposed edit is too large to review here; edit the chapter list directly")
+	}
+	return &OutlineAdditionPreview{FirstLine: first + 1, Before: string(before), After: string(after), Digest: outlineDigest(updated)}, nil
+}
+
+func outlineDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func prepareOutlineAddition(cfg *BookConfig, outlinePath string, req AddOutlineChapterRequest) (*outlineSource, []byte, error) {
+	if req.AtEnd && (req.Before != "" || req.AsChild) || req.Revision == "" || req.File == "" || req.Before != "" && (req.After != "" || req.AsChild) || req.AsChild && req.After == "" {
+		return nil, nil, errors.New("select a file, a revision and one insertion position")
+	}
+	doc, err := readOutline(cfg, outlinePath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if req.Revision != doc.Revision {
+		return nil, nil, ErrOutlineConflict
+	}
+	var found bool
+	for _, ch := range doc.Unlisted {
+		if ch.File == req.File {
+			found = true
+			if req.Title == "" {
+				req.Title = ch.Title
+			}
+			break
+		}
+	}
+	if !found {
+		return nil, nil, errors.New("the selected file is not an unlisted chapter")
+	}
+	req.Title = strings.TrimSpace(req.Title)
+	if req.Title == "" || strings.IndexFunc(req.Title, unicode.IsControl) >= 0 || len(req.Title) > 4096 || strings.IndexFunc(req.File, unicode.IsControl) >= 0 {
+		return nil, nil, errors.New("enter a single-line chapter title of up to 4096 bytes and a valid filename")
+	}
+
+	// The insertion offset and depth are also used to verify the actual
+	// document produced by each syntax before an existing file is touched.
+	anchor, insertion, depth := -1, 0, 0
+	if req.AtEnd {
+		req.After = ""
+		for i := len(doc.Chapters) - 1; i >= 0; i-- {
+			if doc.Chapters[i].Depth == 0 {
+				req.After = doc.Chapters[i].File
+				break
+			}
+		}
+	}
+	if target := req.After + req.Before; target != "" {
+		for i, ch := range doc.Chapters {
+			if ch.File == target {
+				anchor, insertion, depth = i, i, ch.Depth
+				break
+			}
+		}
+		if anchor < 0 {
+			return nil, nil, ErrOutlineConflict
+		}
+		if req.Before == "" {
+			insertion++
+			for insertion < len(doc.Chapters) && doc.Chapters[insertion].Depth > depth {
+				insertion++
+			}
+		}
+		if req.AsChild {
+			depth++
+		}
+	}
+	if depth > maxChapterNestingDepth {
+		return nil, nil, fmt.Errorf("chapter nesting exceeds %d", maxChapterNestingDepth)
+	}
+	updated, err := doc.insert(req, anchor, insertion)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(updated) > maxOutlineSize {
+		return nil, nil, errors.New("the resulting chapter list exceeds 10 MiB")
+	}
+	return doc, updated, nil
 }
 
 func (cfg *BookConfig) outlineRoot(path string) string {

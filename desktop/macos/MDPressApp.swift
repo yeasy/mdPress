@@ -121,6 +121,8 @@ private final class Workspace: ObservableObject {
     private var pendingCollection: ExportCollection?
     private(set) var exportedCollection = false
     @Published var choosingFormat = false
+    @Published var showsQuickOpen = false
+    @Published var publishTool: PublishTool?
     @Published private(set) var activity: String?
     @Published private(set) var problem: Problem?
     @Published private(set) var output: URL?
@@ -135,6 +137,7 @@ private final class Workspace: ObservableObject {
     @Published private(set) var knowledgeMapState: KnowledgeMapState = .loading
     @Published private(set) var previousReadingPosition: ReadingPosition?
 
+    let graphSemanticAnalysis = GraphSemanticAnalysis()
     private(set) var readingPosition: ReadingPosition?
     private var history = ReadingHistory()
     private var activeBookID: UUID?
@@ -160,12 +163,21 @@ private final class Workspace: ObservableObject {
     private var choosingDestination = false
     private var operationTask: Task<Void, Never>?
     private var whenFinished: (() -> Void)?
+    private var quickOpenTarget: (QuickOpenResult, Bool, URL?)?
+    private var publishSource: (String, Int?, URL)?
+    private var outlineChanged = false
 
     init() {
         recentBooks = history.books
     }
 
-    var canChooseBook: Bool { activity == nil && !choosingFormat && !isChangingProjectView }
+    var canChooseBook: Bool {
+        activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen && publishTool == nil
+    }
+    var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
+    var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
+    var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true }
+    var engineExecutable: URL { Self.engineURL }
     var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
     var selectedExportFile: String? {
         guard projectView == .files, let folder else { return nil }
@@ -178,7 +190,9 @@ private final class Workspace: ObservableObject {
     var exportName: String {
         selectedExportFile.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? manuscriptName
     }
-    var canUseReader: Bool { preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap }
+    var canUseReader: Bool {
+        preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen && publishTool == nil
+    }
     var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress }
     var hasBookView: Bool { folder.map { $0.snapshot?.bookCandidate == .book } ?? (preview != nil) }
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
@@ -201,6 +215,14 @@ private final class Workspace: ObservableObject {
         return showsProjectFiles ? .files : .reading
     }
 
+    var knowledgeMapCurrentDocument: String? {
+        if let folder {
+            if !showsProjectFiles { return readingSource }
+            return folder.selected?.kind == .markdown ? folder.selected?.relativePath : nil
+        }
+        return readingPosition?.chapter
+    }
+
     var projectViews: [ProjectView] {
         var views: [ProjectView] = hasBookView ? [.reading] : []
         if folder != nil { views.append(.files) }
@@ -214,6 +236,82 @@ private final class Workspace: ObservableObject {
         case .reading: showProjectBook()
         case .files: showProjectFiles()
         case .graph: showKnowledgeMap()
+        }
+    }
+
+    func showQuickOpen() {
+        guard canShowQuickOpen else { return }
+        showsQuickOpen = true
+    }
+
+    func chooseQuickOpenResult(_ result: QuickOpenResult, edit: Bool) {
+        guard showsQuickOpen else { return }
+        quickOpenTarget = (result, edit, manuscript)
+        showsQuickOpen = false
+    }
+
+    func quickOpenClosed() {
+        let target = quickOpenTarget
+        quickOpenTarget = nil
+        guard let (result, edit, root) = target, root == manuscript, canChooseBook else { return }
+        switch result.target {
+        case .file(let match):
+            guard let item = folder?.snapshot?.item(at: match.item.relativePath) else { return }
+            openWorkspaceFile(item, hit: match.hit, editing: edit)
+        case .chapter(let match):
+            openIndexedChapter(ReadingPosition(chapter: match.file, anchor: match.anchor,
+                                               offset: match.anchor == nil ? 0 : 1, chapterTitle: match.title,
+                                               sectionTitle: match.section))
+        }
+    }
+
+    private func openIndexedChapter(_ position: ReadingPosition) {
+        guard let preview else { return }
+        if canUseReader {
+            jump(to: position, failure: words("Couldn’t open this section.", "无法打开这个小节。"))
+            return
+        }
+        guard confirmLeavingEditor() else { return }
+        isChangingProjectView = true
+        Task {
+            defer { isChangingProjectView = false }
+            if !showsKnowledgeMap { await saveCurrentPosition() }
+            guard self.preview == preview else { return }
+            if let readingPosition, !readingPosition.isSameLocation(as: position) {
+                previousReadingPosition = readingPosition
+            }
+            readingPosition = position
+            folder?.preferFiles(false)
+            showsProjectFiles = false
+            showsKnowledgeMap = false
+        }
+    }
+
+    func showPublishTool(_ tool: PublishTool) {
+        guard tool == .check ? canCheckPublication : canOrganizeProject else { return }
+        publishTool = tool
+    }
+
+    func choosePublishSource(_ path: String, line: Int?) {
+        guard publishTool != nil, let root = manuscript else { return }
+        publishSource = (path, line, root)
+        publishTool = nil
+    }
+
+    func publishOutlineChanged() { outlineChanged = true }
+
+    func publishToolClosed() {
+        let changed = outlineChanged
+        outlineChanged = false
+        let source = publishSource
+        publishSource = nil
+        guard canChooseBook, let folder else { return }
+        if let (path, line, root) = source, root == manuscript, let item = folder.snapshot?.item(at: path) {
+            let hit = line.flatMap { folder.index?.hit(at: $0, in: path) }
+            openWorkspaceFile(item, hit: hit, editing: item.kind == .markdown && hit != nil,
+                              refreshBookAfterOpen: changed)
+        } else if changed {
+            reloadManuscript()
         }
     }
 
@@ -706,7 +804,8 @@ private final class Workspace: ObservableObject {
     }
 
     private func enterProjectFiles(_ folder: FolderSession, item: FolderProjectItem? = nil,
-                                   heading: String? = nil, editing: Bool = false) {
+                                   heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
+                                   refreshBookAfterOpen: Bool = false) {
         isChangingProjectView = true
         Task {
             defer { isChangingProjectView = false }
@@ -726,21 +825,40 @@ private final class Workspace: ObservableObject {
             }
             if let source {
                 let destination = followsReading ? readingPosition?.anchor : heading
-                guard folder.openFile(source, heading: destination, editing: editing) else { return }
+                guard folder.openFile(source, heading: destination, hit: hit, editing: editing) else { return }
             } else {
                 folder.restoreFile()
             }
             folder.preferFiles(true)
             showsProjectFiles = true
             showsKnowledgeMap = false
+            if refreshBookAfterOpen {
+                invalidateProjectBook()
+                folder.start { _ in }
+            }
+        }
+    }
+
+    private func openWorkspaceFile(_ item: FolderProjectItem, hit: FolderSearchHit? = nil, editing: Bool = false,
+                                   refreshBookAfterOpen: Bool = false) {
+        guard let folder else { return }
+        if showsProjectFiles {
+            guard folder.openFile(item, hit: hit, editing: editing) else { return }
+            cancelBookPreparation()
+            folder.preferFiles(true)
+            showsKnowledgeMap = false
+            if refreshBookAfterOpen {
+                invalidateProjectBook()
+                folder.start { _ in }
+            }
+        } else {
+            enterProjectFiles(folder, item: item, hit: hit, editing: editing, refreshBookAfterOpen: refreshBookAfterOpen)
         }
     }
 
     func openProjectFile(_ item: FolderProjectItem, hit: FolderSearchHit? = nil) {
-        guard let folder, showsProjectFiles, !isChangingProjectView,
-              folder.openFile(item, hit: hit) else { return }
-        cancelBookPreparation()
-        folder.preferFiles(true)
+        guard showsProjectFiles, !isChangingProjectView else { return }
+        openWorkspaceFile(item, hit: hit)
     }
 
     func showProjectBook() {
@@ -840,6 +958,7 @@ private final class Workspace: ObservableObject {
     }
 
     private func resetKnowledgeMap() {
+        graphSemanticAnalysis.reset()
         knowledgeMapTask?.cancel()
         knowledgeMapEngine?.cancel()
         knowledgeMapTask = nil
@@ -1074,6 +1193,9 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canToggleMarkdownMode: Bool
     let isEditingMarkdown: Bool
     let canShowKnowledgeMap: Bool
+    let canShowQuickOpen: Bool
+    let canCheckPublication: Bool
+    let canOrganizeProject: Bool
     let recentBooks: [RecentBook]
 }
 
@@ -1096,7 +1218,9 @@ private struct WorkspaceView: View {
         VStack(spacing: 0) {
             if workspace.showsKnowledgeMap {
                 KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
-                                 openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap)
+                                 openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
+                                 semanticAnalysis: workspace.graphSemanticAnalysis,
+                                 currentDocument: workspace.knowledgeMapCurrentDocument)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if workspace.showsProjectFiles, let folder = workspace.folder {
                 FolderWorkspaceView(folder: folder, openFile: workspace.openProjectFile,
@@ -1145,10 +1269,24 @@ private struct WorkspaceView: View {
             canToggleMarkdownMode: workspace.canToggleMarkdownMode,
             isEditingMarkdown: workspace.isEditingMarkdown,
             canShowKnowledgeMap: workspace.canShowKnowledgeMap,
+            canShowQuickOpen: workspace.canShowQuickOpen,
+            canCheckPublication: workspace.canCheckPublication,
+            canOrganizeProject: workspace.canOrganizeProject,
             recentBooks: workspace.recentBooks
         ))
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
             exportOptions
+        }
+        .sheet(isPresented: $workspace.showsQuickOpen, onDismiss: workspace.quickOpenClosed) {
+            QuickOpenView(snapshot: workspace.folder?.snapshot, index: workspace.folder?.index,
+                          readerDirectory: workspace.preview, currentFile: workspace.folder?.selected?.relativePath,
+                          finish: workspace.chooseQuickOpenResult)
+        }
+        .sheet(item: $workspace.publishTool, onDismiss: workspace.publishToolClosed) { tool in
+            if let project = workspace.manuscript {
+                PublishCheckView(project: project, executable: workspace.engineExecutable, mode: tool,
+                                 openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged)
+            }
         }
         .alert(words("No Markdown Source for This Page", "当前页面没有 Markdown 源文件"),
                isPresented: $workspace.showsMissingMarkdownSource) {
@@ -1196,6 +1334,12 @@ private struct WorkspaceView: View {
                 .help(words("Open a folder or Markdown file…", "打开文件夹或 Markdown 文件…"))
                 .disabled(!workspace.canChooseBook)
 
+                Button(action: workspace.showQuickOpen) {
+                    Label(words("Quick Open…", "快速打开…"), systemImage: "magnifyingglass")
+                }
+                .help(words("Find a file or section (⌘P)", "查找文件或小节（⌘P）"))
+                .disabled(!workspace.canShowQuickOpen)
+
                 Picker(words("Project View", "项目视图"), selection: Binding(
                     get: { workspace.projectView },
                     set: workspace.selectProjectView
@@ -1233,6 +1377,19 @@ private struct WorkspaceView: View {
                 }
             }
 
+        }
+        if workspace.folder != nil {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
+                        .disabled(!workspace.canCheckPublication)
+                    Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
+                        .disabled(!workspace.canOrganizeProject)
+                } label: {
+                    Label(words("Publication and Organization", "发布与整理"), systemImage: "checkmark.seal")
+                }
+                .help(words("Check publication or preview outline changes", "运行发布检查或预览目录调整"))
+            }
         }
         if workspace.preview != nil && workspace.projectView == .reading {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -1590,6 +1747,16 @@ private struct ReaderCommands: Commands {
             Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(menuState?.canExport != true)
+            Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
+                .disabled(menuState?.canCheckPublication != true)
+            Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
+                .disabled(menuState?.canOrganizeProject != true)
+        }
+
+        CommandGroup(replacing: .printItem) {
+            Button(words("Quick Open…", "快速打开…")) { workspace.showQuickOpen() }
+                .keyboardShortcut("p")
+                .disabled(menuState?.canShowQuickOpen != true)
         }
 
         CommandGroup(after: .pasteboard) {

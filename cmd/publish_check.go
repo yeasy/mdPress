@@ -35,6 +35,7 @@ func collectPublishIssues(ctx context.Context, cfg *config.BookConfig, configPat
 			Message:  result.Message,
 			File:     result.file,
 			Line:     result.line,
+			Target:   result.target,
 		}
 		if result.kind == "unlisted-chapter" && cfg.OutlineFile != "" {
 			issue.OutlineSource = cfg.OutlineSourceName()

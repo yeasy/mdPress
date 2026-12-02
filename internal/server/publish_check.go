@@ -27,6 +27,7 @@ type PublishIssue struct {
 	Severity      string `json:"severity"`
 	Message       string `json:"message"`
 	File          string `json:"file,omitempty"`
+	Target        string `json:"target,omitempty"`
 	Page          string `json:"page,omitempty"`
 	Line          int    `json:"line,omitempty"`
 }

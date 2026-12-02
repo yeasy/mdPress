@@ -74,9 +74,10 @@ type validateResult struct {
 	Warning bool   `json:"warning,omitempty"` // True for non-fatal warnings (OK is also true).
 	Message string `json:"message"`           // Human-readable description.
 
-	kind string
-	file string
-	line int
+	kind   string
+	file   string
+	line   int
+	target string
 }
 
 // executeValidate runs the full validation flow.
@@ -220,6 +221,7 @@ func (v *validationRun) checkUnknownConfigKeys(configPath string) {
 	if data, err := utils.ReadFile(configPath); err == nil {
 		for _, key := range config.FindUnknownKeys(data) {
 			v.warnAt(filepath.Base(configPath), 0, "Unknown config key %q — ignored (%s)", key.Path, key.Hint())
+			v.results[len(v.results)-1].kind = "unknown-config-key"
 		}
 	}
 }
@@ -269,6 +271,7 @@ func (v *validationRun) checkChapterFiles(cfg *config.BookConfig, flatChapters [
 			v.pass("Chapter file found: %s", ch.File)
 		} else {
 			v.failAt(ch.File, 0, "Chapter file not found: %s", ch.File)
+			v.results[len(v.results)-1].kind = "missing-chapter"
 		}
 	}
 }
@@ -322,6 +325,8 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 			}
 			if !utils.FileExists(imgPath) {
 				v.failAt(ch.File, image.line, "Image not found: %s (referenced from %s)", img, ch.File)
+				v.results[len(v.results)-1].kind = "missing-image"
+				v.results[len(v.results)-1].target = filepath.ToSlash(filepath.Join(filepath.Dir(ch.File), img))
 				imageErrors++
 			}
 		}
@@ -367,12 +372,16 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 	default:
 		for _, item := range unresolvedLinks {
 			v.failAt(item.Source, item.Line, "Markdown link target is outside the build graph: %s (referenced from %s)", item.Target, item.Source)
+			v.results[len(v.results)-1].kind = "link-target"
+			v.results[len(v.results)-1].target = linkrewrite.NormalizePath(filepath.Join(filepath.Dir(item.Source), item.Target))
 		}
 		// A dead #fragment still renders as a working-looking link; it just
 		// lands the reader at the top of the page. Report it, but as a
 		// warning: raw HTML and plugins can inject ids mdpress cannot see.
 		for _, item := range deadAnchors {
 			v.warnAt(item.Source, item.Line, "Link anchor not found in %s: %s (referenced from %s)", item.Target, item.Link, item.Source)
+			v.results[len(v.results)-1].kind = "link-anchor"
+			v.results[len(v.results)-1].target = item.Target
 		}
 	}
 }

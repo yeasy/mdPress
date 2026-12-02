@@ -70,15 +70,21 @@ If you installed the CLI under its previous Homebrew name, run `brew update` fol
 
 Choose **Edit Markdown** (⌘E) in the chapter toolbar or file header to edit the source. Use the **New Markdown File** button above the file tree to create and open a draft. Choose **Save** (⌘S) to write the original file and **Preview** to read it. Saving updates the search index and the next knowledge map and book preview.
 
+Press **⌘P** to find a file, chapter, or section. Use the arrow keys to select a result, **Return** to open it, or **⌘Return** to edit a Markdown file. To polish a passage, select it in the source editor and choose **Polish Selection with AI**. Confirm the provider and selected text, then compare the two versions before applying the suggestion. You can undo the change in the editor.
+
 Each Markdown, text, and PDF file remembers its own reading position. Select a Markdown or text search result to jump to the matching passage. CSV and TSV results show the table’s source text with the match selected. Use **Open in Default App** for a spreadsheet view or for large tables. PDF search matches file names. GitBook projects that declare a content root, introduction, and table of contents in `.gitbook.yaml` open in that order. Project notes support Obsidian links such as `[[folder/note#Heading|Label]]`.
 
 Click the **bookmark icon** in the toolbar or press **⌘D** to save your current location. Open the right sidebar to see this book’s bookmarks, jump back to a passage, or remove a bookmark. mdPress saves bookmarks on this Mac. You can try bookmarks in the sample book for the current session.
 
 Choose **Graph** (⌥⌘G) in the toolbar. **Knowledge** shows concepts and supporting passages. **File Links** shows authored Markdown links between files. mdPress builds the graph locally. Hover over a node to highlight its connections. Select it to inspect links and passages, or use **Near Selection** to focus the canvas. Drag the background to pan, drag a node to explore its connections, or scroll to zoom. Select a source to open its file or section.
 
+Choose **AI Relationships** to preview the exact passages that will be sent to the selected provider and model. Extracted relationships appear with quoted evidence that you can open at its source. The AI layer stays available while the graph is open for the current project and clears when you rebuild the graph.
+
+Choose **File → Publish Check** to find broken references, missing assets, and outline issues in the saved project. **Organize Project** can preview adding an unlisted chapter to the outline. Review the change before applying it. **Preview Move or Rename** shows the impact on ordinary Markdown links and the active outline before you change paths. Review wiki and generated references separately.
+
 To save a copy, choose **File → Export…** (⇧⌘E). In the project file browser, select a Markdown file and choose **Export This File…** to include only its text and referenced assets. For assets shared above a chapter’s directory, open the folder containing both, then select the chapter. Choose a single web page for offline sharing, PDF for print, EPUB for e-readers, or a multi-page website for hosting. For a multi-page website, choose where to create the folder and use **Preview Website** to open its `index.html`. When exporting multiple formats, review each file path and the website entry page before confirming. Use **Change Location** to pick another folder. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, choose an interface language, a system, light, or dark appearance, an accent color, a reading zoom level, and a default export format. Reopen mdPress to apply a language change.
 
-In **Settings → AI**, choose OpenAI, Anthropic, Google Gemini, or a custom OpenAI-compatible API. For a local Ollama server, use `http://localhost:11434/v1`. Save an API key to macOS Keychain if the provider needs it. **Test Connection** checks the model list without sending manuscript text.
+In **Settings → AI**, choose OpenAI, Anthropic, Google Gemini, or a custom OpenAI-compatible API and set the model ID. For a local Ollama server, use `http://localhost:11434/v1` and enter an installed model ID. Save an API key to macOS Keychain if the provider needs it. **Test Connection** checks the model list without sending manuscript text.
 
 ## macOS desktop preview
 

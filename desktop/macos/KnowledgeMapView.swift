@@ -13,6 +13,14 @@ struct KnowledgeMapView: View {
     let state: KnowledgeMapState
     let openSource: (BookKnowledgeMap.Source) -> Void
     let retry: () -> Void
+    @ObservedObject var semanticAnalysis: GraphSemanticAnalysis
+    let currentDocument: String?
+
+    private final class Presentation: ObservableObject {
+        @Published var preview: KnowledgeSemanticPreview.Context?
+    }
+
+    @StateObject private var presentation = Presentation()
 
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
@@ -29,6 +37,21 @@ struct KnowledgeMapView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .help(bookTitle)
+                    if let error = semanticAnalysis.problem {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                    } else if let result = semanticResult {
+                        let relationshipLabel = result.edgeCount == 1 ? "AI relationship" : "AI relationships"
+                        Text(result.edgeCount == 0
+                            ? words("No supported relationships were found.", "未找到有原文支持的关系。")
+                            : words("\(result.edgeCount) \(relationshipLabel) · \(result.provider) · \(result.model)",
+                                    "\(result.edgeCount) 条 AI 关系 · \(result.provider) · \(result.model)"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                     if case .ready(let map) = state, map.isPartial {
                         Text(words("Some files or passages were omitted for size", "部分文件或段落因大小限制未纳入图谱"))
                             .font(.caption)
@@ -36,6 +59,9 @@ struct KnowledgeMapView: View {
                     }
                 }
                 Spacer()
+                if let baseMap, !baseMap.analysisPassages.isEmpty {
+                    semanticActions(for: baseMap)
+                }
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
@@ -45,6 +71,53 @@ struct KnowledgeMapView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(accent.tint(in: colorScheme))
+        .sheet(item: $presentation.preview) { context in
+            KnowledgeSemanticPreview(context: context) { request in
+                guard baseMap?.revision == context.map.revision else { return }
+                semanticAnalysis.run(request, in: context.map, using: context.configuration)
+            }
+        }
+        .onChange(of: baseMap?.revision) { _ in presentation.preview = nil }
+        .onDisappear { semanticAnalysis.cancel() }
+    }
+
+    private var baseMap: BookKnowledgeMap? {
+        if case .ready(let map) = state { return map }
+        return nil
+    }
+
+    private var semanticResult: GraphSemanticAnalysis.Result? {
+        guard let result = semanticAnalysis.result, result.map.revision == baseMap?.revision else { return nil }
+        return result
+    }
+
+    @ViewBuilder
+    private func semanticActions(for map: BookKnowledgeMap) -> some View {
+        if semanticAnalysis.isRunning {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel(words("Extracting relationships", "正在提取关系"))
+            Button(words("Cancel", "取消"), action: semanticAnalysis.cancel)
+        } else {
+            if semanticResult?.edgeCount ?? 0 > 0 {
+                Button(action: semanticAnalysis.reset) {
+                    Image(systemName: "xmark.circle")
+                }
+                .help(words("Clear AI relationships", "清除 AI 关系"))
+                .accessibilityLabel(words("Clear AI relationships", "清除 AI 关系"))
+            }
+            Button {
+                do {
+                    let configuration = try AIConfiguration.configured()
+                    presentation.preview = KnowledgeSemanticPreview.Context(map: map, configuration: configuration,
+                                                                           currentDocument: currentDocument)
+                } catch {
+                    semanticAnalysis.report(error)
+                }
+            } label: {
+                Label(words("AI Relationships…", "AI 关系…"), systemImage: "sparkles")
+            }
+        }
     }
 
     @ViewBuilder
@@ -54,7 +127,9 @@ struct KnowledgeMapView: View {
             ProgressView(words("Mapping documents and concepts…", "正在整理文稿与概念…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .ready(let map) where !map.concepts.isEmpty:
-            KnowledgeMapExplorer(map: map, tint: accent.tint(in: colorScheme), openSource: openSource)
+            let result = semanticResult
+            KnowledgeMapExplorer(map: result?.map ?? map, semanticID: (result?.edgeCount ?? 0) > 0 ? result?.id : nil,
+                                 tint: accent.tint(in: colorScheme), openSource: openSource)
         case .ready:
             VStack(alignment: .center, spacing: 8) {
                 Text(words("No Markdown documents found", "未找到 Markdown 文稿"))
@@ -88,22 +163,24 @@ struct KnowledgeMapView: View {
 private struct KnowledgeMapExplorer: View {
     private enum Scope { case overview, local }
     private enum Filter: CaseIterable {
-        case concepts, documents, all
+        case concepts, semantic, documents, all
 
         var title: String {
             switch self {
             case .all: words("All Nodes", "全部节点")
             case .documents: words("File Links", "文件链接")
             case .concepts: words("Knowledge", "概念知识")
+            case .semantic: words("AI Relationships", "AI 关系")
             }
         }
 
         func includes(_ node: BookKnowledgeMap.Concept) -> Bool {
-            self == .all || (self == .documents && node.kind == .document) || (self == .concepts && node.kind == .concept)
+            self == .all || (self == .documents ? node.kind == .document : node.kind == .concept)
         }
     }
 
     let map: BookKnowledgeMap
+    let semanticID: UUID?
     let tint: Color
     let openSource: (BookKnowledgeMap.Source) -> Void
 
@@ -119,11 +196,13 @@ private struct KnowledgeMapExplorer: View {
 
     @StateObject private var selection: Selection
 
-    init(map: BookKnowledgeMap, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void) {
+    init(map: BookKnowledgeMap, semanticID: UUID?, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void) {
         self.map = map
+        self.semanticID = semanticID
         self.tint = tint
         self.openSource = openSource
-        _selection = StateObject(wrappedValue: Selection(filter: map.concepts.contains { $0.kind == .concept } ? .concepts : .documents))
+        let defaultFilter: Filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
+        _selection = StateObject(wrappedValue: Selection(filter: semanticID == nil ? defaultFilter : .semantic))
     }
 
     private var nodesByID: [String: BookKnowledgeMap.Concept] {
@@ -133,7 +212,9 @@ private struct KnowledgeMapExplorer: View {
     private var visibleNodes: [BookKnowledgeMap.Concept] {
         let term = selection.query.trimmingCharacters(in: .whitespacesAndNewlines)
         return map.concepts.filter { node in
-            selection.filter.includes(node) && (term.isEmpty || node.title.localizedStandardContains(term) ||
+            selection.filter.includes(node) &&
+                (selection.filter != .semantic || map.connections(for: node.id).contains { $0.kind.semanticPredicate != nil }) &&
+                (term.isEmpty || node.title.localizedStandardContains(term) ||
                 (node.kind == .document && node.sources.first?.chapter.localizedStandardContains(term) == true))
         }
     }
@@ -148,7 +229,7 @@ private struct KnowledgeMapExplorer: View {
             let indexedNodes = nodesByID
             let matches = Set(visible.map(\.id))
             var included: Set<String> = [focus]
-            let neighbors = map.connections(for: focus).lazy.map { $0.neighbor(of: focus) }.filter {
+            let neighbors = visibleConnections(for: focus).lazy.map { $0.neighbor(of: focus) }.filter {
                 matches.contains($0) && included.insert($0).inserted
             }
             return [indexedNodes[focus]].compactMap { $0 } + neighbors.prefix(20).compactMap { indexedNodes[$0] }
@@ -183,6 +264,22 @@ private struct KnowledgeMapExplorer: View {
                     .frame(width: min(260, max(196, width * 0.25)))
             }
         }
+        .onChange(of: semanticID) { id in
+            if id != nil {
+                selection.filter = .semantic
+                selection.query = ""
+                selection.scope = .overview
+                selection.focus = nil
+            } else if selection.filter == .semantic {
+                selection.filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
+                selection.focus = nil
+            }
+        }
+    }
+
+    private func visibleConnections(for node: String) -> [BookKnowledgeMap.Edge] {
+        let edges = map.connections(for: node)
+        return selection.filter == .semantic ? edges.filter { $0.kind.semanticPredicate != nil } : edges
     }
 
     private var sidebar: some View {
@@ -207,7 +304,9 @@ private struct KnowledgeMapExplorer: View {
             .padding([.horizontal, .top], 12)
 
             Picker(words("Node type", "节点类型"), selection: $selection.filter) {
-                ForEach(Filter.allCases, id: \.self) { option in Text(option.title).tag(option) }
+                ForEach(Filter.allCases.filter { $0 != .semantic || semanticID != nil }, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
             }
             .pickerStyle(.menu)
             .labelsHidden()
@@ -252,7 +351,10 @@ private struct KnowledgeMapExplorer: View {
     private var graphPanel: some View {
         let nodes = graphNodes
         let ids = Set(nodes.map(\.id))
-        let edges = map.edges.filter { ids.contains($0.source) && ids.contains($0.target) }
+        let edges = map.edges.filter {
+            ids.contains($0.source) && ids.contains($0.target) &&
+                (selection.filter != .semantic || $0.kind.semanticPredicate != nil)
+        }
         return VStack(spacing: 0) {
             HStack {
                 Picker(words("Map scope", "图谱范围"), selection: $selection.scope) {
@@ -279,9 +381,19 @@ private struct KnowledgeMapExplorer: View {
                 KnowledgeNetwork(nodes: nodes, edges: edges, focus: selection.focus, local: selection.scope == .local, tint: tint, select: select)
             }
             HStack(spacing: 12) {
-                legendItem("arrow.right", words("Link", "引用"))
-                legendItem("line.diagonal", words("Source", "出处"))
-                legendItem("ellipsis", words("Shared passage", "共同出现"))
+                if edges.contains(where: { $0.kind == .reference }) {
+                    legendItem("arrow.right", words("Link", "引用"))
+                }
+                if edges.contains(where: { $0.kind == .contains }) {
+                    legendItem("line.diagonal", words("Source", "出处"))
+                }
+                if edges.contains(where: { $0.kind == .coMention }) {
+                    legendItem("ellipsis", words("Shared passage", "共同出现"))
+                }
+                if edges.contains(where: { $0.kind.semanticPredicate != nil }) {
+                    legendItem("sparkles", words("AI Relationship", "AI 关系"))
+                        .foregroundStyle(.purple)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
@@ -302,7 +414,7 @@ private struct KnowledgeMapExplorer: View {
     @ViewBuilder
     private var inspector: some View {
         if let node = focusedNode {
-            let edges = map.connections(for: node.id)
+            let edges = visibleConnections(for: node.id)
             let indexedNodes = nodesByID
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -385,7 +497,7 @@ private struct KnowledgeMapExplorer: View {
                     Text(neighbor.title).font(.callout.weight(.medium)).lineLimit(2)
                     Text(relationLabel(edge, node: node))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(edge.kind.semanticPredicate == nil ? Color.secondary : Color.purple)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(7)
@@ -393,6 +505,7 @@ private struct KnowledgeMapExplorer: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityHint(words("Show source evidence", "显示原文依据"))
             Button { select(neighbor.id) } label: {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -414,6 +527,8 @@ private struct KnowledgeMapExplorer: View {
             return edge.source == node ? words("Mentioned here", "文稿提到") : words("Source document", "出处文稿")
         case .coMention:
             return words("Shared passages", "原文中共同出现")
+        case .semantic(let predicate):
+            return "AI · \(predicate.label(incoming: edge.target == node))"
         }
     }
 
@@ -475,13 +590,13 @@ private struct KnowledgeNetwork: View {
                     for edge in edges.reversed() {
                         guard let start = points[edge.source], let end = points[edge.target] else { continue }
                         let highlighted = edge.source == spotlight || edge.target == spotlight
-                        let isReference = edge.kind == .reference
-                        let opacity = spotlight == nil ? (isReference ? 0.48 : 0.26) : 0.12
-                        let color = highlighted ? tint.opacity(0.82) : .secondary.opacity(opacity)
+                        let predicate = edge.kind.semanticPredicate
+                        let directed = edge.kind == .reference || predicate?.isDirected == true
+                        let color = edgeColor(edge.kind, highlighted: highlighted, hasSpotlight: spotlight != nil)
                         let radius = diameter(of: edge.target, degree: degree) / 2
-                        let path = edgePath(from: start, to: end, arrowInset: isReference ? radius + 3 : nil)
+                        let path = edgePath(from: start, to: end, arrowInset: directed ? radius + 3 : nil)
                         context.stroke(path, with: .color(color), style: StrokeStyle(
-                            lineWidth: highlighted ? 1.9 : isReference ? 1.35 : 1,
+                            lineWidth: highlighted || predicate != nil ? 1.9 : directed ? 1.35 : 1,
                             dash: edge.kind == .coMention ? [2, 3] : []))
                     }
                 }
@@ -701,6 +816,14 @@ private struct KnowledgeNetwork: View {
         return id == focus ? max(size, 16) : size
     }
 
+    private func edgeColor(_ kind: BookKnowledgeMap.Edge.Kind, highlighted: Bool, hasSpotlight: Bool) -> Color {
+        if kind.semanticPredicate != nil {
+            return .purple.opacity(highlighted || !hasSpotlight ? 0.9 : 0.19)
+        }
+        let opacity = hasSpotlight ? 0.12 : kind == .reference ? 0.48 : 0.26
+        return highlighted ? tint.opacity(0.82) : .secondary.opacity(opacity)
+    }
+
     private func edgePath(from start: CGPoint, to end: CGPoint, arrowInset: CGFloat?) -> Path {
         var path = Path()
         path.move(to: start)
@@ -719,7 +842,8 @@ private struct KnowledgeNetwork: View {
     }
 
     private var layoutID: [String] {
-        (local ? [focus ?? ""] : []) + nodes.map(\.id)
+        let semanticEdges = edges.filter { $0.kind.semanticPredicate != nil }.map(\.id)
+        return (local ? [focus ?? ""] : []) + nodes.map(\.id) + semanticEdges
     }
 
     private nonisolated static func positions(ids: [String], edges: [BookKnowledgeMap.Edge], center: String?) -> [String: CGPoint] {
@@ -728,7 +852,13 @@ private struct KnowledgeNetwork: View {
         let origin = center.flatMap { indices[$0] }
         let springs = edges.compactMap { edge -> (Int, Int, CGFloat)? in
             guard let source = indices[edge.source], let target = indices[edge.target] else { return nil }
-            return (source, target, edge.kind == .reference ? 1.0 : edge.kind == .contains ? 0.65 : 0.34)
+            let weight: CGFloat
+            switch edge.kind {
+            case .semantic, .reference: weight = 1
+            case .contains: weight = 0.65
+            case .coMention: weight = 0.34
+            }
+            return (source, target, weight)
         }
         var points = ids.indices.map { index in
             let angle = CGFloat(index) * 2.399963

@@ -1,0 +1,171 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
+
+	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/server"
+)
+
+var desktopPublishCmd = &cobra.Command{
+	Use:    "desktop-publish <folder> <check|preview-add|apply-add|preview-move>",
+	Hidden: true,
+	Args:   cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runDesktopPublish(cmd.Context(), args[0], args[1], cmd.InOrStdin(), cmd.OutOrStdout())
+	},
+}
+
+type desktopPublishReport struct {
+	Issues        []server.PublishIssue   `json:"issues"`
+	Outline       *config.EditableOutline `json:"outline,omitempty"`
+	OutlineError  string                  `json:"outlineError,omitempty"`
+	ContentFolder string                  `json:"contentFolder,omitempty"`
+}
+
+func runDesktopPublish(ctx context.Context, directory, operation string, input io.Reader, output io.Writer) error {
+	request := projectRequest{Source: directory, LocalOnly: true}
+	proj, err := openProject(request, slog.Default())
+	if err != nil {
+		return err
+	}
+	defer proj.Close(slog.Default())
+	proj.Dir, err = filepath.EvalSymlinks(proj.Dir)
+	if err != nil {
+		return err
+	}
+	configPath, _ := proj.configLocation()
+	if projectRelativePath(proj.Dir, proj.Dir, configPath) == "" {
+		return errors.New("use the configuration inside this project")
+	}
+	cfg, err := proj.loadConfig(ctx, request, slog.Default())
+	if err != nil {
+		return err
+	}
+	if cfg.LangsFile != "" {
+		if langs, _ := i18n.ParseLangsFile(cfg.LangsFile); len(langs) > 0 {
+			return errors.New("open one of the book’s language folders before running a publish check")
+		}
+	}
+	if contentFolder := cfg.BaseDir(); filepath.Clean(contentFolder) != proj.Dir &&
+		projectRelativePath(proj.Dir, proj.Dir, contentFolder) == "" {
+		return errors.New("the book’s content directory is outside the project")
+	}
+	outlinePath := projectRelativePath(proj.Dir, proj.Dir, cfg.OutlineFile)
+	encoder := json.NewEncoder(output)
+	switch operation {
+	case "check":
+		report, err := readDesktopPublishReport(ctx, proj.Dir, configPath, outlinePath, cfg)
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(report)
+	case "preview-add", "apply-add":
+		if outlinePath == "" {
+			return config.ErrOutlineUnsupported
+		}
+		var addition config.AddOutlineChapterRequest
+		if err := decodeDesktopPublishRequest(input, &addition); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if operation == "preview-add" {
+			preview, err := config.PreviewOutlineAddition(cfg, cfg.OutlineFile, addition)
+			if err != nil {
+				return err
+			}
+			return encoder.Encode(preview)
+		}
+		if addition.PreviewDigest == "" {
+			return errors.New("review the outline change before applying it")
+		}
+		return config.AddOutlineChapter(cfg, cfg.OutlineFile, addition)
+	case "preview-move":
+		var move manuscriptMoveRequest
+		if err := decodeDesktopPublishRequest(input, &move); err != nil {
+			return err
+		}
+		preview, err := previewManuscriptMove(ctx, proj.Dir, cfg, outlinePath, move)
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(preview)
+	default:
+		return errors.New("choose a desktop publishing operation")
+	}
+}
+
+func decodeDesktopPublishRequest(input io.Reader, request any) error {
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > limit {
+		return errors.New("desktop publishing request is too large")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var extra json.RawMessage
+	if decoder.Decode(request) != nil || decoder.Decode(&extra) != io.EOF {
+		return errors.New("expected one desktop publishing request")
+	}
+	return nil
+}
+
+func readDesktopPublishReport(ctx context.Context, root, configPath, outlinePath string, cfg *config.BookConfig) (*desktopPublishReport, error) {
+	issues, err := collectPublishIssues(ctx, cfg, configPath)
+	if err != nil {
+		return nil, err
+	}
+	if issues == nil {
+		issues = []server.PublishIssue{}
+	}
+	for i := range issues {
+		issue := &issues[i]
+		if issue.Kind == "unknown-config-key" {
+			issue.File = projectRelativePath(root, root, configPath)
+		} else {
+			issue.File = projectRelativePath(root, cfg.BaseDir(), issue.File)
+		}
+		issue.Target = projectRelativePath(root, cfg.BaseDir(), issue.Target)
+		if issue.OutlineSource != "" {
+			issue.OutlineSource = outlinePath
+		}
+	}
+	report := &desktopPublishReport{Issues: issues, ContentFolder: projectRelativePath(root, root, cfg.BaseDir())}
+	if outlinePath != "" {
+		outline, err := config.ReadEditableOutline(cfg, cfg.OutlineFile)
+		if err != nil {
+			report.OutlineError = err.Error()
+		} else {
+			outline.Source = outlinePath
+			report.Outline = outline
+		}
+	}
+	return report, ctx.Err()
+}
+
+func projectRelativePath(root, base, file string) string {
+	if file == "" {
+		return ""
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(base, file)
+	}
+	rel, err := filepath.Rel(root, file)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}

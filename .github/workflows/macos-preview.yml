@@ -73,11 +73,11 @@ jobs:
           test -s "$verified/Reader/index.html"
           test -s "$verified/Reader/preface.html"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopExport,FolderProject,InterfaceLanguage,BookKnowledgeMap,MarkdownDraft}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopExport,FolderProject,InterfaceLanguage,BookKnowledgeMap,KnowledgeSemantics,MarkdownDraft,QuickOpenView}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"
           "$RUNNER_TEMP/author-workflows" "$engine"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,InterfaceLanguage}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIConfiguration,AIKeychain,InterfaceLanguage,MarkdownPolishSelection}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AIProviderWorkflows.swift" -o "$RUNNER_TEMP/ai-provider-workflows"
           "$RUNNER_TEMP/ai-provider-workflows"
 

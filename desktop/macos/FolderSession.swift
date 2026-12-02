@@ -237,7 +237,10 @@ final class FolderSession: ObservableObject {
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
         let search = hit.map { FolderSearchRequest(hit: $0) }
-        if selected?.id == item.id, markdownDraft != nil, heading == nil { return true }
+        if selected?.id == item.id, markdownDraft != nil, heading == nil {
+            if editing, let search { searchRequest = search }
+            return true
+        }
         guard finishEditing() else { return false }
         if selected?.id == item.id, !openingFile, !editing {
             switch document {

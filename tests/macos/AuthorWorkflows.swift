@@ -7,6 +7,7 @@ struct AuthorWorkflows {
         let files = FileManager.default
         let root = try DesktopExport.scratchFolder()
         defer { try? files.removeItem(at: root) }
+        try verifyQuickOpen(in: root)
         // NLTokenizer can yield both "6.6.2" and its nested "6.2" in Chinese prose.
         let entry = [["f": "cache.html", "t": "显存管理", "x": "6.6.2 节讲解了 KV Cache 的显存管理。"]]
         try JSONSerialization.data(withJSONObject: entry).write(to: root.appendingPathComponent("search-index.json"))
@@ -79,6 +80,36 @@ struct AuthorWorkflows {
         try verifyMarkdownEditing(in: root)
     }
 
+    private static func verifyQuickOpen(in root: URL) throws {
+        let folder = root.appendingPathComponent("Quick Open", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let address = folder.appendingPathComponent("Résumé.md")
+        let source = "# 章节\r\n  🧬 连接池复用数据库连接。\r\n"
+        try source.write(to: address, atomically: true, encoding: .utf8)
+        try "# Other\n\nRésumé appears here.".write(to: folder.appendingPathComponent("Other.md"),
+                                                    atomically: true, encoding: .utf8)
+        let snapshot = try FolderProjectSnapshot.scan(in: folder)
+        let index = try FolderProjectIndex.build(for: snapshot)
+        let chapters: [QuickOpenResult.BookEntry] = [
+            .init(t: "Database Systems", f: "intro.html", i: nil, h: nil),
+            .init(t: "连接池", f: nil, i: 0, h: "pool"),
+            .init(t: "连接池", f: nil, i: 99, h: "invalid"),
+        ]
+        let names = QuickOpenResult.search("resume", files: snapshot.files, index: index,
+                                           chapters: chapters, currentFile: nil)
+        precondition(names.first?.title == "Résumé.md" && names.first?.canEdit == true && names.count == 2)
+        let result = QuickOpenResult.search("连接池", files: snapshot.files, index: index,
+                                            chapters: chapters, currentFile: nil)
+        guard let chapter = result.first, case .chapter(let position) = chapter.target else {
+            preconditionFailure("An indexed heading did not appear")
+        }
+        precondition(position.file == "intro.html" && position.anchor == "pool" && result.count == 2)
+        let line = index.hit(at: 2, in: "Résumé.md")
+        let range = line.flatMap { Range($0.range, in: source) }
+        precondition(range.map { String(source[$0]) } == "🧬 连接池复用数据库连接。")
+        precondition(index.hit(at: 20, in: "Résumé.md") == nil)
+    }
+
     @MainActor
     private static func verifyKnowledgeMap(in root: URL, engine: DesktopExport) async throws {
         let folder = root.appendingPathComponent("Graph", isDirectory: true)
@@ -106,7 +137,7 @@ struct AuthorWorkflows {
 
         ## 详细算法 {#algo}
 
-        层次索引和向量检索互相关联。层次索引能加快向量检索。
+        层次索引和向量检索互相关联。层次索引能加快向量检索。向量检索依赖层次索引。
 
         ```text
         SnippetNoise first token.
@@ -143,11 +174,48 @@ struct AuthorWorkflows {
         })
         let tag = first.concepts.first { $0.kind == .concept && $0.title == "数据结构" }!
         precondition(tag.sources.count == 2 && tag.sources.allSatisfy { $0.excerpt == "#数据结构" })
+        try verifySemanticRelations(in: first)
 
         try "# Index\n\n[[Unlinked]]".write(to: summary, atomically: true, encoding: .utf8)
         let revised = try await engine.makeProjectKnowledgeMap(project: folder)
         let updates = revised.connections(for: index.id).filter { $0.kind == .reference }
         precondition(updates.count == 1 && updates.first?.target == documents.first { $0.title == "Unlinked" }?.id)
+    }
+
+    private static func verifySemanticRelations(in map: BookKnowledgeMap) throws {
+        let file = "notes/向量.md"
+        let request = KnowledgeSemanticRequest(passages: map.analysisPassages, document: file)
+        let quote = "向量检索依赖层次索引。"
+        precondition(!request.passages.isEmpty && request.passages.allSatisfy { $0.chapter == file })
+        let passage = request.passages.firstIndex { $0.excerpt.contains(quote) }! + 1
+        let input = try request.input()
+        precondition(input.contains(quote) && !input.contains(file))
+        let candidates = """
+        {"relations":[
+          {"subject":"向量检索","predicate":"requires","object":"层次索引","passage":\(passage),"quote":"\(quote)"},
+          {"subject":"向量检索","predicate":"requires","object":"层次索引","passage":\(passage),"quote":"\(quote)"},
+          {"subject":"向量检索","predicate":"causes","object":"层次索引","passage":-1,"quote":"\(quote)"},
+          {"subject":"向量检索","predicate":"causes","object":"层次索引","passage":\(passage),"quote":"向量检索导致层次索引。"},
+          {"subject":"向量检索","predicate":"requires","object":"未提到的概念","passage":\(passage),"quote":"\(quote)"},
+          {"subject":"层次索引","predicate":"sent_to","object":"向量检索","passage":\(passage),"quote":"\(quote)"}
+        ]}
+        """
+        let relations = try request.extract(from: candidates)
+        precondition(relations.count == 1 && relations.first?.predicate == .requires)
+        let evidence = relations.first?.evidence
+        precondition(evidence?.chapter == file && evidence?.anchor == "algo" && evidence?.excerpt == quote)
+        let enriched = map.addingSemanticRelations(relations)
+        let edge = enriched.edges.first
+        precondition(enriched.revision == map.revision && Array(enriched.edges.dropFirst()) == map.edges)
+        precondition(edge?.kind == .semantic(.requires) && edge?.source == "concept:向量检索" && edge?.target == "concept:层次索引")
+        precondition(enriched.connections(for: "concept:向量检索").contains { $0.sources.first == evidence })
+        let largeCorpus = (0..<60).map { number in
+            BookKnowledgeMap.Source(id: "passage-\(number)", chapter: "file-\(number % 20).md", chapterTitle: "Chapter",
+                                    anchor: nil, heading: nil, excerpt: String(repeating: "大", count: 280))
+        }
+        let sample = KnowledgeSemanticRequest(passages: largeCorpus, document: nil)
+        precondition(sample.documentCount <= 12 && sample.documentCount > 1 && sample.passages.count <= 32 &&
+                     sample.textBytes <= 12_000)
     }
 
     private static func verifyMarkdownEditing(in root: URL) throws {

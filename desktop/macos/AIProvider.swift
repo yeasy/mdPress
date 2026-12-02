@@ -24,6 +24,17 @@ enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var defaultModel: String {
+        switch self {
+        case .openAI: "gpt-6-luna"
+        case .anthropic: "claude-haiku-5-5"
+        case .gemini: "gemini-3.5-flash-lite"
+        case .custom: ""
+        }
+    }
+
+    var modelPreference: String { "aiModel.\(rawValue)" }
+
     fileprivate var baseURL: URL? {
         switch self {
         case .openAI: URL(string: "https://api.openai.com/v1")
@@ -80,39 +91,103 @@ struct AIConnection: Sendable {
     }
 
     func test(using configuration: URLSessionConfiguration) async throws -> [String] {
-        let request = try modelsRequest()
-        configuration.timeoutIntervalForRequest = Self.requestTimeout
-        configuration.timeoutIntervalForResource = 20
+        let url = try resolvedBaseURL().appendingPathComponent("models", isDirectory: false)
+        let response = try await send(authorizedRequest(to: url), using: configuration, generation: false)
+        return try modelNames(from: response)
+    }
+
+    func generationBaseURL() throws -> URL {
+        let url = try resolvedBaseURL()
+        guard url.scheme == "https" || url.host.map(Self.isLoopback) == true else {
+            throw AIConnectionError.insecureContent
+        }
+        return url
+    }
+
+    static func modelIdentifier(_ model: String, for provider: AIProvider) throws -> String {
+        var id = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == .gemini, id.hasPrefix("models/") { id.removeFirst("models/".count) }
+        guard !id.isEmpty, id.utf8.count <= 512,
+              id.utf8.allSatisfy({ (33...126).contains($0) }) else { throw AIConnectionError.model }
+        if provider == .gemini,
+           id.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]*$"#, options: .regularExpression) == nil {
+            throw AIConnectionError.model
+        }
+        return id
+    }
+
+    func generateText(model: String, instructions: String, input: String, maxOutputTokens: Int = 4096,
+                      using configuration: URLSessionConfiguration = .ephemeral) async throws -> String {
+        let baseURL = try generationBaseURL()
+        let model = try Self.modelIdentifier(model, for: provider)
+        guard !input.isEmpty, input.utf8.count + instructions.utf8.count <= 256 * 1024,
+              (1...16_384).contains(maxOutputTokens) else { throw AIConnectionError.inputSize }
+        let url: URL
+        let body: [String: Any]
+        switch provider {
+        case .openAI:
+            url = baseURL.appendingPathComponent("responses", isDirectory: false)
+            body = ["model": model, "instructions": instructions, "input": input,
+                    "max_output_tokens": maxOutputTokens, "store": false]
+        case .anthropic:
+            url = baseURL.appendingPathComponent("messages", isDirectory: false)
+            body = ["model": model, "system": instructions, "max_tokens": maxOutputTokens,
+                    "messages": [["role": "user", "content": input]]]
+        case .gemini:
+            url = baseURL.appendingPathComponent("models", isDirectory: true)
+                .appendingPathComponent("\(model):generateContent", isDirectory: false)
+            body = ["systemInstruction": ["parts": [["text": instructions]]],
+                    "contents": [["role": "user", "parts": [["text": input]]]],
+                    "generationConfig": ["maxOutputTokens": maxOutputTokens]]
+        case .custom:
+            url = baseURL.appendingPathComponent("chat/completions", isDirectory: false)
+            body = ["model": model, "max_tokens": maxOutputTokens, "stream": false,
+                    "messages": [["role": "system", "content": instructions], ["role": "user", "content": input]]]
+        }
+        var request = try authorizedRequest(to: url, timeout: 60)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let response = try await send(request, using: configuration, generation: true)
+        return try generatedText(from: response)
+    }
+
+    private func send(_ request: URLRequest, using configuration: URLSessionConfiguration, generation: Bool) async throws -> Data {
+        configuration.timeoutIntervalForRequest = request.timeoutInterval
+        configuration.timeoutIntervalForResource = generation ? 90 : 20
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
 
-        let session = URLSession(configuration: configuration, delegate: ModelListDelegate(), delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: AIRequestDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         do {
             let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse else { throw AIConnectionError.response }
+            guard let http = response as? HTTPURLResponse else {
+                throw generation ? AIConnectionError.generationResponse : AIConnectionError.response
+            }
             switch http.statusCode {
             case 200..<300: break
             case 300..<400: throw AIConnectionError.redirect
             case 401, 403: throw AIConnectionError.authentication
-            case 404: throw AIConnectionError.modelsEndpoint
+            case 404: throw generation ? AIConnectionError.generationEndpoint : AIConnectionError.modelsEndpoint
             case 429: throw AIConnectionError.rateLimit
             default: throw AIConnectionError.status(http.statusCode)
             }
 
             let limit = 2 * 1024 * 1024
-            guard response.expectedContentLength <= Int64(limit) else { throw AIConnectionError.responseSize }
+            let sizeError: AIConnectionError = generation ? .generationResponseSize : .responseSize
+            guard response.expectedContentLength <= Int64(limit) else { throw sizeError }
             var data = Data()
             for try await byte in bytes {
-                guard data.count < limit else { throw AIConnectionError.responseSize }
+                guard data.count < limit else { throw sizeError }
                 data.append(byte)
                 if data.count.isMultiple(of: 16_384) { try Task.checkCancellation() }
             }
             try Task.checkCancellation()
-            return try modelNames(from: data)
+            return data
         } catch let error as AIConnectionError {
             throw error
         } catch {
@@ -125,16 +200,14 @@ struct AIConnection: Sendable {
         }
     }
 
-    private func modelsRequest() throws -> URLRequest {
-        let baseURL = try resolvedBaseURL()
+    private func authorizedRequest(to url: URL, timeout: TimeInterval = Self.requestTimeout) throws -> URLRequest {
         let key = trimmedKey
         guard provider == .custom || !key.isEmpty else { throw AIConnectionError.missingKey }
         guard key.utf8.count <= 4_096, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
             throw AIConnectionError.invalidKey
         }
 
-        var request = URLRequest(url: baseURL.appendingPathComponent("models", isDirectory: false),
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.requestTimeout)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -147,6 +220,39 @@ struct AIConnection: Sendable {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
         return request
+    }
+
+    private func generatedText(from data: Data) throws -> String {
+        let decoder = JSONDecoder()
+        let text: String
+        switch provider {
+        case .openAI:
+            guard let response = try? decoder.decode(OpenAIResponse.self, from: data), response.status == "completed" else {
+                throw AIConnectionError.generationResponse
+            }
+            text = response.output.filter { $0.type == "message" }
+                .flatMap { $0.content ?? [] }.filter { $0.type == "output_text" }.compactMap(\.text).joined()
+        case .anthropic:
+            guard let response = try? decoder.decode(ClaudeResponse.self, from: data), response.stop_reason == "end_turn" else {
+                throw AIConnectionError.generationResponse
+            }
+            text = response.content.filter { $0.type == "text" }.compactMap(\.text).joined()
+        case .gemini:
+            guard let result = try? decoder.decode(GeminiResponse.self, from: data),
+                  let candidate = result.candidates.first, candidate.finishReason == "STOP" else {
+                throw AIConnectionError.generationResponse
+            }
+            text = candidate.content.parts.filter { $0.thought != true }.compactMap(\.text).joined()
+        case .custom:
+            guard let result = try? decoder.decode(ChatResponse.self, from: data), let choice = result.choices.first,
+                  choice.finish_reason == "stop" else { throw AIConnectionError.generationResponse }
+            text = choice.message.content
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              trimmedKey.isEmpty || (trimmedKey.count < 8 ? text != trimmedKey : !text.contains(trimmedKey)) else {
+            throw AIConnectionError.generationResponse
+        }
+        return text
     }
 
     private func modelNames(from data: Data) throws -> [String] {
@@ -198,21 +304,60 @@ struct AIConnection: Sendable {
         struct Model: Decodable { let name: String }
         let models: [Model]
     }
+
+    private struct TextPart: Decodable {
+        let type: String?
+        let text: String?
+        let thought: Bool?
+    }
+
+    private struct OpenAIResponse: Decodable {
+        struct Item: Decodable {
+            let type: String
+            let content: [TextPart]?
+        }
+        let status: String
+        let output: [Item]
+    }
+
+    private struct ClaudeResponse: Decodable {
+        let stop_reason: String
+        let content: [TextPart]
+    }
+
+    private struct GeminiResponse: Decodable {
+        struct Candidate: Decodable {
+            struct Content: Decodable { let parts: [TextPart] }
+            let content: Content
+            let finishReason: String
+        }
+        let candidates: [Candidate]
+    }
+
+    private struct ChatResponse: Decodable {
+        struct Choice: Decodable {
+            struct Message: Decodable { let content: String }
+            let message: Message
+            let finish_reason: String
+        }
+        let choices: [Choice]
+    }
 }
 
-private final class ModelListDelegate: NSObject, URLSessionTaskDelegate {
+private final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        // The configured host is the only destination allowed to receive a key.
+        // Do not forward a key or manuscript content to a redirected destination.
         completionHandler(nil)
     }
 }
 
-private enum AIConnectionError: LocalizedError {
+enum AIConnectionError: LocalizedError {
     case address, insecureKey, missingKey, invalidKey
     case redirect, authentication, modelsEndpoint, rateLimit, status(Int)
     case response, responseSize, timeout, transportSecurity, network
+    case insecureContent, model, inputSize, generationEndpoint, generationResponse, generationResponseSize
 
     var errorDescription: String? {
         switch self {
@@ -221,6 +366,20 @@ private enum AIConnectionError: LocalizedError {
                   "请输入 HTTP 或 HTTPS API 基础地址，地址中请勿包含凭据、查询参数或片段。")
         case .insecureKey:
             words("Use HTTPS to send an API key to a remote server.", "向远程服务器发送 API 密钥时，请使用 HTTPS。")
+        case .insecureContent:
+            words("Use HTTPS to send text to a remote service.", "向远程服务发送文本时，请使用 HTTPS。")
+        case .model:
+            words("Enter a valid text model ID in AI Settings.", "请在 AI 设置中输入有效的文本模型 ID。")
+        case .inputSize:
+            words("The AI request is too large. Select less text and try again.", "AI 请求过大。请减少选中的文本后重试。")
+        case .generationEndpoint:
+            words("The service couldn’t find this text model or generation endpoint. Check AI Settings.",
+                  "服务找不到此文本模型或生成接口。请检查 AI 设置。")
+        case .generationResponse:
+            words("The service returned no complete text. Try again or choose a different text model.",
+                  "服务未返回完整文本。请重试或选择其他文本模型。")
+        case .generationResponseSize:
+            words("The AI response exceeded the size limit.", "AI 返回的内容超出了大小限制。")
         case .missingKey:
             words("Enter an API key for this provider.", "请输入此服务商的 API 密钥。")
         case .invalidKey:

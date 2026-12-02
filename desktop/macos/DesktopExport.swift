@@ -46,6 +46,82 @@ enum DesktopError: Error {
     case commandFailed(String)
 }
 
+struct PublishReport: Decodable {
+    struct Issue: Decodable {
+        let kind: String?
+        let severity: String
+        let message: String
+        let file: String?
+        let target: String?
+        let line: Int?
+    }
+
+    struct Outline: Decodable {
+        struct Chapter: Decodable, Identifiable {
+            let file: String
+            let title: String
+            let depth: Int
+            var id: String { file }
+        }
+
+        let source: String
+        let revision: String
+        let chapters: [Chapter]
+        let unlisted: [Chapter]
+    }
+
+    let issues: [Issue]
+    let outline: Outline?
+    let outlineError: String?
+    let contentFolder: String?
+
+    func projectPath(for file: String) -> String {
+        contentFolder.map { $0 + "/" + file } ?? file
+    }
+}
+
+struct PublishOutlineAddition: Encodable {
+    let revision: String
+    let file: String
+    let title: String
+    let after: String?
+    let atEnd: Bool
+    var previewDigest: String?
+}
+
+struct PublishOutlinePreview: Decodable {
+    let firstLine: Int
+    let before: String
+    let after: String
+    let digest: String
+}
+
+struct PublishMoveRequest: Encodable {
+    let from: String
+    let to: String
+}
+
+struct PublishMovePreview: Decodable {
+    struct Reference: Decodable {
+        let file: String
+        let line: Int
+        let before: String
+        let after: String
+    }
+
+    struct Outline: Decodable {
+        let file: String
+        let before: String
+        let after: String?
+    }
+
+    let from: String
+    let to: String
+    let references: [Reference]
+    let outline: Outline?
+    let partial: Bool?
+}
+
 // The bundled driver uses a private working folder and writes the selected
 // destination only once the export has finished successfully.
 @MainActor
@@ -105,6 +181,50 @@ final class DesktopExport {
         try await run(["project-graph", project.path, "--quiet"], in: scratch, standardOutput: output)
         let worker = Task.detached(priority: .utility) { try BookKnowledgeMap.build(in: scratch, projectFiles: true) }
         return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    func checkPublishing(project: URL) async throws -> PublishReport {
+        let report = try await publishingCommand("check", project: project)
+        return try JSONDecoder().decode(PublishReport.self, from: report)
+    }
+
+    func previewOutlineAddition(project: URL, addition: PublishOutlineAddition) async throws -> PublishOutlinePreview {
+        let preview = try await publishingCommand("preview-add", project: project, request: addition)
+        return try JSONDecoder().decode(PublishOutlinePreview.self, from: preview)
+    }
+
+    func applyOutlineAddition(project: URL, addition: PublishOutlineAddition) async throws {
+        _ = try await publishingCommand("apply-add", project: project, request: addition)
+    }
+
+    func previewManuscriptMove(project: URL, request: PublishMoveRequest) async throws -> PublishMovePreview {
+        let preview = try await publishingCommand("preview-move", project: project, request: request)
+        return try JSONDecoder().decode(PublishMovePreview.self, from: preview)
+    }
+
+    private func publishingCommand(_ operation: String, project: URL, request: (any Encodable)? = nil) async throws -> Data {
+        let scratch = try Self.scratchFolder()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let result = scratch.appendingPathComponent("result.json")
+        try Data().write(to: result)
+        let output = try FileHandle(forUpdating: result)
+        defer { try? output.close() }
+        let input: FileHandle?
+        if let request {
+            let requestURL = scratch.appendingPathComponent("request.json")
+            try JSONEncoder().encode(request).write(to: requestURL)
+            input = try FileHandle(forReadingFrom: requestURL)
+        } else {
+            input = nil
+        }
+        defer { try? input?.close() }
+        try await run(["desktop-publish", project.path, operation, "--quiet"], in: scratch,
+                      standardInput: input, standardOutput: output)
+        try output.seek(toOffset: 0)
+        let limit = 16 * 1024 * 1024
+        let data = try output.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else { throw CocoaError(.fileReadTooLarge) }
+        return data
     }
 
     private func makeReadingPreview(project: URL, file: String? = nil) async throws -> URL {
@@ -217,7 +337,7 @@ final class DesktopExport {
     }
 
     private func run(_ arguments: [String], in folder: URL, readerLanguage: String? = nil,
-                     standardOutput: FileHandle? = nil) async throws {
+                     standardInput: FileHandle? = nil, standardOutput: FileHandle? = nil) async throws {
         try Task.checkCancellation()
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw DesktopError.missingEngine
@@ -237,6 +357,7 @@ final class DesktopExport {
             environment["MDPRESS_READER_UI_LANGUAGE"] = readerLanguage
             process.environment = environment
         }
+        process.standardInput = standardInput
         process.standardOutput = standardOutput ?? logHandle
         process.standardError = logHandle
         activeProcess = process

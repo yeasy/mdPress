@@ -1,0 +1,573 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum PublishTool: String, Identifiable {
+    case check, organize
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .check: words("Publish Check", "发布检查")
+        case .organize: words("Organize Project", "整理项目")
+        }
+    }
+}
+
+@MainActor
+struct PublishCheckView: View {
+    let project: URL
+    let mode: PublishTool
+    let openSource: (String, Int?) -> Void
+    let outlineChanged: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var session: Session
+
+    init(project: URL, executable: URL, mode: PublishTool, openSource: @escaping (String, Int?) -> Void,
+         outlineChanged: @escaping () -> Void) {
+        self.project = project
+        self.mode = mode
+        self.openSource = openSource
+        self.outlineChanged = outlineChanged
+        _session = StateObject(wrappedValue: Session(project: project, executable: executable))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if let error = session.error {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(.quaternary)
+                Divider()
+            }
+            if let activity = session.activity {
+                ProgressView(activity.title)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        content
+                    }
+                    .padding(20)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if (session.draft != nil || session.plansMove) && session.activity == nil {
+                Divider()
+                reviewActions
+            }
+        }
+        .frame(width: 660, height: 515)
+        .onAppear { session.refresh() }
+        .onDisappear { session.cancel() }
+        .interactiveDismissDisabled(session.activity == .applying)
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(mode.title)
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(project.lastPathComponent)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if session.draft == nil && !session.plansMove {
+                Button(action: session.refresh) {
+                    Label(words("Check Again", "重新检查"), systemImage: "arrow.clockwise")
+                }
+                .disabled(session.activity != nil)
+            }
+            Button(words("Done", "完成")) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(session.activity == .applying)
+        }
+        .padding(16)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let report = session.report {
+            if let preview = session.movePreview {
+                moveReview(preview)
+            } else if session.plansMove {
+                moveFields
+            } else if let review = session.review {
+                reviewBody(review, report: report)
+            } else if let chapter = session.draft, let outline = report.outline {
+                draftBody(chapter, report: report, outline: outline)
+            } else if mode == .check {
+                diagnostics(report)
+            } else {
+                organization(report)
+            }
+        }
+    }
+
+    private func diagnostics(_ report: PublishReport) -> some View {
+        let errors = report.issues.filter { $0.severity == "error" }
+        let warnings = report.issues.filter { $0.severity != "error" }
+        return Group {
+            if let written = session.writtenOutline {
+                Label(words("Updated \(written)", "已更新 \(written)"), systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+            if report.issues.isEmpty {
+                emptyState(words("No publishing issues found", "未发现发布问题"), symbol: "checkmark.circle")
+            } else {
+                diagnosticSection(errors, title: words("Errors", "错误"), symbol: "exclamationmark.circle", color: .red, report: report)
+                diagnosticSection(warnings, title: words("Warnings", "警告"), symbol: "exclamationmark.triangle", color: .orange, report: report)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func diagnosticSection(_ issues: [PublishReport.Issue], title: String, symbol: String, color: Color,
+                                   report: PublishReport) -> some View {
+        if !issues.isEmpty {
+            Label("\(title) · \(issues.count)", systemImage: symbol)
+                .font(.headline)
+                .foregroundStyle(color)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
+                issueRow(issue, report: report)
+            }
+        }
+    }
+
+    private func issueRow(_ issue: PublishReport.Issue, report: PublishReport) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(issue.message)
+                .font(.body.weight(.medium))
+                .textSelection(.enabled)
+            if let advice = advice(for: issue.kind) {
+                Text(advice)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                if let file = issue.file {
+                    sourceLocation(file, line: issue.line)
+                }
+                Spacer(minLength: 0)
+                if let file = issue.file, let chapter = report.outline?.unlisted.first(where: { report.projectPath(for: $0.file) == file }),
+                   issue.kind == "unlisted-chapter" {
+                    Button(words("Review Addition…", "预览加入目录…")) { session.choose(chapter) }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func organization(_ report: PublishReport) -> some View {
+        Button(action: session.chooseMove) {
+            Label(words("Preview Move or Rename…", "预览移动或重命名…"), systemImage: "arrow.left.arrow.right")
+        }
+        if let written = session.writtenOutline {
+            Label(words("Updated \(written)", "已更新 \(written)"), systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        }
+        if let outline = report.outline, !outline.unlisted.isEmpty {
+            Text(words("Chapters Outside the Outline", "未加入目录的章节"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(outline.unlisted) { chapter in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(chapter.title).fontWeight(.medium)
+                        sourceLocation(report.projectPath(for: chapter.file))
+                    }
+                    Spacer(minLength: 0)
+                    Button(words("Review Addition…", "预览加入目录…")) { session.choose(chapter) }
+                }
+                .padding(12)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            }
+        } else if report.outline != nil {
+            emptyState(words("Every eligible chapter is in the outline", "可加入目录的章节均已收录"), symbol: "checkmark.circle")
+        } else {
+            emptyState(words("This project has no editable outline", "此项目没有可编辑的目录"), symbol: "list.bullet")
+            if let details = report.outlineError {
+                Text(details).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        let references = report.issues.filter { $0.kind == "link-target" || $0.kind == "link-anchor" || $0.kind == "missing-image" }
+        diagnosticSection(references, title: words("References to Review", "待检查的引用"), symbol: "link", color: .secondary, report: report)
+    }
+
+    private var moveFields: some View {
+        Group {
+            Text(words("Preview Move or Rename", "预览移动或重命名"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            LabeledContent(words("Current Markdown Path", "当前 Markdown 路径")) {
+                TextField(words("Current Markdown Path", "当前 Markdown 路径"), text: $session.moveFrom,
+                          prompt: Text("chapters/notes.md"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                Button(words("Choose File…", "选择文件…"), action: chooseMoveFile)
+            }
+            LabeledContent(words("Proposed Markdown Path", "拟用 Markdown 路径")) {
+                TextField(words("Proposed Markdown Path", "拟用 Markdown 路径"), text: $session.moveTo,
+                          prompt: Text("archive/notes.md"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+            }
+            Text(words("Use paths relative to the project folder.", "路径相对于项目文件夹。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func chooseMoveFile() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = project
+        panel.allowedContentTypes = ["md", "markdown"].compactMap { UTType(filenameExtension: $0) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let root = project.resolvingSymlinksInPath().standardizedFileURL.path
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        guard path.hasPrefix(root + "/") else {
+            session.fileOutsideProject()
+            return
+        }
+        let relative = String(path.dropFirst(root.count + 1))
+        session.moveFrom = relative
+        session.moveTo = relative
+    }
+
+    private func moveReview(_ preview: PublishMovePreview) -> some View {
+        Group {
+            Text(words("Move or Rename Impact", "移动或重命名的影响"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            pathChange(before: preview.from, after: preview.to)
+            Text(words("This preview covers direct local links in Markdown files and the active outline. Review wiki links and generated references separately.",
+                       "预览检查 Markdown 文件中的直接本地链接和当前目录。双链和生成的引用需要另行核对。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            if preview.partial == true {
+                Label(words("Some project files could not be scanned within the preview limits.",
+                            "部分项目文件未能在预览限制内扫描。"), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
+            if let outline = preview.outline {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(words("Outline Entry", "目录项")).font(.headline)
+                    sourceLocation(outline.file)
+                    if let after = outline.after {
+                        pathChange(before: outline.before, after: after)
+                    } else {
+                        Text(words("The destination is outside the book’s content folder. Review the outline configuration.",
+                                   "目标路径在书稿内容文件夹之外，请核对目录配置。"))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if preview.references.isEmpty {
+                emptyState(words("No direct links affected in the files scanned", "在已扫描文件中未发现受影响的直接链接"), symbol: "link")
+            } else {
+                Text(words("Affected References", "受影响的引用")).font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(Array(preview.references.enumerated()), id: \.offset) { _, reference in
+                    VStack(alignment: .leading, spacing: 6) {
+                        sourceLocation(reference.file, line: reference.line)
+                        pathChange(before: reference.before, after: reference.after)
+                    }
+                }
+            }
+        }
+    }
+
+    private func pathChange(before: String, after: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(before, systemImage: "minus.circle")
+            Label(after, systemImage: "arrow.forward.circle")
+        }
+        .font(.system(.callout, design: .monospaced))
+        .textSelection(.enabled)
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func draftBody(_ chapter: PublishReport.Outline.Chapter, report: PublishReport, outline: PublishReport.Outline) -> some View {
+        Group {
+            Text(words("Add to Outline", "加入目录"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            LabeledContent(words("Chapter", "章节")) {
+                Text(report.projectPath(for: chapter.file))
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+            LabeledContent(words("Outline File", "目录文件")) {
+                Text(outline.source)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+            TextField(words("Chapter Title", "章节标题"), text: $session.title)
+                .textFieldStyle(.roundedBorder)
+            Picker(words("Position", "位置"), selection: $session.after) {
+                Text(words("End of Outline", "目录末尾")).tag("")
+                ForEach(outline.chapters) { item in
+                    Text(String(repeating: "  ", count: item.depth) + words("After \(item.title)", "在「\(item.title)」之后"))
+                        .tag(item.file)
+                }
+            }
+        }
+    }
+
+    private func reviewBody(_ review: Session.Review, report: PublishReport) -> some View {
+        let preview = review.preview
+        let file = report.projectPath(for: review.addition.file)
+        let references = report.issues.filter { $0.kind == "link-target" && $0.target == file }
+        return Group {
+            Text(words("Review Outline Change", "核对目录变更"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let source = report.outline?.source {
+                sourceLocation(source, line: preview.firstLine)
+            }
+            if !preview.before.isEmpty {
+                diffBlock(words("Before", "修改前"), text: preview.before)
+            }
+            diffBlock(preview.before.isEmpty ? words("Added", "新增") : words("After", "修改后"), text: preview.after)
+            if !references.isEmpty {
+                Text(words("References to This Chapter From the Last Check", "上次检查中指向本章的引用"))
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(references.enumerated()), id: \.offset) { _, issue in
+                    if let path = issue.file { sourceLocation(path, line: issue.line) }
+                }
+            }
+        }
+    }
+
+    private var reviewActions: some View {
+        HStack {
+            Button(words("Back", "返回"), action: session.back)
+            Spacer()
+            if session.plansMove {
+                if session.movePreview == nil {
+                    Button(words("Preview Impact", "预览影响"), action: session.prepareMove)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(session.moveFrom.isEmpty || session.moveTo.isEmpty || session.moveFrom == session.moveTo)
+                }
+            } else if session.review != nil {
+                Button(words("Apply Outline Change", "应用目录变更")) { session.apply(changed: outlineChanged) }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button(words("Preview Change", "预览变更"), action: session.prepare)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(14)
+    }
+
+    private func diffBlock(_ title: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.medium))
+            ScrollView(.horizontal) {
+                Text(text)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func sourceLocation(_ file: String, line: Int? = nil) -> some View {
+        let location = line.map { "\(file):\($0)" } ?? file
+        return Group {
+            if canOpen(file) {
+                Button { openSource(file, line) } label: {
+                    Label(location, systemImage: "doc.text")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.link)
+                .help(words("Open \(location)", "打开 \(location)"))
+            } else {
+                Text(location).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        .font(.system(.callout, design: .monospaced))
+    }
+
+    private func canOpen(_ file: String) -> Bool {
+        let root = project.resolvingSymlinksInPath().standardizedFileURL
+        let url = root.appendingPathComponent(file).standardizedFileURL
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        return url.path.hasPrefix(prefix) && url.resolvingSymlinksInPath() == url &&
+            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private func emptyState(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.headline)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 8)
+    }
+
+    private func advice(for kind: String?) -> String? {
+        switch kind {
+        case "link-target":
+            words("Check the relative path, or add the referenced Markdown file to the outline.",
+                  "请检查相对路径，或将引用的 Markdown 文件加入目录。")
+        case "link-anchor":
+            words("Update the link to the heading currently published by its target page.",
+                  "请将链接改为目标页面当前发布的标题锚点。")
+        case "missing-image":
+            words("Restore the image or correct its path in the chapter.", "请补回图片，或修正章节中的图片路径。")
+        case "missing-chapter":
+            words("Restore the chapter file or correct its entry in the outline.", "请补回章节文件，或修正目录中的记录。")
+        default:
+            nil
+        }
+    }
+
+    @MainActor
+    private final class Session: ObservableObject {
+        enum Activity {
+            case checking, previewing, applying
+
+            var title: String {
+                switch self {
+                case .checking: words("Checking the manuscript…", "正在检查书稿…")
+                case .previewing: words("Preparing the outline preview…", "正在生成目录变更预览…")
+                case .applying: words("Applying the outline change…", "正在应用目录变更…")
+                }
+            }
+        }
+
+        struct Review {
+            var addition: PublishOutlineAddition
+            let preview: PublishOutlinePreview
+        }
+
+        @Published private(set) var report: PublishReport?
+        @Published private(set) var draft: PublishReport.Outline.Chapter?
+        @Published private(set) var review: Review?
+        @Published private(set) var activity: Activity?
+        @Published private(set) var error: String?
+        @Published private(set) var writtenOutline: String?
+        @Published private(set) var plansMove = false
+        @Published private(set) var movePreview: PublishMovePreview?
+        @Published var moveFrom = ""
+        @Published var moveTo = ""
+        @Published var title = ""
+        @Published var after = ""
+
+        private let project: URL
+        private let engine: DesktopExport
+        private var task: Task<Void, Never>?
+
+        init(project: URL, executable: URL) {
+            self.project = project
+            engine = DesktopExport(executable: executable)
+        }
+
+        func refresh() {
+            guard activity == nil else { return }
+            draft = nil
+            review = nil
+            writtenOutline = nil
+            perform(.checking) { self.report = try await self.engine.checkPublishing(project: self.project) }
+        }
+
+        func choose(_ chapter: PublishReport.Outline.Chapter) {
+            error = nil
+            draft = chapter
+            title = chapter.title
+            after = ""
+        }
+
+        func chooseMove() {
+            error = nil
+            plansMove = true
+        }
+
+        func fileOutsideProject() {
+            error = words("Choose a Markdown file inside this project.", "请选择此项目内的 Markdown 文件。")
+        }
+
+        func prepareMove() {
+            let request = PublishMoveRequest(from: moveFrom, to: moveTo)
+            perform(.previewing) {
+                self.movePreview = try await self.engine.previewManuscriptMove(project: self.project, request: request)
+            }
+        }
+
+        func back() {
+            error = nil
+            if movePreview != nil { movePreview = nil }
+            else if plansMove { plansMove = false }
+            else if review != nil { review = nil }
+            else { draft = nil }
+        }
+
+        func prepare() {
+            guard let outline = report?.outline, let draft else { return }
+            let addition = PublishOutlineAddition(revision: outline.revision, file: draft.file, title: title,
+                                                   after: after.isEmpty ? nil : after, atEnd: after.isEmpty)
+            perform(.previewing) {
+                let preview = try await self.engine.previewOutlineAddition(project: self.project, addition: addition)
+                self.review = Review(addition: addition, preview: preview)
+            }
+        }
+
+        func apply(changed: @escaping () -> Void) {
+            guard var review, let outline = report?.outline else { return }
+            review.addition.previewDigest = review.preview.digest
+            perform(.applying) {
+                try await self.engine.applyOutlineAddition(project: self.project, addition: review.addition)
+                self.writtenOutline = outline.source
+                self.draft = nil
+                self.review = nil
+                self.report = nil
+                changed()
+                self.activity = .checking
+                self.report = try await self.engine.checkPublishing(project: self.project)
+            }
+        }
+
+        func cancel() {
+            task?.cancel()
+            engine.cancel()
+        }
+
+        private func perform(_ phase: Activity, operation: @escaping () async throws -> Void) {
+            guard activity == nil else { return }
+            error = nil
+            activity = phase
+            task = Task {
+                defer { activity = nil; task = nil }
+                do {
+                    try await operation()
+                } catch is CancellationError {
+                    // Closing the panel cancels an outstanding read.
+                } catch DesktopError.commandFailed(let details) where !details.isEmpty {
+                    error = details
+                } catch {
+                    self.error = words("Couldn’t finish this step. Check that the project is available and try again.",
+                                       "无法完成此操作。请确认项目可用，然后重试。")
+                }
+            }
+        }
+    }
+}

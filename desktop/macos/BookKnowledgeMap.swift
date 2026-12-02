@@ -21,8 +21,23 @@ struct BookKnowledgeMap: Sendable {
     }
 
     struct Edge: Identifiable, Hashable, Sendable {
-        enum Kind: String, Sendable {
+        enum Kind: Hashable, Sendable {
             case reference, contains, coMention
+            case semantic(KnowledgePredicate)
+
+            var semanticPredicate: KnowledgePredicate? {
+                if case .semantic(let predicate) = self { return predicate }
+                return nil
+            }
+
+            fileprivate var key: String {
+                switch self {
+                case .reference: "reference"
+                case .contains: "contains"
+                case .coMention: "coMention"
+                case .semantic(let predicate): "semantic:\(predicate.rawValue)"
+                }
+            }
         }
 
         let source: String
@@ -31,7 +46,7 @@ struct BookKnowledgeMap: Sendable {
         let strength: Double
         let sources: [Source]
 
-        var id: String { "\(kind.rawValue)\u{0}\(source)\u{0}\(target)" }
+        var id: String { "\(kind.key)\u{0}\(source)\u{0}\(target)" }
 
         func neighbor(of node: String) -> String {
             source == node ? target : source
@@ -41,7 +56,68 @@ struct BookKnowledgeMap: Sendable {
     let concepts: [Concept]
     let edges: [Edge]
     let isPartial: Bool
+    let analysisPassages: [Source]
+    let revision: UUID
     private let neighbors: [String: [Edge]]
+
+    private init(concepts: [Concept], edges: [Edge], isPartial: Bool,
+                 analysisPassages: [Source], revision: UUID = UUID()) {
+        self.concepts = concepts
+        self.edges = edges
+        self.isPartial = isPartial
+        self.analysisPassages = analysisPassages
+        self.revision = revision
+
+        var neighbors: [String: [Edge]] = [:]
+        for edge in edges {
+            neighbors[edge.source, default: []].append(edge)
+            neighbors[edge.target, default: []].append(edge)
+        }
+        self.neighbors = neighbors
+    }
+
+    func addingSemanticRelations(_ relations: [KnowledgeSemanticRelation]) -> BookKnowledgeMap {
+        guard !relations.isEmpty else { return self }
+        let known = Set(concepts.map(\.id))
+        var newConcepts: [String: Concept] = [:]
+        var edgeEvidence: [SemanticEdge: [Source]] = [:]
+        for relation in relations {
+            let subject = Self.conceptID(relation.subject.lowercased())
+            let object = Self.conceptID(relation.object.lowercased())
+            let edge = SemanticEdge(subject: subject, object: object, predicate: relation.predicate)
+            let evidence = relation.evidence
+            if !edgeEvidence[edge, default: []].contains(evidence) {
+                edgeEvidence[edge, default: []].append(evidence)
+            }
+            for (id, title) in [(subject, relation.subject), (object, relation.object)] where !known.contains(id) {
+                if let old = newConcepts[id] {
+                    if !old.sources.contains(evidence) {
+                        newConcepts[id] = Concept(id: id, title: old.title, kind: .concept, sources: old.sources + [evidence])
+                    }
+                } else {
+                    newConcepts[id] = Concept(id: id, title: title, kind: .concept, sources: [evidence])
+                }
+            }
+        }
+        let additions = edgeEvidence.map { link, evidence -> Edge in
+            let sources = Array(evidence.prefix(8))
+            return Edge(source: link.subject, target: link.object, kind: .semantic(link.predicate),
+                        strength: Double(evidence.count), sources: sources)
+        }
+        let ranked = additions.sorted { $0.strength == $1.strength ? $0.id < $1.id : $0.strength > $1.strength }
+        let extraNodes = newConcepts.values.sorted { $0.id < $1.id }
+        return BookKnowledgeMap(concepts: concepts + extraNodes,
+                                edges: ranked + edges, isPartial: isPartial,
+                                analysisPassages: analysisPassages, revision: revision)
+    }
+
+    private struct SemanticEdge: Hashable {
+        let subject: String
+        let object: String
+        let predicate: KnowledgePredicate
+    }
+
+    private static func conceptID(_ term: String) -> String { "concept:\(term)" }
 
     func connections(for conceptID: String) -> [Edge] {
         neighbors[conceptID] ?? []
@@ -353,7 +429,7 @@ struct BookKnowledgeMap: Sendable {
                 if selected.count == Self.conceptLimit { break }
                 // Prefer a phrase over a shorter token when both occur in the same passages.
                 if term.value.authored.isEmpty && selected.contains(where: {
-                    $0.value.mentions >= term.value.mentions && containsTerm(term.key, in: $0.key)
+                    $0.value.mentions >= term.value.mentions && BookKnowledgeMap.containsTerm(term.key, in: $0.key)
                 }) { continue }
                 selected.append(term)
             }
@@ -362,12 +438,12 @@ struct BookKnowledgeMap: Sendable {
             for (index, passage) in passages.enumerated() {
                 if index.isMultiple(of: 16) { try Task.checkCancellation() }
                 let text = passage.excerpt.lowercased()
-                let found = selected.lazy.map(\.key).filter { self.containsTerm($0, in: text) }.prefix(12).sorted()
+                let found = selected.lazy.map(\.key).filter { BookKnowledgeMap.containsTerm($0, in: text) }.prefix(12).sorted()
                 for (position, key) in found.enumerated() {
                     if occurrences[key, default: []].count < Self.evidenceLimit {
                         occurrences[key, default: []].append(passage)
                     }
-                    for neighbor in found.dropFirst(position + 1) where !containsTerm(key, in: neighbor) && !containsTerm(neighbor, in: key) {
+                    for neighbor in found.dropFirst(position + 1) where !BookKnowledgeMap.containsTerm(key, in: neighbor) && !BookKnowledgeMap.containsTerm(neighbor, in: key) {
                         let pair = Pair(first: key, second: neighbor)
                         pairs[pair, default: Evidence()].record(passage, limit: Self.evidenceLimit)
                     }
@@ -381,7 +457,7 @@ struct BookKnowledgeMap: Sendable {
                     sources.insert(authored, at: 0)
                 }
                 guard !sources.isEmpty else { return nil }
-                return Concept(id: conceptID(key), title: term.title, kind: .concept,
+                return Concept(id: BookKnowledgeMap.conceptID(key), title: term.title, kind: .concept,
                                sources: Array(sources.prefix(Self.evidenceLimit)))
             }
             let documents = chapterSources.map {
@@ -390,7 +466,7 @@ struct BookKnowledgeMap: Sendable {
             let ids = Set((concepts + documents).map(\.id))
             var edges: [Edge] = []
             for (pair, evidence) in pairs {
-                let first = conceptID(pair.first), second = conceptID(pair.second)
+                let first = BookKnowledgeMap.conceptID(pair.first), second = BookKnowledgeMap.conceptID(pair.second)
                 guard ids.contains(first), ids.contains(second) else { continue }
                 let firstTerm = candidates[pair.first], secondTerm = candidates[pair.second]
                 let bothAuthored = firstTerm?.authored.isEmpty == false && secondTerm?.authored.isEmpty == false
@@ -415,12 +491,8 @@ struct BookKnowledgeMap: Sendable {
                 return $0.id < $1.id
             }
 
-            var neighbors: [String: [Edge]] = [:]
-            for edge in edges {
-                neighbors[edge.source, default: []].append(edge)
-                neighbors[edge.target, default: []].append(edge)
-            }
-            return BookKnowledgeMap(concepts: concepts + documents, edges: edges, isPartial: isPartial, neighbors: neighbors)
+            return BookKnowledgeMap(concepts: concepts + documents, edges: edges, isPartial: isPartial,
+                                    analysisPassages: passages)
         }
 
         private func references(limitedTo ids: Set<String>) throws -> [Edge] {
@@ -454,15 +526,13 @@ struct BookKnowledgeMap: Sendable {
 
         private func anchorNode(in chapter: String, anchor: String?, limitedTo ids: Set<String>) -> String {
             if let anchor, let term = authoredTerms[Location(chapter: chapter, anchor: anchor)],
-               ids.contains(conceptID(term)) { return conceptID(term) }
+               ids.contains(BookKnowledgeMap.conceptID(term)) { return BookKnowledgeMap.conceptID(term) }
             return documentID(chapter)
         }
 
         private func documentID(_ path: String) -> String { "document:\(path)" }
-        private func conceptID(_ term: String) -> String { "concept:\(term)" }
-
         private func isPhrase(_ key: String) -> Bool {
-            key.contains(" ") || key.unicodeScalars.filter(Self.isCJK).count >= 3
+            key.contains(" ") || key.unicodeScalars.filter(BookKnowledgeMap.isCJK).count >= 3
         }
 
         private func rank(_ key: String, _ candidate: Candidate) -> Int {
@@ -471,26 +541,27 @@ struct BookKnowledgeMap: Sendable {
             return min(candidate.mentions, 20) * 3 + phraseBonus + authorBonus
         }
 
-        private static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
-            (0x3400...0x9FFF).contains(scalar.value) || (0x3040...0x30FF).contains(scalar.value) ||
-                (0xAC00...0xD7AF).contains(scalar.value) || (0x20000...0x323AF).contains(scalar.value)
-        }
+    }
 
-        private func containsTerm(_ needle: String, in text: String) -> Bool {
-            guard let start = needle.unicodeScalars.first, let end = needle.unicodeScalars.last else { return false }
-            func isWord(_ character: Character) -> Bool {
-                character == "_" || character.unicodeScalars.contains {
-                    !Self.isCJK($0) && CharacterSet.alphanumerics.contains($0)
-                }
+    private static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
+        (0x3400...0x9FFF).contains(scalar.value) || (0x3040...0x30FF).contains(scalar.value) ||
+            (0xAC00...0xD7AF).contains(scalar.value) || (0x20000...0x323AF).contains(scalar.value)
+    }
+
+    static func containsTerm(_ needle: String, in text: String) -> Bool {
+        guard let start = needle.unicodeScalars.first, let end = needle.unicodeScalars.last else { return false }
+        func isWord(_ character: Character) -> Bool {
+            character == "_" || character.unicodeScalars.contains {
+                !Self.isCJK($0) && CharacterSet.alphanumerics.contains($0)
             }
-            var cursor = text.startIndex
-            while let match = text.range(of: needle, options: .literal, range: cursor..<text.endIndex) {
-                let left = Self.isCJK(start) || match.lowerBound == text.startIndex || !isWord(text[text.index(before: match.lowerBound)])
-                let right = Self.isCJK(end) || match.upperBound == text.endIndex || !isWord(text[match.upperBound])
-                if left && right { return true }
-                cursor = match.upperBound
-            }
-            return false
         }
+        var cursor = text.startIndex
+        while let match = text.range(of: needle, options: .literal, range: cursor..<text.endIndex) {
+            let left = Self.isCJK(start) || match.lowerBound == text.startIndex || !isWord(text[text.index(before: match.lowerBound)])
+            let right = Self.isCJK(end) || match.upperBound == text.endIndex || !isWord(text[match.upperBound])
+            if left && right { return true }
+            cursor = match.upperBound
+        }
+        return false
     }
 }

@@ -5,6 +5,13 @@ struct FolderWorkspaceView: View {
     @ObservedObject var folder: FolderSession
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let createManuscript: () -> Void
+    @StateObject private var editorActions = MarkdownEditorActions()
+    @StateObject private var polishing = Polishing()
+
+    private final class Polishing: ObservableObject {
+        @Published var request: MarkdownPolishRequest?
+        @Published var issue: String?
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -38,7 +45,8 @@ struct FolderWorkspaceView: View {
                 }
                 Group {
                     if let draft = folder.markdownDraft {
-                        MarkdownSourceEditor(text: draft.text, onChange: folder.updateMarkdown)
+                        MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, actions: editorActions,
+                                             onChange: folder.updateMarkdown, polish: polishSelection)
                             .id(folder.selected?.relativePath)
                     } else {
                         content
@@ -46,6 +54,19 @@ struct FolderWorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .sheet(item: $polishing.request) { request in
+            MarkdownPolishView(request: request) { suggestion in
+                guard folder.selected?.relativePath == request.file,
+                      let draft = folder.markdownDraft, request.selection.matches(draft.text) else { return false }
+                return editorActions.replace(request.selection, with: suggestion)
+            }
+        }
+        .alert(words("Can’t Polish Selection", "无法润色选中文本"), isPresented: Binding(
+            get: { polishing.issue != nil }, set: { if !$0 { polishing.issue = nil } })) {
+            Button(words("OK", "好"), role: .cancel) { polishing.issue = nil }
+        } message: {
+            Text(polishing.issue ?? "")
         }
     }
 
@@ -71,6 +92,13 @@ struct FolderWorkspaceView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Button(action: polishSelection) {
+                    Label(words("Polish Selection with AI…", "AI 润色选中文本…"), systemImage: "sparkles")
+                        .labelStyle(.iconOnly)
+                }
+                .help(editorActions.hasSelection ? words("Polish the selected text with AI", "用 AI 润色选中文本")
+                      : words("Select text to polish with AI", "选择要用 AI 润色的文本"))
+                .disabled(!editorActions.hasSelection)
                 Button(action: folder.showMarkdownPreview) {
                     Label(words("Preview", "预览"), systemImage: "eye")
                 }
@@ -90,6 +118,22 @@ struct FolderWorkspaceView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func polishSelection() {
+        guard polishing.request == nil, let file = folder.selected?.relativePath, let draft = folder.markdownDraft,
+              let selection = editorActions.selection(), selection.matches(draft.text) else { return }
+        guard selection.isWithinLimit else {
+            polishing.issue = words("Select a shorter passage of up to \(MarkdownPolishSelection.characterLimit) characters.",
+                                    "请选择更短的段落，最多 \(MarkdownPolishSelection.characterLimit) 个字符。")
+            return
+        }
+        do {
+            let configuration = try AIConfiguration.configured()
+            polishing.request = MarkdownPolishRequest(file: file, selection: selection, configuration: configuration)
+        } catch {
+            polishing.issue = error.localizedDescription
+        }
     }
 
     private var isLoadingFile: Bool {
@@ -191,11 +235,54 @@ struct FolderWorkspaceView: View {
     }
 }
 
+@MainActor
+final class MarkdownEditorActions: ObservableObject {
+    @Published private(set) var hasSelection = false
+    private weak var editor: NSTextView?
+
+    func attach(_ view: NSTextView) {
+        editor = view
+        updateSelection(in: view)
+    }
+
+    func detach(_ view: NSTextView) {
+        if editor === view {
+            editor = nil
+            if hasSelection { hasSelection = false }
+        }
+    }
+
+    func updateSelection(in view: NSTextView) {
+        guard editor === view else { return }
+        let range = view.selectedRange()
+        let isSelected = view.selectedRanges.count == 1 && range.location != NSNotFound && range.length > 0
+        if hasSelection != isSelected { hasSelection = isSelected }
+    }
+
+    func selection() -> MarkdownPolishSelection? {
+        guard let editor, editor.selectedRanges.count == 1, !editor.hasMarkedText() else { return nil }
+        return MarkdownPolishSelection(document: editor.string, range: editor.selectedRange())
+    }
+
+    func replace(_ selection: MarkdownPolishSelection, with suggestion: String) -> Bool {
+        guard let editor, editor.isEditable, !editor.hasMarkedText(), selection.matches(editor.string) else { return false }
+        editor.breakUndoCoalescing()
+        editor.insertText(suggestion, replacementRange: selection.range)
+        editor.breakUndoCoalescing()
+        editor.undoManager?.setActionName(words("Polish Selection", "润色选中文本"))
+        editor.setSelectedRange(NSRange(location: selection.range.location, length: suggestion.utf16.count))
+        return true
+    }
+}
+
 private struct MarkdownSourceEditor: NSViewRepresentable {
     let text: String
+    let search: FolderSearchRequest?
+    let actions: MarkdownEditorActions
     let onChange: (String) -> Void
+    let polish: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+    func makeCoordinator() -> Coordinator { Coordinator(actions: actions, onChange: onChange, polish: polish) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -214,23 +301,74 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
         editor.setAccessibilityLabel(words("Markdown source", "Markdown 源码"))
         editor.string = text
         editor.delegate = context.coordinator
-        DispatchQueue.main.async { [weak editor] in
-            if let editor { editor.window?.makeFirstResponder(editor) }
+        DispatchQueue.main.async { [weak editor, weak actions] in
+            if let editor, let window = editor.window {
+                actions?.attach(editor)
+                window.makeFirstResponder(editor)
+            }
         }
         return scroll
     }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.onChange = onChange
+        context.coordinator.polish = polish
+        if let editor = view.documentView as? NSTextView { context.coordinator.reveal(search, in: editor) }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var onChange: (String) -> Void
+    static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
+        if let editor = view.documentView as? NSTextView {
+            editor.delegate = nil
+            DispatchQueue.main.async { [weak editor, weak actions = coordinator.actions] in
+                if let editor { actions?.detach(editor) }
+            }
+        }
+    }
 
-        init(onChange: @escaping (String) -> Void) { self.onChange = onChange }
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        let actions: MarkdownEditorActions
+        var onChange: (String) -> Void
+        var polish: () -> Void
+        private var revealedSearch: UUID?
+
+        init(actions: MarkdownEditorActions, onChange: @escaping (String) -> Void, polish: @escaping () -> Void) {
+            self.actions = actions
+            self.onChange = onChange
+            self.polish = polish
+        }
 
         func textDidChange(_ notification: Notification) {
             if let editor = notification.object as? NSTextView { onChange(editor.string) }
         }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            if let editor = notification.object as? NSTextView { actions.updateSelection(in: editor) }
+        }
+
+        func reveal(_ request: FolderSearchRequest?, in editor: NSTextView) {
+            guard revealedSearch != request?.id else { return }
+            revealedSearch = request?.id
+            guard let request else { return }
+            DispatchQueue.main.async { [weak self, weak editor] in
+                guard self?.revealedSearch == request.id, let editor, let window = editor.window,
+                      !editor.hasMarkedText(), let range = request.hit.range(in: editor.string) else { return }
+                editor.setSelectedRange(range)
+                editor.scrollRangeToVisible(range)
+                window.makeFirstResponder(editor)
+            }
+        }
+
+        func textView(_ textView: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+            guard actions.selection() != nil else { return menu }
+            let item = NSMenuItem(title: words("Polish Selection with AI…", "AI 润色选中文本…"),
+                                  action: #selector(polishFromMenu), keyEquivalent: "")
+            item.target = self
+            menu.insertItem(item, at: 0)
+            menu.insertItem(.separator(), at: 1)
+            return menu
+        }
+
+        @objc private func polishFromMenu() { polish() }
     }
 }

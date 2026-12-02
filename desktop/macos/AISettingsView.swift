@@ -63,6 +63,7 @@ struct AISettingsView: View {
                         .textSelection(.enabled)
                 }
             }
+            AIModelField(provider: provider).id(provider)
         }
         .onAppear { state.customAddress = savedAddress }
         .onDisappear {
@@ -251,5 +252,20 @@ struct AISettingsView: View {
 
     private func showError(_ error: Error) {
         state.feedback = Feedback(message: error.localizedDescription, isError: true)
+    }
+}
+
+private struct AIModelField: View {
+    @AppStorage private var model: String
+    private let defaultModel: String
+
+    init(provider: AIProvider) {
+        _model = AppStorage(wrappedValue: "", provider.modelPreference)
+        defaultModel = provider.defaultModel
+    }
+
+    var body: some View {
+        TextField(words("Text Model ID", "文本模型 ID"), text: $model,
+                  prompt: Text(defaultModel.isEmpty ? words("Enter a model ID", "输入模型 ID") : defaultModel))
     }
 }

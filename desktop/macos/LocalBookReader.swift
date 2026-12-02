@@ -501,6 +501,7 @@ struct ReaderSettings: View {
             }
             Section(words("Project", "项目")) {
                 shortcut(words("Open a Manuscript", "打开书稿"), keys: "⌘O")
+                shortcut(words("Quick Open", "快速打开"), keys: "⌘P")
                 shortcut(words("Graph", "图谱"), keys: "⌥⌘G")
                 shortcut(words("Export", "导出"), keys: "⇧⌘E")
             }
