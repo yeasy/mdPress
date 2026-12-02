@@ -129,6 +129,8 @@ private final class Workspace: ObservableObject {
     private(set) var exportedDraft = false
     @Published var choosingFormat = false
     @Published var showsQuickOpen = false
+    @Published var showsNotesOrganizer = false
+    @Published var lastNotesOrganization: NotesOrganizer.Receipt?
     @Published var publishTool: PublishTool?
     @Published var isApplyingProjectChanges = false
     @Published private(set) var publishReturn: PublishTool?
@@ -183,6 +185,7 @@ private final class Workspace: ObservableObject {
     private var outlineChanged = false
     private(set) var lastFileMove: Data?
     private var movedFile: String?
+    private var notesChangedProjectFiles = false
 
     init() {
         recentBooks = history.books
@@ -190,13 +193,16 @@ private final class Workspace: ObservableObject {
 
     var canChooseBook: Bool {
         activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen
-            && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
+            && !showsNotesOrganizer && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
     var canFindInMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true }
     var canSaveAllMarkdown: Bool { canChooseBook && folder?.hasUnsavedMarkdown == true && folder?.isComposingMarkdown != true }
     var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
     var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true }
+    var canOrganizeNotes: Bool {
+        canSwitchProjectViews && folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true
+    }
     var engineExecutable: URL { Self.engineURL }
     var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
     private var selectedMarkdownFile: String? {
@@ -232,7 +238,8 @@ private final class Workspace: ObservableObject {
 
     var exportRequiresReview: Bool { exportCheckError != nil || exportDiagnostics?.issues.isEmpty == false }
     var canUseReader: Bool {
-        preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen && publishTool == nil
+        preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen
+            && !showsNotesOrganizer && publishTool == nil
     }
     var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress && readerNoteDraft == nil }
     var pdfSearch: FolderPDFSearch? { folder?.pdfSearch }
@@ -359,6 +366,26 @@ private final class Workspace: ObservableObject {
         publishTool = tool
         publishReturn = nil
         requestedMoveSource = nil
+    }
+
+    func showNotesOrganizer() {
+        guard canOrganizeNotes else { return }
+        showsNotesOrganizer = true
+    }
+
+    func notesOrganizationChanged(in root: URL) {
+        guard let project = folder?.root, root.pathComponents.starts(with: project.pathComponents) else { return }
+        notesChangedProjectFiles = true
+    }
+
+    func notesOrganizerClosed() {
+        if notesChangedProjectFiles, let folder {
+            folder.start { _ in }
+            if showsKnowledgeMap { retryKnowledgeMap() }
+            else { resetKnowledgeMap() }
+        }
+        notesChangedProjectFiles = false
+        openPendingFinderURL()
     }
 
     func requestFileMove(_ item: FolderProjectItem) {
@@ -1526,6 +1553,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canShowQuickOpen: Bool
     let canCheckPublication: Bool
     let canOrganizeProject: Bool
+    let canOrganizeNotes: Bool
     let recentBooks: [RecentBook]
 }
 
@@ -1587,6 +1615,12 @@ private struct WorkspaceView: View {
         }
         .sheet(item: $workspace.publishTool, onDismiss: workspace.publishToolClosed) { tool in
             publishPanel(tool)
+        }
+        .sheet(isPresented: $workspace.showsNotesOrganizer, onDismiss: workspace.notesOrganizerClosed) {
+            NotesOrganizerView(snapshot: workspace.isUsingSample ? nil : workspace.folder?.snapshot,
+                               currentFile: workspace.knowledgeMapCurrentDocument,
+                               lastReceipt: $workspace.lastNotesOrganization, didChange: workspace.notesOrganizationChanged,
+                               mutationState: { workspace.isApplyingProjectChanges = $0 })
         }
         .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingFinderURL) { note in
             ReaderNoteEditor(note: note) { workspace.saveReaderNote(note, text: $0) }
@@ -1653,6 +1687,7 @@ private struct WorkspaceView: View {
             canShowQuickOpen: workspace.canShowQuickOpen,
             canCheckPublication: workspace.canCheckPublication,
             canOrganizeProject: workspace.canOrganizeProject,
+            canOrganizeNotes: workspace.canOrganizeNotes,
             recentBooks: workspace.recentBooks
         )
     }
@@ -1791,10 +1826,12 @@ private struct WorkspaceView: View {
                         .disabled(!workspace.canCheckPublication)
                     Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
                         .disabled(!workspace.canOrganizeProject)
+                    Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
+                        .disabled(!workspace.canOrganizeNotes)
                 } label: {
                     Label(words("Publication and Organization", "发布与整理"), systemImage: "checkmark.seal")
                 }
-                .help(words("Check publication or preview outline changes", "运行发布检查或预览目录调整"))
+                .help(words("Check publication, preview outline changes, or organize notes", "运行发布检查、预览目录调整或整理笔记"))
             }
         }
         if workspace.preview != nil && workspace.projectView == .reading {
@@ -2272,6 +2309,8 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canCheckPublication != true)
             Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
                 .disabled(menuState?.canOrganizeProject != true)
+            Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
+                .disabled(menuState?.canOrganizeNotes != true)
         }
 
         CommandGroup(replacing: .printItem) {

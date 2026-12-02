@@ -82,9 +82,17 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"
           "$RUNNER_TEMP/author-workflows" "$engine"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIConfiguration,AIKeychain,InterfaceLanguage,MarkdownPolishSelection}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIConfiguration,AIKeychain,InterfaceLanguage,MarkdownPolishSelection,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AIProviderWorkflows.swift" -o "$RUNNER_TEMP/ai-provider-workflows"
           "$RUNNER_TEMP/ai-provider-workflows"
+
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,InterfaceLanguage}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ChatGPTWorkflows.swift" -o "$RUNNER_TEMP/chatgpt-workflows"
+          "$RUNNER_TEMP/chatgpt-workflows"
+
+          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
+            "$GITHUB_WORKSPACE/tests/macos/NotesOrganizerWorkflows.swift" -o "$RUNNER_TEMP/notes-organizer-workflows"
+          "$RUNNER_TEMP/notes-organizer-workflows"
 
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/DesktopUpdates.swift" \
             "$GITHUB_WORKSPACE/tests/macos/DesktopUpdateWorkflows.swift" -o "$RUNNER_TEMP/desktop-update-workflows"

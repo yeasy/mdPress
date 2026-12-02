@@ -76,7 +76,10 @@ struct AIProviderWorkflows {
         }
 
         try await verifyGeneration()
+        try await verifyProviderPresets()
+        try await verifyClaudeConsole()
         try verifyConfiguration()
+        try verifyGeminiAuthorization()
         verifyProtectedSelection()
     }
 
@@ -121,6 +124,86 @@ struct AIProviderWorkflows {
         let custom = try AIConfiguration.configured(defaults: defaults)
         precondition(custom.provider == .custom && custom.model == "test-model:4b" &&
                      custom.baseURL.absoluteString == "http://localhost:11434/v1")
+    }
+
+    private static func verifyProviderPresets() async throws {
+        let presets: [(AIProvider, String)] = [
+            (.openRouter, "https://openrouter.ai/api/v1"), (.deepSeek, "https://api.deepseek.com"),
+            (.zhipu, "https://open.bigmodel.cn/api/paas/v4"), (.siliconFlow, "https://api.siliconflow.cn/v1"),
+            (.ollama, "http://localhost:11434/v1"), (.lmStudio, "http://localhost:1234/v1"),
+        ]
+        for (provider, address) in presets {
+            let key = provider.requiresAPIKey ? "test-key-mdpress" : ""
+            let connection = AIConnection(provider: provider, address: "https://untrusted.example", apiKey: key)
+            let baseURL = try connection.generationBaseURL()
+            precondition(baseURL.absoluteString == address)
+            let models = try await connection.test(using: fixtureSession(), model: "fixture-model")
+            precondition(models == ["fixture-model"])
+            let text = try await connection.generateText(model: "fixture-model", instructions: "Keep numbers and purpose.",
+                                                         input: "Fixture selection 42", maxOutputTokens: 256,
+                                                         using: fixtureSession())
+            precondition(text == "Revised selection 42")
+        }
+        let google = AIConnection(provider: .gemini, address: "", apiKey: "test-google-token", quotaProject: "fixture-project")
+        let models = try await google.test(using: fixtureSession())
+        precondition(models == ["gemini-fixture"])
+        let text = try await google.generateText(model: "gemini-fixture", instructions: "Keep numbers and purpose.",
+                                                 input: "Fixture selection 42", maxOutputTokens: 256, using: fixtureSession())
+        precondition(text == "Revised selection 42")
+    }
+
+    private static func verifyGeminiAuthorization() throws {
+        let fixture = #"{"installed":{"client_id":"fixture.apps.googleusercontent.com","client_secret":"fixture-secret","project_id":"fixture-project","token_uri":"https://untrusted.example"}}"#
+        let client = try GeminiAccount.Client(data: Data(fixture.utf8))
+        let attempt = try DesktopOAuthAttempt()
+        let redirect = URL(string: "http://127.0.0.1:8080/")!
+        let authorization = GeminiAccount.authorizationURL(client: client, attempt: attempt, redirect: redirect)
+        let query = URLComponents(url: authorization, resolvingAgainstBaseURL: false)!.queryItems!
+        precondition(authorization.host == "accounts.google.com" && !authorization.absoluteString.contains(client.secret))
+        precondition(query.contains(URLQueryItem(name: "code_challenge", value: attempt.challenge)))
+        var reply = URLComponents(url: redirect, resolvingAgainstBaseURL: false)!
+        reply.queryItems = [URLQueryItem(name: "state", value: "wrong"), URLQueryItem(name: "code", value: "fixture-code")]
+        let ignored = try GeminiAccount.callback(reply, state: attempt.state)
+        precondition(ignored == nil)
+        reply.queryItems?[0].value = attempt.state
+        let accepted = try GeminiAccount.callback(reply, state: attempt.state)
+        precondition(accepted?.code == "fixture-code" && accepted?.redirect == redirect)
+    }
+
+    private static func verifyClaudeConsole() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("ant")
+        let fixture = """
+        #!/bin/sh
+        set -eu
+        test "$1 $2 $3" = '--profile mdpress auth'
+        test -d "$ANTHROPIC_CONFIG_DIR"
+        test -z "${ANTHROPIC_API_KEY-}${ANTHROPIC_AUTH_TOKEN-}"
+        case "$4" in
+          login) touch "$ANTHROPIC_CONFIG_DIR/connected" ;;
+          print-credentials)
+            test "$5" = --access-token
+            test -f "$ANTHROPIC_CONFIG_DIR/connected"
+            printf 'test-key-mdpress\\n' ;;
+          logout) test -f "$ANTHROPIC_CONFIG_DIR/connected" ;;
+          *) exit 1 ;;
+        esac
+        """
+        try fixture.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let account = ClaudeAccount.Session(id: UUID(), executable: executable)
+        try await account.connect()
+        do {
+            let connection = try await account.connection()
+            let models = try await connection.test(using: fixtureSession())
+            precondition(models == ["claude-fixture"])
+        } catch {
+            await account.disconnect()
+            throw error
+        }
+        await account.disconnect()
     }
 
     private static func verifyProtectedSelection() {
@@ -171,9 +254,15 @@ private final class ModelFixture: URLProtocol {
             precondition(request.value(forHTTPHeaderField: "anthropic-version") == "2026-10-21")
             reply(#"{"data":[{"id":"claude-fixture"}]}"#)
         case "generativelanguage.googleapis.com":
-            precondition(url.path == "/v1beta/models" && bearer == nil)
-            precondition(request.value(forHTTPHeaderField: "x-goog-api-key") == key)
+            precondition(url.path == "/v1beta/models")
+            checkGoogleCredentials(bearer: bearer, key: key)
             reply(#"{"models":[{"name":"models/gemini-fixture"}]}"#)
+        case "openrouter.ai", "api.deepseek.com", "api.siliconflow.cn", "localhost":
+            let path = presetPath(url)
+            precondition(bearer == (url.host == "localhost" ? nil : "Bearer \(key)"))
+            if url.path == "/api/v1/key" && url.host == "openrouter.ai" { reply(#"{"data":{}}"#); return }
+            precondition(url.path == path + "/models")
+            reply(#"{"data":[{"id":"fixture-model"}]}"#)
         case "models.example.test":
             precondition(url.path == "/gateway/models" && bearer == "Bearer \(key)")
             reply(#"{"data":[{"id":"gateway-fixture"},{"id":"echo-test-key-mdpress"}]}"#)
@@ -223,8 +312,8 @@ private final class ModelFixture: URLProtocol {
                          messages == [["role": "user", "content": expected]])
             reply(#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"unused"},{"type":"text","text":"Revised selection 42"}]}"#)
         case "generativelanguage.googleapis.com":
-            precondition(url.path == "/v1beta/models/gemini-fixture:generateContent" && bearer == nil)
-            precondition(request.value(forHTTPHeaderField: "x-goog-api-key") == key)
+            precondition(url.path == "/v1beta/models/gemini-fixture:generateContent")
+            checkGoogleCredentials(bearer: bearer, key: key)
             let contents = body["contents"] as? [[String: Any]]
             let parts = contents?.first?["parts"] as? [[String: String]]
             precondition(parts?.first?["text"] == expected)
@@ -235,10 +324,41 @@ private final class ModelFixture: URLProtocol {
             precondition(body["model"] as? String == "custom:latest" && body["max_tokens"] as? Int == 256 &&
                          messages?.last == ["role": "user", "content": expected])
             reply(#"{"choices":[{"finish_reason":"stop","message":{"content":"Revised selection 42"}}]}"#)
+        case "openrouter.ai", "api.deepseek.com", "open.bigmodel.cn", "api.siliconflow.cn", "localhost":
+            precondition(url.path == presetPath(url) + "/chat/completions")
+            precondition(bearer == (url.host == "localhost" ? nil : "Bearer \(key)"))
+            precondition(body["model"] as? String == "fixture-model")
+            let messages = body["messages"] as? [[String: String]]
+            if body["max_tokens"] as? Int == 512 {
+                precondition(url.host == "open.bigmodel.cn" && messages?.last?["content"] == "Connection test")
+            } else {
+                precondition(body["max_tokens"] as? Int == 256 && messages?.last?["content"] == expected)
+            }
+            reply(#"{"choices":[{"finish_reason":"stop","message":{"content":"Revised selection 42"}}]}"#)
         case "truncated.example.test":
             reply(#"{"choices":[{"finish_reason":"length","message":{"content":"A partial reply"}}]}"#)
         default:
             preconditionFailure("Unexpected generation host")
+        }
+    }
+
+    private func checkGoogleCredentials(bearer: String?, key: String) {
+        if let bearer {
+            precondition(bearer == "Bearer test-google-token")
+            precondition(request.value(forHTTPHeaderField: "x-goog-user-project") == "fixture-project")
+            precondition(request.value(forHTTPHeaderField: "x-goog-api-key") == nil)
+        } else {
+            precondition(request.value(forHTTPHeaderField: "x-goog-api-key") == key)
+            precondition(request.value(forHTTPHeaderField: "x-goog-user-project") == nil)
+        }
+    }
+
+    private func presetPath(_ url: URL) -> String {
+        switch url.host {
+        case "openrouter.ai": "/api/v1"
+        case "api.deepseek.com": ""
+        case "open.bigmodel.cn": "/api/paas/v4"
+        default: "/v1"
         }
     }
 

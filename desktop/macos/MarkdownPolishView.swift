@@ -39,13 +39,17 @@ struct MarkdownPolishView: View {
                 Text(words("Only the selected text is sent to the provider. You decide whether to apply the result.",
                            "仅向服务商发送选中文本。预览结果后，由你决定是否应用。"))
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(request.configuration.provider.title) · \(request.configuration.model)")
+                Text("\(request.configuration.providerTitle) · \(request.configuration.model)")
                     .font(.callout.weight(.medium))
                     .textSelection(.enabled)
                 Text(request.configuration.baseURL.absoluteString)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+                if let url = request.configuration.chatGPTUsageURL {
+                    Link(words("Manage ChatGPT usage", "管理 ChatGPT 用量"), destination: url)
+                        .font(.caption)
+                }
             }
             HStack(alignment: .top, spacing: 12) {
                 passage(words("Selected Text", "选中文本"), text: request.selection.text)

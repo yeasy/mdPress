@@ -5,22 +5,32 @@ enum AIKeychain {
     private static let service = (Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop") + ".ai"
 
     static func key(for provider: AIProvider, baseURL: URL) throws -> String? {
-        var query = item(for: provider, baseURL: baseURL)
+        guard let data = try secret(account: keyAccount(for: provider, baseURL: baseURL)) else { return nil }
+        guard let key = String(data: data, encoding: .utf8) else { throw AccessError.read }
+        return key
+    }
+
+    static func secret(account: String) throws -> Data? {
+        var query = item(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw AccessError.read }
-        guard let data = result as? Data, let key = String(data: data, encoding: .utf8) else { throw AccessError.read }
-        return key
+        guard let data = result as? Data else { throw AccessError.read }
+        return data
     }
 
     static func save(_ apiKey: String, for provider: AIProvider, baseURL: URL) throws {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw AccessError.empty }
-        let query = item(for: provider, baseURL: baseURL)
-        let secret = [kSecValueData as String: Data(key.utf8)]
+        try saveSecret(Data(key.utf8), account: keyAccount(for: provider, baseURL: baseURL))
+    }
+
+    static func saveSecret(_ data: Data, account: String) throws {
+        let query = item(account: account)
+        let secret = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, secret as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw AccessError.save }
@@ -29,14 +39,21 @@ enum AIKeychain {
     }
 
     static func remove(for provider: AIProvider, baseURL: URL) throws {
-        let status = SecItemDelete(item(for: provider, baseURL: baseURL) as CFDictionary)
+        try removeSecret(account: keyAccount(for: provider, baseURL: baseURL))
+    }
+
+    static func removeSecret(account: String) throws {
+        let status = SecItemDelete(item(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw AccessError.remove }
     }
 
-    private static func item(for provider: AIProvider, baseURL: URL) -> [String: Any] {
+    private static func keyAccount(for provider: AIProvider, baseURL: URL) -> String {
         // Scope custom credentials to the complete API base URL, including its path.
-        let account = provider == .custom ? provider.rawValue + "|" + baseURL.absoluteString : provider.rawValue
-        return [
+        provider == .custom ? provider.rawValue + "|" + baseURL.absoluteString : provider.rawValue
+    }
+
+    private static func item(account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,

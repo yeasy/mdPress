@@ -4,6 +4,9 @@ import SwiftUI
 struct AISettingsView: View {
     @AppStorage("aiProvider") private var provider: AIProvider = .openAI
     @AppStorage("aiCustomBaseURL") private var savedAddress = ""
+    @AppStorage(OpenAIAuthentication.preference) private var openAIAuthentication: OpenAIAuthentication = .apiKey
+    @AppStorage(ProviderAccountConnection.preference(for: .anthropic)) private var usesClaudeAccount = false
+    @AppStorage(ProviderAccountConnection.preference(for: .gemini)) private var usesGeminiAccount = false
     @FocusState private var editingAddress: Bool
     @StateObject private var state = Inputs()
 
@@ -13,6 +16,9 @@ struct AISettingsView: View {
         @Published var hasSavedKey = false
         @Published var feedback: Feedback?
         @Published var testTask: Task<Void, Never>?
+        @Published var models: [String] = []
+        @Published var modelQuery = ""
+        @Published var showsModels = false
     }
 
     private struct Feedback {
@@ -25,37 +31,43 @@ struct AISettingsView: View {
     }
 
     private var enteredKey: String { state.keyDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var usesChatGPTPlan: Bool { provider == .openAI && openAIAuthentication == .chatGPT }
+    private var usesPlatformAccount: Bool {
+        (provider == .anthropic && usesClaudeAccount) || (provider == .gemini && usesGeminiAccount)
+    }
+    private var usesAPIKey: Bool { !usesChatGPTPlan && !usesPlatformAccount }
 
     var body: some View {
         Group {
             providerSection
             authenticationSection
-            connectionSection
+            if usesAPIKey { connectionSection }
         }
     }
 
     private var providerSection: some View {
         Section(words("Provider", "供应商")) {
             Picker(words("AI Provider", "AI 供应商"), selection: providerSelection) {
-                ForEach(AIProvider.allCases) { choice in
-                    Text(choice.title).tag(choice)
+                Section(words("Cloud", "云端")) {
+                    ForEach(AIProvider.allCases.filter(\.requiresAPIKey)) { choice in
+                        Text(choice.title).tag(choice)
+                    }
                 }
+                Section(words("On This Mac", "本机")) {
+                    ForEach([AIProvider.ollama, .lmStudio]) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                Text(AIProvider.custom.title).tag(AIProvider.custom)
             }
             if provider == .custom {
                 TextField(words("API Base URL", "API 基础地址"), text: addressInput,
                           prompt: Text("https://example.com/v1"))
                     .focused($editingAddress)
                     .onSubmit { _ = saveAddress(reportInvalid: true) }
-                HStack(spacing: 12) {
-                    Text(words("Use HTTPS or a local HTTP address.", "使用 HTTPS 或本机 HTTP 地址。"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Button(words("Use Local Ollama", "使用本机 Ollama")) {
-                        changeAddress("http://localhost:11434/v1")
-                        _ = saveAddress()
-                    }
-                }
+                Text(words("Use HTTPS or a local HTTP address.", "使用 HTTPS 或本机 HTTP 地址。"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             } else if let baseURL {
                 LabeledContent(words("API Base URL", "API 基础地址")) {
                     Text(baseURL.absoluteString)
@@ -63,7 +75,7 @@ struct AISettingsView: View {
                         .textSelection(.enabled)
                 }
             }
-            AIModelField(provider: provider).id(provider)
+            if !usesChatGPTPlan { AIModelField(provider: provider).id(provider) }
         }
         .onAppear { state.customAddress = savedAddress }
         .onDisappear {
@@ -75,8 +87,9 @@ struct AISettingsView: View {
         .onChange(of: editingAddress) { focused in
             if !focused { _ = saveAddress(reportInvalid: true) }
         }
-        .task(id: [provider.rawValue, state.customAddress]) {
-            guard let baseURL else { return }
+        .onChange(of: usesAPIKey) { _ in resetCredentials() }
+        .task(id: [provider.rawValue, state.customAddress, String(usesAPIKey)]) {
+            guard usesAPIKey, let baseURL else { return }
             if provider == .custom {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
@@ -91,6 +104,24 @@ struct AISettingsView: View {
 
     private var authenticationSection: some View {
         Section(words("Authentication", "身份验证")) {
+            if provider == .openAI {
+                Picker(words("Connect with", "连接方式"), selection: $openAIAuthentication) {
+                    Text(words("API Key", "API 密钥")).tag(OpenAIAuthentication.apiKey)
+                    Text(words("ChatGPT Plan", "ChatGPT 套餐")).tag(OpenAIAuthentication.chatGPT)
+                }
+                .pickerStyle(.segmented)
+                if usesChatGPTPlan { ChatGPTSettings() }
+                else { apiKeyControls }
+            } else if provider == .anthropic || provider == .gemini {
+                ProviderAccountSettings(provider: provider) { apiKeyControls }.id(provider)
+            } else {
+                apiKeyControls
+            }
+        }
+    }
+
+    private var apiKeyControls: some View {
+        Group {
             SecureField(words("API Key", "API 密钥"), text: keyInput, prompt: Text(keyPlaceholder))
             HStack(spacing: 12) {
                 if let portal = provider.keyPortal {
@@ -109,7 +140,8 @@ struct AISettingsView: View {
     private var connectionSection: some View {
         Section(words("Connection", "连接")) {
             HStack(spacing: 10) {
-                Text(words("Check access to the provider’s models.", "检查是否能访问供应商的模型列表。"))
+                Text(provider == .zhipu ? words("Send a short test to the selected model.", "向所选模型发送一条简短的测试消息。")
+                    : words("Check access to the provider’s models.", "检查是否能访问供应商的模型列表。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -121,7 +153,7 @@ struct AISettingsView: View {
                 } else {
                     Button(words("Test Connection", "测试连接"), action: testConnection)
                         .buttonStyle(.borderedProminent)
-                        .disabled(baseURL == nil || (provider != .custom && enteredKey.isEmpty && !state.hasSavedKey))
+                        .disabled(baseURL == nil || (provider.requiresAPIKey && enteredKey.isEmpty && !state.hasSavedKey))
                 }
             }
             if let feedback = state.feedback {
@@ -130,12 +162,47 @@ struct AISettingsView: View {
                     .foregroundStyle(feedback.isError ? Color.primary : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !state.models.isEmpty && provider != .zhipu {
+                Button(words("Choose Model…", "选择模型…")) {
+                    state.modelQuery = ""
+                    state.showsModels = true
+                }
+                .popover(isPresented: $state.showsModels) { modelList }
+            }
         }
+    }
+
+    private var modelList: some View {
+        let query = state.modelQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = state.models.filter { query.isEmpty || $0.localizedStandardContains(query) }
+        return VStack(spacing: 8) {
+            TextField(words("Find a model", "搜索模型"), text: $state.modelQuery)
+                .textFieldStyle(.roundedBorder)
+            if matching.isEmpty {
+                Text(words("No matching models", "没有匹配的模型"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxHeight: .infinity)
+            } else {
+                List(matching, id: \.self) { name in
+                    Button {
+                        UserDefaults.standard.set(name, forKey: provider.modelPreference)
+                        state.showsModels = false
+                    } label: {
+                        Text(name).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 325, height: 280)
     }
 
     private var keyPlaceholder: String {
         if state.hasSavedKey { return words("Saved in Keychain", "已存入钥匙串") }
-        return provider == .custom ? words("Optional", "选填") : words("Enter API Key", "输入 API 密钥")
+        return provider.requiresAPIKey ? words("Enter API Key", "输入 API 密钥") : words("Optional", "选填")
     }
 
     private var providerSelection: Binding<AIProvider> {
@@ -186,6 +253,8 @@ struct AISettingsView: View {
 
     private func resetCredentials() {
         cancelTest()
+        state.models = []
+        state.showsModels = false
         state.hasSavedKey = false
         state.keyDraft = ""
         state.feedback = nil
@@ -228,11 +297,14 @@ struct AISettingsView: View {
             return
         }
         let check = connection(apiKey: key)
+        let model = UserDefaults.standard.string(forKey: provider.modelPreference)?.trimmingCharacters(in: .whitespacesAndNewlines)
         state.feedback = nil
+        state.models = []
         state.testTask = Task {
             do {
-                let models = try await check.test()
+                let models = try await check.test(model: model?.isEmpty == false ? model : nil)
                 guard !Task.isCancelled else { return }
+                state.models = models.sorted()
                 let count = models.count
                 let message = count == 1 ? words("Connected. Found 1 model.", "连接成功，找到 1 个模型。")
                     : words("Connected. Found \(count) models.", "连接成功，找到 \(count) 个模型。")

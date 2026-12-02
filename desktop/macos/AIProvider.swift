@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 enum AIProvider: String, CaseIterable, Identifiable, Sendable {
-    case openAI, anthropic, gemini, custom
+    case openAI, anthropic, gemini, openRouter, deepSeek, zhipu, siliconFlow, ollama, lmStudio, custom
 
     var id: String { rawValue }
 
@@ -11,6 +11,12 @@ enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .openAI: "OpenAI"
         case .anthropic: "Anthropic Claude"
         case .gemini: "Google Gemini"
+        case .openRouter: "OpenRouter"
+        case .deepSeek: "DeepSeek"
+        case .zhipu: words("Zhipu AI (BigModel)", "智谱 AI（BigModel）")
+        case .siliconFlow: words("SiliconFlow", "硅基流动")
+        case .ollama: "Ollama"
+        case .lmStudio: "LM Studio"
         case .custom: words("Custom", "自定义")
         }
     }
@@ -20,7 +26,11 @@ enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .openAI: URL(string: "https://platform.openai.com/api-keys")
         case .anthropic: URL(string: "https://platform.claude.com/settings/keys")
         case .gemini: URL(string: "https://aistudio.google.com/apikey")
-        case .custom: nil
+        case .openRouter: URL(string: "https://openrouter.ai/settings/keys")
+        case .deepSeek: URL(string: "https://platform.deepseek.com/api_keys")
+        case .zhipu: URL(string: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys")
+        case .siliconFlow: URL(string: "https://cloud.siliconflow.cn/account/ak")
+        case .ollama, .lmStudio, .custom: nil
         }
     }
 
@@ -29,17 +39,26 @@ enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .openAI: "gpt-6-luna"
         case .anthropic: "claude-haiku-5-5"
         case .gemini: "gemini-3.5-flash-lite"
-        case .custom: ""
+        case .deepSeek: "deepseek-flash"
+        case .zhipu: "glm-5.4"
+        case .openRouter, .siliconFlow, .ollama, .lmStudio, .custom: ""
         }
     }
 
     var modelPreference: String { "aiModel.\(rawValue)" }
+    var requiresAPIKey: Bool { self != .custom && self != .ollama && self != .lmStudio }
 
     fileprivate var baseURL: URL? {
         switch self {
         case .openAI: URL(string: "https://api.openai.com/v1")
         case .anthropic: URL(string: "https://api.anthropic.com/v1")
         case .gemini: URL(string: "https://generativelanguage.googleapis.com/v1beta")
+        case .openRouter: URL(string: "https://openrouter.ai/api/v1")
+        case .deepSeek: URL(string: "https://api.deepseek.com")
+        case .zhipu: URL(string: "https://open.bigmodel.cn/api/paas/v4")
+        case .siliconFlow: URL(string: "https://api.siliconflow.cn/v1")
+        case .ollama: URL(string: "http://localhost:11434/v1")
+        case .lmStudio: URL(string: "http://localhost:1234/v1")
         case .custom: nil
         }
     }
@@ -48,10 +67,18 @@ enum AIProvider: String, CaseIterable, Identifiable, Sendable {
 struct AIConnection: Sendable {
     let provider: AIProvider
     let address: String
-    let apiKey: String
+    private let credential: String
+    private let quotaProject: String?
+
+    init(provider: AIProvider, address: String, apiKey: String, quotaProject: String? = nil) {
+        self.provider = provider
+        self.address = address
+        credential = apiKey
+        self.quotaProject = quotaProject
+    }
 
     private static let requestTimeout: TimeInterval = 10
-    private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedKey: String { credential.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func resolvedBaseURL() throws -> URL {
         if let baseURL = provider.baseURL { return baseURL }
@@ -86,12 +113,24 @@ struct AIConnection: Sendable {
         return url
     }
 
-    func test() async throws -> [String] {
-        try await test(using: .ephemeral)
+    func test(model: String? = nil) async throws -> [String] {
+        try await test(using: .ephemeral, model: model)
     }
 
-    func test(using configuration: URLSessionConfiguration) async throws -> [String] {
-        let url = try resolvedBaseURL().appendingPathComponent("models", isDirectory: false)
+    func test(using configuration: URLSessionConfiguration, model: String? = nil) async throws -> [String] {
+        if provider == .zhipu {
+            let verified = try Self.modelIdentifier(model ?? provider.defaultModel, for: provider)
+            _ = try await generateText(model: verified, instructions: "Reply with the single word OK.",
+                                       input: "Connection test", maxOutputTokens: 512, using: configuration)
+            return [verified]
+        }
+        let base = try resolvedBaseURL()
+        if provider == .openRouter {
+            // The public catalog alone does not validate an OpenRouter key.
+            let request = try authorizedRequest(to: base.appendingPathComponent("key", isDirectory: false))
+            _ = try await send(request, using: configuration, generation: false)
+        }
+        let url = base.appendingPathComponent("models", isDirectory: false)
         let response = try await send(authorizedRequest(to: url), using: configuration, generation: false)
         return try modelNames(from: response)
     }
@@ -139,7 +178,7 @@ struct AIConnection: Sendable {
             body = ["systemInstruction": ["parts": [["text": instructions]]],
                     "contents": [["role": "user", "parts": [["text": input]]]],
                     "generationConfig": ["maxOutputTokens": maxOutputTokens]]
-        case .custom:
+        case .openRouter, .deepSeek, .zhipu, .siliconFlow, .ollama, .lmStudio, .custom:
             url = baseURL.appendingPathComponent("chat/completions", isDirectory: false)
             body = ["model": model, "max_tokens": maxOutputTokens, "stream": false,
                     "messages": [["role": "system", "content": instructions], ["role": "user", "content": input]]]
@@ -202,7 +241,7 @@ struct AIConnection: Sendable {
 
     private func authorizedRequest(to url: URL, timeout: TimeInterval = Self.requestTimeout) throws -> URLRequest {
         let key = trimmedKey
-        guard provider == .custom || !key.isEmpty else { throw AIConnectionError.missingKey }
+        guard !provider.requiresAPIKey || !key.isEmpty else { throw AIConnectionError.missingKey }
         guard key.utf8.count <= 4_096, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
             throw AIConnectionError.invalidKey
         }
@@ -214,7 +253,13 @@ struct AIConnection: Sendable {
         if provider == .anthropic {
             request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
         }
-        if provider == .gemini {
+        if provider == .gemini, let quotaProject {
+            guard quotaProject.range(of: #"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"#, options: .regularExpression) != nil else {
+                throw AIConnectionError.invalidKey
+            }
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            request.setValue(quotaProject, forHTTPHeaderField: "x-goog-user-project")
+        } else if provider == .gemini {
             request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         } else if !key.isEmpty {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -243,7 +288,7 @@ struct AIConnection: Sendable {
                 throw AIConnectionError.generationResponse
             }
             text = candidate.content.parts.filter { $0.thought != true }.compactMap(\.text).joined()
-        case .custom:
+        case .openRouter, .deepSeek, .zhipu, .siliconFlow, .ollama, .lmStudio, .custom:
             guard let result = try? decoder.decode(ChatResponse.self, from: data), let choice = result.choices.first,
                   choice.finish_reason == "stop" else { throw AIConnectionError.generationResponse }
             text = choice.message.content
@@ -344,7 +389,7 @@ struct AIConnection: Sendable {
     }
 }
 
-private final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
+final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {

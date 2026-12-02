@@ -13,6 +13,14 @@ To open a book directly, run `mdpress-desktop /path/to/book`. In Finder, use **O
 
 Instructions for opening a trusted preview on your own Mac are in the user manual. [简体中文](../../docs/manual/zh/getting-started/installation.md#macos-桌面预览版) · [English](../../docs/manual/en/getting-started/installation.md#macos-desktop-preview)
 
+## Organize notes
+
+Choose **File → Organize Notes…** and select up to 60 Markdown files. Check for exact duplicates on this Mac, or preview the excerpts that will be sent to an AI service for topic grouping and merging. Compare each draft with its source notes and choose the groups to create. mdPress writes the selected drafts into a new **Organized Notes** folder with links back to the originals. Use **Undo** in the result or reopen **Last Result** during the same app session.
+
+In **Settings → AI**, choose a provider, connect, and select a text model. OpenAI supports API keys and **Continue with ChatGPT** for eligible plans. Claude Console sign-in uses Anthropic’s installed `ant` CLI. Gemini can use an API key or a Google Cloud project’s desktop OAuth client. These account connections use the selected Claude Console workspace or Google Cloud project for API usage.
+
+OpenRouter, DeepSeek, Zhipu AI (BigModel), and SiliconFlow have API-key presets. For local models, start an Ollama or LM Studio server on this Mac and select its preset. **Custom** accepts an OpenAI-compatible Chat Completions endpoint on HTTPS or loopback HTTP.
+
 ## Download a commit preview
 
 Sign in to GitHub and open [macOS Desktop Preview](https://github.com/yeasy/mdPress/actions/workflows/macos-preview.yml). Choose a successful run for the commit you want and download its preview from **Artifacts**. Open the outer archive to get `mdPress-macOS-preview-<commit>.zip` and its SHA-256 file, then open the preview ZIP. No Go or Xcode installation is needed to try the app.

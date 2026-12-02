@@ -368,7 +368,7 @@ struct FolderProjectIndex: Sendable {
         return isTruncated ? String(decoding: bytes, as: UTF8.self) : nil
     }
 
-    private static func openTextFile(_ path: String, in root: Int32) -> FileHandle? {
+    static func openTextFile(_ path: String, in root: Int32) -> FileHandle? {
         let components = path.split(separator: "/", omittingEmptySubsequences: false)
         guard let file = components.last, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
         var directory = root

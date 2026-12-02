@@ -34,7 +34,7 @@ final class GraphSemanticAnalysis: ObservableObject {
                 let relations = try request.extract(from: response)
                 let enriched = map.addingSemanticRelations(relations)
                 guard let self, self.operation == operation else { return }
-                result = Result(id: operation, map: enriched, provider: configuration.provider.title,
+                result = Result(id: operation, map: enriched, provider: configuration.providerTitle,
                                 model: configuration.model, edgeCount: enriched.edges.count { $0.kind.semanticPredicate != nil })
                 finish()
             } catch {
@@ -101,12 +101,16 @@ struct KnowledgeSemanticPreview: View {
             Text(words("Extract AI Relationships", "提取 AI 关系"))
                 .font(.title2.weight(.semibold))
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(context.configuration.provider.title) · \(context.configuration.model)")
+                Text("\(context.configuration.providerTitle) · \(context.configuration.model)")
                     .font(.callout.weight(.semibold))
                 Text(context.configuration.baseURL.absoluteString)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+                if let url = context.configuration.chatGPTUsageURL {
+                    Link(words("Manage ChatGPT usage", "管理 ChatGPT 用量"), destination: url)
+                        .font(.caption)
+                }
             }
             Text(words("Send the selected passages below to this AI service to extract relationships.",
                        "将下方选中的原文发送给此 AI 服务，用于提取关系。"))
