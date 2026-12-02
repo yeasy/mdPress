@@ -9,7 +9,7 @@ struct MarkdownPolishRequest: Identifiable {
 
 struct MarkdownPolishView: View {
     let request: MarkdownPolishRequest
-    let apply: (String) -> Bool
+    let apply: (String) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var state = Progress()
@@ -19,6 +19,7 @@ struct MarkdownPolishView: View {
         @Published var suggestion: String?
         @Published var preservesProtectedText = true
         @Published var issue: String?
+        @Published var isApplying = false
     }
 
     var body: some View {
@@ -66,17 +67,22 @@ struct MarkdownPolishView: View {
                 Spacer()
                 Button(words("Cancel", "取消")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(state.isApplying)
                 if let suggestion = state.suggestion {
                     Button(words("Apply to Selection", "应用到选中文本")) {
-                        if apply(suggestion) {
-                            dismiss()
-                        } else {
-                            state.issue = words("The original draft changed. Select the text again to apply a new revision.",
-                                                "原稿已更改。请重新选择文本进行润色。")
+                        state.isApplying = true
+                        Task {
+                            defer { state.isApplying = false }
+                            if await apply(suggestion) {
+                                dismiss()
+                            } else {
+                                state.issue = words("The original draft changed. Select the text again to apply a new revision.",
+                                                    "原稿已更改。请重新选择文本进行润色。")
+                            }
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!state.preservesProtectedText || suggestion.utf8.elementsEqual(request.selection.text.utf8))
+                    .disabled(state.isApplying || !state.preservesProtectedText || suggestion.utf8.elementsEqual(request.selection.text.utf8))
                 } else {
                     Button(words("Send Selection", "发送选中文本"), action: send)
                         .buttonStyle(.borderedProminent)
@@ -86,6 +92,7 @@ struct MarkdownPolishView: View {
         }
         .padding(20)
         .frame(minWidth: 630, idealWidth: 720, minHeight: 390, idealHeight: 470)
+        .interactiveDismissDisabled(state.isApplying)
         .onDisappear { state.task?.cancel() }
     }
 

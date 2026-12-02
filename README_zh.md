@@ -121,7 +121,7 @@ mdpress-cli --version
 
 要阅读已有书稿，可运行 `mdpress-desktop /path/to/book`，也可以在应用中选择「文件 → 打开…」。
 
-[当前桌面预览](desktop/macos/README.md#download-a-commit-preview)提供 Markdown 编辑、快速打开、交互式知识图谱、可选的 AI 润色与关系提取，以及带目录和链接影响预览的发布检查。
+在桌面版打开 Markdown 文件，即可在实时预览中就地编辑。桌面版还提供快速打开、交互式知识图谱、可选的 AI 润色与关系提取，以及带目录和链接影响预览的发布检查。[桌面版使用指南](desktop/macos/README.md)
 
 ### Docker
 
@@ -144,7 +144,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过才算校验成功。
 
 ```bash
-VERSION=0.13.0
+VERSION=0.14.0
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

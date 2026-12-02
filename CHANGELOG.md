@@ -6,12 +6,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-01
+
 ### Added
 
-- Edit, create, preview, and save Markdown files in the macOS app. Quick Open finds files, chapters, and sections. The reading, project files, and graph controls stay in the same place when switching views.
+- Open Markdown in Live Preview on macOS. Click text to edit in place and reveal Markdown syntax at the caret. Move to another line or block to restore formatting. Live Preview and source mode share the same draft.
+- Create and save Markdown files in the macOS app. Quick Open finds files, chapters, and sections. The reading, project files, and graph controls stay in the same place when switching views.
 - Explore file links and concepts on an interactive graph. Use the configured AI model to extract relationships from reviewed passages and jump from each supporting quote to its source.
 - Polish a selected Markdown passage, compare the result with the original, and decide whether to apply it. The app supports OpenAI, Anthropic, Google Gemini, and custom OpenAI-compatible endpoints, with API keys stored in macOS Keychain.
 - Run publication checks in the desktop app. Preview and apply a chapter addition to the outline, or inspect how moving or renaming a file would affect local links and outline entries.
+
+---
 
 ## [0.13.0] - 2026-12-01
 
@@ -1439,7 +1444,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/yeasy/mdpress/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/yeasy/mdpress/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/yeasy/mdpress/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/yeasy/mdpress/compare/v0.10.0...v0.11.0

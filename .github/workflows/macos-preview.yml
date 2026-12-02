@@ -61,6 +61,11 @@ jobs:
           ditto -x -k "$archive" "$verified"
           app="$verified/mdPress Preview/mdPress.app"
           engine="$app/Contents/Helpers/mdpress"
+          editor="$app/Contents/Resources/LivePreview"
+          for resource in index.html editor.bundle.js editor.css; do
+            test -s "$editor/$resource"
+          done
+          test -s "$app/Contents/Resources/Licenses/LivePreview.txt"
           for executable in "$app/Contents/MacOS/MDPress" "$engine"; do
             lipo "$executable" -verify_arch x86_64
             lipo "$executable" -verify_arch arm64

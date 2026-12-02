@@ -198,11 +198,11 @@ private final class Workspace: ObservableObject {
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
     var canShowProjectFiles: Bool { folder != nil && projectView != .files && canSwitchProjectViews }
     var canShowProjectBook: Bool { hasBookView && projectView != .reading && canSwitchProjectViews }
-    var isEditingMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil }
+    var showsMarkdownSource: Bool { projectView == .files && folder?.showsMarkdownSource == true }
     var canToggleMarkdownMode: Bool {
         guard canSwitchProjectViews, let folder else { return false }
         if canUseReader { return true }
-        guard projectView == .files, folder.selected?.kind == .markdown else { return false }
+        guard projectView == .files, folder.selected?.kind == .markdown, !folder.isComposingMarkdown else { return false }
         if case .loading = folder.document { return false }
         return true
     }
@@ -794,7 +794,7 @@ private final class Workspace: ObservableObject {
 
     func toggleMarkdownMode() {
         guard canToggleMarkdownMode, let folder else { return }
-        if isEditingMarkdown {
+        if showsMarkdownSource {
             folder.showMarkdownPreview()
         } else if showsProjectFiles {
             folder.beginEditingMarkdown()
@@ -1191,7 +1191,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canShowProjectFiles: Bool
     let canShowProjectBook: Bool
     let canToggleMarkdownMode: Bool
-    let isEditingMarkdown: Bool
+    let showsMarkdownSource: Bool
     let canShowKnowledgeMap: Bool
     let canShowQuickOpen: Bool
     let canCheckPublication: Bool
@@ -1241,7 +1241,8 @@ private struct WorkspaceView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 480)
-        .background(WorkspaceWindowCloseGuard(hasUnsavedEdits: workspace.folder?.hasUnsavedMarkdown == true,
+        .background(WorkspaceWindowCloseGuard(hasUnsavedEdits: workspace.folder?.hasUnsavedMarkdown == true ||
+                                              workspace.folder?.isComposingMarkdown == true,
                                               confirmClose: workspace.confirmLeavingEditor).allowsHitTesting(false))
         .preferredColorScheme(appearance.colorScheme)
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
@@ -1255,7 +1256,7 @@ private struct WorkspaceView: View {
             canShowProjectFiles: workspace.canShowProjectFiles,
             canShowProjectBook: workspace.canShowProjectBook,
             canToggleMarkdownMode: workspace.canToggleMarkdownMode,
-            isEditingMarkdown: workspace.isEditingMarkdown,
+            showsMarkdownSource: workspace.showsMarkdownSource,
             canShowKnowledgeMap: workspace.canShowKnowledgeMap,
             canShowQuickOpen: workspace.canShowQuickOpen,
             canCheckPublication: workspace.canCheckPublication,
@@ -1304,9 +1305,9 @@ private struct WorkspaceView: View {
                     .disabled(!workspace.canChooseBook)
                 } else {
                     Button(action: workspace.toggleMarkdownMode) {
-                        Label(words("Edit Markdown", "编辑 Markdown"), systemImage: "square.and.pencil")
+                        Label(words("Open in Live Preview", "在实时预览中打开"), systemImage: "doc.richtext")
                     }
-                    .help(words("Edit the Markdown source of this chapter (⌘E)", "编辑本章的 Markdown 源文件（⌘E）"))
+                    .help(words("Edit this chapter in Live Preview (⌘E)", "在实时预览中编辑本章（⌘E）"))
                     .disabled(!workspace.canToggleMarkdownMode)
                 }
             }
@@ -1784,8 +1785,10 @@ private struct ReaderCommands: Commands {
             Button(words("Project Files", "项目文件")) { workspace.showProjectFiles() }
                 .disabled(menuState?.canShowProjectFiles != true)
 
-            Button(menuState?.isEditingMarkdown == true ? words("Preview Markdown", "预览 Markdown")
-                   : words("Edit Markdown", "编辑 Markdown")) { workspace.toggleMarkdownMode() }
+            Button(menuState?.showsMarkdownSource == true || menuState?.canUseReader == true
+                   ? words("Open Live Preview", "打开实时预览") : words("Show Markdown Source", "显示 Markdown 源码")) {
+                workspace.toggleMarkdownMode()
+            }
                 .keyboardShortcut("e")
                 .disabled(menuState?.canToggleMarkdownMode != true)
 

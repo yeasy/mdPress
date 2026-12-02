@@ -13,6 +13,22 @@ struct MarkdownDraft: Sendable {
     private static let byteLimit = 8 * 1024 * 1024
 
     var isDirty: Bool { !text.utf8.elementsEqual(savedText.utf8) }
+    var supportsLivePreview: Bool { usesCRLF || !savedText.utf8.contains(13) }
+    var liveText: String { usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text }
+
+    mutating func updateFromLivePreview(_ value: String) {
+        text = usesCRLF ? value.replacingOccurrences(of: "\n", with: "\r\n") : value
+    }
+
+    func liveSearch(_ request: FolderSearchRequest) -> FolderSearchRequest {
+        guard usesCRLF, let range = request.hit.range(in: text) else { return request }
+        let source = text as NSString
+        let prefix = source.substring(to: range.location).replacingOccurrences(of: "\r\n", with: "\n")
+        let match = source.substring(with: range).replacingOccurrences(of: "\r\n", with: "\n")
+        let adjusted = NSRange(location: prefix.utf16.count, length: match.utf16.count)
+        return FolderSearchRequest(hit: FolderSearchHit(text: match, before: request.hit.before,
+                                                        after: request.hit.after, range: adjusted))
+    }
 
     init(contentsOf url: URL) throws {
         try Task.checkCancellation()

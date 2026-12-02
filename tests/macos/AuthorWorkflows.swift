@@ -15,6 +15,11 @@ struct AuthorWorkflows {
         precondition(map.concepts.first { $0.title == "显存管理" }?.sources.first?.excerpt.contains("6.6.2") == true)
 
         let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let headings = "---\ntitle: Example\n---\n\n# Title {#custom}\n\n## 重复\n\n## 重复\n"
+        let customLine = try await engine.headingLine("custom", in: headings)
+        let repeatedLine = try await engine.headingLine("重复-2", in: headings)
+        let missingLine = try await engine.headingLine("missing", in: headings)
+        precondition(customLine == 5 && repeatedLine == 9 && missingLine == nil)
         try await verifyKnowledgeMap(in: root, engine: engine)
         for name in ["mkdocs.yml", "mkdocs.yaml"] {
             let mkdocs = root.appendingPathComponent(name)
@@ -108,6 +113,9 @@ struct AuthorWorkflows {
         let range = line.flatMap { Range($0.range, in: source) }
         precondition(range.map { String(source[$0]) } == "🧬 连接池复用数据库连接。")
         precondition(index.hit(at: 20, in: "Résumé.md") == nil)
+        precondition(snapshot.resolveLink("/Résumé.md", from: "folder/Example.md")?.name == "Résumé.md")
+        precondition(snapshot.resolveLink("Résumé.html", from: "Other.md")?.name == "Résumé.md")
+        precondition(snapshot.resolveLink("../README.md", from: "Other.md") == nil)
     }
 
     @MainActor
@@ -225,6 +233,17 @@ struct AuthorWorkflows {
         try (bom + Data(original.utf8)).write(to: file)
         var draft = try MarkdownDraft(contentsOf: file)
         precondition(draft.text == original && !draft.isDirty)
+        precondition(draft.supportsLivePreview)
+        let liveText = "# 书稿\n\nIntroduction\n"
+        precondition(draft.liveText == liveText)
+        let rawHit = FolderSearchHit(text: "Introduction", before: "", after: "",
+                                     range: (original as NSString).range(of: "Introduction"))
+        let liveHit = draft.liveSearch(FolderSearchRequest(hit: rawHit)).hit
+        precondition(liveHit.range == (liveText as NSString).range(of: "Introduction"))
+        draft.updateFromLivePreview(liveText + "新增段落\n")
+        precondition(draft.text == original + "新增段落\r\n" && draft.isDirty)
+        draft.updateFromLivePreview(liveText)
+        precondition(!draft.isDirty)
 
         let updated = original + "A paragraph with \"straight quotes\".\n"
         draft.text = updated

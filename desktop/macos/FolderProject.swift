@@ -73,6 +73,25 @@ struct FolderProjectSnapshot: Sendable {
         return url
     }
 
+    func resolveLink(_ path: String, from source: String) -> FolderProjectItem? {
+        let base = path.hasPrefix("/") ? root : root.appendingPathComponent(source).deletingLastPathComponent()
+        let url = base.appendingPathComponent(path).standardizedFileURL
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard url.path.hasPrefix(prefix) else { return nil }
+        let relative = String(url.path.dropFirst(prefix.count))
+        let suffix = url.pathExtension.lowercased()
+        let names: [String]
+        switch suffix {
+        case "": names = [relative, relative + ".md", relative + ".markdown"]
+        case "html": names = [relative, (relative as NSString).deletingPathExtension + ".md"]
+        default: names = [relative]
+        }
+        for name in names {
+            if let file = item(at: name), fileURL(for: name) != nil { return file }
+        }
+        return nil
+    }
+
     static func scan(in selectedRoot: URL) throws -> Self {
         try Task.checkCancellation()
         let root = selectedRoot.resolvingSymlinksInPath().standardizedFileURL
@@ -312,7 +331,12 @@ struct FolderProjectIndex: Sendable {
     }
 
     func hit(at line: Int, in path: String) -> FolderSearchHit? {
-        guard line > 0, let body = entries.first(where: { $0.item.relativePath == path })?.contents else { return nil }
+        guard let body = entries.first(where: { $0.item.relativePath == path })?.contents else { return nil }
+        return Self.hit(at: line, in: body)
+    }
+
+    static func hit(at line: Int, in body: String) -> FolderSearchHit? {
+        guard line > 0 else { return nil }
         var start = body.startIndex
         for _ in 1..<line {
             guard start < body.endIndex else { return nil }

@@ -171,6 +171,22 @@ final class DesktopExport {
         try await makeReadingPreview(project: project, file: file)
     }
 
+    func headingLine(_ anchor: String, in source: String) async throws -> Int? {
+        let scratch = try Self.scratchFolder()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let draft = scratch.appendingPathComponent("draft.md")
+        let result = scratch.appendingPathComponent("line.txt")
+        let normalized = source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        try Data(normalized.utf8).write(to: draft)
+        try Data().write(to: result)
+        let input = try FileHandle(forReadingFrom: draft)
+        defer { try? input.close() }
+        let output = try FileHandle(forWritingTo: result)
+        defer { try? output.close() }
+        try await run(["desktop-heading-line", "--quiet", "--", anchor], in: scratch, standardInput: input, standardOutput: output)
+        return Int(try String(contentsOf: result, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     func makeProjectKnowledgeMap(project: URL) async throws -> BookKnowledgeMap {
         let scratch = try Self.scratchFolder()
         defer { try? FileManager.default.removeItem(at: scratch) }

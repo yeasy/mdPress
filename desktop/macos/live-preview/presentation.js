@@ -1,0 +1,443 @@
+import { StateEffect, StateField } from "@codemirror/state";
+import { syntaxTree } from "@codemirror/language";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import katex from "katex";
+
+export const interaction = StateEffect.define();
+export const interactionState = StateField.define({
+  create: () => ({ focused: false, dragging: false, composing: false }),
+  update(current, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(interaction)) current = { ...current, ...effect.value };
+    }
+    return current;
+  },
+});
+
+const inlineStyles = {
+  StrongEmphasis: "md-strong",
+  Emphasis: "md-emphasis",
+  Strikethrough: "md-strikethrough",
+  InlineCode: "md-code",
+};
+
+function source(doc, node) {
+  return doc.sliceString(node.from, node.to);
+}
+
+function linkKey(label) {
+  return label.trim().replace(/\s+/g, " ").toUpperCase().toLowerCase();
+}
+
+function linkDestination(doc, url) {
+  return source(doc, url).replace(/^<(.*)>$/, "$1");
+}
+
+const linkCache = new WeakMap();
+
+function referenceTargets(doc, tree, metadataEnd) {
+  const cached = linkCache.get(doc);
+  if (cached?.tree === tree) return cached;
+  const targets = new Map();
+  tree.iterate({
+    enter({ node }) {
+      if (node.name !== "LinkReference" || node.from < metadataEnd) return;
+      const label = node.getChild("LinkLabel");
+      const url = node.getChild("URL");
+      if (!label || !url) return false;
+      const key = linkKey(doc.sliceString(label.from + 1, label.to - 1));
+      if (!targets.has(key)) targets.set(key, linkDestination(doc, url));
+      return false;
+    },
+  });
+  const snapshot = { tree, targets, key: JSON.stringify([...targets]) };
+  linkCache.set(doc, snapshot);
+  return snapshot;
+}
+
+function linkParts(doc, node, references) {
+  if (node.name === "WikiLink") {
+    const inner = doc.sliceString(node.from + 2, node.to - 2);
+    const bar = inner.indexOf("|");
+    return bar === -1
+      ? { from: node.from + 2, to: node.to - 2, target: inner.trim() }
+      : { from: node.from + 3 + bar, to: node.to - 2, target: inner.slice(0, bar).trim() };
+  }
+  if (node.name === "URL") return { from: node.from, to: node.to, target: source(doc, node) };
+  if (!["Link", "Autolink", "Image"].includes(node.name)) return null;
+  const destination = node.getChild("URL");
+  if (node.name === "Autolink") {
+    return destination && { from: destination.from, to: destination.to, target: linkDestination(doc, destination) };
+  }
+  const [start, close] = node.getChildren("LinkMark");
+  if (!start || !close) return null;
+  const from = start.to;
+  const to = close.from;
+  const label = node.getChild("LinkLabel");
+  const key = label && label.to > label.from + 2
+    ? doc.sliceString(label.from + 1, label.to - 1)
+    : doc.sliceString(from, to);
+  const target = destination ? linkDestination(doc, destination) : references.get(linkKey(key));
+  return target && { from, to, target };
+}
+
+function mathText(doc, node) {
+  const raw = source(doc, node);
+  const width = raw.startsWith("$$") ? 2 : 1;
+  return raw.slice(width, -width);
+}
+
+class InlineWidget extends WidgetType {
+  constructor(kind, text, fallback = text) {
+    super();
+    this.kind = kind;
+    this.text = text;
+    this.fallback = fallback;
+  }
+  eq(other) {
+    return this.kind === other.kind && this.text === other.text && this.fallback === other.fallback;
+  }
+  toDOM(view) {
+    const element = document.createElement("span");
+    element.className = "md-" + this.kind;
+    if (this.kind === "math" || this.kind === "display-math") {
+      try {
+        katex.render(this.text, element, {
+          output: "mathml",
+          displayMode: this.kind === "display-math",
+          trust: false,
+          maxExpand: 100,
+          maxSize: 10,
+        });
+        return element;
+      } catch {}
+    }
+    element.textContent = this.fallback;
+    if (this.kind === "image" && this.text && !/^(?:[a-z]+:|\/)/i.test(this.text)) {
+      const address = new URL("mdpress-image://project/image");
+      address.search = "?path=" + encodeURIComponent(this.text);
+      const image = document.createElement("img");
+      image.alt = this.fallback;
+      image.onload = () => {
+        element.replaceChildren(image);
+        view?.requestMeasure();
+      };
+      image.src = address.href;
+    }
+    return element;
+  }
+}
+
+function renderInline(doc, parent, from, to, element, references) {
+  let cursor = from;
+  const append = text => element.append(document.createTextNode(text));
+  for (let child = parent.firstChild; child; child = child.nextSibling) {
+    if (child.from < from || child.to > to) continue;
+    append(doc.sliceString(cursor, child.from));
+    cursor = child.to;
+    const style = inlineStyles[child.name];
+    const link = linkParts(doc, child, references);
+    if (style) {
+      const span = document.createElement("span");
+      span.className = style;
+      renderInline(doc, child, child.firstChild.to, child.lastChild.from, span, references);
+      element.append(span);
+    } else if (link && link.from < link.to) {
+      const span = document.createElement("span");
+      span.className = "md-link";
+      span.dataset.linkTarget = link.target;
+      renderInline(doc, child, link.from, link.to, span, references);
+      element.append(span);
+    } else if (child.name === "MarkdownMath") {
+      element.append(new InlineWidget("math", mathText(doc, child), source(doc, child)).toDOM());
+    } else {
+      append(source(doc, child));
+    }
+  }
+  append(doc.sliceString(cursor, to));
+}
+
+class BlockWidget extends WidgetType {
+  constructor(kind, text, records, label, referenceKey = "") {
+    super();
+    this.kind = kind;
+    this.text = text;
+    this.records = records;
+    this.label = label;
+    this.referenceKey = referenceKey;
+  }
+  eq(other) {
+    return this.kind === other.kind && this.text === other.text && this.label === other.label &&
+      this.referenceKey === other.referenceKey;
+  }
+  toDOM(view) {
+    const root = document.createElement("div");
+    root.className = "md-block md-block-" + this.kind;
+    if (this.kind === "table") {
+      const table = document.createElement("table");
+      root.append(table);
+      const head = table.createTHead();
+      const body = table.createTBody();
+      for (const row of this.records) {
+        const tr = (row.header ? head : body).insertRow();
+        for (const { offset, align, append } of row.cells) {
+          const cell = document.createElement(row.header ? "th" : "td");
+          if (row.header) cell.scope = "col";
+          cell.dataset.offset = String(offset);
+          cell.style.textAlign = align;
+          append(cell);
+          tr.append(cell);
+        }
+      }
+    } else if (this.kind === "formula") {
+      root.append(new InlineWidget("display-math", this.records.formula, this.text).toDOM());
+    } else if (this.kind === "rule") {
+      root.append(document.createElement("hr"));
+    } else {
+      const pre = document.createElement("pre");
+      if (this.label) {
+        const caption = document.createElement("div");
+        caption.className = "md-block-label";
+        caption.textContent = this.label;
+        root.append(caption);
+      }
+      for (const { offset, text } of this.records) {
+        const line = document.createElement("span");
+        line.dataset.offset = String(offset);
+        line.textContent = text;
+        pre.append(line);
+      }
+      root.append(pre);
+    }
+    root.addEventListener("click", event => {
+      const link = event.target.closest?.("[data-link-target]");
+      if (link && event.metaKey) {
+        root.dispatchEvent(new CustomEvent("mdpress-link", { bubbles: true, detail: link.dataset.linkTarget }));
+        return;
+      }
+      if (!document.getSelection()?.isCollapsed) return;
+      const row = event.target.closest?.("[data-offset]");
+      let offset = Number(row?.dataset.offset ?? 0);
+      if (row?.childNodes.length === 1 && row.firstChild.nodeType === Node.TEXT_NODE) {
+        const hit = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+        if (hit?.startContainer === row.firstChild) offset += hit.startOffset;
+      }
+      view.dispatch({ selection: { anchor: view.posAtDOM(root) + offset }, userEvent: "select.pointer" });
+      view.focus();
+    });
+    return root;
+  }
+}
+
+function codeWidget(doc, node) {
+  const text = source(doc, node);
+  const label = node.getChild("CodeInfo");
+  const lines = [];
+  for (const child of node.getChildren("CodeText")) {
+    let offset = child.from - node.from;
+    for (const line of source(doc, child).split("\n")) {
+      lines.push({ offset, text: line });
+      offset += line.length + 1;
+    }
+  }
+  return new BlockWidget("code", text, lines, label ? source(doc, label) : "");
+}
+
+function tableWidget(doc, node, references, referenceKey) {
+  const delimiter = node.getChild("TableDelimiter");
+  const alignment = delimiter ? source(doc, delimiter).trim().replace(/^\||\|$/g, "").split("|").map(raw => {
+    const rule = raw.trim();
+    if (rule.endsWith(":")) return rule.startsWith(":") ? "center" : "right";
+    return "left";
+  }) : [];
+  const rows = [];
+  for (let row = node.firstChild; row; row = row.nextSibling) {
+    if (row.name !== "TableHeader" && row.name !== "TableRow") continue;
+    rows.push({
+      header: row.name === "TableHeader",
+      cells: row.getChildren("TableCell").map((cell, column) => ({
+        offset: cell.from - node.from,
+        align: alignment[column] ?? "left",
+        append: element => renderInline(doc, cell, cell.from, cell.to, element, references),
+      })),
+    });
+  }
+  return new BlockWidget("table", source(doc, node), rows, "", referenceKey);
+}
+
+function selectionLines(state) {
+  if (!state.field(interactionState).focused) return [];
+  return state.selection.ranges.map(range => ({
+    from: state.doc.lineAt(range.from).from,
+    to: state.doc.lineAt(range.to).to,
+  }));
+}
+
+function presentation(state) {
+  const { doc } = state;
+  const lines = selectionLines(state);
+  const isActive = (from, to) => lines.some(line => from <= line.to && to > line.from);
+  const decorations = [];
+  const hide = (from, to) => {
+    if (to > from) decorations.push(Decoration.replace({}).range(from, to));
+  };
+  const mark = (from, to, style, attrs) => {
+    if (to > from) decorations.push(Decoration.mark({ class: style, attributes: attrs }).range(from, to));
+  };
+  const inline = (from, to, widget) => {
+    decorations.push(Decoration.replace({ widget }).range(from, to));
+  };
+  const block = (from, to, widget) => {
+    decorations.push(Decoration.replace({ block: true, widget }).range(from, to));
+  };
+
+  // The metadata is an editable block and is never interpreted as HTML.
+  const metadata = /^---[ \t]*\n([\s\S]*?)(?:^---|^\.\.\.)[ \t]*(?=\n|$)/m
+    .exec(doc.sliceString(0, Math.min(doc.length, 20000)));
+  const metadataEnd = metadata?.index === 0 ? metadata[0].length : 0;
+  if (metadataEnd && !isActive(0, metadataEnd)) {
+    let offset = doc.line(1).to + 1;
+    const records = metadata[1].trimEnd().split("\n").map(text => {
+      const row = { offset, text };
+      offset += text.length + 1;
+      return row;
+    });
+    block(0, metadataEnd, new BlockWidget("metadata", metadata[0], records, "YAML"));
+  }
+
+  const tree = syntaxTree(state);
+  const { targets: references, key: referenceKey } = referenceTargets(doc, tree, metadataEnd);
+  tree.iterate({
+    enter(ref) {
+      const node = ref.node;
+      const { from, to, name } = node;
+      if (name === "Document") return;
+      if (from < metadataEnd) return false;
+
+      const active = isActive(from, to);
+      const startsLine = doc.lineAt(from).from === from;
+      const endsLine = doc.lineAt(to).to === to;
+      if (name === "FencedCode" || name === "CodeBlock") {
+        if (!active && startsLine && endsLine) {
+          block(from, to, codeWidget(doc, node));
+        } else {
+          const first = doc.lineAt(from).number;
+          const last = doc.lineAt(to).number;
+          for (let number = first; number <= last; number++) {
+            decorations.push(Decoration.line({ class: "md-code-line" }).range(doc.line(number).from));
+          }
+        }
+        return false;
+      }
+
+      if (name === "Table" && !active && startsLine && endsLine) {
+        block(from, to, tableWidget(doc, node, references, referenceKey));
+        return false;
+      }
+      if (name === "HorizontalRule" && !active && startsLine && endsLine) {
+        block(from, to, new BlockWidget("rule", source(doc, node), null, ""));
+        return false;
+      }
+      if (name === "MarkdownMath") {
+        if (active) return false;
+        const formula = mathText(doc, node);
+        if (startsLine && endsLine && source(doc, node).startsWith("$$")) {
+          block(from, to, new BlockWidget("formula", source(doc, node), { formula }, ""));
+        } else if (doc.lineAt(from).number === doc.lineAt(to).number) {
+          inline(from, to, new InlineWidget("math", formula, source(doc, node)));
+        }
+        return false;
+      }
+
+      if (/^(?:ATXHeading[1-6]|SetextHeading[12])$/.test(name)) {
+        const level = name.at(-1);
+        decorations.push(Decoration.line({ class: "md-heading md-h" + level }).range(doc.lineAt(from).from));
+        if (!active) {
+          const marks = node.getChildren("HeaderMark");
+          const line = doc.lineAt(from);
+          const closing = marks.length > 1 ? marks.at(-1).from : line.to;
+          const identifier = /[ \t]+\{#[^{}\s]+\}[ \t]*$/.exec(doc.sliceString(from, closing));
+          if (identifier) hide(closing - identifier[0].length, closing);
+          for (const header of marks) {
+            const line = doc.lineAt(header.from);
+            if (name.startsWith("Setext")) {
+              if (header.to === line.to && header.from === line.from) {
+                hide(line.from - 1, line.to);
+              }
+            } else if (header.from === from) {
+              const space = /^[ \t]*/.exec(doc.sliceString(header.to, line.to))[0];
+              hide(header.from, header.to + space.length);
+            } else {
+              hide(header.from, header.to);
+            }
+          }
+        }
+        return;
+      }
+
+      if (inlineStyles[name]) {
+        mark(from, to, inlineStyles[name]);
+        if (!active) {
+          if (node.firstChild) hide(node.firstChild.from, node.firstChild.to);
+          if (node.lastChild) hide(node.lastChild.from, node.lastChild.to);
+        }
+        return;
+      }
+
+      if (name === "LinkReference") {
+        decorations.push(Decoration.line({ class: "md-reference-line" }).range(doc.lineAt(from).from));
+        return false;
+      }
+
+      if (name === "Image") {
+        const alt = linkParts(doc, node, references);
+        if (alt && !active && doc.lineAt(from).number === doc.lineAt(to).number) {
+          inline(from, to, new InlineWidget("image", alt.target, doc.sliceString(alt.from, alt.to) || "Image"));
+          return false;
+        }
+      }
+
+      if (name === "Link" || name === "URL" || name === "Autolink" || name === "WikiLink") {
+        if (name === "URL" && ["Link", "Autolink", "Image", "LinkReference"].includes(node.parent?.name)) return;
+        const link = linkParts(doc, node, references);
+        if (link && link.from < link.to) {
+          mark(link.from, link.to, "md-link", { "data-link-target": link.target });
+          if (!active && doc.lineAt(from).number === doc.lineAt(to).number) {
+            hide(from, link.from);
+            hide(link.to, to);
+          }
+        }
+        return;
+      }
+
+      if (name === "ListMark" || name === "TaskMarker" || name === "QuoteMark") {
+        if (name === "QuoteMark") {
+          decorations.push(Decoration.line({ class: "md-quote" }).range(doc.lineAt(from).from));
+        }
+        if (active) return;
+        const raw = source(doc, node);
+        const visible = name === "ListMark" ? (/^[-+*]$/.test(raw) ? "•" : raw)
+          : name === "TaskMarker" ? (raw.toLowerCase() === "[x]" ? "☑" : "☐") : "│";
+        inline(from, to, new InlineWidget("marker", visible));
+      }
+    },
+  });
+  return Decoration.set(decorations, true);
+}
+
+const liveDecorations = StateField.define({
+  create: presentation,
+  update(decorations, transaction) {
+    const previous = transaction.startState.field(interactionState);
+    const current = transaction.state.field(interactionState);
+    if (current.dragging || current.composing) return decorations.map(transaction.changes);
+    const visibleChange = previous !== current ||
+      syntaxTree(transaction.startState) !== syntaxTree(transaction.state);
+    const selectionChange = transaction.selection && current.focused &&
+      JSON.stringify(selectionLines(transaction.startState)) !== JSON.stringify(selectionLines(transaction.state));
+    return transaction.docChanged || visibleChange || selectionChange ? presentation(transaction.state) : decorations;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
+export const livePresentation = [liveDecorations, EditorView.editorAttributes.of({ class: "md-live" })];

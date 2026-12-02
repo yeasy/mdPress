@@ -121,7 +121,7 @@ The desktop app requires macOS 13 or later and the Xcode Command Line Tools. Hom
 
 To open an existing book, run `mdpress-desktop /path/to/book` or choose **File → Open…** in the app.
 
-The [current desktop preview](desktop/macos/README.md#download-a-commit-preview) adds Markdown editing, Quick Open, an interactive knowledge graph, optional AI polishing and relationship extraction, and publication checks with outline and link impact previews.
+Open a Markdown file in the desktop app to edit it in Live Preview. The app also includes Quick Open, an interactive knowledge graph, optional AI polishing and relationship extraction, and publication checks with outline and link impact previews. [Desktop guide](desktop/macos/README.md)
 
 ### Docker
 
@@ -144,7 +144,7 @@ Both images run as an in-image `mdpress` user whose UID does not exist on your h
 Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
 
 ```bash
-VERSION=0.13.0
+VERSION=0.14.0
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

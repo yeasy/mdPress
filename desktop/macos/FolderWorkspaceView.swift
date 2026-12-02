@@ -6,6 +6,7 @@ struct FolderWorkspaceView: View {
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let createManuscript: () -> Void
     @StateObject private var editorActions = MarkdownEditorActions()
+    @StateObject private var liveActions = LiveMarkdownEditorActions()
     @StateObject private var polishing = Polishing()
 
     private final class Polishing: ObservableObject {
@@ -44,10 +45,8 @@ struct FolderWorkspaceView: View {
                     Divider()
                 }
                 Group {
-                    if let draft = folder.markdownDraft {
-                        MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, actions: editorActions,
-                                             onChange: folder.updateMarkdown, polish: polishSelection)
-                            .id(folder.selected?.relativePath)
+                    if let draft = folder.markdownDraft, let file = folder.selected?.relativePath {
+                        markdownEditor(draft, file: file).id(file)
                     } else {
                         content
                     }
@@ -58,8 +57,9 @@ struct FolderWorkspaceView: View {
         .sheet(item: $polishing.request) { request in
             MarkdownPolishView(request: request) { suggestion in
                 guard folder.selected?.relativePath == request.file,
-                      let draft = folder.markdownDraft, request.selection.matches(draft.text) else { return false }
-                return editorActions.replace(request.selection, with: suggestion)
+                      let draft = folder.markdownDraft, request.selection.matches(editorText(draft)) else { return false }
+                if folder.usesNativeMarkdownEditor { return editorActions.replace(request.selection, with: suggestion) }
+                return await liveActions.replace(request.selection, with: suggestion)
             }
         }
         .alert(words("Can’t Polish Selection", "无法润色选中文本"), isPresented: Binding(
@@ -68,6 +68,29 @@ struct FolderWorkspaceView: View {
         } message: {
             Text(polishing.issue ?? "")
         }
+    }
+
+    @ViewBuilder
+    private func markdownEditor(_ draft: MarkdownDraft, file: String) -> some View {
+        if folder.usesNativeMarkdownEditor {
+            MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, actions: editorActions,
+                                 onChange: folder.updateMarkdown, polish: polishSelection)
+        } else {
+            LiveMarkdownEditor(text: draft.liveText, sourceMode: folder.showsMarkdownSource, search: folder.searchRequest,
+                               initialScroll: folder.filePosition?.liveScroll ?? folder.filePosition?.markdown?.fraction,
+                               actions: liveActions, onChange: folder.updateLiveMarkdown, onSave: { folder.saveMarkdown() },
+                               onLink: folder.openLiveLink, onScroll: { folder.rememberLiveScroll($0, for: file) },
+                               onCompositionChange: folder.setMarkdownComposition, resolveImage: folder.resolveLiveImage,
+                               onLoadError: folder.fallBackToMarkdownSource)
+        }
+    }
+
+    private func editorText(_ draft: MarkdownDraft) -> String {
+        folder.usesNativeMarkdownEditor ? draft.text : draft.liveText
+    }
+
+    private var hasSelection: Bool {
+        folder.usesNativeMarkdownEditor ? editorActions.hasSelection : liveActions.hasSelection
     }
 
     private func markdownHeader(_ file: FolderProjectItem) -> some View {
@@ -96,21 +119,35 @@ struct FolderWorkspaceView: View {
                     Label(words("Polish Selection with AI…", "AI 润色选中文本…"), systemImage: "sparkles")
                         .labelStyle(.iconOnly)
                 }
-                .help(editorActions.hasSelection ? words("Polish the selected text with AI", "用 AI 润色选中文本")
+                .help(hasSelection ? words("Polish the selected text with AI", "用 AI 润色选中文本")
                       : words("Select text to polish with AI", "选择要用 AI 润色的文本"))
-                .disabled(!editorActions.hasSelection)
-                Button(action: folder.showMarkdownPreview) {
-                    Label(words("Preview", "预览"), systemImage: "eye")
+                .disabled(!hasSelection)
+                if folder.showsMarkdownSource {
+                    Button(action: folder.showMarkdownPreview) {
+                        Label(folder.usesNativeMarkdownEditor ? words("Preview", "预览") : words("Live Preview", "实时预览"),
+                              systemImage: "doc.richtext")
+                    }
+                    .disabled(folder.isComposingMarkdown)
+                } else {
+                    Button(action: folder.beginEditingMarkdown) {
+                        Label(words("Source", "源码"), systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    .help(words("Click text to edit in place. Use Source for the full Markdown (⌘E).",
+                                "点击正文即可就地编辑。按 ⌘E 查看完整 Markdown 源码。"))
+                    .disabled(folder.isComposingMarkdown)
                 }
-                Button { folder.saveMarkdown() } label: {
+                Button {
+                    if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
+                    else { liveActions.requestSave() }
+                } label: {
                     Label(words("Save", "保存"), systemImage: "checkmark")
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut("s")
-                .disabled(!folder.hasUnsavedMarkdown)
+                .disabled(!folder.hasUnsavedMarkdown || folder.isComposingMarkdown)
             } else {
                 Button(action: folder.beginEditingMarkdown) {
-                    Label(words("Edit Markdown", "编辑 Markdown"), systemImage: "square.and.pencil")
+                    Label(words("Open Editor", "打开编辑器"), systemImage: "doc.richtext")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isLoadingFile || folder.isOpeningBook)
@@ -122,8 +159,9 @@ struct FolderWorkspaceView: View {
     }
 
     private func polishSelection() {
+        let selection = folder.usesNativeMarkdownEditor ? editorActions.selection() : liveActions.selection()
         guard polishing.request == nil, let file = folder.selected?.relativePath, let draft = folder.markdownDraft,
-              let selection = editorActions.selection(), selection.matches(draft.text) else { return }
+              let selection, selection.matches(editorText(draft)) else { return }
         guard selection.isWithinLimit else {
             polishing.issue = words("Select a shorter passage of up to \(MarkdownPolishSelection.characterLimit) characters.",
                                     "请选择更短的段落，最多 \(MarkdownPolishSelection.characterLimit) 个字符。")
@@ -157,8 +195,8 @@ struct FolderWorkspaceView: View {
                 }
             } else {
                 message(words("Choose a file", "选择一个文件"), icon: "doc.text",
-                        detail: words("Select a file in the sidebar. For Markdown files, choose Edit Markdown above the preview.",
-                                      "从侧栏选中文件。打开 Markdown 后，可在预览上方选择「编辑 Markdown」。"))
+                        detail: words("Select a file in the sidebar. You can edit Markdown in Live Preview.",
+                                      "从侧栏选中文件。Markdown 可以在实时预览中直接编辑。"))
             }
         case .loading:
             ProgressView(words("Opening the file…", "正在打开文件…"))

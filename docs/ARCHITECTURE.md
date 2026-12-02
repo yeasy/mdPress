@@ -2,12 +2,14 @@
 
 [中文说明](ARCHITECTURE_zh.md)
 
-> Version: v0.13.0
+> Version: v0.14.0
 > Updated: 2026-12-01
 
 ## 1. System Overview
 
 mdPress is a CLI that turns Markdown books or long-form documentation into PDF, HTML, site, and ePub outputs. The overall architecture follows a pipeline model: content moves from source loading through parsing and post-processing into final output generation.
+
+The macOS app hosts Live Preview and source editing in one local editor. A Markdown draft remains the document source. The editor changes the presentation around the caret using parsed source ranges, and the desktop session writes the draft to disk on save. Publishing uses the Go build pipeline below.
 
 ### 1.1 Core Pipeline
 

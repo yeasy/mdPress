@@ -18,6 +18,9 @@ final class FolderSession: ObservableObject {
     @Published private(set) var selected: FolderProjectItem?
     @Published private(set) var searchRequest: FolderSearchRequest?
     @Published private(set) var markdownDraft: MarkdownDraft?
+    @Published private(set) var showsMarkdownSource = false
+    @Published private(set) var usesNativeMarkdownEditor = false
+    @Published private(set) var isComposingMarkdown = false
     @Published private(set) var markdownEditorIssue: String?
     @Published var issue: String?
     @Published var isOpeningBook = false
@@ -33,6 +36,8 @@ final class FolderSession: ObservableObject {
     private var indexTask: Task<Void, Never>?
     private var fileTask: Task<Void, Never>?
     private var fileEngine: DesktopExport?
+    private var headingTask: Task<Void, Never>?
+    private var headingEngine: DesktopExport?
     private var openingFile = false
 
     init(root: URL, state: FolderResumeState?, executable: URL, save: @escaping (FolderResumeState) -> Void) {
@@ -122,7 +127,11 @@ final class FolderSession: ObservableObject {
 
     func beginEditingMarkdown() {
         guard let selected, selected.kind == .markdown, !openingFile, !isOpeningBook else { return }
-        openFile(selected, editing: true)
+        if markdownDraft != nil {
+            showsMarkdownSource = true
+        } else {
+            openFile(selected, editing: true)
+        }
     }
 
     func createMarkdown() {
@@ -171,6 +180,42 @@ final class FolderSession: ObservableObject {
         markdownDraft?.text = text
     }
 
+    func updateLiveMarkdown(_ text: String) {
+        markdownDraft?.updateFromLivePreview(text)
+    }
+
+    func setMarkdownComposition(_ composing: Bool) {
+        if composing != isComposingMarkdown { isComposingMarkdown = composing }
+    }
+
+    func fallBackToMarkdownSource() {
+        guard markdownDraft != nil else { return }
+        usesNativeMarkdownEditor = true
+        showsMarkdownSource = true
+        setMarkdownComposition(false)
+        markdownEditorIssue = words("Live Preview couldn’t open. You can keep editing in Source.", "实时预览无法打开，可以继续编辑源码。")
+    }
+
+    func openLiveLink(_ target: String) {
+        guard let current = selected, let snapshot,
+              let link = URLComponents(string: target.trimmingCharacters(in: .whitespacesAndNewlines)),
+              link.host == nil || link.scheme != nil else { return }
+        if let scheme = link.scheme?.lowercased() {
+            if ["https", "http", "mailto"].contains(scheme), let url = link.url { NSWorkspace.shared.open(url) }
+            return
+        }
+        if let item = link.path.isEmpty ? current : snapshot.resolveLink(link.path, from: current.relativePath) {
+            openFile(item, heading: link.fragment)
+        }
+    }
+
+    func resolveLiveImage(_ target: String) -> URL? {
+        guard let current = selected, let snapshot,
+              let link = URLComponents(string: target), link.scheme == nil, link.host == nil, !link.path.isEmpty,
+              let item = snapshot.resolveLink(link.path, from: current.relativePath) else { return nil }
+        return snapshot.fileURL(for: item.relativePath)
+    }
+
     @discardableResult
     func saveMarkdown() -> Bool {
         guard var draft = markdownDraft, draft.isDirty else { return true }
@@ -203,6 +248,7 @@ final class FolderSession: ObservableObject {
     }
 
     private func resolveUnsavedChanges() -> Bool {
+        guard !isComposingMarkdown else { return false }
         guard hasUnsavedMarkdown else { return true }
         let alert = NSAlert()
         let name = selected?.name ?? words("Markdown file", "Markdown 文件")
@@ -220,16 +266,23 @@ final class FolderSession: ObservableObject {
 
     private func clearEditor() {
         markdownDraft = nil
+        showsMarkdownSource = false
+        usesNativeMarkdownEditor = false
         markdownEditorIssue = nil
     }
 
     func showMarkdownPreview() {
-        guard let selected, finishEditing() else { return }
-        openFile(selected)
+        guard let selected, !isComposingMarkdown else { return }
+        if markdownDraft != nil, !usesNativeMarkdownEditor {
+            showsMarkdownSource = false
+        } else {
+            openFile(selected, rendered: true)
+        }
     }
 
     @discardableResult
-    func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false) -> Bool {
+    func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
+                  rendered: Bool = false) -> Bool {
         guard item.kind != .folder, !editing || item.kind == .markdown,
               let url = snapshot?.fileURL(for: item.relativePath) else {
             issue = words("This file is no longer available.", "此文件已不可用。")
@@ -237,12 +290,12 @@ final class FolderSession: ObservableObject {
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
         let search = hit.map { FolderSearchRequest(hit: $0) }
-        if selected?.id == item.id, markdownDraft != nil, heading == nil {
-            if editing, let search { searchRequest = search }
+        if selected?.id == item.id, let draft = markdownDraft, !rendered {
+            updateEditorDestination(search: search, heading: heading, item: item, draft: draft)
             return true
         }
         guard finishEditing() else { return false }
-        if selected?.id == item.id, !openingFile, !editing {
+        if selected?.id == item.id, !openingFile, !editing, !rendered {
             switch document {
             case .none, .unavailable: break
             default:
@@ -259,6 +312,7 @@ final class FolderSession: ObservableObject {
 
         fileTask?.cancel()
         fileEngine?.cancel()
+        cancelHeadingLookup()
         let project = root
         let renderedBefore = markdownDirectory
         let engine = DesktopExport(executable: executable)
@@ -279,17 +333,25 @@ final class FolderSession: ObservableObject {
             do {
                 switch item.kind {
                 case .markdown:
-                    if editing {
+                    if !rendered {
                         let loader = Task.detached(priority: .userInitiated) { try MarkdownDraft(contentsOf: url) }
                         let result = await withTaskCancellationHandler { await loader.result } onCancel: { loader.cancel() }
                         guard !Task.isCancelled else { return }
-                        markdownDraft = try result.get()
-                        document = .none
-                    } else {
-                        let rendered = try await engine.makeFilePreview(project: project, file: item.relativePath)
-                        if Task.isCancelled { removePreview(rendered); return }
-                        document = .markdown(rendered)
+                        switch result {
+                        case .success(let draft):
+                            usesNativeMarkdownEditor = !draft.supportsLivePreview
+                            showsMarkdownSource = usesNativeMarkdownEditor
+                            updateEditorDestination(search: search, heading: heading, item: item, draft: draft)
+                            document = .none
+                            markdownDraft = draft
+                            return
+                        case .failure(let error):
+                            markdownEditorIssue = markdownOpenError(error)
+                        }
                     }
+                    let preview = try await engine.makeFilePreview(project: project, file: item.relativePath)
+                    if Task.isCancelled { removePreview(preview); return }
+                    document = .markdown(preview)
                 case .text, .table:
                     let reader = Task.detached(priority: .userInitiated) { try Self.readText(url) }
                     let value = await withTaskCancellationHandler { await reader.result } onCancel: { reader.cancel() }
@@ -309,6 +371,31 @@ final class FolderSession: ObservableObject {
             }
         }
         return true
+    }
+
+    private func updateEditorDestination(search: FolderSearchRequest?, heading: String?, item: FolderProjectItem, draft: MarkdownDraft) {
+        cancelHeadingLookup()
+        if let search {
+            searchRequest = usesNativeMarkdownEditor ? search : draft.liveSearch(search)
+            return
+        }
+        guard let heading, !heading.isEmpty else { return }
+        let engine = DesktopExport(executable: executable)
+        headingEngine = engine
+        headingTask = Task { [weak self] in
+            let line = try? await engine.headingLine(heading, in: draft.liveText)
+            guard let self, !Task.isCancelled, selected?.id == item.id,
+                  let line, let current = markdownDraft, current.text == draft.text else { return }
+            let source = usesNativeMarkdownEditor ? current.text : current.liveText
+            searchRequest = FolderProjectIndex.hit(at: line, in: source).map { FolderSearchRequest(hit: $0) }
+        }
+    }
+
+    private func cancelHeadingLookup() {
+        headingTask?.cancel()
+        headingEngine?.cancel()
+        headingTask = nil
+        headingEngine = nil
     }
 
     private func markdownOpenError(_ error: Error) -> String {
@@ -343,6 +430,13 @@ final class FolderSession: ObservableObject {
         save(state)
     }
 
+    func rememberLiveScroll(_ fraction: Double, for file: String) {
+        guard selected?.id == file, markdownDraft != nil, (0...1).contains(fraction),
+              state.positions[file]?.liveScroll != fraction else { return }
+        state.positions[file, default: FolderFilePosition()].liveScroll = fraction
+        save(state)
+    }
+
     func checkpoint() async {
         guard let directory = markdownDirectory, let position = await reader.captureBookmarkPosition() else { return }
         remember(position, in: directory)
@@ -361,6 +455,7 @@ final class FolderSession: ObservableObject {
         indexTask?.cancel()
         fileTask?.cancel()
         fileEngine?.cancel()
+        cancelHeadingLookup()
         if let rendered = markdownDirectory { removePreview(rendered) }
     }
 

@@ -42,6 +42,9 @@ cp "$desktop/Info.plist" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$short_version" "$contents/Info.plist"
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")"
 cp "$root/LICENSE" "$root"/internal/pdf/fonts/OFL-*.txt "$contents/Resources/Licenses/"
+mkdir "$contents/Resources/LivePreview"
+cp "$desktop/live-preview/"{index.html,editor.css,editor.bundle.js} "$contents/Resources/LivePreview/"
+cp "$desktop/live-preview/THIRD-PARTY-NOTICES.txt" "$contents/Resources/Licenses/LivePreview.txt"
 
 # Reuse the project mark for the Finder and Dock icon.
 mkdir "$stage/AppIcon.iconset"

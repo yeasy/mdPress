@@ -35,6 +35,7 @@ struct ReadingPosition: Codable, Equatable {
 
 struct FolderFilePosition: Codable, Equatable {
     var markdown: ReadingPosition?
+    var liveScroll: Double?
     var pdf: FolderPDFPosition?
     var text: Double?
 }

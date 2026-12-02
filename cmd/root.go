@@ -22,7 +22,7 @@ import (
 // -ldflags (goreleaser release), Version is overridden to the real tag.
 // For `go install`/source builds it stays at defaultVersion, and we fall
 // back to runtime/debug build info at startup (see initBuildInfo).
-const defaultVersion = "0.13.0"
+const defaultVersion = "0.14.0"
 
 var (
 	// Version is the release version, injected at build time via -ldflags.
@@ -176,6 +176,7 @@ Common commands:
 	rootCmd.AddCommand(buildCmd)
 	rootCmd.AddCommand(projectGraphCmd)
 	rootCmd.AddCommand(desktopPublishCmd)
+	rootCmd.AddCommand(desktopHeadingCmd)
 	rootCmd.AddCommand(serveCmd)
 	rootCmd.AddCommand(initCmd)
 	rootCmd.AddCommand(quickstartCmd)
