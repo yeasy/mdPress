@@ -1540,25 +1540,7 @@ private struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if workspace.showsKnowledgeMap {
-                KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
-                                 openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
-                                 semanticAnalysis: workspace.graphSemanticAnalysis,
-                                 currentDocument: workspace.knowledgeMapCurrentDocument)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if workspace.showsProjectFiles, let folder = workspace.folder {
-                FolderWorkspaceView(folder: folder, openFile: workspace.openProjectFile,
-                                    createManuscript: workspace.createManuscript,
-                                    moveFile: workspace.canOrganizeProject ? workspace.requestFileMove : nil)
-                    .id(folder.root)
-            } else if let preview = workspace.preview {
-                readingWorkspace(preview)
-            } else {
-                welcomeView
-                .padding(28)
-                .frame(maxWidth: 510, alignment: .leading)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            projectContent
             if let tool = workspace.publishReturn {
                 Divider()
                 Button(words("Return to \(tool.title)", "返回\(tool.title)")) { workspace.showPublishTool(tool) }
@@ -1586,24 +1568,7 @@ private struct WorkspaceView: View {
         .preferredColorScheme(appearance.colorScheme)
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
         .toolbar { readerToolbar }
-        .focusedSceneValue(\.readerMenuState, ReaderMenuState(
-            canChooseBook: workspace.canChooseBook,
-            canReloadManuscript: workspace.canChooseBook && workspace.manuscript != nil && !workspace.isUsingSample,
-            canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
-            canSaveAllMarkdown: workspace.canSaveAllMarkdown,
-            canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
-            canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
-            canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
-            canShowProjectFiles: workspace.canShowProjectFiles,
-            canShowProjectBook: workspace.canShowProjectBook,
-            canToggleMarkdownMode: workspace.canToggleMarkdownMode,
-            showsMarkdownSource: workspace.showsMarkdownSource,
-            canShowKnowledgeMap: workspace.canShowKnowledgeMap,
-            canShowQuickOpen: workspace.canShowQuickOpen,
-            canCheckPublication: workspace.canCheckPublication,
-            canOrganizeProject: workspace.canOrganizeProject,
-            recentBooks: workspace.recentBooks
-        ))
+        .focusedSceneValue(\.readerMenuState, readerMenuState)
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
             exportOptions
         }
@@ -1614,14 +1579,7 @@ private struct WorkspaceView: View {
                           finish: workspace.chooseQuickOpenResult)
         }
         .sheet(item: $workspace.publishTool, onDismiss: workspace.publishToolClosed) { tool in
-            if let project = workspace.manuscript {
-                PublishCheckView(project: project, executable: workspace.engineExecutable, mode: tool,
-                                 selectedIssue: workspace.lastPublishIssue, lastFileMove: workspace.lastFileMove,
-                                 requestedMoveSource: workspace.requestedMoveSource,
-                                 openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged,
-                                 moveChanged: workspace.publishMoveChanged,
-                                 mutationState: { workspace.isApplyingProjectChanges = $0 })
-            }
+            publishPanel(tool)
         }
         .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingFinderURL) { note in
             ReaderNoteEditor(note: note) { workspace.saveReaderNote(note, text: $0) }
@@ -1640,6 +1598,67 @@ private struct WorkspaceView: View {
         } message: {
             Text(words("This removes the recent books list and their saved reading positions.",
                        "这会清空最近打开的书目及其保存的阅读位置。"))
+        }
+    }
+
+    @ViewBuilder
+    private var projectContent: some View {
+        if workspace.showsKnowledgeMap {
+            KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
+                             openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
+                             semanticAnalysis: workspace.graphSemanticAnalysis,
+                             currentDocument: workspace.knowledgeMapCurrentDocument)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if workspace.showsProjectFiles, let folder = workspace.folder {
+            FolderWorkspaceView(folder: folder, openFile: workspace.openProjectFile,
+                                createManuscript: workspace.createManuscript,
+                                moveFile: moveProjectFile)
+                .id(folder.root)
+        } else if let preview = workspace.preview {
+            readingWorkspace(preview)
+        } else {
+            welcomeView
+            .padding(28)
+            .frame(maxWidth: 510, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var moveProjectFile: ((FolderProjectItem) -> Void)? {
+        guard workspace.canOrganizeProject else { return nil }
+        return workspace.requestFileMove
+    }
+
+    private var readerMenuState: ReaderMenuState {
+        ReaderMenuState(
+            canChooseBook: workspace.canChooseBook,
+            canReloadManuscript: workspace.canChooseBook && workspace.manuscript != nil && !workspace.isUsingSample,
+            canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
+            canSaveAllMarkdown: workspace.canSaveAllMarkdown,
+            canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
+            canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
+            canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
+            canShowProjectFiles: workspace.canShowProjectFiles,
+            canShowProjectBook: workspace.canShowProjectBook,
+            canToggleMarkdownMode: workspace.canToggleMarkdownMode,
+            showsMarkdownSource: workspace.showsMarkdownSource,
+            canShowKnowledgeMap: workspace.canShowKnowledgeMap,
+            canShowQuickOpen: workspace.canShowQuickOpen,
+            canCheckPublication: workspace.canCheckPublication,
+            canOrganizeProject: workspace.canOrganizeProject,
+            recentBooks: workspace.recentBooks
+        )
+    }
+
+    @ViewBuilder
+    private func publishPanel(_ tool: PublishTool) -> some View {
+        if let project = workspace.manuscript {
+            PublishCheckView(project: project, executable: workspace.engineExecutable, mode: tool,
+                             selectedIssue: workspace.lastPublishIssue, lastFileMove: workspace.lastFileMove,
+                             requestedMoveSource: workspace.requestedMoveSource,
+                             openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged,
+                             moveChanged: workspace.publishMoveChanged,
+                             mutationState: { workspace.isApplyingProjectChanges = $0 })
         }
     }
 
@@ -1814,6 +1833,9 @@ private struct WorkspaceView: View {
                     Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
                         .labelStyle(.titleAndIcon)
                 }
+                .help(workspace.folder?.hasUnsavedMarkdown == true
+                      ? words("Save all chapters before exporting (⌥⌘S)", "导出前请保存全部章节（⌥⌘S）")
+                      : words("Choose what to export", "选择要导出的内容"))
                 .disabled(!workspace.canExport)
             }
         }

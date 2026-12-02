@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-01
+> Updated: 2026-12-02
 > Maintainer: mdPress product team
 
 ---
@@ -61,6 +61,7 @@ v0.11.0 ████████████████████████
 v0.12.0 ██████████████████████████████████████████ released (2026-12-01)
 v0.13.0 ██████████████████████████████████████████ released (2026-12-01)
 v0.14.0 ██████████████████████████████████████████ released (2026-12-01)
+v0.15.0 ██████████████████████████████████████████ released (2026-12-02)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1276,6 +1277,10 @@ A whole-tree audit fixed 110 commits' worth of reproduced bugs across every outp
 Mermaid diagrams are now rendered at build time to inline SVG in every format, using the Chrome mdPress already drives for PDFs, so a published book needs no CDN for diagrams and the ePub shows them instead of their source. Every ePub passes epubcheck, the validator bookstores run on upload: obsolete presentational HTML becomes CSS, unpackageable remote content becomes links, and links never point at missing anchors. CI runs a pinned epubcheck over a fixture book and both manuals. `validate` and the build now agree on what they report.
 
 ---
+
+## v0.15.0 — Desktop writing, reading, and publishing
+
+Recover unfinished drafts and switch among open chapters. Find text in Markdown and PDFs, keep private reading notes, and check the selected scope before export. The app can apply and undo reviewed manuscript moves and check for Homebrew updates.
 
 ## v0.14.0 — Live Markdown editing and project tools
 

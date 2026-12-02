@@ -6,6 +6,23 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-02
+
+### Added
+
+- Start with a blank manuscript or an editable sample. Quick Open can search file names, chapters, and project text separately.
+- Keep open Markdown chapters, recover unsaved drafts locally, find and replace within a document, and compare edits with a changed disk version.
+- Highlight passages and write, revisit, or export local reading notes. Find text inside PDFs and jump between matches.
+- Check the selected scope before export, see PDF requirements, and reuse the last successful export settings per project. Preview, apply, and undo manuscript moves with updates to supported links and outline entries.
+- Check for desktop updates from the app menu. Homebrew installs can check automatically and copy the upgrade command when a new formula version is available.
+
+### Fixed
+
+- Quick Open’s Edit Source action opens the Markdown source. The project file sidebar can be resized.
+- Translate publishing issue summaries in the app and return to the previously selected issue after editing its source.
+
+---
+
 ## [0.14.0] - 2026-12-01
 
 ### Added
@@ -1444,7 +1461,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/yeasy/mdpress/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/yeasy/mdpress/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/yeasy/mdpress/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/yeasy/mdpress/compare/v0.11.0...v0.12.0
