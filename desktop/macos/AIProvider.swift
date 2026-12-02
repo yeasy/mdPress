@@ -245,13 +245,17 @@ struct AIConnection: Sendable {
         }
     }
 
-    private func authorizedRequest(to url: URL, timeout: TimeInterval = Self.requestTimeout) throws -> URLRequest {
+    func validateCredential() throws {
         let key = trimmedKey
         guard !provider.requiresAPIKey || !key.isEmpty else { throw AIConnectionError.missingKey }
         guard key.utf8.count <= 4_096, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
             throw AIConnectionError.invalidKey
         }
+    }
 
+    private func authorizedRequest(to url: URL, timeout: TimeInterval = Self.requestTimeout) throws -> URLRequest {
+        try validateCredential()
+        let key = trimmedKey
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false

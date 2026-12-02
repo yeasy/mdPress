@@ -70,6 +70,17 @@ struct AIConfiguration: Sendable {
                     platformAccount: platformAccount, openRouterRoute: nil)
     }
 
+    func validateStoredCredentials(
+        readAPIKey: (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) }
+    ) throws {
+        if let chatGPTAccountID {
+            try ChatGPTSessions.validateStoredAccount(chatGPTAccountID)
+        } else if openRouterRoute == nil && platformAccount == nil {
+            let key = try readAPIKey(provider, baseURL) ?? ""
+            try AIConnection(provider: provider, address: baseURL.absoluteString, apiKey: key).validateCredential()
+        }
+    }
+
     func generateText(instructions: String, input: String, maxOutputTokens: Int = 4096,
                       using configuration: URLSessionConfiguration = .ephemeral,
                       readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) }) async throws -> String {

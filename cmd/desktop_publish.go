@@ -17,7 +17,7 @@ import (
 )
 
 var desktopPublishCmd = &cobra.Command{
-	Use:    "desktop-publish <folder> <check|preflight|preview-add|apply-add|preview-move|apply-move|undo-move>",
+	Use:    "desktop-publish <folder> <check|preflight|preview-attachments|apply-attachments|preview-add|apply-add|preview-move|apply-move|undo-move>",
 	Hidden: true,
 	Args:   cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -97,6 +97,8 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 			return err
 		}
 		return encoder.Encode(report)
+	case "preview-attachments", "apply-attachments":
+		return desktopPublishAttachments(ctx, proj.Dir, configPath, cfg, operation, input, output)
 	case "preview-add", "apply-add":
 		if outlinePath == "" {
 			return config.ErrOutlineUnsupported

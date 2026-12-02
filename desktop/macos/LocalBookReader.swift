@@ -511,6 +511,16 @@ struct LocalBookReader: NSViewRepresentable {
                 reportInline()
                 return
             }
+            if action == "switch" {
+                guard let view = actions?.webView else { return }
+                Task {
+                    let closed = await finishInlineEditing()
+                    view.callAsyncJavaScript("window.__mdpressInlineSwitched?.(token, closed)",
+                                             arguments: ["token": token, "closed": closed], in: nil,
+                                             in: ReaderPositionBridge.world, completionHandler: nil)
+                }
+                return
+            }
             if action == "cancel" { _ = closeInline(keepingDraft: false); return }
             inlineComposing = false
             guard let value = data["value"] as? String else { return }

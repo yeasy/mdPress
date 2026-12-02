@@ -147,6 +147,7 @@ private final class Workspace: ObservableObject {
     @Published var readerNoteDraft: ReaderNote?
     @Published private(set) var bookmarkInProgress = false
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
+    @Published private(set) var hasOpenedKnowledgeMap = false
     @Published private(set) var showsKnowledgeMap = false
     @Published private(set) var knowledgeMapState: KnowledgeMapState = .loading
     @Published private(set) var previousReadingPosition: ReadingPosition?
@@ -367,6 +368,9 @@ private final class Workspace: ObservableObject {
     private func openIndexedChapter(_ position: ReadingPosition) {
         let preview = self.preview
         guard preview != nil || hasBookView else { return }
+        if showsKnowledgeMap, !showsFileDocument, preview != nil, !previewNeedsRefresh {
+            showsKnowledgeMap = false
+        }
         if canUseReader {
             jump(to: position, failure: words("Couldn’t open this section.", "无法打开这个小节。"))
             return
@@ -740,6 +744,7 @@ private final class Workspace: ObservableObject {
 
     func showKnowledgeMap() {
         if showsKnowledgeMap {
+            NSApp.keyWindow?.makeFirstResponder(nil)
             showsKnowledgeMap = false
             return
         }
@@ -751,6 +756,8 @@ private final class Workspace: ObservableObject {
             guard await saveCurrentPosition() else { return }
             guard folder?.isComposingMarkdown != true else { return }
             if knowledgeMapTask == nil { retryKnowledgeMap() }
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            hasOpenedKnowledgeMap = true
             showsKnowledgeMap = true
         }
     }
@@ -776,11 +783,7 @@ private final class Workspace: ObservableObject {
         }
         let position = ReadingPosition(chapter: source.chapter, anchor: source.anchor, offset: source.anchor == nil ? 0 : 1,
                                        chapterTitle: source.chapterTitle, sectionTitle: source.heading)
-        if let readingPosition, !readingPosition.isSameLocation(as: position) {
-            previousReadingPosition = readingPosition
-        }
-        readingPosition = position
-        showsKnowledgeMap = false
+        openIndexedChapter(position)
     }
 
     func returnToPreviousReadingPosition() {
@@ -1439,6 +1442,7 @@ private final class Workspace: ObservableObject {
         folder?.close()
         folderChanges = nil
         folder = nil
+        hasOpenedKnowledgeMap = false
         showsKnowledgeMap = false
         showsFileDocument = false
         showsFileSidebar = false
@@ -1783,6 +1787,15 @@ extension FocusedValues {
     }
 }
 
+private extension View {
+    func workspaceTab(selected: Bool) -> some View {
+        opacity(selected ? 1 : 0)
+            .disabled(!selected)
+            .allowsHitTesting(selected)
+            .accessibilityHidden(!selected)
+    }
+}
+
 private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     let updates: DesktopUpdates
@@ -1888,8 +1901,18 @@ private struct WorkspaceView: View {
                                   moveFile: moveProjectFile)
                     .id(folder.root)
             }
-            projectContent
-                .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+            ZStack {
+                projectContent
+                    .workspaceTab(selected: !workspace.showsKnowledgeMap)
+                if workspace.hasOpenedKnowledgeMap {
+                    KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
+                                     openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
+                                     semanticAnalysis: workspace.graphSemanticAnalysis,
+                                     currentDocument: workspace.knowledgeMapCurrentDocument)
+                        .workspaceTab(selected: workspace.showsKnowledgeMap)
+                }
+            }
+            .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -1900,12 +1923,6 @@ private struct WorkspaceView: View {
                 .id(workspace.standaloneRevision)
         } else if let book = workspace.epub {
             EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
-        } else if workspace.showsKnowledgeMap {
-            KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
-                             openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
-                             semanticAnalysis: workspace.graphSemanticAnalysis,
-                             currentDocument: workspace.knowledgeMapCurrentDocument)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if workspace.showsFileDocument, let folder = workspace.folder {
             FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript)
                 .id(folder.root)
@@ -2044,6 +2061,15 @@ private struct WorkspaceView: View {
 
     @ToolbarContentBuilder
     private var readerToolbar: some ToolbarContent {
+        if workspace.showsKnowledgeMap {
+            ToolbarItem(placement: .navigation) {
+                Button(action: workspace.showKnowledgeMap) {
+                    Label(words("Back to Document", "返回正文"), systemImage: "chevron.backward")
+                        .labelStyle(.iconOnly)
+                }
+                .help(words("Back to Document", "返回正文"))
+            }
+        }
         if workspace.folder != nil {
             ToolbarItem(placement: .navigation) {
                 let title = workspace.showsFileSidebar
@@ -2057,6 +2083,19 @@ private struct WorkspaceView: View {
         if let title = workspace.standalone?.title ?? workspace.epub?.title {
             ToolbarItem(placement: .principal) {
                 Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
+            }
+        } else if workspace.folder?.snapshot != nil || workspace.preview != nil {
+            ToolbarItem(placement: .principal) {
+                Picker(words("Workspace view", "工作区视图"), selection: Binding(
+                    get: { workspace.showsKnowledgeMap },
+                    set: { if $0 != workspace.showsKnowledgeMap { workspace.showKnowledgeMap() } }
+                )) {
+                    Text(words("Document", "正文")).tag(false)
+                    Text(words("Graph", "图谱")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(!workspace.canSwitchProjectViews)
             }
         }
         let hasFind = workspace.canUseReader || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil
@@ -2100,45 +2139,49 @@ private struct WorkspaceView: View {
                     if workspace.canShowProjectBook {
                         Button(words("Return to Book", "返回图书"), action: workspace.showProjectBook)
                     }
-                    if workspace.canUseReader {
-                        Button(words("Table of Contents", "图书目录"), action: workspace.readerActions.toggleContents)
-                        if workspace.canToggleMarkdownMode {
-                            Button(words("Edit Chapter Source", "编辑章节源码"), action: workspace.toggleMarkdownMode)
-                        }
-                        Button(words("Add Bookmark", "添加书签"), action: workspace.addBookmark)
-                            .disabled(!workspace.canUseBookmarks)
-                        Button(workspace.showsBookmarks ? words("Hide Bookmarks", "隐藏书签") :
-                               words("Show Bookmarks", "显示书签"), action: workspace.toggleBookmarks)
-                        Button(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记") :
-                               words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
-                        if workspace.previousReadingPosition != nil {
-                            Button(words("Return to Reading Position", "返回刚才的位置"),
-                                   action: workspace.returnToPreviousReadingPosition)
-                                .disabled(!workspace.canUseBookmarks)
-                        }
-                    }
                     if workspace.canShowQuickOpen {
                         Button(words("Quick Open…", "快速打开…"), action: workspace.showQuickOpen)
                     }
-                    if workspace.canShowKnowledgeMap || workspace.showsKnowledgeMap {
-                        Button(workspace.showsKnowledgeMap ? words("Close Graph", "关闭图谱") :
-                               words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
+                    if workspace.canUseReader {
+                        Menu(words("Reading", "阅读")) {
+                            Button(words("Table of Contents", "图书目录"), action: workspace.readerActions.toggleContents)
+                            if workspace.canToggleMarkdownMode {
+                                Button(words("Edit Chapter Source", "编辑章节源码"), action: workspace.toggleMarkdownMode)
+                            }
+                            Button(words("Add Bookmark", "添加书签"), action: workspace.addBookmark)
+                                .disabled(!workspace.canUseBookmarks)
+                            Button(workspace.showsBookmarks ? words("Hide Bookmarks", "隐藏书签") :
+                                   words("Show Bookmarks", "显示书签"), action: workspace.toggleBookmarks)
+                            Button(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记") :
+                                   words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
+                            if workspace.previousReadingPosition != nil {
+                                Button(words("Return to Reading Position", "返回刚才的位置"),
+                                       action: workspace.returnToPreviousReadingPosition)
+                                    .disabled(!workspace.canUseBookmarks)
+                            }
+                        }
                     }
                     if workspace.hasExportSelection || workspace.folder != nil {
                         Divider()
-                        if workspace.hasExportSelection {
-                            Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
-                                .disabled(!workspace.canExport)
-                        }
                         if workspace.folder != nil {
-                            Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
-                                .disabled(!workspace.canOrganizeNotes)
-                            Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
-                                .disabled(!workspace.canCheckPublication)
-                            Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
-                                .disabled(!workspace.canSetUpPages)
-                            Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
-                                .disabled(!workspace.canOrganizeProject)
+                            Menu(words("Organize", "整理")) {
+                                Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
+                                    .disabled(!workspace.canOrganizeProject)
+                                Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
+                                    .disabled(!workspace.canOrganizeNotes)
+                            }
+                        }
+                        Menu(words("Publishing", "发布")) {
+                            if workspace.hasExportSelection {
+                                Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
+                                    .disabled(!workspace.canExport)
+                            }
+                            if workspace.folder != nil {
+                                Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
+                                    .disabled(!workspace.canCheckPublication)
+                                Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
+                                    .disabled(!workspace.canSetUpPages)
+                            }
                         }
                     }
                 } label: {

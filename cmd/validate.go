@@ -354,6 +354,8 @@ func (v *validationRun) checkChapterContent(ctx context.Context, cfg *config.Boo
 		}
 		for _, issue := range contentIssues {
 			v.failAt(issue.file, issue.line, "%s", issue.message)
+			result := &v.results[len(v.results)-1]
+			result.kind, result.target = issue.kind, issue.target
 		}
 		for _, warning := range contentWarnings {
 			v.warnAt(warning.file, warning.line, "%s", warning.message)
@@ -745,9 +747,10 @@ func parseMarkdownLinkRef(raw string) (markdownLinkRef, bool) {
 }
 
 type chapterValidationFinding struct {
-	file    string
-	line    int
-	message string
+	kind, target string
+	file         string
+	line         int
+	message      string
 }
 
 func chapterFindingAt(file string, line int, format string, args ...any) chapterValidationFinding {
@@ -801,9 +804,14 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 		htmlContent = wiki.publishedContent(file, htmlContent, func(message string) {
 			warnings = append(warnings, chapterFindingAt(file, 0, "%s: %s", file, message))
 		})
-		if _, err := attachment.Rewrite(htmlContent, cfg.BaseDir(), filepath.Dir(file), attachmentFormat, nil); err != nil {
-			issues = append(issues, chapterFindingAt(file, 0, "%s: %v", file, err))
-		}
+		attachment.Check(htmlContent, cfg.BaseDir(), filepath.Dir(file), attachmentFormat, func(err error) {
+			finding := chapterFindingAt(file, 0, "%s: %v", file, err)
+			var script *attachment.UnpackagedScript
+			if errors.As(err, &script) {
+				finding.kind, finding.target = "unpackaged-site-attachment", script.Path
+			}
+			issues = append(issues, finding)
+		})
 
 		ids := make(map[string]struct{}, len(headings))
 		for _, h := range headings {

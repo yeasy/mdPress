@@ -1,10 +1,12 @@
+import AppKit
 import CryptoKit
 import Foundation
+import WebKit
 
 @main
 struct ReaderInlineEditWorkflows {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = directory.appendingPathComponent("project")
         let storage = directory.appendingPathComponent("drafts")
@@ -81,7 +83,56 @@ struct ReaderInlineEditWorkflows {
             _ = try session.begin(first)
             fatalError("an existing source draft must stop a new inline editor")
         } catch ReaderInlineEditSession.Issue.existingDraft { }
+        try await verifyInlineLayout()
         print("Reader inline edit workflows passed")
+    }
+
+    @MainActor
+    private static func verifyInlineLayout() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: configuration)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+        view.loadHTMLString("""
+            <main id="main-content"><article data-reader-source="chapter.md"></article>
+            <p><span data-mdpress-inline="test">文字 🚀 </span><strong>Tokenizer</strong></p></main>
+            """, baseURL: nil)
+        for _ in 0..<120 {
+            if !view.isLoading && view.url != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        var labels = ReaderInlineEditBridge.labels
+        labels["replay"] = [:] as [String: String]
+        labels["autosave"] = true
+        let result: Any? = try await view.callAsyncJavaScript("""
+            const block = document.querySelector("[data-mdpress-inline]");
+            const next = document.querySelector("strong");
+            const original = block.firstChild.data;
+            const previousBounds = next.getBoundingClientRect();
+            window.__mdpressConfigureInline(labels);
+            window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 3, null);
+            if (!window.__mdpressOpenInline("edit-1", original)) return "not editable";
+            const field = document.activeElement;
+            if (field.contentEditable !== "plaintext-only" || getSelection().anchorOffset !== 3) return "wrong caret";
+            const bounds = next.getBoundingClientRect();
+            if (bounds.x !== previousBounds.x || bounds.y !== previousBounds.y) return "surrounding text moved";
+            if (window.__mdpressInlineSnapshot().value !== original) return "lost trailing source space";
+            const tools = document.querySelector(".mdpress-inline-controls");
+            if (getComputedStyle(tools).display !== "none") return "visible toolbar during autosave";
+            field.dispatchEvent(new CompositionEvent("compositionstart"));
+            const enter = new KeyboardEvent("keydown", {key: "Enter", cancelable: true});
+            if (!field.dispatchEvent(enter) || !window.__mdpressInlineSnapshot().composing) return "IME interrupted";
+            window.__mdpressInlineUpdate("edit-1", "Conflict", true, null, false);
+            if (tools.hidden || tools.textContent.indexOf("Conflict") < 0) return "hidden error";
+            window.__mdpressInlineUpdate("edit-1", "", false, null, false);
+            window.__mdpressInlineAutosave(false);
+            if (tools.hidden) return "missing manual save";
+            window.__mdpressInlineUpdate("edit-1", "", false, original, true);
+            return block.firstChild.data === original && next.textContent === "Tokenizer" ? "OK" : "damaged markup";
+            """, arguments: ["labels": labels], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(result as? String == "OK", "inline layout: " + String(describing: result))
     }
 
     private static func require(_ condition: Bool, _ reason: String) {

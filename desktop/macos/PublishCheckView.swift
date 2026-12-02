@@ -94,7 +94,7 @@ struct PublishCheckView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if (session.draft != nil || session.plansMove) && session.activity == nil {
+            if (session.draft != nil || session.plansMove || session.scriptPreview != nil) && session.activity == nil {
                 Divider()
                 reviewActions
             }
@@ -122,7 +122,7 @@ struct PublishCheckView: View {
                 }
             }
             Spacer(minLength: 8)
-            if session.draft == nil && !session.plansMove {
+            if session.draft == nil && !session.plansMove && session.scriptPreview == nil {
                 Button(action: session.refresh) {
                     Label(words("Check Again", "重新检查"), systemImage: "arrow.clockwise")
                 }
@@ -138,7 +138,9 @@ struct PublishCheckView: View {
     @ViewBuilder
     private var content: some View {
         if let report = session.report {
-            if let preview = session.movePreview {
+            if let preview = session.scriptPreview {
+                scriptReview(preview)
+            } else if let preview = session.movePreview {
                 moveReview(preview)
             } else if session.plansMove {
                 moveFields
@@ -157,7 +159,19 @@ struct PublishCheckView: View {
     private func diagnostics(_ report: PublishReport) -> some View {
         let errors = report.issues.filter { $0.severity == "error" }
         let warnings = report.issues.filter { $0.severity != "error" }
+        let scripts = Set(errors.filter { $0.kind == "unpackaged-site-attachment" }.compactMap(\.target))
         return Group {
+            if !scripts.isEmpty {
+                Button { session.previewScripts() } label: {
+                    Label(words("Fix script downloads (\(scripts.count))…", "修复脚本下载（\(scripts.count)）…"),
+                          systemImage: "doc.on.doc")
+                }
+            }
+            if session.copiedScripts > 0 {
+                Label(words("Website scripts copied: \(session.copiedScripts).",
+                            "已将 \(session.copiedScripts) 个脚本复制到网站下载目录。"), systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
             if let written = session.writtenOutline {
                 Label(words("Updated \(written)", "已更新 \(written)"), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -167,6 +181,23 @@ struct PublishCheckView: View {
             } else {
                 diagnosticSection(errors, title: words("Errors", "错误"), symbol: "exclamationmark.circle", color: .red, report: report)
                 diagnosticSection(warnings, title: words("Warnings", "警告"), symbol: "exclamationmark.triangle", color: .orange, report: report)
+            }
+        }
+    }
+
+    private func scriptReview(_ preview: SiteScriptPreview) -> some View {
+        Group {
+            Text(words("Website script downloads", "网站脚本下载")).font(.headline)
+            Text(words("Copies in static/ will be publicly downloadable when you publish the website. Existing chapter links will continue to work.",
+                       "发布网站后，读者可以通过章节中的原链接下载 static/ 中的脚本副本。"))
+            ForEach(preview.files, id: \.source) { file in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(file.source)
+                    Label(file.destination, systemImage: "arrow.turn.down.right")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
             }
         }
     }
@@ -450,7 +481,10 @@ struct PublishCheckView: View {
         HStack {
             Button(words("Back", "返回"), action: session.back)
             Spacer()
-            if session.plansMove {
+            if let preview = session.scriptPreview {
+                Button(words("Copy files (\(preview.files.count))", "复制 \(preview.files.count) 个脚本"), action: session.copyScripts)
+                    .buttonStyle(.borderedProminent)
+            } else if session.plansMove {
                 if session.movePreview == nil {
                     Button(words("Preview Impact", "预览影响"), action: session.prepareMove)
                         .buttonStyle(.borderedProminent)
@@ -560,6 +594,8 @@ struct PublishCheckView: View {
         @Published private(set) var review: Review?
         @Published private(set) var activity: Activity?
         @Published private(set) var error: String?
+        @Published private(set) var scriptPreview: SiteScriptPreview?
+        @Published private(set) var copiedScripts = 0
         @Published private(set) var writtenOutline: String?
         @Published private(set) var plansMove = false
         @Published private(set) var movePreview: PublishMovePreview?
@@ -594,7 +630,30 @@ struct PublishCheckView: View {
             draft = nil
             review = nil
             writtenOutline = nil
+            copiedScripts = 0
             perform(.checking) { self.report = try await self.engine.checkPublishing(project: self.project) }
+        }
+
+        func previewScripts() {
+            perform(.previewing) {
+                let preview = try await self.engine.previewSiteScripts(project: self.project)
+                if preview.files.isEmpty {
+                    self.report = try await self.engine.checkPublishing(project: self.project)
+                } else {
+                    self.scriptPreview = preview
+                }
+            }
+        }
+
+        func copyScripts() {
+            guard let preview = scriptPreview else { return }
+            perform(.applying) {
+                self.scriptPreview = nil
+                try await self.engine.copySiteScripts(project: self.project, digest: preview.digest)
+                self.copiedScripts = preview.files.count
+                self.activity = .checking
+                self.report = try await self.engine.checkPublishing(project: self.project)
+            }
         }
 
         func choose(_ chapter: PublishReport.Outline.Chapter) {
@@ -654,7 +713,8 @@ struct PublishCheckView: View {
 
         func back() {
             error = nil
-            if movePreview != nil { movePreview = nil }
+            if scriptPreview != nil { scriptPreview = nil }
+            else if movePreview != nil { movePreview = nil }
             else if plansMove { plansMove = false }
             else if review != nil { review = nil }
             else { draft = nil }

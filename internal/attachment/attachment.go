@@ -60,17 +60,22 @@ func Inline(f File) (string, error) {
 // targets without reading their contents. Site URLs can also refer to files
 // in static/. Single-file formats embed only the supported document types.
 func Rewrite(content, root, sourceDir, format string, publish func(File) (string, error)) (string, error) {
-	return rewrite(content, root, sourceDir, format, publish, false)
+	return rewrite(content, root, sourceDir, format, publish, false, nil)
 }
 
 // RewriteForReadingPreview keeps a chapter readable when an attachment
 // cannot be published. Failed links retain their contents as plain text.
 func RewriteForReadingPreview(content, root, sourceDir string, publish func(File) (string, error)) string {
-	body, _ := rewrite(content, root, sourceDir, "site", publish, true)
+	body, _ := rewrite(content, root, sourceDir, "site", publish, true, nil)
 	return body
 }
 
-func rewrite(content, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool) (string, error) {
+// Check reports every invalid download, including multiple links in one chapter.
+func Check(content, root, sourceDir, format string, report func(error)) {
+	_, _ = rewrite(content, root, sourceDir, format, nil, false, report)
+}
+
+func rewrite(content, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool, report func(error)) (string, error) {
 	if root == "" || !strings.Contains(content, "<") {
 		return content, nil
 	}
@@ -116,6 +121,10 @@ func rewrite(content, root, sourceDir, format string, publish func(File) (string
 			}
 			changed, err := rewriteLink(&token, root, sourceDir, format, publish, readingPreview)
 			if err != nil {
+				if report != nil {
+					report(err)
+					continue
+				}
 				if !readingPreview {
 					return "", err
 				}
@@ -236,6 +245,13 @@ func publicPath(name string) bool {
 	return true
 }
 
+// UnpackagedScript identifies a linked local script eligible for explicit site publication.
+type UnpackagedScript struct{ Path string }
+
+func (*UnpackagedScript) Error() string {
+	return "site does not package this file type; use an HTTPS download URL or publish it in static/ for a site"
+}
+
 func resolve(root, sourceDir, ref, mediaType, format string) (File, error) {
 	rel := filepath.Join(sourceDir, filepath.FromSlash(ref))
 	if !filepath.IsLocal(rel) || !publicPath(rel) || strings.Contains(ref, "\\") {
@@ -277,6 +293,9 @@ func resolve(root, sourceDir, ref, mediaType, format string) (File, error) {
 		}
 		siteStatic := format == "site" && strings.HasPrefix(filepath.ToSlash(candidate), "static/")
 		if mediaType == "" && !siteStatic {
+			if format == "site" && strings.EqualFold(filepath.Ext(ref), ".py") && candidate == actual {
+				return File{}, &UnpackagedScript{Path: filepath.ToSlash(candidate)}
+			}
 			return File{}, fmt.Errorf("%s does not package this file type; use an HTTPS download URL or publish it in static/ for a site", format)
 		}
 		if format != "site" && info.Size() > maxEmbeddedBytes {

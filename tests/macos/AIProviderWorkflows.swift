@@ -118,10 +118,16 @@ struct AIProviderWorkflows {
         defer { defaults.removePersistentDomain(forName: suite) }
         let automatic = try AIConfiguration.configured(defaults: defaults)
         precondition(automatic.provider == .openAI && automatic.model == AIProvider.openAI.defaultModel)
+        do {
+            try automatic.validateStoredCredentials { _, _ in nil }
+            preconditionFailure("Allowed passage selection without a required API key")
+        } catch AIConnectionError.missingKey {}
+        try automatic.validateStoredCredentials { _, _ in "test-key" }
         defaults.set(AIProvider.custom.rawValue, forKey: "aiProvider")
         defaults.set(" http://localhost:11434/v1/ ", forKey: "aiCustomBaseURL")
         defaults.set(" test-model:4b ", forKey: AIProvider.custom.modelPreference)
         let custom = try AIConfiguration.configured(defaults: defaults)
+        try custom.validateStoredCredentials { _, _ in nil }
         precondition(custom.provider == .custom && custom.model == "test-model:4b" &&
                      custom.baseURL.absoluteString == "http://localhost:11434/v1")
     }

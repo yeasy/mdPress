@@ -19,6 +19,8 @@ struct KnowledgeMapView: View {
     private final class Presentation: ObservableObject {
         @Published var preview: KnowledgeSemanticPreview.Context?
         @Published var reviewing = false
+        @Published var configurationProblem: String?
+        @Published var showsAISettings = false
         @Published var merge: BookKnowledgeMap.Concept?
         var reviewTarget: KnowledgeRelationship.Key?
     }
@@ -40,7 +42,10 @@ struct KnowledgeMapView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .help(bookTitle)
-                    if let error = semanticAnalysis.problem {
+                    if let problem = presentation.configurationProblem {
+                        Text(problem).font(.callout).foregroundStyle(.red)
+                        Button(words("Open AI Settings…", "前往 AI 设置…")) { presentation.showsAISettings = true }
+                    } else if let error = semanticAnalysis.problem {
                         Text(error)
                             .font(.caption)
                             .foregroundStyle(.red)
@@ -101,6 +106,9 @@ struct KnowledgeMapView: View {
                 } catch { semanticAnalysis.report(error) }
             }
         }
+        .sheet(isPresented: $presentation.showsAISettings, onDismiss: {
+            if let baseMap { prepareRelationshipPreview(baseMap) }
+        }) { AISettingsSheet() }
         .sheet(isPresented: $presentation.reviewing) {
             KnowledgeReviewView(analysis: semanticAnalysis, initial: presentation.reviewTarget, openSource: openSource)
         }
@@ -111,6 +119,7 @@ struct KnowledgeMapView: View {
         .onChange(of: baseMap?.revision) { _ in
             presentation.preview = nil
             presentation.reviewing = false
+            presentation.configurationProblem = nil
             presentation.merge = nil
         }
         .onDisappear { semanticAnalysis.cancel() }
@@ -146,17 +155,21 @@ struct KnowledgeMapView: View {
                 .accessibilityLabel(words("Extracting relationships", "正在提取关系"))
             Button(words("Cancel", "取消"), action: semanticAnalysis.cancel)
         } else {
-            Button {
-                do {
-                    let configuration = try AIConfiguration.configured()
-                    presentation.preview = KnowledgeSemanticPreview.Context(map: map, configuration: configuration,
-                                                                           currentDocument: currentDocument)
-                } catch {
-                    semanticAnalysis.report(error)
-                }
-            } label: {
+            Button { prepareRelationshipPreview(map) } label: {
                 Label(words("AI Relationships…", "AI 关系…"), systemImage: "sparkles")
             }
+        }
+    }
+
+    private func prepareRelationshipPreview(_ map: BookKnowledgeMap) {
+        do {
+            let configuration = try AIConfiguration.configured()
+            try configuration.validateStoredCredentials()
+            presentation.configurationProblem = nil
+            presentation.preview = KnowledgeSemanticPreview.Context(map: map, configuration: configuration,
+                                                                   currentDocument: currentDocument)
+        } catch {
+            presentation.configurationProblem = error.localizedDescription
         }
     }
 

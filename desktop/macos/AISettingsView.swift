@@ -361,3 +361,28 @@ private struct AIModelField: View {
                   prompt: Text(defaultModel.isEmpty ? words("Enter a model ID", "输入模型 ID") : defaultModel))
     }
 }
+
+struct AISettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(words("AI Settings", "AI 设置"))
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+            Form { AISettingsView() }.formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button(words("Done", "完成")) { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(14)
+        }
+        .frame(width: 560, height: 540)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}

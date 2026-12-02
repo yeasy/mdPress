@@ -30,6 +30,13 @@ actor ChatGPTSessions {
         "refresh_token_invalidated", "refresh_token_reused"
     ]
 
+    static func validateStoredAccount(_ id: String) throws {
+        guard let account = try ChatGPTKeychain.load(id)?.account, account.isSignedIn else {
+            throw ChatGPTPlanIssue.signIn
+        }
+        guard account.permitsPlan else { throw ChatGPTPlanIssue.planPermission }
+    }
+
     func accounts() throws -> [ChatGPTAccount] {
         try ChatGPTKeychain.all().map(\.account).sorted {
             $0.label.localizedStandardCompare($1.label) == .orderedAscending

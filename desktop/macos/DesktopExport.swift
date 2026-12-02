@@ -63,6 +63,7 @@ struct PublishReport: Decodable {
             switch kind {
             case "link-target": words("The Markdown link points outside this export.", "链接指向本次导出未包含的 Markdown 文稿。")
             case "link-anchor": words("The linked heading was not found.", "链接指向的小节未找到。")
+            case "unpackaged-site-attachment": words("This linked script is missing from the website download files.", "网站的下载文件中缺少这个脚本。")
             case "missing-image": words("A referenced image is missing.", "找不到引用的图片。")
             case "missing-chapter": words("A chapter listed in the outline is missing.", "目录中列出的章节文件不存在。")
             case "unlisted-chapter": words("This chapter is outside the outline and will be omitted.", "这篇文稿未加入目录，不会出现在成品中。")
@@ -94,6 +95,16 @@ struct PublishReport: Decodable {
     func projectPath(for file: String) -> String {
         contentFolder.map { $0 + "/" + file } ?? file
     }
+}
+
+struct SiteScriptPreview: Decodable {
+    struct File: Decodable {
+        let source: String
+        let destination: String
+    }
+
+    let files: [File]
+    let digest: String
 }
 
 struct PublishIssueLocation: Hashable {
@@ -292,6 +303,15 @@ final class DesktopExport {
     func checkPublishing(project: URL) async throws -> PublishReport {
         let report = try await publishingCommand("check", project: project)
         return try JSONDecoder().decode(PublishReport.self, from: report)
+    }
+
+    func previewSiteScripts(project: URL) async throws -> SiteScriptPreview {
+        let data = try await publishingCommand("preview-attachments", project: project)
+        return try JSONDecoder().decode(SiteScriptPreview.self, from: data)
+    }
+
+    func copySiteScripts(project: URL, digest: String) async throws {
+        _ = try await publishingCommand("apply-attachments", project: project, request: ["digest": digest])
     }
 
     func previewOutlineAddition(project: URL, addition: PublishOutlineAddition) async throws -> PublishOutlinePreview {

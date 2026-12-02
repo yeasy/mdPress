@@ -156,7 +156,7 @@ struct NotesOrganizerView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .interactiveDismissDisabled(state.work != nil)
         .sheet(isPresented: $state.showsAISettings, onDismiss: loadConfiguration) {
-            aiSettingsSheet
+            AISettingsSheet()
         }
         .task { loadJournal() }
         .confirmationDialog(state.batchDecision?.title ?? "", isPresented: Binding(
@@ -406,27 +406,6 @@ struct NotesOrganizerView: View {
             sourceBrowser(request.aiSources, showOriginal: false)
             skippedNotes(request.skippedPaths)
         }
-    }
-
-    private var aiSettingsSheet: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(words("AI Settings", "AI 设置"))
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
-            Form { AISettingsView() }.formStyle(.grouped)
-            Divider()
-            HStack {
-                Spacer()
-                Button(words("Done", "完成")) { state.showsAISettings = false }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(14)
-        }
-        .frame(width: 560, height: 540)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func reviewPane(_ request: NotesOrganizer.Request, batch: NotesOrganizerWorkflow.Batch) -> some View {
