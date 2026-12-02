@@ -104,10 +104,74 @@ async function testWebKit() {
     await page.locator(".cm-line").first().click();
     await page.keyboard.insertText("中文");
     assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "中文");
+    await testOutline(page);
+    await testLayout(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
   }
+}
+
+async function testOutline(page) {
+  const top = "# **开头** {#first} ##";
+  const middle = "Setext section";
+  const far = "   ### [末章](other.md)";
+  const paragraph = "普通段落。".repeat(12);
+  const longSection = Array(650).fill(paragraph).join("\n\n");
+  const text = [
+    "---", "title: Outline fixture", "## Metadata", "---", "", top, "", "👩‍💻抓住光标", "",
+    "> ## Quote", "", fence + "md", "## Fenced example", fence, "",
+    middle, "--------------", "", longSection, "", far, "", paragraph, "", longSection,
+  ].join("\n");
+  await page.evaluate(text => {
+    events.length = 0;
+    mdpressEditor.open(text, { outline: true, label: "Outline fixture" });
+  }, text);
+  await page.waitForFunction(() => events.findLast(event => event.type === "outline")?.headings.length === 3);
+  const before = await page.evaluate(() => events.findLast(event => event.type === "outline"));
+  assert.deepEqual(before.headings, [
+    { offset: text.indexOf(top), level: 1, title: "开头" },
+    { offset: text.indexOf(middle), level: 2, title: middle },
+    { offset: text.indexOf(far), level: 3, title: "末章" },
+  ]);
+  assert.equal(before.current, before.headings[0].offset);
+
+  const preserved = await page.evaluate(() => {
+    const current = mdpressEditor.snapshot().text;
+    const label = "抓住光标";
+    mdpressEditor.reveal({ location: current.indexOf(label), length: label.length });
+    return mdpressEditor.snapshot();
+  });
+  assert.equal(await page.evaluate(() => mdpressEditor.setSourceMode(true)), true);
+  assert.equal(await page.evaluate(({ headings, version }) => mdpressEditor.revealHeading(headings[2].offset, version), before), true);
+  await page.waitForFunction(() => {
+    const scroller = document.querySelector(".cm-scroller");
+    const limit = scroller.getBoundingClientRect();
+    return [...document.querySelectorAll(".cm-line")].some(line => {
+      const rect = line.getBoundingClientRect();
+      return line.textContent.includes("### [末章]") && rect.top >= limit.top && rect.bottom <= limit.bottom;
+    });
+  });
+  assert.equal(await page.evaluate(() => events.findLast(event => event.type === "outlinePosition").current),
+    before.headings[2].offset);
+  const after = await page.evaluate(() => mdpressEditor.snapshot());
+  assert.deepEqual(after.selection, preserved.selection);
+  assert.equal(after.caret, preserved.caret);
+  assert.equal(after.text, text);
+  await page.evaluate(() => { document.querySelector(".cm-scroller").scrollTop = 0; });
+  await page.waitForFunction(offset => events.findLast(event => event.type === "outlinePosition")?.current === offset,
+    before.headings[0].offset);
+
+  await page.evaluate(() => {
+    const label = "末章";
+    const location = mdpressEditor.snapshot().text.indexOf(label);
+    mdpressEditor.reveal({ location, length: label.length });
+    mdpressEditor.replaceSelection(mdpressEditor.snapshot().selection, "新章");
+  });
+  await page.waitForFunction(() =>
+    events.findLast(event => event.type === "outline")?.headings[2]?.title === "新章");
+  assert.equal(await page.evaluate(({ headings, version }) => mdpressEditor.revealHeading(headings[2].offset, version), before), false);
+  assert.equal(await page.evaluate(() => events.some(event => event.type === "save")), false);
 }
 
 // Chromium's input protocol can drive real composition and commit events in headless mode.
@@ -144,6 +208,64 @@ async function testIME() {
   } finally {
     await imeBrowser.close();
   }
+}
+
+async function testLayout(browser) {
+  const columns = Array.from({ length: 10 }, (_, index) => `Column${index}`);
+  const tableRow = values => `| ${values.join(" | ")} |`;
+  const code = "const " + "wideIdentifier".repeat(14) + " = 1;";
+  const text = [
+    "# Wide documents", "", "A paragraph beside wide blocks.", "",
+    tableRow(columns), tableRow(columns.map(() => "---")),
+    tableRow(columns.map(() => "unbrokenValue".repeat(4))), "",
+    fence + "js", code, fence,
+  ].join("\n");
+  const page = await startPage(browser, text);
+  async function checkColumn(expectedWidth) {
+    const layout = await page.evaluate(() => {
+      const content = document.querySelector(".cm-content").getBoundingClientRect();
+      const scroller = document.querySelector(".cm-scroller");
+      const viewport = scroller.getBoundingClientRect();
+      return {
+        width: content.width,
+        centerOffset: content.left - viewport.left - (scroller.clientWidth - content.width) / 2,
+        horizontalOverflow: scroller.scrollWidth - scroller.clientWidth,
+      };
+    });
+    assert.ok(Math.abs(layout.width - expectedWidth) <= 2, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.centerOffset) <= 2, JSON.stringify(layout));
+    assert.ok(layout.horizontalOverflow <= 2, JSON.stringify(layout));
+  }
+
+  await page.setViewportSize({ width: 2000, height: 880 });
+  await page.waitForSelector(".md-block-table");
+  await checkColumn(800);
+  for (const selector of [".md-block-table", ".md-block-code"]) {
+    const hasLocalScroll = await page.locator(selector).evaluate(block => {
+      block.scrollLeft = 96;
+      return block.scrollWidth > block.clientWidth && block.scrollLeft > 0;
+    });
+    assert.ok(hasLocalScroll, selector);
+  }
+
+  const offset = 48;
+  const point = await page.locator(".md-block-code pre span").evaluate((line, offset) => {
+    const range = document.createRange();
+    range.setStart(line.firstChild, offset);
+    range.setEnd(line.firstChild, offset + 1);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.left + rect.width / 4, y: rect.top + rect.height / 2 };
+  }, offset);
+  await page.mouse.click(point.x, point.y);
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), text.indexOf(code) + offset);
+
+  assert.equal(await page.evaluate(() => mdpressEditor.setSourceMode(true)), true);
+  await checkColumn(800);
+  await page.setViewportSize({ width: 420, height: 880 });
+  await checkColumn(420);
+  await page.evaluate(() => mdpressEditor.open(mdpressEditor.snapshot().text, { sourceMode: false }));
+  await checkColumn(420);
+  console.log("WebKit responsive editor layout checks passed.");
 }
 
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

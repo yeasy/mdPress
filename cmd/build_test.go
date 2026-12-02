@@ -188,6 +188,9 @@ Finish the following exercises.
 			if !strings.Contains(page, "<body data-reading-preview>") {
 				t.Error("reader pages should use the desktop presentation")
 			}
+			if strings.Contains(page, `class="build-meta"`) {
+				t.Error("reader pages should omit the default publishing attribution")
+			}
 		}
 		for _, label := range []string{"Python <strong>lab</strong>", "Missing worksheet", "Blocked file", "File URL"} {
 			if !strings.Contains(body, `<span class="attachment-unavailable">`+label+`</span>`) {
@@ -288,6 +291,9 @@ This page is individually searchable.
 			}
 			if strings.Count(string(body), "mdpress-project://") != 1 {
 				t.Errorf("%s routes missing or out-of-project Markdown links to the native reader", page)
+			}
+			if strings.Contains(string(body), `class="build-meta"`) {
+				t.Errorf("%s should omit the default publishing attribution", page)
 			}
 		}
 		index, err := os.ReadFile(filepath.Join(preview, "search-index.json"))

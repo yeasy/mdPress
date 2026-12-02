@@ -2,6 +2,8 @@ import Foundation
 import CryptoKit
 
 struct MarkdownDraft: Codable, Sendable {
+    static let autosavePreference = "markdownAutosave"
+
     enum Issue: Error {
         case unsupportedEncoding, tooLarge, changedOnDisk, invalidLocation
     }

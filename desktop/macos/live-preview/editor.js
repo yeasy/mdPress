@@ -1,15 +1,22 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
+import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { interaction, interactionState, linkAtCaret, livePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
+import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 
 let editor;
 let listeners;
 let sourceMode;
 let renderTimer;
+let outlineTimer;
+let outlineFrame;
+let outlineEnabled = false;
+let outlineVersion = 0;
+let outline;
 let linkHint = "";
 const mode = new Compartment();
 const searchPhrases = {
@@ -58,6 +65,14 @@ function snapshot() {
 }
 
 function notify(update) {
+  if (outlineEnabled && update.view === editor) {
+    if (update.docChanged) {
+      outlineVersion++;
+      scheduleOutline(update.view);
+    } else if (update.selectionSet || update.viewportChanged || update.geometryChanged) {
+      scheduleOutlinePosition(update.view, update.selectionSet && update.view.hasFocus);
+    }
+  }
   if (update.docChanged || update.selectionSet ||
       update.startState.field(interactionState).composing !== update.state.field(interactionState).composing) {
     const selection = selectedText(update.view);
@@ -73,6 +88,46 @@ function notify(update) {
       post({ type: "selection", selection, caret, composing: activeComposition });
     }
   }
+}
+
+function scheduleOutline(view, delay = 100) {
+  clearTimeout(outlineTimer);
+  outlineTimer = setTimeout(() => {
+    if (view !== editor) return;
+    if (!forceParsing(view, view.state.doc.length, 20)) {
+      scheduleOutline(view, 32);
+      return;
+    }
+    const { headings, partial } = documentHeadings(view.state.doc, syntaxTree(view.state));
+    const current = visibleHeading(view, headings);
+    outline = { headings, partial, current, version: outlineVersion };
+    post({ type: "outline", ...outline });
+  }, delay);
+}
+
+function scheduleOutlinePosition(view, caret = false) {
+  cancelAnimationFrame(outlineFrame);
+  outlineFrame = requestAnimationFrame(() => {
+    if (view !== editor || !outline || outline.version !== outlineVersion) return;
+    const current = caret
+      ? headingAt(outline.headings, view.state.selection.main.head)
+      : visibleHeading(view, outline.headings);
+    updateOutlinePosition(current);
+  });
+}
+
+function updateOutlinePosition(current) {
+  if (outline.current === current) return;
+  outline.current = current;
+  post({ type: "outlinePosition", current, version: outline.version });
+}
+
+function revealHeading(offset, version) {
+  if (!editor || composing(editor) || !outline || version !== outlineVersion || outline.version !== version ||
+      !outline.headings.some(heading => heading.offset === offset)) return false;
+  scrollToHeading(editor, offset);
+  updateOutlinePosition(offset);
+  return true;
 }
 
 function setAppearance(appearance, accent) {
@@ -188,6 +243,11 @@ function replaceSelection(selection, suggestion) {
 function open(text, options = {}) {
   if (typeof text !== "string") return false;
   clearTimeout(renderTimer);
+  clearTimeout(outlineTimer);
+  cancelAnimationFrame(outlineFrame);
+  outlineEnabled = Boolean(options.outline);
+  outlineVersion++;
+  outline = null;
   listeners?.abort();
   editor?.destroy();
   listeners = new AbortController();
@@ -260,6 +320,7 @@ function open(text, options = {}) {
     clearTimeout(renderTimer);
     renderTimer = setTimeout(() => {
       if (view === editor) post({ type: "scroll", fraction: scrollFraction(view) });
+      if (outlineEnabled && view === editor) scheduleOutlinePosition(view);
     }, 100);
   }, { passive: true, signal });
 
@@ -278,8 +339,9 @@ function open(text, options = {}) {
     }
     if (options.focus) focus();
   }
+  if (outlineEnabled) scheduleOutline(view, 0);
   return true;
 }
 
-window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, replaceSelection, snapshot, find };
+window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find };
 post({ type: "ready" });

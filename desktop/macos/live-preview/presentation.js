@@ -33,7 +33,7 @@ function linkDestination(doc, url) {
   return source(doc, url).replace(/^<(.*)>$/, "$1");
 }
 
-function leadingMetadata(doc) {
+export function leadingMetadata(doc) {
   const match = /^---[ \t]*\n([\s\S]*?)(?:^---|^\.\.\.)[ \t]*(?=\n|$)/m
     .exec(doc.sliceString(0, Math.min(doc.length, 20000)));
   return match?.index === 0 ? match : null;

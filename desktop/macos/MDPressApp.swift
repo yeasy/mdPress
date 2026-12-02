@@ -195,7 +195,11 @@ private final class Workspace: ObservableObject {
             && !showsNotesOrganizer && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
-    var canFindInMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true }
+    var hasActiveMarkdownEditor: Bool { projectView == .files && folder?.markdownDraft != nil }
+    var canFindInMarkdown: Bool { hasActiveMarkdownEditor && folder?.isComposingMarkdown != true }
+    var canSaveCurrentMarkdown: Bool {
+        canChooseBook && projectView == .files && folder?.hasActiveChanges == true && folder?.isComposingMarkdown != true
+    }
     var canSaveAllMarkdown: Bool { canChooseBook && folder?.hasUnsavedMarkdown == true && folder?.isComposingMarkdown != true }
     var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
     var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true }
@@ -303,10 +307,16 @@ private final class Workspace: ObservableObject {
         folder?.findInMarkdown(action)
     }
 
+    func saveCurrentMarkdown() {
+        guard canSaveCurrentMarkdown, let folder else { return }
+        if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
+        else { folder.liveActions.requestSave() }
+    }
+
     func saveAllMarkdown() {
         guard canSaveAllMarkdown, let folder else { return }
         Task {
-            await folder.synchronizeActiveEditor()
+            if projectView == .files, !(await folder.synchronizeActiveEditor()) { return }
             guard self.folder === folder, canSaveAllMarkdown else { return }
             let wasReading = projectView == .reading
             if folder.saveAllMarkdown() {
@@ -348,17 +358,18 @@ private final class Workspace: ObservableObject {
         isChangingProjectView = true
         Task {
             defer { isChangingProjectView = false }
-            await folder?.synchronizeActiveEditor()
+            if !showsKnowledgeMap, !(await saveCurrentPosition()) { return }
             guard folder?.isComposingMarkdown != true else { return }
-            if !showsKnowledgeMap { await saveCurrentPosition() }
-            guard self.preview == preview else { return }
+            let rebuild = self.preview == nil ? folder : nil
+            guard self.preview == preview || rebuild != nil else { return }
             if let readingPosition, !readingPosition.isSameLocation(as: position) {
                 previousReadingPosition = readingPosition
             }
             readingPosition = position
             folder?.preferFiles(false)
-            showsProjectFiles = false
             showsKnowledgeMap = false
+            if let rebuild { prepareProjectBook(rebuild) }
+            else { showsProjectFiles = false }
         }
     }
 
@@ -673,12 +684,13 @@ private final class Workspace: ObservableObject {
 
     func showKnowledgeMap() {
         guard canShowKnowledgeMap else { return }
-        if knowledgeMapTask == nil { retryKnowledgeMap() }
         isChangingProjectView = true
         Task {
             defer { isChangingProjectView = false }
             if canUseReader { readingSource = await readerActions.captureMarkdownSource() }
-            await saveCurrentPosition()
+            guard await saveCurrentPosition() else { return }
+            guard folder?.isComposingMarkdown != true else { return }
+            if knowledgeMapTask == nil { retryKnowledgeMap() }
             showsKnowledgeMap = true
         }
     }
@@ -1068,6 +1080,20 @@ private final class Workspace: ObservableObject {
 
     func confirmLeavingEditor() -> Bool { !isApplyingProjectChanges && folder?.finishEditing() != false }
 
+    func confirmWindowClose() async -> Bool {
+        guard !isApplyingProjectChanges else { return false }
+        if hasActiveMarkdownEditor, let folder {
+            guard await folder.synchronizeActiveEditor(), self.folder === folder else {
+                if self.folder === folder, !folder.isComposingMarkdown {
+                    folder.issue = words("The editor couldn’t finish syncing. Try closing again.",
+                                         "编辑器未能完成同步，请重试关闭。")
+                }
+                return false
+            }
+        }
+        return confirmLeavingEditor()
+    }
+
     private func openManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil, selecting file: String? = nil) {
         guard canChooseBook, confirmLeavingEditor() else { return }
         perform(words("Opening the folder…", "正在打开文件夹…"), reading: true) {
@@ -1092,7 +1118,9 @@ private final class Workspace: ObservableObject {
         self.recentBooks = self.history.books
         self.manuscript = root
         self.showsProjectFiles = true
-        let folder = FolderSession(root: root, state: book.folder ?? recent?.folder, executable: Self.engineURL) { [weak self] state in
+        let autosave = UserDefaults.standard.object(forKey: MarkdownDraft.autosavePreference) as? Bool ?? true
+        let folder = FolderSession(root: root, state: book.folder ?? recent?.folder, executable: Self.engineURL,
+                                   autosaveEnabled: autosave) { [weak self] state in
             guard let self, activeBookID == book.id else { return }
             history.saveFolder(state, for: book.id)
         }
@@ -1217,16 +1245,16 @@ private final class Workspace: ObservableObject {
             return
         }
         guard let folder, !folder.isComposingMarkdown else { return }
-        showsKnowledgeMap = false
-        folder.preferFiles(false)
-        if preview == nil {
-            prepareProjectBook(folder)
-        } else {
-            isChangingProjectView = true
-            Task {
-                defer { isChangingProjectView = false }
-                await folder.synchronizeActiveEditor()
-                guard !folder.isComposingMarkdown else { return }
+        isChangingProjectView = true
+        Task {
+            defer { isChangingProjectView = false }
+            if !showsKnowledgeMap, !(await folder.flushAutosave()) { return }
+            guard self.folder === folder, !folder.isComposingMarkdown else { return }
+            showsKnowledgeMap = false
+            folder.preferFiles(false)
+            if preview == nil {
+                prepareProjectBook(folder)
+            } else {
                 await folder.checkpoint()
                 guard self.folder === folder else { return }
                 showsProjectFiles = false
@@ -1425,15 +1453,18 @@ private final class Workspace: ObservableObject {
         return relinked
     }
 
-    private func saveCurrentPosition() async {
+    @discardableResult
+    private func saveCurrentPosition() async -> Bool {
         if showsProjectFiles, let folder {
+            if !showsKnowledgeMap, !(await folder.flushAutosave()) { return false }
             await folder.checkpoint()
-            return
+            return true
         }
         guard let directory = preview,
-              let position = await readerActions.capturePosition() else { return }
+              let position = await readerActions.capturePosition() else { return true }
         rememberPosition(position, in: directory)
         readingPosition = position
+        return true
     }
 
     private func removePreview(_ url: URL) {
@@ -1467,13 +1498,35 @@ private final class Workspace: ObservableObject {
 private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace?
     private var quitDeadline: Timer?
+    private var confirmingQuit = false
+    private var confirmedQuit = false
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let workspace else { return .terminateNow }
-        guard workspace.confirmLeavingEditor() else { return .terminateCancel }
+        guard quitDeadline == nil else { return .terminateLater }
+        guard !confirmingQuit else { return .terminateCancel }
+        if workspace.hasActiveMarkdownEditor && !confirmedQuit {
+            confirmingQuit = true
+            Task {
+                let allowed = await workspace.confirmWindowClose()
+                confirmingQuit = false
+                guard allowed else { return }
+                confirmedQuit = true
+                sender.terminate(nil)
+                confirmedQuit = false
+            }
+            // WebKit needs the normal run loop to return its latest edits.
+            return .terminateCancel
+        }
+        guard confirmedQuit || workspace.confirmLeavingEditor() else { return .terminateCancel }
         guard workspace.shouldFinishBeforeQuitting else { return .terminateNow }
+        finishQuitting(sender, workspace: workspace)
+        return .terminateLater
+    }
+
+    private func finishQuitting(_ sender: NSApplication, workspace: Workspace) {
         // AppKit waits in modal mode. A stalled WebKit process must never prevent Quit.
         let deadline = Timer(timeInterval: 0.75, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.completeQuit(sender) }
@@ -1485,7 +1538,6 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { self?.completeQuit(sender) }
             }
         }
-        return .terminateLater
     }
 
     private func completeQuit(_ sender: NSApplication) {
@@ -1501,25 +1553,25 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
-    let hasUnsavedEdits: Bool
-    let confirmClose: () -> Bool
+    let needsCloseCheck: Bool
+    let confirmClose: () async -> Bool
 
     func makeNSView(context: Context) -> Anchor {
         let anchor = Anchor()
-        anchor.hasUnsavedEdits = hasUnsavedEdits
+        anchor.needsCloseCheck = needsCloseCheck
         anchor.interceptor.confirmClose = confirmClose
         return anchor
     }
 
     func updateNSView(_ anchor: Anchor, context: Context) {
-        anchor.hasUnsavedEdits = hasUnsavedEdits
+        anchor.needsCloseCheck = needsCloseCheck
         anchor.interceptor.confirmClose = confirmClose
         anchor.attachToWindow()
     }
 
     final class Anchor: NSView {
         let interceptor = CloseInterceptor()
-        var hasUnsavedEdits = false
+        var needsCloseCheck = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -1528,7 +1580,7 @@ private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
 
         func attachToWindow() {
             guard let window else { return }
-            if !hasUnsavedEdits {
+            if !needsCloseCheck {
                 if window.delegate === interceptor { window.delegate = interceptor.upstream }
                 return
             }
@@ -1540,7 +1592,7 @@ private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
 
     final class CloseInterceptor: NSObject, NSWindowDelegate {
         weak var upstream: NSWindowDelegate?
-        var confirmClose: () -> Bool = { true }
+        var confirmClose: () async -> Bool = { true }
         private var isConfirming = false
         private var confirmedClose = false
 
@@ -1549,7 +1601,7 @@ private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
             guard !isConfirming else { return false }
             isConfirming = true
             Task { [weak sender] in
-                if confirmClose() {
+                if await confirmClose() {
                     confirmedClose = true
                     sender?.performClose(nil)
                     confirmedClose = false
@@ -1578,6 +1630,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canExport: Bool
     let canUseReader: Bool
     let canFindInMarkdown: Bool
+    let canSaveCurrentMarkdown: Bool
     let canSaveAllMarkdown: Bool
     let canFindInPDF: Bool
     let showsReaderNotes: Bool
@@ -1612,6 +1665,7 @@ private struct WorkspaceView: View {
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
+    @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1637,9 +1691,10 @@ private struct WorkspaceView: View {
             DesktopUpdateBanner(updates: updates)
         }
         .frame(minWidth: 680, minHeight: 480)
-        .background(WorkspaceWindowCloseGuard(hasUnsavedEdits: workspace.isApplyingProjectChanges || workspace.folder?.hasUnsavedMarkdown == true ||
-                                              workspace.folder?.isComposingMarkdown == true,
-                                              confirmClose: workspace.confirmLeavingEditor).allowsHitTesting(false))
+        .background(WorkspaceWindowCloseGuard(needsCloseCheck: workspace.isApplyingProjectChanges || workspace.folder?.hasUnsavedMarkdown == true ||
+                                              workspace.hasActiveMarkdownEditor,
+                                              confirmClose: workspace.confirmWindowClose).allowsHitTesting(false))
+        .onChange(of: markdownAutosave) { workspace.folder?.setAutosaveEnabled($0) }
         .preferredColorScheme(appearance.colorScheme)
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
         .toolbar { readerToolbar }
@@ -1715,6 +1770,7 @@ private struct WorkspaceView: View {
             canChooseBook: workspace.canChooseBook,
             canReloadManuscript: workspace.canChooseBook && workspace.manuscript != nil && !workspace.isUsingSample,
             canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
+            canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
             canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
@@ -2345,6 +2401,9 @@ private struct ReaderCommands: Commands {
                 .keyboardShortcut("n")
                 .disabled(menuState?.canChooseBook != true)
             Divider()
+            Button(words("Save", "保存"), action: workspace.saveCurrentMarkdown)
+                .keyboardShortcut("s")
+                .disabled(menuState?.canSaveCurrentMarkdown != true)
             Button(words("Save All Chapters", "保存全部章节"), action: workspace.saveAllMarkdown)
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(menuState?.canSaveAllMarkdown != true)

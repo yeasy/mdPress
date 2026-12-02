@@ -813,8 +813,7 @@ func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename 
 	d.Copyright = strings.TrimSpace(g.Meta.Copyright)
 	d.ShowThemeBadge = g.Meta.ShowThemeBadge
 	if g.Meta.FooterHTML == nil {
-		// Not configured: keep the "Built with mdPress" line.
-		d.ShowDefaultFooter = true
+		d.ShowDefaultFooter = !g.ReadingPreview
 		return
 	}
 	// Configured, possibly to the empty string, which means "no footer line".

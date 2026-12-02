@@ -12,7 +12,7 @@ Choose **mdPress → Check for Updates…** to see whether a new version is avai
 ## Open, edit, and export a book
 
 1. Choose **Create from Sample…** for an editable example, or **File → Open…** for a Markdown file or manuscript folder. From Terminal, use `mdpress-desktop /path/to/book`.
-2. In **Project Files**, open a Markdown chapter, click the text to edit it, and press ⌘S to save. Press ⌘E to switch between source and Live Preview.
+2. In **Project Files**, open a Markdown chapter and click the text to edit it. Changes save shortly after you stop typing, or immediately with ⌘S. Set your preference in **Settings → General → Automatically Save Markdown**. Press ⌘E to switch between Live Edit and Source.
 3. Choose **File → Export…**, select a format and destination, and open the result. A single HTML file is easy to share. A website export includes an `index.html` start page. PDF export requires Chrome or Chromium.
 
 The desktop guide covers search, highlights, bookmarks, and the knowledge graph. [English](../../docs/manual/en/guide/desktop.md) · [简体中文](../../docs/manual/zh/guide/desktop.md)

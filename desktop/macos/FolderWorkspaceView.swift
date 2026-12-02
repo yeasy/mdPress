@@ -9,6 +9,8 @@ struct FolderWorkspaceView: View {
     @ObservedObject private var editorActions: MarkdownEditorActions
     @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
+    @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
+    @SceneStorage("showsMarkdownOutline") private var showsOutline = false
 
     init(folder: FolderSession, openFile: @escaping (FolderProjectItem, FolderSearchHit?) -> Void,
          createManuscript: @escaping () -> Void, moveFile: ((FolderProjectItem) -> Void)? = nil) {
@@ -32,12 +34,8 @@ struct FolderWorkspaceView: View {
                               openFile: openFile, createMarkdown: folder.createMarkdown,
                               canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook, moveFile: moveFile)
             VStack(spacing: 0) {
-                if !folder.openChapters.isEmpty {
-                    chapterTabs
-                    Divider()
-                }
-                if let file = folder.selected, file.kind == .markdown {
-                    markdownHeader(file)
+                if !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
+                    documentBar
                     Divider()
                 }
                 if let issue = folder.markdownEditorIssue {
@@ -61,14 +59,22 @@ struct FolderWorkspaceView: View {
                     .background(.quaternary.opacity(0.35))
                     Divider()
                 }
-                Group {
-                    if let draft = folder.markdownDraft, let file = folder.selected?.relativePath {
-                        markdownEditor(draft, file: file).id(file)
-                    } else {
-                        content
+                HSplitView {
+                    Group {
+                        if let draft = folder.markdownDraft, let file = folder.selected?.relativePath {
+                            markdownEditor(draft, file: file).id(file)
+                        } else {
+                            content
+                        }
+                    }
+                    .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
+                    if showsOutline, folder.markdownDraft != nil {
+                        MarkdownOutlineView(outline: currentOutline, jump: jumpToHeading)
+                            .frame(minWidth: 145, idealWidth: 198, maxWidth: 290)
+                            .frame(maxHeight: .infinity)
+                            .disabled(folder.isComposingMarkdown)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .sheet(item: $folder.diskComparison) { versions in
@@ -88,6 +94,65 @@ struct FolderWorkspaceView: View {
         } message: {
             Text(polishing.issue ?? "")
         }
+    }
+
+    private var documentBar: some View {
+        ViewThatFits(in: .horizontal) {
+            documentBarContent(compact: false)
+            documentBarContent(compact: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func documentBarContent(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            if !folder.openChapters.isEmpty {
+                if compact { chapterMenu }
+                else { chapterTabs.frame(minWidth: 130) }
+            }
+            if let file = folder.selected, file.kind == .markdown,
+               !folder.openChapters.contains(where: { $0.id == file.id }) {
+                Text(file.name)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(file.relativePath)
+            }
+            Spacer(minLength: 0)
+            if folder.markdownDraft != nil {
+                if compact { compactEditorControls.fixedSize() }
+                else { editorControls.fixedSize() }
+            }
+        }
+    }
+
+    private var chapterMenu: some View {
+        let active = folder.openChapters.first { $0.id == folder.selected?.id }
+        return Menu {
+            ForEach(folder.openChapters) { chapter in
+                Button {
+                    folder.openFile(chapter, editing: true)
+                } label: {
+                    if chapter.id == active?.id { Label(tabName(chapter), systemImage: "checkmark") }
+                    else { Text(tabName(chapter)) }
+                }
+            }
+            if let active {
+                Divider()
+                Button(words("Close Current Chapter", "关闭当前章节")) {
+                    Task { await folder.closeChapter(active) }
+                }
+            }
+        } label: {
+            Text(active.map(tabName) ?? words("Open Chapters", "已打开章节"))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .controlSize(.small)
+        .help(active?.relativePath ?? words("Switch open chapters", "切换已打开的章节"))
+        .disabled(folder.isComposingMarkdown)
     }
 
     private var chapterTabs: some View {
@@ -125,8 +190,7 @@ struct FolderWorkspaceView: View {
                         .id(chapter.id)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.vertical, 3)
             }
             .accessibilityLabel(words("Open chapters", "已打开章节"))
             .onChange(of: folder.selected?.id) { id in
@@ -182,7 +246,8 @@ struct FolderWorkspaceView: View {
     private func markdownEditor(_ draft: MarkdownDraft, file: String) -> some View {
         if folder.usesNativeMarkdownEditor {
             MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, caret: folder.filePosition?.editorCaret,
-                                 actions: editorActions, onChange: { value in
+                                 actions: editorActions, outlineActions: nativeOutline, outlineDocumentID: file,
+                                 onChange: { value in
                                      withActiveEditor(file) { folder.updateMarkdown(value) }
                                  }, onCompositionChange: { value in
                                      withActiveEditor(file) { folder.setMarkdownComposition(value) }
@@ -192,7 +257,7 @@ struct FolderWorkspaceView: View {
             LiveMarkdownEditor(text: draft.liveText, sourceMode: folder.showsMarkdownSource, search: folder.searchRequest,
                                initialScroll: folder.filePosition?.liveScroll ?? folder.filePosition?.markdown?.fraction,
                                initialCaret: folder.filePosition?.editorCaret,
-                               actions: liveActions, onChange: { value in
+                               actions: liveActions, outlineDocumentID: file, onChange: { value in
                                    withActiveEditor(file) { folder.updateLiveMarkdown(value) }
                                }, onSave: { withActiveEditor(file) { folder.saveMarkdown() } },
                                onLink: { value in withActiveEditor(file) { folder.openLiveLink(value) } },
@@ -217,68 +282,118 @@ struct FolderWorkspaceView: View {
         folder.usesNativeMarkdownEditor ? editorActions.hasSelection : liveActions.hasSelection
     }
 
-    private func markdownHeader(_ file: FolderProjectItem) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(file.name)
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                if file.relativePath != file.name {
-                    Text(file.relativePath)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+    private var currentOutline: MarkdownOutline? {
+        let outline = folder.usesNativeMarkdownEditor ? nativeOutline.outline : liveActions.outline
+        return outline?.documentID == folder.selected?.id ? outline : nil
+    }
+
+    private func jumpToHeading(_ heading: MarkdownOutline.Heading) {
+        guard !folder.isComposingMarkdown, currentOutline?.headings.contains(where: { $0 == heading }) == true else { return }
+        if folder.usesNativeMarkdownEditor { nativeOutline.jump(to: heading) }
+        else { liveActions.jump(to: heading) }
+    }
+
+    private var editorControls: some View {
+        HStack(spacing: 8) {
+            Button { folder.findInMarkdown(.showFindInterface) } label: {
+                Label(words("Find in Document…", "在文稿中查找…"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
             }
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help(file.relativePath)
-            Spacer(minLength: 0)
-            if folder.markdownDraft != nil {
-                if folder.hasActiveChanges {
-                    Text(words("Unsaved", "未保存"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            .help(words("Find in Document (⌘F)", "在文稿中查找（⌘F）"))
+            .disabled(folder.isComposingMarkdown)
+            Button(action: polishSelection) {
+                Label(words("Polish Selection with AI…", "AI 润色选中文本…"), systemImage: "sparkles").labelStyle(.iconOnly)
+            }
+            .help(hasSelection ? words("Polish the selected text with AI", "用 AI 润色选中文本")
+                  : words("Select text to polish with AI", "选择要用 AI 润色的文本"))
+            .disabled(!hasSelection)
+            outlineToggle
+
+            if folder.usesNativeMarkdownEditor {
+                Text(words("Source", "源码")).font(.callout).foregroundStyle(.secondary)
+                Button(action: folder.showMarkdownPreview) {
+                    Label(words("Open Preview", "打开预览"), systemImage: "doc.richtext").labelStyle(.iconOnly)
                 }
-                Button { folder.findInMarkdown(.showFindInterface) } label: {
-                    Label(words("Find in Document…", "在文稿中查找…"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
-                }
-                .help(words("Find in Document (⌘F)", "在文稿中查找（⌘F）"))
+                .help(words("Open rendered preview (⌘E)", "打开排版预览（⌘E）"))
                 .disabled(folder.isComposingMarkdown)
-                Button(action: polishSelection) {
-                    Label(words("Polish Selection with AI…", "AI 润色选中文本…"), systemImage: "sparkles")
-                        .labelStyle(.iconOnly)
-                }
-                .help(hasSelection ? words("Polish the selected text with AI", "用 AI 润色选中文本")
-                      : words("Select text to polish with AI", "选择要用 AI 润色的文本"))
-                .disabled(!hasSelection)
-                if folder.showsMarkdownSource {
-                    Button(action: folder.showMarkdownPreview) {
-                        Label(folder.usesNativeMarkdownEditor ? words("Preview", "预览") : words("Live Preview", "实时预览"),
-                              systemImage: "doc.richtext")
+            } else {
+                Picker(words("Editor Mode", "编辑模式"), selection: Binding(
+                    get: { folder.showsMarkdownSource },
+                    set: { source in
+                        guard source != folder.showsMarkdownSource else { return }
+                        if source { folder.beginEditingMarkdown() }
+                        else { folder.showMarkdownPreview() }
                     }
-                    .disabled(folder.isComposingMarkdown)
-                } else {
-                    Button(action: folder.beginEditingMarkdown) {
-                        Label(words("Source", "源码"), systemImage: "chevron.left.forwardslash.chevron.right")
-                    }
-                    .help(words("Click text to edit in place. Use Source for the full Markdown (⌘E).",
-                                "点击正文即可就地编辑。按 ⌘E 查看完整 Markdown 源码。"))
-                    .disabled(folder.isComposingMarkdown)
+                )) {
+                    Text(words("Live Edit", "实时编辑")).tag(false)
+                    Text(words("Source", "源码")).tag(true)
                 }
-                Button {
-                    if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
-                    else { liveActions.requestSave() }
-                } label: {
-                    Label(words("Save", "保存"), systemImage: "checkmark")
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut("s")
-                .disabled(!folder.hasActiveChanges || folder.isComposingMarkdown)
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .help(words("Click in the text to edit. Switch modes with ⌘E.", "点击正文即可编辑。按 ⌘E 切换编辑模式。"))
+                .disabled(folder.isComposingMarkdown)
             }
+            saveStatus
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .controlSize(.small)
+    }
+
+    private var compactEditorControls: some View {
+        HStack(spacing: 8) {
+            outlineToggle
+            Menu {
+                if folder.showsMarkdownSource {
+                    Button(folder.usesNativeMarkdownEditor ? words("Open Preview", "打开预览") : words("Live Edit", "实时编辑"),
+                           action: folder.showMarkdownPreview)
+                } else {
+                    Button(words("Source", "源码"), action: folder.beginEditingMarkdown)
+                }
+                Divider()
+                Button(words("Find in Document…", "在文稿中查找…")) { folder.findInMarkdown(.showFindInterface) }
+                Button(words("Polish Selection with AI…", "AI 润色选中文本…"), action: polishSelection)
+                    .disabled(!hasSelection)
+            } label: {
+                Text(folder.showsMarkdownSource ? words("Source", "源码") : words("Live Edit", "实时编辑"))
+            }
+            .accessibilityHint(words("Change editing mode or choose a document action", "切换编辑模式或打开文稿操作"))
+            .disabled(folder.isComposingMarkdown)
+            saveStatus.labelStyle(.iconOnly)
+        }
+        .controlSize(.small)
+    }
+
+    private var outlineToggle: some View {
+        Toggle(isOn: $showsOutline) {
+            Label(words("Document Outline", "文稿大纲"), systemImage: "list.bullet.indent").labelStyle(.iconOnly)
+        }
+        .toggleStyle(.button)
+        .help(showsOutline ? words("Hide document outline", "隐藏文稿大纲") : words("Show document outline", "显示文稿大纲"))
+    }
+
+    private var saveStatus: some View {
+        let needsAttention = folder.hasActiveChanges && (folder.hasDiskConflict || folder.markdownEditorIssue != nil)
+        let title: String
+        let icon: String
+        if needsAttention {
+            title = words("Draft Unsaved", "草稿未写入")
+            icon = "exclamationmark.circle"
+        } else if folder.isComposingMarkdown {
+            title = words("Editing", "正在输入")
+            icon = "pencil"
+        } else if folder.hasActiveChanges {
+            title = folder.autosaveEnabled ? words("Autosave Pending", "等待自动保存") : words("Unsaved", "未保存")
+            icon = folder.autosaveEnabled ? "clock" : "circle.dashed"
+        } else {
+            title = words("Saved", "已保存")
+            icon = "checkmark.circle"
+        }
+        return Label(title, systemImage: icon)
+            .font(.caption)
+            .foregroundStyle(needsAttention ? Color.orange : Color.secondary)
+            .lineLimit(1)
+            .help(title + " · " + (folder.autosaveEnabled
+                  ? words("Autosave is on. Save immediately with ⌘S.", "自动保存已开启。立即保存请按 ⌘S。")
+                  : words("Autosave is off. Save with ⌘S.", "自动保存已关闭。按 ⌘S 保存。")))
     }
 
     private func polishSelection() {
@@ -447,13 +562,16 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     let search: FolderSearchRequest?
     let caret: Int?
     let actions: MarkdownEditorActions
+    let outlineActions: NativeMarkdownOutlineActions
+    let outlineDocumentID: String
     let onChange: (String) -> Void
     let onCompositionChange: (Bool) -> Void
     let onCaret: (Int) -> Void
     let polish: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(actions: actions, onChange: onChange, onCompositionChange: onCompositionChange, onCaret: onCaret, polish: polish)
+        Coordinator(actions: actions, outlineActions: outlineActions, onChange: onChange,
+                    onCompositionChange: onCompositionChange, onCaret: onCaret, polish: polish)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -479,9 +597,10 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
             editor.scrollRangeToVisible(range)
         }
         editor.delegate = context.coordinator
-        DispatchQueue.main.async { [weak editor, weak actions] in
+        DispatchQueue.main.async { [weak editor, weak actions, weak outlineActions] in
             if let editor, let window = editor.window {
                 actions?.attach(editor)
+                outlineActions?.attach(editor, documentID: outlineDocumentID)
                 window.makeFirstResponder(editor)
             }
         }
@@ -499,8 +618,12 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
         if let editor = view.documentView as? NSTextView {
             editor.delegate = nil
-            DispatchQueue.main.async { [weak editor, weak actions = coordinator.actions] in
-                if let editor { actions?.detach(editor) }
+            DispatchQueue.main.async { [weak editor, weak actions = coordinator.actions,
+                                        weak outlineActions = coordinator.outlineActions] in
+                if let editor {
+                    actions?.detach(editor)
+                    outlineActions?.detach(editor)
+                }
             }
         }
     }
@@ -508,16 +631,18 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         let actions: MarkdownEditorActions
+        let outlineActions: NativeMarkdownOutlineActions
         var onChange: (String) -> Void
         var onCompositionChange: (Bool) -> Void
         var onCaret: (Int) -> Void
         var polish: () -> Void
         private var revealedSearch: UUID?
 
-        init(actions: MarkdownEditorActions, onChange: @escaping (String) -> Void,
+        init(actions: MarkdownEditorActions, outlineActions: NativeMarkdownOutlineActions, onChange: @escaping (String) -> Void,
              onCompositionChange: @escaping (Bool) -> Void, onCaret: @escaping (Int) -> Void,
              polish: @escaping () -> Void) {
             self.actions = actions
+            self.outlineActions = outlineActions
             self.onChange = onChange
             self.onCompositionChange = onCompositionChange
             self.onCaret = onCaret
@@ -528,6 +653,7 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
             guard let editor = notification.object as? NSTextView else { return }
             onCompositionChange(editor.hasMarkedText())
             onChange(editor.string)
+            outlineActions.documentChanged(in: editor)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {

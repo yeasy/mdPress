@@ -8,13 +8,18 @@ import WebKit
 final class LiveMarkdownEditorActions: ObservableObject {
     @Published private(set) var hasSelection = false
     @Published private(set) var isComposing = false
+    @Published private(set) var outline: MarkdownOutline?
     fileprivate weak var editor: LiveMarkdownEditor.Bridge?
 
     func focus() { editor?.focus() }
     func requestSave() { editor?.requestSave() }
     func selection() -> MarkdownPolishSelection? { editor?.selection() }
     func find(_ action: NSTextFinder.Action) { editor?.find(action) }
-    func synchronize() async { await editor?.synchronize() }
+    func jump(to heading: MarkdownOutline.Heading) { editor?.jump(to: heading) }
+    var hasAttachedEditor: Bool { editor != nil }
+
+    @discardableResult
+    func synchronize() async -> Bool { await editor?.synchronize() ?? true }
 
     func replace(_ selection: MarkdownPolishSelection, with suggestion: String) async -> Bool {
         await editor?.replace(selection, with: suggestion) ?? false
@@ -23,6 +28,10 @@ final class LiveMarkdownEditorActions: ObservableObject {
     fileprivate func update(hasSelection: Bool, isComposing: Bool) {
         if self.hasSelection != hasSelection { self.hasSelection = hasSelection }
         if self.isComposing != isComposing { self.isComposing = isComposing }
+    }
+
+    fileprivate func updateOutline(_ outline: MarkdownOutline?) {
+        if self.outline != outline { self.outline = outline }
     }
 }
 
@@ -33,6 +42,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
     var initialScroll: Double? = nil
     var initialCaret: Int? = nil
     let actions: LiveMarkdownEditorActions
+    var outlineDocumentID: String? = nil
     let onChange: (String) -> Void
     let onSave: () -> Void
     let onLink: (String) -> Void
@@ -96,6 +106,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var document: String
         private var range: NSRange?
         private var composing = false
+        private var synchronizationRevision = 0
         private var started = false
         private var ready = false
         private var failed = false
@@ -117,6 +128,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             self.view = view
             actions = options.actions
             options.actions.editor = self
+            Task { [weak self] in
+                guard let self, isCurrent else { return }
+                actions?.updateOutline(nil)
+            }
             guard let entry, FileManager.default.fileExists(atPath: entry.path),
                   view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent()) != nil else {
                 Task { fail() }
@@ -132,6 +147,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             Task { [weak actions] in
                 guard let actions, actions.editor == nil else { return }
                 actions.update(hasSelection: false, isComposing: false)
+                actions.updateOutline(nil)
             }
         }
 
@@ -157,6 +173,13 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 """)
         }
 
+        func jump(to heading: MarkdownOutline.Heading) {
+            guard ready, !composing, let outline = actions?.outline, outline.documentID == options.outlineDocumentID,
+                  outline.version == heading.version, outline.headings.contains(heading) else { return }
+            perform("window.mdpressEditor.revealHeading(offset, version)",
+                    arguments: ["offset": heading.offset, "version": heading.version])
+        }
+
         func find(_ action: NSTextFinder.Action) {
             guard ready else { pendingFind = action; return }
             guard !composing else { return }
@@ -171,12 +194,60 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             perform("window.mdpressEditor.find(command)", arguments: ["command": command])
         }
 
-        func synchronize() async {
-            guard ready, isCurrent, let view else { return }
-            let result = try? await view.callAsyncJavaScript("return window.mdpressEditor.snapshot()", arguments: [:],
-                                                            in: nil, contentWorld: .page)
-            guard !Task.isCancelled, isCurrent, let body = result as? [String: Any], let text = body["text"] as? String else { return }
-            updateDocument(text, from: body)
+        func synchronize() async -> Bool {
+            guard ready, isCurrent, let view else { return false }
+            let revision = synchronizationRevision
+            let snapshot = await withCheckedContinuation { (continuation: CheckedContinuation<Snapshot?, Never>) in
+                let read = SnapshotRead(continuation)
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(650)) { read.finish(nil) }
+                view.callAsyncJavaScript("return window.mdpressEditor.snapshot()", in: nil, in: .page) { result in
+                    let body = (try? result.get()) as? [String: Any]
+                    read.finish(body.flatMap(Snapshot.init))
+                }
+            }
+            guard !Task.isCancelled, isCurrent, revision == synchronizationRevision, let snapshot else { return false }
+            updateDocument(snapshot.text, from: snapshot.selection)
+            return !snapshot.composing
+        }
+
+        private struct Snapshot: Sendable {
+            let text: String
+            let composing: Bool
+            let caret: Int?
+            let range: [String: Int]?
+
+            init?(_ body: [String: Any]) {
+                guard let text = body["text"] as? String, let composing = body["composing"] as? Bool else { return nil }
+                self.text = text
+                self.composing = composing
+                caret = body["caret"] as? Int
+                if let selected = body["selection"] as? [String: Any],
+                   let location = selected["location"] as? Int, let length = selected["length"] as? Int {
+                    range = ["location": location, "length": length]
+                } else {
+                    range = nil
+                }
+            }
+
+            var selection: [String: Any] {
+                var body: [String: Any] = ["composing": composing]
+                body["caret"] = caret
+                body["selection"] = range
+                return body
+            }
+        }
+
+        @MainActor
+        private final class SnapshotRead {
+            private var continuation: CheckedContinuation<Snapshot?, Never>?
+
+            init(_ continuation: CheckedContinuation<Snapshot?, Never>) { self.continuation = continuation }
+
+            func finish(_ snapshot: Snapshot?) {
+                let pending = continuation
+                continuation = nil
+                pending?.resume(returning: snapshot)
+            }
         }
 
         func selection() -> MarkdownPolishSelection? {
@@ -233,8 +304,35 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 if let fraction = body["fraction"] as? Double, fraction.isFinite, (0...1).contains(fraction) {
                     options.onScroll(fraction)
                 }
+            case "outline": updateOutline(body)
+            case "outlinePosition":
+                guard let outline = actions?.outline, outline.version == body["version"] as? Int else { return }
+                let offset = body["current"] as? Int
+                if offset == nil || outline.headings.contains(where: { $0.offset == offset }) {
+                    actions?.updateOutline(outline.updatingPosition(offset))
+                }
             default: break
             }
+        }
+
+        private func updateOutline(_ body: [String: Any]) {
+            guard let documentID = options.outlineDocumentID, let version = body["version"] as? Int, version > 0,
+                  version >= (actions?.outline?.version ?? 0), let records = body["headings"] as? [[String: Any]],
+                  records.count <= MarkdownOutline.headingLimit else { return }
+            let length = document.utf16.count
+            var headings: [MarkdownOutline.Heading] = []
+            var previous = -1
+            for item in records {
+                guard let offset = item["offset"] as? Int, offset > previous, offset < length,
+                      let level = item["level"] as? Int, (1...6).contains(level),
+                      let title = item["title"] as? String, !title.isEmpty, title.utf8.count <= 640 else { return }
+                headings.append(.init(offset: offset, level: level, title: title, version: version))
+                previous = offset
+            }
+            let position = body["current"] as? Int
+            let current = headings.contains { $0.offset == position } ? position : nil
+            actions?.updateOutline(MarkdownOutline(documentID: documentID, headings: headings, version: version,
+                                                 currentOffset: current, isPartial: body["partial"] as? Bool == true))
         }
 
         private func applying(_ edits: [[String: Any]]) -> String? {
@@ -253,7 +351,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         private func updateDocument(_ text: String, from body: [String: Any]) {
             let changed = !text.utf8.elementsEqual(document.utf8)
-            if changed { document = text }
+            if changed {
+                document = text
+                synchronizationRevision &+= 1
+            }
             // Commit state arrives in the same message as text. Update it before scheduling a recovery write.
             updateSelection(body)
             if changed { options.onChange(text) }
@@ -330,6 +431,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             let appearance = options.editorAppearance
             var arguments: [String: Any] = [
                 "sourceMode": options.sourceMode, "appearance": appearance.scheme, "accent": appearance.accent,
+                "outline": options.outlineDocumentID != nil,
                 "label": words("Markdown editor", "Markdown 编辑器"),
                 "language": words("en", "zh-Hans"),
                 "linkHint": words("Open link with Command-click or ⌘Return at the caret", "按住 Command 点击，或将光标放在链接处按 ⌘Return"),
@@ -388,6 +490,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private func updateSelection(_ body: [String: Any]) {
             let wasComposing = composing
             composing = body["composing"] as? Bool ?? composing
+            if wasComposing != composing { synchronizationRevision &+= 1 }
             if !composing, let caret = body["caret"] as? Int, caret >= 0, caret <= document.utf16.count {
                 options.onCaret(caret)
             }

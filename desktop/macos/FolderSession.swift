@@ -37,6 +37,7 @@ final class FolderSession: ObservableObject {
     @Published private(set) var showsMarkdownSource = false
     @Published private(set) var usesNativeMarkdownEditor = false
     @Published private(set) var isComposingMarkdown = false
+    @Published private(set) var autosaveEnabled: Bool
     @Published private(set) var markdownEditorIssue: String?
     @Published private(set) var hasDiskConflict = false
     @Published var diskComparison: DiskComparison?
@@ -55,6 +56,10 @@ final class FolderSession: ObservableObject {
     private var parkedDrafts: [String: ChapterDraft] = [:]
     private var pendingRecovery: [String: MarkdownDraft] = [:]
     private var recoveryTask: Task<Void, Never>?
+    private var autosaveTask: Task<Void, Never>?
+    private var pendingAutosaveFile: String?
+    private var pausedAutosaveFiles = Set<String>()
+    private var editorSynchronized = false
     private var caretSaveTask: Task<Void, Never>?
     private var approvedToClose = false
     private var scanTask: Task<Void, Never>?
@@ -65,12 +70,13 @@ final class FolderSession: ObservableObject {
     private var headingEngine: DesktopExport?
     private var openingFile = false
 
-    init(root: URL, state: FolderResumeState?, executable: URL, recoveryStorage: URL? = nil,
+    init(root: URL, state: FolderResumeState?, executable: URL, recoveryStorage: URL? = nil, autosaveEnabled: Bool = true,
          save: @escaping (FolderResumeState) -> Void) {
         self.root = root
         self.state = state ?? FolderResumeState()
         self.executable = executable
         self.save = save
+        self.autosaveEnabled = autosaveEnabled
         recovery = MarkdownDraftRecovery(root: root, storage: recoveryStorage)
     }
 
@@ -218,18 +224,32 @@ final class FolderSession: ObservableObject {
 
     func updateMarkdown(_ text: String) {
         markdownDraft?.text = text
-        if !isComposingMarkdown { scheduleRecovery() }
+        editorChanged()
     }
 
     func updateLiveMarkdown(_ text: String) {
         markdownDraft?.updateFromLivePreview(text)
-        if !isComposingMarkdown { scheduleRecovery() }
+        editorChanged()
     }
 
     func setMarkdownComposition(_ composing: Bool) {
         guard composing != isComposingMarkdown else { return }
         isComposingMarkdown = composing
-        if !composing { scheduleRecovery() }
+        if composing { stopAutosaveTimer() }
+        editorChanged()
+    }
+
+    private func editorChanged() {
+        editorSynchronized = false
+        guard !isComposingMarkdown else { return }
+        scheduleRecovery()
+        scheduleAutosave()
+    }
+
+    func setAutosaveEnabled(_ enabled: Bool) {
+        guard enabled != autosaveEnabled else { return }
+        autosaveEnabled = enabled
+        scheduleAutosave()
     }
 
     func fallBackToMarkdownSource() {
@@ -264,9 +284,12 @@ final class FolderSession: ObservableObject {
     func saveMarkdown() -> Bool {
         guard let file = selected?.id, var draft = markdownDraft, draft.isDirty else { return true }
         guard !isComposingMarkdown else { return false }
+        stopAutosaveTimer()
+        pendingAutosaveFile = nil
         do {
             try saveDraft(&draft, at: file)
             markdownDraft = draft
+            pausedAutosaveFiles.remove(file)
             hasDiskConflict = false
             markdownEditorIssue = nil
             return true
@@ -278,6 +301,7 @@ final class FolderSession: ObservableObject {
             markdownEditorIssue = words("Couldn’t save this file. Check that it still exists and you can write to it.",
                                         "无法保存。请确认文件仍然存在，且你有写入权限。")
         }
+        pausedAutosaveFiles.insert(file)
         return false
     }
 
@@ -330,8 +354,23 @@ final class FolderSession: ObservableObject {
         else { liveActions.find(action) }
     }
 
-    func synchronizeActiveEditor() async {
-        if markdownDraft != nil, !usesNativeMarkdownEditor { await liveActions.synchronize() }
+    @discardableResult
+    func synchronizeActiveEditor() async -> Bool {
+        editorSynchronized = false
+        let file = selected?.id
+        if markdownDraft != nil, !usesNativeMarkdownEditor, !(await liveActions.synchronize()) { return false }
+        guard !Task.isCancelled, selected?.id == file, !isComposingMarkdown else { return false }
+        editorSynchronized = true
+        return true
+    }
+
+    @discardableResult
+    func flushAutosave() async -> Bool {
+        guard await synchronizeActiveEditor() else {
+            reportUnsynchronizedEditor()
+            return false
+        }
+        return saveAutomatically()
     }
 
     func isChapterDirty(_ file: String) -> Bool {
@@ -341,10 +380,14 @@ final class FolderSession: ObservableObject {
     }
 
     func closeChapter(_ chapter: FolderProjectItem) async {
-        if selected?.id == chapter.id { await synchronizeActiveEditor() }
+        if selected?.id == chapter.id {
+            guard await synchronizeActiveEditor() else { reportUnsynchronizedEditor(); return }
+            _ = saveAutomatically()
+        }
         guard !isComposingMarkdown, let index = openChapters.firstIndex(where: { $0.id == chapter.id }) else { return }
         let active = selected?.id == chapter.id
         guard resolveClosingChapter(chapter, active: active) else { return }
+        pausedAutosaveFiles.remove(chapter.id)
         parkedDrafts[chapter.id] = nil
         openChapters.remove(at: index)
         saveOpenChapters()
@@ -372,6 +415,7 @@ final class FolderSession: ObservableObject {
     func finishEditing() -> Bool {
         guard !isComposingMarkdown else { return false }
         if approvedToClose { return true }
+        _ = saveAutomatically()
         let changed = openChapters.filter { isChapterDirty($0.id) }
         guard !changed.isEmpty else { return true }
         let alert = NSAlert()
@@ -422,12 +466,51 @@ final class FolderSession: ObservableObject {
         do {
             try saveDraft(&draft, at: chapter.id)
             parkedDrafts[chapter.id] = ChapterDraft(draft: nil, source: parkedDrafts[chapter.id]?.source ?? false)
+            pausedAutosaveFiles.remove(chapter.id)
             return true
         } catch {
             issue = words("Couldn’t save \(chapter.name). Open its tab to review the draft.", "无法保存 \(chapter.name)。请打开该标签页检查草稿。")
             openFile(chapter)
             return false
         }
+    }
+
+    private func stopAutosaveTimer() {
+        autosaveTask?.cancel()
+        autosaveTask = nil
+    }
+
+    private func scheduleAutosave() {
+        stopAutosaveTimer()
+        pendingAutosaveFile = nil
+        guard autosaveEnabled, !isComposingMarkdown, !hasDiskConflict, !approvedToClose,
+              let file = selected?.id, hasActiveChanges, !pausedAutosaveFiles.contains(file) else { return }
+        pendingAutosaveFile = file
+        autosaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(800)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            let synchronized = await synchronizeActiveEditor()
+            guard !Task.isCancelled else { return }
+            autosaveTask = nil
+            if synchronized { _ = saveAutomatically() }
+            else { reportUnsynchronizedEditor() }
+        }
+    }
+
+    // Only a synchronized live buffer may be written implicitly. A native or detached
+    // editor has no pending WebKit edits to collect.
+    private func saveAutomatically() -> Bool {
+        guard autosaveEnabled, !approvedToClose, let file = selected?.id,
+              pendingAutosaveFile == file, !pausedAutosaveFiles.contains(file), !hasDiskConflict else { return true }
+        guard !isComposingMarkdown, editorSynchronized || usesNativeMarkdownEditor || !liveActions.hasAttachedEditor else { return false }
+        return saveMarkdown()
+    }
+
+    private func reportUnsynchronizedEditor() {
+        guard !Task.isCancelled, !isComposingMarkdown, !hasDiskConflict else { return }
+        markdownEditorIssue = words("Couldn’t sync the latest text from the editor. Try again.",
+                                    "无法同步编辑器中的最新内容。请重试。")
     }
 
     private func scheduleRecovery() {
@@ -471,6 +554,9 @@ final class FolderSession: ObservableObject {
     }
 
     private func clearEditor() {
+        stopAutosaveTimer()
+        pendingAutosaveFile = nil
+        editorSynchronized = false
         markdownDraft = nil
         showsMarkdownSource = false
         usesNativeMarkdownEditor = false
@@ -530,9 +616,10 @@ final class FolderSession: ObservableObject {
         fileTask = Task { [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { openingFile = false } }
-            await synchronizeActiveEditor()
+            guard await synchronizeActiveEditor() else { reportUnsynchronizedEditor(); return }
             if renderedBefore != nil { await checkpoint() }
             guard !Task.isCancelled, !isComposingMarkdown else { return }
+            _ = saveAutomatically()
             parkEditor()
             state.file = item.relativePath
             markdownDestination = target
@@ -577,6 +664,10 @@ final class FolderSession: ObservableObject {
                                 saveOpenChapters()
                             }
                             if recovered.conflict { showDiskConflict() }
+                            else if draft.isDirty, pausedAutosaveFiles.contains(item.id) {
+                                markdownEditorIssue = words("Autosave is paused for this file. Use File → Save to retry.",
+                                                            "此文件的自动保存已暂停。可通过「文件」→「保存」重试。")
+                            }
                             else if recovered.restored {
                                 markdownEditorIssue = words("Recovered your unsaved draft.", "已恢复未保存的草稿。")
                             }
@@ -714,6 +805,8 @@ final class FolderSession: ObservableObject {
     }
 
     func close() {
+        stopAutosaveTimer()
+        _ = saveAutomatically()
         flushRecovery()
         caretSaveTask?.cancel()
         save(state)

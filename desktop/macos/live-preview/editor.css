@@ -42,7 +42,7 @@ body {
 .cm-editor .cm-scroller { overscroll-behavior: contain; }
 .cm-editor .cm-content {
   box-sizing: border-box;
-  width: min(100%, 50rem);
+  flex: 0 1 50rem;
   min-width: 0;
   margin-inline: auto;
   padding: 2.25rem clamp(1.25rem, 5vw, 3rem) 5rem;
@@ -89,8 +89,11 @@ body {
 .md-image:has(img) { display: inline-block; max-width: 100%; padding: 0; }
 .md-image img { display: block; width: auto; max-width: 100%; max-height: 60vh; }
 .md-block {
+  box-sizing: border-box;
+  max-width: 100%;
   color: var(--ink);
   overflow: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
 .md-block table {
@@ -98,6 +101,8 @@ body {
   max-width: 100%;
   border-collapse: collapse;
   font: inherit;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .md-block th, .md-block td {
   padding: .35rem .65rem;

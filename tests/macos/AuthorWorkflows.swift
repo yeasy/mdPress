@@ -97,6 +97,7 @@ struct AuthorWorkflows {
 
         try verifyMarkdownEditing(in: root)
         try await verifyChapterRecovery(in: root, executable: executable)
+        try await verifyMarkdownAutosave(in: root, executable: executable)
     }
 
     @MainActor
@@ -109,7 +110,8 @@ struct AuthorWorkflows {
         try "First".write(to: first, atomically: true, encoding: .utf8)
         try "Second".write(to: second, atomically: true, encoding: .utf8)
         var state = FolderResumeState()
-        let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage) { state = $0 }
+        let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage,
+                                    autosaveEnabled: false) { state = $0 }
         await withCheckedContinuation { done in session.start { _ in done.resume() } }
         let firstChapter = session.snapshot!.item(at: "first.md")!
         let secondChapter = session.snapshot!.item(at: "second.md")!
@@ -124,7 +126,8 @@ struct AuthorWorkflows {
         session.updateMarkdown("Second draft")
         session.close()
 
-        let reopened = FolderSession(root: project, state: state, executable: executable, recoveryStorage: storage) { _ in }
+        let reopened = FolderSession(root: project, state: state, executable: executable, recoveryStorage: storage,
+                                     autosaveEnabled: false) { _ in }
         await withCheckedContinuation { done in reopened.start { _ in done.resume() } }
         precondition(reopened.markdownDraft == nil && reopened.hasUnsavedMarkdown && reopened.openChapters.count == 2)
         let onDisk = try String(contentsOf: first, encoding: .utf8)
@@ -137,6 +140,82 @@ struct AuthorWorkflows {
         let savedSecond = try String(contentsOf: second, encoding: .utf8)
         precondition(savedFirst == "First draft" && savedSecond == "Second draft")
         reopened.close()
+    }
+
+    @MainActor
+    private static func verifyMarkdownAutosave(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Autosave")
+        let storage = root.appendingPathComponent("Autosave recovery")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let first = project.appendingPathComponent("first.md")
+        let second = project.appendingPathComponent("second.md")
+        try "First".write(to: first, atomically: true, encoding: .utf8)
+        try "Second".write(to: second, atomically: true, encoding: .utf8)
+        let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage) { _ in }
+        var writes = 0
+        session.onMarkdownSave = { writes += 1 }
+        let recovery = MarkdownDraftRecovery(root: project, storage: storage)
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        let firstChapter = session.snapshot!.item(at: "first.md")!
+        let secondChapter = session.snapshot!.item(at: "second.md")!
+        func disk(_ file: URL) -> String? { try? String(contentsOf: file, encoding: .utf8) }
+
+        precondition(session.autosaveEnabled && session.openFile(firstChapter))
+        try await waitForDraft(session, "First")
+        session.updateLiveMarkdown("First edit")
+        session.updateLiveMarkdown("Latest edit")
+        precondition(disk(first) == "First")
+        try await waitForAutosave { disk(first) == "Latest edit" && !session.hasActiveChanges }
+        precondition(writes == 1 && !recovery.contains(firstChapter.id))
+
+        session.updateMarkdown("Before composition")
+        session.setMarkdownComposition(true)
+        session.updateMarkdown("Uncommitted input method text")
+        try await Task.sleep(for: .milliseconds(900))
+        precondition(disk(first) == "Latest edit" && writes == 1)
+        let synchronizedDuringComposition = await session.flushAutosave()
+        precondition(!synchronizedDuringComposition)
+        session.updateMarkdown("Committed input")
+        session.setMarkdownComposition(false)
+        try await waitForAutosave { disk(first) == "Committed input" && !session.hasActiveChanges }
+
+        session.updateMarkdown("Manual mode edit")
+        session.setAutosaveEnabled(false)
+        try await Task.sleep(for: .milliseconds(900))
+        let synchronizedDuringManualMode = await session.flushAutosave()
+        precondition(synchronizedDuringManualMode && disk(first) == "Committed input" && session.hasActiveChanges)
+        precondition(session.saveAllMarkdown() && disk(first) == "Manual mode edit")
+
+        session.setAutosaveEnabled(true)
+        session.updateMarkdown("Save before switching")
+        precondition(session.openFile(secondChapter))
+        try await waitForDraft(session, "Second")
+        precondition(disk(first) == "Save before switching" && !session.isChapterDirty(firstChapter.id))
+
+        session.updateMarkdown("Draft that conflicts")
+        try "External revision".write(to: second, atomically: true, encoding: .utf8)
+        try await waitForAutosave { session.hasDiskConflict }
+        precondition(disk(second) == "External revision" && session.hasActiveChanges)
+        try "Second".write(to: second, atomically: true, encoding: .utf8)
+        session.updateMarkdown("Continue editing the paused draft")
+        try await Task.sleep(for: .milliseconds(900))
+        precondition(disk(second) == "Second" && recovery.load(secondChapter.id)?.text == "Continue editing the paused draft")
+        precondition(session.saveMarkdown() && !session.hasDiskConflict)
+        session.updateMarkdown("Automatic saving resumed")
+        try await waitForAutosave { disk(second) == "Automatic saving resumed" && !session.hasActiveChanges }
+
+        session.updateMarkdown("Save before closing")
+        precondition(session.finishEditing() && disk(second) == "Save before closing")
+        session.close()
+    }
+
+    @MainActor
+    private static func waitForAutosave(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !condition() {
+            precondition(ContinuousClock.now < deadline, "Autosave did not reach the expected state")
+            try await Task.sleep(for: .milliseconds(25))
+        }
     }
 
     @MainActor

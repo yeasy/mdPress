@@ -82,6 +82,10 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"
           "$RUNNER_TEMP/author-workflows" "$engine"
 
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,MarkdownOutline}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/MarkdownOutlineWorkflows.swift" -o "$RUNNER_TEMP/markdown-outline-workflows"
+          "$RUNNER_TEMP/markdown-outline-workflows"
+
           swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
             "$GITHUB_WORKSPACE/tests/macos/KnowledgeReviewWorkflows.swift" -o "$RUNNER_TEMP/knowledge-review-workflows"
           "$RUNNER_TEMP/knowledge-review-workflows" "$engine"

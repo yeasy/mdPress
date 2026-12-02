@@ -12,9 +12,9 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 
 ## Edit and save a chapter
 
-Open a Markdown file from **Project Files**, click a sentence in Live Preview, and edit it. The paragraph shows its Markdown syntax while the caret is inside it. Press ⌘E to switch between Live Preview and the source. Press ⌘S to save the chapter.
+Open a Markdown file from **Project Files**, click a sentence in **Live Edit**, and edit it. The paragraph shows its Markdown syntax while the caret is inside it. Press ⌘E to switch between Live Edit and Source. Open **Document Outline** in the document bar to jump between headings. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
 
-You can keep drafts open in several tabs. Use **File → Save All Chapters** before exporting. If you edit a file in another application, use **File → Reload Manuscript** (⌘R). If the file changed on disk while you were editing, compare the two versions or save your draft as a new file.
+Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter. If the file changes on disk while you are editing, compare the versions or save your draft as a new file. Use **File → Reload Manuscript** (⌘R) to refresh files changed in another app.
 
 ## Export a copy
 

@@ -38,6 +38,9 @@ struct FolderProjectView: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .onAppear { state.reveal(selectedFile) }
         .onChange(of: selectedFile) { state.reveal($0) }
+        .onChange(of: term.isEmpty) { cleared in
+            if cleared { state.reveal(selectedFile) }
+        }
         .task(id: searchKey) { await search() }
     }
 
@@ -49,6 +52,13 @@ struct FolderProjectView: View {
                 .help(projectName)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
+            Button { state.reveal(selectedFile) } label: {
+                Label(words("Reveal Current File", "定位当前文件"), systemImage: "scope")
+                    .labelStyle(.iconOnly)
+            }
+            .help(words("Reveal Current File", "定位当前文件"))
+            .controlSize(.small)
+            .disabled(selectedItem == nil)
             Button(action: createMarkdown) {
                 Label(words("New Markdown File…", "新建 Markdown 文件…"), systemImage: "plus")
                     .labelStyle(.iconOnly)
@@ -89,25 +99,8 @@ struct FolderProjectView: View {
     @ViewBuilder
     private func files(in snapshot: FolderProjectSnapshot) -> some View {
         if !term.isEmpty {
-            if let matches = currentResults, matches.isEmpty {
-                status(words("No matching files", "没有匹配的文件"), icon: "magnifyingglass")
-                if index?.isPartial == true, snapshot.files.contains(where: { $0.kind == .table }) {
-                    status(words("Some text wasn't indexed", "部分正文未纳入索引"),
-                           detail: words("Open a table below to search the full file.", "可打开下方表格，搜索完整文件。"),
-                           icon: "tablecells")
-                    list {
-                        ForEach(snapshot.files.filter { $0.kind == .table }) { file in
-                            fileButton(file, match: FolderProjectSearchMatch(item: file), depth: 0)
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-            } else if let matches = currentResults {
-                list {
-                    ForEach(matches) { match in
-                        fileButton(match.item, match: match, depth: 0)
-                    }
-                }
+            if let matches = currentResults {
+                filteredFiles(matches, snapshot: snapshot)
             } else {
                 ProgressView()
                     .controlSize(.small)
@@ -132,14 +125,58 @@ struct FolderProjectView: View {
         }
     }
 
-    private func list<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 1, content: rows)
-                .padding(.horizontal, 7)
-                .padding(.bottom, 8)
+    @ViewBuilder
+    private func filteredFiles(_ matches: [FolderProjectSearchMatch], snapshot: FolderProjectSnapshot) -> some View {
+        let tables = matches.isEmpty && index?.isPartial == true ? snapshot.files.filter { $0.kind == .table } : []
+        let current = selectedItem.flatMap { item in
+            matches.contains(where: { $0.id == item.id }) || tables.contains(where: { $0.id == item.id }) ? nil : item
         }
-        .focusSection()
-        .accessibilityLabel(words("Project files", "项目文件"))
+        if matches.isEmpty {
+            status(words("No matching files", "没有匹配的文件"), icon: "magnifyingglass")
+            if !tables.isEmpty {
+                status(words("Some text wasn't indexed", "部分正文未纳入索引"),
+                       detail: words("Open a table below to search the full file.", "可打开下方表格，搜索完整文件。"),
+                       icon: "tablecells")
+            }
+        }
+        if current != nil || !matches.isEmpty || !tables.isEmpty {
+            list {
+                if let current {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(words("Current file outside search results", "当前文件不在搜索结果中"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                        fileButton(current, match: FolderProjectSearchMatch(item: current), depth: 0)
+                    }
+                }
+                ForEach(matches) { match in
+                    fileButton(match.item, match: match, depth: 0)
+                }
+                ForEach(tables) { file in
+                    fileButton(file, match: FolderProjectSearchMatch(item: file), depth: 0)
+                }
+            }
+        } else {
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func list<Rows: View>(@ViewBuilder _ rows: @escaping () -> Rows) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 1, content: rows)
+                    .padding(.horizontal, 7)
+                    .padding(.bottom, 8)
+            }
+            .task(id: readyReveal) {
+                guard !Task.isCancelled, let path = readyReveal else { return }
+                proxy.scrollTo(path)
+                state.pendingReveal = nil
+            }
+            .focusSection()
+            .accessibilityLabel(words("Project files", "项目文件"))
+        }
     }
 
     private func folderButton(_ item: FolderProjectItem, depth: Int) -> some View {
@@ -196,6 +233,7 @@ struct FolderProjectView: View {
         .buttonStyle(.plain)
         .help(item.relativePath)
         .accessibilityAddTraits(active ? .isSelected : [])
+        .id(item.id)
         .contextMenu {
             if item.kind == .markdown, let moveFile {
                 Button(words("Move or Rename…", "移动或重命名…")) { moveFile(item) }
@@ -265,6 +303,14 @@ struct FolderProjectView: View {
     }
 
     private var term: String { state.query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var selectedItem: FolderProjectItem? {
+        selectedFile.flatMap { snapshot?.item(at: $0) }
+    }
+    private var readyReveal: String? {
+        guard let path = state.pendingReveal, path == selectedItem?.id,
+              term.isEmpty || currentResults != nil else { return nil }
+        return path
+    }
     private var searchKey: SearchKey {
         SearchKey(term: term, folderReady: snapshot != nil, indexID: index?.id)
     }
@@ -299,14 +345,19 @@ struct FolderProjectView: View {
         @Published var query = ""
         @Published var expanded: Set<String> = []
         @Published var results: (key: SearchKey, items: [FolderProjectSearchMatch])?
+        @Published var pendingReveal: String?
 
         func reveal(_ relativePath: String?) {
-            guard let relativePath else { return }
-            var parent = ""
-            for part in relativePath.split(separator: "/").dropLast() {
-                parent += parent.isEmpty ? String(part) : "/\(part)"
-                expanded.insert(parent)
+            if let relativePath {
+                var ancestors = expanded
+                var parent = ""
+                for part in relativePath.split(separator: "/").dropLast() {
+                    parent += parent.isEmpty ? String(part) : "/\(part)"
+                    ancestors.insert(parent)
+                }
+                if ancestors != expanded { expanded = ancestors }
             }
+            pendingReveal = relativePath
         }
 
         func toggle(_ path: String) {

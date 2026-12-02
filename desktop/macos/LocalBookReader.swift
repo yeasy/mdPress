@@ -482,6 +482,7 @@ struct ReaderSettings: View {
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage("resumeLastBook") private var resumeLastBook = true
+    @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     var body: some View {
@@ -534,6 +535,13 @@ struct ReaderSettings: View {
             Section(words("Startup", "启动")) {
                 Toggle(words("Continue Reading on Launch", "启动时继续阅读"), isOn: $resumeLastBook)
             }
+            Section(words("Editing", "编辑")) {
+                Toggle(words("Automatically Save Markdown", "自动保存 Markdown"), isOn: $markdownAutosave)
+                Text(words("Saves shortly after you stop typing. Press ⌘S to save immediately.",
+                           "停笔片刻后保存到原文件。按 ⌘S 可立即保存。"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             if updates.installedVersion != nil {
                 Section(words("Updates", "更新")) {
                     Toggle(words("Automatically Check for Updates", "自动检查更新"), isOn: $updates.automaticallyChecks)
@@ -576,7 +584,7 @@ struct ReaderSettings: View {
     private var shortcuts: some View {
         Group {
             Section(words("Markdown", "Markdown")) {
-                shortcut(words("Edit or Preview Markdown", "编辑或预览 Markdown"), keys: "⌘E")
+                shortcut(words("Switch Markdown Editing Mode", "切换 Markdown 编辑模式"), keys: "⌘E")
                 shortcut(words("Save Markdown", "保存 Markdown"), keys: "⌘S")
             }
             Section(words("Project", "项目")) {
