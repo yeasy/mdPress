@@ -154,7 +154,9 @@ struct AuthorWorkflows {
         try "Second".write(to: second, atomically: true, encoding: .utf8)
         let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage) { _ in }
         var writes = 0
+        var automaticWrites = 0
         session.onMarkdownSave = { writes += 1 }
+        session.onAutomaticSave = { automaticWrites += 1 }
         let recovery = MarkdownDraftRecovery(root: project, storage: storage)
         await withCheckedContinuation { done in session.start { _ in done.resume() } }
         let firstChapter = session.snapshot!.item(at: "first.md")!
@@ -167,7 +169,7 @@ struct AuthorWorkflows {
         session.updateLiveMarkdown("Latest edit")
         precondition(disk(first) == "First")
         try await waitForAutosave { disk(first) == "Latest edit" && !session.hasActiveChanges }
-        precondition(writes == 1 && !recovery.contains(firstChapter.id))
+        precondition(writes == 1 && automaticWrites == 1 && !recovery.contains(firstChapter.id))
 
         session.updateMarkdown("Before composition")
         session.setMarkdownComposition(true)
@@ -186,6 +188,7 @@ struct AuthorWorkflows {
         let synchronizedDuringManualMode = await session.flushAutosave()
         precondition(synchronizedDuringManualMode && disk(first) == "Committed input" && session.hasActiveChanges)
         precondition(session.saveAllMarkdown() && disk(first) == "Manual mode edit")
+        precondition(automaticWrites == 2)
 
         session.setAutosaveEnabled(true)
         session.updateMarkdown("Save before switching")
@@ -196,7 +199,7 @@ struct AuthorWorkflows {
         session.updateMarkdown("Draft that conflicts")
         try "External revision".write(to: second, atomically: true, encoding: .utf8)
         try await waitForAutosave { session.hasDiskConflict }
-        precondition(disk(second) == "External revision" && session.hasActiveChanges)
+        precondition(disk(second) == "External revision" && session.hasActiveChanges && automaticWrites == 3)
         try "Second".write(to: second, atomically: true, encoding: .utf8)
         session.updateMarkdown("Continue editing the paused draft")
         try await Task.sleep(for: .milliseconds(900))

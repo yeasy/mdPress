@@ -2,11 +2,32 @@
 
 [简体中文](README_zh.md)
 
-**Publish your Markdown books and documentation as a searchable website, a printable PDF, a single HTML file, or an EPUB for e-readers.**
+**Write in Markdown and publish for web, print, and ebooks.**
 
-For example, a team can publish its handbook on an internal site and send new hires a PDF. When a policy changes, edit the Markdown and rebuild both editions. Use the command-line tool on macOS, Windows, or Linux, or edit and publish from the Mac app.
+Use the Mac app to read and edit a book in place, or build a searchable website, a printable PDF, a single HTML file, and an EPUB with the command-line tool on macOS, Windows, or Linux.
 
-[See a finished book](#showcase) · [Try the command-line tool](#try-the-command-line-tool) · [Use the Mac app](#use-the-mac-app) · [FAQ](docs/manual/en/troubleshooting/faq.md)
+[Get the Mac app](#use-the-mac-app) · [See the published formats](#showcase) · [Use the CLI](#try-the-command-line-tool)
+
+![mdPress for Mac, with two books open as tabs and a chapter in the reading pane](docs/assets/screenshots/mac-reader.png)
+
+<a name="homebrew-macos"></a>
+
+## Use the Mac app
+
+On macOS 13 or later, install the desktop app with Homebrew and the Xcode Command Line Tools.
+
+```sh
+brew install --formula yeasy/tap/mdpress
+mdpress-desktop
+```
+
+1. **Open a book.** Choose **Try Sample Book** or press ⌘O to open a Markdown file or book folder. Other documents open as tabs in the same window.
+2. **Read and edit in place.** Open the table of contents to jump to a section. Click text in your own Markdown to edit it. Changes are saved automatically by default.
+3. **Publish when ready.** Choose **File → Export…** for a website, single HTML file, PDF, or EPUB.
+
+[Mac app guide](docs/manual/en/guide/desktop.md) · [FAQ](docs/manual/en/troubleshooting/faq.md)
+
+![Editing a Markdown paragraph in place in mdPress for Mac](docs/assets/screenshots/mac-inline-edit.png)
 
 ## Showcase
 
@@ -43,19 +64,6 @@ mdpress serve my-book --edit --open
 ```
 
 Change a sentence in `my-book/preface.md` and save it. The preview refreshes in your browser. Press Ctrl+C in the terminal to stop the server. [Add a chapter and check the outline](docs/manual/en/guide/live-preview.md#check-before-publishing)
-
-<a name="homebrew-macos"></a>
-
-## Use the Mac app
-
-On macOS 13 or later, install the desktop app with Homebrew and the Xcode Command Line Tools.
-
-```sh
-brew install --formula yeasy/tap/mdpress
-mdpress-desktop
-```
-
-Choose **Create from Sample…** to try an editable book, or **File → Open…** to open your manuscript. Open a Markdown chapter in **Project Files**, edit a paragraph, press ⌘S to save, then choose **File → Export…** to publish the current file or the whole book. The app can also check links, search across chapters, and show how notes connect. [Mac app guide](docs/manual/en/guide/desktop.md)
 
 ## Existing Projects
 

@@ -155,7 +155,7 @@ enum ReaderInlineEditBridge {
                 settings = value;
                 if (!settings) return;
                 const source = document.querySelector("#main-content > [data-reader-source]")?.dataset.readerSource;
-                const updates = settings.replay[source];
+                const updates = settings.replay?.[source];
                 if (!updates) return;
                 for (const block of document.querySelectorAll("#main-content [data-mdpress-inline]")) {
                     const replacement = updates[block.dataset.mdpressInline];
@@ -181,6 +181,7 @@ enum ReaderInlineEditBridge {
                 const block = node.parentElement?.closest("[data-mdpress-inline]");
                 const token = "edit-" + (++nextToken);
                 candidate = { token, block: block ?? clickedBlock, node, offset, edit };
+                if (settings.sampleMessage) return showNotice(settings.sampleMessage);
                 if (!block || node !== plainNode(block) || !node.data.trim()) {
                     return showNotice(settings.unsupported);
                 }
@@ -214,7 +215,7 @@ enum ReaderInlineEditBridge {
             };
 
             window.__mdpressOpenInline = (token, value) => {
-                if (editor || candidate?.token !== token || !candidate.node.isConnected ||
+                if (settings?.sampleMessage || editor || candidate?.token !== token || !candidate.node.isConnected ||
                     candidate.node !== plainNode(candidate.block)) return false;
                 introduceStyle();
                 const { node, offset } = candidate;
@@ -308,6 +309,9 @@ enum ReaderInlineEditBridge {
             };
             window.addEventListener("scroll", handleViewportChange, { passive: true });
             window.addEventListener("resize", handleViewportChange);
+            document.addEventListener("keydown", event => {
+                if (event.key === "Escape" && notice) dismissNotice();
+            });
         })()
         """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: ReaderPositionBridge.world)
 
@@ -320,6 +324,14 @@ enum ReaderInlineEditBridge {
             "save": words("Save and Close", "保存并关闭"),
             "cancel": words("Cancel", "取消"),
             "unsupported": ReaderInlineEditSession.Issue.unavailable.localizedDescription,
+        ]
+    }
+
+    static var sampleLabels: [String: Any] {
+        [
+            "sampleMessage": words("Make a copy to edit this sample.", "创建副本后即可编辑示例。"),
+            "open": words("Create Editable Copy…", "创建可编辑副本…"),
+            "dismiss": words("Dismiss", "关闭提示"),
         ]
     }
 }

@@ -2,11 +2,32 @@
 
 [English](README.md)
 
-**用 mdPress 把 Markdown 书稿或文档发布成可搜索的网站、可打印的 PDF、单文件 HTML 或 EPUB 电子书。**
+**用 Markdown 写作，一稿发布为网站、PDF 和电子书。**
 
-例如，团队可以把员工手册放到内网上供同事查询，再导出一份 PDF 发给新人。以后制度有变，改好 Markdown 原稿就能重新生成两个版本。你可以在 macOS、Windows 或 Linux 上使用命令行，也可以用 Mac 桌面版编辑和发布书稿。
+用 Mac 桌面版阅读和就地编辑书稿，或在 macOS、Windows、Linux 上用命令行生成可搜索的网站、可打印的 PDF、单文件 HTML 和 EPUB。
 
-[看看成品](#场景展示) · [试用命令行](#试用命令行) · [使用 Mac 桌面版](#使用-mac-桌面版) · [常见问答](docs/manual/zh/troubleshooting/faq.md)
+[安装 Mac 版](#使用-mac-桌面版) · [查看发布成品](#场景展示) · [使用命令行](#试用命令行)
+
+![mdPress Mac 桌面版。在同一窗口的两个标签页中打开书稿，正文居中显示](docs/assets/screenshots/mac-reader.png)
+
+<a name="homebrewmacos"></a>
+
+## 使用 Mac 桌面版
+
+在 macOS 13 或更高版本上，安装好 Homebrew 和 Xcode 命令行工具后，运行以下命令安装并打开桌面版。
+
+```sh
+brew install --formula yeasy/tap/mdpress
+mdpress-desktop
+```
+
+1. **打开一本书。** 点「试读示例」，或按 ⌘O 打开自己的 Markdown 文件或书稿文件夹。打开其他文档时，会在当前窗口新增标签。
+2. **在正文读写。** 通过图书目录跳到想读的位置。单击自己书稿里的文字即可就地编辑，默认自动保存。
+3. **发布成品。** 从「文件 → 导出…」选择网站、单文件 HTML、PDF 或 EPUB。
+
+[桌面版使用指南](docs/manual/zh/guide/desktop.md) · [常见问答](docs/manual/zh/troubleshooting/faq.md)
+
+![在 mdPress Mac 桌面版就地编辑 Markdown 段落](docs/assets/screenshots/mac-inline-edit.png)
 
 ## 场景展示
 
@@ -43,19 +64,6 @@ mdpress serve my-book --edit --open
 ```
 
 在 `my-book/preface.md` 里改一句话并保存，浏览器就会显示修改后的内容。用完后，在终端按 Ctrl+C 停止预览。[添加章节和检查目录](docs/manual/zh/guide/live-preview.md#发布前检查)
-
-<a name="homebrewmacos"></a>
-
-## 使用 Mac 桌面版
-
-在 macOS 13 或更高版本上，安装好 Homebrew 和 Xcode 命令行工具后，运行以下命令安装并打开桌面版。
-
-```sh
-brew install --formula yeasy/tap/mdpress
-mdpress-desktop
-```
-
-选「从示例创建书稿…」打开一份可以编辑的样书，也可以用「文件 → 打开…」打开自己的书稿。在「项目文件」中打开一章 Markdown，改一段文字，按 ⌘S 保存，再用「文件 → 导出…」发布当前文稿或整本书。你还可以检查链接、搜索全书，或用图谱查看笔记之间的关系。[桌面版使用指南](docs/manual/zh/guide/desktop.md)
 
 ## 已有项目
 

@@ -599,7 +599,7 @@ func TestTemplateGeneration(t *testing.T) {
 			filePath: "preface.md",
 			shouldContain: []string{
 				"# Preface",
-				"Welcome to this sample book",
+				"Click this sentence in the Mac app to try editing.",
 				"mdpress",
 				"Markdown authoring",
 				"Multiple output formats",

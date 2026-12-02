@@ -14,6 +14,7 @@ final class ReaderActions: ObservableObject {
     weak var webView: WKWebView?
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
+    var onAutomaticSave: (() -> Void)?
 
     var hasInlineEdit: Bool { inlineEditStatus.isActive }
 
@@ -25,6 +26,11 @@ final class ReaderActions: ObservableObject {
         guard let webView else { return }
         webView.window?.makeFirstResponder(webView)
         webView.evaluateJavaScript("document.querySelector('.sidebar-toggle')?.click()", completionHandler: nil)
+    }
+
+    func closeContents() {
+        webView?.evaluateJavaScript("document.querySelector('.sidebar.open .sidebar-close')?.click()",
+                                    completionHandler: nil)
     }
 
     func findInBook() {
@@ -99,6 +105,7 @@ struct LocalBookReader: NSViewRepresentable {
     private let onProjectLink: ((String, String?) -> Void)?
     private let onEdit: ((ReaderEditTarget) -> Void)?
     private let inlineEdits: ReaderInlineEditSession?
+    private let offersSampleCopy: Bool
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -109,6 +116,7 @@ struct LocalBookReader: NSViewRepresentable {
          onProjectLink: ((String, String?) -> Void)? = nil,
          onEdit: ((ReaderEditTarget) -> Void)? = nil,
          inlineEdits: ReaderInlineEditSession? = nil,
+         offersSampleCopy: Bool = false,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
         self.actions = actions
@@ -118,13 +126,15 @@ struct LocalBookReader: NSViewRepresentable {
         self.onProjectLink = onProjectLink
         self.onEdit = onEdit
         self.inlineEdits = inlineEdits
+        self.offersSampleCopy = offersSampleCopy
         self.onPositionChange = onPositionChange
     }
 
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
                    actions: actions, searchRequest: searchRequest, notes: notes,
-                   onProjectLink: onProjectLink, onEdit: onEdit, inlineEdits: inlineEdits, onPositionChange: onPositionChange)
+                   onProjectLink: onProjectLink, onEdit: onEdit, inlineEdits: inlineEdits,
+                   offersSampleCopy: offersSampleCopy, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -167,6 +177,7 @@ struct LocalBookReader: NSViewRepresentable {
         private let onProjectLink: ((String, String?) -> Void)?
         private let onEdit: ((ReaderEditTarget) -> Void)?
         private let inlineEdits: ReaderInlineEditSession?
+        private let offersSampleCopy: Bool
         private let onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
         private var positionSession: String?
@@ -188,6 +199,7 @@ struct LocalBookReader: NSViewRepresentable {
              onProjectLink: ((String, String?) -> Void)?,
              onEdit: ((ReaderEditTarget) -> Void)?,
              inlineEdits: ReaderInlineEditSession?,
+             offersSampleCopy: Bool,
              onPositionChange: @escaping (ReadingPosition) -> Void) {
             self.directory = directory.resolvingSymlinksInPath()
             self.appearance = appearance
@@ -198,6 +210,7 @@ struct LocalBookReader: NSViewRepresentable {
             self.onProjectLink = onProjectLink
             self.onEdit = onEdit
             self.inlineEdits = inlineEdits
+            self.offersSampleCopy = offersSampleCopy
             self.onPositionChange = onPositionChange
         }
 
@@ -331,12 +344,17 @@ struct LocalBookReader: NSViewRepresentable {
             if target != nil { destination = nil }
             let session = UUID().uuidString
             positionSession = session
-            let inline = inlineEdits.map { edits -> [String: Any] in
+            let inline: Any
+            if let inlineEdits {
                 var settings = ReaderInlineEditBridge.labels
-                settings["replay"] = edits.renderedEdits()
-                settings["autosave"] = edits.autosaveEnabled
-                return settings
-            } as Any? ?? NSNull()
+                settings["replay"] = inlineEdits.renderedEdits()
+                settings["autosave"] = inlineEdits.autosaveEnabled
+                inline = settings
+            } else if offersSampleCopy {
+                inline = ReaderInlineEditBridge.sampleLabels
+            } else {
+                inline = NSNull()
+            }
             webView.callAsyncJavaScript(
                 "return window.__mdpressStartPosition?.(session, saved, hit, clickDelay, inline)",
                 arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position),
@@ -480,7 +498,7 @@ struct LocalBookReader: NSViewRepresentable {
                 default: return false
                 }
             }
-            return commitInline() && closeInline(keepingDraft: false)
+            return commitInline(automatic: inlineEdits.autosaveEnabled) && closeInline(keepingDraft: false)
         }
 
         private func beginInline(_ request: ReaderInlineEditRequest, fallback: ReaderEditTarget, in view: WKWebView) {
@@ -539,7 +557,7 @@ struct LocalBookReader: NSViewRepresentable {
             case "input": scheduleInlineSave()
             case "save": _ = commitInline()
             case "done":
-                if commitInline() { _ = closeInline(keepingDraft: false) }
+                if commitInline(automatic: inlineEdits?.autosaveEnabled == true) { _ = closeInline(keepingDraft: false) }
             default: break
             }
         }
@@ -581,19 +599,21 @@ struct LocalBookReader: NSViewRepresentable {
                 do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
                 guard let self, let inlineEdits, !inlineComposing, inlineValid else { return }
                 do {
-                    if inlineEdits.autosaveEnabled { _ = commitInline() }
+                    if inlineEdits.autosaveEnabled { _ = commitInline(automatic: true) }
                     else { try inlineEdits.protectDraft() }
                 } catch { reportInline(issue: error.localizedDescription) }
             }
         }
 
-        private func commitInline() -> Bool {
+        private func commitInline(automatic: Bool = false) -> Bool {
             guard !inlineComposing, inlineValid else { return false }
             inlineTask?.cancel()
             inlineTask = nil
             do {
+                let didChange = inlineEdits?.hasPending == true
                 try inlineEdits?.save()
                 reportInline()
+                if automatic && didChange { actions?.onAutomaticSave?() }
                 return true
             } catch {
                 reportInline(issue: error.localizedDescription)

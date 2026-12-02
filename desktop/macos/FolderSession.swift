@@ -45,6 +45,7 @@ final class FolderSession: ObservableObject {
     @Published var isOpeningBook = false
 
     var onMarkdownSave: (() -> Void)?
+    var onAutomaticSave: (() -> Void)?
     var hasUnsavedMarkdown: Bool { openChapters.contains { isChapterDirty($0.id) } }
     var hasActiveChanges: Bool { markdownDraft?.isDirty == true }
     private(set) var state: FolderResumeState
@@ -503,7 +504,10 @@ final class FolderSession: ObservableObject {
         guard autosaveEnabled, !approvedToClose, let file = selected?.id,
               pendingAutosaveFile == file, !pausedAutosaveFiles.contains(file), !hasDiskConflict else { return true }
         guard !isComposingMarkdown, editorSynchronized || usesNativeMarkdownEditor || !liveActions.hasAttachedEditor else { return false }
-        return saveMarkdown()
+        let didChange = hasActiveChanges
+        guard saveMarkdown() else { return false }
+        if didChange { onAutomaticSave?() }
+        return true
     }
 
     private func reportUnsynchronizedEditor() {

@@ -142,8 +142,18 @@ struct ReaderInlineEditWorkflows {
             if (following.getBoundingClientRect().top !== originalTop) return "save actions moved following paragraph";
             window.__mdpressInlineUpdate("edit-1", "", false, original, true);
             if (tools.isConnected || following.getBoundingClientRect().top !== originalTop) return "toolbar remained after editing";
-            return block.firstChild.data === original && next.textContent === "Tokenizer" ? "OK" : "damaged markup";
-            """, arguments: ["labels": labels], in: nil, contentWorld: ReaderPositionBridge.world)
+            if (block.firstChild.data !== original || next.textContent !== "Tokenizer") return "damaged markup";
+            window.__mdpressConfigureInline(sample);
+            if (document.querySelector("#mdpress-inline-notice")) return "sample prompt appeared before a click";
+            window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 3, null);
+            const notice = document.querySelector("#mdpress-inline-notice");
+            if (!notice?.textContent.includes(sample.open)) return "sample copy prompt is missing";
+            if (window.__mdpressOpenInline("edit-2", original) || document.querySelector("[contenteditable]")) return "sample is editable";
+            if (following.getBoundingClientRect().top !== originalTop) return "sample copy prompt moved the page";
+            notice.querySelector("button").click();
+            return document.querySelector("#mdpress-inline-notice") ? "sample prompt remained open" : "OK";
+            """, arguments: ["labels": labels, "sample": ReaderInlineEditBridge.sampleLabels], in: nil,
+            contentWorld: ReaderPositionBridge.world)
         require(result as? String == "OK", "inline layout: " + String(describing: result))
     }
 

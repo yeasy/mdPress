@@ -291,7 +291,7 @@ mdpress build --format html
 func generateQuickstartPreface() string {
 	return `# Preface
 
-Welcome to this sample book created with mdpress.
+Click this sentence in the Mac app to try editing. The sample offers an editable copy, and changes in the copy save automatically by default.
 
 mdpress is a Markdown publishing tool that turns Markdown source files into a polished website, PDF, standalone HTML, and EPUB output.
 
@@ -304,8 +304,6 @@ This quickstart template demonstrates the core capabilities of mdpress:
 - **Code highlighting**: Built-in syntax highlighting for code blocks
 - **Automatic TOC**: Generate navigation from your headings
 - **Theme customization**: Choose built-in themes or add custom styles
-
-> In the macOS app, open your manuscript and click the chapter text to edit it in Live Preview. Save your changes, then choose **Reading** to check the book or **Export** to share it.
 `
 }
 
