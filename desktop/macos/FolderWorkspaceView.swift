@@ -364,7 +364,8 @@ struct FolderWorkspaceView: View {
             }
         case .pdf(let url):
             if let file = folder.selected?.relativePath {
-                FolderPDFReader(url: url, position: folder.filePosition?.pdf, onPositionChange: { folder.rememberPDF($0, for: file) })
+                FolderPDFReadingView(url: url, position: folder.filePosition?.pdf, search: folder.pdfSearch,
+                                     onPositionChange: { folder.rememberPDF($0, for: file) })
                     .id(file)
             }
         case .external:

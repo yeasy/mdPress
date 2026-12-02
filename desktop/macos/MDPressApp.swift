@@ -131,6 +131,9 @@ private final class Workspace: ObservableObject {
     @Published var confirmingClearHistory = false
     @Published private(set) var bookmarks: [ReaderBookmark] = []
     @Published private(set) var showsBookmarks = false
+    @Published private(set) var readerNotes: [ReaderNote] = []
+    @Published private(set) var showsReaderNotes = false
+    @Published var readerNoteDraft: ReaderNote?
     @Published private(set) var bookmarkInProgress = false
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
     @Published private(set) var showsKnowledgeMap = false
@@ -144,6 +147,8 @@ private final class Workspace: ObservableObject {
     private var didCheckLaunch = false
     private var pendingFinderSelection: ManuscriptSelection?
     private let bookmarkStore = ReaderBookmarks()
+    private let readerNoteStore = ReaderNotes()
+    private var openReaderNoteStore: ReaderNotes?
     private var openBookBookmarkStore: ReaderBookmarks?
     private var bookmarkFeedbackTimer: Task<Void, Never>?
     private var knowledgeMapTask: Task<Void, Never>?
@@ -172,7 +177,7 @@ private final class Workspace: ObservableObject {
     }
 
     var canChooseBook: Bool {
-        activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen && publishTool == nil
+        activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen && publishTool == nil && readerNoteDraft == nil
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
     var canFindInMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true }
@@ -195,7 +200,12 @@ private final class Workspace: ObservableObject {
     var canUseReader: Bool {
         preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen && publishTool == nil
     }
-    var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress }
+    var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress && readerNoteDraft == nil }
+    var pdfSearch: FolderPDFSearch? { folder?.pdfSearch }
+    var canFindInPDF: Bool {
+        guard projectView == .files, canChooseBook, let folder, case .pdf = folder.document else { return false }
+        return true
+    }
     var hasBookView: Bool { folder.map { $0.snapshot?.bookCandidate == .book } ?? (preview != nil) }
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
     var canShowProjectFiles: Bool { folder != nil && projectView != .files && canSwitchProjectViews }
@@ -415,6 +425,105 @@ private final class Workspace: ObservableObject {
     func toggleBookmarks() {
         guard canUseReader else { return }
         showsBookmarks.toggle()
+        if showsBookmarks { showsReaderNotes = false }
+    }
+
+    func toggleReaderNotes() {
+        guard canUseReader else { return }
+        showsReaderNotes.toggle()
+        if showsReaderNotes { showsBookmarks = false }
+    }
+
+    func annotateSelection(addNote: Bool) {
+        guard canUseBookmarks, readerNoteDraft == nil, let directory = preview else { return }
+        bookmarkInProgress = true
+        Task {
+            defer { bookmarkInProgress = false }
+            let target = await readerActions.captureNoteTarget()
+            guard preview == directory else { return }
+            showsReaderNotes = true
+            showsBookmarks = false
+            guard let target else {
+                showBookmarkFeedback(words("Select text within a single paragraph or list item.", "请在同一段落或列表项中选中文字。"), isError: true)
+                return
+            }
+            let existing = readerNotes.first { $0.target.matches(target) }
+            if addNote {
+                readerNoteDraft = existing ?? ReaderNote(target: target)
+            } else if existing == nil {
+                _ = saveReaderNote(ReaderNote(target: target), text: "")
+            } else {
+                showBookmarkFeedback(words("This passage is already highlighted.", "这段文字已有高亮。"))
+            }
+        }
+    }
+
+    func editReaderNote(_ note: ReaderNote) {
+        guard canUseBookmarks else { return }
+        readerNoteDraft = note
+    }
+
+    func saveReaderNote(_ original: ReaderNote, text: String) -> Bool {
+        guard let manuscript, let store = openReaderNoteStore else { return false }
+        var note = original
+        note.body = text
+        note.updatedAt = Date()
+        do {
+            readerNotes = try store.save(note, for: manuscript)
+            showBookmarkFeedback(text.isEmpty ? words("Highlight saved", "已保存高亮") : words("Note saved", "已保存旁注"))
+            return true
+        } catch {
+            showBookmarkFeedback(words("Couldn’t save this annotation. Please try again.", "无法保存标记，请重试。"), isError: true)
+            return false
+        }
+    }
+
+    func openReaderNote(_ note: ReaderNote) {
+        guard canUseBookmarks, let directory = preview else { return }
+        dismissBookmarkFeedback()
+        bookmarkInProgress = true
+        Task { [self] in
+            let origin = await readerActions.captureBookmarkPosition()
+            guard preview == directory else { bookmarkInProgress = false; return }
+            readerActions.navigate(to: note.target) { [weak self] opened, found in
+                guard let self else { return }
+                bookmarkInProgress = false
+                guard preview == directory else { return }
+                if opened, let origin, !origin.isSameLocation(as: note.target.position) {
+                    previousReadingPosition = origin
+                }
+                if !opened {
+                    showBookmarkFeedback(words("Couldn’t find the annotated chapter.", "找不到标记所在的章节。"), isError: true)
+                } else if !found {
+                    showBookmarkFeedback(words("The passage changed. The original quotation is saved in your notes.", "原文已变动，摘录仍保存在阅读笔记中。"), isError: true)
+                }
+            }
+        }
+    }
+
+    func removeReaderNote(_ note: ReaderNote) {
+        guard canUseBookmarks, let manuscript, let store = openReaderNoteStore else { return }
+        do {
+            readerNotes = try store.remove(note.id, from: manuscript)
+            showBookmarkFeedback(words("Annotation removed", "已删除标记"))
+        } catch {
+            showBookmarkFeedback(words("Couldn’t remove this annotation. Please try again.", "无法删除标记，请重试。"), isError: true)
+        }
+    }
+
+    func exportReaderNotes() {
+        guard canUseBookmarks, !readerNotes.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.title = words("Export Reading Notes", "导出阅读笔记")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = "\(manuscriptName)-notes.md"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        do {
+            try ReaderNotes.markdown(readerNotes, title: manuscriptName).write(to: file, atomically: true, encoding: .utf8)
+            showBookmarkFeedback(words("Reading notes exported", "已导出阅读笔记"))
+        } catch {
+            showBookmarkFeedback(words("Couldn’t export notes here. Choose another location.", "无法在此处导出笔记，请选择其他位置。"), isError: true)
+        }
     }
 
     func addBookmark() {
@@ -777,8 +886,9 @@ private final class Workspace: ObservableObject {
         try Task.checkCancellation()
         self.clearWorkspace()
 
-        let relinked = self.loadBookmarks(for: root, remember: true, relinking: recent)
-        let book = self.history.recordOpening(root, replacing: relinked ? bookID : nil)
+        let bookmarksRelinked = self.loadBookmarks(for: root, remember: true, relinking: recent)
+        let notesRelinked = self.loadReaderNotes(for: root, remember: true, relinking: recent)
+        let book = self.history.recordOpening(root, replacing: bookmarksRelinked && notesRelinked ? bookID : nil)
         self.activeBookID = book.id
         self.readingPosition = book.position ?? recent?.position
         self.recentBooks = self.history.books
@@ -961,6 +1071,7 @@ private final class Workspace: ObservableObject {
         try Task.checkCancellation()
         clearWorkspace()
         _ = loadBookmarks(for: manuscript, remember: false, relinking: nil)
+        _ = loadReaderNotes(for: manuscript, remember: false, relinking: nil)
         activeBookID = nil
         readingPosition = nil
         self.manuscript = manuscript
@@ -981,6 +1092,10 @@ private final class Workspace: ObservableObject {
         preview = nil
         readingSource = nil
         previousReadingPosition = nil
+        readerNotes = []
+        readerNoteDraft = nil
+        showsReaderNotes = false
+        openReaderNoteStore = nil
     }
 
     private func invalidateProjectBook() {
@@ -1064,6 +1179,32 @@ private final class Workspace: ObservableObject {
             bookmarks = []
             if relinked {
                 showBookmarkFeedback(words("Couldn’t load the saved bookmarks for this book.", "无法读取这本书的书签。"), isError: true)
+            }
+        }
+        return relinked
+    }
+
+    private func loadReaderNotes(for manuscript: URL, remember: Bool, relinking recent: RecentBook?) -> Bool {
+        let store = remember ? readerNoteStore : ReaderNotes(
+            file: manuscript.deletingLastPathComponent().appendingPathComponent("ReaderNotes.json")
+        )
+        openReaderNoteStore = store
+        var relinked = true
+        if let recent {
+            do {
+                try store.relink(recent, to: manuscript)
+            } catch {
+                relinked = false
+                showBookmarkFeedback(words("Couldn’t move the saved notes. Reopen the original entry in Open Recent to retry.",
+                                           "无法迁移阅读笔记。可从「最近打开」重新定位原书稿记录后重试。"), isError: true)
+            }
+        }
+        do {
+            readerNotes = try store.notes(for: manuscript)
+        } catch {
+            readerNotes = []
+            if relinked {
+                showBookmarkFeedback(words("Couldn’t load this book’s reading notes.", "无法读取这本书的阅读笔记。"), isError: true)
             }
         }
         return relinked
@@ -1223,6 +1364,8 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canUseReader: Bool
     let canFindInMarkdown: Bool
     let canSaveAllMarkdown: Bool
+    let canFindInPDF: Bool
+    let showsReaderNotes: Bool
     let canUseBookmarks: Bool
     let showsBookmarks: Bool
     let canReturnToReadingPosition: Bool
@@ -1292,6 +1435,7 @@ private struct WorkspaceView: View {
             canReloadManuscript: workspace.canChooseBook && workspace.manuscript != nil && !workspace.isUsingSample,
             canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
+            canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
             canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
             canShowProjectFiles: workspace.canShowProjectFiles,
@@ -1318,6 +1462,9 @@ private struct WorkspaceView: View {
                 PublishCheckView(project: project, executable: workspace.engineExecutable, mode: tool,
                                  openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged)
             }
+        }
+        .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingFinderURL) { note in
+            ReaderNoteEditor(note: note) { workspace.saveReaderNote(note, text: $0) }
         }
         .alert(words("No Markdown Source for This Page", "当前页面没有 Markdown 源文件"),
                isPresented: $workspace.showsMissingMarkdownSource) {
@@ -1363,7 +1510,7 @@ private struct WorkspaceView: View {
             Divider()
             HStack(spacing: 0) {
                 LocalBookReader(directory: preview, actions: workspace.readerActions,
-                                position: workspace.readingPosition,
+                                position: workspace.readingPosition, notes: workspace.readerNotes,
                                 onPositionChange: { workspace.rememberPosition($0, in: preview) })
                     .id(preview)
                     .overlay(alignment: .bottom) { bookmarkFeedbackView }
@@ -1371,6 +1518,13 @@ private struct WorkspaceView: View {
                     Divider()
                     BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
                                     remove: workspace.removeBookmark)
+                        .disabled(!workspace.canUseBookmarks)
+                } else if workspace.showsReaderNotes {
+                    Divider()
+                    ReaderNotesSidebar(notes: workspace.readerNotes, annotate: workspace.annotateSelection,
+                                       open: workspace.openReaderNote, edit: workspace.editReaderNote,
+                                       remove: workspace.removeReaderNote, export: workspace.exportReaderNotes,
+                                       close: workspace.toggleReaderNotes)
                         .disabled(!workspace.canUseBookmarks)
                 }
             }
@@ -1461,6 +1615,15 @@ private struct WorkspaceView: View {
                 }
                 .help(words("Find in Book (⌘F)", "搜索全书（⌘F）"))
 
+                Button(action: workspace.toggleReaderNotes) {
+                    Label(words("Reading Notes", "阅读笔记"), systemImage: "note.text")
+                }
+                .accessibilityLabel(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记")
+                                    : words("Show Reading Notes", "显示阅读笔记"))
+                .help(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记")
+                      : words("Show Reading Notes", "显示阅读笔记"))
+                .disabled(!workspace.canUseReader)
+
                 Button(action: workspace.addBookmark) {
                     Label(words("Add Bookmark", "添加书签"), systemImage: "bookmark")
                 }
@@ -1475,6 +1638,14 @@ private struct WorkspaceView: View {
                 .help(workspace.showsBookmarks ? words("Hide Bookmarks (⌥⌘B)", "隐藏书签（⌥⌘B）")
                       : words("Show Bookmarks (⌥⌘B)", "显示书签（⌥⌘B）"))
 
+            }
+        }
+        if workspace.canFindInPDF {
+            ToolbarItem(placement: .primaryAction) {
+                Button { workspace.pdfSearch?.open() } label: {
+                    Label(words("Find in PDF…", "在 PDF 中查找…"), systemImage: "magnifyingglass")
+                }
+                .help(words("Find in PDF (⌘F)", "在 PDF 中查找（⌘F）"))
             }
         }
         if workspace.hasExportSelection {
@@ -1822,6 +1993,16 @@ private struct ReaderCommands: Commands {
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
+    private var findTitle: String {
+        if menuState?.canFindInMarkdown == true { return words("Find in Document…", "在文稿中查找…") }
+        if menuState?.canFindInPDF == true { return words("Find in PDF…", "在 PDF 中查找…") }
+        return words("Find in Book…", "搜索全书…")
+    }
+
+    private var canNavigateFindResults: Bool {
+        menuState?.canFindInMarkdown == true || menuState?.canFindInPDF == true
+    }
+
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             if updates.installedVersion != nil {
@@ -1889,19 +2070,34 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(after: .pasteboard) {
-            Button(menuState?.canFindInMarkdown == true ? words("Find in Document…", "在文稿中查找…")
-                   : words("Find in Book…", "搜索全书…")) {
+            Button(findTitle) {
                 if workspace.canFindInMarkdown { workspace.findInMarkdown(.showFindInterface) }
+                else if workspace.canFindInPDF { workspace.pdfSearch?.open() }
                 else { workspace.readerActions.findInBook() }
             }
                 .keyboardShortcut("f")
-                .disabled(menuState?.canUseReader != true && menuState?.canFindInMarkdown != true)
-            Button(words("Find Next", "查找下一处")) { workspace.findInMarkdown(.nextMatch) }
+                .disabled(menuState?.canUseReader != true && !canNavigateFindResults)
+
+            Button(words("Find Next", "查找下一处")) {
+                if workspace.canFindInMarkdown { workspace.findInMarkdown(.nextMatch) }
+                else { workspace.pdfSearch?.move(by: 1) }
+            }
                 .keyboardShortcut("g")
-                .disabled(menuState?.canFindInMarkdown != true)
-            Button(words("Find Previous", "查找上一处")) { workspace.findInMarkdown(.previousMatch) }
+                .disabled(!canNavigateFindResults)
+            Button(words("Find Previous", "查找上一处")) {
+                if workspace.canFindInMarkdown { workspace.findInMarkdown(.previousMatch) }
+                else { workspace.pdfSearch?.move(by: -1) }
+            }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(menuState?.canFindInMarkdown != true)
+                .disabled(!canNavigateFindResults)
+
+            Button(words("Highlight Selected Passage", "高亮所选段落")) { workspace.annotateSelection(addNote: false) }
+                .disabled(menuState?.canUseBookmarks != true)
+            Button(words("Add Note to Selection…", "为选中文字写旁注…")) { workspace.annotateSelection(addNote: true) }
+                .disabled(menuState?.canUseBookmarks != true)
+            Button(menuState?.showsReaderNotes == true ? words("Hide Reading Notes", "隐藏阅读笔记")
+                   : words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
+                .disabled(menuState?.canUseReader != true)
         }
 
         CommandGroup(after: .sidebar) {

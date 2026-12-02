@@ -90,6 +90,10 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/DesktopUpdateWorkflows.swift" -o "$RUNNER_TEMP/desktop-update-workflows"
           "$RUNNER_TEMP/desktop-update-workflows"
 
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,ReaderBookmarks,ReaderNoteBridge,ReaderNotes,ReaderPositionBridge,ReadingHistory}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReadingWorkflows.swift" -o "$RUNNER_TEMP/reading-workflows"
+          "$RUNNER_TEMP/reading-workflows"
+
       - name: Upload the preview ZIP and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

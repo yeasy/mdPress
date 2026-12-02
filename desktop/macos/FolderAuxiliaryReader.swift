@@ -11,10 +11,11 @@ struct FolderPDFPosition: Codable, Equatable, Sendable {
 struct FolderPDFReader: NSViewRepresentable {
     let url: URL
     let position: FolderPDFPosition?
+    let search: FolderPDFSearch
     let onPositionChange: (FolderPDFPosition) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(position: position, onPositionChange: onPositionChange)
+        Coordinator(position: position, search: search, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -41,19 +42,21 @@ struct FolderPDFReader: NSViewRepresentable {
 
     static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
         (view as? PageView)?.onLayout = nil
-        coordinator.stopObserving()
+        coordinator.stopObserving(view as? PageView)
     }
 
     @MainActor
     final class Coordinator: NSObject {
         var onPositionChange: (FolderPDFPosition) -> Void
         private let startingPosition: FolderPDFPosition?
+        private let search: FolderPDFSearch
         private weak var view: PDFView?
         private weak var clip: NSClipView?
         private var previousPosition: FolderPDFPosition?
 
-        init(position: FolderPDFPosition?, onPositionChange: @escaping (FolderPDFPosition) -> Void) {
+        init(position: FolderPDFPosition?, search: FolderPDFSearch, onPositionChange: @escaping (FolderPDFPosition) -> Void) {
             startingPosition = position
+            self.search = search
             self.onPositionChange = onPositionChange
         }
 
@@ -61,6 +64,10 @@ struct FolderPDFReader: NSViewRepresentable {
             guard clip == nil, view.window != nil, view.bounds.height > 0,
                   let scroll = view.documentView?.enclosingScrollView else { return }
             self.view = view
+            Task { [weak self, weak view] in
+                guard let self, let view, self.view === view else { return }
+                search.connect(to: view)
+            }
             let clip = scroll.contentView
             self.clip = clip
             if let position = startingPosition, position.x.isFinite, position.y.isFinite,
@@ -90,10 +97,12 @@ struct FolderPDFReader: NSViewRepresentable {
             onPositionChange(position)
         }
 
-        func stopObserving() {
+        func stopObserving(_ pageView: PDFView?) {
             NotificationCenter.default.removeObserver(self)
             clip = nil
             view = nil
+            // SwiftUI may dismantle the old PDF while applying a new view tree.
+            if let pageView { Task { search.disconnect(from: pageView) } }
         }
     }
 

@@ -1,0 +1,177 @@
+import AppKit
+import PDFKit
+import WebKit
+
+@main
+struct ReadingWorkflows {
+    @MainActor
+    static func main() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try verifyNotes(in: root)
+        try await verifyPDFSearch()
+        try await verifyPassageBridge()
+    }
+
+    static func verifyNotes(in root: URL) throws {
+        let original = root.appendingPathComponent("manuscript", isDirectory: true)
+        let other = root.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        let file = root.appendingPathComponent("notes.json")
+        let target = ReaderNoteTarget(position: ReadingPosition(chapter: "chapter.html", chapterTitle: "River"),
+                                      source: "chapter.md", quote: "A *quiet* river", before: "Route: ", after: ".",
+                                      paragraph: 0, start: 7)
+        let note = ReaderNote(target: target, body: "Remember the bridge.")
+        let first = try ReaderNotes(file: file).save(note, for: original)
+        precondition(first == [note])
+        let repeated = try ReaderNotes(file: file).save(ReaderNote(target: target), for: original)
+        precondition(repeated == [note], "A duplicate highlight must preserve the existing note")
+        let unrelated = try ReaderNotes(file: file).notes(for: other)
+        precondition(unrelated.isEmpty)
+        let output = ReaderNotes.markdown(first, title: "Travel")
+        precondition(output.contains(#"> A \*quiet\* river"#))
+        precondition(output.contains("Remember the bridge"))
+
+        let renamed = root.appendingPathComponent("renamed", isDirectory: true)
+        try FileManager.default.moveItem(at: original, to: renamed)
+        let restored = try ReaderNotes(file: file).notes(for: renamed)
+        precondition(restored == [note], "A folder rename must not detach its saved notes")
+        let afterRemoval = try ReaderNotes(file: file).remove(note.id, from: renamed)
+        precondition(afterRemoval.isEmpty)
+    }
+
+    @MainActor
+    static func verifyPDFSearch() async throws {
+        _ = NSApplication.shared
+        let bytes = NSMutableData()
+        let consumer = CGDataConsumer(data: bytes as CFMutableData)!
+        var box = CGRect(x: 0, y: 0, width: 320, height: 240)
+        let context = CGContext(consumer: consumer, mediaBox: &box, nil)!
+        for sentence in ["river and bridge", "RIVER and park"] {
+            context.beginPDFPage(nil)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            (sentence as NSString).draw(at: CGPoint(x: 20, y: 160), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 16),
+            ])
+            NSGraphicsContext.restoreGraphicsState()
+            context.endPDFPage()
+        }
+        context.closePDF()
+
+        let pdf = PDFDocument(data: bytes as Data)!
+        let view = PDFView()
+        view.document = pdf
+        let search = FolderPDFSearch()
+        search.connect(to: view)
+        search.open()
+        precondition(search.presentation != nil)
+        search.search(for: "river")
+        try await awaitSearch(search)
+        precondition(search.count == 2 && search.current == 1)
+        search.move(by: 1)
+        precondition(search.current == 2)
+        search.move(by: 1)
+        precondition(search.current == 1)
+
+        search.search(for: "river")
+        search.search(for: "bridge")
+        try await awaitSearch(search)
+        precondition(search.count == 1 && search.current == 1, "A new query replaces the old results")
+
+        let observer = NotificationCenter.default.addObserver(forName: .PDFDocumentDidBeginPageFind,
+                                                               object: pdf, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if search.query == "river" { search.search(for: "park") }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        search.search(for: "river")
+        try await awaitSearch(search)
+        precondition(search.query == "park" && search.count == 1 && search.current == 1,
+                     "Canceling an active PDFKit search must not retain its findings")
+
+        search.close()
+        precondition(search.presentation == nil && search.count == 0 && search.query.isEmpty)
+        search.disconnect(from: view)
+    }
+
+    @MainActor
+    static func awaitSearch(_ search: FolderPDFSearch) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while search.isSearching && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(!search.isSearching, "PDFKit search did not finish")
+    }
+
+    @MainActor
+    static func verifyPassageBridge() async throws {
+        _ = NSApplication.shared
+        let page = ReadingTestPage()
+        page.web.loadHTMLString("""
+        <!doctype html><html><head><meta charset="utf-8"></head><body>
+        <main id="main-content"><span hidden data-reader-chapter="river.html" data-reader-source="river.md" data-reader-title="Rivers"></span>
+        <h1 id="rivers">Rivers</h1><p id="a">A <em>quiet</em> river flows by the park.</p>
+        <p id="b">A different quiet river runs upstream.</p></main>
+        </body></html>
+        """, baseURL: nil)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !page.loaded && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        precondition(page.loaded)
+        let captured = try await page.evaluate("""
+        window.__mdpressStartPosition("smoke", null, null);
+        const p = document.querySelector("#a"), selection = window.getSelection(), range = document.createRange();
+        range.setStart(p.firstChild, 0);
+        range.setEnd(p.lastChild, 6);
+        selection.removeAllRanges(); selection.addRange(range);
+        return window.__mdpressCaptureNoteTarget();
+        """) as? [String: Any]
+        precondition(captured?["quote"] as? String == "A quiet river")
+        precondition(captured?["source"] as? String == "river.md")
+        let note: [String: Any] = ["source": "river.md", "chapter": "river.html", "quote": "A quiet river",
+                                   "before": "", "after": " flows by the park.", "paragraph": 0, "start": 0]
+        let painted = try await page.evaluate("""
+        window.__mdpressRenderNotes([note]);
+        return (CSS.highlights?.get("mdpress-native-notes")?.size ?? document.querySelectorAll("mark[data-mdpress-native-note]").length) > 0;
+        """, arguments: ["note": note])
+        precondition(painted as? Bool == true)
+        let revealed = try await page.evaluate("""
+        const p = document.createElement("p"); p.textContent = "A new leading paragraph.";
+        document.querySelector("#a").before(p);
+        return window.__mdpressRevealNote(note);
+        """, arguments: ["note": note])
+        precondition(revealed as? Bool == true)
+        let privateToApp = try await page.evaluate("return typeof window.__mdpressCaptureNoteTarget === 'undefined';", isolated: false)
+        precondition(privateToApp as? Bool == true)
+    }
+}
+
+@MainActor
+private final class ReadingTestPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    let web: WKWebView
+    var loaded = false
+
+    override init() {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addUserScript(ReaderPositionBridge.script)
+        configuration.userContentController.addUserScript(ReaderNoteBridge.script)
+        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 760, height: 500), configuration: configuration)
+        super.init()
+        web.navigationDelegate = self
+        configuration.userContentController.add(self, contentWorld: ReaderPositionBridge.world,
+                                                name: ReaderPositionBridge.messageName)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
+
+    func evaluate(_ script: String, arguments: [String: Any] = [:], isolated: Bool = true) async throws -> Any? {
+        try await web.callAsyncJavaScript(script, arguments: arguments, in: nil,
+                                         contentWorld: isolated ? ReaderPositionBridge.world : .page)
+    }
+}

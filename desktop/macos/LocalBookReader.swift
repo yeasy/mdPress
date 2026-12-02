@@ -46,6 +46,24 @@ final class ReaderActions {
         return source as? String
     }
 
+    func captureNoteTarget() async -> ReaderNoteTarget? {
+        guard let webView, let navigation else { return nil }
+        return await navigation.captureNoteTarget(in: webView)
+    }
+
+    func navigate(to note: ReaderNoteTarget, completion: @escaping (Bool, Bool) -> Void) {
+        guard let view = webView, let navigation else { completion(false, false); return }
+        navigation.navigate(to: note.position, in: view) { [weak self, weak view] opened in
+            guard opened, let view, self?.webView === view else { completion(false, false); return }
+            view.window?.makeFirstResponder(view)
+            view.callAsyncJavaScript("return window.__mdpressRevealNote?.(note)",
+                                     arguments: ["note": ReaderNoteBridge.arguments(note)], in: nil,
+                                     in: ReaderPositionBridge.world) { result in
+                completion(true, (try? result.get()) as? Bool == true)
+            }
+        }
+    }
+
     func capturePosition(includePassage: Bool = false, _ completion: @escaping (ReadingPosition?) -> Void) {
         guard let webView, let navigation else {
             completion(nil)
@@ -68,6 +86,7 @@ struct LocalBookReader: NSViewRepresentable {
     let actions: ReaderActions
     private let position: ReadingPosition?
     private let searchRequest: FolderSearchRequest?
+    private let notes: [ReaderNote]?
     private let onProjectLink: ((String, String?) -> Void)?
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
@@ -75,19 +94,22 @@ struct LocalBookReader: NSViewRepresentable {
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
 
     init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil, searchRequest: FolderSearchRequest? = nil,
+         notes: [ReaderNote]? = nil,
          onProjectLink: ((String, String?) -> Void)? = nil,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
         self.actions = actions
         self.position = position
         self.searchRequest = searchRequest
+        self.notes = notes
         self.onProjectLink = onProjectLink
         self.onPositionChange = onPositionChange
     }
 
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
-                   actions: actions, searchRequest: searchRequest, onProjectLink: onProjectLink, onPositionChange: onPositionChange)
+                   actions: actions, searchRequest: searchRequest, notes: notes,
+                   onProjectLink: onProjectLink, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -96,6 +118,7 @@ struct LocalBookReader: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
                                                                     name: "mdpressSearchIndex")
         configuration.userContentController.addUserScript(ReaderPositionBridge.script)
+        if notes != nil { configuration.userContentController.addUserScript(ReaderNoteBridge.script) }
         configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
                                                 name: ReaderPositionBridge.messageName)
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -117,6 +140,7 @@ struct LocalBookReader: NSViewRepresentable {
         if view.pageZoom != zoom { view.pageZoom = zoom }
         context.coordinator.updateAppearance(appearance, accent: accent, in: view)
         context.coordinator.updateSearch(searchRequest, in: view)
+        context.coordinator.updateNotes(notes, in: view)
     }
 
     final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
@@ -129,6 +153,7 @@ struct LocalBookReader: NSViewRepresentable {
         private var destination: Destination?
         private var positionSession: String?
         private var searchRequest: FolderSearchRequest?
+        private var notes: [ReaderNote]?
 
         private struct Destination {
             let navigation: WKNavigation
@@ -137,13 +162,15 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
-             actions: ReaderActions, searchRequest: FolderSearchRequest?, onProjectLink: ((String, String?) -> Void)?,
+             actions: ReaderActions, searchRequest: FolderSearchRequest?, notes: [ReaderNote]?,
+             onProjectLink: ((String, String?) -> Void)?,
              onPositionChange: @escaping (ReadingPosition) -> Void) {
             self.directory = directory.resolvingSymlinksInPath()
             self.appearance = appearance
             self.accent = accent
             self.actions = actions
             self.searchRequest = searchRequest
+            self.notes = notes
             self.onProjectLink = onProjectLink
             self.onPositionChange = onPositionChange
         }
@@ -222,6 +249,39 @@ struct LocalBookReader: NSViewRepresentable {
                                      in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
         }
 
+        func captureNoteTarget(in view: WKWebView) async -> ReaderNoteTarget? {
+            guard !view.isLoading, positionSession != nil,
+                  let value = try? await view.callAsyncJavaScript("return window.__mdpressCaptureNoteTarget?.()",
+                                                                 arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world),
+                  let data = value as? [String: Any], let position = readingPosition(from: data["position"], in: view),
+                  let quote = data["quote"] as? String, !quote.isEmpty, quote.utf16.count <= 4096,
+                  let before = data["before"] as? String, before.utf16.count <= 64,
+                  let after = data["after"] as? String, after.utf16.count <= 64,
+                  let paragraph = data["paragraph"] as? Int, paragraph >= 0,
+                  let start = data["start"] as? Int, start >= 0 else { return nil }
+            let source = (data["source"] as? String).flatMap { path -> String? in
+                guard !path.contains("\\"), path.split(separator: "/", omittingEmptySubsequences: false)
+                    .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+                return path
+            }
+            return ReaderNoteTarget(position: position, source: source, quote: quote, before: before, after: after,
+                                    paragraph: paragraph, start: start)
+        }
+
+        func updateNotes(_ notes: [ReaderNote]?, in view: WKWebView) {
+            guard self.notes != notes else { return }
+            self.notes = notes
+            if positionSession != nil, !view.isLoading { renderNotes(in: view) }
+        }
+
+        private func renderNotes(in view: WKWebView) {
+            guard let notes else { return }
+            // Expose only text anchors to the isolated world, never the private note bodies.
+            view.callAsyncJavaScript("window.__mdpressRenderNotes?.(notes)",
+                                     arguments: ["notes": notes.map { ReaderNoteBridge.arguments($0.target) }],
+                                     in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
+        }
+
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             if let destination, destination.navigation !== navigation { cancelDestination() }
         }
@@ -244,6 +304,7 @@ struct LocalBookReader: NSViewRepresentable {
                 in: nil, in: ReaderPositionBridge.world,
                 completionHandler: { result in target?.completion?((try? result.get()) as? Bool == true) }
             )
+            renderNotes(in: webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

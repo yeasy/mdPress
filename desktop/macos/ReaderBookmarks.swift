@@ -18,23 +18,20 @@ struct ReaderBookmarks {
         var bookmarks: [ReaderBookmark]
     }
 
-    private let file: URL
+    private let storage: ReaderCollectionFile<Book>
 
     init(file: URL? = nil) {
-        let domain = Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop"
-        self.file = file ?? URL.applicationSupportDirectory
-            .appendingPathComponent(domain, isDirectory: true)
-            .appendingPathComponent("Bookmarks.json")
+        storage = ReaderCollectionFile(file: file, name: "Bookmarks.json")
     }
 
     func bookmarks(for folder: URL) throws -> [ReaderBookmark] {
-        let identity = try folderIdentity(folder)
-        return try read(file).first { $0.identity.matches(identity) }?.bookmarks ?? []
+        let identity = try readerFolderIdentity(folder)
+        return try storage.read().first { $0.identity.matches(identity) }?.bookmarks ?? []
     }
 
     func add(_ position: ReadingPosition, for folder: URL) throws -> [ReaderBookmark] {
-        let identity = try folderIdentity(folder)
-        return try update { books in
+        let identity = try readerFolderIdentity(folder)
+        return try storage.update { books in
             let bookmark = ReaderBookmark(position: position)
             guard let index = books.firstIndex(where: { $0.identity.matches(identity) }) else {
                 books.append(Book(identity: identity, bookmarks: [bookmark]))
@@ -48,8 +45,8 @@ struct ReaderBookmarks {
     }
 
     func remove(_ id: UUID, from folder: URL) throws -> [ReaderBookmark] {
-        let identity = try folderIdentity(folder)
-        return try update { books in
+        let identity = try readerFolderIdentity(folder)
+        return try storage.update { books in
             guard let index = books.firstIndex(where: { $0.identity.matches(identity) }) else { return [] }
             books[index].bookmarks.removeAll { $0.id == id }
             if books[index].bookmarks.isEmpty {
@@ -62,9 +59,9 @@ struct ReaderBookmarks {
 
     func relink(_ book: RecentBook, to folder: URL) throws {
         guard let original = book.identity else { return }
-        let destination = try folderIdentity(folder)
+        let destination = try readerFolderIdentity(folder)
         guard !original.matches(destination) else { return }
-        try update { books in
+        try storage.update { books in
             guard let previous = books.firstIndex(where: { $0.identity.matches(original) }) else { return }
             let relocated = books.remove(at: previous).bookmarks
             if let current = books.firstIndex(where: { $0.identity.matches(destination) }) {
@@ -76,11 +73,25 @@ struct ReaderBookmarks {
         }
     }
 
-    private func folderIdentity(_ folder: URL) throws -> FolderIdentity {
-        let directory = folder.standardizedFileURL.resolvingSymlinksInPath()
-        guard let identity = FolderIdentity(directory) else { throw CocoaError(.fileReadNoSuchFile, userInfo: [NSURLErrorKey: folder]) }
-        return identity
+}
+
+func readerFolderIdentity(_ folder: URL) throws -> FolderIdentity {
+    let directory = folder.standardizedFileURL.resolvingSymlinksInPath()
+    guard let identity = FolderIdentity(directory) else { throw CocoaError(.fileReadNoSuchFile, userInfo: [NSURLErrorKey: folder]) }
+    return identity
+}
+
+struct ReaderCollectionFile<Book: Codable & Equatable> {
+    private let file: URL
+
+    init(file: URL?, name: String) {
+        let domain = Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop"
+        self.file = file ?? URL.applicationSupportDirectory
+            .appendingPathComponent(domain, isDirectory: true)
+            .appendingPathComponent(name)
     }
+
+    func read() throws -> [Book] { try read(file) }
 
     private func read(_ file: URL) throws -> [Book] {
         do {
@@ -90,7 +101,7 @@ struct ReaderBookmarks {
         }
     }
 
-    private func update<Value>(_ change: (inout [Book]) -> Value) throws -> Value {
+    func update<Value>(_ change: (inout [Book]) -> Value) throws -> Value {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Lock the read and replacement together if two app instances save at the same time.
         var coordinationError: NSError?

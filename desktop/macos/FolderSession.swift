@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class FolderSession: ObservableObject {
+    let pdfSearch = FolderPDFSearch()
     enum Document {
         case none, loading, unavailable
         case markdown(URL), text(String), pdf(URL), external
