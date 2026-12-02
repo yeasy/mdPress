@@ -6,18 +6,22 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-- Add unlisted Markdown chapters to a book outline from the editable preview and choose their position.
-- Review the destination of each format before exporting in the CLI or macOS app. Use `mdpress build --plan` to inspect paths without rendering.
+## [0.13.0] - 2026-12-01
 
-- Create a manuscript from the macOS sample, open and export an individual Markdown document, and search text in CSV and TSV files. The CLI also accepts a Markdown file as the build source.
-- Create a Chinese starter book with `mdpress quickstart my-book --lang zh-CN`.
-- Keep local MkDocs navigation when importing a project, migrate GitBook spaces with custom content roots, and publish links between Obsidian notes.
-- Strict validation now checks reference-style Markdown links. EPUB cross-chapter links retain their destination when a heading ID is renamed.
-- Website search scrolls to Chinese section headings and offers a close button. A collapsed navigation drawer no longer receives keyboard focus.
+### Added
 
-- The macOS reader saves a separate position for every Markdown, text, and PDF file. Text search results open at the matching passage.
-- Exported multi-page sites can be searched when opened straight from disk, with results linking to chapter headings.
-- Open a GitBook space using its configured content root and navigation. Follow Obsidian file and heading links when browsing project notes.
+- Install the stable macOS desktop app from source with Homebrew. The CLI has its own package, `mdpress-cli`, and keeps the existing `mdpress` command.
+- Add an unlisted chapter at a chosen position from the editable preview, then open it directly. Review the destination of every selected export format in the app or with `mdpress build --plan`.
+- Create a manuscript from the desktop sample, open a single Markdown document from Finder, and export it with its referenced attachments. Start a Chinese book with `mdpress quickstart my-book --lang zh-CN`.
+- Search CSV and TSV files and open a match in the full table. The macOS reader remembers the position of each Markdown, text, and PDF file.
+- Search a multi-page website opened from disk and jump to the matching chapter section.
+
+### Fixed
+
+- Prevent the macOS reader from crashing while indexing passages with overlapping word tokens, including dotted chapter numbers in Chinese books.
+- Preserve GitBook code samples and custom content roots, Obsidian image sizes and note links, and MkDocs navigation and publication metadata during migration.
+- Check reference-style Markdown links and raw HTML links in strict validation. Preserve heading destinations across renamed EPUB anchors.
+- Keep keyboard focus inside the website search dialog and restore it when search closes. Search results scroll to Chinese section headings.
 
 ---
 
@@ -1428,7 +1432,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/yeasy/mdpress/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/yeasy/mdpress/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/yeasy/mdpress/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/yeasy/mdpress/compare/v0.9.0...v0.10.0

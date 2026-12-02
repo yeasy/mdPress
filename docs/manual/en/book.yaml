@@ -1,7 +1,7 @@
 book:
   title: "mdPress User Manual"
   author: "mdPress Contributors"
-  version: "0.12.0"
+  version: "0.13.0"
   language: "en"
   description: "The complete guide to mdPress — a modern Markdown-to-book publishing toolkit."
 

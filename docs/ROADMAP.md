@@ -58,6 +58,8 @@ v0.8.5 ████████████████████████�
 v0.9.0 ██████████████████████████████████████████ released (2026-11-28)
 v0.10.0 ██████████████████████████████████████████ released (2026-11-28)
 v0.11.0 ██████████████████████████████████████████ released (2026-12-01)
+v0.12.0 ██████████████████████████████████████████ released (2026-12-01)
+v0.13.0 ██████████████████████████████████████████ released (2026-12-01)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1273,6 +1275,10 @@ A whole-tree audit fixed 110 commits' worth of reproduced bugs across every outp
 Mermaid diagrams are now rendered at build time to inline SVG in every format, using the Chrome mdPress already drives for PDFs, so a published book needs no CDN for diagrams and the ePub shows them instead of their source. Every ePub passes epubcheck, the validator bookstores run on upload: obsolete presentational HTML becomes CSS, unpackageable remote content becomes links, and links never point at missing anchors. CI runs a pinned epubcheck over a fixture book and both manuals. `validate` and the build now agree on what they report.
 
 ---
+
+## v0.13.0 — Desktop installation and publishing workflows
+
+Install mdPress on macOS with Homebrew, place missing chapters directly in the preview, and review each export destination before writing files.
 
 ## v0.11.0 — Edit, check, read, and publish
 

@@ -142,7 +142,7 @@ Both images run as an in-image `mdpress` user whose UID does not exist on your h
 Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
 
 ```bash
-VERSION=0.12.0
+VERSION=0.13.0
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"
