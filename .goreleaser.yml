@@ -106,11 +106,13 @@ changelog:
       - '^ci:'
 
 homebrew_casks:
-  - name: mdpress
+  - name: mdpress-cli
     ids:
       - binaries
     binaries:
       - mdpress
+    custom_block: |
+      binary "mdpress", target: "mdpress-cli"
     repository:
       owner: yeasy
       name: homebrew-tap

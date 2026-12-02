@@ -1482,6 +1482,20 @@ func TestUpgradeClassifyInstallPath(t *testing.T) {
 			wantAdviceSub: "Homebrew",
 		},
 		{
+			name:          "homebrew renamed cli via new command",
+			rawPath:       "/opt/homebrew/bin/mdpress-cli",
+			resolvedPath:  "/opt/homebrew/Caskroom/mdpress-cli/0.13.0/mdpress",
+			wantMethod:    upgradeInstallBrew,
+			wantAdviceSub: "brew upgrade --cask yeasy/tap/mdpress-cli",
+		},
+		{
+			name:          "homebrew bundled desktop helper",
+			rawPath:       "/opt/homebrew/opt/mdpress/mdPress.app/Contents/Helpers/mdpress",
+			resolvedPath:  "/opt/homebrew/Cellar/mdpress/0.13.0/mdPress.app/Contents/Helpers/mdpress",
+			wantMethod:    upgradeInstallBrew,
+			wantAdviceSub: "brew upgrade --formula yeasy/tap/mdpress",
+		},
+		{
 			name:          "homebrew under usr local prefix cellar",
 			rawPath:       "/usr/local/bin/mdpress",
 			resolvedPath:  "/usr/local/Cellar/mdpress/1.0.0/bin/mdpress",

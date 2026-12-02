@@ -149,6 +149,32 @@ jobs:
           sudo dpkg -i published/mdpress_*_linux_amd64.deb
           ./scripts/verify-release-version.sh "${GITHUB_REF_NAME#v}" "$(command -v mdpress)"
 
+      - name: Publish the macOS desktop source formula
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          # A backport or a rerun must never downgrade the tap's stable app.
+          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          [[ "$latest" == "$GITHUB_REF_NAME" ]] || exit 0
+          version="${GITHUB_REF_NAME#v}"
+          archive="mdpress-$version.tar.gz"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir published
+          digest="$(sha256sum "published/$archive" | cut -d' ' -f1)"
+          grep -Fx "$digest  $archive" published/checksums.txt
+          formula="mdpress.rb"
+          sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$digest/g" \
+            packaging/homebrew/mdpress.rb.in > "$RUNNER_TEMP/$formula"
+          directory="repos/yeasy/homebrew-tap/contents/Formula"
+          previous="$(gh api "$directory" --jq '.[] | select(.name == "mdpress.rb") | .sha')"
+          [[ "$previous" != "$(git hash-object "$RUNNER_TEMP/$formula")" ]] || exit 0
+          args=()
+          if [[ -n "$previous" ]]; then args+=(-f "sha=$previous"); fi
+          gh api --method PUT "$directory/$formula" "${args[@]}" \
+            -f "message=Update mdPress desktop app to $version" \
+            -f "content=$(base64 -w0 "$RUNNER_TEMP/$formula")" --silent
+
   docker:
     runs-on: ubuntu-latest
     needs: goreleaser

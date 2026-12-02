@@ -55,7 +55,11 @@ done
 iconutil --convert icns --output "$contents/Resources/AppIcon.icns" "$stage/AppIcon.iconset"
 
 # Go's amd64 and Swift's x86_64 are the same Intel architecture.
-for go_arch in arm64 amd64; do
+arches=(arm64 amd64)
+if [[ "${MDPRESS_NATIVE_BUILD:-}" == 1 ]]; then
+  arches=("$(go env GOARCH)")
+fi
+for go_arch in "${arches[@]}"; do
   swift_arch="$go_arch"
   [[ "$go_arch" != amd64 ]] || swift_arch=x86_64
   (
@@ -67,8 +71,13 @@ for go_arch in arm64 amd64; do
     -target "$swift_arch-apple-macosx$minimum_macos" "$desktop/"*.swift \
     -o "$stage/launcher-$go_arch"
 done
-xcrun lipo -create "$stage"/engine-{arm64,amd64} -output "$contents/Helpers/mdpress"
-xcrun lipo -create "$stage"/launcher-{arm64,amd64} -output "$contents/MacOS/MDPress"
+if [[ ${#arches[@]} == 1 ]]; then
+  mv "$stage/engine-${arches[0]}" "$contents/Helpers/mdpress"
+  mv "$stage/launcher-${arches[0]}" "$contents/MacOS/MDPress"
+else
+  xcrun lipo -create "$stage"/engine-{arm64,amd64} -output "$contents/Helpers/mdpress"
+  xcrun lipo -create "$stage"/launcher-{arm64,amd64} -output "$contents/MacOS/MDPress"
+fi
 
 # Sign nested code first. Ad-hoc signing is for local testing only.
 if [[ -n "${MDPRESS_SIGN_IDENTITY:-}" ]]; then
@@ -83,5 +92,5 @@ codesign --verify --deep --strict "$bundle"
 mv "$bundle" "$app"
 printf 'Built %s\n' "$app"
 if [[ -z "${MDPRESS_SIGN_IDENTITY:-}" ]]; then
-  printf 'Ad-hoc signed for local testing. Public downloads require Developer ID signing and Apple notarization.\n'
+  printf 'Signed locally on this Mac. Use Developer ID signing and notarization when distributing a prebuilt app.\n'
 fi

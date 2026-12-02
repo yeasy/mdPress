@@ -547,10 +547,13 @@ func upgradeClassifyInstallPath(
 ) (upgradeInstallMethod, string) {
 	// Homebrew: the raw or resolved path is inside a Caskroom/Cellar or under a
 	// Homebrew prefix.
-	for _, p := range []string{rawPath, resolvedPath} {
+	for _, p := range []string{resolvedPath, rawPath} {
 		if upgradeIsBrewManaged(p, brewPrefixes) {
+			if strings.HasSuffix(filepath.ToSlash(p), "/mdPress.app/Contents/Helpers/mdpress") {
+				return upgradeInstallBrew, "run: brew update && brew upgrade --formula yeasy/tap/mdpress"
+			}
 			return upgradeInstallBrew,
-				"mdpress was installed via Homebrew -- run: brew update && brew upgrade --cask mdpress"
+				"mdpress was installed via Homebrew -- run: brew update && brew upgrade --cask yeasy/tap/mdpress-cli"
 		}
 	}
 
