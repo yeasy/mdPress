@@ -9,10 +9,12 @@ struct AuthorWorkflows {
         defer { try? files.removeItem(at: root) }
         try verifyQuickOpen(in: root)
         // NLTokenizer can yield both "6.6.2" and its nested "6.2" in Chinese prose.
-        let entry = [["f": "cache.html", "t": "显存管理", "x": "6.6.2 节讲解了 KV Cache 的显存管理。"]]
+        let entry = [["f": "cache.html", "t": "显存管理", "x": "6.6.2 节讲解了 KV Cache 的显存管理。显存管理是指分配和回收显存。"]]
         try JSONSerialization.data(withJSONObject: entry).write(to: root.appendingPathComponent("search-index.json"))
         let map = try BookKnowledgeMap.build(in: root)
-        precondition(map.concepts.first { $0.title == "显存管理" }?.sources.first?.excerpt.contains("6.6.2") == true)
+        precondition(map.concepts.first { $0.id == "concept:显存管理" }?.sources.contains {
+            $0.excerpt.contains("6.6.2")
+        } == true)
 
         let executable = URL(fileURLWithPath: CommandLine.arguments[1])
         let engine = DesktopExport(executable: executable)
@@ -216,6 +218,8 @@ struct AuthorWorkflows {
         ## 详细算法 {#algo}
 
         层次索引和向量检索互相关联。层次索引能加快向量检索。向量检索依赖层次索引。
+        层次索引是一种数据结构。向量检索是指按相似度查找向量的方法。
+        热门话题值得关注。热门话题得到关注。热门话题被经常提到。
 
         ```text
         SnippetNoise first token.
@@ -229,15 +233,26 @@ struct AuthorWorkflows {
         tags: [数据结构]
         ---
         # Storage
+
+        A vector index is a data structure.
         """.write(to: notes.appendingPathComponent("Storage.markdown"), atomically: true, encoding: .utf8)
+        try """
+        # Glossary
+
+        ## Similarity search
+
+        Retrieves the closest vectors.
+        """.write(to: folder.appendingPathComponent("GLOSSARY.md"), atomically: true, encoding: .utf8)
         try "# Unlinked".write(to: folder.appendingPathComponent("Unlinked.md"), atomically: true, encoding: .utf8)
 
         let first = try await engine.makeProjectKnowledgeMap(project: folder)
         precondition(first.concepts.allSatisfy { !$0.title.localizedStandardContains("SnippetNoise") })
-        precondition(first.concepts.allSatisfy { $0.kind != .concept || $0.title != "Unlinked" })
+        let concepts = first.concepts.filter { $0.kind == .concept }
+        precondition(concepts.allSatisfy { !["Unlinked", "Reading order", "详细算法", "热门话题"].contains($0.title) })
+        precondition(concepts.first { $0.id == "concept:相似度" } == nil)
         let documents = first.concepts.filter { $0.kind == .document }
         precondition(Set(documents.compactMap { $0.sources.first?.chapter }) ==
-            ["SUMMARY.md", "notes/向量.md", "notes/Storage.markdown", "Unlinked.md"])
+            ["SUMMARY.md", "notes/向量.md", "notes/Storage.markdown", "GLOSSARY.md", "Unlinked.md"])
         let index = documents.first { $0.sources.first?.chapter == "SUMMARY.md" }!
         let references = first.connections(for: index.id).filter { $0.kind == .reference }
         let linkedFiles = Set(references.compactMap { edge in
@@ -245,13 +260,21 @@ struct AuthorWorkflows {
         })
         precondition(linkedFiles == ["notes/向量.md", "notes/Storage.markdown"])
         precondition(references.allSatisfy { $0.source == index.id && $0.sources.first?.anchor == "reading-order" })
-        let algorithm = first.concepts.first { $0.kind == .concept && $0.title == "详细算法" }!
-        precondition(algorithm.sources.first?.anchor == "algo")
-        precondition(first.connections(for: algorithm.id).contains {
-            $0.kind == .reference && $0.target == algorithm.id && $0.sources.first?.excerpt == "邻接索引"
+        let glossary = concepts.first { $0.id == "concept:similarity search" }
+        precondition(glossary?.sources.first?.chapter == "GLOSSARY.md" &&
+            glossary?.sources.first?.anchor == "similarity-search")
+        precondition(concepts.first { $0.id == "concept:向量检索" }?.sources.contains {
+            $0.anchor == "algo" && $0.excerpt.contains("是指")
+        } == true)
+        precondition(first.connections(for: "concept:层次索引").contains {
+            $0.kind == .ontology(.isA) && $0.source == "concept:层次索引" && $0.target == "concept:数据结构" &&
+                $0.sources.first?.anchor == "algo" && $0.sources.first?.excerpt == "层次索引是一种数据结构。"
+        })
+        precondition(first.connections(for: "concept:vector index").contains {
+            $0.kind == .ontology(.isA) && $0.source == "concept:vector index" && $0.target == "concept:data structure"
         })
         let tag = first.concepts.first { $0.kind == .concept && $0.title == "数据结构" }!
-        precondition(tag.sources.count == 2 && tag.sources.allSatisfy { $0.excerpt == "#数据结构" })
+        precondition(tag.sources.filter { $0.excerpt == "#数据结构" }.count == 2)
         try verifySemanticRelations(in: first)
 
         try "# Index\n\n[[Unlinked]]".write(to: summary, atomically: true, encoding: .utf8)
@@ -287,6 +310,16 @@ struct AuthorWorkflows {
         precondition(enriched.revision == map.revision && Array(enriched.edges.dropFirst()) == map.edges)
         precondition(edge?.kind == .semantic(.requires) && edge?.source == "concept:向量检索" && edge?.target == "concept:层次索引")
         precondition(enriched.connections(for: "concept:向量检索").contains { $0.sources.first == evidence })
+        let taxonomyQuote = "层次索引是一种数据结构。"
+        let taxonomyPassage = request.passages.firstIndex { $0.excerpt.contains(taxonomyQuote) }! + 1
+        let taxonomy = try request.extract(from: """
+        {"relations":[{"subject":"层次索引","predicate":"is_a","object":"数据结构","passage":\(taxonomyPassage),"quote":"\(taxonomyQuote)"}]}
+        """)
+        let combined = map.addingSemanticRelations(taxonomy).connections(for: "concept:层次索引").filter {
+            $0.source == "concept:层次索引" && $0.target == "concept:数据结构"
+        }
+        precondition(combined.count == 1 && combined.first?.kind == .semantic(.isA) &&
+            combined.first?.sources.first?.excerpt == taxonomyQuote)
         let largeCorpus = (0..<60).map { number in
             BookKnowledgeMap.Source(id: "passage-\(number)", chapter: "file-\(number % 20).md", chapterTitle: "Chapter",
                                     anchor: nil, heading: nil, excerpt: String(repeating: "大", count: 280))

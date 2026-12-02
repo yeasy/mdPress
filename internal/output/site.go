@@ -51,9 +51,10 @@ type SiteChapter struct {
 
 // SiteNavHeading stores an in-chapter navigation tree.
 type SiteNavHeading struct {
-	Title    string
-	ID       string
-	Children []SiteNavHeading
+	Title        string
+	ID           string
+	Children     []SiteNavHeading
+	GlossaryTerm bool // Heading defines a term in the desktop project's glossary.
 }
 
 // SiteMeta stores site-wide metadata.
@@ -648,10 +649,11 @@ type searchEntry struct {
 	Links    []readerBodyLink `json:"l,omitempty"`
 	Tags     []string         `json:"g,omitempty"`
 	// Heading records only.
-	Page     *int   `json:"i,omitempty"`
-	Fragment string `json:"h,omitempty"`
-	Start    int    `json:"o,omitempty"`
-	End      int    `json:"e,omitempty"`
+	Page         *int   `json:"i,omitempty"`
+	Fragment     string `json:"h,omitempty"`
+	Start        int    `json:"o,omitempty"`
+	End          int    `json:"e,omitempty"`
+	GlossaryTerm bool   `json:"d,omitempty"`
 }
 
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
@@ -704,7 +706,7 @@ func searchEntriesForHeadings(page SiteChapter, plainText string, pageIndex int)
 	walk = func(items []SiteNavHeading) {
 		for _, item := range items {
 			if item.ID != "" {
-				entry := searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID}
+				entry := searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID, GlossaryTerm: item.GlossaryTerm}
 				idx := -1
 				if item.Title != "" {
 					if rel := strings.Index(plainText[cursor:], item.Title); rel >= 0 {

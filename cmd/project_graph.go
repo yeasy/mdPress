@@ -85,8 +85,11 @@ func writeProjectGraph(ctx context.Context, directory string, destination io.Wri
 			title = strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
 		}
 		page := output.SiteChapter{Filename: file, Title: title, Content: body}
+		isGlossary := strings.EqualFold(filepath.Base(file), "GLOSSARY.md")
 		for _, heading := range headings {
-			page.Headings = append(page.Headings, output.SiteNavHeading{Title: heading.Text, ID: heading.ID})
+			page.Headings = append(page.Headings, output.SiteNavHeading{
+				Title: heading.Text, ID: heading.ID, GlossaryTerm: isGlossary && heading.Level == 2,
+			})
 		}
 		pages = append(pages, page)
 	}

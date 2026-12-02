@@ -35,7 +35,7 @@ final class GraphSemanticAnalysis: ObservableObject {
                 let enriched = map.addingSemanticRelations(relations)
                 guard let self, self.operation == operation else { return }
                 result = Result(id: operation, map: enriched, provider: configuration.provider.title,
-                                model: configuration.model, edgeCount: enriched.edges.count - map.edges.count)
+                                model: configuration.model, edgeCount: enriched.edges.count { $0.kind.semanticPredicate != nil })
                 finish()
             } catch {
                 guard let self, self.operation == operation else { return }

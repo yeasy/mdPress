@@ -268,11 +268,10 @@ private struct KnowledgeMapExplorer: View {
             if id != nil {
                 selection.filter = .semantic
                 selection.query = ""
-                selection.scope = .overview
-                selection.focus = nil
+                select(nil)
             } else if selection.filter == .semantic {
                 selection.filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
-                selection.focus = nil
+                select(nil)
             }
         }
     }
@@ -387,8 +386,8 @@ private struct KnowledgeMapExplorer: View {
                 if edges.contains(where: { $0.kind == .contains }) {
                     legendItem("line.diagonal", words("Source", "出处"))
                 }
-                if edges.contains(where: { $0.kind == .coMention }) {
-                    legendItem("ellipsis", words("Shared passage", "共同出现"))
+                if edges.contains(where: { $0.kind.ontologyPredicate != nil }) {
+                    legendItem("arrow.right", words("Concept Relationship", "概念关系"))
                 }
                 if edges.contains(where: { $0.kind.semanticPredicate != nil }) {
                     legendItem("sparkles", words("AI Relationship", "AI 关系"))
@@ -525,16 +524,20 @@ private struct KnowledgeMapExplorer: View {
             return edge.source == node ? words("Links to", "引用了") : words("Linked from", "被引用")
         case .contains:
             return edge.source == node ? words("Mentioned here", "文稿提到") : words("Source document", "出处文稿")
-        case .coMention:
-            return words("Shared passages", "原文中共同出现")
+        case .ontology(let predicate):
+            return predicate.label(incoming: edge.target == node)
         case .semantic(let predicate):
             return "AI · \(predicate.label(incoming: edge.target == node))"
         }
     }
 
-    private func select(_ id: String) {
-        if let node = nodesByID[id], !selection.filter.includes(node) { selection.filter = .all }
-        if !visibleNodes.contains(where: { $0.id == id }) { selection.query = "" }
+    private func select(_ id: String?) {
+        if let id {
+            if let node = nodesByID[id], !selection.filter.includes(node) { selection.filter = .all }
+            if !visibleNodes.contains(where: { $0.id == id }) { selection.query = "" }
+        } else {
+            selection.scope = .overview
+        }
         selection.focus = id
         selection.selectedEdge = nil
     }
@@ -546,7 +549,7 @@ private struct KnowledgeNetwork: View {
     let focus: String?
     let local: Bool
     let tint: Color
-    let select: (String) -> Void
+    let select: (String?) -> Void
 
     private struct NodeMovement {
         let id: String
@@ -559,18 +562,21 @@ private struct KnowledgeNetwork: View {
         @Published var scale: CGFloat = 1
         @Published var offset = CGSize.zero
         @Published var nodeMovement: NodeMovement?
+        var grabOffset: CGSize?
         var settling: Task<Void, Never>?
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var viewport = Viewport()
     @GestureState private var drag = CGSize.zero
+    @GestureState private var draggingNode = false
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
             let points = scaledPoints(in: size)
-            let spotlight = viewport.nodeMovement?.id ?? viewport.hovered ?? focus
+            let dragged = viewport.grabOffset == nil ? nil : viewport.nodeMovement?.id
+            let spotlight = dragged ?? viewport.hovered ?? focus
             let adjacent = Set(edges.filter { $0.source == spotlight || $0.target == spotlight }.flatMap { [$0.source, $0.target] })
             let degree = Dictionary(edges.filter { $0.kind == .reference }.flatMap {
                 [($0.source, 1), ($0.target, 1)]
@@ -584,20 +590,23 @@ private struct KnowledgeNetwork: View {
                         .onEnded { value in
                             viewport.offset.width += value.translation.width
                             viewport.offset.height += value.translation.height
-                        })
+                        }
+                        .exclusively(before: TapGesture().onEnded {
+                            clearHover()
+                            select(nil)
+                        }))
                     .accessibilityHidden(true)
                 Canvas { context, _ in
                     for edge in edges.reversed() {
                         guard let start = points[edge.source], let end = points[edge.target] else { continue }
                         let highlighted = edge.source == spotlight || edge.target == spotlight
-                        let predicate = edge.kind.semanticPredicate
+                        let predicate = edge.kind.ontologyPredicate ?? edge.kind.semanticPredicate
                         let directed = edge.kind == .reference || predicate?.isDirected == true
                         let color = edgeColor(edge.kind, highlighted: highlighted, hasSpotlight: spotlight != nil)
                         let radius = diameter(of: edge.target, degree: degree) / 2
                         let path = edgePath(from: start, to: end, arrowInset: directed ? radius + 3 : nil)
-                        context.stroke(path, with: .color(color), style: StrokeStyle(
-                            lineWidth: highlighted || predicate != nil ? 1.9 : directed ? 1.35 : 1,
-                            dash: edge.kind == .coMention ? [2, 3] : []))
+                        context.stroke(path, with: .color(color),
+                                       lineWidth: highlighted || predicate != nil ? 1.9 : directed ? 1.35 : 1)
                     }
                 }
                 .allowsHitTesting(false)
@@ -609,9 +618,7 @@ private struct KnowledgeNetwork: View {
                         let hovered = viewport.hovered == node.id
                         let highlighted = spotlight == nil || spotlight == node.id || adjacent.contains(node.id)
                         let diameter = diameter(of: node.id, degree: degree)
-                        Button {
-                            if viewport.nodeMovement?.id != node.id { select(node.id) }
-                        } label: {
+                        Button { select(node.id) } label: {
                             let color: Color = node.kind == .concept ? tint : .secondary
                             RoundedRectangle(cornerRadius: node.kind == .document ? 3 : 10)
                                 .fill((hovered || active ? tint : color).opacity(highlighted || active ? 0.95 : 0.28))
@@ -629,12 +636,12 @@ private struct KnowledgeNetwork: View {
                         .onHover { hovering in
                             if hovering {
                                 viewport.hovered = node.id
-                                NSCursor.pointingHand.set()
+                                updateCursor()
                             } else if viewport.hovered == node.id {
                                 clearHover()
                             }
                         }
-                        .simultaneousGesture(nodeDrag(for: node.id))
+                        .highPriorityGesture(nodeDrag(for: node.id))
                         .position(point)
                     }
                 }
@@ -683,12 +690,21 @@ private struct KnowledgeNetwork: View {
             clearHover()
             stopNodeMovement()
         }
+        .onChange(of: draggingNode) { active in
+            if !active, viewport.grabOffset != nil { stopNodeMovement() }
+        }
     }
 
     private func clearHover() {
         guard viewport.hovered != nil else { return }
         viewport.hovered = nil
-        NSCursor.arrow.set()
+        updateCursor()
+    }
+
+    private func updateCursor() {
+        if viewport.grabOffset != nil { NSCursor.closedHand.set() }
+        else if viewport.hovered != nil { NSCursor.pointingHand.set() }
+        else { NSCursor.arrow.set() }
     }
 
     private func scaledPoints(in size: CGSize) -> [String: CGPoint] {
@@ -707,35 +723,58 @@ private struct KnowledgeNetwork: View {
 
     private func nodeDrag(for id: String) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .named("knowledgeGraphCanvas"))
+            .updating($draggingNode) { _, active, _ in active = true }
             .onChanged { value in
-                viewport.settling?.cancel()
-                viewport.nodeMovement = NodeMovement(id: id, offset: value.translation)
-                NSCursor.closedHand.set()
+                let returningOffset = viewport.nodeMovement.flatMap { $0.id == id ? $0.offset : nil }
+                let origin = viewport.grabOffset ?? returningOffset ?? .zero
+                if viewport.grabOffset == nil {
+                    viewport.settling?.cancel()
+                    viewport.settling = nil
+                    viewport.grabOffset = origin
+                    updateCursor()
+                }
+                viewport.nodeMovement = NodeMovement(id: id, offset: CGSize(
+                    width: origin.width + value.translation.width, height: origin.height + value.translation.height))
             }
             .onEnded { value in
-                if viewport.hovered == id { NSCursor.pointingHand.set() }
-                else { NSCursor.arrow.set() }
+                guard let origin = viewport.grabOffset else { return }
+                viewport.grabOffset = nil
+                updateCursor()
                 if reduceMotion { stopNodeMovement(); return }
-                settle(id: id, offset: value.translation)
+                let offset = CGSize(width: origin.width + value.translation.width,
+                                    height: origin.height + value.translation.height)
+                // The projected translation carries the direction and speed of the release.
+                let projected = value.predictedEndTranslation
+                let velocity = CGSize(width: (projected.width - value.translation.width) * 4,
+                                      height: (projected.height - value.translation.height) * 4)
+                settle(id: id, offset: offset, velocity: velocity)
             }
     }
 
-    private func settle(id: String, offset: CGSize) {
-        viewport.settling?.cancel()
+    private func settle(id: String, offset: CGSize, velocity: CGSize) {
+        viewport.nodeMovement = NodeMovement(id: id, offset: offset)
         // Update the shared point coordinates so the node and its edges settle together.
         viewport.settling = Task { [weak viewport] in
             let clock = ContinuousClock()
             let start = clock.now
+            let decayRate = 11.0
+            let frequency = 16.0
             while let viewport, !Task.isCancelled {
                 let elapsed = start.duration(to: clock.now).components
                 let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-                let remainder = max(0, 1 - seconds / 0.23)
-                if remainder == 0 {
+                if seconds >= 0.8 {
                     viewport.nodeMovement = nil
+                    viewport.settling = nil
                     return
                 }
-                let factor = CGFloat(remainder * remainder * remainder)
-                viewport.nodeMovement = NodeMovement(id: id, offset: CGSize(width: offset.width * factor, height: offset.height * factor))
+                // An underdamped spring crosses equilibrium and loses amplitude over time.
+                let decay = exp(-decayRate * seconds)
+                let angle = frequency * seconds
+                let velocityFactor = decay * sin(angle) / frequency
+                let offsetFactor = decay * cos(angle) + decayRate * velocityFactor
+                viewport.nodeMovement = NodeMovement(id: id, offset: CGSize(
+                    width: offset.width * offsetFactor + velocity.width * velocityFactor,
+                    height: offset.height * offsetFactor + velocity.height * velocityFactor))
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
@@ -744,6 +783,10 @@ private struct KnowledgeNetwork: View {
     private func stopNodeMovement() {
         viewport.settling?.cancel()
         viewport.settling = nil
+        if viewport.grabOffset != nil {
+            viewport.grabOffset = nil
+            updateCursor()
+        }
         viewport.nodeMovement = nil
     }
 
@@ -820,7 +863,7 @@ private struct KnowledgeNetwork: View {
         if kind.semanticPredicate != nil {
             return .purple.opacity(highlighted || !hasSpotlight ? 0.9 : 0.19)
         }
-        let opacity = hasSpotlight ? 0.12 : kind == .reference ? 0.48 : 0.26
+        let opacity = hasSpotlight ? 0.12 : kind == .contains ? 0.26 : 0.48
         return highlighted ? tint.opacity(0.82) : .secondary.opacity(opacity)
     }
 
@@ -842,8 +885,8 @@ private struct KnowledgeNetwork: View {
     }
 
     private var layoutID: [String] {
-        let semanticEdges = edges.filter { $0.kind.semanticPredicate != nil }.map(\.id)
-        return (local ? [focus ?? ""] : []) + nodes.map(\.id) + semanticEdges
+        let relationships = edges.filter { $0.kind.ontologyPredicate != nil || $0.kind.semanticPredicate != nil }.map(\.id)
+        return (local ? [focus ?? ""] : []) + nodes.map(\.id) + relationships
     }
 
     private nonisolated static func positions(ids: [String], edges: [BookKnowledgeMap.Edge], center: String?) -> [String: CGPoint] {
@@ -854,9 +897,8 @@ private struct KnowledgeNetwork: View {
             guard let source = indices[edge.source], let target = indices[edge.target] else { return nil }
             let weight: CGFloat
             switch edge.kind {
-            case .semantic, .reference: weight = 1
+            case .ontology, .semantic, .reference: weight = 1
             case .contains: weight = 0.65
-            case .coMention: weight = 0.34
             }
             return (source, target, weight)
         }
