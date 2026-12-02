@@ -125,6 +125,7 @@ struct AuthorWorkflows {
 
         let first = try await engine.makeProjectKnowledgeMap(project: folder)
         precondition(first.concepts.allSatisfy { !$0.title.localizedStandardContains("SnippetNoise") })
+        precondition(first.concepts.allSatisfy { $0.kind != .concept || $0.title != "Unlinked" })
         let documents = first.concepts.filter { $0.kind == .document }
         precondition(Set(documents.compactMap { $0.sources.first?.chapter }) ==
             ["SUMMARY.md", "notes/向量.md", "notes/Storage.markdown", "Unlinked.md"])

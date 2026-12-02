@@ -179,7 +179,8 @@ struct BookKnowledgeMap: Sendable {
                     continue
                 }
                 chapterSources.append(page)
-                addTitle(page)
+                // The project graph already represents each document by its title.
+                if !projectFiles { addTitle(page) }
                 for (tagIndex, tag) in (entry.g ?? []).enumerated() {
                     let source = Source(id: "\(chapter)#tag:\(tagIndex)", chapter: chapter,
                                         chapterTitle: entry.t, anchor: nil, heading: nil, excerpt: "#\(tag)")
@@ -199,7 +200,7 @@ struct BookKnowledgeMap: Sendable {
                     guard let end = heading.e, start >= 0, end > start, end <= text.length else { return nil }
                     return (start, heading)
                 }.sorted { $0.0 < $1.0 }
-                for heading in headings {
+                for heading in headings where !projectFiles || heading.t.caseInsensitiveCompare(entry.t) != .orderedSame {
                     addTitle(Source(id: "\(chapter)#heading:\(heading.h ?? "")", chapter: chapter, chapterTitle: entry.t,
                                     anchor: heading.h, heading: heading.t, excerpt: heading.t))
                 }
