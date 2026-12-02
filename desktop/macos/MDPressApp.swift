@@ -1838,7 +1838,17 @@ private struct WorkspaceView: View {
                           readerDirectory: workspace.preview, currentFile: workspace.folder?.selected?.relativePath,
                           finish: workspace.chooseQuickOpenResult)
         }
-        .sheet(item: $workspace.publishTool, onDismiss: workspace.publishToolClosed) { tool in
+        .popover(isPresented: Binding(
+            get: { workspace.publishTool == .check },
+            set: { if !$0 && workspace.publishTool == .check { workspace.publishTool = nil } }
+        ), attachmentAnchor: .point(.top), arrowEdge: .top) {
+            publishPanel(.check)
+                .onDisappear(perform: workspace.publishToolClosed)
+        }
+        .sheet(item: Binding(
+            get: { workspace.publishTool == .check ? nil : workspace.publishTool },
+            set: { if workspace.publishTool != .check { workspace.publishTool = $0 } }
+        ), onDismiss: workspace.publishToolClosed) { tool in
             publishPanel(tool)
         }
         .sheet(isPresented: $workspace.showsNotesOrganizer, onDismiss: workspace.notesOrganizerClosed) {

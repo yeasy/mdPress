@@ -15,6 +15,28 @@ enum PublishTool: String, Identifiable {
     }
 }
 
+private struct TechnicalDetailsStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                        .accessibilityHidden(true)
+                    configuration.label
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? words("Expanded", "已展开") : words("Collapsed", "已收起"))
+            if configuration.isExpanded { configuration.content }
+        }
+    }
+}
+
 @MainActor
 struct PublishCheckView: View {
     let project: URL
@@ -191,6 +213,7 @@ struct PublishCheckView: View {
                 Text(issue.message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .disclosureGroupStyle(TechnicalDetailsStyle())
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,6 +221,7 @@ struct PublishCheckView: View {
         .overlay {
             if let selectedIssue, issue.location == selectedIssue {
                 RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.6))
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -328,6 +352,7 @@ struct PublishCheckView: View {
                 Label(words("This move requires a manual edit before it can be applied.", "应用移动前需要先手动修正相关文件。"),
                       systemImage: "exclamationmark.triangle")
                 DisclosureGroup(words("Technical Details", "技术详情")) { Text(details).textSelection(.enabled) }
+                    .disclosureGroupStyle(TechnicalDetailsStyle())
             }
             if let outline = preview.outline {
                 VStack(alignment: .leading, spacing: 6) {
