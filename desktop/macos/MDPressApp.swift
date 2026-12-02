@@ -212,6 +212,7 @@ private final class Workspace: ObservableObject {
     private var bookChapters: [String: ReadingPosition] = [:]
     private var bookSources: [String: String] = [:]
     private var previewNeedsRefresh = false
+    private var inlinePreviewRevision = 0
     private var readerChanges: AnyCancellable?
     private var epubChanges: AnyCancellable?
 
@@ -601,6 +602,7 @@ private final class Workspace: ObservableObject {
             self.manuscript = nil
             self.standaloneRevision += 1
             self.standalone = document
+            self.epubActions.prepareContents(for: book)
             self.epub = book
         }
     }
@@ -1333,7 +1335,7 @@ private final class Workspace: ObservableObject {
     }
 
     func toggleBookContents() {
-        if epub != nil {
+        if epub?.hasNavigableContents == true {
             epubActions.toggleContents()
         } else if canUseReader {
             showsFileSidebar = false
@@ -1455,21 +1457,41 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    private func prepareProjectBook(_ folder: FolderSession) {
+    private func refreshInlinePreview() {
+        guard previewNeedsRefresh, canUseReader, !isChangingProjectView,
+              let folder, !folder.isOpeningBook, let preview else { return }
+        prepareProjectBook(folder, refreshing: preview)
+    }
+
+    private func prepareProjectBook(_ folder: FolderSession, refreshing stalePreview: URL? = nil) {
         cancelBookPreparation()
-        folder.issue = nil
-        folder.isOpeningBook = true
+        if stalePreview == nil {
+            folder.issue = nil
+            folder.isOpeningBook = true
+        }
         let renderer = DesktopExport(executable: Self.engineURL)
         bookEngine = renderer
         bookTask = Task { [weak self, weak folder] in
             guard let self, let folder else { return }
             do {
+                if stalePreview != nil {
+                    try await Task.sleep(for: .milliseconds(180))
+                    guard inlineEdits?.token == nil, canUseReader else { return }
+                }
+                let revision = inlinePreviewRevision
                 let rendered = try await renderer.makePreview(book: folder.root)
-                guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
-                await folder.checkpoint()
-                guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
+                var installed = false
+                defer { if !installed { removePreview(rendered) } }
+                guard !Task.isCancelled, self.folder === folder else { return }
+                if stalePreview == nil { await folder.checkpoint() }
                 let index = await Task.detached(priority: .utility) { QuickOpenResult.chapters(in: rendered) }.value
-                guard !Task.isCancelled, self.folder === folder else { removePreview(rendered); return }
+                if let stalePreview {
+                    let position = await readerActions.capturePosition()
+                    guard let position, preview == stalePreview, canUseReader, inlineEdits?.token == nil,
+                          revision == inlinePreviewRevision else { return }
+                    readingPosition = position
+                }
+                guard !Task.isCancelled, self.folder === folder else { return }
                 bookSources.removeAll()
                 bookChapters.removeAll()
                 for entry in index {
@@ -1484,19 +1506,22 @@ private final class Workspace: ObservableObject {
                 if let preview { removePreview(preview) }
                 if let snapshot = folder.snapshot {
                     inlineEdits = ReaderInlineEditSession(root: folder.root, snapshot: snapshot,
-                                                          autosaveEnabled: folder.autosaveEnabled) { [weak self, weak folder] _ in
+                                                          autosaveEnabled: folder.autosaveEnabled,
+                                                          didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] _ in
                         guard let self, let folder, self.folder === folder else { return }
+                        self.inlinePreviewRevision += 1
                         self.previewNeedsRefresh = true
                         folder.refreshIndex()
                         self.resetKnowledgeMap()
                     }
                 }
                 preview = rendered
+                installed = true
                 previewNeedsRefresh = false
                 showsFileDocument = false
                 folder.isOpeningBook = false
             } catch {
-                guard !Task.isCancelled, self.folder === folder else { return }
+                guard stalePreview == nil, !Task.isCancelled, self.folder === folder else { return }
                 folder.isOpeningBook = false
                 folder.issue = words("The book outline couldn’t be loaded. You can still open the original files.",
                                      "无法加载图书目录。仍可打开原始文件。")
@@ -1550,6 +1575,7 @@ private final class Workspace: ObservableObject {
         showsKnowledgeMap = false
         showsFileDocument = false
         showsFileSidebar = false
+        readerActions.resetContents()
         standalone = nil
         epub = nil
         inlineEdits = nil
@@ -2053,6 +2079,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canChooseBook: Bool
     let canReloadManuscript: Bool
     let canUseEPUBReader: Bool
+    let canUseEPUBContents: Bool
     let canFindInStandalone: Bool
     let canExport: Bool
     let canUseReader: Bool
@@ -2250,6 +2277,7 @@ private struct WorkspaceView: View {
             canReloadManuscript: workspace.canChooseBook && !workspace.isUsingSample &&
                 (workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil),
             canUseEPUBReader: workspace.epub != nil,
+            canUseEPUBContents: workspace.epub?.hasNavigableContents == true,
             canFindInStandalone: workspace.standalone != nil,
             canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
             canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
@@ -2394,11 +2422,13 @@ private struct WorkspaceView: View {
             }
         }
         if let epub = workspace.epub {
-            ToolbarItem(placement: .navigation) {
-                Button(action: workspace.toggleBookContents) {
-                    Label(words("Table of Contents", "图书目录"), systemImage: "sidebar.left").labelStyle(.iconOnly)
+            if epub.hasNavigableContents {
+                ToolbarItem(placement: .navigation) {
+                    Button(action: workspace.toggleBookContents) {
+                        Label(words("Table of Contents", "图书目录"), systemImage: "sidebar.left").labelStyle(.iconOnly)
+                    }
+                    .help(words("Table of Contents", "图书目录"))
                 }
-                .help(words("Table of Contents", "图书目录"))
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: workspace.epubActions.previousChapter) {
@@ -2909,7 +2939,7 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
-            .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBReader != true)
+            .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBContents != true)
 
             Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
                 .keyboardShortcut("d")

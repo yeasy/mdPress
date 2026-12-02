@@ -11,10 +11,12 @@ enum ReadingZoom {
 
 @MainActor
 final class ReaderActions: ObservableObject {
+    fileprivate static let contentsMessage = "mdpressBookContents"
     weak var webView: WKWebView?
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
     var onAutomaticSave: (() -> Void)?
+    fileprivate var contentsOpen = true
 
     var hasInlineEdit: Bool { inlineEditStatus.isActive }
 
@@ -23,14 +25,18 @@ final class ReaderActions: ObservableObject {
     func finishInlineEditing() async -> Bool { await navigation?.finishInlineEditing() ?? true }
 
     func toggleContents() {
-        guard let webView else { return }
-        webView.window?.makeFirstResponder(webView)
-        webView.evaluateJavaScript("document.querySelector('.sidebar-toggle')?.click()", completionHandler: nil)
+        if let webView { webView.window?.makeFirstResponder(webView) }
+        setContents(!contentsOpen, focus: true)
     }
 
-    func closeContents() {
-        webView?.evaluateJavaScript("document.querySelector('.sidebar.open .sidebar-close')?.click()",
-                                    completionHandler: nil)
+    func closeContents() { setContents(false, focus: false) }
+    func resetContents() { contentsOpen = true }
+
+    private func setContents(_ open: Bool, focus: Bool) {
+        contentsOpen = open
+        webView?.callAsyncJavaScript("window.__mdpressSetBookContents?.(open, focus)",
+                                     arguments: ["open": open, "focus": focus], in: nil,
+                                     in: .page, completionHandler: nil)
     }
 
     func findInBook() {
@@ -110,6 +116,7 @@ struct LocalBookReader: NSViewRepresentable {
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
+    private var typography = ReaderTypographyPreferences()
 
     init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil, searchRequest: FolderSearchRequest? = nil,
          notes: [ReaderNote]? = nil,
@@ -142,6 +149,8 @@ struct LocalBookReader: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
                                                                     name: "mdpressSearchIndex")
+        configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
+                                                                    name: ReaderActions.contentsMessage)
         configuration.userContentController.addUserScript(ReaderPositionBridge.script)
         configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
         if notes != nil { configuration.userContentController.addUserScript(ReaderNoteBridge.script) }
@@ -159,11 +168,13 @@ struct LocalBookReader: NSViewRepresentable {
         let controller = view.configuration.userContentController
         controller.removeScriptMessageHandler(forName: ReaderPositionBridge.messageName, contentWorld: ReaderPositionBridge.world)
         controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
+        controller.removeScriptMessageHandler(forName: ReaderActions.contentsMessage, contentWorld: .page)
         coordinator.detach(from: view)
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
         if view.pageZoom != zoom { view.pageZoom = zoom }
+        context.coordinator.updateTypography(typography.value, in: view)
         context.coordinator.updateAppearance(appearance, accent: accent, in: view)
         context.coordinator.updateSearch(searchRequest, in: view)
         context.coordinator.updateNotes(notes, in: view)
@@ -173,6 +184,7 @@ struct LocalBookReader: NSViewRepresentable {
         private let directory: URL
         private var appearance: ReaderAppearance
         private var accent: ReaderAccent
+        private var typography: ReaderTypography?
         private weak var actions: ReaderActions?
         private let onProjectLink: ((String, String?) -> Void)?
         private let onEdit: ((ReaderEditTarget) -> Void)?
@@ -287,6 +299,12 @@ struct LocalBookReader: NSViewRepresentable {
             applyAppearance(to: view)
         }
 
+        func updateTypography(_ typography: ReaderTypography, in view: WKWebView) {
+            guard self.typography != typography else { return }
+            self.typography = typography
+            typography.apply(to: view, page: .manuscript, world: ReaderPositionBridge.world)
+        }
+
         func updateSearch(_ request: FolderSearchRequest?, in view: WKWebView) {
             guard searchRequest?.id != request?.id else { return }
             searchRequest = request
@@ -340,6 +358,7 @@ struct LocalBookReader: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard actions?.webView === webView else { return }
             applyAppearance(to: webView)
+            typography?.apply(to: webView, page: .manuscript, world: ReaderPositionBridge.world)
             let target = destination?.navigation === navigation ? destination : nil
             if target != nil { destination = nil }
             let session = UUID().uuidString
@@ -347,7 +366,6 @@ struct LocalBookReader: NSViewRepresentable {
             let inline: Any
             if let inlineEdits {
                 var settings = ReaderInlineEditBridge.labels
-                settings["replay"] = inlineEdits.renderedEdits()
                 settings["autosave"] = inlineEdits.autosaveEnabled
                 inline = settings
             } else if offersSampleCopy {
@@ -436,6 +454,16 @@ struct LocalBookReader: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                    replyHandler: @escaping (Any?, String?) -> Void) {
+            if message.name == ReaderActions.contentsMessage {
+                guard message.frameInfo.isMainFrame, let page = message.frameInfo.request.url, contains(page),
+                      let actions, actions.webView === message.webView else {
+                    replyHandler(nil, "Book contents are available to the current book only")
+                    return
+                }
+                if let open = message.body as? Bool { actions.contentsOpen = open }
+                replyHandler(actions.contentsOpen, nil)
+                return
+            }
             let index = directory.appendingPathComponent("search-index.json")
             guard message.frameInfo.isMainFrame, let page = message.frameInfo.request.url,
                   contains(page), contains(index) else {
@@ -624,8 +652,8 @@ struct LocalBookReader: NSViewRepresentable {
         private func closeInline(keepingDraft: Bool) -> Bool {
             guard let inlineEdits, let token = inlineEdits.token else { return true }
             do {
-                let text = try inlineEdits.close(keepingDraft: keepingDraft)
-                updateInlinePage(token: token, message: "", issue: false, text: text, close: true)
+                try inlineEdits.close(keepingDraft: keepingDraft)
+                updateInlinePage(token: token, message: "", issue: false, close: true)
                 clearInline()
                 return true
             } catch {
@@ -635,7 +663,7 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         private func preserveInlineDraft() {
-            _ = try? inlineEdits?.close(keepingDraft: true)
+            try? inlineEdits?.close(keepingDraft: true)
             clearInline()
         }
 
@@ -654,13 +682,12 @@ struct LocalBookReader: NSViewRepresentable {
             actions?.inlineEditStatus = ReaderInlineEditStatus(isActive: true, hasPending: pending || !inlineValid,
                                                               isComposing: inlineComposing, issue: issue)
             let message = issue ?? (pending ? words("Unsaved", "未保存") : words("Saved", "已保存"))
-            updateInlinePage(token: token, message: message, issue: issue != nil, text: nil, close: false)
+            updateInlinePage(token: token, message: message, issue: issue != nil, close: false)
         }
 
-        private func updateInlinePage(token: String, message: String, issue: Bool, text: String?, close: Bool) {
-            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineUpdate?.(token, message, issue, text, close)",
-                                                arguments: ["token": token, "message": message, "issue": issue,
-                                                            "text": text as Any? ?? NSNull(), "close": close],
+        private func updateInlinePage(token: String, message: String, issue: Bool, close: Bool) {
+            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineUpdate?.(token, message, issue, close)",
+                                                arguments: ["token": token, "message": message, "issue": issue, "close": close],
                                                 in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
         }
 
@@ -751,6 +778,7 @@ struct ReaderSettings: View {
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
+    private var typography = ReaderTypographyPreferences()
     @AppStorage("resumeLastBook") private var resumeLastBook = true
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
@@ -820,7 +848,32 @@ struct ReaderSettings: View {
         }
     }
 
+    @ViewBuilder
     private var reading: some View {
+        Section(words("Typography", "阅读排版")) {
+            Picker(words("Font", "字体"), selection: typography.$family) {
+                Text(words("System Font", "系统字体")).tag("")
+                Divider()
+                let families = NSFontManager.shared.availableFontFamilies.sorted {
+                    $0.localizedStandardCompare($1) == .orderedAscending
+                }
+                if !typography.family.isEmpty && !families.contains(typography.family) {
+                    Text(typography.family).tag(typography.family)
+                }
+                ForEach(families, id: \.self) { Text($0).tag($0) }
+            }
+            Picker(words("Font Size", "字号"), selection: typography.$size) {
+                ForEach(ReaderTypography.sizes, id: \.self) { size in
+                    Text("\(size) pt").tag(size)
+                }
+            }
+            Picker(words("Line Spacing", "行距"), selection: typography.$lineHeight) {
+                ForEach(ReaderTypography.lineHeights, id: \.self) { height in
+                    Text(height.formatted(.number.precision(.fractionLength(1))) + "×").tag(height)
+                }
+            }
+            typographyPreview
+        }
         Section {
             Picker(words("Appearance", "外观"), selection: $appearance) {
                 ForEach(ReaderAppearance.allCases, id: \.self) { mode in
@@ -838,6 +891,21 @@ struct ReaderSettings: View {
                 }
             }
         }
+    }
+
+    private var typographyPreview: some View {
+        let style = typography.value
+        let font = style.font
+        let spacing = max(0, CGFloat(style.size) * style.lineHeight - (font.ascender - font.descender + font.leading))
+        return Text(words("Every book begins with a page.\nTake a moment to make it your own.",
+                          "每一本书，都从第一页开始。\n用你喜欢的方式，慢慢读下去。"))
+            .font(.custom(font.fontName, fixedSize: CGFloat(style.size)))
+            .lineSpacing(spacing)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(.background, in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityLabel(words("Reading appearance preview", "阅读排版预览"))
     }
 
     private var export: some View {

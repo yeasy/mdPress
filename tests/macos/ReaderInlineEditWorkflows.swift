@@ -22,55 +22,53 @@ struct ReaderInlineEditWorkflows {
         let snapshot = try FolderProjectSnapshot.scan(in: root)
         let recovery = MarkdownDraftRecovery(root: root, storage: storage)
         var saved: [String] = []
-        let session = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage) {
+        var finishes = 0
+        let session = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
+                                              didFinish: { finishes += 1 }) {
             saved.append($0)
         }
         let revision = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
-        func request(_ original: String, options: NSString.CompareOptions = [], visible: String? = nil) -> ReaderInlineEditRequest {
+        func request(_ original: String, options: NSString.CompareOptions = []) -> ReaderInlineEditRequest {
             let range = (source as NSString).range(of: original, options: options)
             require(range.location != NSNotFound, "fixture source range")
             return ReaderInlineEditRequest([
                 "token": UUID().uuidString, "source": chapter,
-                "marker": "\(revision):\(range.location):\(range.length)", "blockText": visible ?? original,
+                "marker": "\(revision):\(range.location):\(range.length)",
             ])!
         }
 
-        let unsafe = request("Bold words", visible: "Inexact rendering")
-        do {
-            _ = try session.begin(unsafe)
-            fatalError("the displayed text must match the exact source")
-        } catch ReaderInlineEditSession.Issue.unavailable { }
-
         let second = request("Repeat this.", options: .backwards)
-        try require(session.begin(second) == second.text, "begin on the second matching block")
+        try require(session.begin(second) == "Repeat this.", "begin on the second matching block")
         let punctuation = "编辑过的普通文字 (A/B) - one, two: done!"
         try session.update(punctuation, token: second.token)
         try session.save()
-        try require(session.close(keepingDraft: false) == punctuation, "render saved text")
+        try session.close(keepingDraft: false)
         let afterSecond = source.replacingOccurrences(of: "\n\nRepeat this.\n\n**", with: "\n\n\(punctuation)\n\n**")
         try require(Data(contentsOf: file) == encoded(afterSecond), "precisely replace the second match and preserve BOM and CRLF")
-        require(session.renderedEdits()[chapter]?[second.marker] == punctuation, "replay committed passage on chapter reopen")
 
         let first = request("Repeat this.")
         _ = try session.begin(first)
-        try session.update("1. Keep [this] as text, **please**.", token: first.token)
+        let list = "1. Keep [this](https://example.org) as a **list**.\n2. Next item."
+        try session.update(list, token: first.token)
         try session.save()
-        _ = try session.close(keepingDraft: false)
-        let afterFirst = afterSecond.replacingOccurrences(of: "Repeat this.", with: #"1\. Keep \[this\] as text, \*\*please\*\*."#)
-        try require(Data(contentsOf: file) == encoded(afterFirst), "preserve ordinary punctuation and escape structural Markdown")
+        try session.close(keepingDraft: false)
+        let afterFirst = afterSecond.replacingOccurrences(of: "Repeat this.", with: list)
+        try require(Data(contentsOf: file) == encoded(afterFirst), "save Markdown syntax and newlines unchanged")
 
-        let rich = request("Bold words")
-        _ = try session.begin(rich)
-        try session.update("新的粗体", token: rich.token)
+        let rich = request("**Bold words** and [site](https://example.com).")
+        try require(session.begin(rich) == "**Bold words** and [site](https://example.com).",
+                    "open the complete Markdown block even after preceding ranges shift")
+        let changed = "_新的强调_ and [new site](https://example.org)."
+        try session.update(changed, token: rich.token)
         try session.save()
-        _ = try session.close(keepingDraft: false)
-        let afterRich = afterFirst.replacingOccurrences(of: "Bold words", with: "新的粗体")
-        try require(Data(contentsOf: file) == encoded(afterRich), "apply shifted ranges while preserving emphasis and links")
-        require(saved == [chapter, chapter, chapter], "notify disk writes only after commit")
+        try session.close(keepingDraft: false)
+        let afterRich = afterFirst.replacingOccurrences(of: "**Bold words** and [site](https://example.com).", with: changed)
+        try require(Data(contentsOf: file) == encoded(afterRich), "write the edited syntax")
+        require(saved == [chapter, chapter, chapter] && finishes == 3, "report disk writes and closed editors")
 
-        let replay = request("Bold words", visible: "新的粗体")
-        _ = try session.begin(replay)
-        try session.update("草稿仍在", token: replay.token)
+        let replay = request("**Bold words** and [site](https://example.com).")
+        try require(session.begin(replay) == changed, "return saved source while the preview is still rendering")
+        try session.update("**草稿仍在**", token: replay.token)
         try encoded(afterRich + "External change\n").write(to: file, options: .atomic)
         do {
             try session.save()
@@ -78,7 +76,7 @@ struct ReaderInlineEditWorkflows {
         } catch ReaderInlineEditSession.Issue.changed { }
         try require(Data(contentsOf: file) == encoded(afterRich + "External change\n"), "leave the external edit on disk")
         require(recovery.load(chapter)?.liveText.contains("**草稿仍在**") == true, "keep the unsaved draft for explicit recovery")
-        _ = try session.close(keepingDraft: true)
+        try session.close(keepingDraft: true)
         do {
             _ = try session.begin(first)
             fatalError("an existing source draft must stop a new inline editor")
@@ -97,7 +95,7 @@ struct ReaderInlineEditWorkflows {
         defer { window.contentView = nil }
         view.loadHTMLString("""
             <main id="main-content"><article data-reader-source="chapter.md"></article>
-            <p><span data-mdpress-inline="test">文字 🚀 </span><strong>Tokenizer</strong></p>
+            <p data-mdpress-inline="test">文字 🚀 <strong>Tokenizer</strong> and <a href="#following">a link</a>.</p>
             <p id="following">The next paragraph stays in place.</p></main>
             """, baseURL: nil)
         for _ in 0..<120 {
@@ -105,50 +103,50 @@ struct ReaderInlineEditWorkflows {
             try await Task.sleep(for: .milliseconds(50))
         }
         var labels = ReaderInlineEditBridge.labels
-        labels["replay"] = [:] as [String: String]
         labels["autosave"] = true
         let result: Any? = try await view.callAsyncJavaScript("""
             const block = document.querySelector("[data-mdpress-inline]");
             const next = document.querySelector("strong");
-            const original = block.firstChild.data;
-            const previousBounds = next.getBoundingClientRect();
+            const original = block.innerHTML;
+            const markdown = "文字 🚀 **Tokenizer** and [a link](#following).";
             const following = document.querySelector("#following");
             const originalTop = following.getBoundingClientRect().top;
-            const originalText = document.querySelector("main").textContent;
             window.__mdpressConfigureInline(labels);
-            window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 3, null);
-            if (!window.__mdpressOpenInline("edit-1", original)) return "not editable";
+            window.__mdpressInlineChoose(block, next.firstChild, {source: "chapter.md"}, 3, null);
+            if (!window.__mdpressOpenInline("edit-1", markdown)) return "not editable";
             const field = document.activeElement;
-            if (field.contentEditable !== "plaintext-only" || getSelection().anchorOffset !== 3) return "wrong caret";
-            const bounds = next.getBoundingClientRect();
-            if (bounds.x !== previousBounds.x || bounds.y !== previousBounds.y) return "surrounding text moved";
-            if (window.__mdpressInlineSnapshot().value !== original) return "lost trailing source space";
+            if (field.tagName !== "TEXTAREA" || field.selectionStart !== markdown.indexOf("Tokenizer") + 3) return "wrong caret";
+            if (field.value !== markdown || window.__mdpressInlineSnapshot().value !== markdown) return "missing raw Markdown";
+            const editingTop = following.getBoundingClientRect().top;
             const tools = document.querySelector(".mdpress-inline-controls");
             if (getComputedStyle(tools).display !== "none") return "visible toolbar during autosave";
+            const plainEnter = new KeyboardEvent("keydown", {key: "Enter", cancelable: true});
+            if (!field.dispatchEvent(plainEnter)) return "Return cannot insert a newline";
+            const commandEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
+            if (field.dispatchEvent(commandEnter)) return "Command-Return did not finish editing";
             field.dispatchEvent(new CompositionEvent("compositionstart"));
-            const enter = new KeyboardEvent("keydown", {key: "Enter", cancelable: true});
-            if (!field.dispatchEvent(enter) || !window.__mdpressInlineSnapshot().composing) return "IME interrupted";
-            window.__mdpressInlineUpdate("edit-1", "Conflict", true, null, false);
+            const composingEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
+            if (!field.dispatchEvent(composingEnter) || !window.__mdpressInlineSnapshot().composing) return "IME interrupted";
+            window.__mdpressInlineUpdate("edit-1", "Conflict", true, false);
             if (tools.hidden || !tools.textContent.includes("Conflict")) return "hidden error";
             const toolbarBounds = tools.getBoundingClientRect();
             if (toolbarBounds.top < 0 || toolbarBounds.bottom > innerHeight ||
                 toolbarBounds.left < 0 || toolbarBounds.right > innerWidth) return "toolbar outside viewport";
-            if (following.getBoundingClientRect().top !== originalTop) return "error moved following paragraph";
-            if (document.querySelector("main").textContent !== originalText) return "error in reading text";
+            if (following.getBoundingClientRect().top !== editingTop) return "error moved following paragraph";
             if (document.activeElement !== field) return "error stole focus";
-            window.__mdpressInlineUpdate("edit-1", "", false, null, false);
+            window.__mdpressInlineUpdate("edit-1", "", false, false);
             window.__mdpressInlineAutosave(false);
             if (tools.hidden) return "missing manual save";
-            if (following.getBoundingClientRect().top !== originalTop) return "save actions moved following paragraph";
-            window.__mdpressInlineUpdate("edit-1", "", false, original, true);
+            if (following.getBoundingClientRect().top !== editingTop) return "save actions moved following paragraph";
+            window.__mdpressInlineUpdate("edit-1", "", false, true);
             if (tools.isConnected || following.getBoundingClientRect().top !== originalTop) return "toolbar remained after editing";
-            if (block.firstChild.data !== original || next.textContent !== "Tokenizer") return "damaged markup";
+            if (block.innerHTML !== original || next.textContent !== "Tokenizer") return "damaged markup";
             window.__mdpressConfigureInline(sample);
             if (document.querySelector("#mdpress-inline-notice")) return "sample prompt appeared before a click";
             window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 3, null);
             const notice = document.querySelector("#mdpress-inline-notice");
             if (!notice?.textContent.includes(sample.open)) return "sample copy prompt is missing";
-            if (window.__mdpressOpenInline("edit-2", original) || document.querySelector("[contenteditable]")) return "sample is editable";
+            if (window.__mdpressOpenInline("edit-2", markdown) || document.querySelector("textarea")) return "sample is editable";
             if (following.getBoundingClientRect().top !== originalTop) return "sample copy prompt moved the page";
             notice.querySelector("button").click();
             return document.querySelector("#mdpress-inline-notice") ? "sample prompt remained open" : "OK";

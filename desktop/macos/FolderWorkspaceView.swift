@@ -8,7 +8,7 @@ struct FolderWorkspaceView: View {
     @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
-    @SceneStorage("showsMarkdownOutline") private var showsOutline = false
+    @SceneStorage("showsMarkdownOutline") private var showsOutline = true
 
     init(folder: FolderSession, createManuscript: @escaping () -> Void) {
         self.folder = folder
@@ -58,7 +58,7 @@ struct FolderWorkspaceView: View {
                     }
                 }
                 .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
-                if showsOutline, folder.markdownDraft != nil {
+                if showsOutline, folder.markdownDraft != nil, hasNavigableOutline {
                     MarkdownOutlineView(outline: currentOutline, jump: jumpToHeading)
                         .frame(minWidth: 145, idealWidth: 198, maxWidth: 290)
                         .frame(maxHeight: .infinity)
@@ -276,6 +276,11 @@ struct FolderWorkspaceView: View {
         return outline?.documentID == folder.selected?.id ? outline : nil
     }
 
+    private var hasNavigableOutline: Bool {
+        guard let headings = currentOutline?.headings else { return false }
+        return headings.count > 1 || headings.contains { $0.level > 1 }
+    }
+
     private func jumpToHeading(_ heading: MarkdownOutline.Heading) {
         guard !folder.isComposingMarkdown, currentOutline?.headings.contains(where: { $0 == heading }) == true else { return }
         if folder.usesNativeMarkdownEditor { nativeOutline.jump(to: heading) }
@@ -295,7 +300,7 @@ struct FolderWorkspaceView: View {
             .help(hasSelection ? words("Polish the selected text with AI", "用 AI 润色选中文本")
                   : words("Select text to polish with AI", "选择要用 AI 润色的文本"))
             .disabled(!hasSelection)
-            outlineToggle
+            if hasNavigableOutline { outlineToggle }
 
             Button(action: toggleEditingMode) {
                 Label(editingModeAction, systemImage: folder.showsMarkdownSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
@@ -310,7 +315,7 @@ struct FolderWorkspaceView: View {
 
     private var compactEditorControls: some View {
         HStack(spacing: 8) {
-            outlineToggle
+            if hasNavigableOutline { outlineToggle }
             Menu {
                 Button(editingModeAction, action: toggleEditingMode)
                 Divider()

@@ -229,7 +229,9 @@ func TestReadingPreviewEmitsExactSourceRanges(t *testing.T) {
 	root := t.TempDir()
 	const chapter = "---\ntitle: Hidden metadata\n---\n# 第一章 🚀\n\nRepeated sentence.\n\n" +
 		"Here is $x^2$ first. **Bold words** and [a link](https://example.com) follow.\n\n" +
-		"- List item\n\nRepeated sentence.\n"
+		"- List item\n\nRepeated sentence.\n\nSetext header\n---\n\n" +
+		"> A quotation with `code`.\n\nA multiline paragraph\nwith **Markdown**.\n\n" +
+		"```go\nfmt.Println(1)\n```\n\n| Header | Value |\n| --- | --- |\n| A | B |\n"
 	writeTestFile(t, filepath.Join(root, "book.yaml"), "book:\n  title: Manual\nchapters:\n  - file: guide.md\n")
 	writeTestFile(t, filepath.Join(root, "guide.md"), "\ufeff"+strings.ReplaceAll(chapter, "\n", "\r\n"))
 	preview := filepath.Join(root, "preview")
@@ -241,9 +243,13 @@ func TestReadingPreviewEmitsExactSourceRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pattern := regexp.MustCompile(`data-mdpress-inline="([a-f0-9]{64}):([0-9]+):([0-9]+)">([^<]+)`)
+	pattern := regexp.MustCompile(`data-mdpress-inline="([a-f0-9]{64}):([0-9]+):([0-9]+)">`)
 	matches := pattern.FindAllStringSubmatch(string(data), -1)
-	want := []string{"第一章 🚀", "Repeated sentence.", "Bold words", " and ", " follow.", "List item", "Repeated sentence."}
+	want := []string{
+		"# 第一章 🚀", "Repeated sentence.", "Here is $x^2$ first. **Bold words** and [a link](https://example.com) follow.",
+		"- List item", "Repeated sentence.", "Setext header\n---", "> A quotation with `code`.", "A multiline paragraph\nwith **Markdown**.",
+		"```go\nfmt.Println(1)\n```", "| Header | Value |\n| --- | --- |\n| A | B |",
+	}
 	if len(matches) != len(want) {
 		t.Fatalf("range markers = %v, want editable text %v", matches, want)
 	}
@@ -254,7 +260,7 @@ func TestReadingPreviewEmitsExactSourceRanges(t *testing.T) {
 		start, _ := strconv.Atoi(match[2])
 		length, _ := strconv.Atoi(match[3])
 		end := start + length
-		if start < lastEnd || end > len(source) || match[1] != revision || match[4] != want[i] || string(utf16.Decode(source[start:end])) != want[i] {
+		if start < lastEnd || end > len(source) || match[1] != revision || string(utf16.Decode(source[start:end])) != want[i] {
 			t.Fatalf("marker %d = %v for %q", i, match, want[i])
 		}
 		lastEnd = end

@@ -225,8 +225,8 @@ struct ReadingWorkflows {
         _ = NSApplication.shared
         let page = ReadingTestPage()
         page.web.loadHTMLString("""
-        <!doctype html><html><head><meta charset="utf-8"></head><body>
-        <main id="main-content"><span hidden data-reader-chapter="river.html" data-reader-source="river.md" data-reader-title="Rivers"></span>
+        <!doctype html><html><head><meta charset="utf-8"></head><body data-reading-preview>
+        <main id="main-content" class="content"><span hidden data-reader-chapter="river.html" data-reader-source="river.md" data-reader-title="Rivers"></span>
         <h1 id="rivers">Rivers</h1><p id="a">A <em>quiet</em> river flows by the park.</p>
         <p id="b">A different quiet river runs upstream.</p></main>
         </body></html>
@@ -234,6 +234,20 @@ struct ReadingWorkflows {
         let deadline = ContinuousClock.now + .seconds(10)
         while !page.loaded && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         precondition(page.loaded)
+        ReaderTypography(family: "Georgia", size: 24, lineHeight: 2)
+            .apply(to: page.web, page: .manuscript, world: ReaderPositionBridge.world)
+        let typography = try await page.evaluate("""
+        const style = getComputedStyle(document.querySelector("#a"));
+        return style.fontFamily.includes("Georgia") && style.fontSize === "24px" && style.lineHeight === "48px";
+        """)
+        precondition(typography as? Bool == true)
+        ReaderTypography(family: "", size: 17, lineHeight: 1.8)
+            .apply(to: page.web, page: .manuscript, world: ReaderPositionBridge.world)
+        let reset = try await page.evaluate("""
+        const style = getComputedStyle(document.querySelector("#a"));
+        return !style.fontFamily.includes("Georgia") && style.fontSize === "17px" && document.head.querySelectorAll("style").length === 1;
+        """)
+        precondition(reset as? Bool == true)
         let captured = try await page.evaluate("""
         window.__mdpressStartPosition("smoke", null, null);
         const p = document.querySelector("#a"), selection = window.getSelection(), range = document.createRange();

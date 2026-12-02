@@ -16,13 +16,6 @@ enum ReaderInlineEditBridge {
                 if (position) window.webkit.messageHandlers.mdpressReadingPosition.postMessage({ ...position, ...values });
             }
 
-            function plainNode(block) {
-                const children = Array.from(block.childNodes).filter(node =>
-                    !(node.nodeType === Node.TEXT_NODE && !node.data.trim())
-                    && !node.classList?.contains("header-anchor"));
-                return children.length === 1 && children[0].nodeType === Node.TEXT_NODE ? children[0] : null;
-            }
-
             function control(text, action) {
                 const button = document.createElement("button");
                 button.type = "button";
@@ -31,14 +24,9 @@ enum ReaderInlineEditBridge {
                 return button;
             }
 
-            function fieldValue(text) {
-                // Keep source spaces at the edges of inline runs next to emphasis or links.
-                return text.childElementCount ? text.innerText : text.textContent;
-            }
-
             function send(action, field = editor) {
                 if (!field || field.composing) return;
-                post({ inlineEvent: { token: field.token, action, value: fieldValue(field.text) } });
+                post({ inlineEvent: { token: field.token, action, value: field.text.value } });
             }
 
             function dismissNotice() {
@@ -51,11 +39,22 @@ enum ReaderInlineEditBridge {
                 const style = document.createElement("style");
                 style.id = "mdpress-inline-style";
                 style.textContent = `
-                    .mdpress-inline-text:focus {
-                        outline: none;
-                        text-decoration: underline dotted var(--color-accent, AccentColor);
-                        text-underline-offset: .22em;
+                    .mdpress-inline-edit { display: block; }
+                    #main-content .mdpress-inline-hidden { display: none; }
+                    .mdpress-inline-text {
+                        display: block;
+                        width: 100%;
+                        box-sizing: border-box;
+                        resize: none;
+                        padding: .35em .5em;
+                        border: 1px solid var(--color-border, GrayText);
+                        border-radius: .35em;
+                        background: var(--color-bg, Canvas);
+                        color: inherit;
+                        font: 400 min(1em, 1.0625rem)/1.55 ui-monospace, monospace;
+                        field-sizing: content;
                     }
+                    .mdpress-inline-text:focus { outline: 1px solid var(--color-accent, AccentColor); }
                     .mdpress-inline-panel {
                         position: fixed;
                         z-index: 1300;
@@ -151,18 +150,7 @@ enum ReaderInlineEditBridge {
                 return true;
             }
 
-            window.__mdpressConfigureInline = value => {
-                settings = value;
-                if (!settings) return;
-                const source = document.querySelector("#main-content > [data-reader-source]")?.dataset.readerSource;
-                const updates = settings.replay?.[source];
-                if (!updates) return;
-                for (const block of document.querySelectorAll("#main-content [data-mdpress-inline]")) {
-                    const replacement = updates[block.dataset.mdpressInline];
-                    const node = plainNode(block);
-                    if (typeof replacement === "string" && node) node.data = replacement;
-                }
-            };
+            window.__mdpressConfigureInline = value => { settings = value; };
 
             window.__mdpressInlineChoose = (clickedBlock, node, edit, offset, position) => {
                 if (!settings) return false;
@@ -182,10 +170,8 @@ enum ReaderInlineEditBridge {
                 const token = "edit-" + (++nextToken);
                 candidate = { token, block: block ?? clickedBlock, node, offset, edit };
                 if (settings.sampleMessage) return showNotice(settings.sampleMessage);
-                if (!block || node !== plainNode(block) || !node.data.trim()) {
-                    return showNotice(settings.unsupported);
-                }
-                post({ inlineRequest: { token, source: edit.source, marker: block.dataset.mdpressInline, blockText: node.data },
+                if (!block || !block.contains(node)) return true;
+                post({ inlineRequest: { token, source: edit.source, marker: block.dataset.mdpressInline },
                        inlineFallback: edit }, position);
                 return true;
             };
@@ -216,19 +202,20 @@ enum ReaderInlineEditBridge {
 
             window.__mdpressOpenInline = (token, value) => {
                 if (settings?.sampleMessage || editor || candidate?.token !== token || !candidate.node.isConnected ||
-                    candidate.node !== plainNode(candidate.block)) return false;
+                    !candidate.block.contains(candidate.node)) return false;
                 introduceStyle();
-                const { node, offset } = candidate;
+                const { block, node, offset } = candidate;
+                const rendered = document.createDocumentFragment();
                 const wrapper = document.createElement("span");
                 wrapper.className = "mdpress-inline-edit";
-                wrapper.dataset.savedText = value;
-                const text = document.createElement("span");
+                wrapper.dataset.savedText = block.textContent;
+                const text = document.createElement("textarea");
                 text.className = "mdpress-inline-text";
-                text.contentEditable = "plaintext-only";
-                text.textContent = value;
-                text.setAttribute("role", "textbox");
+                text.value = value;
+                text.rows = Math.min(12, value.split("\n").length);
+                text.spellcheck = false;
                 text.setAttribute("aria-label", settings.label);
-                text.setAttribute("aria-keyshortcuts", "Enter Escape Meta+S");
+                text.setAttribute("aria-keyshortcuts", "Meta+Enter Escape Meta+S");
                 const tools = document.createElement("div");
                 tools.className = "mdpress-inline-panel mdpress-inline-controls";
                 tools.id = "mdpress-inline-controls";
@@ -238,13 +225,22 @@ enum ReaderInlineEditBridge {
                 tools.setAttribute("aria-label", settings.label);
                 const status = document.createElement("span");
                 status.setAttribute("role", "status");
-                const field = { token, node, wrapper, text, tools, status, composing: false };
+                const field = { token, block, rendered, wrapper, text, tools, status, composing: false };
                 field.fallback = control(settings.open, () => send("transfer", field));
                 field.fallback.hidden = true;
                 field.done = control("", () => send("done", field));
                 tools.append(field.done, control(settings.cancel, () => send("cancel", field)), field.fallback, status);
                 wrapper.append(text);
-                node.replaceWith(wrapper);
+                const nodeStart = value.indexOf(node.data);
+                const caret = nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
+                    ? nodeStart + offset : Math.min(offset, value.length);
+                if (block.matches("table")) {
+                    block.classList.add("mdpress-inline-hidden");
+                    block.before(wrapper);
+                } else {
+                    while (block.firstChild) rendered.append(block.firstChild);
+                    block.append(wrapper);
+                }
                 document.body.append(tools);
                 editor = field;
                 updateControls();
@@ -263,6 +259,7 @@ enum ReaderInlineEditBridge {
                     if (shouldFinish(event.relatedTarget)) send("done", field);
                 });
                 text.addEventListener("input", event => {
+                    text.rows = Math.min(12, text.value.split("\n").length);
                     if (!event.isComposing) send("input", field);
                 });
                 text.addEventListener("keydown", event => {
@@ -271,7 +268,7 @@ enum ReaderInlineEditBridge {
                         event.preventDefault(); event.stopPropagation(); send("save", field);
                     } else if (event.key === "Escape") {
                         event.preventDefault(); event.stopPropagation(); send("cancel", field);
-                    } else if (event.key === "Enter" && !event.shiftKey) {
+                    } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                         event.preventDefault(); event.stopPropagation(); send("done", field);
                     } else if (event.key === "Tab" && !event.shiftKey && !tools.hidden) {
                         event.preventDefault();
@@ -279,17 +276,16 @@ enum ReaderInlineEditBridge {
                     }
                 });
                 text.focus({ preventScroll: true });
-                window.getSelection().collapse(text.firstChild, Math.min(offset, value.length));
+                text.setSelectionRange(caret, caret);
                 return true;
             };
 
             window.__mdpressInlineSnapshot = () => editor ? {
-                token: editor.token, value: fieldValue(editor.text), composing: editor.composing
+                token: editor.token, value: editor.text.value, composing: editor.composing
             } : null;
 
-            window.__mdpressInlineUpdate = (token, message, failed, savedText, close) => {
+            window.__mdpressInlineUpdate = (token, message, failed, close) => {
                 if (editor?.token !== token) return false;
-                if (typeof savedText === "string") editor.wrapper.dataset.savedText = savedText;
                 if (!close) {
                     editor.status.textContent = message;
                     editor.fallback.hidden = !failed;
@@ -301,8 +297,8 @@ enum ReaderInlineEditBridge {
                 editor = undefined;
                 candidate = undefined;
                 const y = window.scrollY;
-                field.node.data = savedText;
-                field.wrapper.replaceWith(field.node);
+                field.wrapper.replaceWith(field.rendered);
+                field.block.classList.remove("mdpress-inline-hidden");
                 field.tools.remove();
                 if (window.scrollY !== y) window.scrollTo({ top: y, behavior: "instant" });
                 return true;
@@ -317,13 +313,12 @@ enum ReaderInlineEditBridge {
 
     static var labels: [String: Any] {
         [
-            "label": words("Edit text in this block", "编辑此处文字"),
+            "label": words("Edit Markdown in this block", "编辑此处 Markdown"),
             "open": words("Open Markdown Editor", "打开 Markdown 编辑器"),
             "dismiss": words("Dismiss", "关闭提示"),
             "done": words("Done", "完成"),
             "save": words("Save and Close", "保存并关闭"),
             "cancel": words("Cancel", "取消"),
-            "unsupported": ReaderInlineEditSession.Issue.unavailable.localizedDescription,
         ]
     }
 

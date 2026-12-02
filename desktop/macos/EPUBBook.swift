@@ -58,6 +58,11 @@ final class EPUBBook {
     private let directory: URL
     private let resources: [String: String]
 
+    var hasNavigableContents: Bool {
+        let links = contents.filter { $0.path != nil }
+        return links.count > 1 || links.first?.fragment != nil
+    }
+
     private init(source: URL, directory: URL, package: Package, networkRules: WKContentRuleList) {
         self.source = source
         self.directory = directory

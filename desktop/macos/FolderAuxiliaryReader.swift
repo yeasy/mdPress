@@ -139,6 +139,7 @@ struct FolderTextReader: NSViewRepresentable {
     let searchRequest: FolderSearchRequest?
     let onPositionChange: (Double) -> Void
     var actions: FolderTextActions? = nil
+    private var typography = ReaderTypographyPreferences()
 
     nonisolated static func read(_ url: URL) throws -> String? {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -172,7 +173,6 @@ struct FolderTextReader: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainerInset = NSSize(width: 26, height: 22)
-        textView.font = .systemFont(ofSize: 15)
         textView.textColor = .labelColor
         textView.drawsBackground = false
         textView.string = text
@@ -183,6 +183,7 @@ struct FolderTextReader: NSViewRepresentable {
         scroll.documentView = textView
 
         let coordinator = context.coordinator
+        coordinator.updateTypography(typography.value, in: scroll)
         scroll.onLayout = { [weak coordinator, weak scroll] in
             if let scroll { coordinator?.connect(to: scroll) }
         }
@@ -191,6 +192,7 @@ struct FolderTextReader: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.onPositionChange = onPositionChange
+        context.coordinator.updateTypography(typography.value, in: view)
         context.coordinator.updateSearch(searchRequest)
     }
 
@@ -206,6 +208,7 @@ struct FolderTextReader: NSViewRepresentable {
         private var searchRequest: FolderSearchRequest?
         private weak var scroll: NSScrollView?
         private var previousOffset: CGFloat = 0
+        private var typography: ReaderTypography?
 
         init(position: Double?, searchRequest: FolderSearchRequest?, onPositionChange: @escaping (Double) -> Void) {
             startingPosition = position
@@ -238,6 +241,18 @@ struct FolderTextReader: NSViewRepresentable {
             guard searchRequest?.id != request?.id else { return }
             searchRequest = request
             revealSearchResult()
+        }
+
+        func updateTypography(_ typography: ReaderTypography, in scroll: NSScrollView) {
+            guard self.typography != typography, let view = scroll.documentView as? NSTextView,
+                  let storage = view.textStorage else { return }
+            self.typography = typography
+            let font = typography.font
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.minimumLineHeight = CGFloat(typography.size) * typography.lineHeight
+            view.font = font
+            view.defaultParagraphStyle = paragraph
+            storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
         }
 
         private func revealSearchResult() {

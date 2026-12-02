@@ -28,6 +28,11 @@ struct EPUBReaderWorkflows {
         let book = try await EPUBBook.open(source, executable: executable)
         try check(!book.title.isEmpty, "sample package title is missing")
         try check(book.chapters.count > 1 && book.contents.count > 1, "sample spine or table of contents is missing")
+        let actions = EPUBReaderActions()
+        actions.prepareContents(for: book)
+        try check(actions.contentsVisible, "navigable EPUB contents should open by default")
+        actions.toggleContents()
+        try check(!actions.contentsVisible, "the reader should still be able to hide EPUB contents")
         let chapter = book.chapters[1].path
         guard let chapterURL = book.url(for: chapter),
               let document = book.resource(for: chapterURL) else {

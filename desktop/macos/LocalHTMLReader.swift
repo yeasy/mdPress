@@ -65,6 +65,7 @@ struct LocalHTMLReader: NSViewRepresentable {
     let actions: LocalHTMLActions
     let position: LocalHTMLPosition?
     let onPositionChange: (LocalHTMLPosition) -> Void
+    private var typography = ReaderTypographyPreferences()
 
     func makeCoordinator() -> Navigation {
         Navigation(document: document, actions: actions, position: position, onPositionChange: onPositionChange)
@@ -83,7 +84,9 @@ struct LocalHTMLReader: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.updateTypography(typography.value, in: view)
+    }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "position", contentWorld: Navigation.world)
@@ -128,6 +131,7 @@ struct LocalHTMLReader: NSViewRepresentable {
 
     @MainActor
     final class Navigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        private var typography: ReaderTypography?
         static let world = WKContentWorld.world(name: "mdpress-local-html-position")
         private static var restrictionTask: Task<WKContentRuleList?, Never>?
         static let scrollScript = WKUserScript(source: """
@@ -256,6 +260,7 @@ struct LocalHTMLReader: NSViewRepresentable {
         }
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            typography?.apply(to: view, page: .document, world: Self.world)
             actions?.update(in: view)
             guard let page = view.url else { return }
             if let saved = startingPosition, saved.page == page, (0...1).contains(saved.fraction) {
@@ -268,6 +273,12 @@ struct LocalHTMLReader: NSViewRepresentable {
                 remember(LocalHTMLPosition(page: page, fraction: 0))
             }
             startingPosition = nil
+        }
+
+        func updateTypography(_ typography: ReaderTypography, in view: WKWebView) {
+            guard self.typography != typography else { return }
+            self.typography = typography
+            typography.apply(to: view, page: .document, world: Self.world)
         }
 
         func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

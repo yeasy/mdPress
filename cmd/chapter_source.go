@@ -56,7 +56,7 @@ func newChapterParserWithReaderRanges(cfg *config.BookConfig, thm *theme.Theme, 
 	cacheKey := parserVariantKey(cfg, codeTheme)
 	if readerRanges {
 		options = append(options, markdown.WithReaderEditRanges())
-		cacheKey += "|reader-ranges-v3"
+		cacheKey += "|reader-ranges-v4"
 	}
 	return &chapterParser{
 		cfg:      cfg,

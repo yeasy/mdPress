@@ -18,6 +18,7 @@ final class EPUBReaderActions: ObservableObject {
 
     func previousChapter() { navigation?.step(-1) }
     func nextChapter() { navigation?.step(1) }
+    func prepareContents(for book: EPUBBook?) { contentsVisible = book?.hasNavigableContents == true }
     func toggleContents() { contentsVisible.toggle() }
     func findInBook() {
         showsFind = true
@@ -223,6 +224,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
     let book: EPUBBook
     let actions: EPUBReaderActions
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
+    private var typography = ReaderTypographyPreferences()
 
     func makeCoordinator() -> Navigation { Navigation(book: book, actions: actions) }
 
@@ -243,6 +245,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         if view.pageZoom != zoom { view.pageZoom = zoom }
+        context.coordinator.updateTypography(typography.value, in: view)
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
@@ -294,10 +297,17 @@ private struct EPUBReaderPage: NSViewRepresentable {
         private var pendingURL: URL?
         private var pendingNavigation: WKNavigation?
         private var visibleSession: String?
+        private var typography: ReaderTypography?
 
         init(book: EPUBBook, actions: EPUBReaderActions) {
             self.book = book
             self.actions = actions
+        }
+
+        func updateTypography(_ typography: ReaderTypography, in view: WKWebView) {
+            guard self.typography != typography else { return }
+            self.typography = typography
+            typography.apply(to: view, page: .document, world: Self.world)
         }
 
         func start(in view: WKWebView) {
@@ -401,6 +411,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
             guard navigation === pendingNavigation, let index,
                   view.url.flatMap(book.localPath(for:)) == book.chapters[index].path else { return }
             pendingNavigation = nil
+            typography?.apply(to: view, page: .document, world: Self.world)
             restore(in: view)
         }
 

@@ -961,7 +961,7 @@ func TestSitePrintLinksAreUnderlined(t *testing.T) {
 	}
 }
 
-func TestDesktopContentsPreservesReadingColumn(t *testing.T) {
+func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
 	gen := NewSiteGenerator(SiteMeta{Title: "Reader", Language: "en-US"})
@@ -980,37 +980,58 @@ func TestDesktopContentsPreservesReadingColumn(t *testing.T) {
 	  const sidebar = document.querySelector('.sidebar');
 	  const toggle = document.querySelector('.sidebar-toggle');
 	  const article = document.getElementById('main-content');
-	  const section = document.querySelector('.sidebar #page-toc a[href="#section"]');
-	  if (!sidebar.inert || !section || getComputedStyle(document.querySelector('.page-header')).display !== 'none') {
-	    return 'the preview did not start with a single reading column';
+	  const section = document.querySelector('.main-body > #page-toc a[href="#section"]');
+	  if (sidebar.inert || !section || getComputedStyle(document.querySelector('.page-header')).display !== 'none' ||
+	      sidebar.getBoundingClientRect().right > article.getBoundingClientRect().left) {
+	    return 'the preview should start with docked book contents and a page outline';
 	  }
-	  const column = () => {
-	    const rect = article.getBoundingClientRect();
-	    return [rect.x, rect.width, scrollY].join();
-	  };
-	  window.scrollTo(0, 180);
-	  const before = column();
-	  toggle.click();
-	  if (sidebar.inert || before !== column() || !sidebar.contains(document.activeElement)) {
-	    return 'opening contents changed the reading column or missed keyboard focus';
-	  }
-	  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
-	  if (!sidebar.inert || before !== column() || document.activeElement !== article) {
-	    return 'dismissing contents moved the article or missed its return focus';
-	  }
-	  toggle.click();
+	  article.focus();
+	  article.click();
 	  section.click();
 	  const heading = document.getElementById('section').getBoundingClientRect();
-	  return sidebar.inert && location.hash === '#section' && heading.top >= 0 && heading.top < 32 ? '' :
-	    'section navigation did not close the drawer and land at the heading';
+	  if (sidebar.inert || location.hash !== '#section' || heading.top < 0 || heading.top >= 32) {
+	    return 'heading navigation should jump without hiding book contents';
+	  }
+	  sidebar.querySelector('.sidebar-close').focus();
+	  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+	  if (!sidebar.inert || document.activeElement !== article) {
+	    return 'explicitly hiding contents should return focus to the article';
+	  }
+	  toggle.click();
+	  return !sidebar.inert && sidebar.contains(document.activeElement) ? '' : 'opening contents should focus the sidebar';
+	})()`
+	const compactProbe = `(() => {
+	  const sidebar = document.querySelector('.sidebar');
+	  const outline = document.querySelector('#page-toc');
+	  const details = document.querySelector('.reader-page-outline');
+	  if (sidebar.inert || !sidebar.contains(outline) || !details.hidden) {
+	    return 'compact window should place headings below the current chapter';
+	  }
+	  window.__mdpressSetBookContents(false, false);
+	  if (!sidebar.inert || !details.contains(outline) || details.hidden) {
+	    return 'compact window should keep a page outline when book contents are closed';
+	  }
+	  details.open = true;
+	  details.querySelector('a').click();
+	  return !details.open && location.hash === '#section' ? '' : 'compact outline should jump to the heading';
 	})()`
 	var failure string
 	page := (&url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(dir, "first.html"))}).String()
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(page),
-		chromedp.WaitReady(chromedp.CSS(".sidebar #page-toc a")),
+		chromedp.WaitReady(chromedp.CSS(".main-body > #page-toc a")),
 		evalInto(probe, &failure),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if failure != "" {
+		t.Fatal(failure)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(740, 720),
+		chromedp.WaitReady(chromedp.CSS(".sidebar #page-toc a")),
+		evalInto(compactProbe, &failure),
 	); err != nil {
 		t.Fatal(err)
 	}

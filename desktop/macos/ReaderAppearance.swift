@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import WebKit
 
 enum ReaderAppearance: String, CaseIterable {
     static let preference = "readerAppearance"
@@ -18,6 +20,81 @@ enum ReaderAppearance: String, CaseIterable {
         case .light: .light
         case .dark: .dark
         }
+    }
+}
+
+struct ReaderTypography: Equatable {
+    static let defaultSize = 17
+    static let defaultLineHeight = 1.8
+    static let sizes = [12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32]
+    static let lineHeights = [1.4, 1.6, 1.8, 2.0, 2.2]
+
+    let family: String
+    let size: Int
+    let lineHeight: Double
+
+    @MainActor var font: NSFont {
+        let size = CGFloat(size)
+        guard !family.isEmpty else { return .systemFont(ofSize: size) }
+        return NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size)
+            ?? .systemFont(ofSize: size)
+    }
+
+    private var cssFamily: String {
+        guard !family.isEmpty else { return "-apple-system, sans-serif" }
+        // Encode a CSS string token so installed font names cannot alter the stylesheet.
+        let escaped = family.unicodeScalars.map { "\\\(String($0.value, radix: 16)) " }.joined()
+        return "\"\(escaped)\", -apple-system, sans-serif"
+    }
+
+    enum Page {
+        case manuscript, liveMarkdown, document
+    }
+
+    private func css(for page: Page) -> String {
+        let prose = "font-family: \(cssFamily); font-size: \(size)px; line-height: \(lineHeight);"
+        switch page {
+        case .manuscript:
+            return """
+            body[data-reading-preview] .content { \(prose) }
+            body[data-reading-preview] .content > h1 { font-size: 2em; }
+            body[data-reading-preview] .content > h2 { font-size: 1.28em; }
+            """
+        case .liveMarkdown:
+            return ".cm-editor:not(.md-source) .cm-content { \(prose) }"
+        case .document:
+            return """
+            body { \(prose) }
+            body :is(p, li, dt, dd, blockquote, h1, h2, h3, h4, h5, h6) {
+              font-family: \(cssFamily) !important;
+            }
+            body :is(p, li, dt, dd, blockquote) {
+              font-size: \(size)px !important;
+              line-height: \(lineHeight) !important;
+            }
+            """
+        }
+    }
+
+    @MainActor
+    func apply(to view: WKWebView, page: Page, world: WKContentWorld) {
+        view.callAsyncJavaScript("""
+            if (!document.head) return;
+            const style = globalThis.__mdpressTypographySheet ??= document.createElement('style');
+            if (style.textContent !== css) style.textContent = css;
+            if (!style.isConnected) document.head.appendChild(style);
+            """, arguments: ["css": css(for: page)], in: nil, in: world, completionHandler: nil)
+    }
+}
+
+struct ReaderTypographyPreferences: DynamicProperty {
+    @AppStorage("readerFontFamily") var family = ""
+    @AppStorage("readerFontSize") var size = ReaderTypography.defaultSize
+    @AppStorage("readerLineHeight") var lineHeight = ReaderTypography.defaultLineHeight
+
+    var value: ReaderTypography {
+        ReaderTypography(family: family, size: ReaderTypography.sizes.contains(size) ? size : ReaderTypography.defaultSize,
+                         lineHeight: ReaderTypography.lineHeights.contains(lineHeight) ? lineHeight : ReaderTypography.defaultLineHeight)
     }
 }
 

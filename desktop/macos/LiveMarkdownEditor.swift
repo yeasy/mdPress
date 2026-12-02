@@ -54,6 +54,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
+    private var typography = ReaderTypographyPreferences()
     @Environment(\.colorScheme) private var colorScheme
 
     private static let handler = "mdpressEditor"
@@ -114,6 +115,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var pendingFind: NSTextFinder.Action?
         private var appliedMode: Bool?
         private var appliedAppearance: Appearance?
+        private var appliedTypography: ReaderTypography?
         private var appliedSearch: UUID?
         private var imageTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
@@ -463,6 +465,11 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         private func configureEditor() {
             guard ready, isCurrent, !composing else { return }
+            let typography = options.typography.value
+            if typography != appliedTypography, let view {
+                appliedTypography = typography
+                typography.apply(to: view, page: .liveMarkdown, world: ReaderPositionBridge.world)
+            }
             if options.sourceMode != appliedMode {
                 appliedMode = options.sourceMode
                 perform("window.mdpressEditor.setSourceMode(sourceMode)", arguments: ["sourceMode": options.sourceMode])
