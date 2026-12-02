@@ -9,8 +9,22 @@ final class FolderSession: ObservableObject {
         case markdown(URL), text(String), pdf(URL), external
     }
 
+    private struct ChapterDraft {
+        let draft: MarkdownDraft?
+        let source: Bool
+    }
+
+    struct DiskComparison: Identifiable {
+        let id = UUID()
+        let file: String
+        let draft: String
+        let disk: String?
+    }
+
     let root: URL
     let reader = ReaderActions()
+    let sourceActions = MarkdownEditorActions()
+    let liveActions = LiveMarkdownEditorActions()
     @Published private(set) var snapshot: FolderProjectSnapshot?
     @Published private(set) var index: FolderProjectIndex?
     @Published private(set) var isIndexing = false
@@ -18,20 +32,30 @@ final class FolderSession: ObservableObject {
     @Published private(set) var selected: FolderProjectItem?
     @Published private(set) var searchRequest: FolderSearchRequest?
     @Published private(set) var markdownDraft: MarkdownDraft?
+    @Published private(set) var openChapters: [FolderProjectItem] = []
     @Published private(set) var showsMarkdownSource = false
     @Published private(set) var usesNativeMarkdownEditor = false
     @Published private(set) var isComposingMarkdown = false
     @Published private(set) var markdownEditorIssue: String?
+    @Published private(set) var hasDiskConflict = false
+    @Published var diskComparison: DiskComparison?
     @Published var issue: String?
     @Published var isOpeningBook = false
 
     var onMarkdownSave: (() -> Void)?
-    var hasUnsavedMarkdown: Bool { markdownDraft?.isDirty == true }
+    var hasUnsavedMarkdown: Bool { openChapters.contains { isChapterDirty($0.id) } }
+    var hasActiveChanges: Bool { markdownDraft?.isDirty == true }
     private(set) var state: FolderResumeState
     private(set) var markdownDestination: ReadingPosition?
     var filePosition: FolderFilePosition? { selected.flatMap { state.positions[$0.id] } }
     private let save: (FolderResumeState) -> Void
     private let executable: URL
+    private let recovery: MarkdownDraftRecovery
+    private var parkedDrafts: [String: ChapterDraft] = [:]
+    private var pendingRecovery: [String: MarkdownDraft] = [:]
+    private var recoveryTask: Task<Void, Never>?
+    private var caretSaveTask: Task<Void, Never>?
+    private var approvedToClose = false
     private var scanTask: Task<Void, Never>?
     private var indexTask: Task<Void, Never>?
     private var fileTask: Task<Void, Never>?
@@ -40,11 +64,13 @@ final class FolderSession: ObservableObject {
     private var headingEngine: DesktopExport?
     private var openingFile = false
 
-    init(root: URL, state: FolderResumeState?, executable: URL, save: @escaping (FolderResumeState) -> Void) {
+    init(root: URL, state: FolderResumeState?, executable: URL, recoveryStorage: URL? = nil,
+         save: @escaping (FolderResumeState) -> Void) {
         self.root = root
         self.state = state ?? FolderResumeState()
         self.executable = executable
         self.save = save
+        recovery = MarkdownDraftRecovery(root: root, storage: recoveryStorage)
     }
 
     func start(didScan: @escaping (FolderProjectSnapshot) -> Void) {
@@ -57,6 +83,11 @@ final class FolderSession: ObservableObject {
             switch result {
             case .success(let snapshot):
                 self.snapshot = snapshot
+                let chapters = self.state.openChapters ?? []
+                self.openChapters = chapters.compactMap { file in
+                    if let item = snapshot.item(at: file), item.kind == .markdown { return item }
+                    return self.recovery.contains(file) || self.parkedDrafts[file]?.draft != nil ? .missingDraft(at: file) : nil
+                }
                 didScan(snapshot)
                 buildIndex(for: snapshot)
             case .failure:
@@ -88,8 +119,11 @@ final class FolderSession: ObservableObject {
             if markdownDraft == nil, case .none = document { openFile(selected) }
             return
         }
-        guard let snapshot, let file = state.file else { return }
-        guard let item = snapshot.item(at: file), item.kind != .folder else {
+        guard let snapshot, let file = state.file else {
+            if let chapter = openChapters.last { openFile(chapter) }
+            return
+        }
+        guard let item = snapshot.item(at: file) ?? openChapters.first(where: { $0.id == file }), item.kind != .folder else {
             issue = words("The previously opened file couldn’t be found. Choose a file to continue.",
                           "找不到上次打开的文件。请选择一个文件继续。")
             return
@@ -130,7 +164,7 @@ final class FolderSession: ObservableObject {
         if markdownDraft != nil {
             showsMarkdownSource = true
         } else {
-            openFile(selected, editing: true)
+            openFile(selected, editing: true, sourceMode: true)
         }
     }
 
@@ -152,10 +186,9 @@ final class FolderSession: ObservableObject {
             issue = words("Choose the project folder or a folder shown in the sidebar.", "请选择项目文件夹或侧栏中的子文件夹。")
             return
         }
-        guard resolveUnsavedChanges() else { return }
+        guard !isComposingMarkdown else { return }
         do {
             let path = try MarkdownDraft.create(at: destination, in: root)
-            clearEditor()
             issue = nil
             onMarkdownSave?()
             start { [weak self] snapshot in
@@ -178,14 +211,18 @@ final class FolderSession: ObservableObject {
 
     func updateMarkdown(_ text: String) {
         markdownDraft?.text = text
+        if !isComposingMarkdown { scheduleRecovery() }
     }
 
     func updateLiveMarkdown(_ text: String) {
         markdownDraft?.updateFromLivePreview(text)
+        if !isComposingMarkdown { scheduleRecovery() }
     }
 
     func setMarkdownComposition(_ composing: Bool) {
-        if composing != isComposingMarkdown { isComposingMarkdown = composing }
+        guard composing != isComposingMarkdown else { return }
+        isComposingMarkdown = composing
+        if !composing { scheduleRecovery() }
     }
 
     func fallBackToMarkdownSource() {
@@ -218,20 +255,16 @@ final class FolderSession: ObservableObject {
 
     @discardableResult
     func saveMarkdown() -> Bool {
-        guard var draft = markdownDraft, draft.isDirty else { return true }
+        guard let file = selected?.id, var draft = markdownDraft, draft.isDirty else { return true }
+        guard !isComposingMarkdown else { return false }
         do {
-            guard let snapshot, let selected, let url = snapshot.fileURL(for: selected.relativePath) else {
-                throw CocoaError(.fileNoSuchFile)
-            }
-            try draft.save(to: url)
+            try saveDraft(&draft, at: file)
             markdownDraft = draft
+            hasDiskConflict = false
             markdownEditorIssue = nil
-            buildIndex(for: snapshot)
-            onMarkdownSave?()
             return true
         } catch MarkdownDraft.Issue.changedOnDisk {
-            markdownEditorIssue = words("This file changed on disk. Copy your draft before reopening the updated file.",
-                                        "此文件已在磁盘上被修改。请先复制草稿，再重新打开更新后的文件。")
+            showDiskConflict()
         } catch MarkdownDraft.Issue.tooLarge {
             markdownEditorIssue = words("The built-in editor can save Markdown files up to 8 MB.", "内置编辑器可保存不超过 8 MB 的 Markdown 文件。")
         } catch {
@@ -241,27 +274,188 @@ final class FolderSession: ObservableObject {
         return false
     }
 
-    func finishEditing() -> Bool {
-        guard resolveUnsavedChanges() else { return false }
-        clearEditor()
-        return true
+    private func saveDraft(_ draft: inout MarkdownDraft, at file: String) throws {
+        guard let snapshot, let url = snapshot.fileURL(for: file) else { throw MarkdownDraft.Issue.changedOnDisk }
+        try draft.save(to: url)
+        pendingRecovery[file] = nil
+        do { try recovery.remove(file) }
+        catch { pendingRecovery[file] = draft }
+        buildIndex(for: snapshot)
+        onMarkdownSave?()
     }
 
-    private func resolveUnsavedChanges() -> Bool {
+    private func showDiskConflict() {
+        hasDiskConflict = true
+        markdownEditorIssue = words("The file on disk changed. Review both versions or save your draft as a copy.",
+                                    "磁盘上的文件已变动。可对照两个版本，或将草稿另存为副本。")
+    }
+
+    func compareDiskChanges() {
+        guard let file = selected?.id, let draft = markdownDraft else { return }
+        let url = snapshot?.fileURL(for: file)
+        Task { [weak self] in
+            let disk = await Task.detached { url.flatMap { try? MarkdownDraft(contentsOf: $0) }?.text }.value
+            guard let self, selected?.id == file, let current = markdownDraft, current.text == draft.text else { return }
+            diskComparison = DiskComparison(file: file, draft: draft.text, disk: disk)
+        }
+    }
+
+    func saveDraftCopy() {
+        guard let file = selected, let draft = markdownDraft, draft.isDirty, !isComposingMarkdown else { return }
+        let panel = NSSavePanel()
+        panel.title = words("Save Draft as a Copy", "将草稿另存为副本")
+        let name = (file.name as NSString).deletingPathExtension
+        panel.nameFieldStringValue = words("\(name) Draft.md", "\(name) 草稿.md")
+        panel.directoryURL = snapshot?.fileURL(for: file.id)?.deletingLastPathComponent() ?? root
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            try draft.saveCopy(to: destination)
+            markdownEditorIssue = words("Draft copy saved as \(destination.lastPathComponent).", "已保存草稿副本 \(destination.lastPathComponent)。")
+        } catch {
+            markdownEditorIssue = words("Couldn’t save this copy. Choose a new file name in a writable folder.",
+                                        "无法保存副本。请选择可写的文件夹，并使用新文件名。")
+        }
+    }
+
+    func findInMarkdown(_ action: NSTextFinder.Action) {
+        guard markdownDraft != nil, !isComposingMarkdown else { return }
+        if usesNativeMarkdownEditor { sourceActions.find(action) }
+        else { liveActions.find(action) }
+    }
+
+    func isChapterDirty(_ file: String) -> Bool {
+        if selected?.id == file, let draft = markdownDraft { return draft.isDirty }
+        if let parked = parkedDrafts[file] { return parked.draft?.isDirty == true }
+        return recovery.contains(file)
+    }
+
+    func closeChapter(_ chapter: FolderProjectItem) {
+        guard !isComposingMarkdown, let index = openChapters.firstIndex(where: { $0.id == chapter.id }) else { return }
+        let active = selected?.id == chapter.id
+        guard resolveClosingChapter(chapter, active: active) else { return }
+        parkedDrafts[chapter.id] = nil
+        openChapters.remove(at: index)
+        saveOpenChapters()
+        guard active else { return }
+        fileTask?.cancel()
+        fileEngine?.cancel()
+        cancelHeadingLookup()
+        openingFile = false
+        if let directory = markdownDirectory { removePreview(directory) }
+        clearEditor()
+        selected = nil
+        document = .none
+        state.file = nil
+        save(state)
+        if !openChapters.isEmpty { openFile(openChapters[min(index, openChapters.count - 1)]) }
+    }
+
+    @discardableResult
+    func saveAllMarkdown() -> Bool {
         guard !isComposingMarkdown else { return false }
-        guard hasUnsavedMarkdown else { return true }
+        return openChapters.filter { isChapterDirty($0.id) }
+            .allSatisfy { saveChapter($0, active: selected?.id == $0.id) }
+    }
+
+    func finishEditing() -> Bool {
+        guard !isComposingMarkdown else { return false }
+        if approvedToClose { return true }
+        let changed = openChapters.filter { isChapterDirty($0.id) }
+        guard !changed.isEmpty else { return true }
         let alert = NSAlert()
-        let name = selected?.name ?? words("Markdown file", "Markdown 文件")
+        alert.messageText = words("Save changes before closing?", "关闭前保存修改？")
+        alert.informativeText = words("You can save the Markdown files now or keep recoverable drafts for the next time you open this project.",
+                                      "可立即保存 Markdown 文件，也可保留草稿，在下次打开此项目时继续编辑。")
+        alert.addButton(withTitle: words("Save All", "全部保存"))
+        alert.addButton(withTitle: words("Keep Drafts", "保留草稿"))
+        alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            return saveAllMarkdown()
+        case .alertSecondButtonReturn:
+            approvedToClose = flushRecovery()
+            return approvedToClose
+        default:
+            return false
+        }
+    }
+
+    private func resolveClosingChapter(_ chapter: FolderProjectItem, active: Bool) -> Bool {
+        guard isChapterDirty(chapter.id) else { return true }
+        let alert = NSAlert()
+        let name = chapter.name
         alert.messageText = words("Save changes to “\(name)”?", "保存对“\(name)”的修改？")
         alert.informativeText = words("Your edits will be lost if you discard them.", "如果放弃，尚未保存的修改将丢失。")
         alert.addButton(withTitle: words("Save", "保存"))
         alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: words("Discard Changes", "放弃修改")).hasDestructiveAction = true
         switch alert.runModal() {
-        case .alertFirstButtonReturn: return saveMarkdown()
-        case .alertThirdButtonReturn: return true
+        case .alertFirstButtonReturn: return saveChapter(chapter, active: active)
+        case .alertThirdButtonReturn:
+            do {
+                try recovery.remove(chapter.id)
+                pendingRecovery[chapter.id] = nil
+                return true
+            } catch {
+                issue = words("Couldn’t remove the recovery draft. Save the file or try again.", "无法移除恢复草稿。请先保存文件或重试。")
+                return false
+            }
         default: return false
         }
+    }
+
+    private func saveChapter(_ chapter: FolderProjectItem, active: Bool) -> Bool {
+        if active, markdownDraft != nil { return saveMarkdown() }
+        guard var draft = parkedDrafts[chapter.id]?.draft ?? recovery.load(chapter.id) else { return false }
+        do {
+            try saveDraft(&draft, at: chapter.id)
+            parkedDrafts[chapter.id] = ChapterDraft(draft: nil, source: parkedDrafts[chapter.id]?.source ?? false)
+            return true
+        } catch {
+            issue = words("Couldn’t save \(chapter.name). Open its tab to review the draft.", "无法保存 \(chapter.name)。请打开该标签页检查草稿。")
+            openFile(chapter)
+            return false
+        }
+    }
+
+    private func scheduleRecovery() {
+        guard let file = selected?.id, let draft = markdownDraft else { return }
+        approvedToClose = false
+        pendingRecovery[file] = draft
+        guard recoveryTask == nil else { return }
+        recoveryTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            self?.flushRecovery()
+        }
+    }
+
+    @discardableResult
+    private func flushRecovery() -> Bool {
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        for (file, draft) in pendingRecovery {
+            do {
+                try recovery.write(draft, for: file)
+                pendingRecovery[file] = nil
+            } catch {
+                issue = words("Couldn’t store a recovery draft. Save your work or save a copy before closing.",
+                              "无法保存恢复草稿。关闭前请保存原稿或另存为副本。")
+            }
+        }
+        return pendingRecovery.isEmpty
+    }
+
+    private func saveOpenChapters() {
+        state.openChapters = openChapters.map(\.id)
+        save(state)
+    }
+
+    private func parkEditor() {
+        if let file = selected?.id, let draft = markdownDraft {
+            parkedDrafts[file] = ChapterDraft(draft: draft.isDirty ? draft : nil, source: showsMarkdownSource)
+        }
+        clearEditor()
     }
 
     private func clearEditor() {
@@ -269,6 +463,7 @@ final class FolderSession: ObservableObject {
         showsMarkdownSource = false
         usesNativeMarkdownEditor = false
         markdownEditorIssue = nil
+        hasDiskConflict = false
     }
 
     func showMarkdownPreview() {
@@ -282,19 +477,21 @@ final class FolderSession: ObservableObject {
 
     @discardableResult
     func openFile(_ item: FolderProjectItem, heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
-                  rendered: Bool = false) -> Bool {
-        guard item.kind != .folder, !editing || item.kind == .markdown,
-              let url = snapshot?.fileURL(for: item.relativePath) else {
+                  rendered: Bool = false, sourceMode: Bool? = nil) -> Bool {
+        guard !isComposingMarkdown else { return false }
+        let url = snapshot?.fileURL(for: item.relativePath)
+        let hasDraft = item.kind == .markdown && !rendered && isChapterDirty(item.id)
+        guard item.kind != .folder, !editing || item.kind == .markdown, url != nil || hasDraft else {
             issue = words("This file is no longer available.", "此文件已不可用。")
             return false
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
         let search = hit.map { FolderSearchRequest(hit: $0) }
         if selected?.id == item.id, let draft = markdownDraft, !rendered {
+            if let sourceMode { showsMarkdownSource = usesNativeMarkdownEditor || sourceMode }
             updateEditorDestination(search: search, heading: heading, item: item, draft: draft)
             return true
         }
-        guard finishEditing() else { return false }
         if selected?.id == item.id, !openingFile, !editing, !rendered {
             switch document {
             case .none, .unavailable: break
@@ -309,11 +506,13 @@ final class FolderSession: ObservableObject {
                 return true
             }
         }
+        parkEditor()
 
         fileTask?.cancel()
         fileEngine?.cancel()
         cancelHeadingLookup()
         let project = root
+        let recovery = self.recovery
         let renderedBefore = markdownDirectory
         let engine = DesktopExport(executable: executable)
         fileEngine = engine
@@ -334,16 +533,41 @@ final class FolderSession: ObservableObject {
                 switch item.kind {
                 case .markdown:
                     if !rendered {
-                        let loader = Task.detached(priority: .userInitiated) { try MarkdownDraft(contentsOf: url) }
+                        let previous = parkedDrafts[item.id]
+                        let loader = Task.detached(priority: .userInitiated) {
+                            let recovered = previous == nil ? recovery.load(item.id) : previous?.draft
+                            do {
+                                guard let url else { throw MarkdownDraft.Issue.changedOnDisk }
+                                let disk = try MarkdownDraft(contentsOf: url)
+                                if let recovered, !recovered.matchesDisk(disk) {
+                                    return (draft: recovered, conflict: !recovered.hasSameRevision(as: disk), restored: previous == nil)
+                                }
+                                return (draft: disk, conflict: false, restored: false)
+                            } catch {
+                                guard let recovered else { throw error }
+                                return (draft: recovered, conflict: true, restored: previous == nil)
+                            }
+                        }
                         let result = await withTaskCancellationHandler { await loader.result } onCancel: { loader.cancel() }
                         guard !Task.isCancelled else { return }
                         switch result {
-                        case .success(let draft):
+                        case .success(let recovered):
+                            let draft = recovered.draft
                             usesNativeMarkdownEditor = !draft.supportsLivePreview
-                            showsMarkdownSource = usesNativeMarkdownEditor
+                            showsMarkdownSource = usesNativeMarkdownEditor || (sourceMode ?? previous?.source ?? false)
                             updateEditorDestination(search: search, heading: heading, item: item, draft: draft)
                             document = .none
+                            parkedDrafts[item.id] = nil
+                            if !draft.isDirty, recovery.contains(item.id) { try? recovery.remove(item.id) }
                             markdownDraft = draft
+                            if !openChapters.contains(where: { $0.id == item.id }) {
+                                openChapters.append(item)
+                                saveOpenChapters()
+                            }
+                            if recovered.conflict { showDiskConflict() }
+                            else if recovered.restored {
+                                markdownEditorIssue = words("Recovered your unsaved draft.", "已恢复未保存的草稿。")
+                            }
                             return
                         case .failure(let error):
                             markdownEditorIssue = markdownOpenError(error)
@@ -353,11 +577,13 @@ final class FolderSession: ObservableObject {
                     if Task.isCancelled { removePreview(preview); return }
                     document = .markdown(preview)
                 case .text, .table:
+                    guard let url else { throw CocoaError(.fileNoSuchFile) }
                     let reader = Task.detached(priority: .userInitiated) { try Self.readText(url) }
                     let value = await withTaskCancellationHandler { await reader.result } onCancel: { reader.cancel() }
                     guard !Task.isCancelled else { return }
                     document = try value.get().map(Document.text) ?? .external
                 case .pdf:
+                    guard let url else { throw CocoaError(.fileNoSuchFile) }
                     document = .pdf(url)
                 case .other:
                     document = .external
@@ -437,6 +663,18 @@ final class FolderSession: ObservableObject {
         save(state)
     }
 
+    func rememberCaret(_ position: Int, for file: String) {
+        guard selected?.id == file, markdownDraft != nil, position >= 0,
+              state.positions[file]?.editorCaret != position else { return }
+        state.positions[file, default: FolderFilePosition()].editorCaret = position
+        caretSaveTask?.cancel()
+        caretSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self, !Task.isCancelled else { return }
+            save(state)
+        }
+    }
+
     func checkpoint() async {
         guard let directory = markdownDirectory, let position = await reader.captureBookmarkPosition() else { return }
         remember(position, in: directory)
@@ -451,6 +689,9 @@ final class FolderSession: ObservableObject {
     }
 
     func close() {
+        flushRecovery()
+        caretSaveTask?.cancel()
+        save(state)
         scanTask?.cancel()
         indexTask?.cancel()
         fileTask?.cancel()

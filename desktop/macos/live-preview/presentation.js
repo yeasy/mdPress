@@ -33,6 +33,12 @@ function linkDestination(doc, url) {
   return source(doc, url).replace(/^<(.*)>$/, "$1");
 }
 
+function leadingMetadata(doc) {
+  const match = /^---[ \t]*\n([\s\S]*?)(?:^---|^\.\.\.)[ \t]*(?=\n|$)/m
+    .exec(doc.sliceString(0, Math.min(doc.length, 20000)));
+  return match?.index === 0 ? match : null;
+}
+
 const linkCache = new WeakMap();
 
 function referenceTargets(doc, tree, metadataEnd) {
@@ -79,6 +85,24 @@ function linkParts(doc, node, references) {
     : doc.sliceString(from, to);
   const target = destination ? linkDestination(doc, destination) : references.get(linkKey(key));
   return target && { from, to, target };
+}
+
+export function linkAtCaret(state) {
+  const tree = syntaxTree(state);
+  const { doc, selection } = state;
+  const metadataEnd = leadingMetadata(doc)?.[0].length ?? 0;
+  if (selection.main.head < metadataEnd) return;
+  for (const side of [1, -1]) {
+    let bare;
+    for (let node = tree.resolveInner(selection.main.head, side); node; node = node.parent) {
+      if (node.name === "Image" || node.name === "LinkReference") break;
+      if (["Link", "Autolink", "WikiLink"].includes(node.name)) {
+        return linkParts(doc, node, referenceTargets(doc, tree, metadataEnd).targets)?.target;
+      }
+      if (node.name === "URL") bare = source(doc, node);
+      if (!node.parent && bare) return bare;
+    }
+  }
 }
 
 function mathText(doc, node) {
@@ -292,9 +316,8 @@ function presentation(state) {
   };
 
   // The metadata is an editable block and is never interpreted as HTML.
-  const metadata = /^---[ \t]*\n([\s\S]*?)(?:^---|^\.\.\.)[ \t]*(?=\n|$)/m
-    .exec(doc.sliceString(0, Math.min(doc.length, 20000)));
-  const metadataEnd = metadata?.index === 0 ? metadata[0].length : 0;
+  const metadata = leadingMetadata(doc);
+  const metadataEnd = metadata?.[0].length ?? 0;
   if (metadataEnd && !isActive(0, metadataEnd)) {
     let offset = doc.line(1).to + 1;
     const records = metadata[1].trimEnd().split("\n").map(text => {

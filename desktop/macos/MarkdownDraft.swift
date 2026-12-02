@@ -1,6 +1,7 @@
 import Foundation
+import CryptoKit
 
-struct MarkdownDraft: Sendable {
+struct MarkdownDraft: Codable, Sendable {
     enum Issue: Error {
         case unsupportedEncoding, tooLarge, changedOnDisk, invalidLocation
     }
@@ -15,6 +16,11 @@ struct MarkdownDraft: Sendable {
     var isDirty: Bool { !text.utf8.elementsEqual(savedText.utf8) }
     var supportsLivePreview: Bool { usesCRLF || !savedText.utf8.contains(13) }
     var liveText: String { usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text }
+    var fitsRecovery: Bool { text.utf8.count <= Self.byteLimit }
+
+    func hasSameRevision(as disk: MarkdownDraft) -> Bool { data(for: savedText) == disk.data(for: disk.savedText) }
+
+    func matchesDisk(_ disk: MarkdownDraft) -> Bool { data(for: text) == disk.data(for: disk.savedText) }
 
     mutating func updateFromLivePreview(_ value: String) {
         text = usesCRLF ? value.replacingOccurrences(of: "\n", with: "\r\n") : value
@@ -76,6 +82,10 @@ struct MarkdownDraft: Sendable {
         savedText = text
     }
 
+    func saveCopy(to url: URL) throws {
+        try data(for: text).write(to: url, options: .withoutOverwriting)
+    }
+
     private func data(for source: String) -> Data {
         var data = hasBOM ? Data(Self.bom) : Data()
         let text = usesCRLF ? source.replacingOccurrences(of: "\r\n", with: "\n")
@@ -95,5 +105,51 @@ struct MarkdownDraft: Sendable {
         let data = try file.read(upToCount: byteLimit + 1) ?? Data()
         guard data.count <= byteLimit else { throw Issue.tooLarge }
         return data
+    }
+}
+
+struct MarkdownDraftRecovery: Sendable {
+    private static let maxRecordBytes = 48 * 1024 * 1024
+    private let directory: URL
+
+    init(root: URL, storage: URL? = nil) {
+        let storage = storage ?? URL.applicationSupportDirectory
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop", isDirectory: true)
+            .appendingPathComponent("Drafts", isDirectory: true)
+        directory = storage.appendingPathComponent(Self.digest(root.standardizedFileURL.path), isDirectory: true)
+    }
+
+    func contains(_ file: String) -> Bool { FileManager.default.fileExists(atPath: url(for: file).path) }
+
+    func load(_ file: String) -> MarkdownDraft? {
+        let fileURL = url(for: file)
+        guard let bytes = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              bytes <= Self.maxRecordBytes, let data = try? Data(contentsOf: fileURL),
+              let draft = try? PropertyListDecoder().decode(MarkdownDraft.self, from: data),
+              draft.isDirty, draft.fitsRecovery else { return nil }
+        return draft
+    }
+
+    func write(_ draft: MarkdownDraft, for file: String) throws {
+        guard draft.isDirty else { try remove(file); return }
+        guard draft.fitsRecovery else { throw MarkdownDraft.Issue.tooLarge }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let data = try PropertyListEncoder().encode(draft)
+        try data.write(to: url(for: file), options: .atomic)
+    }
+
+    func remove(_ file: String) throws {
+        do {
+            try FileManager.default.removeItem(at: url(for: file))
+        } catch let error as CocoaError where error.code == .fileNoSuchFile { }
+    }
+
+    private func url(for file: String) -> URL {
+        directory.appendingPathComponent(Self.digest(file) + ".plist")
+    }
+
+    private static func digest(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }

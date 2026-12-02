@@ -10,6 +10,7 @@ struct FolderProjectView: View {
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let createMarkdown: () -> Void
     let canCreateMarkdown: Bool
+    var moveFile: ((FolderProjectItem) -> Void)? = nil
 
     @StateObject private var state = SidebarState()
 
@@ -195,6 +196,11 @@ struct FolderProjectView: View {
         .buttonStyle(.plain)
         .help(item.relativePath)
         .accessibilityAddTraits(active ? .isSelected : [])
+        .contextMenu {
+            if item.kind == .markdown, let moveFile {
+                Button(words("Move or Rename…", "移动或重命名…")) { moveFile(item) }
+            }
+        }
     }
 
     private func status(_ title: String, detail: String? = nil, icon: String) -> some View {

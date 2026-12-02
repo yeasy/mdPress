@@ -13,6 +13,7 @@ final class LiveMarkdownEditorActions: ObservableObject {
     func focus() { editor?.focus() }
     func requestSave() { editor?.requestSave() }
     func selection() -> MarkdownPolishSelection? { editor?.selection() }
+    func find(_ action: NSTextFinder.Action) { editor?.find(action) }
 
     func replace(_ selection: MarkdownPolishSelection, with suggestion: String) async -> Bool {
         await editor?.replace(selection, with: suggestion) ?? false
@@ -29,11 +30,13 @@ struct LiveMarkdownEditor: NSViewRepresentable {
     let sourceMode: Bool
     let search: FolderSearchRequest?
     var initialScroll: Double? = nil
+    var initialCaret: Int? = nil
     let actions: LiveMarkdownEditorActions
     let onChange: (String) -> Void
     let onSave: () -> Void
     let onLink: (String) -> Void
     var onScroll: (Double) -> Void = { _ in }
+    var onCaret: (Int) -> Void = { _ in }
     var onCompositionChange: (Bool) -> Void = { _ in }
     var resolveImage: (String) -> URL? = { _ in nil }
     let onLoadError: () -> Void
@@ -96,6 +99,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var ready = false
         private var failed = false
         private var pendingFocus = false
+        private var pendingFind: NSTextFinder.Action?
         private var appliedMode: Bool?
         private var appliedAppearance: Appearance?
         private var appliedSearch: UUID?
@@ -150,6 +154,20 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 const snapshot = window.mdpressEditor.snapshot();
                 if (!snapshot.composing) window.webkit.messageHandlers.mdpressEditor.postMessage({ ...snapshot, type: "save" });
                 """)
+        }
+
+        func find(_ action: NSTextFinder.Action) {
+            guard ready else { pendingFind = action; return }
+            guard !composing else { return }
+            let command: String
+            switch action {
+            case .showFindInterface, .showReplaceInterface: command = "open"
+            case .nextMatch: command = "next"
+            case .previousMatch: command = "previous"
+            default: return
+            }
+            view?.window?.makeFirstResponder(view)
+            perform("window.mdpressEditor.find(command)", arguments: ["command": command])
         }
 
         func selection() -> MarkdownPolishSelection? {
@@ -225,11 +243,11 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         }
 
         private func updateDocument(_ text: String, from body: [String: Any]) {
-            if !text.utf8.elementsEqual(document.utf8) {
-                document = text
-                options.onChange(text)
-            }
+            let changed = !text.utf8.elementsEqual(document.utf8)
+            if changed { document = text }
+            // Commit state arrives in the same message as text. Update it before scheduling a recovery write.
             updateSelection(body)
+            if changed { options.onChange(text) }
         }
 
         func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -305,10 +323,11 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 "sourceMode": options.sourceMode, "appearance": appearance.scheme, "accent": appearance.accent,
                 "label": words("Markdown editor", "Markdown 编辑器"),
                 "language": words("en", "zh-Hans"),
-                "linkHint": words("Command-click to open link", "按住 Command 点击打开链接"),
+                "linkHint": words("Open link with Command-click or ⌘Return at the caret", "按住 Command 点击，或将光标放在链接处按 ⌘Return"),
                 "searchRange": searchRange(options.search) as Any? ?? NSNull()
             ]
             if let initialScroll = options.initialScroll { arguments["scrollFraction"] = initialScroll }
+            if let initialCaret = options.initialCaret { arguments["caret"] = initialCaret }
             appliedMode = options.sourceMode
             appliedAppearance = appearance
             appliedSearch = options.search?.id
@@ -320,9 +339,13 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                     guard (try? result.get()) as? Bool == true else { fail(); return }
                     ready = true
                     configureEditor()
-                    if pendingFocus {
+                    if pendingFocus || options.initialCaret != nil {
                         pendingFocus = false
                         focus()
+                    }
+                    if let pendingFind {
+                        self.pendingFind = nil
+                        find(pendingFind)
                     }
                 }
         }
@@ -355,6 +378,9 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private func updateSelection(_ body: [String: Any]) {
             let wasComposing = composing
             composing = body["composing"] as? Bool ?? composing
+            if !composing, let caret = body["caret"] as? Int, caret >= 0, caret <= document.utf16.count {
+                options.onCaret(caret)
+            }
             if !composing, let value = body["selection"] as? [String: Any],
                let location = value["location"] as? Int, let length = value["length"] as? Int,
                location >= 0, length > 0, location <= Int.max - length {

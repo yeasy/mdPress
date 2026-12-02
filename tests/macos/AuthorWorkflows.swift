@@ -14,7 +14,8 @@ struct AuthorWorkflows {
         let map = try BookKnowledgeMap.build(in: root)
         precondition(map.concepts.first { $0.title == "显存管理" }?.sources.first?.excerpt.contains("6.6.2") == true)
 
-        let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let executable = URL(fileURLWithPath: CommandLine.arguments[1])
+        let engine = DesktopExport(executable: executable)
         let headings = "---\ntitle: Example\n---\n\n# Title {#custom}\n\n## 重复\n\n## 重复\n"
         let customLine = try await engine.headingLine("custom", in: headings)
         let repeatedLine = try await engine.headingLine("重复-2", in: headings)
@@ -93,6 +94,57 @@ struct AuthorWorkflows {
         precondition(next.directory != collection.directory)
 
         try verifyMarkdownEditing(in: root)
+        try await verifyChapterRecovery(in: root, executable: executable)
+    }
+
+    @MainActor
+    private static func verifyChapterRecovery(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Open chapters", isDirectory: true)
+        let storage = root.appendingPathComponent("Chapter recovery", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let first = project.appendingPathComponent("first.md")
+        let second = project.appendingPathComponent("second.md")
+        try "First".write(to: first, atomically: true, encoding: .utf8)
+        try "Second".write(to: second, atomically: true, encoding: .utf8)
+        var state = FolderResumeState()
+        let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage) { state = $0 }
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        let firstChapter = session.snapshot!.item(at: "first.md")!
+        let secondChapter = session.snapshot!.item(at: "second.md")!
+        precondition(session.openFile(firstChapter, sourceMode: true))
+        try await waitForDraft(session, "First")
+        precondition(session.showsMarkdownSource)
+        session.updateMarkdown("First draft")
+        session.rememberCaret(5, for: firstChapter.id)
+        precondition(session.openFile(secondChapter))
+        try await waitForDraft(session, "Second")
+        precondition(session.isChapterDirty(firstChapter.id))
+        session.updateMarkdown("Second draft")
+        session.close()
+
+        let reopened = FolderSession(root: project, state: state, executable: executable, recoveryStorage: storage) { _ in }
+        await withCheckedContinuation { done in reopened.start { _ in done.resume() } }
+        precondition(reopened.markdownDraft == nil && reopened.hasUnsavedMarkdown && reopened.openChapters.count == 2)
+        let onDisk = try String(contentsOf: first, encoding: .utf8)
+        precondition(onDisk == "First")
+        precondition(reopened.openFile(firstChapter))
+        try await waitForDraft(reopened, "First draft")
+        precondition(reopened.filePosition?.editorCaret == 5)
+        precondition(reopened.saveAllMarkdown() && !reopened.hasUnsavedMarkdown)
+        let savedFirst = try String(contentsOf: first, encoding: .utf8)
+        let savedSecond = try String(contentsOf: second, encoding: .utf8)
+        precondition(savedFirst == "First draft" && savedSecond == "Second draft")
+        reopened.close()
+    }
+
+    @MainActor
+    private static func waitForDraft(_ session: FolderSession, _ text: String) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
+        while session.markdownDraft?.text != text {
+            precondition(clock.now < deadline, "A chapter draft was not ready")
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     private static func verifyQuickOpen(in root: URL) throws {
@@ -279,6 +331,28 @@ struct AuthorWorkflows {
         } catch MarkdownDraft.Issue.changedOnDisk {}
         let remaining = try Data(contentsOf: file)
         precondition(remaining == external && draft.isDirty && draft.text.hasSuffix("a save conflict"))
+
+        // Recovery persists the draft and its base revision separately from the original file.
+        let storage = root.appendingPathComponent("Draft Recovery", isDirectory: true)
+        let recovery = MarkdownDraftRecovery(root: root, storage: storage)
+        try recovery.write(draft, for: file.lastPathComponent)
+        let reopened = MarkdownDraftRecovery(root: root, storage: storage)
+        let laterDisk = try MarkdownDraft(contentsOf: file)
+        guard let recovered = reopened.load(file.lastPathComponent) else { preconditionFailure("Recovery draft was lost") }
+        precondition(recovered.text == draft.text && !recovered.hasSameRevision(as: laterDisk) && !recovered.matchesDisk(laterDisk))
+        let copy = root.appendingPathComponent("Draft Copy.md")
+        try recovered.saveCopy(to: copy)
+        let copied = try MarkdownDraft(contentsOf: copy)
+        precondition(recovered.matchesDisk(copied))
+        do {
+            try recovered.saveCopy(to: file)
+            preconditionFailure("Save Draft as a Copy overwrote an existing file")
+        } catch let error as CocoaError where error.code == .fileWriteFileExists { }
+        let diskAfterCopy = try Data(contentsOf: file)
+        precondition(diskAfterCopy == external)
+        try reopened.write(laterDisk, for: file.lastPathComponent)
+        try reopened.remove(file.lastPathComponent)
+        precondition(!reopened.contains(file.lastPathComponent))
 
         let newFile = root.appendingPathComponent("Outline.markdown")
         let newPath = try MarkdownDraft.create(at: newFile, in: root)

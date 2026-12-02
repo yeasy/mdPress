@@ -5,9 +5,20 @@ struct FolderWorkspaceView: View {
     @ObservedObject var folder: FolderSession
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let createManuscript: () -> Void
-    @StateObject private var editorActions = MarkdownEditorActions()
-    @StateObject private var liveActions = LiveMarkdownEditorActions()
+    let moveFile: ((FolderProjectItem) -> Void)?
+    @ObservedObject private var editorActions: MarkdownEditorActions
+    @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
+
+    init(folder: FolderSession, openFile: @escaping (FolderProjectItem, FolderSearchHit?) -> Void,
+         createManuscript: @escaping () -> Void, moveFile: ((FolderProjectItem) -> Void)? = nil) {
+        self.folder = folder
+        self.openFile = openFile
+        self.createManuscript = createManuscript
+        self.moveFile = moveFile
+        self.editorActions = folder.sourceActions
+        self.liveActions = folder.liveActions
+    }
 
     private final class Polishing: ObservableObject {
         @Published var request: MarkdownPolishRequest?
@@ -19,25 +30,32 @@ struct FolderWorkspaceView: View {
             FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
                               isIndexing: folder.isIndexing, issue: folder.issue, selectedFile: folder.selected?.relativePath,
                               openFile: openFile, createMarkdown: folder.createMarkdown,
-                              canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook)
+                              canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook, moveFile: moveFile)
             VStack(spacing: 0) {
+                if !folder.openChapters.isEmpty {
+                    chapterTabs
+                    Divider()
+                }
                 if let file = folder.selected, file.kind == .markdown {
                     markdownHeader(file)
                     Divider()
                 }
                 if let issue = folder.markdownEditorIssue {
-                    HStack(alignment: .top, spacing: 10) {
-                        Label(issue, systemImage: "exclamationmark.circle")
+                    VStack(alignment: .leading, spacing: 7) {
+                        Label(issue, systemImage: folder.hasDiskConflict ? "exclamationmark.circle" : "info.circle")
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if let draft = folder.markdownDraft, draft.isDirty {
-                            Button(words("Copy Draft", "复制草稿")) {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(draft.text, forType: .string)
+                        if folder.hasActiveChanges {
+                            HStack {
+                                if folder.hasDiskConflict {
+                                    Button(words("Compare Versions…", "比较两个版本…"), action: folder.compareDiskChanges)
+                                }
+                                Button(words("Save Draft as a Copy…", "另存草稿副本…"), action: folder.saveDraftCopy)
                             }
+                            .controlSize(.small)
                         }
                     }
                     .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(.quaternary.opacity(0.35))
@@ -52,6 +70,9 @@ struct FolderWorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .sheet(item: $folder.diskComparison) { versions in
+            compareVersions(versions)
         }
         .sheet(item: $polishing.request) { request in
             MarkdownPolishView(request: request) { suggestion in
@@ -69,16 +90,108 @@ struct FolderWorkspaceView: View {
         }
     }
 
+    private var chapterTabs: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 5) {
+                    ForEach(folder.openChapters) { chapter in
+                        let selected = folder.selected?.id == chapter.id
+                        let dirty = folder.isChapterDirty(chapter.id)
+                        HStack(spacing: 4) {
+                            Button { folder.openFile(chapter, editing: true) } label: {
+                                HStack(spacing: 5) {
+                                    if dirty { Image(systemName: "circle.fill").font(.system(size: 5)) }
+                                    Text(tabName(chapter)).lineLimit(1).truncationMode(.middle)
+                                }
+                                .font(.callout.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityValue(dirty ? words("Unsaved", "未保存") : "")
+                            Button { folder.closeChapter(chapter) } label: {
+                                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                                    .padding(4).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(words("Close \(chapter.name)", "关闭 \(chapter.name)"))
+                        }
+                        .padding(.horizontal, 7)
+                        .background(selected ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .help(chapter.relativePath)
+                        .id(chapter.id)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            .accessibilityLabel(words("Open chapters", "已打开章节"))
+            .onChange(of: folder.selected?.id) { id in
+                if let id { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+        .disabled(folder.isComposingMarkdown)
+    }
+
+    private func tabName(_ chapter: FolderProjectItem) -> String {
+        let repeated = folder.openChapters.contains { $0.id != chapter.id && $0.name == chapter.name }
+        return repeated ? chapter.relativePath : chapter.name
+    }
+
+    private func compareVersions(_ versions: FolderSession.DiskComparison) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(words("Compare \(versions.file)", "比较 \(versions.file)"))
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 14) {
+                versionPane(words("Your Draft", "你的草稿"), text: versions.draft)
+                versionPane(words("File on Disk", "磁盘上的文件"), text: versions.disk)
+            }
+            HStack {
+                Button(words("Save Draft as a Copy…", "另存草稿副本…")) {
+                    folder.diskComparison = nil
+                    Task { folder.saveDraftCopy() }
+                }
+                Spacer()
+                Button(words("Done", "完成")) { folder.diskComparison = nil }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 664, height: 440)
+    }
+
+    private func versionPane(_ title: String, text: String?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            ScrollView {
+                Text(text ?? words("This version could not be read.", "无法读取此版本。"))
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+            }
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
     @ViewBuilder
     private func markdownEditor(_ draft: MarkdownDraft, file: String) -> some View {
         if folder.usesNativeMarkdownEditor {
-            MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, actions: editorActions,
-                                 onChange: folder.updateMarkdown, polish: polishSelection)
+            MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, caret: folder.filePosition?.editorCaret,
+                                 actions: editorActions, onChange: folder.updateMarkdown,
+                                 onCompositionChange: folder.setMarkdownComposition,
+                                 onCaret: { folder.rememberCaret($0, for: file) }, polish: polishSelection)
         } else {
             LiveMarkdownEditor(text: draft.liveText, sourceMode: folder.showsMarkdownSource, search: folder.searchRequest,
                                initialScroll: folder.filePosition?.liveScroll ?? folder.filePosition?.markdown?.fraction,
+                               initialCaret: folder.filePosition?.editorCaret,
                                actions: liveActions, onChange: folder.updateLiveMarkdown, onSave: { folder.saveMarkdown() },
                                onLink: folder.openLiveLink, onScroll: { folder.rememberLiveScroll($0, for: file) },
+                               onCaret: { folder.rememberCaret($0, for: file) },
                                onCompositionChange: folder.setMarkdownComposition, resolveImage: folder.resolveLiveImage,
                                onLoadError: folder.fallBackToMarkdownSource)
         }
@@ -109,11 +222,16 @@ struct FolderWorkspaceView: View {
             .help(file.relativePath)
             Spacer(minLength: 0)
             if folder.markdownDraft != nil {
-                if folder.hasUnsavedMarkdown {
+                if folder.hasActiveChanges {
                     Text(words("Unsaved", "未保存"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Button { folder.findInMarkdown(.showFindInterface) } label: {
+                    Label(words("Find in Document…", "在文稿中查找…"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                }
+                .help(words("Find in Document (⌘F)", "在文稿中查找（⌘F）"))
+                .disabled(folder.isComposingMarkdown)
                 Button(action: polishSelection) {
                     Label(words("Polish Selection with AI…", "AI 润色选中文本…"), systemImage: "sparkles")
                         .labelStyle(.iconOnly)
@@ -143,7 +261,7 @@ struct FolderWorkspaceView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut("s")
-                .disabled(!folder.hasUnsavedMarkdown || folder.isComposingMarkdown)
+                .disabled(!folder.hasActiveChanges || folder.isComposingMarkdown)
             } else {
                 Button(action: folder.beginEditingMarkdown) {
                     Label(words("Open Editor", "打开编辑器"), systemImage: "doc.richtext")
@@ -303,6 +421,13 @@ final class MarkdownEditorActions: ObservableObject {
         return MarkdownPolishSelection(document: editor.string, range: editor.selectedRange())
     }
 
+    func find(_ action: NSTextFinder.Action) {
+        guard let editor, !editor.hasMarkedText() else { return }
+        let item = NSMenuItem()
+        item.tag = action.rawValue
+        editor.performTextFinderAction(item)
+    }
+
     func replace(_ selection: MarkdownPolishSelection, with suggestion: String) -> Bool {
         guard let editor, editor.isEditable, !editor.hasMarkedText(), selection.matches(editor.string) else { return false }
         editor.breakUndoCoalescing()
@@ -317,11 +442,16 @@ final class MarkdownEditorActions: ObservableObject {
 private struct MarkdownSourceEditor: NSViewRepresentable {
     let text: String
     let search: FolderSearchRequest?
+    let caret: Int?
     let actions: MarkdownEditorActions
     let onChange: (String) -> Void
+    let onCompositionChange: (Bool) -> Void
+    let onCaret: (Int) -> Void
     let polish: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(actions: actions, onChange: onChange, polish: polish) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(actions: actions, onChange: onChange, onCompositionChange: onCompositionChange, onCaret: onCaret, polish: polish)
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -329,6 +459,7 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
         editor.isRichText = false
         editor.importsGraphics = false
         editor.allowsUndo = true
+        editor.usesFindBar = true
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
@@ -339,6 +470,11 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
         editor.textContainerInset = NSSize(width: 24, height: 18)
         editor.setAccessibilityLabel(words("Markdown source", "Markdown 源码"))
         editor.string = text
+        if let caret {
+            let range = NSRange(location: min(caret, text.utf16.count), length: 0)
+            editor.setSelectedRange(range)
+            editor.scrollRangeToVisible(range)
+        }
         editor.delegate = context.coordinator
         DispatchQueue.main.async { [weak editor, weak actions] in
             if let editor, let window = editor.window {
@@ -351,6 +487,8 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.onChange = onChange
+        context.coordinator.onCompositionChange = onCompositionChange
+        context.coordinator.onCaret = onCaret
         context.coordinator.polish = polish
         if let editor = view.documentView as? NSTextView { context.coordinator.reveal(search, in: editor) }
     }
@@ -368,21 +506,32 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         let actions: MarkdownEditorActions
         var onChange: (String) -> Void
+        var onCompositionChange: (Bool) -> Void
+        var onCaret: (Int) -> Void
         var polish: () -> Void
         private var revealedSearch: UUID?
 
-        init(actions: MarkdownEditorActions, onChange: @escaping (String) -> Void, polish: @escaping () -> Void) {
+        init(actions: MarkdownEditorActions, onChange: @escaping (String) -> Void,
+             onCompositionChange: @escaping (Bool) -> Void, onCaret: @escaping (Int) -> Void,
+             polish: @escaping () -> Void) {
             self.actions = actions
             self.onChange = onChange
+            self.onCompositionChange = onCompositionChange
+            self.onCaret = onCaret
             self.polish = polish
         }
 
         func textDidChange(_ notification: Notification) {
-            if let editor = notification.object as? NSTextView { onChange(editor.string) }
+            guard let editor = notification.object as? NSTextView else { return }
+            onCompositionChange(editor.hasMarkedText())
+            onChange(editor.string)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            if let editor = notification.object as? NSTextView { actions.updateSelection(in: editor) }
+            guard let editor = notification.object as? NSTextView else { return }
+            onCompositionChange(editor.hasMarkedText())
+            actions.updateSelection(in: editor)
+            if !editor.hasMarkedText() { onCaret(editor.selectedRange().location) }
         }
 
         func reveal(_ request: FolderSearchRequest?, in editor: NSTextView) {

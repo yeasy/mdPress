@@ -1,8 +1,9 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
+import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { interaction, interactionState, livePresentation } from "./presentation.js";
+import { interaction, interactionState, linkAtCaret, livePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 
 let editor;
@@ -11,6 +12,13 @@ let sourceMode;
 let renderTimer;
 let linkHint = "";
 const mode = new Compartment();
+const searchPhrases = {
+  Find: "查找", Replace: "替换为", next: "下一处", previous: "上一处", all: "全选",
+  "match case": "区分大小写", regexp: "正则表达式", "by word": "全词匹配",
+  replace: "替换", "replace all": "全部替换", close: "关闭查找",
+  "current match": "当前匹配", "on line": "位于行", "Go to line": "前往行", go: "前往",
+  "replaced match on line $": "已替换第 $ 行的匹配项", "replaced $ matches": "已替换 $ 处",
+};
 const palette = {
   book: ["#295ca6", "#89b4fa"],
   indigo: ["#514382", "#c9bdf4"],
@@ -43,6 +51,7 @@ function snapshot() {
   return editor ? {
     text: editor.state.doc.toString(),
     selection: selectedText(editor),
+    caret: editor.state.selection.main.head,
     composing: composing(editor),
     scrollFraction: scrollFraction(editor),
   } : null;
@@ -52,15 +61,16 @@ function notify(update) {
   if (update.docChanged || update.selectionSet ||
       update.startState.field(interactionState).composing !== update.state.field(interactionState).composing) {
     const selection = selectedText(update.view);
+    const caret = update.state.selection.main.head;
     const activeComposition = composing(update.view);
     if (update.docChanged) {
       const edits = [];
       update.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
         edits.push({ location: from, length: to - from, text: inserted.toString() });
       });
-      post({ type: "change", edits, selection, composing: activeComposition });
+      post({ type: "change", edits, selection, caret, composing: activeComposition });
     } else {
-      post({ type: "selection", selection, composing: activeComposition });
+      post({ type: "selection", selection, caret, composing: activeComposition });
     }
   }
 }
@@ -82,7 +92,17 @@ function setInteraction(view, value) {
 function followLink(target) {
   if (typeof target === "string" && target.length > 0 && target.length < 8192) {
     post({ type: "link", target });
+    return true;
   }
+  return false;
+}
+
+function find(command) {
+  if (!editor || composing(editor)) return false;
+  if (command === "open") return openSearchPanel(editor);
+  if (command === "next") return findNext(editor);
+  if (command === "previous") return findPrevious(editor);
+  return false;
 }
 
 const events = [
@@ -182,6 +202,8 @@ function open(text, options = {}) {
       extensions: [
         interactionState,
         history(),
+        search({ top: true, literal: true }),
+        EditorState.phrases.of(options.language === "zh-Hans" ? searchPhrases : {}),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         mode.of(modeExtension()),
         EditorView.lineWrapping,
@@ -194,12 +216,17 @@ function open(text, options = {}) {
         EditorView.updateListener.of(notify),
         events,
         keymap.of([
+          ...searchKeymap,
           {
             key: "Mod-s",
             run(view) {
               if (!composing(view)) post({ ...snapshot(), type: "save" });
               return true;
             },
+          },
+          {
+            key: "Mod-Enter",
+            run(view) { return !composing(view) && followLink(linkAtCaret(view.state)); },
           },
           {
             key: "Escape",
@@ -240,6 +267,9 @@ function open(text, options = {}) {
   if (validRange(range, view.state.doc.length)) {
     reveal(range);
   } else {
+    if (Number.isInteger(options.caret) && options.caret >= 0) {
+      view.dispatch({ selection: { anchor: Math.min(options.caret, view.state.doc.length) } });
+    }
     const fraction = options.scrollFraction ?? options.initialScroll;
     if (Number.isFinite(fraction) && fraction > 0 && fraction <= 1) {
       requestAnimationFrame(() => {
@@ -251,5 +281,5 @@ function open(text, options = {}) {
   return true;
 }
 
-window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, replaceSelection, snapshot };
+window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, replaceSelection, snapshot, find };
 post({ type: "ready" });

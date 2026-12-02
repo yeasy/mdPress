@@ -26,6 +26,10 @@ struct FolderProjectItem: Identifiable, Hashable, Sendable {
     let children: [FolderProjectItem]?
 
     var id: String { relativePath }
+
+    static func missingDraft(at file: String) -> Self {
+        Self(relativePath: file, name: (file as NSString).lastPathComponent, kind: .markdown, children: nil)
+    }
 }
 
 /// An open-panel or Finder selection in the single-window reader.

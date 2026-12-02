@@ -52,6 +52,12 @@ body {
 .cm-editor .cm-content ::selection { background: color-mix(in srgb, var(--accent) 29%, transparent); }
 .cm-editor .cm-cursor { border-left-color: var(--accent); }
 .cm-editor .cm-line { padding: 0; }
+.cm-editor .cm-panels { background: var(--wash); color: var(--ink); border-color: var(--line); }
+.cm-editor .cm-search { padding: .55rem 1.9rem .55rem .65rem; font: 13px/1.65 var(--prose); }
+.cm-editor .cm-search .cm-textfield { padding: .16rem .38rem; background: var(--paper); color: var(--ink); border-color: var(--line); }
+.cm-editor .cm-search .cm-button { background: var(--paper); color: var(--ink); border-color: var(--line); }
+.cm-editor .cm-searchMatch { background-color: color-mix(in srgb, var(--accent) 18%, transparent); }
+.cm-editor .cm-searchMatch-selected { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .md-source .cm-content { font-family: var(--mono); font-size: 14px; }
 .md-heading { font-weight: 650; letter-spacing: -.023em; }
 .md-h1 { font-size: 1.86em; line-height: 1.3; }

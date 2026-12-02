@@ -86,6 +86,20 @@ async function testWebKit() {
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.querySelector(".cm-content").innerText.includes("**拼音测试**"));
 
+    const searchable = "[链接](next.md)\n\n原文 原文";
+    await page.evaluate(text => mdpressEditor.open(text, { caret: 2, language: "zh-Hans", focus: true }), searchable);
+    assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), 2);
+    await page.keyboard.press("Meta+Enter");
+    assert.equal(await page.evaluate(() => events.findLast(event => event.type === "link")?.target), "next.md");
+    await page.keyboard.press("Meta+f");
+    const find = page.getByRole("textbox", { name: "查找", exact: true });
+    await find.fill("原文");
+    await page.getByRole("button", { name: "下一处" }).click();
+    assert.equal(await page.evaluate(() => mdpressEditor.snapshot().selection?.text), "原文");
+    await page.getByRole("textbox", { name: "替换为", exact: true }).fill("新文");
+    await page.getByRole("button", { name: "全部替换" }).click();
+    assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "[链接](next.md)\n\n新文 新文");
+
     await page.evaluate(() => mdpressEditor.open("", {}));
     await page.locator(".cm-line").first().click();
     await page.keyboard.insertText("中文");
