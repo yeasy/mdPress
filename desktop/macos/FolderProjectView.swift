@@ -12,12 +12,11 @@ struct FolderProjectView: View {
     let canCreateMarkdown: Bool
     var moveFile: ((FolderProjectItem) -> Void)? = nil
 
-    @StateObject private var state = SidebarState()
+    @ObservedObject var state: SidebarState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Divider()
             if let snapshot {
                 searchField
                 if let issue {
@@ -33,9 +32,9 @@ struct FolderProjectView: View {
                     .padding(16)
             }
         }
-        .frame(minWidth: 180, idealWidth: 244, maxWidth: 420)
+        .frame(minWidth: 180, idealWidth: 228, maxWidth: 286)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { state.reveal(selectedFile) }
         .onChange(of: selectedFile) { state.reveal($0) }
         .onChange(of: term.isEmpty) { cleared in
@@ -45,30 +44,36 @@ struct FolderProjectView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Label(projectName, systemImage: "folder")
-                .font(.headline)
+        HStack(spacing: 5) {
+            Text(projectName)
+                .font(.callout.weight(.semibold))
                 .lineLimit(1)
+                .truncationMode(.middle)
                 .help(projectName)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             Button { state.reveal(selectedFile) } label: {
                 Label(words("Reveal Current File", "定位当前文件"), systemImage: "scope")
                     .labelStyle(.iconOnly)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
             }
             .help(words("Reveal Current File", "定位当前文件"))
-            .controlSize(.small)
             .disabled(selectedItem == nil)
             Button(action: createMarkdown) {
                 Label(words("New Markdown File…", "新建 Markdown 文件…"), systemImage: "plus")
                     .labelStyle(.iconOnly)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
             }
             .help(words("New Markdown File…", "新建 Markdown 文件…"))
-            .controlSize(.small)
             .disabled(!canCreateMarkdown)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .padding(.leading, 14)
+        .padding(.trailing, 9)
+        .padding(.top, 9)
     }
 
     private var searchField: some View {
@@ -76,7 +81,8 @@ struct FolderProjectView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField(words("Search file names and text", "搜索文件名和正文"), text: $state.query)
+            TextField(words("Search Project", "搜索项目"), text: $state.query)
+                .accessibilityLabel(words("Search file names and text", "搜索文件名和正文"))
                 .textFieldStyle(.plain)
                 .onSubmit {
                     if let first = currentResults?.first { openFile(first.item, first.hit) }
@@ -91,9 +97,9 @@ struct FolderProjectView: View {
             }
         }
         .padding(7)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.vertical, 7)
     }
 
     @ViewBuilder
@@ -187,7 +193,7 @@ struct FolderProjectView: View {
                     .font(.system(size: 8, weight: .semibold))
                     .frame(width: 9)
                     .accessibilityHidden(true)
-                fileIcon(expanded ? "folder.fill" : "folder")
+                fileIcon("folder")
                 Text(item.name)
                     .lineLimit(1)
             }
@@ -226,7 +232,7 @@ struct FolderProjectView: View {
             .padding(.leading, 15)
             .modifier(FileRowLayout(depth: depth))
             .background {
-                if active { RoundedRectangle(cornerRadius: 5).fill(.tint.opacity(0.15)) }
+                if active { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.11)) }
             }
             .foregroundStyle(.primary)
         }
@@ -335,17 +341,17 @@ struct FolderProjectView: View {
         state.results = (key, results)
     }
 
-    private struct SearchKey: Equatable, Sendable {
+    fileprivate struct SearchKey: Equatable, Sendable {
         let term: String
         let folderReady: Bool
         let indexID: UUID?
     }
 
-    private final class SidebarState: ObservableObject {
-        @Published var query = ""
-        @Published var expanded: Set<String> = []
-        @Published var results: (key: SearchKey, items: [FolderProjectSearchMatch])?
-        @Published var pendingReveal: String?
+    final class SidebarState: ObservableObject {
+        @Published fileprivate var query = ""
+        @Published fileprivate var expanded: Set<String> = []
+        @Published fileprivate var results: (key: SearchKey, items: [FolderProjectSearchMatch])?
+        @Published fileprivate var pendingReveal: String?
 
         func reveal(_ relativePath: String?) {
             if let relativePath {
@@ -364,7 +370,7 @@ struct FolderProjectView: View {
             if expanded.remove(path) == nil { expanded.insert(path) }
         }
 
-        func visibleRows(in items: [FolderProjectItem], depth: Int = 0) -> [VisibleFolderRow] {
+        fileprivate func visibleRows(in items: [FolderProjectItem], depth: Int = 0) -> [VisibleFolderRow] {
             var rows: [VisibleFolderRow] = []
             appendRows(items, depth: depth, to: &rows)
             return rows
@@ -380,7 +386,7 @@ struct FolderProjectView: View {
         }
     }
 
-    private struct VisibleFolderRow: Identifiable {
+    fileprivate struct VisibleFolderRow: Identifiable {
         let item: FolderProjectItem
         let depth: Int
         var id: String { item.relativePath }

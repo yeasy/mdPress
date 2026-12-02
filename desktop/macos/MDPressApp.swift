@@ -109,6 +109,7 @@ private final class Workspace: ObservableObject {
     @Published private(set) var standaloneRevision = 0
     @Published private(set) var preview: URL?
     @Published private(set) var folder: FolderSession?
+    private(set) var projectSidebarState = FolderProjectView.SidebarState()
     @Published private(set) var showsFileDocument = false
     @Published private(set) var showsFileSidebar = false
     @Published private(set) var isChangingProjectView = false
@@ -1442,6 +1443,7 @@ private final class Workspace: ObservableObject {
         folder?.close()
         folderChanges = nil
         folder = nil
+        projectSidebarState = FolderProjectView.SidebarState()
         hasOpenedKnowledgeMap = false
         showsKnowledgeMap = false
         showsFileDocument = false
@@ -1898,7 +1900,7 @@ private struct WorkspaceView: View {
                                   selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
                                   openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
                                   canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
-                                  moveFile: moveProjectFile)
+                                  moveFile: moveProjectFile, state: workspace.projectSidebarState)
                     .id(folder.root)
             }
             ZStack {
@@ -2084,19 +2086,6 @@ private struct WorkspaceView: View {
             ToolbarItem(placement: .principal) {
                 Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
             }
-        } else if workspace.folder?.snapshot != nil || workspace.preview != nil {
-            ToolbarItem(placement: .principal) {
-                Picker(words("Workspace view", "工作区视图"), selection: Binding(
-                    get: { workspace.showsKnowledgeMap },
-                    set: { if $0 != workspace.showsKnowledgeMap { workspace.showKnowledgeMap() } }
-                )) {
-                    Text(words("Document", "正文")).tag(false)
-                    Text(words("Graph", "图谱")).tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(!workspace.canSwitchProjectViews)
-            }
         }
         let hasFind = workspace.canUseReader || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil
         if hasFind || workspace.canShowQuickOpen {
@@ -2136,6 +2125,9 @@ private struct WorkspaceView: View {
         if workspace.manuscript != nil {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    if workspace.canUseReader {
+                        Button(words("Table of Contents", "图书目录"), action: workspace.readerActions.toggleContents)
+                    }
                     if workspace.canShowProjectBook {
                         Button(words("Return to Book", "返回图书"), action: workspace.showProjectBook)
                     }
@@ -2144,7 +2136,6 @@ private struct WorkspaceView: View {
                     }
                     if workspace.canUseReader {
                         Menu(words("Reading", "阅读")) {
-                            Button(words("Table of Contents", "图书目录"), action: workspace.readerActions.toggleContents)
                             if workspace.canToggleMarkdownMode {
                                 Button(words("Edit Chapter Source", "编辑章节源码"), action: workspace.toggleMarkdownMode)
                             }
@@ -2160,6 +2151,9 @@ private struct WorkspaceView: View {
                                     .disabled(!workspace.canUseBookmarks)
                             }
                         }
+                    }
+                    if workspace.canShowKnowledgeMap {
+                        Button(words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
                     }
                     if workspace.hasExportSelection || workspace.folder != nil {
                         Divider()

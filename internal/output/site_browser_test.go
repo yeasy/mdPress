@@ -960,3 +960,61 @@ func TestSitePrintLinksAreUnderlined(t *testing.T) {
 		t.Errorf("printed links must be underlined to be recognizable, got %q", r.Deco)
 	}
 }
+
+func TestDesktopContentsPreservesReadingColumn(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Reader", Language: "en-US"})
+	gen.ReadingPreview = true
+	gen.AddChapter(SiteChapter{
+		Title:    "First",
+		Filename: "first.html",
+		Content: "<h1 id=\"first\">First</h1>" + strings.Repeat("<p>A paragraph above the second section.</p>", 28) +
+			"<h2 id=\"section\">Second section</h2>" + strings.Repeat("<p>A paragraph below the heading.</p>", 28),
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	const probe = `(() => {
+	  const sidebar = document.querySelector('.sidebar');
+	  const toggle = document.querySelector('.sidebar-toggle');
+	  const article = document.getElementById('main-content');
+	  const section = document.querySelector('.sidebar #page-toc a[href="#section"]');
+	  if (!sidebar.inert || !section || getComputedStyle(document.querySelector('.page-header')).display !== 'none') {
+	    return 'the preview did not start with a single reading column';
+	  }
+	  const column = () => {
+	    const rect = article.getBoundingClientRect();
+	    return [rect.x, rect.width, scrollY].join();
+	  };
+	  window.scrollTo(0, 180);
+	  const before = column();
+	  toggle.click();
+	  if (sidebar.inert || before !== column() || !sidebar.contains(document.activeElement)) {
+	    return 'opening contents changed the reading column or missed keyboard focus';
+	  }
+	  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+	  if (!sidebar.inert || before !== column() || document.activeElement !== article) {
+	    return 'dismissing contents moved the article or missed its return focus';
+	  }
+	  toggle.click();
+	  section.click();
+	  const heading = document.getElementById('section').getBoundingClientRect();
+	  return sidebar.inert && location.hash === '#section' && heading.top >= 0 && heading.top < 32 ? '' :
+	    'section navigation did not close the drawer and land at the heading';
+	})()`
+	var failure string
+	page := (&url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(dir, "first.html"))}).String()
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 800),
+		chromedp.Navigate(page),
+		chromedp.WaitReady(chromedp.CSS(".sidebar #page-toc a")),
+		evalInto(probe, &failure),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if failure != "" {
+		t.Fatal(failure)
+	}
+}

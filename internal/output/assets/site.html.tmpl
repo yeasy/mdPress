@@ -58,7 +58,7 @@
     </svg>
   </button>
 
-  <nav class="sidebar">
+  <nav class="sidebar"{{if .ReadingPreview}} inert{{end}}>
     <div class="sidebar-resize-handle" id="sidebar-resize-handle"></div>
     <div class="sidebar-header">
       {{if .LogoHref}}<a class="sidebar-logo-link" href="{{.HomeLink}}"><img class="sidebar-logo" src="{{.LogoHref}}" alt="{{.SiteTitle}}"></a>{{end}}
@@ -99,7 +99,7 @@
       </div>
     </header>
     <div class="main-body">
-      <div class="content" id="main-content">
+      <div class="content" id="main-content"{{if .ReadingPreview}} tabindex="-1"{{end}}>
         <template id="mdpress-language-switcher"></template>
         <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"{{if and .ReadingPreview .ReaderSource}} data-reader-source="{{.ReaderSource}}"{{end}}></span>
         {{if .ShowTitle}}<h1>{{.PageTitle}}</h1>{{end}}

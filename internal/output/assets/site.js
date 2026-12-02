@@ -505,6 +505,7 @@
   var pageToc = document.getElementById('page-toc');
   var pageTocNav = document.getElementById('page-toc-nav');
   var mainBody = document.querySelector('.main-body');
+  if (readingPreview && sidebar && pageToc) sidebar.appendChild(pageToc);
   var tocObserver = null;
   var tocVisibleMap = Object.create(null);
 
@@ -516,7 +517,8 @@
       e.preventDefault();
       var target = document.getElementById(link.getAttribute('data-toc-target'));
       if (target) {
-        target.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+        if (readingPreview) toggleSidebar(false);
+        target.scrollIntoView({ behavior: readingPreview || prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
         window.history.pushState(null, '', '#' + link.getAttribute('data-toc-target'));
       }
     });
@@ -778,7 +780,7 @@
     updateActiveNavigation();
     ensureMermaid();
 
-    if (isMobile()) {
+    if (usesSidebarDrawer()) {
       toggleSidebar(false);
     }
 
@@ -1062,51 +1064,52 @@
   var sidebarClose = document.querySelector('.sidebar-close');
   var sidebarCollapsedKey = 'mdpress-sidebar-collapsed';
 
-  // Restore collapsed state from localStorage.
-  try {
-    if (window.localStorage.getItem(sidebarCollapsedKey) === '1') {
-      body.classList.add('sidebar-collapsed');
-    }
-  } catch (e) {}
+  // The reading preview opens its contents on demand, over the page.
+  if (!readingPreview) {
+    try {
+      if (window.localStorage.getItem(sidebarCollapsedKey) === '1') {
+        body.classList.add('sidebar-collapsed');
+      }
+    } catch (e) {}
+  }
 
   var mobileSidebar = window.matchMedia('(max-width: 768px)');
-  function isMobile() { return mobileSidebar.matches; }
+  function usesSidebarDrawer() { return readingPreview || mobileSidebar.matches; }
 
   function syncSidebarState() {
     if (!sidebar) return;
-    var open = isMobile() && sidebar.classList.contains('open');
-    var expanded = isMobile() ? open : !body.classList.contains('sidebar-collapsed');
+    var drawer = usesSidebarDrawer();
+    var open = drawer && sidebar.classList.contains('open');
+    var expanded = drawer ? open : !body.classList.contains('sidebar-collapsed');
     body.classList.toggle('sidebar-open', open);
-    if (!expanded && sidebar.contains(document.activeElement) && sidebarToggle) {
-      sidebarToggle.focus({ preventScroll: true });
+    if (!expanded && sidebar.contains(document.activeElement)) {
+      var returnFocus = readingPreview ? document.getElementById('main-content') : sidebarToggle;
+      if (returnFocus) returnFocus.focus({ preventScroll: true });
     }
     sidebar.inert = !expanded;
     if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', String(expanded));
   }
   syncSidebarState();
   mobileSidebar.addEventListener('change', function() {
+    if (readingPreview) return;
     if (sidebar) sidebar.classList.remove('open');
     syncSidebarState();
   });
 
   function toggleSidebar(forceState) {
     if (!sidebar) return;
-    if (isMobile()) {
+    var drawer = usesSidebarDrawer();
+    if (drawer) {
       var open = typeof forceState === 'boolean' ? forceState : !sidebar.classList.contains('open');
       sidebar.classList.toggle('open', open);
-      // A desktop-collapse preference persisted from a wide viewport must not
-      // pin the drawer off-screen here: body.sidebar-collapsed's
-      // translateX(-100%) outranks .sidebar.open, so the reader would get the
-      // backdrop with no sidebar and no way out.
-      if (sidebar.classList.contains('open')) {
-        body.classList.remove('sidebar-collapsed');
-      }
+      if (open) body.classList.remove('sidebar-collapsed');
     } else {
       var shouldCollapse = typeof forceState === 'boolean' ? forceState : !body.classList.contains('sidebar-collapsed');
       body.classList.toggle('sidebar-collapsed', shouldCollapse);
       try { window.localStorage.setItem(sidebarCollapsedKey, shouldCollapse ? '1' : '0'); } catch (e) {}
     }
     syncSidebarState();
+    if (readingPreview && open && sidebarClose) sidebarClose.focus({ preventScroll: true });
   }
 
   if (sidebarToggle) {
@@ -1119,8 +1122,7 @@
   if (sidebarClose) {
     sidebarClose.addEventListener('click', function(e) {
       e.preventDefault();
-      // On mobile, false removes 'open'; on desktop, true sets 'collapsed'.
-      toggleSidebar(isMobile() ? false : true);
+      toggleSidebar(usesSidebarDrawer() ? false : true);
     });
   }
 
@@ -1129,26 +1131,42 @@
     if (e.key === 'Escape' && sidebar) {
       var searchOverlay = document.getElementById('search-overlay');
       if (searchOverlay && searchOverlay.open) return;
-      if (isMobile() && sidebar.classList.contains('open')) {
-        toggleSidebar(false);
-      } else if (!isMobile() && !body.classList.contains('sidebar-collapsed')) {
+      if (usesSidebarDrawer()) {
+        if (sidebar.classList.contains('open')) toggleSidebar(false);
+      } else if (!body.classList.contains('sidebar-collapsed')) {
         toggleSidebar(true);
       }
     }
   });
 
-  // Handle sidebar close on overlay click (mobile only)
   document.addEventListener('click', function(e) {
-    if (isMobile() && sidebar && sidebar.classList.contains('open') && !sidebar.contains(e.target) && sidebarToggle && !sidebarToggle.contains(e.target)) {
+    if (usesSidebarDrawer() && sidebar && sidebar.classList.contains('open') && !sidebar.contains(e.target) &&
+        sidebarToggle && !sidebarToggle.contains(e.target)) {
       toggleSidebar(false);
     }
   });
+
+  if (readingPreview && sidebar) {
+    sidebar.addEventListener('click', function(e) {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      var link = e.target.closest('.sidebar-nav a[data-file]');
+      if (!link || link.getAttribute('data-file') !== currentFile) return;
+      if (link.matches('.nav-chapter')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      toggleSidebar(false);
+    }, true);
+    document.addEventListener('focusin', function(e) {
+      if (sidebar.classList.contains('open') && !sidebar.contains(e.target)) toggleSidebar(false);
+    });
+  }
 
   // Sidebar resize by dragging
   (function() {
     var handle = document.getElementById('sidebar-resize-handle');
     var mainEl = document.querySelector('.main');
-    if (!handle || !sidebar || !mainEl) return;
+    if (readingPreview || !handle || !sidebar || !mainEl) return;
     var sidebarWidthKey = 'mdpress-sidebar-width';
     var minW = 200, maxW = Math.floor(window.innerWidth * 0.5);
 

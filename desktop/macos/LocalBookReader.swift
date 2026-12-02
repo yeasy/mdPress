@@ -22,7 +22,9 @@ final class ReaderActions: ObservableObject {
     func finishInlineEditing() async -> Bool { await navigation?.finishInlineEditing() ?? true }
 
     func toggleContents() {
-        webView?.evaluateJavaScript("document.querySelector('.sidebar-toggle')?.click()", completionHandler: nil)
+        guard let webView else { return }
+        webView.window?.makeFirstResponder(webView)
+        webView.evaluateJavaScript("document.querySelector('.sidebar-toggle')?.click()", completionHandler: nil)
     }
 
     func findInBook() {

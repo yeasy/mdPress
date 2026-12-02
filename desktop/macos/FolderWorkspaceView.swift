@@ -297,31 +297,12 @@ struct FolderWorkspaceView: View {
             .disabled(!hasSelection)
             outlineToggle
 
-            if folder.usesNativeMarkdownEditor {
-                Text(words("Source", "源码")).font(.callout).foregroundStyle(.secondary)
-                Button(action: folder.showMarkdownPreview) {
-                    Label(words("Open Preview", "打开预览"), systemImage: "doc.richtext").labelStyle(.iconOnly)
-                }
-                .help(words("Open rendered preview (⌘E)", "打开排版预览（⌘E）"))
-                .disabled(folder.isComposingMarkdown)
-            } else {
-                Picker(words("Editor Mode", "编辑模式"), selection: Binding(
-                    get: { folder.showsMarkdownSource },
-                    set: { source in
-                        guard source != folder.showsMarkdownSource else { return }
-                        if source { folder.beginEditingMarkdown() }
-                        else { folder.showMarkdownPreview() }
-                    }
-                )) {
-                    Text(words("Live Edit", "实时编辑")).tag(false)
-                    Text(words("Source", "源码")).tag(true)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .help(words("Click in the text to edit. Switch modes with ⌘E.", "点击正文即可编辑。按 ⌘E 切换编辑模式。"))
-                .disabled(folder.isComposingMarkdown)
+            Button(action: toggleEditingMode) {
+                Label(editingModeAction, systemImage: folder.showsMarkdownSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                    .labelStyle(.iconOnly)
             }
+            .help(editingModeAction + " (⌘E)")
+            .disabled(folder.isComposingMarkdown)
             saveStatus
         }
         .controlSize(.small)
@@ -331,12 +312,7 @@ struct FolderWorkspaceView: View {
         HStack(spacing: 8) {
             outlineToggle
             Menu {
-                if folder.showsMarkdownSource {
-                    Button(folder.usesNativeMarkdownEditor ? words("Open Preview", "打开预览") : words("Live Edit", "实时编辑"),
-                           action: folder.showMarkdownPreview)
-                } else {
-                    Button(words("Source", "源码"), action: folder.beginEditingMarkdown)
-                }
+                Button(editingModeAction, action: toggleEditingMode)
                 Divider()
                 Button(words("Find in Document…", "在文稿中查找…")) { folder.findInMarkdown(.showFindInterface) }
                 Button(words("Polish Selection with AI…", "AI 润色选中文本…"), action: polishSelection)
@@ -349,6 +325,16 @@ struct FolderWorkspaceView: View {
             saveStatus.labelStyle(.iconOnly)
         }
         .controlSize(.small)
+    }
+
+    private var editingModeAction: String {
+        if !folder.showsMarkdownSource { return words("Show Markdown Source", "显示 Markdown 源码") }
+        return folder.usesNativeMarkdownEditor ? words("Open Preview", "打开预览") : words("Open Live Editor", "打开实时编辑")
+    }
+
+    private func toggleEditingMode() {
+        if folder.showsMarkdownSource { folder.showMarkdownPreview() }
+        else { folder.beginEditingMarkdown() }
     }
 
     private var outlineToggle: some View {
@@ -376,7 +362,11 @@ struct FolderWorkspaceView: View {
             title = words("Saved", "已保存")
             icon = "checkmark.circle"
         }
-        return Label(title, systemImage: icon)
+        let label = Label(title, systemImage: icon)
+        return Group {
+            if folder.hasActiveChanges || folder.isComposingMarkdown { label }
+            else { label.labelStyle(.iconOnly) }
+        }
             .font(.caption)
             .foregroundStyle(needsAttention ? Color.orange : Color.secondary)
             .lineLimit(1)

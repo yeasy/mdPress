@@ -97,7 +97,8 @@ struct ReaderInlineEditWorkflows {
         defer { window.contentView = nil }
         view.loadHTMLString("""
             <main id="main-content"><article data-reader-source="chapter.md"></article>
-            <p><span data-mdpress-inline="test">文字 🚀 </span><strong>Tokenizer</strong></p></main>
+            <p><span data-mdpress-inline="test">文字 🚀 </span><strong>Tokenizer</strong></p>
+            <p id="following">The next paragraph stays in place.</p></main>
             """, baseURL: nil)
         for _ in 0..<120 {
             if !view.isLoading && view.url != nil { break }
@@ -111,6 +112,9 @@ struct ReaderInlineEditWorkflows {
             const next = document.querySelector("strong");
             const original = block.firstChild.data;
             const previousBounds = next.getBoundingClientRect();
+            const following = document.querySelector("#following");
+            const originalTop = following.getBoundingClientRect().top;
+            const originalText = document.querySelector("main").textContent;
             window.__mdpressConfigureInline(labels);
             window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 3, null);
             if (!window.__mdpressOpenInline("edit-1", original)) return "not editable";
@@ -125,11 +129,19 @@ struct ReaderInlineEditWorkflows {
             const enter = new KeyboardEvent("keydown", {key: "Enter", cancelable: true});
             if (!field.dispatchEvent(enter) || !window.__mdpressInlineSnapshot().composing) return "IME interrupted";
             window.__mdpressInlineUpdate("edit-1", "Conflict", true, null, false);
-            if (tools.hidden || tools.textContent.indexOf("Conflict") < 0) return "hidden error";
+            if (tools.hidden || !tools.textContent.includes("Conflict")) return "hidden error";
+            const toolbarBounds = tools.getBoundingClientRect();
+            if (toolbarBounds.top < 0 || toolbarBounds.bottom > innerHeight ||
+                toolbarBounds.left < 0 || toolbarBounds.right > innerWidth) return "toolbar outside viewport";
+            if (following.getBoundingClientRect().top !== originalTop) return "error moved following paragraph";
+            if (document.querySelector("main").textContent !== originalText) return "error in reading text";
+            if (document.activeElement !== field) return "error stole focus";
             window.__mdpressInlineUpdate("edit-1", "", false, null, false);
             window.__mdpressInlineAutosave(false);
             if (tools.hidden) return "missing manual save";
+            if (following.getBoundingClientRect().top !== originalTop) return "save actions moved following paragraph";
             window.__mdpressInlineUpdate("edit-1", "", false, original, true);
+            if (tools.isConnected || following.getBoundingClientRect().top !== originalTop) return "toolbar remained after editing";
             return block.firstChild.data === original && next.textContent === "Tokenizer" ? "OK" : "damaged markup";
             """, arguments: ["labels": labels], in: nil, contentWorld: ReaderPositionBridge.world)
         require(result as? String == "OK", "inline layout: " + String(describing: result))
