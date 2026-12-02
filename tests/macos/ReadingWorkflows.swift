@@ -10,6 +10,7 @@ struct ReadingWorkflows {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         try verifyNotes(in: root)
+        try verifyProjectNotes(in: root)
         verifyEditCaret()
         try await verifyPDFSearch()
         try await verifyPassageBridge()
@@ -55,6 +56,58 @@ struct ReadingWorkflows {
         precondition(restored == [note], "A folder rename must not detach its saved notes")
         let afterRemoval = try ReaderNotes(file: file).remove(note.id, from: renamed)
         precondition(afterRemoval.isEmpty)
+    }
+
+    static func verifyProjectNotes(in root: URL) throws {
+        let project = root.appendingPathComponent("project", isDirectory: true)
+        let unrelated = project.appendingPathComponent("Reading Notes", isDirectory: true)
+        let chapters = project.appendingPathComponent("Chapters", isDirectory: true)
+        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: chapters, withIntermediateDirectories: true)
+        let unrelatedNote = unrelated.appendingPathComponent("existing.md")
+        try Data("# Existing note\n".utf8).write(to: unrelatedNote)
+        let chapterPath = "Chapters/Map #1 (初稿).md"
+        let chapter = project.appendingPathComponent(chapterPath)
+        let original = Data("# Rivers\n\n## 河流\n\nA quiet river.\n".utf8)
+        try original.write(to: chapter)
+        let target = ReaderNoteTarget(position: ReadingPosition(chapter: "river.html", anchor: "河流",
+                                                                chapterTitle: "Rivers", sectionTitle: "河流"),
+                                      source: chapterPath, quote: "A *quiet* river", before: "", after: ".",
+                                      paragraph: 0, start: 0)
+        let note = ReaderNote(target: target, body: "Keep the source.")
+        let snapshot = try FolderProjectSnapshot.scan(in: project)
+        let path = try ReaderProjectNotes.capture(note, in: snapshot)
+        let saved = project.appendingPathComponent(path)
+        let markdown = try String(contentsOf: saved, encoding: .utf8)
+        precondition(path.hasPrefix("Reading Notes 2/"))
+        precondition(markdown.contains("Keep the source") && markdown.contains(#"> A \*quiet\* river"#))
+        precondition(markdown.contains("../Chapters/Map%20%231%20%28%E5%88%9D%E7%A8%BF%29.md#%E6%B2%B3%E6%B5%81"))
+        let installed = try FolderProjectSnapshot.scan(in: project)
+        precondition(ReaderProjectNotes.savedPath(for: note, in: installed) == path)
+        let index = try FolderProjectIndex.build(for: installed)
+        precondition(index.search("Keep the source", textOnly: true).contains { $0.item.relativePath == path })
+        let link = "../Chapters/Map%20%231%20%28%E5%88%9D%E7%A8%BF%29.md#%E6%B2%B3%E6%B5%81"
+        let destination = URLComponents(string: link)!
+        precondition(installed.resolveLink(destination.path, from: path)?.relativePath == chapterPath)
+        precondition(destination.fragment == "河流")
+
+        try Data("# Updated working note\n".utf8).write(to: saved)
+        let repeated = try ReaderProjectNotes.capture(note, in: snapshot)
+        precondition(repeated == path)
+        let afterRepeat = try Data(contentsOf: saved)
+        precondition(afterRepeat == Data("# Updated working note\n".utf8))
+        let chapterAfterCapture = try Data(contentsOf: chapter)
+        let unrelatedAfterCapture = try Data(contentsOf: unrelatedNote)
+        precondition(chapterAfterCapture == original && unrelatedAfterCapture == Data("# Existing note\n".utf8))
+
+        let outside = root.appendingPathComponent("outside.md")
+        try Data("Outside\n".utf8).write(to: outside)
+        try FileManager.default.removeItem(at: chapter)
+        try FileManager.default.createSymbolicLink(at: chapter, withDestinationURL: outside)
+        do {
+            _ = try ReaderProjectNotes.capture(ReaderNote(target: target), in: snapshot)
+            preconditionFailure("A replaced source must not create a project note")
+        } catch {}
     }
 
     @MainActor

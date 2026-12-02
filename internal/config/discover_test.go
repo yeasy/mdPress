@@ -309,6 +309,53 @@ func TestDiscoverSkipsSpecialFiles(t *testing.T) {
 	}
 }
 
+func TestDiscoverLeavesWorkingNotesOutOfImplicitPublication(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"README.md":                              "# Introduction\n",
+		"Reading Notes/existing.md":              "# Existing chapter\n",
+		"Reading Notes 2/.mdpress-reading-notes": "",
+		"Reading Notes 2/saved.md":               "# Working note\n",
+		"Organized Notes/.mdpress-organized":     "",
+		"Organized Notes/grouped.md":             "# Organized note\n",
+	})
+	discovered, err := Discover(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, chapter := range FlattenChapters(discovered.Chapters) {
+		files = append(files, chapter.File)
+	}
+	if len(files) != 2 || files[0] != "README.md" || files[1] != "Reading Notes/existing.md" {
+		t.Fatalf("discovered chapters %q", files)
+	}
+
+	writeFiles(t, dir, map[string]string{
+		"book.yaml": "book:\n  title: Example\nchapters:\n  - file: README.md\n",
+	})
+	configured, err := Discover(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlisted, err := UnlistedMarkdownFiles(configured)
+	if err != nil || len(unlisted) != 1 || unlisted[0] != "Reading Notes/existing.md" {
+		t.Fatalf("unlisted chapters %q, error %v", unlisted, err)
+	}
+
+	writeFiles(t, dir, map[string]string{
+		"book.yaml": "book:\n  title: Example\nchapters:\n  - file: Reading Notes 2/saved.md\n",
+	})
+	explicit, err := Discover(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters := FlattenChapters(explicit.Chapters)
+	if len(chapters) != 1 || chapters[0].File != "Reading Notes 2/saved.md" {
+		t.Fatalf("explicit chapter selection lost: %v", chapters)
+	}
+}
+
 // TestDiscoverDetectsGlossary tests Discover detects GLOSSARY.md
 func TestDiscoverDetectsGlossary(t *testing.T) {
 	dir := t.TempDir()

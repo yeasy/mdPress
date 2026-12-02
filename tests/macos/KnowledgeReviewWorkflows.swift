@@ -1,0 +1,117 @@
+import Foundation
+
+@main
+struct KnowledgeReviewWorkflows {
+    @MainActor
+    static func main() async throws {
+        let files = FileManager.default
+        let workspace = try DesktopExport.scratchFolder()
+        defer { try? files.removeItem(at: workspace) }
+        let root = workspace.appendingPathComponent("Knowledge Project", isDirectory: true)
+        let other = workspace.appendingPathComponent("Other Project", isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        try files.createDirectory(at: other, withIntermediateDirectories: false)
+        let note = root.appendingPathComponent("Terms.md")
+        let firstQuote = "A vector index requires a codebook."
+        let secondQuote = "A vector index enables approximate search."
+        let original = """
+        # Terms
+
+        ## Indexes {#indexes}
+
+        A vector index is a data structure. A similarity index is a data structure.
+        \(firstQuote) \(secondQuote)
+        """
+        try original.write(to: note, atomically: true, encoding: .utf8)
+
+        let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let storeURL = workspace.appendingPathComponent("KnowledgeReviews.json")
+        let store = KnowledgeReviewStore(file: storeURL)
+        let before = try await engine.makeProjectKnowledgeMap(project: root)
+        let required = relationship(in: before, predicate: .requires, object: "codebook", quote: firstQuote)
+        let suggested = relationship(in: before, predicate: .enables, object: "approximate search", quote: secondQuote)
+        let initial = KnowledgeReviewSnapshot(map: before, review: KnowledgeReview(), suggestions: [required, suggested])
+        precondition(initial.entries.count == 2 && initial.entries.allSatisfy { $0.status == .suggested })
+        precondition(!initial.map.edges.contains { $0.kind.semanticPredicate != nil })
+
+        let decisions = try store.update(project: root) {
+            $0.decide(required, as: .accepted)
+            $0.decide(suggested, as: .rejected)
+            $0.merge("similarity index", into: "vector index")
+        }
+        let independent = try store.load(project: other)
+        precondition(independent.records.isEmpty && independent.aliases.isEmpty)
+        let attached = try KnowledgeReviewStore(file: storeURL).load(project: root)
+        precondition(attached == decisions)
+        let reopened = KnowledgeReviewSnapshot(map: before, review: attached, suggestions: [required, suggested])
+        precondition(entry(required, in: reopened).status == .accepted)
+        precondition(entry(suggested, in: reopened).status == .rejected)
+        let visible = reopened.map.edges.filter { $0.kind.semanticPredicate != nil }
+        precondition(visible.count == 1 && visible.first?.kind == .semantic(.requires))
+        precondition(visible.first?.sources.first?.excerpt == firstQuote)
+        let concept = reopened.map.concepts.first { $0.id == "concept:vector index" }
+        precondition(concept?.aliases == ["similarity index"])
+        precondition(!reopened.map.concepts.contains { $0.id == "concept:similarity index" })
+        let mergedOntology = reopened.map.edges.filter {
+            $0.kind == .ontology(.isA) && $0.source == "concept:vector index" && $0.target == "concept:data structure"
+        }
+        precondition(mergedOntology.count == 1 && mergedOntology[0].sources.count == 2,
+                     "Expected both local type proofs after alias merging. Passages: \(before.analysisPassages.map(\.excerpt))")
+
+        let analysis = GraphSemanticAnalysis(store: store)
+        analysis.attach(before, project: root)
+        let local = KnowledgeRelationship(subject: "vector index", predicate: .isA, object: "data structure",
+                                          sources: mergedOntology[0].sources, origin: .local)
+        let localKey = analysis.inspect(local)
+        analysis.decide(localKey, as: .rejected)
+        precondition(analysis.snapshot?.entries.first { $0.id == localKey }?.status == .rejected)
+        precondition(analysis.snapshot?.map.edges.contains { $0.kind == .ontology(.isA) } == false)
+        analysis.forget(localKey)
+        analysis.separate("similarity index")
+        precondition(analysis.snapshot?.map.concepts.contains { $0.id == "concept:similarity index" } == true)
+
+        let updatedQuote = "A vector index requires a shared codebook."
+        try original.replacingOccurrences(of: firstQuote, with: updatedQuote).write(to: note, atomically: true, encoding: .utf8)
+        let changed = try await engine.makeProjectKnowledgeMap(project: root)
+        let current = try store.load(project: root)
+        let stale = KnowledgeReviewSnapshot(map: changed, review: current, suggestions: [])
+        let needsReview = entry(required, in: stale)
+        precondition(needsReview.status == .needsReview && needsReview.current == nil)
+        precondition(needsReview.changed.map(\.excerpt) == [firstQuote])
+        precondition(!stale.map.edges.contains { $0.kind == .semantic(.requires) })
+
+        let replacement = relationship(in: changed, predicate: .requires, object: "codebook", quote: updatedQuote)
+        let reevaluated = KnowledgeReviewSnapshot(map: changed, review: current, suggestions: [replacement])
+        let newEvidence = entry(required, in: reevaluated)
+        precondition(newEvidence.status == .needsReview && newEvidence.current?.sources.first?.excerpt == updatedQuote)
+        let revised = try store.update(project: root) { $0.decide(newEvidence.current!, as: .accepted) }
+
+        let moved = workspace.appendingPathComponent("Renamed Project", isDirectory: true)
+        try files.moveItem(at: root, to: moved)
+        let afterRename = try store.load(project: moved)
+        precondition(afterRename == revised)
+        let renamedMap = try await engine.makeProjectKnowledgeMap(project: moved)
+        let restored = KnowledgeReviewSnapshot(map: renamedMap, review: afterRename, suggestions: [])
+        precondition(entry(required, in: restored).status == .accepted)
+        precondition(entry(required, in: restored).current?.sources.first?.anchor == "indexes")
+
+        try files.moveItem(at: moved.appendingPathComponent("Terms.md"), to: moved.appendingPathComponent("Renamed Terms.md"))
+        let relocated = try await engine.makeProjectKnowledgeMap(project: moved)
+        let missing = KnowledgeReviewSnapshot(map: relocated, review: afterRename, suggestions: [])
+        precondition(entry(required, in: missing).status == .needsReview)
+        precondition(!missing.map.edges.contains { $0.kind == .semantic(.requires) })
+    }
+
+    private static func relationship(in map: BookKnowledgeMap, predicate: KnowledgePredicate,
+                                     object: String, quote: String) -> KnowledgeRelationship {
+        let source = map.analysisPassages.first {
+            $0.anchor == "indexes" && $0.excerpt == quote
+        }!
+        return KnowledgeRelationship(subject: "vector index", predicate: predicate, object: object, sources: [source])
+    }
+
+    private static func entry(_ relationship: KnowledgeRelationship, in snapshot: KnowledgeReviewSnapshot)
+        -> KnowledgeReviewSnapshot.Entry {
+        snapshot.entries.first { $0.id == relationship.key }!
+    }
+}

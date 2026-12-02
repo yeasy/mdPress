@@ -82,6 +82,14 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"
           "$RUNNER_TEMP/author-workflows" "$engine"
 
+          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
+            "$GITHUB_WORKSPACE/tests/macos/KnowledgeReviewWorkflows.swift" -o "$RUNNER_TEMP/knowledge-review-workflows"
+          "$RUNNER_TEMP/knowledge-review-workflows" "$engine"
+
+          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
+            "$GITHUB_WORKSPACE/tests/macos/PagesPublishingWorkflows.swift" -o "$RUNNER_TEMP/pages-publishing-workflows"
+          "$RUNNER_TEMP/pages-publishing-workflows" "$engine"
+
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIConfiguration,AIKeychain,InterfaceLanguage,MarkdownPolishSelection,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AIProviderWorkflows.swift" -o "$RUNNER_TEMP/ai-provider-workflows"
           "$RUNNER_TEMP/ai-provider-workflows"

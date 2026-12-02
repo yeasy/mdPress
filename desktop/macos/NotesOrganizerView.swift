@@ -3,55 +3,87 @@ import SwiftUI
 
 @MainActor
 struct NotesOrganizerView: View {
-    @Binding var lastReceipt: NotesOrganizer.Receipt?
     let didChange: (URL) -> Void
     let mutationState: (Bool) -> Void
 
-    private enum Stage { case select, preview, review, complete }
+    private enum Stage { case select, preview, review, complete, history }
+    private typealias Method = NotesOrganizerWorkflow.Method
 
-    private enum Method: CaseIterable, Hashable, Sendable {
-        case duplicates, topics
+    private enum BatchDecision {
+        case rebuild, skip, discard
+        case create(Set<UUID>, skipping: Int)
+
+        var isCreation: Bool {
+            if case .create = self { return true }
+            return false
+        }
 
         var title: String {
             switch self {
-            case .duplicates: words("Exact Duplicates", "完全重复")
-            case .topics: words("Group by Topic with AI", "用 AI 按主题整理")
+            case .rebuild: words("Rebuild This Batch?", "重新建立这一批次？")
+            case .skip: words("Skip This Batch?", "跳过这一批次？")
+            case .discard: words("Discard This Workflow?", "放弃本次整理流程？")
+            case .create: words("Finish This Batch?", "结束这一批次？")
             }
         }
 
-        var detail: String {
+        var action: String {
             switch self {
-            case .duplicates:
-                words("Find identical notes on this Mac.", "在本机找出内容完全相同的笔记。")
-            case .topics:
-                words("Find exact duplicates locally, then send selected excerpts to your AI provider to draft topic notes.",
-                      "在本机找出完全重复的笔记，再将选中的原文摘录发送给 AI 服务，生成主题笔记草稿。")
+            case .rebuild: words("Rebuild Batch", "重新建立批次")
+            case .skip: words("Skip Batch", "跳过批次")
+            case .discard: words("Discard Workflow", "放弃整理流程")
+            case .create: words("Create Notes and Finish Batch", "创建笔记并结束批次")
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .rebuild: words("The next preview will use the current source files and clear this batch’s drafts.",
+                                 "下一次预览将使用当前原文，并清除本批次的草稿。")
+            case .skip: words("Skip this batch and discard its drafts.", "跳过本批次并丢弃其中的草稿。")
+            case .discard: words("This discards pending batches and drafts. Created notes are available in History.",
+                                 "这会丢弃待处理批次和草稿。已创建的笔记仍可在「整理历史」中查看。")
+            case .create(_, let count):
+                words("This will create the selected drafts and skip \(count) \(count == 1 ? "other group" : "other groups") in this batch.",
+                      "将创建选中的草稿，并跳过本批次中其余 \(count) 个分组。")
             }
         }
     }
 
     private enum Work: Equatable {
-        case scanning, preparing, analyzing, applying, undoing
+        case scanning, recovering, preparing, grouping, drafting, applying, undoing
 
         var message: String {
             switch self {
             case .scanning: words("Reading the folder…", "正在读取文件夹…")
+            case .recovering: words("Restoring saved progress…", "正在恢复已保存的进度…")
             case .preparing: words("Reading the selected notes…", "正在读取所选笔记…")
-            case .analyzing: words("Drafting topic notes…", "正在起草主题笔记…")
+            case .grouping: words("Grouping note excerpts…", "正在对笔记摘录分组…")
+            case .drafting: words("Drafting selected groups…", "正在起草所选分组…")
             case .applying: words("Creating organized notes…", "正在创建整理后的笔记…")
             case .undoing: words("Undoing note creation…", "正在撤销笔记创建…")
             }
         }
 
         var changesFiles: Bool { self == .applying || self == .undoing }
+        var canCancel: Bool { !changesFiles && self != .recovering }
     }
 
     private final class Presentation: ObservableObject {
-        @Published var stage: Stage
+        @Published var stage: Stage = .select
         @Published var snapshot: FolderProjectSnapshot?
         @Published var candidates: [FolderProjectItem]
         @Published var selectedFiles: Set<String>
         @Published var query = ""
+        @Published var folderScope = ""
+        @Published var journal: NotesOrganizerJournal?
+        @Published var workflow: NotesOrganizerWorkflow?
+        @Published var history: [NotesOrganizerJournal.Entry] = []
+        @Published var focusedEntry: UUID?
+        @Published var result: NotesOrganizerJournal.Entry?
+        @Published var showsUngrouped = false
+        @Published var batchDecision: BatchDecision?
+        var historyBack: Stage = .select
         @Published var method: Method = .duplicates
         @Published var request: NotesOrganizer.Request?
         @Published var configuration: AIConfiguration?
@@ -62,26 +94,25 @@ struct NotesOrganizerView: View {
         @Published var showsAISettings = false
         @Published var issue: String?
         @Published var work: Work?
+        @Published var cancelling = false
+        var isVisible = false
         var operation: UUID?
         var task: Task<Void, Never>?
 
-        init(snapshot: FolderProjectSnapshot?, currentFile: String?, hasReceipt: Bool) {
+        init(snapshot: FolderProjectSnapshot?, currentFile: String?) {
             let files = snapshot.map(NotesOrganizer.candidates) ?? []
             self.snapshot = snapshot
             candidates = files
             selectedFiles = Set(files.lazy.map(\.id).filter { $0 == currentFile })
-            stage = hasReceipt ? .complete : .select
         }
     }
 
     @StateObject private var state: Presentation
     @Environment(\.dismiss) private var dismiss
 
-    init(snapshot: FolderProjectSnapshot?, currentFile: String?, lastReceipt: Binding<NotesOrganizer.Receipt?>,
+    init(snapshot: FolderProjectSnapshot?, currentFile: String?,
          didChange: @escaping (URL) -> Void, mutationState: @escaping (Bool) -> Void) {
-        _state = StateObject(wrappedValue: Presentation(snapshot: snapshot, currentFile: currentFile,
-                                                       hasReceipt: lastReceipt.wrappedValue != nil))
-        _lastReceipt = lastReceipt
+        _state = StateObject(wrappedValue: Presentation(snapshot: snapshot, currentFile: currentFile))
         self.didChange = didChange
         self.mutationState = mutationState
     }
@@ -96,9 +127,10 @@ struct NotesOrganizerView: View {
                 case .preview:
                     if let request = state.request { previewPane(request) }
                 case .review:
-                    if let plan = state.plan { reviewPane(plan) }
+                    if let request = state.request, let batch = state.workflow?.checkpoint { reviewPane(request, batch: batch) }
                 case .complete:
-                    if let lastReceipt { resultPane(lastReceipt) }
+                    if let result = state.result { resultPane(result) }
+                case .history: historyPane
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -126,7 +158,25 @@ struct NotesOrganizerView: View {
         .sheet(isPresented: $state.showsAISettings, onDismiss: loadConfiguration) {
             aiSettingsSheet
         }
-        .onDisappear { if state.work?.changesFiles != true { cancelWork() } }
+        .task { loadJournal() }
+        .confirmationDialog(state.batchDecision?.title ?? "", isPresented: Binding(
+            get: { state.batchDecision != nil },
+            set: { if !$0 { state.batchDecision = nil } }
+        ), titleVisibility: .visible, presenting: state.batchDecision) { decision in
+            Button(decision.action, role: decision.isCreation ? nil : .destructive) {
+                switch decision {
+                case .rebuild: prepare(rebuild: true)
+                case .skip: skipBatch()
+                case .discard: discardWorkflow()
+                case .create(let ids, _): apply(selected: ids)
+                }
+            }
+        } message: { Text($0.message) }
+        .onAppear { state.isVisible = true }
+        .onDisappear {
+            state.isVisible = false
+            if state.work?.changesFiles != true { cancelWork() }
+        }
     }
 
     private var header: some View {
@@ -144,6 +194,17 @@ struct NotesOrganizerView: View {
                 Text(subtitle).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
+            if !state.history.isEmpty, state.stage != .history {
+                Button {
+                    state.historyBack = state.stage
+                    state.focusedEntry = state.history.first?.id
+                    state.issue = nil
+                    state.stage = .history
+                } label: {
+                    Label(words("History", "整理历史"), systemImage: "clock.arrow.circlepath")
+                }
+                .disabled(state.work != nil)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 15)
@@ -153,17 +214,21 @@ struct NotesOrganizerView: View {
         switch state.stage {
         case .select: words("Choose Markdown files and an organization method.", "选择 Markdown 文件和整理方式。")
         case .preview: words("Review the excerpts and destination before sending.", "发送前核对原文摘录和接收方。")
-        case .review: words("Compare drafts with their sources and choose what to create.", "对照原文审阅草稿，选择要创建的笔记。")
+        case .review: words("Review groups, draft what you need, and choose which notes to create.",
+                            "核对分组，按需生成草稿，选择要创建的笔记。")
         case .complete: words("Organized notes are saved as new Markdown files.", "整理结果已保存为新的 Markdown 文件。")
+        case .history: words("Review created notes or undo a batch.", "查看已创建的笔记或撤销某个批次。")
         }
     }
 
     private var selectionPane: some View {
         let files = state.candidates
         let term = state.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = term.isEmpty ? files : files.filter { $0.relativePath.localizedStandardContains(term) }
-        let shown = visible.prefix(NotesOrganizer.maximumSelection + 1).map(\.id)
-        let combined = state.selectedFiles.union(shown)
+        let scope = state.folderScope
+        let visible = files.filter {
+            (scope.isEmpty || $0.relativePath.hasPrefix(scope + "/")) &&
+                (term.isEmpty || $0.relativePath.localizedStandardContains(term))
+        }
         return HSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
@@ -182,6 +247,9 @@ struct NotesOrganizerView: View {
                         words("No eligible Markdown notes in this folder", "此文件夹没有可整理的 Markdown 笔记"),
                         icon: "doc.text")
                 } else {
+                    if let snapshot = state.snapshot, snapshot.items.contains(where: { $0.kind == .folder }) {
+                        folderScopePicker(snapshot)
+                    }
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                         TextField(words("Filter by path", "按路径筛选"), text: $state.query)
@@ -206,7 +274,7 @@ struct NotesOrganizerView: View {
                                 .help(file.relativePath)
                             }
                             .toggleStyle(.checkbox)
-                            .disabled(!state.selectedFiles.contains(file.id) && state.selectedFiles.count >= NotesOrganizer.maximumSelection)
+                            .disabled(state.workflow != nil)
                         }
                         .listStyle(.inset)
                         .accessibilityLabel(words("Markdown files", "Markdown 文件"))
@@ -214,14 +282,16 @@ struct NotesOrganizerView: View {
 
                     Divider()
                     HStack(spacing: 10) {
-                        Text(words("\(state.selectedFiles.count) selected", "已选 \(state.selectedFiles.count) 份"))
+                        Text(state.workflow == nil
+                             ? words("\(state.selectedFiles.count) selected", "已选 \(state.selectedFiles.count) 份")
+                             : words("\(state.selectedFiles.count) in remaining batches", "待整理 \(state.selectedFiles.count) 份"))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                         Spacer(minLength: 0)
-                        Button(words("Select Shown", "选中当前列表")) { state.selectedFiles = combined }
-                            .disabled(visible.isEmpty || combined.count > NotesOrganizer.maximumSelection || combined == state.selectedFiles)
+                        Button(words("Select Shown", "选中当前列表")) { state.selectedFiles.formUnion(visible.map(\.id)) }
+                            .disabled(visible.isEmpty || state.workflow != nil)
                         Button(words("Clear", "清除选择")) { state.selectedFiles = [] }
-                            .disabled(state.selectedFiles.isEmpty)
+                            .disabled(state.selectedFiles.isEmpty || state.workflow != nil)
                     }
                     .font(.caption)
                     .controlSize(.small)
@@ -240,15 +310,16 @@ struct NotesOrganizerView: View {
                 }
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
+                .disabled(state.workflow != nil)
                 Text(state.method.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
                 Label(words("Results are written to new Markdown files.", "整理结果将写入新的 Markdown 文件。"),
                       systemImage: "doc.badge.plus")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
-                if files.count > NotesOrganizer.maximumSelection {
-                    Text(words("Choose up to \(NotesOrganizer.maximumSelection) files per run. Use the filter to narrow the list.",
-                               "每次最多选 \(NotesOrganizer.maximumSelection) 份文件。可用筛选缩小范围。"))
+                if state.selectedFiles.count > NotesOrganizer.maximumSelection {
+                    Text(words("These notes will be organized in batches of up to \(NotesOrganizer.maximumSelection) files.",
+                               "所选笔记会分批整理，每批最多 \(NotesOrganizer.maximumSelection) 份。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -261,16 +332,44 @@ struct NotesOrganizerView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                if lastReceipt != nil {
-                    Button(words("Last Result", "上次整理结果")) {
-                        state.issue = nil
-                        state.stage = .complete
-                    }
+                if let workflow = state.workflow {
+                    Label(batchLabel(workflow), systemImage: "clock")
+                        .font(.callout.weight(.semibold))
+                    Text(words("This workflow is saved on this Mac.", "此整理进度已保存在这台 Mac。"))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(20)
             .frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+
+    private func folderScopePicker(_ snapshot: FolderProjectSnapshot) -> some View {
+        let parent = snapshot.item(at: state.folderScope)
+        let folders = (parent?.children ?? snapshot.items).filter { $0.kind == .folder }
+        return HStack(spacing: 8) {
+            Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
+            Menu(state.folderScope.isEmpty ? words("All Subfolders", "全部子目录") : state.folderScope) {
+                Button(words("All Subfolders", "全部子目录")) { state.folderScope = "" }
+                if let parent {
+                    let higher = (parent.relativePath as NSString).deletingLastPathComponent
+                    Button(words("Parent Folder", "上级目录")) { state.folderScope = higher }
+                }
+                ForEach(folders) { folder in
+                    Button(folder.name) { state.folderScope = folder.relativePath }
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .accessibilityLabel(words("Folder Scope", "文件夹范围"))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 7)
+    }
+
+    private func batchLabel(_ workflow: NotesOrganizerWorkflow) -> String {
+        words("Batch \(workflow.index + 1) of \(workflow.batches.count)",
+              "第 \(workflow.index + 1) 批，共 \(workflow.batches.count) 批")
     }
 
     private func previewPane(_ request: NotesOrganizer.Request) -> some View {
@@ -330,56 +429,127 @@ struct NotesOrganizerView: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private func reviewPane(_ plan: NotesOrganizer.Plan) -> some View {
-        VStack(spacing: 0) {
-            if plan.groups.isEmpty {
-                emptyPane(state.method == .duplicates ? words("No exact duplicates found", "未发现完全重复的笔记") :
-                            words("No groups to review", "没有可审阅的分组"), icon: "doc.on.doc")
-            } else if let group = plan.groups.first(where: { $0.id == state.focusedGroup }) ?? plan.groups.first {
+    private func reviewPane(_ request: NotesOrganizer.Request, batch: NotesOrganizerWorkflow.Batch) -> some View {
+        let groups = batch.proposals ?? []
+        let grouped = Set(groups.flatMap(\.sourceIDs))
+        let ungrouped = request.sources.filter { !grouped.contains($0.id) }
+        return VStack(spacing: 0) {
+            if groups.contains(where: { !$0.isLocal }) {
+                destinationBar
+                Divider()
+            }
+            if groups.isEmpty && ungrouped.isEmpty {
+                emptyPane(words("No groups to review", "没有可审阅的分组"), icon: "doc.on.doc")
+            } else {
                 HStack(spacing: 0) {
-                    groupList(plan.groups)
+                    groupList(groups, ungroupedCount: ungrouped.count, batch: batch)
                         .frame(width: 218)
                     Divider()
-                    HSplitView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            paneHeader(words("Draft", "草稿"), detail: group.destination)
-                                .frame(height: 68, alignment: .top)
-                            Divider()
-                            noteText(group.markdown)
-                        }
-                        .frame(minWidth: 215, idealWidth: 325, maxWidth: .infinity, maxHeight: .infinity)
-                        sourceBrowser(group.sources, showOriginal: true)
-                            .frame(minWidth: 205, idealWidth: 310, maxWidth: .infinity, maxHeight: .infinity)
+                    if !state.showsUngrouped, let group = groups.first(where: { $0.id == state.focusedGroup }) ?? groups.first {
+                        groupPreview(group, sources: request.sources(for: group), failure: batch.failures[group.id])
+                    } else {
+                        ungroupedPane(ungrouped)
                     }
                 }
             }
-            skippedNotes(state.request?.skippedPaths ?? [])
+            skippedNotes(request.skippedPaths)
         }
     }
 
-    private func groupList(_ groups: [NotesOrganizer.Group]) -> some View {
+    private var destinationBar: some View {
+        HStack(spacing: 10) {
+            Label(state.configuration.map { "\($0.providerTitle) · \($0.model)" } ?? words("Choose an AI provider", "选择 AI 服务"),
+                  systemImage: "arrow.up.right.square")
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(state.configuration?.baseURL.absoluteString ?? "")
+            if let configuration = state.configuration {
+                Text(configuration.baseURL.absoluteString)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            Button(words("AI Settings…", "AI 设置…")) { state.showsAISettings = true }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func groupPreview(_ group: NotesOrganizer.Proposal, sources: [NotesOrganizer.Source], failure: String?) -> some View {
+        let ready = state.plan?.groups.first { $0.id == group.id }
+        return HSplitView {
+            VStack(alignment: .leading, spacing: 0) {
+                paneHeader(words("Draft", "草稿"), detail: ready?.destination)
+                    .frame(height: 68, alignment: .top)
+                Divider()
+                if let ready {
+                    noteText(ready.markdown)
+                } else {
+                    VStack(spacing: 12) {
+                        if let failure {
+                            Label(failure, systemImage: "exclamationmark.circle")
+                                .font(.callout).multilineTextAlignment(.center)
+                                .lineLimit(5).help(failure)
+                        } else {
+                            Text(words("This group is ready to draft.", "此分组可以生成草稿。"))
+                                .font(.callout)
+                        }
+                        Button(failure == nil ? words("Draft This Group", "生成此组草稿") : words("Retry This Group", "重试此组")) {
+                            generate([group])
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(state.configuration == nil)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(20)
+                }
+            }
+            .frame(minWidth: 215, idealWidth: 325, maxWidth: .infinity, maxHeight: .infinity)
+            if ready != nil {
+                sourceBrowser(sources, showOriginal: true)
+                    .frame(minWidth: 205, idealWidth: 310, maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    paneHeader(words("Excerpts to Send", "将发送的原文摘录"), detail: nil)
+                    Divider()
+                    sourceBrowser(sources, showOriginal: false)
+                }
+                .frame(minWidth: 205, idealWidth: 310, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func ungroupedPane(_ notes: [NotesOrganizer.Source]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            paneHeader(words("Groups", "分组"), detail: nil)
+            paneHeader(words("Ungrouped Notes", "未归类笔记"),
+                       detail: words("These files have no suggested group in this batch.", "本批次没有给这些文件分组。"))
+            Divider()
+            sourceBrowser(notes, showOriginal: true)
+        }
+    }
+
+    private func groupList(_ groups: [NotesOrganizer.Proposal], ungroupedCount: Int,
+                           batch: NotesOrganizerWorkflow.Batch) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            paneHeader(words("Groups", "分组"), detail: state.workflow.map(batchLabel))
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(groups) { group in
-                        let active = group.id == (state.focusedGroup ?? groups.first?.id)
+                        let active = !state.showsUngrouped && group.id == (state.focusedGroup ?? groups.first?.id)
                         HStack(alignment: .top, spacing: 6) {
                             Toggle(isOn: groupSelection(group.id)) { Text(group.title) }
-                                .toggleStyle(.checkbox)
-                                .labelsHidden()
-                                .accessibilityLabel(words("Create \(group.title)", "创建\(group.title)"))
+                                .toggleStyle(.checkbox).labelsHidden()
+                                .accessibilityLabel(words("Select \(group.title)", "选择\(group.title)"))
                             Button {
                                 state.focusedGroup = group.id
                                 state.focusedSource = nil
+                                state.showsUngrouped = false
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(group.title).fontWeight(active ? .semibold : .regular).lineLimit(2)
-                                    Text(group.kind == .duplicate
-                                         ? words("\(group.sources.count) duplicates", "\(group.sources.count) 份重复笔记")
-                                         : words("\(group.sources.count) sources", "\(group.sources.count) 份原文"))
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(groupSummary(group, batch: batch)).font(.caption).foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
@@ -390,6 +560,21 @@ struct NotesOrganizerView: View {
                         .padding(7)
                         .background(active ? Color.accentColor.opacity(0.13) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    if ungroupedCount > 0 {
+                        Button {
+                            state.showsUngrouped = true
+                            state.focusedSource = nil
+                        } label: {
+                            Label(words("Ungrouped (\(ungroupedCount))", "未归类（\(ungroupedCount)）"), systemImage: "tray")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(7)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .background(state.showsUngrouped ? Color.accentColor.opacity(0.13) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .accessibilityAddTraits(state.showsUngrouped ? .isSelected : [])
                     }
                 }
                 .padding(8)
@@ -406,6 +591,14 @@ struct NotesOrganizerView: View {
             .padding(10)
         }
         .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private func groupSummary(_ group: NotesOrganizer.Proposal, batch: NotesOrganizerWorkflow.Batch) -> String {
+        let count = group.sourceIDs.count
+        if group.isLocal { return words("\(count) exact copies", "\(count) 份完全重复") }
+        if batch.drafts[group.id] != nil { return words("\(count) sources · Draft ready", "\(count) 份原文 · 草稿就绪") }
+        if batch.failures[group.id] != nil { return words("\(count) sources · Retry", "\(count) 份原文 · 可重试") }
+        return words("\(count) sources · Awaiting draft", "\(count) 份原文 · 待起草")
     }
 
     @ViewBuilder
@@ -503,12 +696,14 @@ struct NotesOrganizerView: View {
         }
     }
 
-    private func resultPane(_ receipt: NotesOrganizer.Receipt) -> some View {
+    private func resultPane(_ entry: NotesOrganizerJournal.Entry) -> some View {
+        let receipt = entry.receipt
         let count = receipt.files.count
         let fileLabel = count == 1 ? "file" : "files"
         return VStack(alignment: .leading, spacing: 12) {
-            Label(words("Created \(count) Markdown \(fileLabel)", "已创建 \(count) 份 Markdown 文件"),
-                  systemImage: "checkmark.circle.fill")
+            Label(entry.undone ? words("Creation Undone", "创建已撤销") :
+                  words("Created \(count) Markdown \(fileLabel)", "已创建 \(count) 份 Markdown 文件"),
+                  systemImage: entry.undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(.tint)
             Text(receipt.root.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -517,62 +712,167 @@ struct NotesOrganizerView: View {
             }
             .listStyle(.inset)
             .accessibilityLabel(words("Created files", "已创建的文件"))
+            omittedList(entry.skippedGroups, label: words("Skipped groups", "跳过的分组"))
+            omittedList(entry.ungroupedFiles, label: words("Ungrouped notes", "未归类笔记"))
             Button(words("Reveal in Finder", "在 Finder 中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting(receipt.files.map { receipt.root.appendingPathComponent($0) })
             }
+            .disabled(entry.undone)
         }
         .padding(20)
+    }
+
+    @ViewBuilder
+    private func omittedList(_ items: [String], label: String) -> some View {
+        if !items.isEmpty {
+            DisclosureGroup("\(label) (\(items.count))") {
+                ScrollView {
+                    Text(items.joined(separator: "\n")).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 60)
+            }
+            .font(.caption)
+        }
+    }
+
+    private var focusedHistory: NotesOrganizerJournal.Entry? {
+        state.history.first(where: { $0.id == state.focusedEntry }) ?? state.history.first
+    }
+
+    private var historyPane: some View {
+        HStack(spacing: 0) {
+            List(state.history, selection: $state.focusedEntry) { entry in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                    Text(entry.undone ? words("Undone", "已撤销") :
+                         words("\(entry.receipt.files.count) files", "\(entry.receipt.files.count) 份文件"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .tag(entry.id)
+            }
+            .listStyle(.inset)
+            .frame(width: 252)
+            Divider()
+            if let entry = focusedHistory { resultPane(entry) }
+        }
     }
 
     private var footer: some View {
         HStack(spacing: 9) {
             if let work = state.work {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text(work.message).font(.callout).foregroundStyle(.secondary)
+                Text(state.cancelling ? words("Cancelling…", "正在取消…") : work.message)
+                    .font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                if !work.changesFiles {
-                    Button(words("Cancel", "取消"), action: cancelWork).keyboardShortcut(.cancelAction)
+                if work.canCancel {
+                    Button(words("Cancel", "取消"), action: cancelWork)
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(state.cancelling)
                 }
             } else {
                 switch state.stage {
                 case .select:
-                    Button(words("Cancel", "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    if state.selectedFiles.count < 2 {
-                        Text(words("Select at least two notes", "请至少选择两份笔记"))
-                            .font(.callout).foregroundStyle(.secondary)
+                    Button(words("Close", "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    if let workflow = state.workflow {
+                        batchMenu(workflow)
+                        Spacer()
+                        Button(words("Resume Batch", "继续此批次")) { prepare() }
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    } else {
+                        Spacer()
+                        if state.selectedFiles.count < 2 {
+                            Text(words("Select at least two notes", "请至少选择两份笔记"))
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        Button(state.method == .duplicates ? words("Find Duplicates", "查找重复") :
+                               words("Preview Excerpts", "预览摘录")) { prepare() }
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                            .disabled(state.selectedFiles.count < 2 || state.journal == nil)
                     }
-                    Button(state.method == .duplicates ? words("Find Duplicates", "查找重复") : words("Preview Excerpts", "预览摘录"),
-                           action: prepare)
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(state.selectedFiles.count < 2)
                 case .preview:
-                    Button(words("Back", "返回"), action: returnToSelection).keyboardShortcut(.cancelAction)
+                    batchFooterStart
                     Spacer()
-                    Button(words("Send and Analyze", "发送并分析"), action: analyze)
+                    Button(words("Send and Group", "发送并分组"), action: group)
                         .buttonStyle(.borderedProminent)
                         .disabled(state.configuration == nil || state.request?.aiSources.isEmpty != false)
                 case .review:
-                    Button(words("Back", "返回"), action: returnToSelection).keyboardShortcut(.cancelAction)
+                    batchFooterStart
                     Spacer()
-                    Text(words("\(state.selectedGroups.count) selected", "已选 \(state.selectedGroups.count) 项"))
-                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                    Button(words("Create Selected Notes", "创建所选笔记"), action: apply)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(state.selectedGroups.isEmpty)
+                    reviewActions
                 case .complete:
-                    Button(words("Undo Creation", "撤销创建"), action: undo)
-                    Button(words("Organize More", "继续整理"), action: returnToSelection)
+                    if let result = state.result, !result.undone {
+                        Button(words("Undo Creation", "撤销创建")) { undo(result) }
+                    }
                     Spacer()
                     Button(words("Done", "完成")) { dismiss() }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
+                    if state.workflow?.currentFiles != nil {
+                        Button(words("Preview Next Batch", "预览下一批次")) { prepare() }
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    } else {
+                        Button(words("Organize More", "继续整理"), action: returnToSelection)
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    }
+                case .history:
+                    Button(words("Back", "返回")) {
+                        state.issue = nil
+                        state.stage = state.historyBack
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    Spacer()
+                    if let entry = focusedHistory, !entry.undone {
+                        Button(words("Undo This Batch", "撤销所选批次")) { undo(entry) }
+                    }
                 }
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private var batchFooterStart: some View {
+        Button(words("Back", "返回"), action: returnToSelection).keyboardShortcut(.cancelAction)
+        if let workflow = state.workflow {
+            batchMenu(workflow)
+            Text(batchLabel(workflow)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func batchMenu(_ workflow: NotesOrganizerWorkflow) -> some View {
+        Menu {
+            if workflow.checkpoint != nil {
+                Button(words("Rebuild Batch…", "重新建立批次…")) { state.batchDecision = .rebuild }
+            }
+            Button(words("Skip Batch…", "跳过批次…")) { state.batchDecision = .skip }
+            Button(words("Discard Workflow…", "放弃整理流程…")) { state.batchDecision = .discard }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .accessibilityLabel(words("Batch Actions", "批次操作"))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var reviewActions: some View {
+        if let batch = state.workflow?.checkpoint {
+            let ready = Set(state.plan?.groups.map(\.id) ?? [])
+            let pending = (batch.proposals ?? []).filter { state.selectedGroups.contains($0.id) && !ready.contains($0.id) }
+            let selected = state.selectedGroups.intersection(ready)
+            if batch.proposals?.contains(where: { !$0.isLocal }) == true {
+                Button(words("Draft Selected Groups", "生成所选组草稿")) { generate(pending) }
+                    .disabled(pending.isEmpty || state.configuration == nil)
+            }
+            Button(pending.isEmpty ? words("Create Selected Notes", "创建所选笔记") :
+                   words("Create Ready Notes (\(selected.count))", "创建已就绪笔记（\(selected.count)）")) {
+                let skipped = (batch.proposals?.count ?? 0) - selected.count
+                if skipped > 0 { state.batchDecision = .create(selected, skipping: skipped) }
+                else { apply(selected: selected) }
+            }
+                .buttonStyle(.borderedProminent)
+                .disabled(selected.isEmpty)
+        }
     }
 
     private func fileSelection(_ id: String) -> Binding<Bool> {
@@ -587,6 +887,7 @@ struct NotesOrganizerView: View {
                 state.selectedGroups.insert(id)
                 state.focusedGroup = id
                 state.focusedSource = nil
+                state.showsUngrouped = false
             } else {
                 state.selectedGroups.remove(id)
             }
@@ -603,28 +904,69 @@ struct NotesOrganizerView: View {
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         run(.scanning) {
             let scanned = try FolderProjectSnapshot.scan(in: folder)
-            return (scanned, NotesOrganizer.candidates(in: scanned))
-        } receive: { scanned, files in
+            let journal = try NotesOrganizerJournal(root: scanned.root)
+            return (scanned, NotesOrganizer.candidates(in: scanned), journal, try journal.load())
+        } receive: { scanned, files, journal, progress in
             state.snapshot = scanned
             state.candidates = files
             state.selectedFiles = []
             state.query = ""
+            state.folderScope = ""
+            load(progress, from: journal)
         }
     }
 
-    private func prepare() {
+    private func loadJournal() {
         guard let snapshot = state.snapshot else { return }
-        let selected = state.selectedFiles
-        let method = state.method
+        run(.scanning) {
+            let journal = try NotesOrganizerJournal(root: snapshot.root)
+            return (journal, try journal.load())
+        } receive: { journal, progress in
+            load(progress, from: journal)
+        }
+    }
+
+    private func load(_ progress: NotesOrganizerJournal.Progress, from journal: NotesOrganizerJournal) {
+        let finished = state.workflow != nil && progress.workflow == nil
+        state.journal = journal
+        state.workflow = progress.workflow
+        state.history = progress.history
+        if let workflow = progress.workflow {
+            state.method = workflow.method
+            state.selectedFiles = Set(workflow.batches.dropFirst(workflow.index).joined())
+        } else if finished {
+            state.selectedFiles = []
+        }
+    }
+
+    private func prepare(rebuild: Bool = false) {
+        guard let snapshot = state.snapshot, let journal = state.journal else { return }
+        guard var workflow = state.workflow else {
+            let started = NotesOrganizerWorkflow(files: state.selectedFiles, method: state.method)
+            guard state.selectedFiles.count >= 2 else { return }
+            run(.preparing) { try journal.save(started) } receive: { saved in
+                state.workflow = saved
+                prepare()
+            }
+            return
+        }
+        if rebuild { workflow.checkpoint = nil }
+        let preparing = workflow
         run(.preparing) {
-            let request = try NotesOrganizer.prepare(in: snapshot, selected: selected)
-            let local = method == .duplicates || request.aiSources.count < 2
-            return (request, local ? NotesOrganizer.localPlan(request) : nil)
-        } receive: { result in
-            state.request = result.0
+            var workflow = preparing
+            let request = try workflow.prepare(in: snapshot)
+            if workflow.checkpoint == nil {
+                let local = workflow.method == .duplicates || request.aiSources.count < 2
+                workflow.checkpoint = NotesOrganizerWorkflow.Batch(
+                    revisions: request.revisions, proposals: local ? NotesOrganizer.localProposals(request) : nil)
+            }
+            return (request, try journal.save(workflow))
+        } receive: { request, saved in
+            state.workflow = saved
+            state.request = request
             state.focusedSource = nil
-            if let local = result.1 {
-                review(local)
+            if let batch = saved.checkpoint, batch.proposals != nil {
+                review(request, batch: batch)
             } else {
                 state.stage = .preview
                 loadConfiguration()
@@ -641,41 +983,138 @@ struct NotesOrganizerView: View {
         }
     }
 
-    private func analyze() {
-        guard let request = state.request, let previewed = state.configuration else { return }
+    private func reviewedConfiguration() -> AIConfiguration? {
+        guard let previewed = state.configuration else { return nil }
         loadConfiguration()
-        guard let configuration = state.configuration else { return }
+        guard let configuration = state.configuration else { return nil }
         guard configuration.sameGenerationRoute(as: previewed) else {
             state.issue = words("AI settings changed. Review the updated destination before sending.",
                                 "AI 设置已更新。请核对当前接收方后再发送。")
-            return
+            return nil
         }
-        run(.analyzing) { try await NotesOrganizer.analyze(request, using: configuration) } receive: { review($0) }
+        return configuration
     }
 
-    private func review(_ result: NotesOrganizer.Plan) {
-        state.plan = result
-        state.focusedGroup = result.groups.first?.id
+    private func group() {
+        guard let request = state.request, let journal = state.journal, let workflow = state.workflow,
+              let configuration = reviewedConfiguration() else { return }
+        run(.grouping) {
+            let proposals = try await NotesOrganizer.group(request, generate: NotesOrganizer.generator(using: configuration))
+            var grouped = workflow
+            grouped.checkpoint?.proposals = proposals
+            return try journal.save(grouped)
+        } receive: { saved in
+            state.workflow = saved
+            if let batch = saved.checkpoint { review(request, batch: batch) }
+        }
+    }
+
+    private func review(_ request: NotesOrganizer.Request, batch: NotesOrganizerWorkflow.Batch) {
+        let proposals = batch.proposals ?? []
+        state.plan = NotesOrganizer.makePlan(request, proposals: proposals, drafts: batch.drafts)
+        state.focusedGroup = proposals.first?.id
         state.selectedGroups = []
         state.focusedSource = nil
+        state.showsUngrouped = proposals.isEmpty
         state.stage = .review
+        if proposals.contains(where: { !$0.isLocal }) { loadConfiguration() }
     }
 
-    private func apply() {
-        guard let plan = state.plan else { return }
-        let selected = state.selectedGroups
-        run(.applying) { try NotesOrganizer.apply(plan, selected: selected) } receive: { receipt in
-            lastReceipt = receipt
-            didChange(receipt.root)
-            state.stage = .complete
+    private func generate(_ selected: [NotesOrganizer.Proposal]) {
+        guard !selected.isEmpty, let request = state.request, let journal = state.journal,
+              var workflow = state.workflow, let configuration = reviewedConfiguration(),
+              let token = begin(.drafting) else { return }
+        let generator = NotesOrganizer.generator(using: configuration)
+        state.task = Task {
+            defer {
+                finish(.drafting, token: token)
+                if Task.isCancelled { reconcileCancelledWork() }
+            }
+            for start in stride(from: 0, to: selected.count, by: 3) {
+                guard !Task.isCancelled else { return }
+                let proposals = selected[start..<min(start + 3, selected.count)]
+                await withTaskGroup(of: (UUID, Result<String, Error>).self) { tasks in
+                    for proposal in proposals {
+                        tasks.addTask {
+                            do {
+                                let markdown = try await NotesOrganizer.generateDraft(for: proposal, in: request, generate: generator)
+                                return (proposal.id, .success(markdown))
+                            } catch {
+                                return (proposal.id, .failure(error))
+                            }
+                        }
+                    }
+                    for await (id, outcome) in tasks {
+                        guard state.operation == token, !Task.isCancelled else { return }
+                        switch outcome {
+                        case .success(let draft):
+                            workflow.checkpoint?.drafts[id] = draft
+                            workflow.checkpoint?.failures.removeValue(forKey: id)
+                        case .failure(let error):
+                            workflow.checkpoint?.failures[id] = error.localizedDescription
+                        }
+                        do {
+                            let checkpoint = workflow
+                            workflow = try await Task.detached { try journal.save(checkpoint) }.value
+                        } catch {
+                            tasks.cancelAll()
+                            if state.operation == token { state.issue = error.localizedDescription }
+                            return
+                        }
+                        guard state.operation == token else { return }
+                        state.workflow = workflow
+                        if let batch = workflow.checkpoint {
+                            state.plan = NotesOrganizer.makePlan(request, proposals: batch.proposals ?? [], drafts: batch.drafts)
+                        }
+                    }
+                }
+                guard state.issue == nil else { return }
+            }
         }
     }
 
-    private func undo() {
-        guard let lastReceipt else { return }
-        run(.undoing) { try NotesOrganizer.undo(lastReceipt) } receive: { _ in
-            self.lastReceipt = nil
-            didChange(lastReceipt.root)
+    private func apply(selected: Set<UUID>) {
+        guard let plan = state.plan, let request = state.request, let workflow = state.workflow,
+              let journal = state.journal else { return }
+        let groupedIDs = Set((workflow.checkpoint?.proposals ?? []).flatMap(\.sourceIDs))
+        let ungrouped = request.sources.filter { !groupedIDs.contains($0.id) }.map(\.path)
+        run(.applying) {
+            let entry = try journal.apply(plan, selected: selected, workflow: workflow, ungroupedFiles: ungrouped)
+            return (entry, try journal.load())
+        } receive: { entry, progress in
+            load(progress, from: journal)
+            state.result = entry
+            didChange(entry.receipt.root)
+            state.stage = .complete
+            state.request = nil
+            state.plan = nil
+        }
+    }
+
+    private func undo(_ entry: NotesOrganizerJournal.Entry) {
+        guard let journal = state.journal else { return }
+        run(.undoing) { try journal.undo(entry) } receive: { updated in
+            if let row = state.history.firstIndex(where: { $0.id == updated.id }) { state.history[row] = updated }
+            if state.result?.id == updated.id { state.result = updated }
+            didChange(updated.receipt.root)
+        }
+    }
+
+    private func skipBatch() {
+        guard var workflow = state.workflow, let journal = state.journal else { return }
+        workflow.advance()
+        let next = workflow
+        run(.preparing) { try journal.save(next) } receive: { saved in
+            state.workflow = saved.currentFiles == nil ? nil : saved
+            state.selectedFiles = Set(saved.batches.dropFirst(saved.index).joined())
+            returnToSelection()
+        }
+    }
+
+    private func discardWorkflow() {
+        guard let workflow = state.workflow, let journal = state.journal else { return }
+        run(.preparing) { try journal.discard(workflow) } receive: { _ in
+            state.workflow = nil
             returnToSelection()
         }
     }
@@ -687,22 +1126,38 @@ struct NotesOrganizerView: View {
         state.stage = .select
     }
 
-    private func run<Result: Sendable>(_ kind: Work, action: @escaping @Sendable () async throws -> Result,
-                                       receive: @escaping (Result) -> Void) {
-        guard state.work == nil else { return }
+    private func begin(_ kind: Work) -> UUID? {
+        guard state.work == nil else { return nil }
         let token = UUID()
         state.operation = token
         state.work = kind
+        state.cancelling = false
         state.issue = nil
         if kind.changesFiles { mutationState(true) }
+        return token
+    }
+
+    private func finish(_ kind: Work, token: UUID) {
+        guard state.operation == token else { return }
+        state.task = nil
+        state.operation = nil
+        state.work = nil
+        state.cancelling = false
+        if kind.changesFiles { mutationState(false) }
+    }
+
+    private func run<Result: Sendable>(_ kind: Work, action: @escaping @Sendable () async throws -> Result,
+                                       receive: @escaping (Result) -> Void) {
+        guard let token = begin(kind) else { return }
         let worker = Task.detached(priority: .userInitiated, operation: action)
         state.task = Task {
             let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
             guard state.operation == token else { return }
-            state.task = nil
-            state.operation = nil
-            state.work = nil
-            if kind.changesFiles { mutationState(false) }
+            finish(kind, token: token)
+            if Task.isCancelled {
+                if kind != .scanning { reconcileCancelledWork() }
+                return
+            }
             switch result {
             case .success(let value): receive(value)
             case .failure(let error):
@@ -718,9 +1173,50 @@ struct NotesOrganizerView: View {
     }
 
     private func cancelWork() {
+        guard let work = state.work, work.canCancel, !state.cancelling else { return }
+        state.cancelling = true
         state.task?.cancel()
-        state.task = nil
-        state.operation = nil
-        state.work = nil
+    }
+
+    private func reconcileCancelledWork() {
+        guard state.isVisible, let journal = state.journal else { return }
+        run(.recovering) { try journal.load() } receive: { progress in
+            let previous = state.workflow
+            load(progress, from: journal)
+            if let request = state.request, let workflow = progress.workflow,
+               workflow.id == previous?.id, workflow.index == previous?.index,
+               let batch = workflow.checkpoint, batch.revisions == request.revisions {
+                if let proposals = batch.proposals {
+                    if state.stage == .preview { review(request, batch: batch) }
+                    else if state.stage == .review {
+                        state.plan = NotesOrganizer.makePlan(request, proposals: proposals, drafts: batch.drafts)
+                    }
+                } else if state.stage == .review {
+                    state.stage = .preview
+                    loadConfiguration()
+                }
+            } else if state.stage != .complete {
+                returnToSelection()
+            }
+        }
+    }
+}
+
+
+private extension NotesOrganizerWorkflow.Method {
+    var title: String {
+        switch self {
+        case .duplicates: words("Exact Duplicates", "完全重复")
+        case .topics: words("Group by Topic with AI", "用 AI 按主题整理")
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .duplicates: words("Find identical files in each batch on this Mac.", "在本机查找每个批次中内容完全相同的文件。")
+        case .topics:
+            words("Review excerpts and proposed groups in each batch. Generate drafts for the groups you choose.",
+                  "逐批核对原文摘录和建议分组，再为所选分组生成草稿。")
+        }
     }
 }

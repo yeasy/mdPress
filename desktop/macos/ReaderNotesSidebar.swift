@@ -1,11 +1,26 @@
 import SwiftUI
 
+enum ReaderProjectNoteAction {
+    case save, open
+
+    var title: String {
+        switch self {
+        case .save: words("Save to Project Notes", "保存为项目笔记")
+        case .open: words("Open Project Note", "打开项目笔记")
+        }
+    }
+
+    var icon: String { self == .save ? "folder.badge.plus" : "doc.text" }
+}
+
 struct ReaderNotesSidebar: View {
     let notes: [ReaderNote]
     let annotate: (Bool) -> Void
     let open: (ReaderNote) -> Void
     let edit: (ReaderNote) -> Void
     let remove: (ReaderNote) -> Void
+    let projectNoteAction: (ReaderNote) -> ReaderProjectNoteAction?
+    let captureOrOpen: (ReaderNote) -> Void
     let export: () -> Void
     let close: () -> Void
 
@@ -73,6 +88,12 @@ struct ReaderNotesSidebar: View {
             }
             .buttonStyle(.plain)
             .help(words("Go to passage", "回到标记的位置"))
+            if let action = projectNoteAction(note) {
+                Button { captureOrOpen(note) } label: { Image(systemName: action.icon) }
+                    .buttonStyle(.borderless)
+                    .help(action.title)
+                    .accessibilityLabel(action.title)
+            }
             Menu {
                 Button(note.body.isEmpty ? words("Add Note…", "写旁注…") : words("Edit Note…", "编辑旁注…")) { edit(note) }
                 Button(note.body.isEmpty ? words("Delete Highlight", "删除高亮")

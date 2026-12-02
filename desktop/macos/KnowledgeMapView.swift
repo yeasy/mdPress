@@ -18,6 +18,9 @@ struct KnowledgeMapView: View {
 
     private final class Presentation: ObservableObject {
         @Published var preview: KnowledgeSemanticPreview.Context?
+        @Published var reviewing = false
+        @Published var merge: BookKnowledgeMap.Concept?
+        var reviewTarget: KnowledgeRelationship.Key?
     }
 
     @StateObject private var presentation = Presentation()
@@ -42,12 +45,10 @@ struct KnowledgeMapView: View {
                             .font(.caption)
                             .foregroundStyle(.red)
                             .lineLimit(2)
-                    } else if let result = semanticResult {
-                        let relationshipLabel = result.edgeCount == 1 ? "AI relationship" : "AI relationships"
-                        Text(result.edgeCount == 0
+                    } else if let result = semanticAnalysis.result {
+                        Text(result.suggestionCount == 0
                             ? words("No supported relationships were found.", "未找到有原文支持的关系。")
-                            : words("\(result.edgeCount) \(relationshipLabel) · \(result.provider) · \(result.model)",
-                                    "\(result.edgeCount) 条 AI 关系 · \(result.provider) · \(result.model)"))
+                            : "\(result.provider) · \(result.model)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -59,8 +60,24 @@ struct KnowledgeMapView: View {
                     }
                 }
                 Spacer()
+                if let review, !review.entries.isEmpty {
+                    let count = review.entries.count { $0.status == .suggested || $0.status == .needsReview }
+                    Button {
+                        showReview()
+                    } label: {
+                        Label(count == 0 ? words("Review Relationships…", "审阅关系…")
+                              : words("Review Relationships (\(count))…", "审阅关系（\(count)）…"),
+                              systemImage: "checkmark.bubble")
+                    }
+                }
                 if let baseMap, !baseMap.analysisPassages.isEmpty {
                     semanticActions(for: baseMap)
+                }
+                if baseMap != nil {
+                    Button(action: retry) { Image(systemName: "arrow.clockwise") }
+                        .help(words("Refresh graph and recheck evidence", "刷新图谱并复核原文依据"))
+                        .accessibilityLabel(words("Refresh graph and recheck evidence", "刷新图谱并复核原文依据"))
+                        .disabled(semanticAnalysis.isRunning)
                 }
             }
             .padding(.horizontal, 22)
@@ -74,10 +91,28 @@ struct KnowledgeMapView: View {
         .sheet(item: $presentation.preview) { context in
             KnowledgeSemanticPreview(context: context) { request in
                 guard baseMap?.revision == context.map.revision else { return }
-                semanticAnalysis.run(request, in: context.map, using: context.configuration)
+                do {
+                    let current = try AIConfiguration.configured()
+                    guard current.sameGenerationRoute(as: context.configuration) else {
+                        semanticAnalysis.report(ConfigurationChanged())
+                        return
+                    }
+                    semanticAnalysis.run(request, in: context.map, using: current)
+                } catch { semanticAnalysis.report(error) }
             }
         }
-        .onChange(of: baseMap?.revision) { _ in presentation.preview = nil }
+        .sheet(isPresented: $presentation.reviewing) {
+            KnowledgeReviewView(analysis: semanticAnalysis, initial: presentation.reviewTarget, openSource: openSource)
+        }
+        .sheet(item: $presentation.merge) { node in
+            KnowledgeMergeView(node: node, concepts: review?.map.concepts ?? baseMap?.concepts ?? [],
+                               merge: semanticAnalysis.merge)
+        }
+        .onChange(of: baseMap?.revision) { _ in
+            presentation.preview = nil
+            presentation.reviewing = false
+            presentation.merge = nil
+        }
         .onDisappear { semanticAnalysis.cancel() }
     }
 
@@ -86,9 +121,21 @@ struct KnowledgeMapView: View {
         return nil
     }
 
-    private var semanticResult: GraphSemanticAnalysis.Result? {
-        guard let result = semanticAnalysis.result, result.map.revision == baseMap?.revision else { return nil }
-        return result
+    private var review: KnowledgeReviewSnapshot? {
+        guard let snapshot = semanticAnalysis.snapshot, snapshot.map.revision == baseMap?.revision else { return nil }
+        return snapshot
+    }
+
+    private func showReview(_ relationship: KnowledgeRelationship? = nil) {
+        presentation.reviewTarget = relationship.map(semanticAnalysis.inspect)
+        presentation.reviewing = true
+    }
+
+    private struct ConfigurationChanged: LocalizedError {
+        var errorDescription: String? {
+            words("The AI connection changed. Preview the passages again before sending.",
+                  "AI 连接已更改，请重新预览要发送的原文。")
+        }
     }
 
     @ViewBuilder
@@ -99,13 +146,6 @@ struct KnowledgeMapView: View {
                 .accessibilityLabel(words("Extracting relationships", "正在提取关系"))
             Button(words("Cancel", "取消"), action: semanticAnalysis.cancel)
         } else {
-            if semanticResult?.edgeCount ?? 0 > 0 {
-                Button(action: semanticAnalysis.reset) {
-                    Image(systemName: "xmark.circle")
-                }
-                .help(words("Clear AI relationships", "清除 AI 关系"))
-                .accessibilityLabel(words("Clear AI relationships", "清除 AI 关系"))
-            }
             Button {
                 do {
                     let configuration = try AIConfiguration.configured()
@@ -127,9 +167,9 @@ struct KnowledgeMapView: View {
             ProgressView(words("Mapping documents and concepts…", "正在整理文稿与概念…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .ready(let map) where !map.concepts.isEmpty:
-            let result = semanticResult
-            KnowledgeMapExplorer(map: result?.map ?? map, semanticID: (result?.edgeCount ?? 0) > 0 ? result?.id : nil,
-                                 tint: accent.tint(in: colorScheme), openSource: openSource)
+            KnowledgeMapExplorer(map: review?.map ?? map, tint: accent.tint(in: colorScheme),
+                                 openSource: openSource, review: { showReview($0) },
+                                 merge: { presentation.merge = $0 }, separate: semanticAnalysis.separate)
         case .ready:
             VStack(alignment: .center, spacing: 8) {
                 Text(words("No Markdown documents found", "未找到 Markdown 文稿"))
@@ -180,9 +220,11 @@ private struct KnowledgeMapExplorer: View {
     }
 
     let map: BookKnowledgeMap
-    let semanticID: UUID?
     let tint: Color
     let openSource: (BookKnowledgeMap.Source) -> Void
+    let review: (KnowledgeRelationship) -> Void
+    let merge: (BookKnowledgeMap.Concept) -> Void
+    let separate: (String) -> Void
 
     private final class Selection: ObservableObject {
         @Published var query = ""
@@ -196,14 +238,20 @@ private struct KnowledgeMapExplorer: View {
 
     @StateObject private var selection: Selection
 
-    init(map: BookKnowledgeMap, semanticID: UUID?, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void) {
+    init(map: BookKnowledgeMap, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void,
+         review: @escaping (KnowledgeRelationship) -> Void, merge: @escaping (BookKnowledgeMap.Concept) -> Void,
+         separate: @escaping (String) -> Void) {
         self.map = map
-        self.semanticID = semanticID
         self.tint = tint
         self.openSource = openSource
+        self.review = review
+        self.merge = merge
+        self.separate = separate
         let defaultFilter: Filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
-        _selection = StateObject(wrappedValue: Selection(filter: semanticID == nil ? defaultFilter : .semantic))
+        _selection = StateObject(wrappedValue: Selection(filter: defaultFilter))
     }
+
+    private var hasSemanticRelations: Bool { map.edges.contains { $0.kind.semanticPredicate != nil } }
 
     private var nodesByID: [String: BookKnowledgeMap.Concept] {
         Dictionary(uniqueKeysWithValues: map.concepts.map { ($0.id, $0) })
@@ -215,6 +263,7 @@ private struct KnowledgeMapExplorer: View {
             selection.filter.includes(node) &&
                 (selection.filter != .semantic || map.connections(for: node.id).contains { $0.kind.semanticPredicate != nil }) &&
                 (term.isEmpty || node.title.localizedStandardContains(term) ||
+                node.aliases.contains { $0.localizedStandardContains(term) } ||
                 (node.kind == .document && node.sources.first?.chapter.localizedStandardContains(term) == true))
         }
     }
@@ -264,15 +313,14 @@ private struct KnowledgeMapExplorer: View {
                     .frame(width: min(260, max(196, width * 0.25)))
             }
         }
-        .onChange(of: semanticID) { id in
-            if id != nil {
-                selection.filter = .semantic
-                selection.query = ""
-                select(nil)
-            } else if selection.filter == .semantic {
+        .onChange(of: hasSemanticRelations) { available in
+            if !available && selection.filter == .semantic {
                 selection.filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
                 select(nil)
             }
+        }
+        .onChange(of: map.concepts.map(\.id)) { ids in
+            if let focus = selection.focus, !ids.contains(focus) { select(nil) }
         }
     }
 
@@ -303,7 +351,7 @@ private struct KnowledgeMapExplorer: View {
             .padding([.horizontal, .top], 12)
 
             Picker(words("Node type", "节点类型"), selection: $selection.filter) {
-                ForEach(Filter.allCases.filter { $0 != .semantic || semanticID != nil }, id: \.self) { option in
+                ForEach(Filter.allCases.filter { $0 != .semantic || hasSemanticRelations }, id: \.self) { option in
                     Text(option.title).tag(option)
                 }
             }
@@ -428,6 +476,24 @@ private struct KnowledgeMapExplorer: View {
                             .lineLimit(2)
                         Button(words("Open Document", "打开文稿")) { openSource(source) }
                             .buttonStyle(.link)
+                    } else if node.kind == .concept {
+                        if !node.aliases.isEmpty {
+                            Text(words("Also known as \(node.aliases.joined(separator: ", "))",
+                                       "别名：\(node.aliases.joined(separator: "、"))"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Menu(words("Concept Actions", "概念操作")) {
+                            Button(words("Merge as Synonym…", "合并为同义概念…")) { merge(node) }
+                                .disabled(!map.concepts.contains { $0.kind == .concept && $0.id != node.id })
+                            if !node.aliases.isEmpty {
+                                Menu(words("Separate Alias", "拆分同义概念")) {
+                                    ForEach(node.aliases, id: \.self) { alias in
+                                        Button(alias) { separate(alias) }
+                                    }
+                                }
+                            }
+                        }
+                        .fixedSize()
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -454,6 +520,14 @@ private struct KnowledgeMapExplorer: View {
                                     if selection.selectedEdge == edge.id {
                                         ForEach(edge.sources) { source in
                                             KnowledgeSourceRow(source: source, open: { openSource(source) })
+                                        }
+                                        if let predicate = edge.kind.ontologyPredicate ?? edge.kind.semanticPredicate,
+                                           let subject = indexedNodes[edge.source]?.title,
+                                           let object = indexedNodes[edge.target]?.title {
+                                            Button(words("Review Relationship…", "审阅关系…")) {
+                                                review(KnowledgeRelationship(subject: subject, predicate: predicate, object: object,
+                                                                             sources: edge.sources))
+                                            }
                                         }
                                     }
                                 }
@@ -987,8 +1061,9 @@ private struct KnowledgeScrollWheel: NSViewRepresentable {
     }
 }
 
-private struct KnowledgeSourceRow: View {
+struct KnowledgeSourceRow: View {
     let source: BookKnowledgeMap.Source
+    var fullQuote = false
     let open: () -> Void
 
     var body: some View {
@@ -1003,7 +1078,7 @@ private struct KnowledgeSourceRow: View {
                         Text(source.excerpt)
                             .font(.callout)
                             .foregroundStyle(.secondary)
-                            .lineLimit(3)
+                            .lineLimit(fullQuote ? nil : 3)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

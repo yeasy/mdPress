@@ -1,6 +1,6 @@
 import Foundation
 
-enum KnowledgePredicate: String, Sendable {
+enum KnowledgePredicate: String, Codable, Sendable {
     case causes, requires, enables
     case partOf = "part_of"
     case isA = "is_a"

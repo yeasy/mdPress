@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 
 struct BookKnowledgeMap: Sendable {
-    struct Source: Identifiable, Hashable, Sendable {
+    struct Source: Identifiable, Codable, Hashable, Sendable {
         let id: String
         let chapter: String
         let chapterTitle: String
@@ -18,6 +18,15 @@ struct BookKnowledgeMap: Sendable {
         let title: String
         let kind: Kind
         let sources: [Source]
+        let aliases: [String]
+
+        init(id: String, title: String, kind: Kind, sources: [Source], aliases: [String] = []) {
+            self.id = id
+            self.title = title
+            self.kind = kind
+            self.sources = sources
+            self.aliases = aliases
+        }
     }
 
     struct Edge: Identifiable, Hashable, Sendable {
@@ -139,6 +148,61 @@ struct BookKnowledgeMap: Sendable {
 
     func connections(for conceptID: String) -> [Edge] {
         neighbors[conceptID] ?? []
+    }
+
+    func applying(_ names: KnowledgeReview.Names, excluding rejected: Set<KnowledgeRelationship.Key>) -> Self {
+        guard !names.isEmpty || !rejected.isEmpty else { return self }
+        var mapped: [String: Concept] = [:]
+        var order: [String] = []
+        var canonicalIDs: [String: String] = [:]
+        for node in concepts {
+            let title = node.kind == .concept ? names.preferred(node.title) : node.title
+            let id = node.kind == .concept ? Self.conceptID(title.lowercased()) : node.id
+            canonicalIDs[node.id] = id
+            if mapped[id] == nil { order.append(id) }
+            let first = id == node.id ? node.sources : mapped[id]?.sources ?? []
+            let second = id == node.id ? mapped[id]?.sources ?? [] : node.sources
+            mapped[id] = Concept(id: id, title: title, kind: node.kind,
+                                 sources: KnowledgeRelationship.combining(first, second),
+                                 aliases: node.kind == .concept ? names.aliases(for: title) : [])
+        }
+
+        var links: [String: Edge] = [:]
+        var edgeOrder: [String] = []
+        var semantic = Set<KnowledgeRelationship.Key>()
+        for edge in edges {
+            guard var from = canonicalIDs[edge.source], var to = canonicalIDs[edge.target], from != to else { continue }
+            if let predicate = edge.kind.semanticPredicate ?? edge.kind.ontologyPredicate {
+                guard let first = mapped[from], let second = mapped[to] else { continue }
+                let key = KnowledgeRelationship.Key(first.title, predicate, second.title)
+                guard !rejected.contains(key) else { continue }
+                if !predicate.isDirected && from > to { swap(&from, &to) }
+                if edge.kind.semanticPredicate != nil { semantic.insert(key) }
+            }
+            let link = Edge(source: from, target: to, kind: edge.kind, strength: edge.strength, sources: edge.sources)
+            if let prior = links[link.id] {
+                links[link.id] = Edge(source: from, target: to, kind: edge.kind,
+                                      strength: max(prior.strength, link.strength),
+                                      sources: KnowledgeRelationship.combining(prior.sources, link.sources))
+            } else {
+                edgeOrder.append(link.id)
+                links[link.id] = link
+            }
+        }
+        for id in edgeOrder {
+            guard let link = links[id], let predicate = link.kind.ontologyPredicate,
+                  let first = mapped[link.source], let second = mapped[link.target],
+                  semantic.contains(KnowledgeRelationship.Key(first.title, predicate, second.title)) else { continue }
+            let key = Edge(source: link.source, target: link.target, kind: .semantic(predicate), strength: 0, sources: []).id
+            if let reviewed = links[key] {
+                links[key] = Edge(source: reviewed.source, target: reviewed.target, kind: reviewed.kind,
+                                  strength: max(reviewed.strength, link.strength),
+                                  sources: KnowledgeRelationship.combining(reviewed.sources, link.sources))
+                links.removeValue(forKey: id)
+            }
+        }
+        return Self(concepts: order.compactMap { mapped[$0] }, edges: edgeOrder.compactMap { links[$0] },
+                    isPartial: isPartial, analysisPassages: analysisPassages, revision: revision)
     }
 
     static func build(in directory: URL, projectFiles: Bool = false) throws -> BookKnowledgeMap {

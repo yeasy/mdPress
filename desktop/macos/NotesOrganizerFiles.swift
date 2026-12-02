@@ -1,15 +1,15 @@
 import Darwin
+import CryptoKit
 import Foundation
 
 /// Operations stay relative to an open project directory and publish a completed batch in one rename.
 final class NotesOrganizerFiles {
-    struct Identity: Equatable, Sendable {
+    struct Identity: Codable, Equatable, Sendable {
         let device: dev_t
         let inode: ino_t
     }
 
     static let markerName = ".mdpress-organized"
-    private static let marker = Data("mdPress note organizer batch\n".utf8)
     private static let outputName = "Organized Notes"
     private let project: Int32
     let identity: Identity
@@ -49,7 +49,7 @@ final class NotesOrganizerFiles {
     }
 
     func availableDestination() throws -> String {
-        for number in 1...999 {
+        for number in 1...Int.max {
             let name = number == 1 ? Self.outputName : "\(Self.outputName) \(number)"
             var information = stat()
             if fstatat(project, name, &information, AT_SYMLINK_NOFOLLOW) == 0 { continue }
@@ -63,7 +63,8 @@ final class NotesOrganizerFiles {
         try Self.read(path, from: project, limit: limit)
     }
 
-    func install(_ documents: [String: Data], as directory: String, verifySources: () throws -> Void) throws -> Identity {
+    func install<Record>(_ documents: [String: Data], as directory: String, id: UUID,
+                         record: (Identity) throws -> Record) throws -> Record {
         let staged = ".mdpress-organize-" + UUID().uuidString
         guard mkdirat(project, staged, 0o755) == 0 else { throw Self.systemError() }
         let descriptor = openat(project, staged, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -82,28 +83,48 @@ final class NotesOrganizerFiles {
             close(descriptor)
         }
 
-        let outputs = documents.merging([Self.markerName: Self.marker]) { current, _ in current }
+        let outputs = documents.merging([Self.markerName: Self.marker(for: id)]) { current, _ in current }
         for (name, data) in outputs {
             try Task.checkCancellation()
             try Self.write(data, as: name, in: descriptor)
             written.append(name)
         }
-        let identity = try Self.identity(of: descriptor)
-        try verifySources()
+        let journaled = try record(Self.identity(of: descriptor))
         try Task.checkCancellation()
         guard renameatx_np(project, staged, project, directory, UInt32(RENAME_EXCL)) == 0 else {
             if errno == EEXIST { throw NotesOrganizer.Issue.outputExists(directory) }
             throw Self.systemError()
         }
         committed = true
-        return identity
+        return journaled
     }
 
-    func undo(_ documents: [String: Data], in directory: String, identity: Identity) throws {
+    func hasBatch(_ directory: String, id: UUID, identity: Identity) -> Bool {
+        guard Self.isOutputName(directory) else { return false }
+        let descriptor = openat(project, directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        let marker = Self.marker(for: id)
+        return (try? Self.identity(of: descriptor)) == identity &&
+            (try? Self.read(Self.markerName, from: descriptor, limit: marker.count)) == marker
+    }
+
+    func undo(_ digests: [String: Data], in directory: String, id: UUID, identity: Identity) throws {
+        guard Self.isOutputName(directory), !digests.isEmpty,
+              digests.keys.allSatisfy({ $0.hasSuffix(".md") && !$0.contains("/") }) else {
+            throw NotesOrganizer.Issue.outputChanged(directory)
+        }
         let descriptor = openat(project, directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw NotesOrganizer.Issue.outputChanged(directory) }
         defer { close(descriptor) }
-        let outputs = documents.merging([Self.markerName: Self.marker]) { current, _ in current }
+        var outputs = [Self.markerName: Self.marker(for: id)]
+        for (name, digest) in digests {
+            guard let contents = try? Self.read(name, from: descriptor, limit: 2 * NotesOrganizer.maximumSourceBytes),
+                  Data(SHA256.hash(data: contents)) == digest else {
+                throw NotesOrganizer.Issue.outputChanged("\(directory)/\(name)")
+            }
+            outputs[name] = contents
+        }
         try Self.verify(outputs, in: descriptor, identity: identity, path: directory)
         try Task.checkCancellation()
 
@@ -139,6 +160,10 @@ final class NotesOrganizerFiles {
             if !restored { throw NotesOrganizer.Issue.outputChanged(directory) }
             throw error
         }
+    }
+
+    private static func marker(for id: UUID) -> Data {
+        Data("mdPress note organizer batch \(id.uuidString)\n".utf8)
     }
 
     private static func verify(_ expected: [String: Data], in descriptor: Int32, identity: Identity, path: String) throws {

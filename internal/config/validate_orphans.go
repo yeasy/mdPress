@@ -117,6 +117,9 @@ func UnlistedMarkdownFiles(cfg *BookConfig) ([]string, error) {
 			if _, skip := orphanSkipDirs[base]; skip {
 				return filepath.SkipDir
 			}
+			if isWorkingNotesDirectory(path) {
+				return filepath.SkipDir
+			}
 			// A subdirectory with its own book.yaml is a separate project
 			// (the multi-language layout, or examples/ in a repo); its files
 			// belong to that project's chapter list, not this one.

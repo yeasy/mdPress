@@ -333,6 +333,9 @@ func findMarkdownFiles(dir string) ([]string, error) {
 			if strings.HasPrefix(base, ".") || base == "node_modules" || base == "_book" || base == "vendor" {
 				return filepath.SkipDir
 			}
+			if path != dir && isWorkingNotesDirectory(path) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
@@ -350,6 +353,18 @@ func findMarkdownFiles(dir string) ([]string, error) {
 		return nil
 	})
 	return files, err
+}
+
+// Desktop working notes can be selected as chapters explicitly. Keep them
+// out of automatically assembled books and out of missing-chapter reports.
+func isWorkingNotesDirectory(path string) bool {
+	for _, name := range [...]string{".mdpress-reading-notes", ".mdpress-organized"} {
+		marker, err := os.Lstat(filepath.Join(path, name))
+		if err == nil && marker.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // fileNameToTitle converts a file path into a readable title.

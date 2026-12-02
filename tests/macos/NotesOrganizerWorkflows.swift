@@ -131,6 +131,122 @@ struct NotesOrganizerWorkflows {
             let contents = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
             precondition(contents == original)
         }
+
+        try await verifyStagedBatches(in: root)
+    }
+
+    private static func verifyStagedBatches(in root: URL) async throws {
+        let files = FileManager.default
+        let project = root.appendingPathComponent("Staged batches", isDirectory: true)
+        let storage = root.appendingPathComponent("Recovery", isDirectory: true)
+        try files.createDirectory(at: project, withIntermediateDirectories: false)
+        let names = (0..<61).map { "note-\($0.formatted(.number.precision(.integerLength(2)))).md" }
+        for (index, name) in names.enumerated() {
+            if index == 0 {
+                try Data(count: NotesOrganizer.maximumSourceBytes + 1).write(to: project.appendingPathComponent(name))
+            } else {
+                try "# Note \(index)\n\nDetails for topic \(index).".write(to: project.appendingPathComponent(name),
+                                                                         atomically: true, encoding: .utf8)
+            }
+        }
+        let snapshot = try FolderProjectSnapshot.scan(in: project)
+        let journal = try NotesOrganizerJournal(root: snapshot.root, storage: storage)
+        var workflow = NotesOrganizerWorkflow(files: Set(names), method: .topics)
+        precondition(workflow.batches.map(\.count) == [59, 2])
+        workflow = try journal.save(workflow)
+        let request = try workflow.prepare(in: snapshot)
+        precondition(request.skippedPaths == [names[0]])
+        let ids = Array(request.aiSources.prefix(4).map(\.id))
+        let proposals = try await NotesOrganizer.group(request) { instructions, input, _ in
+            precondition(instructions.contains("Organize the note excerpts"))
+            let payload = try JSONDecoder().decode(Payload.self, from: Data(input.utf8))
+            precondition(payload.notes.count == request.aiSources.count)
+            return """
+            {"groups":[{"title":"First group","kind":"topic","sourceIDs":["\(ids[0])","\(ids[1])"]},
+                       {"title":"Second group","kind":"topic","sourceIDs":["\(ids[2])","\(ids[3])"]}]}
+            """
+        }
+        precondition(proposals.count == 2)
+        let first = try await NotesOrganizer.generateDraft(for: proposals[0], in: request, generate: draftResponse)
+        do {
+            _ = try await NotesOrganizer.generateDraft(for: proposals[1], in: request) { _, _, _ in "{}" }
+            preconditionFailure("Accepted a draft without evidence")
+        } catch NotesOrganizer.Issue.invalidResponse {}
+
+        let staleWorkflow = workflow
+        workflow.checkpoint = NotesOrganizerWorkflow.Batch(revisions: request.revisions, proposals: proposals,
+                                                           drafts: [proposals[0].id: first],
+                                                           failures: [proposals[1].id: "Fixture failure"])
+        workflow = try journal.save(workflow)
+        do {
+            _ = try journal.save(staleWorkflow)
+            preconditionFailure("A stale window overwrote current drafts")
+        } catch NotesOrganizer.Issue.workflowChanged {}
+
+        // The rejected file drops out of the scan while successful source IDs stay stable.
+        try files.removeItem(at: snapshot.root.appendingPathComponent(names[0]))
+        let rescanned = try FolderProjectSnapshot.scan(in: project)
+        let restarted = try NotesOrganizerJournal(root: rescanned.root, storage: storage)
+        let loaded = try restarted.load()
+        guard var resumed = loaded.workflow, let batch = resumed.checkpoint else {
+            preconditionFailure("The staged batch was not persisted")
+        }
+        let restored = try resumed.prepare(in: rescanned)
+        precondition(restored.aiSources.map(\.id) == request.aiSources.map(\.id))
+        precondition(restored.revisions == request.revisions && batch.drafts[proposals[0].id] == first)
+        precondition(batch.failures[proposals[1].id] != nil)
+        let source = rescanned.root.appendingPathComponent(names[1])
+        let original = try Data(contentsOf: source)
+        try Data("# Changed".utf8).write(to: source, options: .atomic)
+        do {
+            _ = try resumed.prepare(in: rescanned)
+            preconditionFailure("Resumed a proposal against edited source text")
+        } catch NotesOrganizer.Issue.sourceChanged(names[1]) {}
+        do {
+            _ = try await NotesOrganizer.generateDraft(for: proposals[0], in: restored) { _, _, _ in
+                preconditionFailure("Sent excerpts after the source changed")
+            }
+            preconditionFailure("Accepted stale source for generation")
+        } catch NotesOrganizer.Issue.sourceChanged(names[1]) {}
+        try original.write(to: source, options: .atomic)
+
+        let retried = try await NotesOrganizer.generateDraft(for: proposals[1], in: restored, generate: draftResponse)
+        resumed.checkpoint?.drafts[proposals[1].id] = retried
+        resumed.checkpoint?.failures.removeValue(forKey: proposals[1].id)
+        resumed = try restarted.save(resumed)
+        let plan = NotesOrganizer.makePlan(restored, proposals: proposals, drafts: resumed.checkpoint?.drafts ?? [:])
+        precondition(plan.groups.count == 2 && plan.groups[0].markdown.contains(first))
+        let entry = try restarted.apply(plan, selected: [proposals[0].id], workflow: resumed, ungroupedFiles: [names[5]])
+        precondition(entry.committed && entry.skippedGroups == ["Second group"] && entry.ungroupedFiles == [names[5]])
+
+        // Recover an installation that published its marker before the journal finalized.
+        let records = files.enumerator(at: storage, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        let receiptPath = records.first { $0.lastPathComponent.hasPrefix("batch-") }!
+        var pending = entry
+        pending.committed = false
+        try PropertyListEncoder().encode(pending).write(to: receiptPath, options: .atomic)
+        let afterCrash = try restarted.load()
+        precondition(afterCrash.workflow?.index == 1 && afterCrash.history.first?.id == entry.id)
+        do {
+            _ = try restarted.apply(plan, selected: [proposals[0].id], workflow: resumed, ungroupedFiles: [])
+            preconditionFailure("Published the same batch a second time")
+        } catch NotesOrganizer.Issue.outputExists {}
+        let undone = try restarted.undo(entry)
+        precondition(undone.undone)
+        let final = try restarted.load()
+        precondition(final.history.first?.undone == true && final.workflow?.index == 1)
+        precondition(!files.fileExists(atPath: project.appendingPathComponent(entry.receipt.files[0]).path))
+        precondition(files.fileExists(atPath: source.path))
+    }
+
+    private static let draftResponse: NotesOrganizer.Generate = { instructions, input, _ in
+        precondition(instructions.contains("Merge the notes"))
+        let payload = try JSONDecoder().decode(Payload.self, from: Data(input.utf8))
+        precondition(payload.notes.count == 2)
+        let quotes = payload.notes.map { ["id": $0.id, "quote": $0.text.components(separatedBy: "\n\n").last!] }
+        let section: [String: Any] = ["heading": "Summary", "text": "Two source notes.", "evidence": quotes]
+        let encoded = try JSONSerialization.data(withJSONObject: ["sections": [section]])
+        return String(decoding: encoded, as: UTF8.self)
     }
 
     private struct Payload: Decodable {

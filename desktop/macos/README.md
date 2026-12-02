@@ -21,7 +21,7 @@ Instructions for opening a trusted preview on your own Mac are in the user manua
 
 ## Organize notes
 
-In development builds after v0.15.0, choose **File → Organize Notes…** and select up to 60 Markdown files. Check for exact duplicates on this Mac, or preview the excerpts that will be sent to an AI service for topic grouping and merging. Compare each draft with its source notes and choose the groups to create. mdPress writes the selected drafts into a new **Organized Notes** folder with links back to the originals. Use **Undo** in the result or reopen **Last Result** during the same app session.
+In development builds after v0.15.0, choose **File → Organize Notes…** and select a folder or a set of Markdown files. mdPress handles up to 60 files per batch. Check for exact duplicates on this Mac, or review the excerpts before sending them to an AI service. Review the proposed groups, draft the ones you choose, and retry a failed group on its own. Created drafts go into an **Organized Notes** folder with links back to the originals. Reopen **Organize Notes** to resume or use **History** to undo a batch whose output has not changed.
 
 In **Settings → AI**, choose a provider, connect, and select a text model. OpenAI supports API keys and **Continue with ChatGPT** for eligible plans. Claude Console sign-in uses Anthropic’s installed `ant` CLI. Gemini can use an API key or a Google Cloud project’s desktop OAuth client. These account connections use the selected Claude Console workspace or Google Cloud project for API usage.
 

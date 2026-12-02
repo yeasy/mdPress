@@ -4,24 +4,40 @@ import SwiftUI
 final class GraphSemanticAnalysis: ObservableObject {
     struct Result: Identifiable {
         let id: UUID
-        let map: BookKnowledgeMap
         let provider: String
         let model: String
-        let edgeCount: Int
+        let suggestionCount: Int
     }
 
     @Published private(set) var result: Result?
+    @Published private(set) var snapshot: KnowledgeReviewSnapshot?
     @Published private(set) var isRunning = false
     @Published private(set) var problem: String?
     private var task: Task<Void, Never>?
     private var operation: UUID?
+    private var baseMap: BookKnowledgeMap?
+    private var project: URL?
+    private var review = KnowledgeReview()
+    private var suggestions: [KnowledgeRelationship] = []
+    private let store: KnowledgeReviewStore
+
+    init(store: KnowledgeReviewStore = KnowledgeReviewStore()) { self.store = store }
 
     func report(_ error: Error) {
         problem = error.localizedDescription
     }
 
+    func attach(_ map: BookKnowledgeMap, project: URL?) {
+        baseMap = map
+        self.project = project
+        do {
+            if let project { review = try store.load(project: project) }
+        } catch { report(error) }
+        refresh()
+    }
+
     func run(_ request: KnowledgeSemanticRequest, in map: BookKnowledgeMap, using configuration: AIConfiguration) {
-        guard task == nil, !request.passages.isEmpty else { return }
+        guard task == nil, !request.passages.isEmpty, baseMap?.revision == map.revision else { return }
         let operation = UUID()
         self.operation = operation
         problem = nil
@@ -32,10 +48,12 @@ final class GraphSemanticAnalysis: ObservableObject {
                                                                     input: request.input())
                 try Task.checkCancellation()
                 let relations = try request.extract(from: response)
-                let enriched = map.addingSemanticRelations(relations)
                 guard let self, self.operation == operation else { return }
-                result = Result(id: operation, map: enriched, provider: configuration.providerTitle,
-                                model: configuration.model, edgeCount: enriched.edges.count { $0.kind.semanticPredicate != nil })
+                let extracted = KnowledgeRelationship.grouped(relations)
+                for relationship in extracted { propose(relationship) }
+                refresh()
+                result = Result(id: operation, provider: configuration.providerTitle, model: configuration.model,
+                                suggestionCount: extracted.count)
                 finish()
             } catch {
                 guard let self, self.operation == operation else { return }
@@ -52,8 +70,66 @@ final class GraphSemanticAnalysis: ObservableObject {
 
     func reset() {
         cancel()
+        baseMap = nil
+        project = nil
+        review = KnowledgeReview()
+        suggestions = []
+        snapshot = nil
         result = nil
         problem = nil
+    }
+
+    func inspect(_ relationship: KnowledgeRelationship) -> KnowledgeRelationship.Key {
+        let names = review.names
+        let key = names.key(for: relationship)
+        if let baseMap {
+            let concepts = Dictionary(uniqueKeysWithValues: baseMap.concepts.map { ($0.id, $0.title) })
+            let local = baseMap.edges.lazy.compactMap { edge -> KnowledgeRelationship? in
+                guard let predicate = edge.kind.ontologyPredicate, let from = concepts[edge.source],
+                      let to = concepts[edge.target], KnowledgeRelationship.Key(names.preferred(from), predicate,
+                                                                                names.preferred(to)) == key else { return nil }
+                return KnowledgeRelationship(subject: from, predicate: predicate, object: to,
+                                             sources: edge.sources, origin: .local)
+            }.first
+            if let local { propose(local); refresh() }
+        }
+        return key
+    }
+
+    func decide(_ id: KnowledgeRelationship.Key, as decision: KnowledgeReview.Decision) {
+        guard let entry = snapshot?.entries.first(where: { $0.id == id }) else { return }
+        if decision == .accepted {
+            guard let current = entry.current else { return }
+            change { $0.decide(current, as: .accepted) }
+        } else {
+            change { $0.decide(entry.current ?? entry.relationship, as: .rejected) }
+        }
+    }
+
+    func forget(_ id: KnowledgeRelationship.Key) { change { $0.forget(id) } }
+    func merge(_ source: String, into preferred: String) { change { $0.merge(source, into: preferred) } }
+    func separate(_ alias: String) { change { $0.separate(alias) } }
+
+    private func propose(_ relationship: KnowledgeRelationship) {
+        if let index = suggestions.firstIndex(where: { $0.key == relationship.key }) {
+            let existing = suggestions[index]
+            suggestions[index] = relationship.withSources(KnowledgeRelationship.combining(relationship.sources, existing.sources))
+        } else {
+            suggestions.append(relationship)
+        }
+    }
+
+    private func change(_ update: (inout KnowledgeReview) -> Void) {
+        do {
+            if let project { review = try store.update(project: project, update) }
+            else { update(&review) }
+            problem = nil
+            refresh()
+        } catch { report(error) }
+    }
+
+    private func refresh() {
+        if let baseMap { snapshot = KnowledgeReviewSnapshot(map: baseMap, review: review, suggestions: suggestions) }
     }
 
     private func finish() {

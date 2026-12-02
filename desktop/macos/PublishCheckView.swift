@@ -3,13 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum PublishTool: String, Identifiable {
-    case check, organize
+    case check, organize, pages
 
     var id: Self { self }
     var title: String {
         switch self {
         case .check: words("Publish Check", "发布检查")
         case .organize: words("Organize Project", "整理项目")
+        case .pages: words("Publish with GitHub Pages", "通过 GitHub Pages 发布")
         }
     }
 }

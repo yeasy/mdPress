@@ -25,16 +25,22 @@ You can keep drafts open in several tabs. Use **File → Save All Chapters** bef
 
 To check the whole project in advance, open **File → Publish Check**. Use **Organize Project** to review and add a draft that is missing from the outline. To rename a Markdown file, choose **Move or Rename** from its context menu and review the affected links before applying the change.
 
+In development builds after v0.15.0, **File → Publish with GitHub Pages…** lets you review the repository, deployment branch, sources, and proposed workflow before writing it locally. Commit and push the reviewed files, then choose GitHub Actions in Pages settings. Deployment is manual by default. Whole-book workflows skip the app's working notes folders. To publish a working note on its own, open it and select it as the source in the wizard.
+
 ## Find a passage or take notes
 
 - **Find a file or passage.** Open **Quick Open** (⌘P) and search by file, chapter, or text. Press Return to open a result. Inside a PDF, use ⌘F to find a passage. For a CSV or TSV file, a text result opens the matching cell's source text. Use **Open in Default App** for a spreadsheet view.
 - **Mark your place.** Press ⌘D to bookmark a location. Select a passage to highlight it or add a note through **Reading Notes**. You can jump back to the passage or export your notes as Markdown. Bookmarks and notes stay on this Mac.
 - **Explore connections.** Open **Graph** (⌥⌘G). **File Links** shows links between files. **Knowledge** shows concepts and the passages that mention them. Select an entry to read its source. The app builds the graph on your Mac.
 
+In development builds, use **Save to Project Notes** beside a reading annotation to write a searchable Markdown note that links to the original section.
+
 ## Optional AI tools
 
 In **Settings → AI**, choose a provider and model. For a local Ollama server, enter `http://localhost:11434/v1` and an installed model ID. **Test Connection** checks the model list. When polishing selected text or extracting relationships for the graph, review the provider and passages before sending them. You can compare the proposed wording with the original before applying it.
 
-Development builds after v0.15.0 also offer **File → Organize Notes…**. Select Markdown notes, check for exact duplicates locally, or review excerpts before using a model to group notes by topic. Check the proposed drafts before saving them in **Organized Notes**. Each draft links back to its sources.
+In development builds, open **Review Relationships** in the graph to accept or reject proposed relationships with evidence. Those decisions and synonym merges stay with the project. A changed source passage returns the affected relationship to review.
+
+Use **File → Organize Notes…** to check for duplicates or group Markdown notes by topic in batches. Review excerpts before sending them to a model. Choose which groups to draft, retry failed groups individually, and compare drafts with their sources before creating them. Reopen the organizer to continue, or use **History** to undo a completed batch.
 
 In these builds, you can also connect OpenRouter in **Settings → AI**. Select **Browser Sign-In** and **Continue in Browser…**, approve the connection, then return to mdPress to choose a model.

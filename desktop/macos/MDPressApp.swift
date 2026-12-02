@@ -130,7 +130,6 @@ private final class Workspace: ObservableObject {
     @Published var choosingFormat = false
     @Published var showsQuickOpen = false
     @Published var showsNotesOrganizer = false
-    @Published var lastNotesOrganization: NotesOrganizer.Receipt?
     @Published var publishTool: PublishTool?
     @Published var isApplyingProjectChanges = false
     @Published private(set) var publishReturn: PublishTool?
@@ -200,6 +199,7 @@ private final class Workspace: ObservableObject {
     var canSaveAllMarkdown: Bool { canChooseBook && folder?.hasUnsavedMarkdown == true && folder?.isComposingMarkdown != true }
     var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
     var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true }
+    var canSetUpPages: Bool { canCheckPublication && canExport && !isUsingSample && folder?.isComposingMarkdown != true }
     var canOrganizeNotes: Bool {
         canSwitchProjectViews && folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true
     }
@@ -212,6 +212,7 @@ private final class Workspace: ObservableObject {
         return nil
     }
     var selectedExportFile: String? { exportScope == .manuscript ? exportManuscript : nil }
+    var pagesCurrentFile: String? { selectedMarkdownFile }
     var hasExportSelection: Bool { hasBookView || selectedMarkdownFile != nil }
     var canExport: Bool { canChooseBook && hasExportSelection && folder?.hasUnsavedMarkdown != true }
     var exportName: String {
@@ -362,7 +363,13 @@ private final class Workspace: ObservableObject {
     }
 
     func showPublishTool(_ tool: PublishTool) {
-        guard tool == .check ? canCheckPublication : canOrganizeProject else { return }
+        let available: Bool
+        switch tool {
+        case .check: available = canCheckPublication
+        case .organize: available = canOrganizeProject
+        case .pages: available = canSetUpPages
+        }
+        guard available else { return }
         publishTool = tool
         publishReturn = nil
         requestedMoveSource = nil
@@ -589,6 +596,36 @@ private final class Workspace: ObservableObject {
             showBookmarkFeedback(words("Annotation removed", "已删除标记"))
         } catch {
             showBookmarkFeedback(words("Couldn’t remove this annotation. Please try again.", "无法删除标记，请重试。"), isError: true)
+        }
+    }
+
+    func projectNoteAction(_ note: ReaderNote) -> ReaderProjectNoteAction? {
+        guard !isUsingSample, let project = folder?.snapshot else { return nil }
+        if ReaderProjectNotes.savedPath(for: note, in: project) != nil {
+            return .open
+        }
+        guard ReaderProjectNotes.canCapture(note, in: project) else { return nil }
+        return .save
+    }
+
+    func captureOrOpenProjectNote(_ note: ReaderNote) {
+        guard canChooseBook, canUseBookmarks, !isUsingSample, let folder, let project = folder.snapshot else { return }
+        if let path = ReaderProjectNotes.savedPath(for: note, in: project), let item = project.item(at: path) {
+            openWorkspaceFile(item)
+            return
+        }
+        do {
+            let path = try ReaderProjectNotes.capture(note, in: project)
+            folder.start { [weak self, weak folder] snapshot in
+                guard let self, let folder, self.folder === folder, snapshot.item(at: path) != nil else { return }
+                if showsKnowledgeMap { retryKnowledgeMap() }
+                else { resetKnowledgeMap() }
+            }
+            let directory = (path as NSString).deletingLastPathComponent
+            showBookmarkFeedback(words("Saved to \(directory) in Project Files", "已保存到项目文件的「\(directory)」文件夹"))
+        } catch {
+            showBookmarkFeedback(words("Couldn’t save a project note. Check that the original is still in this project and the folder is writable.",
+                                       "无法保存项目笔记。请确认原文仍在项目中，并且文件夹可写。"), isError: true)
         }
     }
 
@@ -1327,7 +1364,9 @@ private final class Workspace: ObservableObject {
 
     private func updateKnowledgeMap(with result: Result<BookKnowledgeMap, Error>) {
         switch result {
-        case .success(let map): knowledgeMapState = .ready(map)
+        case .success(let map):
+            graphSemanticAnalysis.attach(map, project: folder?.root ?? manuscript)
+            knowledgeMapState = .ready(map)
         case .failure(let error):
             knowledgeMapState = (error as? CocoaError)?.code == .fileReadTooLarge ? .oversized : .failed
         }
@@ -1553,6 +1592,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canShowQuickOpen: Bool
     let canCheckPublication: Bool
     let canOrganizeProject: Bool
+    let canSetUpPages: Bool
     let canOrganizeNotes: Bool
     let recentBooks: [RecentBook]
 }
@@ -1619,7 +1659,7 @@ private struct WorkspaceView: View {
         .sheet(isPresented: $workspace.showsNotesOrganizer, onDismiss: workspace.notesOrganizerClosed) {
             NotesOrganizerView(snapshot: workspace.isUsingSample ? nil : workspace.folder?.snapshot,
                                currentFile: workspace.knowledgeMapCurrentDocument,
-                               lastReceipt: $workspace.lastNotesOrganization, didChange: workspace.notesOrganizationChanged,
+                               didChange: workspace.notesOrganizationChanged,
                                mutationState: { workspace.isApplyingProjectChanges = $0 })
         }
         .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingFinderURL) { note in
@@ -1687,6 +1727,7 @@ private struct WorkspaceView: View {
             canShowQuickOpen: workspace.canShowQuickOpen,
             canCheckPublication: workspace.canCheckPublication,
             canOrganizeProject: workspace.canOrganizeProject,
+            canSetUpPages: workspace.canSetUpPages,
             canOrganizeNotes: workspace.canOrganizeNotes,
             recentBooks: workspace.recentBooks
         )
@@ -1695,12 +1736,17 @@ private struct WorkspaceView: View {
     @ViewBuilder
     private func publishPanel(_ tool: PublishTool) -> some View {
         if let project = workspace.manuscript {
-            PublishCheckView(project: project, executable: workspace.engineExecutable, mode: tool,
-                             selectedIssue: workspace.lastPublishIssue, lastFileMove: workspace.lastFileMove,
-                             requestedMoveSource: workspace.requestedMoveSource,
-                             openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged,
-                             moveChanged: workspace.publishMoveChanged,
-                             mutationState: { workspace.isApplyingProjectChanges = $0 })
+            if tool == .pages {
+                GitHubPagesPublishingView(project: project, executable: workspace.engineExecutable,
+                                          currentFile: workspace.pagesCurrentFile, canUseBook: workspace.hasBookView)
+            } else {
+                PublishCheckView(project: project, executable: workspace.engineExecutable, mode: tool,
+                                 selectedIssue: workspace.lastPublishIssue, lastFileMove: workspace.lastFileMove,
+                                 requestedMoveSource: workspace.requestedMoveSource,
+                                 openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged,
+                                 moveChanged: workspace.publishMoveChanged,
+                                 mutationState: { workspace.isApplyingProjectChanges = $0 })
+            }
         }
     }
 
@@ -1747,7 +1793,8 @@ private struct WorkspaceView: View {
                     Divider()
                     ReaderNotesSidebar(notes: workspace.readerNotes, annotate: workspace.annotateSelection,
                                        open: workspace.openReaderNote, edit: workspace.editReaderNote,
-                                       remove: workspace.removeReaderNote, export: workspace.exportReaderNotes,
+                                       remove: workspace.removeReaderNote, projectNoteAction: workspace.projectNoteAction,
+                                       captureOrOpen: workspace.captureOrOpenProjectNote, export: workspace.exportReaderNotes,
                                        close: workspace.toggleReaderNotes)
                         .disabled(!workspace.canUseBookmarks)
                 }
@@ -1824,6 +1871,8 @@ private struct WorkspaceView: View {
                 Menu {
                     Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
                         .disabled(!workspace.canCheckPublication)
+                    Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
+                        .disabled(!workspace.canSetUpPages)
                     Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
                         .disabled(!workspace.canOrganizeProject)
                     Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
@@ -2307,6 +2356,8 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canExport != true)
             Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
                 .disabled(menuState?.canCheckPublication != true)
+            Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
+                .disabled(menuState?.canSetUpPages != true)
             Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
                 .disabled(menuState?.canOrganizeProject != true)
             Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
