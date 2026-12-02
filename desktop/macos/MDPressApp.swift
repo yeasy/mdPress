@@ -1208,6 +1208,7 @@ extension FocusedValues {
 
 private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
+    let updates: DesktopUpdates
     @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -1239,6 +1240,7 @@ private struct WorkspaceView: View {
                 Divider()
                 notice.padding(.horizontal, 20).padding(.vertical, 13)
             }
+            DesktopUpdateBanner(updates: updates)
         }
         .frame(minWidth: 680, minHeight: 480)
         .background(WorkspaceWindowCloseGuard(hasUnsavedEdits: workspace.folder?.hasUnsavedMarkdown == true ||
@@ -1714,14 +1716,73 @@ private func recentBookLabel(_ book: RecentBook, among books: [RecentBook]) -> S
         ? "\(book.name) (\(book.parentName))" : book.name
 }
 
+private struct DesktopUpdateBanner: View {
+    @ObservedObject var updates: DesktopUpdates
+
+    var body: some View {
+        if let notice = updates.notice {
+            Divider()
+            HStack(spacing: 12) {
+                switch notice {
+                case .checking:
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(words("Checking for Updates…", "正在检查更新…"))
+                case .current:
+                    Text(words("mdPress is up to date.", "mdPress 已是最新版本。"))
+                case .unavailable:
+                    Text(words("Couldn’t check for updates. Try again later.", "无法检查更新，请稍后重试。"))
+                case let .available(version):
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))
+                            .fontWeight(.semibold)
+                        Text(words("Save and quit mdPress, then run the upgrade command in Terminal.",
+                                   "保存并退出 mdPress，然后在终端运行升级命令。"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(HomebrewDesktopUpdate.command)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                Spacer(minLength: 0)
+                if case .available = notice {
+                    Button(words("Copy Homebrew Command", "复制 Homebrew 命令")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(HomebrewDesktopUpdate.command, forType: .string)
+                    }
+                }
+                if notice != .checking {
+                    Button(action: updates.dismissNotice) {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(words("Dismiss Update Notice", "关闭更新提示"))
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+        }
+    }
+}
+
 private struct ReaderCommands: Commands {
     let workspace: Workspace
+    let updates: DesktopUpdates
+    @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.readerMenuState) private var menuState
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            if updates.installedVersion != nil {
+                Button(words("Check for Updates…", "检查更新…")) {
+                    openWindow(id: "book")
+                    updates.checkManually()
+                }
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button(words("Open…", "打开…")) { workspace.chooseManuscript() }
                 .keyboardShortcut("o")
@@ -1857,13 +1918,24 @@ private struct ReaderCommands: Commands {
 struct MDPressApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var lifecycle
     @StateObject private var workspace = Workspace()
+    @StateObject private var updates = DesktopUpdates(bundle: .main)
 
     var body: some Scene {
         Window("mdPress", id: "book") {
-            WorkspaceView(workspace: workspace)
+            WorkspaceView(workspace: workspace, updates: updates)
                 .onAppear {
                     lifecycle.workspace = workspace
                     workspace.resumeOnLaunch()
+                }
+                .task {
+                    guard updates.installedVersion != nil else { return }
+                    while !Task.isCancelled {
+                        updates.checkAutomatically()
+                        try? await Task.sleep(for: .seconds(60 * 60))
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    updates.checkAutomatically()
                 }
                 .onOpenURL { workspace.receiveFinderURL($0) }
                 .onChange(of: workspace.canChooseBook) { ready in
@@ -1872,8 +1944,8 @@ struct MDPressApp: App {
         }
         .defaultSize(width: 1000, height: 720)
         .windowToolbarStyle(.unified(showsTitle: false))
-        .commands { ReaderCommands(workspace: workspace) }
+        .commands { ReaderCommands(workspace: workspace, updates: updates) }
 
-        Settings { ReaderSettings() }
+        Settings { ReaderSettings(updates: updates) }
     }
 }

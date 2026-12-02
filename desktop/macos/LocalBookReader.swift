@@ -377,6 +377,8 @@ struct LocalBookReader: NSViewRepresentable {
 }
 
 struct ReaderSettings: View {
+    @ObservedObject var updates: DesktopUpdates
+
     private enum Pane: String, CaseIterable {
         case general, reading, export, ai, shortcuts
 
@@ -458,6 +460,11 @@ struct ReaderSettings: View {
             }
             Section(words("Startup", "启动")) {
                 Toggle(words("Continue Reading on Launch", "启动时继续阅读"), isOn: $resumeLastBook)
+            }
+            if updates.installedVersion != nil {
+                Section(words("Updates", "更新")) {
+                    Toggle(words("Automatically Check for Updates", "自动检查更新"), isOn: $updates.automaticallyChecks)
+                }
             }
         }
     }

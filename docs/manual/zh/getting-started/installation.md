@@ -62,7 +62,19 @@ mdpress-cli --version
 
 桌面版需要 macOS 13 或更高版本和 Xcode 命令行工具。Homebrew 会下载并校验正式版本的源码，安装构建所需的 Go，然后在本机编译应用。运行 `mdpress-desktop` 打开窗口；运行 `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` 可在访达中找到应用。两个包可以同时安装。命令行版同时提供 `mdpress-cli` 和 `mdpress`，已有脚本可以继续使用原命令。
 
-如果以前通过 Homebrew 安装过旧包名的命令行版，先运行 `brew update`，再运行 `brew upgrade --cask yeasy/tap/mdpress-cli`。要升级桌面版，运行 `brew upgrade --formula yeasy/tap/mdpress`。
+如果以前通过 Homebrew 安装过旧包名的命令行版，先运行 `brew update`，再运行 `brew upgrade --cask yeasy/tap/mdpress-cli`。
+
+### 更新桌面版
+
+随时可以从「mdPress → 检查更新…」查询新版本。应用打开时默认每天检查一次，发现新版会在应用内提示。你可以在「mdPress → 设置… → 通用」关闭「自动检查更新」。
+
+从更新提示中复制 Homebrew 命令。保存书稿并退出 mdPress，然后在「终端」运行命令。
+
+```sh
+brew update && brew upgrade --formula yeasy/tap/mdpress
+```
+
+Homebrew 升级完成后，重新打开 mdPress。
 
 ## 在 Mac 上阅读书稿
 

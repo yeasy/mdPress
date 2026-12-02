@@ -62,7 +62,19 @@ mdpress-cli --version
 
 The desktop app requires macOS 13 or later and the Xcode Command Line Tools. Homebrew verifies the release source archive, installs Go for the build, and compiles the app on your Mac. Run `mdpress-desktop` to open a window, or `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` to reveal the app in Finder. Both packages can be installed together. The CLI also provides the `mdpress` command for existing scripts.
 
-If you installed the CLI under its previous Homebrew name, run `brew update` followed by `brew upgrade --cask yeasy/tap/mdpress-cli`. To update the desktop app, run `brew upgrade --formula yeasy/tap/mdpress`.
+If you installed the CLI under its previous Homebrew name, run `brew update` followed by `brew upgrade --cask yeasy/tap/mdpress-cli`.
+
+### Update the desktop app
+
+Choose **mdPress → Check for Updates…** to check for a new version at any time. By default, mdPress checks once a day while the app is open and shows an in-app notice when a new version is available. You can turn off **Automatically Check for Updates** under **mdPress → Settings… → General**.
+
+Copy the Homebrew command from the update notice. Save your work, quit mdPress, and run the command in Terminal.
+
+```sh
+brew update && brew upgrade --formula yeasy/tap/mdpress
+```
+
+Reopen mdPress once Homebrew finishes.
 
 ## Read a book on macOS
 
