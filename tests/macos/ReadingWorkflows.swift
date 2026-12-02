@@ -65,8 +65,13 @@ struct ReadingWorkflows {
         let view = PDFView()
         view.document = pdf
         let search = FolderPDFSearch()
-        search.connect(to: view)
-        search.open()
+        let coordinator = FolderPDFReader.Coordinator(position: nil, search: search, onPositionChange: { _ in })
+        defer { coordinator.stopObserving(view) }
+        coordinator.attachSearch(to: view)
+        for _ in 0..<100 where search.presentation == nil {
+            search.open()
+            if search.presentation == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
         precondition(search.presentation != nil)
         search.search(for: "river")
         try await awaitSearch(search)

@@ -30,6 +30,7 @@ struct FolderPDFReader: NSViewRepresentable {
         view.autoScales = true
         view.document = document
         let coordinator = context.coordinator
+        coordinator.attachSearch(to: view)
         view.onLayout = { [weak coordinator, weak view] in
             if let view { coordinator?.connect(to: view) }
         }
@@ -60,14 +61,17 @@ struct FolderPDFReader: NSViewRepresentable {
             self.onPositionChange = onPositionChange
         }
 
-        func connect(to view: PDFView) {
-            guard clip == nil, view.window != nil, view.bounds.height > 0,
-                  let scroll = view.documentView?.enclosingScrollView else { return }
+        func attachSearch(to view: PDFView) {
             self.view = view
             Task { [weak self, weak view] in
                 guard let self, let view, self.view === view else { return }
                 search.connect(to: view)
             }
+        }
+
+        func connect(to view: PDFView) {
+            guard clip == nil, view.window != nil, view.bounds.height > 0,
+                  let scroll = view.documentView?.enclosingScrollView else { return }
             let clip = scroll.contentView
             self.clip = clip
             if let position = startingPosition, position.x.isFinite, position.y.isFinite,

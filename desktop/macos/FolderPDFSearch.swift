@@ -153,6 +153,7 @@ struct FolderPDFSearchBar: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").accessibilityHidden(true)
             TextField(words("Find in PDF", "在 PDF 中查找"), text: Binding(get: { search.query }, set: search.search))
+                .accessibilityLabel(words("Find in PDF", "在 PDF 中查找"))
                 .focused($searchFocused)
                 .onSubmit { search.move(by: 1) }
                 .onExitCommand(perform: search.close)
