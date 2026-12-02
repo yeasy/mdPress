@@ -1,6 +1,6 @@
 # Live Preview
 
-`mdpress serve` builds the site preview, starts a local HTTP server, and reloads the browser when source files change. It accepts a local directory or a GitHub URL; when no source is passed, it uses the current directory.
+`mdpress serve` builds the site preview, starts a local HTTP server, and reloads the browser when source files change. From your book folder, start the preview with the command below. You can also give it a book folder or a GitHub repository URL.
 
 ## Start It
 
@@ -8,7 +8,7 @@
 mdpress serve
 ```
 
-By default it listens on `127.0.0.1:9000`, writes preview output to `_book/`, and does not open the browser automatically.
+Open the address printed in the terminal, usually `http://127.0.0.1:9000`. The preview is written to `_book/` by default. Leave the command running while you edit and press Ctrl+C to stop it.
 
 ## Useful Flags
 
@@ -80,5 +80,5 @@ mdpress serve --allowed-host preview.example.com
 ## Notes
 
 - The preview is assembled exactly like `mdpress build --format site`, glossary page included. Next to the site, `_book/standalone.html` holds the whole book as one self-contained page; it is written in the background after each rebuild, so the browser reloads as soon as the site is ready and the file follows a moment later.
-- `serve` is a browser preview path. Use `mdpress build --format pdf` or `mdpress build --format html` if you need final pagination checks.
-- If you run from a repo root without `book.yaml` or `SUMMARY.md`, mdPress falls back to auto-discovery and may pick up more Markdown files than you intended.
+- To check printed page breaks, run `mdpress build --format pdf` and open the PDF. To proofread the shareable HTML file, build with `--format html`.
+- If the preview includes unrelated Markdown files, point the command at the folder containing your book or set the [chapter order](../getting-started/project-structure.md).

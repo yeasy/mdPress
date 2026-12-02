@@ -30,7 +30,7 @@ mdpress cache clear
   mdpress Cache
   ──────────────────────────────────────────────────
 
-  Location: /tmp/mdpress-cache
+  Location: /home/alex/.cache/mdpress
   Entries:  1042
   Size:     18.3 MB
 
@@ -45,7 +45,7 @@ mdpress cache clear
 
 | 设置 | 效果 |
 | --- | --- |
-| 默认 | 依赖操作系统的临时目录（例如 `$TMPDIR/mdpress-cache`） |
+| 默认 | 当前用户的系统缓存目录下的 `mdpress/`。运行 `mdpress cache info` 可查看实际路径。 |
 | `--cache-dir <path>` | 本次命令使用该目录 |
 | `MDPRESS_CACHE_DIR` | 同上，以环境变量形式给出 —— 在 CI 中很有用，缓存需要放在任务能够恢复的位置 |
 | `--no-cache` | 让单次命令绕过缓存，不删除任何东西 |

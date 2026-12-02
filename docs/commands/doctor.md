@@ -23,9 +23,10 @@ mdpress doctor [directory] [flags]
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-r, --report <path>` | empty | Write the check results to a `.json` or `.md` report file. |
+| `--config <path>` | `book.yaml` | Inspect a specific config file. Relative paths are resolved in the current working directory first, then in the project directory. |
 | `--strict` | off | Exit with a non-zero status when any error-level check fails. Useful as a CI gate. |
 | `-v, --verbose` | off | Print detailed logs. |
-| `-q, --quiet` | off | Print errors only. |
+| `-q, --quiet` | off | Suppress logs. The diagnostic report is still printed. |
 
 ## What Gets Checked
 
@@ -56,18 +57,17 @@ Readiness checks:
 
 ```bash
 mdpress doctor
-mdpress doctor /path/to/book
+mdpress doctor ./my-book --config release.yaml
 mdpress doctor --strict
 mdpress doctor --report doctor-report.json
 ```
 
 ## Notes
 
-- **Without `--strict`, `doctor` always exits 0**, even when it prints `✗` lines. A CI step that runs plain `mdpress doctor` gates on nothing.
+- By default, reported findings do not change the exit status. Add `--strict` to fail on error-level findings in CI. An inaccessible project directory or a report that cannot be written causes the command to fail in either mode.
 - `--verbose` provides detailed output including exact disk space measurements, Go version parse details, and verbose error messages for each check.
 - PlantUML availability is only checked if PlantUML diagrams are detected in the project.
 - Plugin checks validate both path existence and executability.
-- If Chrome or Chromium is not detected, `doctor` clearly reports that PDF output will fail.
+- When Chrome and Chromium are unavailable, `--format pdf` cannot run. If Typst is installed, `doctor` reports that `--format typst` can still generate a PDF.
 - If a directory has no `book.yaml` but does have `SUMMARY.md`, the current implementation attempts to load the project through auto-discovery behavior.
-- `doctor` does not modify any files.
-- `--config` appears in global flags, but `doctor` currently does not switch to a different config path based on it.
+- Diagnostics leave the manuscript unchanged. If you pass `--report`, mdPress writes the report to the path you specify.

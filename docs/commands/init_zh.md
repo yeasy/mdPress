@@ -27,7 +27,7 @@ mdpress init [directory] [flags]
 | --- | --- | --- |
 | `-i, --interactive` | 关闭 | 进入交互模式，询问标题、作者、语言和主题。 |
 | `-v, --verbose` | 关闭 | 输出详细日志。 |
-| `-q, --quiet` | 关闭 | 只输出错误。 |
+| `-q, --quiet` | 关闭 | 省略日志，仍显示创建结果。 |
 
 ## 用法说明
 
@@ -50,6 +50,7 @@ mdpress init ./my-book
 如果目标目录没有 Markdown 文件，命令会创建一个最小项目骨架，包括：
 
 - `book.yaml`
+- `.gitignore`
 - `preface.md`
 - `chapter01/README.md`
 
@@ -81,6 +82,6 @@ mdpress init ./docs-book -i
 ## 注意事项
 
 - 如果目标目录已经存在 `book.yaml`，命令会直接报错，不会覆盖。
-- 扫描已有项目时，顶层 `README.md` 当前会被当作项目说明而不是章节文件跳过；子目录里的 `README.md` 会保留。
-- 如果检测到 `SUMMARY.md`，生成的 `book.yaml` 不会写入 `chapters` 列表，而是交给 `SUMMARY.md` 在构建时决定目录结构。
+- 自动生成章节列表时，根目录及子目录中的 `README.md` 都可作为章节收录。
+- 使用 `SUMMARY.md` 时，生成的 `book.yaml` 不会重复写入章节列表。
 - `--config` 虽然是全局参数，但当前 `init` 不会根据它改写输出文件名，始终生成目标目录下的 `book.yaml`。

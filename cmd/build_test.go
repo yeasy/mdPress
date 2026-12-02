@@ -349,8 +349,8 @@ func TestBuildCommand_Creation(t *testing.T) {
 		t.Errorf("buildCmd.Use should be 'build [source]', got %q", buildCmd.Use)
 	}
 
-	if buildCmd.Short != "Build documents (PDF/HTML/site/ePub/Typst)" {
-		t.Errorf("buildCmd.Short should be 'Build documents (PDF/HTML/site/ePub/Typst)', got %q", buildCmd.Short)
+	if buildCmd.Short != "Publish Markdown as a website, PDF, single HTML file, or EPUB" {
+		t.Errorf("buildCmd.Short should be 'Publish Markdown as a website, PDF, single HTML file, or EPUB', got %q", buildCmd.Short)
 	}
 }
 
@@ -513,7 +513,7 @@ func TestBuildCommand_LongDescription(t *testing.T) {
 	}
 
 	requiredPhrases := []string{
-		"Build high-quality documents",
+		"single Markdown file",
 		"Local directory",
 		"GitHub repository",
 		"pdf",

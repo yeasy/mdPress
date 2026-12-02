@@ -6,14 +6,14 @@ This page summarizes the commands and flags exposed by the current CLI.
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--config <path>` | `book.yaml` | Config file for local projects. |
+| `--config <path>` | `book.yaml` | Project configuration file. |
 | `--cache-dir <path>` | OS default | Override the cache directory. |
 | `--no-cache` | off | Disable runtime caches. |
 | `-v, --verbose` | off | Show verbose logs. |
-| `-q, --quiet` | off | Print errors only. |
+| `-q, --quiet` | off | Suppress progress and warnings. Commands such as `build` still print their results. |
 | `--version` | - | Print the version number. |
 
-`--config` is used for local projects. When you pass a GitHub URL as the source, mdPress uses the config file inside the fetched repository.
+For a whole book, an explicit `--config` takes precedence. mdPress looks for a relative path in the current directory first, then in the selected source directory. A missing explicit config is an error.
 
 ## Core Commands
 
@@ -23,17 +23,18 @@ This page summarizes the commands and flags exposed by the current CLI.
 mdpress build [source] [flags]
 ```
 
-Build documents from the current directory, a local directory, or a GitHub URL.
+Build a book from the current directory, another local directory, or a GitHub repository. To publish a single Markdown file, run `mdpress build notes.md --format html`.
 
 Key flags:
 
-- `-f, --format` accepts comma-separated formats such as `pdf,html,epub` or `all`.
+- `-f, --format` accepts comma-separated formats. `--format all` builds `pdf,html,site,epub`. To generate a PDF with Typst, install the Typst CLI and request `--format typst` explicitly. Without `--format`, the command uses `output.formats` if set, otherwise `pdf`.
+- `--file` selects a manuscript within a local source directory, for example `mdpress build ./my-book --file chapters/notes.md --format html`. The directory can include shared assets. Single-file builds do not accept `--config` or `--summary`.
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `-o, --output` sets the output target: an existing directory (or a path with a trailing slash) receives the files, and site pages are written into it directly; any other path acts as a filename base (`manual.pdf`, `manual.html`, `manual_site/`). When `site` is the only requested format, the path is used as the site directory as-is (`--format site -o ./dist` writes `dist/index.html`). Without `--output`, the site format goes to `_book/` under the project directory.
 - `--plan` lists the resolved artifact paths and exits. For example, `mdpress build --format html,epub,site --output release/manual --plan` shows the filenames and site entry point before export.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
-- `--allow-plugins` executes plugins declared by a remote project's `book.yaml` (they are skipped by default because plugins are arbitrary executables; local projects always run plugins).
+- `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins.
 
 Interrupting a build (Ctrl+C) stops it at the next stage boundary and exits with status 130. Formats that had already finished are kept and listed; a file the interrupted build had only partly written is removed.
 
@@ -49,10 +50,10 @@ It accepts the current directory, a local directory, or a GitHub URL.
 
 Key flags:
 
-- `--host` sets the listen address.
-- `--port` sets the listen port.
+- `--host` sets the listen address (default `127.0.0.1`). `--allowed-host` adds a host name, for example for a reverse proxy.
+- `--port` selects a port. By default, mdPress tries `9000` and then the next available port.
 - `-o, --output` sets the preview output directory (default `_book/`).
-- `--open` opens the browser automatically.
+- `--open` opens the browser. Add `--edit` to edit a local book from the preview. Editing requires a loopback address and cannot be combined with `--allowed-host`. Press Ctrl+C to stop the server.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
@@ -64,15 +65,15 @@ Key flags:
 mdpress init [directory] [-i]
 ```
 
-Scan Markdown files and generate `book.yaml`. Use `-i, --interactive` to answer prompts for title, author, language, and theme.
+Generate `book.yaml` for existing Markdown files. In an empty directory, `init` also creates starter chapters. Use `-i, --interactive` to choose a title, author, language, and theme.
 
 ### `quickstart`
 
 ```bash
-mdpress quickstart [directory] [--lang en-US|zh-CN] [--force]
+mdpress quickstart [directory] [--lang en-US|zh-CN] [--blank] [--force]
 ```
 
-Create a sample project. Use `--lang zh-CN` for a Chinese sample. The default is English (`en-US`). `--force` allows scaffolding into a non-empty directory (existing files are never overwritten).
+Create a sample book in `my-book` or the directory you specify. Use `--lang zh-CN` for Chinese content (the default is English). Add `--blank` to start with one chapter named `chapter.md`. `--force` permits a non-empty directory and stops on conflicting book files.
 
 ### `validate`
 

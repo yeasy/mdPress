@@ -6,11 +6,13 @@
 
 | Format | What You Get | Notes |
 | --- | --- | --- |
-| `pdf` | `book.pdf` | Default PDF output via Chromium. Honors page size, margins, TOC, cover, headers, and footers. |
-| `html` | `book.html` | Single HTML file with images, styles and scripts inlined. Math and diagrams are rendered into the file at build time, so it needs no network; Mermaid diagrams fall back to a CDN only when Chrome was unavailable during the build. |
-| `site` | `_book/` | Multi-page static site with `index.html`, chapter pages, search, and sidebar navigation. |
-| `epub` | `book.epub` | EPUB 3 package for e-readers. Self-contained: formulas are typeset at build time, so they need neither a network connection nor a reading system that runs scripts. |
-| `typst` | `book-typst.pdf` | Alternate PDF backend that requires Typst in `PATH`. |
+| `pdf` | `book.pdf` | Print or distribute a paginated book. Requires Chrome or Chromium to build. |
+| `html` | `book.html` | Share all chapters as one file that opens in a browser. |
+| `site` | `_book/` | Host a website with one page per chapter, search, and sidebar navigation. |
+| `epub` | `book.epub` | Read an EPUB 3 book in an e-reader and adjust the text size. |
+| `typst` | `book-typst.pdf` | Build a PDF using the Typst CLI. The `typst` command must be on your `PATH`. |
+
+For offline reading, HTML and EPUB include typeset formulas. mdPress also embeds Mermaid diagrams it can draw with Chrome or Chromium during the build. If a diagram cannot be embedded, for example a user journey diagram, the HTML tries to load Mermaid from a public CDN when opened and the EPUB shows the diagram source. Links to external resources still need a connection. [Math and diagrams](markdown-extensions.md)
 
 ## Building Multiple Formats
 
@@ -19,7 +21,9 @@ mdpress build --format pdf,html,epub
 mdpress build --format all
 ```
 
-`all` expands to `pdf,html,site,epub`. `typst` is not included: it needs the optional Typst CLI and produces the same artifact as `pdf`, so `--format all` would fail on any machine without Typst installed. Request it explicitly with `--format typst`.
+Use `--format all` for the website, single HTML file, EPUB, and PDF. The PDF in this set requires Chrome or Chromium. To compare both PDF engines, install Typst as well and run `mdpress build --format pdf,typst`. For a book named `book`, the two files are `book.pdf` and `book-typst.pdf`.
+
+### PDF with Typst
 
 The `typst` backend parses chapters with the same Markdown parser as the other formats (GFM tables, task lists, strikethrough, footnotes) and passes all text to Typst literally, so characters Typst treats as markup — `//`, `~`, `--`, `[`, `#`, `$` — print exactly as written. Remote images are downloaded and `data:` images decoded into the build (an image that cannot be fetched or is missing is replaced by its alt text, with a warning). Every heading carries the same id it has on the site, so links to a heading (`#setup`), to another chapter (`install.md`) and to a heading in another chapter (`install.md#setup`) jump to it inside the PDF; a link whose target does not exist keeps its text and is reported with a warning.
 

@@ -1,21 +1,36 @@
-# 快速开始
+# 快速入门
 
-用以下命令创建一个示例项目：
+下面用命令行做一本中文样书。如果你刚解压下载包，终端还找不到 `mdpress`，请先按[安装指南](installation.md)中对应系统的步骤操作。想在 Mac 窗口中编辑和导出，可以看[桌面版指南](../guide/desktop.md)。
 
-```bash
+## 创建样书，打开成品
+
+在准备存放书稿的文件夹中运行以下命令。如果已有名为 `my-book` 的非空文件夹，请换一个项目名。
+
+```sh
 mdpress quickstart my-book --lang zh-CN
 cd my-book
-mdpress serve
+mdpress build --format html
 ```
 
-在浏览器中打开命令输出的网址，编辑 `preface.md` 即可看到预览更新。
+用浏览器打开当前文件夹里的 `my-book.html`。这一个文件就包含整本书，可以直接发给别人。要改正文，编辑项目里的 Markdown 文件即可。
 
-示例章节和预览按钮均为中文。正式发布前，可在 `book.yaml` 的 `book.author` 中填写自己的署名。
+## 改一句话，看看效果
 
-`mdpress quickstart` 默认在 `my-book` 目录创建项目。它会拒绝写入非空目录。
+```sh
+mdpress serve --open
+```
 
-## 后续步骤
+让终端保持运行。在编辑器中打开 `preface.md`，改一句话并保存，再到浏览器中打开前言查看变化。如果浏览器没有自动打开，访问终端里显示的网址即可。
 
-- 编辑 `book.yaml` 设置标题、作者、主题和输出选项。
-- 新增章节时，创建 Markdown 文件，再把它加入 `book.yaml` 现有的 `chapters` 列表。项目生成的 `README.md` 中有可直接复制的示例。
-- 按 Ctrl+C 停止预览，运行 `mdpress validate --strict` 检查是否有遗漏的章节，再用 `mdpress build --format html` 导出整本书。
+要添加章节，先新建一个 Markdown 文件，再把路径加入 `book.yaml` 现有的 `chapters` 列表。项目生成的 README 中有可复制的例子。书名和作者也在 `book.yaml` 中设置。
+
+## 导出改好的书
+
+回到终端，按 Ctrl+C 停止预览，然后运行以下命令。
+
+```sh
+mdpress validate --strict
+mdpress build --format html
+```
+
+重新打开 `my-book.html` 就能检查修改后的成品。要发布为网站，运行 `mdpress build --format site`，把生成的 `_book/` 目录中的文件上传到静态网站托管平台。导出 PDF 和 EPUB 的方法见[输出格式](../guide/output-formats.md)。

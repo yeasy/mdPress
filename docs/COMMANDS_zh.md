@@ -40,14 +40,14 @@ flowchart TD
     build --> all["--format all"]
 ```
 
-## 命令矩阵
+## 命令一览
 
 | 命令 | 作用 | 文档 |
 | --- | --- | --- |
 | `mdpress build [source]` | 构建 PDF、HTML、站点或 ePub | [build](commands/build_zh.md) |
 | `mdpress serve [source]` | 启动本地预览服务并监听文件变化 | [serve](commands/serve_zh.md) |
 | `mdpress init [directory]` | 扫描 Markdown 并生成 `book.yaml` | [init](commands/init_zh.md) |
-| `mdpress quickstart [directory]` | 创建可直接构建的示例项目 | [quickstart](commands/quickstart_zh.md) |
+| `mdpress quickstart [directory]` | 创建示例书或空白书稿 | [quickstart](commands/quickstart_zh.md) |
 | `mdpress migrate [directory]` | 将 GitBook/HonKit 项目转换为 mdPress 格式 | [migrate](commands/migrate_zh.md) |
 | `mdpress validate [directory]` | 校验配置、章节文件和引用资源 | [validate](commands/validate_zh.md) |
 | `mdpress doctor [directory]` | 检查运行环境和项目可构建性 | [doctor](commands/doctor_zh.md) |
@@ -71,9 +71,9 @@ flowchart TD
 | `--cache-dir <path>` | 系统默认 | 覆盖 mdPress 运行时缓存目录。 |
 | `--no-cache` | 关闭 | 禁用当前命令的 mdPress 运行时缓存。强制全量重建。 |
 | `-v, --verbose` | 关闭 | 输出更详细的日志和逐条警告。 |
-| `-q, --quiet` | 关闭 | 只输出错误信息。 |
+| `-q, --quiet` | 关闭 | 省略进度和警告，`build` 等命令仍会显示结果。 |
 
-`--output <path>` 可在 `build` 和 `serve` 中使用（不是全局参数）。
+`build`、`serve` 和 `themes preview` 都有各自的 `--output` 参数。
 
 注意：
 
@@ -82,17 +82,11 @@ flowchart TD
 
 ## 输入源规则
 
-mdPress 主要支持两类输入源：
+`build` 和 `serve` 接受书稿目录或 GitHub 仓库地址，省略时使用当前目录。只发布本地的一篇文稿，可运行 `mdpress build notes.md --format html`。如果这篇文稿引用了项目其他目录里的图片，可运行 `mdpress build ./my-book --file chapters/notes.md --format html`。
 
-- 本地目录：省略 `[source]` 时默认使用当前目录
-- GitHub 仓库 URL：例如 `https://github.com/yeasy/agentic_ai_guide`。私有仓库需设置 `GITHUB_TOKEN`（见下文）
+构建或预览整本书时，优先使用 `--config` 指定的配置。相对路径先在当前工作目录查找，再到所选的书稿目录查找。指定的文件不存在时，命令会报错。
 
-对于本地目录，配置解析优先级通常是：
-
-1. `book.yaml`
-2. `book.json`（GitBook 兼容）
-3. `SUMMARY.md`
-4. 自动扫描 `.md` 文件
+未指定配置文件时，mdPress 依次检查 `book.yaml`、GitBook 的配置和目录（`book.json` 或 `.gitbook.yaml`）、根目录的 `SUMMARY.md`，再检查 MkDocs 的导航（`mkdocs.yml` 或 `mkdocs.yaml`）。没有识别到项目配置或目录时，才扫描 Markdown 文件。
 
 可通过 `--summary` 指定 SUMMARY.md 路径：
 
@@ -114,7 +108,7 @@ Token 不会被嵌入 clone URL。mdPress 始终 clone 普通的 `https://github
 
 - `build` 如果没有显式传 `--format`，会先读取 `output.formats`。
 - 如果配置里也没有 `output.formats`，默认构建 `pdf`。
-- 特殊值 `--format all` 会构建 pdf、html、site、epub，不包含 `typst`：它依赖可选的 Typst CLI，且产物与 `pdf` 相同，需要时请用 `--format typst` 显式指定。
+- `--format all` 生成 `pdf,html,site,epub` 四种格式。要用 Typst 排版 PDF，请先安装 Typst，再指定 `--format typst`。
 - 默认输出文件名根据书籍标题自动生成（文件系统不安全字符会被替换）。如果标题为空或为 "Untitled Book"，则使用项目目录名。你可以通过 `output.filename` 手动覆盖。
 - `serve` 默认把预览产物写到项目目录下的 `_book/`。
 
@@ -203,22 +197,15 @@ mdPress 不会生成的文件（如 `CNAME` 或 `_headers`），或替换某个�
 
 ## Typst 后端
 
-mdPress 支持使用 Typst 排版系统作为另一种 PDF 生成方案，可实现零外部依赖：
+先安装 [Typst 命令行工具](https://typst.app/open-source/)，即可用它排版 PDF，无需安装 Chromium。
 
     mdpress build --format typst
 
-**要求**：系统上必须安装 `typst` CLI。访问 [typst.app](https://typst.app) 获取安装说明。
-
-**相比 Chromium 的优势**：
-- 无需外部浏览器依赖（不需要 Chromium）
-- 原生 PDF 编译速度更快
-- 专业级排版质量
-
-**说明**：如果未安装 Typst，命令会失败。在不支持 Typst 的系统上，请继续使用默认的 Chromium 后端。
+如果输出文件名为 `manual`，生成的文件就是 `manual-typst.pdf`。两种排版引擎都已安装时，可用 `--format pdf,typst` 同时导出，对照排版效果。
 
 ## PlantUML 图表
 
-```plantuml 代码块在构建时渲染为内联 SVG，适用于所有输出格式。默认在本地渲染 ——
+标记为 `plantuml` 的代码块会在构建时渲染为内联 SVG，适用于所有输出格式。默认在本地渲染 ——
 使用 `PATH` 上的 `plantuml` 命令，或用 Java 运行 `plantuml.jar`（在 book.yaml 中设置
 `plantuml.jar` 或使用 `PLANTUML_JAR`）—— 图的源码不会离开本机。只有设置了
 `plantuml.server` 才会使用 PlantUML 服务器，服务器会收到每张图的源码：
@@ -236,7 +223,7 @@ plantuml:
 mdPress 在构建多章节书籍时自动使用多个 CPU 核心：
 
 - **自动并行化**：无需配置。章节解析会自动利用所有可用 CPU 核心。
-- **构建缓存**：mdPress 维护缓存目录（默认：`$TMPDIR/mdpress-cache`），记录章节 hash 和编译产物。未改动的章节会在后续构建中直接复用。使用 `--cache-dir` 覆盖。
+- **构建缓存**：运行 `mdpress cache info` 可查看缓存章节等构建数据的目录。默认使用操作系统为当前用户分配的缓存目录，可通过 `--cache-dir` 指定其他位置。
 - **强制全量重建**：使用 `mdpress build --no-cache` 跳过缓存并重新编译所有章节。
 
 这可以大幅缩短重建时间，尤其是对于有很多章节的大型书籍。

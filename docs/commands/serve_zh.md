@@ -16,7 +16,7 @@ mdpress serve [source] [flags]
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `[source]` | 否 | 输入源。可以省略、可以是本地目录，也可以是 GitHub 仓库 URL。省略时默认使用当前目录。 |
+| `[source]` | 否 | 本地书稿目录或 GitHub 仓库地址。省略时使用当前目录。 |
 
 ## 命令参数
 
@@ -25,13 +25,14 @@ mdpress serve [source] [flags]
 | `--host <addr>` | `127.0.0.1` | HTTP 监听地址。默认只接受本机访问；如果要暴露给局域网或绑定到特定网卡地址，需要显式传入，例如 `0.0.0.0`。 |
 | `--port <number>` | `9000` | HTTP 服务端口。未显式指定时，会从 `9000` 开始自动寻找可用端口。 |
 | `-o, --output <dir>` | `<project>/_book` | 预览站点输出目录。 |
-| `--open` | 关闭 | 启动后自动打开浏览器。默认不会自动打开浏览器。 |
+| `--open` | 关闭 | 启动后在浏览器中打开预览。 |
+| `--edit` | 关闭 | 在浏览器中编辑并保存章节。仅适用于本地书稿和回环地址，不能与 `--allowed-host` 同用。 |
 | `--allowed-host <name>` | 无 | 预览服务器额外接受的主机名，例如你自己控制的隧道或反向代理（可重复）。`localhost`、回环地址和 `--host` 地址总是允许。 |
 | `--summary <path>` | 自动检测 | 显式指定 `SUMMARY.md` 文件路径。会覆盖 `book.yaml` 中的章节定义或自动发现结果。 |
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
 | `--subdir <path>` | 源根目录 | 书所在的源子目录（本地目录或远程仓库均可），不能越出源目录。 |
 | `--allow-plugins` | 关闭 | 执行远程项目 `book.yaml` 中声明的插件（任意代码）。本地项目始终执行插件。 |
-| `--config <path>` | `book.yaml` | 本地项目使用的配置文件路径。 |
+| `--config <path>` | `book.yaml` | 项目配置文件。 |
 | `-v, --verbose` | 关闭 | 输出详细日志。 |
 | `-q, --quiet` | 关闭 | 只输出错误。 |
 | `--cache-dir <path>` | 系统默认 | 自定义构建缓存目录。 |
@@ -41,11 +42,11 @@ mdpress serve [source] [flags]
 
 ### 预览内容
 
-`serve` 启动前会先生成一份多页 HTML 预览站点，然后启动本地服务。和 `build --format site` 相比，`serve` 更适合开发和预览。
+在本地书稿目录运行 `mdpress serve --edit --open`，即可在浏览器中编辑章节并预览修改。编辑多语言书时，先用 `--subdir` 选择一种语言，例如 `mdpress serve --subdir zh --edit --open`。回到终端按 Ctrl+C 可停止预览。
 
 ### 自动发现范围
 
-当目标目录中既没有 `book.yaml`，也没有 `SUMMARY.md` 时，`serve` 会递归扫描该目录下的 Markdown 文件。
+没有识别到项目配置或目录时，`serve` 会扫描书稿目录下的 Markdown 文件。
 
 这意味着：
 
@@ -86,11 +87,9 @@ mdpress serve --host 192.168.1.10 --port 9000
 
 ### 配置加载
 
-本地目录下的配置加载顺序是：
+构建或预览整本书时，优先使用 `--config` 指定的配置。相对路径先在当前工作目录查找，再到所选的书稿目录查找。指定的文件不存在时，命令会报错。
 
-1. `--config` 指定的文件
-2. 默认 `book.yaml`
-3. 自动发现 `SUMMARY.md` 或 Markdown 文件
+未指定配置文件时，mdPress 依次检查 `book.yaml`、GitBook 的配置和目录（`book.json` 或 `.gitbook.yaml`）、根目录的 `SUMMARY.md`，再检查 MkDocs 的导航（`mkdocs.yml` 或 `mkdocs.yaml`）。没有识别到项目配置或目录时，才扫描 Markdown 文件。
 
 自动发现模式下会跳过隐藏目录、`node_modules`、`vendor`、`_book`，但不会自动识别“哪些 Markdown 只是仓库说明、哪些才是正式章节”。
 
@@ -112,10 +111,9 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide
 - `serve` 支持 GitHub 仓库 URL。自 v0.7.12 起还支持 `--branch` 和 `--subdir`，可预览远程仓库的非默认分支或子目录。
 - 文件监听会忽略生成产物（`_book/`、`*_site/`、`--output` 指定的目录以及临时交换目录），因此重建不会再次触发自身。
 - 对远程仓库输入，如果没有显式指定 `--output`，当前实现会把预览产物写到临时目录；进程退出后，这些文件通常也会被清理。
-- 对远程仓库输入，当前实现优先读取远程项目中的 `book.yaml`，本地 `--config` 不会覆盖远程配置路径。
 - 默认只监听 `127.0.0.1`，不会自动暴露给局域网；如需对外访问，必须显式传入 `--host`。
 - 默认不会自动打开浏览器；只有显式传入 `--open` 才会打开。
-- `serve` 的站点布局适合“网站式阅读”，不会保留 PDF/打印场景下的页面边距语义；如果你关心最终排版，请同时用 `build --format pdf` 或 `build --format html` 验证。
+- 要检查分页和打印边距，请运行 `mdpress build --format pdf`，再打开生成的 PDF。
 - `serve` 主要用于本地阅读体验，不会生成 PDF 或 ePub。
 - 如果同时传 `--quiet` 和 `--verbose`，当前实现以 `--quiet` 为准。
 
@@ -123,7 +121,7 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide
 
 ### 1. 为什么页面里出现了很多我不想预览的 Markdown？
 
-通常是因为你在仓库根目录运行了 `mdpress serve`，而该目录没有 `book.yaml` 或 `SUMMARY.md`。此时会触发自动发现，把仓库里的大多数 Markdown 都当成候选章节。
+在含有多套文档、又缺少书稿目录配置的仓库中，从根目录启动预览可能会收入其他项目的 Markdown 文件。
 
 优先解决方式：
 

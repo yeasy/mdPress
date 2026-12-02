@@ -1,6 +1,6 @@
 # 实时预览
 
-`mdpress serve` 会构建站点预览、启动本地 HTTP 服务器，并在源文件变化时重新加载浏览器。它接受本地目录或 GitHub URL；不传入源时使用当前目录。
+`mdpress serve` 会构建站点预览、启动本地 HTTP 服务器，并在源文件变化时重新加载浏览器。在书稿目录中运行下面的命令即可开始，也可以指定书稿文件夹或 GitHub 仓库地址。
 
 ## 启动
 
@@ -8,7 +8,7 @@
 mdpress serve
 ```
 
-默认情况下，它监听 `127.0.0.1:9000`，将预览输出写入 `_book/`，并且不会自动打开浏览器。
+在浏览器中打开终端显示的网址，通常是 `http://127.0.0.1:9000`。预览文件默认放在 `_book/` 中。编辑期间保持命令运行，结束时按 Ctrl+C。
 
 ## 常用标志
 
@@ -80,5 +80,5 @@ mdpress serve --allowed-host preview.example.com
 ## 说明
 
 - 预览的组装方式与 `mdpress build --format site` 完全一致，包括术语表页面。站点旁边的 `_book/standalone.html` 是将整本书打包为单个自包含页面的版本；它在每次重建后于后台写入，因此站点就绪后浏览器会立即刷新，该文件稍后生成。
-- `serve` 是浏览器预览路径。如果需要最终的分页检查，请使用 `mdpress build --format pdf` 或 `mdpress build --format html`。
-- 如果在没有 `book.yaml` 或 `SUMMARY.md` 的仓库根目录运行，mdPress 会回退到自动发现，可能会收录比你预期更多的 Markdown 文件。
+- 检查打印分页时，运行 `mdpress build --format pdf`，打开 PDF 查看。检查准备发给读者的单文件网页时，改用 `--format html`。
+- 如果预览收录了书稿以外的 Markdown，请指定书稿所在的文件夹，或设置[章节目录](../getting-started/project-structure.md)。

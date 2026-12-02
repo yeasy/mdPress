@@ -1,145 +1,109 @@
-# mdPress
-
-<p align="center">
-  <img src="docs/assets/logo.png" alt="mdPress Logo" width="200" />
-</p>
-
-[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-informational)](https://github.com/yeasy/mdpress)
+# mdPress <img src="docs/assets/logo.png" alt="" width="40" />
 
 [English](README.md)
 
-**把 Markdown 发布成精致文档站、可打印 PDF、便携 HTML 和 ePub**。
+**用 mdPress 把 Markdown 书稿或文档发布成可搜索的网站、可打印的 PDF、单文件 HTML 或 EPUB 电子书。**
 
-```
-$ mdpress build --format site,pdf,html,epub
+例如，团队可以把员工手册放到内网上供同事查询，再导出一份 PDF 发给新人。以后制度有变，改好 Markdown 原稿就能重新生成两个版本。你可以在 macOS、Windows 或 Linux 上使用命令行，也可以用 Mac 桌面版编辑和发布书稿。
 
-  [1/5] Initializing theme system ... ✓ technical
-  [2/5] Parsing chapters (4 top-level) ... ✓ 4 chapters
-  [3/5] Generating cover and TOC ... ✓
-  [4/5] Assembling HTML ... ✓
-  [5/5] Generating output (site, pdf, html, epub) ... ✓
-
-  ✅ Build completed (elapsed 845ms)
-  ✓ Generated pdf   → /home/you/my-book/my-book.pdf
-  ✓ Generated html  → /home/you/my-book/my-book.html
-  ✓ Generated site  → /home/you/my-book/_book/index.html
-  ✓ Generated epub  → /home/you/my-book/my-book.epub
-```
-
-需要完全控制时用 `book.yaml`，迁移 GitBook 风格项目时用 `SUMMARY.md`，想快速开始时可对一个聚焦的文档目录启用零配置发现。对于大型仓库，请把 mdPress 指向具体文档目录，而不是仓库根目录。
-
-## 为什么会选 mdPress
-
-- **一份 Markdown，多种产物**：同一套内容可同时生成站点、HTML、PDF 和 ePub。
-- **写作反馈快**：`mdpress serve` 提供实时预览、搜索、侧边栏导航和深色模式。
-- **兼容现有项目**：支持 `book.yaml`、`SUMMARY.md` 和整洁目录下的 Markdown 自动发现。
-- **适合发布流程**：可迁移 GitBook/HonKit，可导出审阅文件，也能把生成站点部署到任意静态托管。
-
-## 适合的场景
-
-- 既要在线文档站，也要打印版 PDF 的技术文档
-- 使用 Git 维护的内部手册和团队规范
-- 需要同时发布 HTML、PDF、ePub 的指南或书籍
+[看看成品](#场景展示) · [试用命令行](#试用命令行) · [使用 Mac 桌面版](#使用-mac-桌面版) · [常见问答](docs/manual/zh/troubleshooting/faq.md)
 
 ## 场景展示
 
-### 用同一本手册对照四种成品
+同一份 Markdown 做成网站、HTML、PDF 和电子书，读起来有什么区别？可以[下载 mdPress 用户手册](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip)，解压后打开 `manual/zh/` 文件夹，自己试一试。
 
-mdPress 用户手册提供[中文书稿](docs/manual/zh/SUMMARY.md)和[英文书稿](docs/manual/en/SUMMARY.md)。从启用手册打包的首个版本起，可在[发布页](https://github.com/yeasy/mdPress/releases)的 **Assets** 下载 `mdpress-user-manual.zip`，两种语言的四种成品都在包内。
+- 用浏览器打开 `index.html` 就能浏览文档站。Mac 上按 ⌘K，Windows 或 Linux 上按 Ctrl+K，可以搜索全书。复制文档站时请保留整个文件夹。
+- 打开 `mdPress-用户手册.html` 可以通读全书，分享时只需发这一个文件。想看打印分页，就打开 PDF。想调整字号看排版效果，可以用电子书阅读器打开 EPUB。
 
-解压后进入 `manual/zh/` 或 `manual/en/`。打开 PDF 检查打印分页，用电子书阅读器打开 `.epub` 看字号调整后的排版，或用浏览器打开单文件 `mdPress-*.html`。要体验多页站点的全文搜索，在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1 --directory manual`，然后打开 `http://127.0.0.1:8000/zh/`。
+这些成品都来自同一套[中文 Markdown 书稿](docs/manual/zh/SUMMARY.md)。
 
-本地已安装 mdPress 和 Chrome 时，在仓库根目录运行以下命令即可生成同样的四种成品。
+![mdPress 生成的文档网站，左侧为章节目录，右侧为正文](docs/assets/screenshots/site-preview.png)
 
-```bash
-mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/manual"
+<a name="60-秒上手"></a>
+
+## 试用命令行
+
+<a name="安装"></a>
+
+在[最新版本的发布页](https://github.com/yeasy/mdPress/releases/latest)找到 **Assets**，下载适合你电脑的压缩包并解压，无需安装 Go。在 Mac 上使用 Homebrew 的用户也可以运行 `brew install --cask yeasy/tap/mdpress-cli` 安装命令行版。[查看各系统对应的下载文件](docs/manual/zh/getting-started/installation.md)
+
+如果终端里已经能运行 `mdpress`，可直接使用下面的命令。如果刚解压了下载包，请在可执行文件所在的目录打开终端。macOS 或 Linux 用户把命令开头的 `mdpress` 换成 `./mdpress`，Windows PowerShell 用户换成 `.\mdpress.exe`。
+
+运行以下两条命令，创建一本中文示例书并导出为 HTML。
+
+```sh
+mdpress quickstart my-book --lang zh-CN
+mdpress build my-book --format html
 ```
 
-### 技术文档
+用浏览器打开 `my-book/my-book.html`，就能读到整本书。接下来可以启动本地预览，边写边看。
 
-- 主题：`technical`
-- 推荐输出：`site` + `pdf`
-- 适合产品文档、API 指南、运维手册
+```sh
+mdpress serve my-book --edit --open
+```
 
-### 团队手册
+在 `my-book/preface.md` 里改一句话并保存，浏览器就会显示修改后的内容。用完后，在终端按 Ctrl+C 停止预览。[添加章节和检查目录](docs/manual/zh/guide/live-preview.md#发布前检查)
 
-- 主题：`minimal`
-- 推荐输出：`site` + `html`
-- 适合入职手册、内部标准、流程文档
+<a name="homebrewmacos"></a>
 
-### 书籍或长文
+## 使用 Mac 桌面版
 
-- 主题：`elegant`
-- 推荐输出：`pdf` + `epub`
-- 适合长篇写作、文集、叙述型文档
+在 macOS 13 或更高版本上，安装好 Homebrew 和 Xcode 命令行工具后，运行以下命令安装并打开桌面版。
 
-### 渲染效果预览
-
-`mdpress serve` 生成带侧边栏导航、章节结构和内置主题的文档站点：
-
-![mdPress 站点预览 — 侧边栏导航和内容区域](docs/assets/screenshots/site-preview.png)
-
-`mdpress build --format site` 生成精美的多页站点，可直接部署：
-
-![mdPress 站点 — 命令手册页面，含表格和导航](docs/assets/screenshots/site-chapter.png)
-
-生成站点默认包含：
-
-- `Cmd/Ctrl+K` 全文搜索
-- 侧边栏导航和本页目录
-- 深色模式
-- 读者可高亮原文、写旁注、收藏整章，记录保存在自己的浏览器中
-- 可选用读者电脑上的模型问书，并从回答跳回引用原文。[阅读工具使用说明](docs/manual/zh/guide/output-formats.md#阅读工具)
-
-## 安装
-
-**使用预编译的命令行版无需安装 Go。** 从[最新发布页](https://github.com/yeasy/mdpress/releases/latest)的 **Assets** 下载与你电脑匹配的版本，解压即可运行。已经使用 Homebrew 的 macOS 用户也可以用下面的命令安装。
-
-| 系统 | 在发布页选择 |
-| --- | --- |
-| macOS | Apple 芯片选 `darwin_arm64.tar.gz`，Intel 芯片选 `darwin_amd64.tar.gz` |
-| Windows | x64 选 `windows_amd64.zip`，ARM64 选 `windows_arm64.zip` |
-| Linux | 按架构选 `linux_amd64.tar.gz` 或 `linux_arm64.tar.gz`，也可使用发行版对应的 `.deb`、`.rpm` 或 `.apk` 安装包 |
-
-解压后可直接用终端生成第一本书。[逐步安装与使用指南](docs/manual/zh/getting-started/installation.md)
-
-### Homebrew（macOS）
-
-```bash
-# 桌面应用
+```sh
 brew install --formula yeasy/tap/mdpress
 mdpress-desktop
-
-# 命令行工具
-brew install --cask yeasy/tap/mdpress-cli
-mdpress-cli --version
 ```
 
-桌面版需要 macOS 13 或更高版本和 Xcode 命令行工具。Homebrew 会下载并校验正式版本的源码，安装构建所需的 Go，然后在本机编译应用。运行 `mdpress-desktop` 打开窗口；运行 `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` 可在访达中找到应用。两个包可以同时安装。命令行版同时提供 `mdpress-cli` 和 `mdpress`，已有脚本可以继续使用原命令。
+选「从示例创建书稿…」打开一份可以编辑的样书，也可以用「文件 → 打开…」打开自己的书稿。在「项目文件」中打开一章 Markdown，改一段文字，按 ⌘S 保存，再用「文件 → 导出…」发布当前文稿或整本书。你还可以检查链接、搜索全书，或用图谱查看笔记之间的关系。[桌面版使用指南](docs/manual/zh/guide/desktop.md)
 
-要阅读已有书稿，可运行 `mdpress-desktop /path/to/book`，也可以在应用中选择「文件 → 打开…」。
+## 已有项目
 
-在桌面版打开 Markdown 文件，即可在实时预览中就地编辑。桌面版还提供快速打开、交互式知识图谱、可选的 AI 润色与关系提取，以及带目录和链接影响预览的发布检查。[桌面版使用指南](desktop/macos/README.md)
+手头已经有 Markdown 文件的话，可以先发布一篇文章，也可以预览整套文档。
 
-### Docker
-
-```bash
-# 精简镜像（~15 MB）——不含 Chromium，请选择不依赖它的格式
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
-  ghcr.io/yeasy/mdpress build --format site
-
-# 完整镜像（~300 MB）——内置 Chromium，可生成 PDF
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
-  ghcr.io/yeasy/mdpress:full build --format pdf
+```sh
+mdpress build notes.md --format html
+mdpress serve ./docs --open
 ```
 
-`build` 默认输出 PDF，而精简镜像生成不了 PDF。在精简镜像里请使用 `site`、`html` 或 `epub`，或改用 `:full` 标签。
+GitBook 和 HonKit 项目可以沿用 `SUMMARY.md` 的章节顺序。对于 MkDocs 项目，在含有 `mkdocs.yml` 的目录运行命令，可沿用导航中本地页面的名称和顺序。只有 Markdown 文件也可以直接生成一本书。如果文档与代码在同一仓库，请选择存放书稿的子目录，以免把测试资料或开发笔记也编进去。[书稿目录结构](docs/manual/zh/getting-started/project-structure.md) · [GitBook 迁移指南](docs/MIGRATION_FROM_GITBOOK_zh.md)
 
-两个镜像都以镜像内的 `mdpress` 用户运行，该 UID 在宿主机上并不存在。因此不加 `--user` 时，容器要么根本无法写入挂载目录，要么生成的文件属于一个无关的 UID。`--user "$(id -u):$(id -g)"` 可以让产物归你所有。macOS 与 Windows 上的 Docker Desktop 已代为处理该映射，可以省略 `--user`。
+## 能生成什么
 
-### 校验下载内容（可选）
+| 用途 | 格式 | 读者拿到什么 |
+| --- | --- | --- |
+| 在线查阅 | `site` | 每章一页的静态网站，带目录、全文搜索和深色模式，可部署到静态网站服务器。 |
+| 作为附件分享 | `html` | 一个 HTML 文件，用浏览器就能读完整本书。 |
+| 打印分发 | `pdf` | 分好页的 PDF，含封面和目录。默认使用 Chrome 或 Chromium 排版。 |
+| 在电子书阅读器上阅读 | `epub` | 可调整字号、随屏幕宽度重新排版的 EPUB 电子书。 |
+
+同一次构建可以生成多种格式。安装 Chrome 或 Chromium 后，运行以下命令即可生成示例书的全部四种版本。
+
+```sh
+mdpress build my-book --format site,pdf,html,epub
+```
+
+读者可以在网站上收藏章节、给段落加批注，也可以连接本机的模型提问，并从回答跳回原文。如果要离线分享含 Mermaid 图表的单文件 HTML，请在生成前安装 Chrome 或 Chromium，让 mdPress 把图表嵌入文件。[输出格式与阅读工具](docs/manual/zh/guide/output-formats.md)
+
+## 深入了解
+
+| 想做什么 | 去哪里看 |
+| --- | --- |
+| <a name="内置主题"></a>调整章节顺序、主题或版式 | [配置书稿](docs/manual/zh/getting-started/configuration.md) · [内置主题](docs/manual/zh/themes/builtin-themes.md) |
+| 发布一本书的多个语言版本 | [多语言书籍](docs/manual/zh/guide/multi-language.md) |
+| 从 GitHub 仓库生成文档，或自动发布 | [构建命令](docs/commands/build_zh.md) · [持续集成与部署](docs/manual/zh/best-practices/ci-cd.md) |
+| <a name="docker"></a><a name="从源码构建"></a>使用 Docker 或从源码安装 | [Docker](docs/manual/zh/getting-started/installation.md#docker) · [从源码构建](docs/manual/zh/getting-started/installation.md#从本地源码构建) |
+| 排查缺图、章节链接失效或 PDF 导出失败 | [故障排查](docs/manual/zh/troubleshooting/common-issues.md) |
+| <a name="环境要求"></a><a name="所有命令"></a>检查运行环境或查询命令参数 | [环境检查](docs/manual/zh/troubleshooting/doctor.md) · [命令手册](docs/COMMANDS_zh.md) |
+
+<a name="贡献"></a><a name="许可证"></a>
+
+[用户手册](docs/manual/zh/SUMMARY.md) · [架构设计](docs/ARCHITECTURE_zh.md) · [路线图](docs/ROADMAP_zh.md) · [版本记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING_zh.md) · [MIT 许可证](LICENSE)
+
+<a name="校验下载内容可选"></a>
+
+<details>
+<summary>使用 Cosign 和 SHA-256 校验命令行下载包</summary>
 
 使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过才算校验成功。
 
@@ -164,248 +128,4 @@ shasum -a 256 --ignore-missing -c checksums.txt
 
 对你下载的文件，命令必须输出 `OK`。`--ignore-missing` 让你只用清单中的一条记录校验单个产物。
 
-### 用 Go 安装（开发者）
-
-如果你已经有 Go 1.26 或更新版本，也可以从源码安装。
-
-```bash
-go install github.com/yeasy/mdpress@latest
-```
-
-## 60 秒上手
-
-```bash
-# 1. 安装 mdpress（见上方安装章节）
-
-# 2. 创建中文示例书并预览
-mdpress quickstart my-book --lang zh-CN
-cd my-book
-mdpress serve --edit --open
-```
-
-编辑 `preface.md` 并保存即可看到预览更新。要添加自己的章节，在书稿中创建 `field-notes.md`，写上标题 `# 现场笔记` 和正文。在预览里打开**发布检查**，找到该文件，点击**加入目录**，选择它在已有章节之前或之后的位置。保存后就能从侧栏打开「现场笔记」。[发布检查用法](docs/manual/zh/guide/live-preview.md#发布前检查)
-
-```bash
-mdpress build --format html
-```
-
-打开 `my-book.html` 即可阅读或分享整本书。已安装 Chrome 或 Chromium 时，运行 `mdpress build --format pdf,html` 可同时生成可打印的 PDF。
-
-## 已有项目
-
-已经有 Markdown 书籍项目了？直接把 mdPress 指向它：
-
-```bash
-# 实时预览已有项目
-mdpress serve ~/my-book/
-
-# 只发布选中的文稿
-mdpress build ~/my-book/notes.md --format html
-
-# 构建 HTML 输出
-mdpress build --format html ~/my-book/
-
-# 从 GitHub 仓库构建
-mdpress build https://github.com/user/repo
-
-# 从 GitBook/HonKit 迁移
-mdpress migrate ~/my-gitbook-project/
-```
-
-mdPress 自动识别 `book.yaml`、`book.json` 或 `SUMMARY.md`。对于 MkDocs 项目，请将命令指向包含 `mkdocs.yml` 的项目根目录，以保留本地章节的导航名称和顺序。零配置发现最适合一个目录只对应一套文档或一本书的场景。
-
-## 能生成什么
-
-| 格式 | 命令 | 结果 |
-| --- | --- | --- |
-| PDF | `mdpress build --format pdf` | 带封面、目录、页码、页边距和可选水印的可打印书籍 |
-| HTML | `mdpress build --format html` | 单个自包含的 `.html` 文件，可邮件发送或上传 |
-| 站点 | `mdpress build --format site` | 多页网站，可部署到 GitHub Pages 或 Netlify |
-| ePub | `mdpress build --format epub` | 电子书，支持 Kindle、Apple Books 等 |
-| Typst | `mdpress build --format typst` | 基于 Typst CLI 的 PDF 后端，作为 Chromium-free 替代方案 |
-| 预览 | `mdpress serve` | 本地实时预览网站 |
-
-### HTML 和 Site 有什么区别？
-
-- **`html`** 生成单个 `.html` 文件，所有章节在同一页面上，带侧边栏导航，图片、样式和脚本均已内联。适用于通过邮件分享或上传到文件托管平台。
-
-  公式在构建时排版完成，Mermaid 图表在构建时绘制成 SVG，因此公式和图表既不需要联网也不需要脚本，页面完全不发起网络请求。绘制图表使用 mdPress 打印 PDF 时本就使用的 Chrome；在没有 Chrome 的机器上，图表会回退为读者打开页面时从公网 CDN 加载 Mermaid（锁定版本并做完整性校验，访问不到 CDN 时显示图表源码），构建时也会给出提示。
-
-- **`site`** 生成一个多页静态网站，每个章节一个 HTML 文件，带有首页和侧边栏导航。适合部署到 GitHub Pages、Netlify 或其他静态托管平台。
-
-需要单个便携文件时用 `html`，需要正式文档网站时用 `site`。
-
-## 如何选择输入方式
-
-mdPress 自动识别你的项目结构：
-
-```mermaid
-flowchart TD
-    A["你的项目文件夹"] --> B{"里面有什么？"}
-    B -->|"有 book.yaml"| C["使用显式配置\n（完全控制）"]
-    B -->|"有 SUMMARY.md"| D["使用 GitBook 风格目录\n（方便迁移）"]
-    B -->|"只有 .md 文件"| E["自动发现章节\n（适合聚焦的文档目录）"]
-    B -->|"MkDocs nav"| M["用现有目录顺序"]
-    C --> F["构建任意格式"]
-    D --> F
-    M --> F
-    E --> F
-```
-
-### 已有文档目录？
-
-```bash
-mdpress build ./docs --format html
-mdpress serve ./docs
-```
-
-### 从 GitBook 迁移？
-
-如果你的项目有 `SUMMARY.md`，mdPress 会自动识别：
-
-```bash
-mdpress build    # 读取 SUMMARY.md，直接可用
-mdpress serve    # 实时预览
-```
-
-完整指南见 [GitBook 迁移手册](docs/MIGRATION_FROM_GITBOOK_zh.md)。
-
-### 想要完全控制？
-
-创建 `book.yaml`：
-
-```yaml
-book:
-  title: "我的书"
-  author: "作者名"
-
-chapters:
-  - title: "前言"
-    file: "README.md"
-  - title: "快速开始"
-    file: "chapter01/README.md"
-
-style:
-  theme: "technical"    # 或 "elegant"、"minimal"
-
-output:
-  toc: true
-  cover: true
-```
-
-然后 `mdpress build --format pdf` 就能生成一本有封面、目录和语法高亮的专业 PDF。
-
-### 直接构建 GitHub 仓库
-
-```bash
-mdpress build https://github.com/yeasy/agentic_ai_guide --format html
-mdpress serve https://github.com/yeasy/agentic_ai_guide
-```
-
-## 内置主题
-
-mdPress 自带三款主题。用 `mdpress themes list` 查看：
-
-```
-$ mdpress themes list
-Available themes:
-
-1. Technical (technical) [default]
-   Description: Clean, professional style for technical documentation and IT books
-   Colors: #12344D (heading) / #1C5A9E (link) / #1C5A9E (accent) / #FFFFFF (background)
-   Properties:
-     - Font: -apple-system
-     - Base size 11pt, line height 1.75
-     - Code highlighting: github
-     - Page A4, margins 20/20/20/20 mm (top/right/bottom/left)
-
-2. Elegant (elegant)
-   Description: Elegant serif-based style for fiction, essays, and publishing
-   Colors: #1B0000 (heading) / #8B6914 (link) / #A87B3B (accent) / #FFFBF0 (background)
-   Properties:
-     - Font: Songti SC
-     - Base size 12pt, line height 1.80
-     - Code highlighting: github
-     - Page A4, margins 25/25/25/25 mm (top/right/bottom/left)
-
-3. Minimal (minimal)
-   Description: Minimal style with generous whitespace and high readability
-   Colors: #000000 (heading) / #0000EE (link) / #1A1A1A (accent) / #FFFFFF (background)
-   Properties:
-     - Font: -apple-system
-     - Base size 10pt, line height 1.70
-     - Code highlighting: bw
-     - Page A4, margins 30/30/30/30 mm (top/right/bottom/left)
-
-Run 'mdpress themes show <theme-name>' to view theme details.
-Example: mdpress themes show elegant
-```
-
-（`themes` 子命令的输出目前只有英文。）
-
-通过 `book.yaml` 中的 `style.theme` 切换主题。也支持自定义主题：在项目中放置 `themes/<name>.yaml` 文件即可定义（或覆盖）一个主题，或让 `style.theme` 直接指向一个 YAML 主题文件（如 `style.theme: mytheme.yaml`）。
-
-## 所有命令
-
-| 命令 | 作用 |
-| --- | --- |
-| `mdpress build [source]` | 构建 PDF、HTML、站点或 ePub |
-| `mdpress serve [source]` | 启动实时预览（自动刷新） |
-| `mdpress quickstart [directory]` | 创建完整示例项目 |
-| `mdpress migrate [directory]` | 从 GitBook/HonKit 迁移到 mdPress |
-| `mdpress init [directory]` | 从已有 Markdown 生成 `book.yaml` |
-| `mdpress validate [directory]` | 检查配置和文件是否有错误（加 `--strict` 让告警也失败，可用作 CI 门禁） |
-| `mdpress doctor [directory]` | 检查环境是否配置正确 |
-| `mdpress config show [directory]` | 打印构建时实际生效的配置 |
-| `mdpress cache info\|clear` | 查看或清空构建缓存 |
-| `mdpress upgrade` | 检查并安装 mdpress 的新版本 |
-| `mdpress completion <shell>` | 生成 Shell 补全脚本 |
-| `mdpress themes list\|show\|preview` | 浏览内置主题 |
-| `mdpress version` | 打印当前版本（加 `--json` 供脚本使用） |
-
-## 环境要求
-
-- **Chrome 或 Chromium** — 仅 PDF 默认后端需要。HTML、站点和 ePub 不依赖它。
-- **Typst CLI**（可选） — 安装 Typst 后，可启用 `--format typst`，作为 Chromium-free 的 PDF 替代方案。
-
-### Chrome/Chromium 安装
-
-| 系统 | Chrome 安装方式 |
-| --- | --- |
-| macOS | `brew install chromium` 或安装 Chrome |
-| Ubuntu/Debian | `sudo apt install chromium-browser` |
-| Windows | 安装 [Google Chrome](https://www.google.com/chrome/) |
-
-### Typst 安装（可选）
-
-使用 Typst 后端替代方案，请从 [typst.app](https://typst.app) 安装 Typst。
-
-运行 `mdpress doctor` 检查环境是否就绪。
-
-## 深入了解
-
-| 文档 | 说明 |
-| --- | --- |
-| [用户手册](docs/manual/zh/) | mdPress 完整使用指南 |
-| [命令手册](docs/COMMANDS_zh.md) | 每个参数和选项的详细说明 |
-| [GitBook 迁移](docs/MIGRATION_FROM_GITBOOK_zh.md) | 逐步迁移指南 |
-| [架构设计](docs/ARCHITECTURE_zh.md) | mdPress 内部如何工作 |
-| [路线图](docs/ROADMAP_zh.md) | 未来计划 |
-| [变更日志](CHANGELOG.md) | 版本历史 |
-
-## 从源码构建
-
-```bash
-git clone https://github.com/yeasy/mdpress.git
-cd mdpress
-make build        # 二进制文件在 bin/mdpress
-make test         # 运行所有测试
-```
-
-## 贡献
-
-参见 [CONTRIBUTING_zh.md](CONTRIBUTING_zh.md)。
-
-## 许可证
-
-[MIT License](LICENSE)
+</details>

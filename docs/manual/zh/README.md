@@ -1,46 +1,23 @@
 # mdPress 用户手册
 
-> 现代化 Markdown 出版，从源文件到完成书籍。
+写书、做技术文档或编团队手册，都可以用 mdPress 发布同一套 Markdown 书稿。读者可以在网站上搜索章节，你也可以把整本书作为一个 HTML 文件发给同事，导出 PDF 打印成册，或生成 EPUB 在电子书阅读器上阅读。
 
-mdPress 是一个命令行工具，将 Markdown 文件转换为精美排版的书籍。它可以生成多页网站、PDF、单页 HTML 和 ePub，全部源自同一份源文件。
+## 发布第一本书
 
-## 为什么选择 mdPress？
+喜欢用图形界面的 Mac 用户，可以按[桌面版指南](guide/desktop.md)打开样书，试着改一段文字，再导出成品。在 macOS、Windows 或 Linux 上使用命令行，请从[安装指南](getting-started/installation.md)开始。指南里有直接在下载目录运行的步骤。
 
-写作应该很简单。你只需专注于 Markdown 内容，mdPress 处理其余所有事务 —— 排版、导航、搜索、语法高亮、数学公式、图表等。
+如果已经能在终端运行 `mdpress`，用下面两条命令就能生成一本中文样书。
 
-mdPress 开箱即用，无需配置。只需指向一个 Markdown 文件目录，它就能构建完整的书籍。需要更多控制时，一个简单的 `book.yaml` 配置文件就能让你完全掌握结构、样式和输出。
-
-## 主要特性
-
-- **多种输出格式** —— 网站、PDF、HTML、ePub 和 Typst 一键生成
-- **零配置模式** —— 自动发现和排序 Markdown 文件
-- **实时预览** —— 热重载开发服务器
-- **全文搜索** —— 内置客户端搜索功能
-- **深色模式** —— 自动浅色/深色主题，支持系统检测
-- **数学与图表** —— KaTeX 数学公式与 Mermaid 图表
-- **CJK 支持** —— 优先支持中文、日文和韩文排版
-- **插件系统** —— 通过自定义钩子扩展构建流程
-- **GitBook 迁移** —— 一键从 GitBook/HonKit 迁移
-- **多语言支持** —— 用多种语言构建同一本书
-- **增量构建** —— 基于哈希的缓存，快速重新构建
-
-## 快速示例
-
-按[安装指南](getting-started/installation.md)下载适合你系统的版本。下面的命令适用于已能在终端直接运行 `mdpress` 的环境。下载解压后直接使用的命令也在安装指南中。
-
-```bash
+```sh
 mdpress quickstart my-book --lang zh-CN
 mdpress build my-book --format html
 ```
 
-用浏览器打开 `my-book/my-book.html`。写作时可运行 `mdpress serve my-book --open`，在浏览器中实时预览。
+在浏览器中打开 `my-book/my-book.html` 即可阅读。要修改前言，编辑 `my-book/preface.md` 后再运行一次导出命令。想在写作时随时看到效果，可按[快速入门](getting-started/quickstart.md)打开实时预览。
 
-## 手册组织结构
+## 发布自己的书稿
 
-- **快速开始** —— 安装、第一个项目和基础配置
-- **用户指南** —— 内容编写、Markdown 扩展、输出格式等
-- **主题与自定义** —— 内置主题、自定义 CSS、深色模式、页眉页脚
-- **插件开发** —— 构建插件以扩展构建流程
-- **最佳实践** —— 大型书籍组织、性能优化、CI/CD
-- **故障排除** —— 常见问题、环境检查、常见问题解答
-- **参考** —— 完整的 CLI 和配置参考
+- **已有 Markdown 文件。** 传入一个文件可以单独发布一篇文章，传入书稿文件夹可以发布整本书。mdPress 如何查找章节，见[项目结构](getting-started/project-structure.md)。
+- **已有章节目录。** 可以沿用 GitBook 的目录或 MkDocs 的导航。要调整章节顺序、书名或主题，见[配置说明](getting-started/configuration.md)。
+- **准备交给读者。** 先选[输出格式](guide/output-formats.md)，在[实时预览](guide/live-preview.md)中检查书稿，也可以[设置自动发布](best-practices/ci-cd.md)。
+- **遇到问题。** 使用上的疑问见[常见问答](troubleshooting/faq.md)，构建报错见[故障排查](troubleshooting/common-issues.md)。要查某个命令的参数，请看[命令参考](reference/cli-commands.md)。

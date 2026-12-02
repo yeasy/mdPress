@@ -5,7 +5,7 @@
 ## 默认值
 
 - `book.title`：`Untitled Book`
-- `book.language`：`en-US`。零配置发现会通过嗅探内容覆盖它，所以中文书不做任何配置也会得到 `zh-CN`
+- `book.language`：`en-US`。未提供配置时，mdPress 会根据书稿正文推断语言。要固定为简体中文，可设置 `zh-CN`
 - `style.theme`：`technical`
 - `style.page_size`：`A4`
 - `style.code_theme`：为空 —— 继承主题的代码配色（technical/elegant 为 `github`，minimal 为 `bw`）；显式设置的值优先

@@ -16,7 +16,7 @@ mdpress serve [source] [flags]
 
 | Argument | Required | Description |
 | --- | --- | --- |
-| `[source]` | No | Input source. It can be omitted, a local directory, or a GitHub repository URL. If omitted, the current directory is used. |
+| `[source]` | No | A local book directory or GitHub repository URL. Defaults to the current directory. |
 
 ## Flags
 
@@ -25,13 +25,14 @@ mdpress serve [source] [flags]
 | `--host <addr>` | `127.0.0.1` | HTTP listen address. By default, `serve` only accepts local connections. Use an explicit address such as `0.0.0.0` to expose it on the LAN. |
 | `--port <number>` | `9000` | HTTP server port. If not explicitly set, mdpress starts at `9000` and finds the next available port. |
 | `-o, --output <dir>` | `<project>/_book` | Output directory for the preview site. |
-| `--open` | off | Open the browser automatically after startup. By default, mdpress does not open the browser. |
+| `--open` | off | Open the preview in your browser. |
+| `--edit` | off | Edit and save chapters in the browser. Requires a local book and a loopback address. Incompatible with `--allowed-host`. |
 | `--allowed-host <name>` | none | Extra host name the preview answers to, such as a tunnel or reverse proxy you control (repeatable). `localhost`, loopback addresses and the `--host` address are always allowed. |
 | `--summary <path>` | auto-detect | Explicit path to a `SUMMARY.md` file. Overrides chapters from `book.yaml` or auto-discovery. |
 | `--branch <name>` | repository default branch | GitHub branch name. Only applies to remote repository inputs. |
 | `--subdir <path>` | source root | Subdirectory of the source (a local folder or a remote repository) that holds the book. Must stay inside the source. |
 | `--allow-plugins` | off | Execute plugins declared by a remote project's `book.yaml` (arbitrary code). Local sources always run plugins. |
-| `--config <path>` | `book.yaml` | Config file path for local projects. |
+| `--config <path>` | `book.yaml` | Project configuration file. |
 | `-v, --verbose` | off | Print detailed logs. |
 | `-q, --quiet` | off | Print errors only. |
 | `--cache-dir <path>` | system default | Custom cache directory for build artifacts. |
@@ -41,11 +42,11 @@ mdpress serve [source] [flags]
 
 ### What Gets Previewed
 
-Before starting the server, `serve` builds a multi-page HTML preview site. Compared with `build --format site`, `serve` is the development-oriented path.
+Run `mdpress serve --edit --open` in a local book directory to edit chapters and preview your changes in the browser. For a multilingual book, select one edition with `--subdir`, for example `mdpress serve --subdir en --edit --open`. Press Ctrl+C in the terminal to stop the server.
 
 ### Auto-Discovery Scope
 
-When the target directory contains neither `book.yaml` nor `SUMMARY.md`, `serve` recursively scans Markdown files under that directory.
+When there is no recognized project or outline, `serve` scans for Markdown files under the source directory.
 
 That means:
 
@@ -86,11 +87,9 @@ mdpress serve --host 192.168.1.10 --port 9000
 
 ### Config Loading
 
-For local directories, config loading follows this order:
+For a whole book, an explicit `--config` takes precedence. mdPress looks for a relative path in the current directory first, then in the selected source directory. A missing explicit config is an error.
 
-1. The file passed via `--config`
-2. Default `book.yaml`
-3. Auto-discovered `SUMMARY.md` or Markdown files
+With no explicit config, mdPress checks `book.yaml`, GitBook metadata and navigation (`book.json` or `.gitbook.yaml`), a root `SUMMARY.md`, and then MkDocs navigation (`mkdocs.yml` or `mkdocs.yaml`). Without a recognized project or outline, it scans the directory for Markdown files.
 
 In auto-discovery mode, mdpress skips hidden directories, `node_modules`, `vendor`, and `_book`, but it does not automatically know which Markdown files are "real chapters" versus repository notes.
 
@@ -112,10 +111,9 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide
 - `serve` accepts GitHub repository URLs. Since v0.7.12 it also supports `--branch` and `--subdir` for previewing a non-default branch or a subdirectory of a remote repository.
 - The file watcher ignores generated output (`_book/`, `*_site/`, the configured `--output` directory, and temporary swap directories), so a rebuild does not retrigger itself.
 - For remote repository inputs, if `--output` is not set, the current implementation writes preview artifacts to a temporary directory. Those files are typically removed when the process exits.
-- For remote repository inputs, the current implementation prefers `book.yaml` inside the remote project. A local `--config` path does not override the remote config location.
 - By default, `serve` only accepts local connections on `127.0.0.1`. Network exposure requires an explicit `--host`.
 - The browser is not opened automatically unless `--open` is passed.
-- The `serve` layout is optimized for website-style reading. It does not preserve PDF or print-style page margin semantics. If final page layout matters, also verify with `build --format pdf` or `build --format html`.
+- To check pagination and print margins, export with `mdpress build --format pdf` and open the PDF.
 - `serve` is for local reading and iteration. It does not produce PDF or ePub output.
 - If `--quiet` and `--verbose` are both set, the current implementation gives precedence to `--quiet`.
 
@@ -123,7 +121,7 @@ mdpress serve https://github.com/yeasy/agentic_ai_guide
 
 ### 1. Why am I seeing many Markdown files I did not intend to preview?
 
-This usually happens when `mdpress serve` is run from a repository root without `book.yaml` or `SUMMARY.md`. That triggers auto-discovery and treats most Markdown files as candidate chapters.
+When a repository contains several books or has no outline, its root may include Markdown files from several unrelated projects.
 
 Preferred fixes:
 

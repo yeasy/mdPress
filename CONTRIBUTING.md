@@ -197,10 +197,15 @@ Golden tests are snapshot-based regression tests that capture the expected outpu
 
 ## Documentation Contributions
 
-- Project documentation is written in Markdown
-- `README.md` and `README_zh.md` are maintained separately for English and Chinese
-- New features must also update the feature list and CLI commands in both README files
-- Architecture changes must also update `docs/ARCHITECTURE.md` and `docs/ARCHITECTURE_zh.md`
+Keep the [English](docs/manual/en/SUMMARY.md) and [Chinese](docs/manual/zh/SUMMARY.md) editions in step. Put the instructions in the chapter where a reader will use them, and link to that chapter from the README or FAQ. For a new command option, update the command reference and try the example in a fresh project. Include the file or screen the reader should see. For architecture changes, update both editions of the architecture guide.
+
+From the repository root, check the local links and command examples, then validate the chapter files and anchors in each language:
+
+```sh
+go test ./cmd -run TestDocumented
+go run . validate --strict docs/manual/en
+go run . validate --strict docs/manual/zh
+```
 
 ## Release Checklist
 

@@ -23,9 +23,10 @@ mdpress doctor [directory] [flags]
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `-r, --report <path>` | 空 | 将检查结果写入 `.json` 或 `.md` 报告文件。 |
+| `--config <路径>` | `book.yaml` | 检查指定的配置文件。相对路径先在当前工作目录查找，再到项目目录查找。 |
 | `--strict` | 关闭 | 当任何错误级检查失败时以非零状态退出，可用作 CI 门禁。 |
 | `-v, --verbose` | 关闭 | 输出详细日志。 |
-| `-q, --quiet` | 关闭 | 只输出错误。 |
+| `-q, --quiet` | 关闭 | 省略日志，仍显示诊断结果。 |
 
 ## 检查内容
 
@@ -56,18 +57,17 @@ mdpress doctor [directory] [flags]
 
 ```bash
 mdpress doctor
-mdpress doctor /path/to/book
+mdpress doctor ./my-book --config release.yaml
 mdpress doctor --strict
 mdpress doctor --report doctor-report.json
 ```
 
 ## 注意事项
 
-- **不加 `--strict` 时，`doctor` 永远退出 0**，即使打印了 `✗` 行。只跑 `mdpress doctor` 的 CI 步骤没有任何门禁作用。
+- 默认情况下，诊断结果中出现错误不会改变退出状态。在 CI 中加上 `--strict`，错误级检查失败时命令就会返回非零状态。无论是否开启严格模式，项目目录无法访问或报告写入失败都会导致命令失败。
 - `--verbose` 提供详细输出，包括精确的磁盘空间、Go 版本解析详情和每项检查的详细错误信息。
 - PlantUML 可用性仅在项目中检测到 PlantUML 图表时才进行检查。
 - 插件检查验证路径存在性和可执行性。
-- 如果没有检测到 Chrome 或 Chromium，`doctor` 会明确提示 PDF 输出将失败。
+- 找不到 Chrome 或 Chromium 时，无法使用 `--format pdf`。如果已安装 Typst，`doctor` 会提示可用 `--format typst` 生成 PDF。
 - 如果目录没有 `book.yaml` 但存在 `SUMMARY.md`，当前实现会尝试按自动发现方式加载项目。
-- `doctor` 不会修改任何文件。
-- `--config` 虽然是全局参数，但当前 `doctor` 不会按这个参数切换到其他配置文件路径。
+- 诊断过程保留书稿原样。使用 `--report` 时，mdPress 会将报告写入指定路径。

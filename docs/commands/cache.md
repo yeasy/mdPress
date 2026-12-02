@@ -31,7 +31,7 @@ mdpress cache clear
   mdpress Cache
   ──────────────────────────────────────────────────
 
-  Location: /tmp/mdpress-cache
+  Location: /home/alex/.cache/mdpress
   Entries:  1042
   Size:     18.3 MB
 
@@ -46,7 +46,7 @@ mdpress cache clear
 
 | Setting | Effect |
 | --- | --- |
-| default | An OS-dependent temporary directory (e.g. `$TMPDIR/mdpress-cache`) |
+| default | The `mdpress/` subdirectory of your operating system’s user cache. Run `mdpress cache info` to see the path. |
 | `--cache-dir <path>` | Use this directory for the current command |
 | `MDPRESS_CACHE_DIR` | Same, as an environment variable — useful in CI, where the cache must live somewhere the job can restore |
 | `--no-cache` | Bypass the cache for a single command without deleting anything |

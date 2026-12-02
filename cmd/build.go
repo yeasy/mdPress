@@ -42,26 +42,26 @@ var (
 // buildCmd is the main build subcommand.
 var buildCmd = &cobra.Command{
 	Use:   "build [source]",
-	Short: "Build documents (PDF/HTML/site/ePub/Typst)",
-	Long: `Build high-quality documents from a local directory or GitHub repository.
+	Short: "Publish Markdown as a website, PDF, single HTML file, or EPUB",
+	Long: `Publish a Markdown file or a book as a website, PDF, single HTML file, or EPUB.
 
 Supported input sources:
   Local directory (current directory by default) or a single Markdown file
   GitHub repository URL
 
 Output formats:
-  pdf   - PDF document (default)
+  pdf   - Printable PDF via Chrome or Chromium (default when no formats are configured)
   html  - Self-contained single-page HTML
   site  - Multi-page static site
-  epub  - ePub ebook
+  epub  - EPUB for e-readers
   typst - PDF via Typst CLI (Chromium-free)
 
 Output paths (--output):
   pdf/html/epub/typst treat --output as a file path or base name; an existing
   directory (or a path ending with a separator) receives "<name>.<ext>" files.
-  site writes to "_book/" by default. With --format site alone, --output is
-  the site directory. Combined with other formats it is a shared base, so the
-  site goes to a "<base>_site/" sibling and the build says so.
+  site writes to "_book/" by default. With --format site alone, --output names
+  the site directory. For multiple formats, an output directory receives all
+  formats together. An output base name puts the site in "<base>_site/".
 
 Zero-config mode:
   Without book.yaml, mdpress reads GitBook metadata, SUMMARY.md or MkDocs nav
@@ -78,7 +78,7 @@ Examples:
   mdpress build --config path/to/book.yaml
   mdpress build https://github.com/yeasy/agentic_ai_guide
   mdpress build github.com/yeasy/agentic_ai_guide --branch main
-  mdpress build https://github.com/yeasy/agentic_ai_guide --subdir docs/
+  mdpress build https://github.com/yeasy/mdPress --subdir docs/manual/en --format html
   mdpress build https://github.com/yeasy/agentic_ai_guide --allow-plugins
   mdpress build --verbose`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -154,10 +154,10 @@ func parseFormatFlag(raw string) ([]string, error) {
 }
 
 func init() {
-	buildCmd.Flags().StringVarP(&buildFormat, "format", "f", "", "Output formats, comma-separated (pdf,html,site,epub,typst); 'all' = pdf,html,site,epub — typst must be requested explicitly, since it needs the Typst CLI and produces the same artifact as pdf")
+	buildCmd.Flags().StringVarP(&buildFormat, "format", "f", "", "Comma-separated formats (pdf,html,site,epub,typst). 'all' builds pdf,html,site,epub. Request typst explicitly for a separate PDF from the Typst CLI")
 	buildCmd.Flags().StringVar(&buildBranch, "branch", "", "Git branch name (GitHub sources only)")
 	buildCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
-	buildCmd.Flags().StringVarP(&buildOutput, "output", "o", "", "Output file path, directory, or base name for pdf/html/epub/typst; with --format site alone this is the site directory; shared with other formats the site goes to \"<base>_site/\" (default: _book/)")
+	buildCmd.Flags().StringVarP(&buildOutput, "output", "o", "", "Output file path, directory, or base name. With --format site alone, names the site directory (default: _book/)")
 	buildCmd.Flags().BoolVar(&buildPlanOnly, "plan", false, "List final output paths and stop before rendering or writing artifacts")
 	buildCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
 	buildCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project (arbitrary code)")

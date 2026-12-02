@@ -11,6 +11,7 @@
 
 ## User Guide
 
+* [Edit and Publish on macOS](guide/desktop.md)
 * [Writing Content](guide/writing-content.md)
 * [Markdown Extensions](guide/markdown-extensions.md)
 * [Output Formats](guide/output-formats.md)
@@ -49,4 +50,4 @@
 
 * [CLI Commands](reference/cli-commands.md)
 * [Configuration Reference](reference/configuration.md)
-* [Template Variables](reference/template-variables.md)
+* [PDF Header and Footer Tokens](reference/template-variables.md)

@@ -1,0 +1,40 @@
+# Edit and publish on macOS
+
+The mdPress desktop app opens Markdown files and book folders on your Mac. You can try the whole workflow with a sample before opening your own files. See [Installation](../getting-started/installation.md#homebrew-macos) for the Homebrew command.
+
+## Open a manuscript
+
+- For a first look, choose **Create from Sample…** and pick a folder for the editable copy. If you opened the read-only sample with **Try Sample Book**, choose **Create Editable Copy…** before editing.
+- For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. You can also drag the folder onto the app or open a single Markdown file from Finder.
+- To start writing in a new project, choose **New Blank Manuscript…** (⌘N).
+
+**Reading** shows the book in chapter order. **Project Files** shows the files on disk, including drafts outside the outline. The app remembers where you stopped reading.
+
+## Edit and save a chapter
+
+Open a Markdown file from **Project Files**, click a sentence in Live Preview, and edit it. The paragraph shows its Markdown syntax while the caret is inside it. Press ⌘E to switch between Live Preview and the source. Press ⌘S to save the chapter.
+
+You can keep drafts open in several tabs. Use **File → Save All Chapters** before exporting. If you edit a file in another application, use **File → Reload Manuscript** (⌘R). If the file changed on disk while you were editing, compare the two versions or save your draft as a new file.
+
+## Export a copy
+
+1. Choose **File → Export…** (⇧⌘E). Select the whole book or just the current manuscript.
+2. Choose a single HTML file to send to a colleague, a website folder for hosting, PDF for printing, or EPUB for an e-reader. For PDF, install Chrome or Chromium on your Mac.
+3. Review the destination and any warnings. You can jump to a missing image or broken link and fix it before exporting. When you choose several formats, the panel shows where each will be saved.
+4. Open the exported file. For a website, choose **Preview Website** to open the generated folder's `index.html`.
+
+To check the whole project in advance, open **File → Publish Check**. Use **Organize Project** to review and add a draft that is missing from the outline. To rename a Markdown file, choose **Move or Rename** from its context menu and review the affected links before applying the change.
+
+## Find a passage or take notes
+
+- **Find a file or passage.** Open **Quick Open** (⌘P) and search by file, chapter, or text. Press Return to open a result. Inside a PDF, use ⌘F to find a passage. For a CSV or TSV file, a text result opens the matching cell's source text. Use **Open in Default App** for a spreadsheet view.
+- **Mark your place.** Press ⌘D to bookmark a location. Select a passage to highlight it or add a note through **Reading Notes**. You can jump back to the passage or export your notes as Markdown. Bookmarks and notes stay on this Mac.
+- **Explore connections.** Open **Graph** (⌥⌘G). **File Links** shows links between files. **Knowledge** shows concepts and the passages that mention them. Select an entry to read its source. The app builds the graph on your Mac.
+
+## Optional AI tools
+
+In **Settings → AI**, choose a provider and model. For a local Ollama server, enter `http://localhost:11434/v1` and an installed model ID. **Test Connection** checks the model list. When polishing selected text or extracting relationships for the graph, review the provider and passages before sending them. You can compare the proposed wording with the original before applying it.
+
+Development builds after v0.15.0 also offer **File → Organize Notes…**. Select Markdown notes, check for exact duplicates locally, or review excerpts before using a model to group notes by topic. Check the proposed drafts before saving them in **Organized Notes**. Each draft links back to its sources.
+
+In these builds, you can also connect OpenRouter in **Settings → AI**. Select **Browser Sign-In** and **Continue in Browser…**, approve the connection, then return to mdPress to choose a model.

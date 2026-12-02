@@ -27,7 +27,7 @@ mdpress init [directory] [flags]
 | --- | --- | --- |
 | `-i, --interactive` | off | Use interactive prompts for title, author, language, and theme. |
 | `-v, --verbose` | off | Print detailed logs. |
-| `-q, --quiet` | off | Print errors only. |
+| `-q, --quiet` | off | Suppress logs. The command still lists the files it creates. |
 
 ## Behavior
 
@@ -50,6 +50,7 @@ The current implementation:
 If the target directory has no Markdown files, the command creates a minimal project skeleton with:
 
 - `book.yaml`
+- `.gitignore`
 - `preface.md`
 - `chapter01/README.md`
 
@@ -81,6 +82,6 @@ mdpress init ./docs-book -i
 ## Notes
 
 - If `book.yaml` already exists in the target directory, the command fails instead of overwriting it.
-- When scanning an existing project, a top-level `README.md` is currently treated as project-level introduction and skipped as a chapter file; `README.md` files inside subdirectories are kept.
-- If `SUMMARY.md` is detected, the generated `book.yaml` does not write a `chapters` list. Chapter structure is delegated to `SUMMARY.md` during builds.
+- When `init` discovers chapters, it includes `README.md` files in the project root and its subdirectories.
+- With `SUMMARY.md`, the generated `book.yaml` leaves the chapter list to that file.
 - `--config` appears in global flags, but `init` does not use it to change the output path. It always writes `book.yaml` into the target directory.

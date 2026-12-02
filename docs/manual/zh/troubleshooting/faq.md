@@ -1,604 +1,106 @@
-# 常见问题解答
+# 常见问答
 
-## 安装和设置
+## 没装 Go，可以用 mdPress 吗？
 
-### 我能不安装 Go 的情况下使用 mdPress 吗？
+可以。下载与你的系统和处理器匹配的命令行工具，解压后即可在终端运行。如果习惯用图形界面编辑和导出，Mac 桌面版也能打开同一套 Markdown 书稿。[安装指南](../getting-started/installation.md) · [Mac 桌面版指南](../guide/desktop.md)
 
-**问：** 我需要安装 Go 才能使用 mdPress 吗？
+## 可以在 Docker 里构建吗？
 
-**答：** 不需要。预编译的二进制文件适用于 Linux、macOS 和 Windows。从以下位置下载：
-- GitHub Releases：https://github.com/yeasy/mdpress/releases
-- Homebrew (macOS)：`brew install --cask yeasy/tap/mdpress-cli`
-- 手动：提取二进制文件并添加到 PATH
+可以。把书稿目录挂载到容器内的 `/book`，然后指定导出格式。`ghcr.io/yeasy/mdpress` 镜像可以生成 HTML、网站和 EPUB。要生成 PDF，使用内置 Chromium 的 `ghcr.io/yeasy/mdpress:full`。安装指南中有完整命令。[使用 Docker](../getting-started/installation.md#docker)
 
-如果要从源代码构建，你需要 Go 1.26+。
+## 已有 Markdown 文档，怎么做成书？
 
-### mdPress 需要网络吗？
+假设章节都在 `docs/` 里，从项目根目录运行 `mdpress serve docs --open` 即可预览。mdPress 可以自动查找目录中的章节，也可以沿用 GitBook 的 `SUMMARY.md`。如果是 MkDocs 项目，请指定 `mkdocs.yml` 所在的目录，让 mdPress 读取原有的章节顺序。一个仓库有多本书时，每次指定其中一本的目录。[项目结构](../getting-started/project-structure.md)
 
-**问：** mdPress 需要互联网连接来构建书籍吗？
+## 怎么添加章节、调整顺序？
 
-**答：** 不需要。mdPress 完全离线。所有处理都在你的机器上进行。唯一的例外是：
-- 从 GitHub 仓库 URL 构建（需要网络来克隆）
-- 对于本地目录，不需要网络
+如果 `book.yaml` 中有 `chapters` 列表，它的顺序就是阅读顺序。新建 Markdown 文件后，在列表中的相应位置填上章节标题和路径。如果书稿用 `SUMMARY.md` 编排目录，就在那里添加一条链接。例如，根目录的 `SUMMARY.md` 可以用 `[安装](guide/install.md)` 指向 `guide/install.md`。[组织大型图书](../best-practices/organizing-large-books.md)
 
-离线构建：
+## 能把另一份 Markdown 的正文插入当前章节吗？
 
-```bash
-# 克隆仓库一次
-git clone https://github.com/user/book-repo
-cd book-repo
+mdPress 没有通用的 Markdown 文件包含指令。如果这段文字可以独立成章，就把文件加入目录，再从其他章节链接过去。如果需要把同一段正文插入多份文件，可以在运行 `mdpress build` 之前用脚本展开内容。
 
-# 然后离线构建
-mdpress build --format pdf
+## 应该导出单文件 HTML，还是网站？
+
+把整本书发给同事，选 `html`，对方收到一个文件就能打开。要发布文档网站，选 `site`，每章各有一个网页。在书稿目录运行下面的命令可以同时生成两种成品，终端会列出 HTML 文件和网站首页 `index.html` 的路径。
+
+```sh
+mdpress build --format html,site
 ```
 
-### 我能在 Docker 上使用 mdPress 吗？
+发布到 GitHub Pages 等静态托管平台时，上传整个网站目录，包括搜索索引和资源文件。需要打印时，安装 Chrome 或 Chromium 后使用 `--format pdf`。如果已安装 Typst 命令行工具，也可以用 `--format typst` 生成 PDF。供电子阅读器阅读时，选 `--format epub`。[输出格式](../guide/output-formats.md) · [自动构建与发布](../best-practices/ci-cd.md)
 
-**问：** 我如何在 Docker 容器中使用 mdPress？
+## mdPress 需要网络吗？
 
-**答：** 使用官方镜像。`ghcr.io/yeasy/mdpress:full` 内置 Chromium 与 Noto 字体，开箱即可生成 PDF；不带标签的 `ghcr.io/yeasy/mdpress` 是约 15 MB 的精简镜像，不含 Chromium，只能构建 `site`/`html`/`epub`。
+安装好所需工具后，本地的 Markdown 和图片可以离线构建。从 GitHub 地址读取书稿、下载远程图片时需要联网。要制作离线版，可以把图片放进项目，在章节中用相对路径引用。
 
-```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
-  ghcr.io/yeasy/mdpress:full build --format pdf
+公式会在构建时排好版。如果书里有 Mermaid 图表，请在构建的电脑上安装 Chrome 或 Chromium，以便把能够绘制的图嵌入成品。未能嵌入的图表，HTML 和网站会在阅读时联网加载 Mermaid 来绘制，EPUB 中则会显示图表源码。[公式与图表](../guide/markdown-extensions.md)
+
+## 可以直接写 LaTeX 公式吗？
+
+可以。行内公式用 `$…$`，独立成行的公式用 `$$…$$`。试着把下面这段直接写进 Markdown 章节。
+
+```markdown
+半径为 $r$ 的圆，其面积为
+
+$$A = \pi r^2$$
 ```
 
-`--user` 很重要：镜像以镜像内的 `mdpress` 用户运行，该 UID 在宿主机上并不存在，不加 `--user` 时生成的文件会属于一个无关的 UID（或者根本写不进去）。
+网站、单文件 HTML、EPUB 和 Chromium 生成的 PDF 都使用 mdPress 自带的 KaTeX 排版公式。用 Typst 生成 PDF 时，它支持一部分 LaTeX 命令，遇到不支持的命令会给出提示。[Markdown 扩展](../guide/markdown-extensions.md) · [输出格式](../guide/output-formats.md)
 
-如果你要自建镜像，需要安装 Chromium 并告诉 mdPress 它的位置——Alpine 上的可执行文件名是 `chromium-browser`，这也是官方镜像设置 `MDPRESS_CHROME_PATH` 的原因：
+## 怎么添加脚注？
 
-```dockerfile
-FROM golang:1.26-alpine
-RUN apk add --no-cache chromium font-noto-cjk
-RUN go install github.com/yeasy/mdpress@latest
-ENV MDPRESS_CHROME_PATH=/usr/bin/chromium-browser
-WORKDIR /workspace
-ENTRYPOINT ["mdpress"]
+在句末加上脚注标记，再在同一章写出注释。两处 `^` 后的名称须一致。
+
+```markdown
+这次调研覆盖了三个团队。[^survey]
+
+[^survey]: 访谈于二月进行。
 ```
 
-## 配置和样式
+## 读者怎么搜索全书？
 
-### 我能使用自定义字体吗？
+在网站或单文件 HTML 中，Mac 用户按 **⌘K**，Windows 和 Linux 用户按 **Ctrl+K**。输入关键词，选择结果就能跳到原文。搜索在读者自己的浏览器中完成。阅读 PDF 或 EPUB 时，使用阅读器的查找功能。[书内搜索](../guide/search.md)
 
-**问：** 我能将自定义字体应用到我的 PDF 吗？
+## 怎么更换主题？
 
-**答：** 是的，通过自定义 CSS。`style.custom_css` 填写的是**样式表路径**，而不是内联 CSS：
+在 `book.yaml` 的 `style` 下指定主题，然后重新构建。下面的设置会启用内置的 `elegant` 主题。
 
 ```yaml
 style:
-  custom_css: styles/fonts.css
+  theme: elegant
 ```
 
-```css
-/* styles/fonts.css */
-@font-face {
-  font-family: 'MyFont';
-  src: url('assets/myfont.ttf') format('truetype');
-}
-body {
-  font-family: 'MyFont', sans-serif;
-}
+运行 `mdpress themes list` 可以查看内置主题。要自定义主题，把主题定义保存为 `themes/<主题名>.yaml`，并把 `style.theme` 设为对应的主题名。要微调现有主题，把 `style.custom_css` 设为 CSS 文件的路径即可。[主题设置](../themes/builtin-themes.md) · [自定义 CSS](../themes/custom-css.md)
+
+## 可以使用自己的字体吗？
+
+可以。把 `style.font_family` 设为所需的字族名称或字体列表。用 Chromium 生成 PDF 时，如果选用系统字体，请把它安装在生成 PDF 的电脑上。需要加载网页字体，或给标题和正文设置不同字体时，可使用自定义样式表。[自定义 CSS](../themes/custom-css.md) · [PDF 字体与排版](../guide/output-formats.md)
+
+## 怎么添加封面、页眉和页脚？
+
+把 `book.cover.image` 设为封面图片相对于 `book.yaml` 的路径，例如 `assets/cover.png`，并确保 `output.cover` 已开启。要调整打印版的页眉和页脚，设置 `style.header` 和 `style.footer`。其中可以用 `{title}` 插入书名，用 `{page}` 插入当前页码。[配置参考](../reference/configuration.md) · [页眉与页脚](../themes/headers-footers.md)
+
+## 可以使用插件吗？
+
+可以。在 `book.yaml` 中登记插件的可执行文件。本地构建会运行书稿声明的插件。构建远程书稿时，只有显式传入 `--allow-plugins` 才会运行其中的插件。[编写插件](../plugins/building-a-plugin.md)
+
+## 可以直接从 GitHub 仓库构建吗？
+
+可以。把仓库地址传给 `mdpress build`。如果书稿在仓库的子目录，用 `--subdir` 指定位置。例如，下面的命令会把 mdPress 自己的双语手册导出为网站。打开 `manual-site/index.html` 即可选择阅读语言。
+
+```sh
+mdpress build https://github.com/yeasy/mdPress --subdir docs/manual --format site --output ./manual-site
 ```
 
-将字体文件放在 `assets/` 中并在 CSS 中引用。对于 PDF 输出，使用 TrueType (.ttf) 或 OpenType (.otf) 字体。
+## 可以销售用 mdPress 制作的书吗？
 
-### 我如何添加封面图像？
+可以。mdPress 采用 MIT 许可证，允许商业使用。出版自己的书时，请确认你有权发布其中的文字、图片和其他第三方材料。[mdPress 许可证原文](https://github.com/yeasy/mdPress/blob/main/LICENSE)
 
-**问：** 我如何用图像创建书籍封面？
+## 能给 PDF 设置打开密码吗？
 
-**答：** 在 `book.yaml` 中设置封面图像：
+先导出 PDF，再用 PDF 编辑器或加密工具设置密码。mdPress 本身没有 PDF 密码选项。
 
-```yaml
-book:
-  title: "My Book"
-  cover:
-    image: "assets/cover.png"
-    background: "#ffffff"  # 可选背景颜色
+## 遇到问题可以去哪里求助？
 
-output:
-  cover: true
-```
-
-图像要求：
-- 格式：PNG、JPEG 或 PDF
-- 推荐大小：1200×1600 像素（3:4 宽高比）
-- 最大：5 MB
-
-如果图像不完全覆盖页面，使用背景颜色。
-
-### 我如何自定义页眉和页脚？
-
-**问：** 我能添加自定义文本到页眉和页脚吗？
-
-**答：** 是的，使用模板标记（仅 PDF 输出）：
-
-```yaml
-style:
-  header:
-    left: "{title}"
-    right: "{author}"
-  footer:
-    left: "© 2026 Acme Corporation"
-    center: ""
-    right: "Page {page} of {pages}"
-```
-
-可用标记 —— 以下就是全部：
-- `{title}` - 来自 `book.title` 的书籍标题
-- `{author}` - 来自 `book.author` 的书籍作者
-- `{page}` - 当前页号
-- `{pages}` - 总页数
-
-没有表示构建日期、版本或当前章节标题的标记，请把这些内容写成字面文本。其他任何
-`{{...}}` 标记都会被从页面上删除，并给出 `unsupported header/footer token removed`
-告警，只留下周围的文本（`©{{.Year}} Acme` 会打印成孤零零的 `© Acme`）。
-
-参见 [template-variables.md](../reference/template-variables.md) 了解完整引用。
-
-### 我能在页眉/页脚中使用 Markdown 吗？
-
-**问：** 我能在页眉/页脚文本中使用 Markdown 格式吗？
-
-**答：** 不能，仅支持纯文本或上面那四个模板标记；标记语法会被 HTML 转义。对于复杂的页眉，
-让 `style.custom_css` 指向一个样式表：
-
-```yaml
-style:
-  custom_css: styles/print.css
-```
-
-```css
-/* styles/print.css */
-@page {
-  @top-center {
-    content: "Chapter " var(--chapter-num);
-    font-size: 12pt;
-    font-weight: bold;
-  }
-}
-```
-
-## 输出格式
-
-### "html" 和 "site" 格式有什么区别？
-
-**问：** 我应该使用 `--format html` 还是 `--format site`？
-
-**答：** 它们产生不同的输出：
-
-| 格式 | 输出 | 用途 |
-|--------|--------|----------|
-| `html` | 单个 HTML 文件 | 简单阅读、离线共享 |
-| `site` | 多页网站 | 在线托管、搜索引擎、导航 |
-
-```bash
-# 单个文件：适合电子邮件、下载
-mdpress build --format html
-# 输出：output.html (1-5 MB)
-
-# 网站：适合 GitHub Pages、个人服务器
-mdpress build --format site
-# 输出：_book/ 目录（可导航网站）
-```
-
-如果将在线托管，选择 `site`。如果想要单个可共享文件，选择 `html`。
-
-### 我能部署到 GitHub Pages 吗？
-
-**问：** 我如何部署我的书籍到 GitHub Pages？
-
-**答：** 是的。使用 `--format site` 构建并推送到 `gh-pages` 分支：
-
-```bash
-# 构建网站
-mdpress build --format site
-
-# 创建/切换到 gh-pages 分支
-git checkout --orphan gh-pages
-
-# 将 _book 移到根目录
-mv _book/* .
-
-# 提交并推送
-git add -A
-git commit -m "Deploy book"
-git push origin gh-pages
-```
-
-或使用 GitHub Actions（推荐）：
-
-```yaml
-deploy:
-  runs-on: ubuntu-latest
-  steps:
-    - uses: actions/checkout@v6
-    - run: go install github.com/yeasy/mdpress@latest
-    - run: mdpress build --format site
-    - uses: actions/upload-pages-artifact@v4
-      with:
-        path: '_book/'
-    - uses: actions/deploy-pages@v4
-```
-
-网站出现在：`https://username.github.io/repo-name/`
-
-### 支持什么输出格式？
-
-**问：** mdPress 支持哪些输出格式？
-
-**答：**
-- `pdf` - 便携式 PDF（默认，需要 Chrome 或 Typst）
-- `html` - 单个 HTML 文件
-- `site` - 多页网站
-- `epub` - 电子书格式（Kindle、Apple Books 等）
-- `typst` - 通过 Typst CLI 生成的 PDF 文件（无需 Chromium）
-
-```bash
-# 一个命令中的所有格式
-mdpress build --format pdf,html,epub
-
-# 检查支持的格式
-mdpress build --help
-```
-
-### 我能密码保护我的 PDF 吗？
-
-**问：** 我能将密码保护添加到 PDF 输出吗？
-
-**答：** 不能直接在 mdPress 中。密码保护通常由以下方式处理：
-
-1. **外部工具**（构建后）：
-   ```bash
-   # Linux/macOS
-   qpdf --encrypt user-password owner-password 128 -- output.pdf output-protected.pdf
-
-   # Windows
-   pdftk output.pdf output output-protected.pdf user_pw "password" owner_pw "ownerpassword"
-   ```
-
-2. **CI/CD 管道**：
-   ```yaml
-   - run: mdpress build --format pdf
-   - run: qpdf --encrypt mypassword mypassword 128 -- output.pdf secure.pdf
-   ```
-
-3. **云服务**：将 PDF 上传到具有访问控制的云存储
-
-## 内容和结构
-
-### 我应该如何组织章节？
-
-**问：** 我应该如何在大型书籍中组织章节？
-
-**答：** 在 `book.yaml` 中使用嵌套分段：
-
-```yaml
-chapters:
-  - title: "Part 1: Basics"
-    file: "part1.md"
-    sections:
-      - title: "Chapter 1"
-        file: "ch01.md"
-      - title: "Chapter 2"
-        file: "ch02.md"
-```
-
-或使用 `SUMMARY.md`：
-
-```markdown
-# Summary
-- [Part 1](part1.md)
-  - [Chapter 1](ch01.md)
-  - [Chapter 2](ch02.md)
-```
-
-参见 [organizing-large-books.md](../best-practices/organizing-large-books.md) 了解详细策略。
-
-### 我能使用 Markdown 包含吗？
-
-**问：** 我能在另一个 Markdown 文件内包含一个吗？
-
-**答：** 不能原生支持。使用以下方法：
-
-1. **单独的章节文件**（推荐）：
-   ```yaml
-   chapters:
-     - title: "Section A"
-       file: "section-a.md"
-     - title: "Section B"
-       file: "section-b.md"
-   ```
-
-2. **预处理脚本**：
-   ```bash
-   # 构建前连接章节
-   cat chapter1.md chapter2.md > combined.md
-   mdpress build
-   ```
-
-3. **构建工具集成**（Makefile）：
-   ```makefile
-   build:
-   	cat intro.md part1/*.md part2/*.md > full-book.md
-   	mdpress build
-   ```
-
-### 我如何添加脚注？
-
-**问：** 我如何添加脚注或尾注？
-
-**答：** 使用标准 Markdown 脚注语法：
-
-```markdown
-This is a sentence with a footnote[^1].
-
-[^1]: Here's the footnote content.
-```
-
-对于 PDF 输出，脚注出现在页面底部。对于 HTML，它们变成尾注链接。
-
-### 我能使用 LaTeX/数学方程吗？
-
-**问：** 我能包含数学方程吗？
-
-**答：** 有限的支持。使用这些格式：
-
-**内联数学**（仅 HTML，使用自定义 CSS）：
-```markdown
-E = mc²
-```
-
-**显示方程**（作为图像）：
-```markdown
-![Equation](assets/equation.png)
-```
-
-**HTML 中的 LaTeX**（使用 MathJax 插件）：
-```html
-<script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
-<script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-```
-
-对于复杂的数学，呈现为图像并嵌入。
-
-## 高级主题
-
-### 我能使用插件吗？
-
-**问：** 我能使用插件扩展 mdPress 吗？
-
-**答：** 是的。插件在构建期间运行：
-
-```yaml
-plugins:
-  - name: word-count
-    path: ./plugins/word-count
-    config:
-      warn_threshold: 500
-```
-
-插件就是任意一个可执行文件。它先回答两个探测标志，然后从 stdin 读取一个 JSON
-请求、向 stdout 写出一个 JSON 响应：
-
-```bash
-#!/bin/sh
-# plugins/shout —— 什么也不改，只用来证明协议是通的。
-case "$1" in
-  --mdpress-info)  echo '{"version":"1.0.0","description":"Demo plugin."}'; exit 0 ;;
-  --mdpress-hooks) echo '["after_parse"]'; exit 0 ;;
-esac
-
-cat > /dev/null      # 请求从 stdin 进来
-echo '{}'            # 空响应 = 保持该章不变
-```
-
-`after_parse` 是唯一会采用返回 `content` 的阶段，而且负载是章节 **HTML**，不是
-Markdown。可运行的例子见[构建插件](../plugins/building-a-plugin.md)，完整协议见
-[插件 API 参考](../plugins/api.md)。
-
-### 我能使用自定义主题吗？
-
-**问：** 我能创建自定义主题吗？
-
-**答：** 是的。主题是 CSS 文件：
-
-```bash
-# 列出内置主题
-mdpress themes list
-
-# 显示主题详细信息
-mdpress themes show technical
-
-# 创建自定义主题
-mkdir -p themes/my-theme
-cat > themes/my-theme/style.css << 'EOF'
-body {
-  font-family: Georgia, serif;
-  color: #333;
-}
-EOF
-
-# 在 book.yaml 中使用
-style:
-  theme: "./themes/my-theme"
-```
-
-### 我能与版本控制集成吗？
-
-**问：** 我如何在 git 中跟踪 PDF 版本？
-
-**答：** 使用 Git LFS（大文件存储）处理二进制文件：
-
-```bash
-# 安装 Git LFS
-brew install git-lfs
-
-# 跟踪 PDF
-git lfs install
-git lfs track "*.pdf"
-git add .gitattributes
-
-# 现在正常提交 PDF
-git add output.pdf
-git commit -m "Release v1.0.0"
-```
-
-或从 git 排除：
-
-```bash
-# .gitignore
-output.pdf
-output.html
-_book/
-.mdpress-cache/
-```
-
-改为在 CI/CD 中构建 PDF。
-
-### 我能从 GitHub 仓库构建吗？
-
-**问：** 我能从 GitHub 仓库构建书籍吗？
-
-**答：** 是的：
-
-```bash
-# 公开仓库
-mdpress build https://github.com/user/book-repo
-
-# 私有仓库（需要 GITHUB_TOKEN）
-export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
-mdpress build https://github.com/org/private-book
-```
-
-要求：
-- 仓库必须包含 `book.yaml` 或 `SUMMARY.md`
-- 对于私有仓库，提供具有 `contents:read` 权限的 `GITHUB_TOKEN`
-
-## 故障排除
-
-### 我在哪里找到日志？
-
-**问：** 我如何查看详细的构建日志？
-
-**答：** 使用详细模式：
-
-```bash
-mdpress build --verbose --format pdf
-
-# 输出包括：
-# [DEBUG] Loading config from book.yaml
-# [DEBUG] Found 12 chapters
-# [DEBUG] Parsing chapter 1... (125ms)
-# [DEBUG] Parsing chapter 2... (98ms)
-# ...
-```
-
-### 我在哪里报告错误？
-
-**问：** 我应该在哪里报告错误或请求功能？
-
-**答：** GitHub Issues：
-- 问题：https://github.com/yeasy/mdpress/issues
-- 讨论：https://github.com/yeasy/mdpress/discussions
-
-包括：
-- mdPress 版本：`mdpress --version`
-- 系统信息：`mdpress doctor`
-- 最小重现步骤
-- 使用 `--verbose` 标志的错误输出
-
-### 我如何获得帮助？
-
-**问：** 我在哪里可以获得使用 mdPress 的帮助？
-
-**答：**
-1. **文档**：https://github.com/yeasy/mdpress
-2. **GitHub Issues**：https://github.com/yeasy/mdpress/issues
-3. **GitHub Discussions**：https://github.com/yeasy/mdpress/discussions
-4. **运行 doctor**：`mdpress doctor`（诊断许多问题）
-5. **验证**：`mdpress validate`（检查配置错误）
-
-## 性能和优化
-
-### 我如何加快构建？
-
-**问：** 我的构建很缓慢。我如何使它们更快？
-
-**答：** 参见 [performance.md](../best-practices/performance.md) 了解详细的优化策略。
-
-快速检查清单：
-1. 启用缓存（默认）：`mdpress build --format pdf`
-2. 开发时使用：`mdpress serve`
-3. 优化图像：保持每个不超过 500 KB
-4. 使用 Typst 获得更快的 PDF：`mdpress build --format typst`
-
-典型时间：
-- 小型书籍（10 章）：30 秒
-- 大型书籍（50 章）：1-2 分钟（启用缓存）
-
-### 我能从一个仓库构建多本书吗？
-
-**问：** 我能在一个仓库中维护多本书吗？
-
-**答：** 是的。创建带有各自 `book.yaml` 的单独目录：
-
-```
-repo/
-├── book1/
-│   ├── book.yaml
-│   ├── SUMMARY.md
-│   ├── ch01.md
-│   └── ch02.md
-├── book2/
-│   ├── book.yaml
-│   ├── SUMMARY.md
-│   ├── ch01.md
-│   └── ch02.md
-```
-
-构建每个：
-
-```bash
-mdpress build book1/
-mdpress build book2/
-```
-
-或在 CI/CD 中：
-
-```yaml
-strategy:
-  matrix:
-    book: [book1, book2]
-
-steps:
-  - run: mdpress build ${{ matrix.book }}
-```
-
-## 许可和分发
-
-### 我能商业使用 mdPress 吗？
-
-**问：** 我能为商业项目使用 mdPress 吗？
-
-**答：** 是的。mdPress 是 MIT 许可证下的开源，允许商业使用。
-
-### 我能出售用 mdPress 创建的书吗？
-
-**问：** 我能出售由 mdPress 生成的 PDF 吗？
-
-**答：** 是的，但：
-- 该工具本身是免费的开源
-- 你拥有你创建的输出
-- 你可以出售生成的书籍
-- 你必须尊重你包含的内容的版权
-
-## 更多问题？
-
-如果你的问题在这里没有得到回答：
-
-1. 查看完整文档
-2. 搜索 GitHub Issues
-3. 在 GitHub Discussions 提问
-4. 运行 `mdpress doctor` 和 `mdpress validate` 获取诊断
-
-mdPress 社区友好且乐于帮助！
+遇到章节缺失、导出失败、链接打不开等问题，可以先看[故障排查](common-issues.md)。需要维护者协助时，附上 `mdpress --version` 的输出、运行的命令、错误信息和能够重现问题的最小书稿，到 [GitHub 提交问题](https://github.com/yeasy/mdPress/issues)。

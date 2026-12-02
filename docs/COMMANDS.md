@@ -40,14 +40,14 @@ flowchart TD
     build --> all["--format all"]
 ```
 
-## Command Matrix
+## Commands
 
 | Command | Purpose | Doc |
 | --- | --- | --- |
 | `mdpress build [source]` | Build PDF, HTML, site, or ePub outputs | [build](commands/build.md) |
 | `mdpress serve [source]` | Start the local preview server and watch for file changes | [serve](commands/serve.md) |
 | `mdpress init [directory]` | Scan Markdown files and generate `book.yaml` | [init](commands/init.md) |
-| `mdpress quickstart [directory]` | Create a sample project that can be built immediately | [quickstart](commands/quickstart.md) |
+| `mdpress quickstart [directory]` | Create a sample book or start a blank manuscript | [quickstart](commands/quickstart.md) |
 | `mdpress migrate [directory]` | Convert a GitBook/HonKit project to mdPress format | [migrate](commands/migrate.md) |
 | `mdpress validate [directory]` | Validate config, chapter files, and referenced assets | [validate](commands/validate.md) |
 | `mdpress doctor [directory]` | Check environment readiness and project buildability | [doctor](commands/doctor.md) |
@@ -71,9 +71,9 @@ These flags appear in `--help` output for most commands.
 | `--cache-dir <path>` | OS default | Override mdPress runtime cache directory. |
 | `--no-cache` | off | Disable mdPress runtime caches for this command. Forces a full rebuild. |
 | `-v, --verbose` | off | Print more detailed logs and warning-by-warning output. |
-| `-q, --quiet` | off | Print errors only. |
+| `-q, --quiet` | off | Suppress progress and warnings. Commands such as `build` still print their results. |
 
-`--output <path>` is available on `build` and `serve` (not a global flag).
+`build`, `serve`, and `themes preview` each have their own `--output` option.
 
 Notes:
 
@@ -82,17 +82,11 @@ Notes:
 
 ## Input Source Rules
 
-mdPress mainly supports two kinds of input:
+`build` and `serve` accept a book directory or a GitHub repository URL. Both use the current directory when you omit the source. To publish a single local file, run `mdpress build notes.md --format html`. For a chapter that uses assets from elsewhere in the project, run `mdpress build ./my-book --file chapters/notes.md --format html`.
 
-- Local directories: if `[source]` is omitted, the current directory is used.
-- GitHub repository URLs: for example `https://github.com/yeasy/agentic_ai_guide`. For private repositories, set `GITHUB_TOKEN` (see below).
+For a whole book, an explicit `--config` takes precedence. mdPress looks for a relative path in the current directory first, then in the selected source directory. A missing explicit config is an error.
 
-For local directories, config discovery usually follows this order:
-
-1. `book.yaml`
-2. `book.json` (GitBook compatibility)
-3. `SUMMARY.md`
-4. Automatic `.md` file discovery
+With no explicit config, mdPress checks `book.yaml`, GitBook metadata and navigation (`book.json` or `.gitbook.yaml`), a root `SUMMARY.md`, and then MkDocs navigation (`mkdocs.yml` or `mkdocs.yaml`). Without a recognized project or outline, it scans the directory for Markdown files.
 
 You can override the SUMMARY.md path with `--summary`:
 
@@ -114,7 +108,7 @@ Any GitHub personal access token or fine-grained token with `contents:read` scop
 
 - If `build` is called without `--format`, it first checks `output.formats`.
 - If `output.formats` is also absent, the default output is `pdf`.
-- The special value `--format all` builds PDF, HTML, site, and ePub. It does not include `typst`, which needs the optional Typst CLI and produces the same artifact as `pdf`; request it explicitly with `--format typst`.
+- `--format all` builds `pdf,html,site,epub`. To generate a PDF with Typst, install the Typst CLI and request `--format typst` explicitly.
 - The default output filename is derived from the book title (with filesystem-unsafe characters replaced). If the title is empty or "Untitled Book", the project directory name is used instead. You can override this with `output.filename`.
 - `serve` writes preview output to `_book/` under the project directory by default.
 
@@ -205,22 +199,15 @@ Example environment variable usage:
 
 ## Typst Backend
 
-mdPress supports the Typst typesetting system as an alternative PDF backend, offering zero external dependencies:
+Install the [Typst CLI](https://typst.app/open-source/) to generate a PDF without Chromium.
 
     mdpress build --format typst
 
-**Requirements**: The `typst` CLI must be installed on your system. Visit [typst.app](https://typst.app) for installation instructions.
-
-**Advantages over Chromium**:
-- No external browser dependency (Chromium not required)
-- Faster native PDF compilation
-- Professional typesetting quality
-
-**Note**: If `typst` is not installed, the command will fail. For systems without Typst, continue using the default Chromium backend.
+For an output name of `manual`, this writes `manual-typst.pdf`. You can request `--format pdf,typst` to compare output from both PDF engines when both are installed.
 
 ## PlantUML Diagrams
 
-```plantuml blocks are rendered to inline SVG at build time, in every output
+Fenced `plantuml` blocks are rendered to inline SVG at build time, in every output
 format. Rendering is local by default — a `plantuml` command on `PATH`, or
 `plantuml.jar` (set `plantuml.jar` in book.yaml or `PLANTUML_JAR`) run with Java —
 so diagram source never leaves the machine. A PlantUML server is used only when
@@ -239,7 +226,7 @@ the book; `mdpress doctor` reports which renderer, if any, will be used.
 mdPress automatically uses multiple CPU cores when building multi-chapter books:
 
 - **Automatic parallelization**: No configuration needed. Chapter parsing automatically uses available CPU cores.
-- **Build cache**: mdPress maintains a cache directory (default: `$TMPDIR/mdpress-cache`) with chapter hashes and compiled content. Unchanged chapters are reused on subsequent builds. Use `--cache-dir` to override.
+- **Build cache**: Run `mdpress cache info` to see the directory for cached chapters and other build data. By default, mdPress uses your operating system’s user cache directory. Set `--cache-dir` to use another location.
 - **Force full rebuild**: Use `mdpress build --no-cache` to skip the cache and rebuild all chapters.
 
 This can reduce rebuild times significantly, especially for large books with many chapters.

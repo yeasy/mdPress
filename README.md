@@ -1,145 +1,109 @@
-# mdPress
+# mdPress <img src="docs/assets/logo.png" alt="" width="40" />
 
-<p align="center">
-  <img src="docs/assets/logo.png" alt="mdPress Logo" width="200" />
-</p>
+[简体中文](README_zh.md)
 
-[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-informational)](https://github.com/yeasy/mdpress)
+**Publish your Markdown books and documentation as a searchable website, a printable PDF, a single HTML file, or an EPUB for e-readers.**
 
-[中文说明](README_zh.md)
+For example, a team can publish its handbook on an internal site and send new hires a PDF. When a policy changes, edit the Markdown and rebuild both editions. Use the command-line tool on macOS, Windows, or Linux, or edit and publish from the Mac app.
 
-**Publish Markdown as a polished docs site, printable PDF, portable HTML, and ePub**.
-
-```
-$ mdpress build --format site,pdf,html,epub
-
-  [1/5] Initializing theme system ... ✓ technical
-  [2/5] Parsing chapters (4 top-level) ... ✓ 4 chapters
-  [3/5] Generating cover and TOC ... ✓
-  [4/5] Assembling HTML ... ✓
-  [5/5] Generating output (site, pdf, html, epub) ... ✓
-
-  ✅ Build completed (elapsed 845ms)
-  ✓ Generated pdf   → /home/you/my-book/my-book.pdf
-  ✓ Generated html  → /home/you/my-book/my-book.html
-  ✓ Generated site  → /home/you/my-book/_book/index.html
-  ✓ Generated epub  → /home/you/my-book/my-book.epub
-```
-
-Use `book.yaml` for full control, `SUMMARY.md` for GitBook-style projects, or zero-config discovery for a focused docs folder. For large repositories, point mdPress at the specific docs/book directory instead of the repo root.
-
-## Why Teams Use mdPress
-
-- **One source, multiple outputs**: build a docs site, a shareable HTML file, a PDF, and an ePub from the same Markdown project.
-- **Fast writing loop**: `mdpress serve` gives you live preview, search, sidebar navigation, and dark mode while you edit.
-- **Works with existing Markdown**: use `book.yaml`, `SUMMARY.md`, or a clean folder of Markdown files.
-- **Fits publishing workflows**: migrate from GitBook/HonKit, export for review, or deploy the generated static site anywhere.
-
-## Best Fit
-
-- Technical documentation that needs a deployable static site and a printable PDF
-- Internal handbooks and playbooks maintained in Git
-- Guides and books that should also ship as HTML or ePub
+[See a finished book](#showcase) · [Try the command-line tool](#try-the-command-line-tool) · [Use the Mac app](#use-the-mac-app) · [FAQ](docs/manual/en/troubleshooting/faq.md)
 
 ## Showcase
 
-### Read the same manual in four formats
+See what the same Markdown looks like in four formats. [Download the mdPress user manual](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip), extract it, and open `manual/en/`.
 
-Compare the [English source](docs/manual/en/SUMMARY.md) or [Chinese source](docs/manual/zh/SUMMARY.md) with the finished mdPress user manual. Releases built with manual packaging include `mdpress-user-manual.zip` under **Assets** on the [Releases page](https://github.com/yeasy/mdPress/releases).
+- Open `index.html` in a browser to explore the website. Press ⌘K on a Mac or Ctrl+K on Windows or Linux to search. Keep the site folder together.
+- Open `mdPress-User-Manual.html` to read or share the book as a single file. Open the PDF to check the print layout or the EPUB in an e-reader to change the text size.
 
-After extracting the archive, open `manual/en/` or `manual/zh/`. Read the PDF to check pagination, open the `.epub` in an ebook reader to try reflowing text, or open the single-file `mdPress-*.html` in a browser. To try the multi-page site with full-text search, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory manual` from the extracted folder and open `http://127.0.0.1:8000/en/`.
+Compare the result with the [Markdown chapters](docs/manual/en/SUMMARY.md).
 
-With mdPress and Chrome installed, run this command from the repository root to build all four formats locally.
+![A site built with mdPress, showing the chapter sidebar and reading pane](docs/assets/screenshots/site-preview.png)
 
-```bash
-mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/manual"
+<a name="get-started-in-60-seconds"></a>
+
+## Try the command-line tool
+
+<a name="installation"></a>
+
+Download the archive for your computer from the [latest release](https://github.com/yeasy/mdPress/releases/latest) and extract it. The prebuilt tool runs without Go. Mac users with Homebrew can also install it with `brew install --cask yeasy/tap/mdpress-cli`. [Choose the right download](docs/manual/en/getting-started/installation.md)
+
+If you can already run `mdpress` in your terminal, use the commands below as written. If you just extracted it, open a terminal in the folder containing the executable. Use `./mdpress` in place of `mdpress` on macOS or Linux, or `.\mdpress.exe` in Windows PowerShell.
+
+Create a sample book and export it as HTML.
+
+```sh
+mdpress quickstart my-book
+mdpress build my-book --format html
 ```
 
-### Technical Docs
+Open `my-book/my-book.html` in a browser to read the finished book. To preview changes as you write, start the local server.
 
-- Theme: `technical`
-- Best output: `site` + `pdf`
-- Good for product docs, API guides, operations runbooks
+```sh
+mdpress serve my-book --edit --open
+```
 
-### Team Handbook
+Change a sentence in `my-book/preface.md` and save it. The preview refreshes in your browser. Press Ctrl+C in the terminal to stop the server. [Add a chapter and check the outline](docs/manual/en/guide/live-preview.md#check-before-publishing)
 
-- Theme: `minimal`
-- Best output: `site` + `html`
-- Good for onboarding, internal standards, process docs
+<a name="homebrew-macos"></a>
 
-### Book or Essay
+## Use the Mac app
 
-- Theme: `elegant`
-- Best output: `pdf` + `epub`
-- Good for long-form writing, essays, and narrative documentation
+On macOS 13 or later, install the desktop app with Homebrew and the Xcode Command Line Tools.
 
-### What the output looks like
-
-`mdpress serve` generates a documentation site with sidebar navigation, chapter structure, and built-in themes:
-
-![mdPress site preview — sidebar navigation with chapters and content area](docs/assets/screenshots/site-preview.png)
-
-`mdpress build --format site` produces a polished multi-page site, ready for hosting:
-
-![mdPress site — command reference page with tables and navigation](docs/assets/screenshots/site-chapter.png)
-
-Generated sites include:
-
-- full-text search with `Cmd/Ctrl+K`
-- sidebar navigation and per-page table of contents
-- dark mode
-- private passage highlights, notes and chapter bookmarks in the reader's browser
-- optional questions with links back to the book, using a model on the reader's own machine. [Set up the reading tools](docs/manual/en/guide/output-formats.md#reading-tools)
-
-## Installation
-
-**The prebuilt command-line tool runs without Go.** Open the [latest release](https://github.com/yeasy/mdpress/releases/latest), download the archive for your computer under **Assets**, and extract it. If you already use Homebrew on macOS, you can also install it using the commands below.
-
-| System | Choose under Assets |
-| --- | --- |
-| macOS | `darwin_arm64.tar.gz` for Apple silicon or `darwin_amd64.tar.gz` for Intel |
-| Windows | `windows_amd64.zip` for x64 or `windows_arm64.zip` for ARM64 |
-| Linux | `linux_amd64.tar.gz` or `linux_arm64.tar.gz` for your architecture, or use the matching `.deb`, `.rpm`, or `.apk` package |
-
-You can build your first book straight from the extracted folder. [Step-by-step installation guide](docs/manual/en/getting-started/installation.md)
-
-### Homebrew (macOS)
-
-```bash
-# Desktop app
+```sh
 brew install --formula yeasy/tap/mdpress
 mdpress-desktop
-
-# Command-line tool
-brew install --cask yeasy/tap/mdpress-cli
-mdpress-cli --version
 ```
 
-The desktop app requires macOS 13 or later and the Xcode Command Line Tools. Homebrew verifies the release source archive, installs Go for the build, and compiles the app on your Mac. Run `mdpress-desktop` to open a window, or `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` to reveal the app in Finder. Both packages can be installed together. The CLI also provides the `mdpress` command for existing scripts.
+Choose **Create from Sample…** to try an editable book, or **File → Open…** to open your manuscript. Open a Markdown chapter in **Project Files**, edit a paragraph, press ⌘S to save, then choose **File → Export…** to publish the current file or the whole book. The app can also check links, search across chapters, and show how notes connect. [Mac app guide](docs/manual/en/guide/desktop.md)
 
-To open an existing book, run `mdpress-desktop /path/to/book` or choose **File → Open…** in the app.
+## Existing Projects
 
-Open a Markdown file in the desktop app to edit it in Live Preview. The app also includes Quick Open, an interactive knowledge graph, optional AI polishing and relationship extraction, and publication checks with outline and link impact previews. [Desktop guide](desktop/macos/README.md)
+You can start with one Markdown file or a folder of chapters.
 
-### Docker
-
-```bash
-# Minimal image (~15 MB) — no Chromium, so pick a format that does not need it
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
-  ghcr.io/yeasy/mdpress build --format site
-
-# Full image (~300 MB) — bundles Chromium, so PDF works
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
-  ghcr.io/yeasy/mdpress:full build --format pdf
+```sh
+mdpress build notes.md --format html
+mdpress serve ./docs --open
 ```
 
-`build` defaults to PDF, which the minimal image cannot produce. Use `site`, `html`, or `epub` there, or switch to the `:full` tag.
+For a book that already has a GitBook or HonKit `SUMMARY.md`, mdPress follows its chapter order. For MkDocs, use the directory containing `mkdocs.yml` to keep the names and order of local pages in its navigation. A folder of plain Markdown files also works. In a large repository, choose the folder that contains just the chapters you want to publish. [Project structure](docs/manual/en/getting-started/project-structure.md) · [GitBook migration](docs/MIGRATION_FROM_GITBOOK.md)
 
-Both images run as an in-image `mdpress` user whose UID does not exist on your host, so without `--user` the container either cannot write into the mounted directory at all or leaves the generated files owned by an unrelated UID. `--user "$(id -u):$(id -g)"` makes the outputs yours. On Docker Desktop for macOS and Windows the mapping is handled for you and `--user` can be omitted.
+## What You Get
 
-### Verify your download (optional)
+| To give readers… | Choose | Result |
+| --- | --- | --- |
+| A searchable documentation site | `site` | One page per chapter with navigation, full-text search, and dark mode. Host the generated files on a static web server. |
+| The whole book in one attachment | `html` | A single HTML file that readers can open in a browser. |
+| A print edition | `pdf` | A paginated PDF with a cover and table of contents. The default PDF renderer uses Chrome or Chromium. |
+| An ebook with adjustable text | `epub` | An EPUB file for ebook readers. |
+
+Request several formats in the same build. With Chrome or Chromium installed, this command publishes all four editions of the sample book.
+
+```sh
+mdpress build my-book --format site,pdf,html,epub
+```
+
+Site readers can bookmark chapters, annotate passages, and optionally ask a local model questions with links back to the text. To share single-file HTML containing Mermaid diagrams offline, install Chrome or Chromium before building so mdPress can embed the diagrams. [Formats and reading tools](docs/manual/en/guide/output-formats.md)
+
+## Learn More
+
+| Task | Guide |
+| --- | --- |
+| <a name="built-in-themes"></a>Choose a chapter order, theme, or page layout | [Configure a book](docs/manual/en/getting-started/configuration.md) · [Built-in themes](docs/manual/en/themes/builtin-themes.md) |
+| Publish editions in multiple languages | [Multi-language books](docs/manual/en/guide/multi-language.md) |
+| Build from a GitHub repository or automate publishing | [Build command](docs/commands/build.md) · [CI/CD](docs/manual/en/best-practices/ci-cd.md) |
+| <a name="docker"></a><a name="build-from-source"></a>Install with Docker or Go | [Docker](docs/manual/en/getting-started/installation.md#docker) · [Build from source](docs/manual/en/getting-started/installation.md#build-from-a-local-checkout) |
+| Fix a missing image, broken chapter link, or failed PDF build | [Troubleshooting](docs/manual/en/troubleshooting/common-issues.md) |
+| <a name="requirements"></a><a name="all-commands"></a>Check your environment or look up a flag | [Environment check](docs/manual/en/troubleshooting/doctor.md) · [Command reference](docs/COMMANDS.md) |
+
+<a name="contributing"></a><a name="license"></a>
+
+[User manual](docs/manual/en/SUMMARY.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
+
+<a name="verify-your-download-optional"></a>
+
+<details>
+<summary>Verify a CLI download with Cosign and SHA-256</summary>
 
 Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
 
@@ -164,246 +128,4 @@ shasum -a 256 --ignore-missing -c checksums.txt
 
 The command must print `OK` for the file you downloaded. `--ignore-missing` lets you verify a single asset against the full list.
 
-### Install with Go (for developers)
-
-If you already have Go 1.26 or newer, you can install from source.
-
-```bash
-go install github.com/yeasy/mdpress@latest
-```
-
-## Get Started In 60 Seconds
-
-```bash
-# 1. Install mdpress (see Installation above)
-
-# 2. Create a sample book and preview it
-mdpress quickstart my-book
-cd my-book
-mdpress serve --edit --open
-```
-
-Edit `preface.md` and save to update the preview. To add a chapter, create `field-notes.md` in the book folder with the heading `# Field Notes` and some text. Open **Publish check** in the preview, choose **Add to outline** for that file, and select its position before or after an existing chapter. After saving, open **Field Notes** from the sidebar. [Publish check guide](docs/manual/en/guide/live-preview.md#check-before-publishing)
-
-```bash
-mdpress build --format html
-```
-
-Open `my-book.html` to read or share the whole book. With Chrome or Chromium installed, use `mdpress build --format pdf,html` to publish a printable PDF alongside it.
-
-## Existing Projects
-
-Already have a Markdown book project? Just point mdPress at it:
-
-```bash
-# Serve an existing project with live preview
-mdpress serve ~/my-book/
-
-# Publish only the selected manuscript
-mdpress build ~/my-book/notes.md --format html
-
-# Build HTML output
-mdpress build --format html ~/my-book/
-
-# Build from a GitHub repository
-mdpress build https://github.com/user/repo
-
-# Migrate from GitBook/HonKit
-mdpress migrate ~/my-gitbook-project/
-```
-
-mdPress automatically detects `book.yaml`, `book.json`, or `SUMMARY.md`. For a MkDocs project, point mdPress at the directory containing `mkdocs.yml` to retain the names and order of local pages in its navigation. Zero-config discovery works best when a directory clearly maps to a single docs set or book.
-
-## What You Get
-
-| Format | Command | Result |
-| --- | --- | --- |
-| PDF | `mdpress build --format pdf` | A printable book with cover, TOC, page numbers, margins, and optional watermarks |
-| HTML | `mdpress build --format html` | A single self-contained `.html` file you can email or upload |
-| Site | `mdpress build --format site` | A multi-page website ready for GitHub Pages or Netlify |
-| ePub | `mdpress build --format epub` | An ebook for Kindle, Apple Books, etc. |
-| Typst | `mdpress build --format typst` | PDF backend via the Typst CLI as a Chromium-free alternative |
-| Preview | `mdpress serve` | A local website with live reload |
-
-### HTML vs Site: What's the difference?
-
-- **`html`** produces a single `.html` file with all chapters on one page, a sidebar for navigation, and images, styles and scripts inlined. Great for sharing via email or uploading to a file host.
-
-  Math is typeset and Mermaid diagrams are drawn to SVG at build time, so formulas and diagrams need no network and no scripting, and the page makes no network requests at all. Drawing diagrams uses the Chrome mdPress already uses for PDF; on a machine without Chrome the diagrams fall back to loading Mermaid from a public CDN when the reader opens the page (version-pinned and integrity-checked, with the diagram source shown if the CDN is unreachable), and the build says so.
-
-- **`site`** produces a multi-page static website with one HTML file per chapter, an index page, and sidebar navigation. Designed for deployment to GitHub Pages, Netlify, or any static hosting platform.
-
-Use `html` when you need a single portable file. Use `site` when you want a proper documentation website.
-
-## Choosing an input
-
-mdPress figures out your project structure automatically:
-
-```mermaid
-flowchart TD
-    A["Your project folder"] --> B{"What's inside?"}
-    B -->|"Has book.yaml"| C["Use the explicit config\n(full control)"]
-    B -->|"Has SUMMARY.md"| D["Use GitBook-style TOC\n(great for migration)"]
-    B -->|"Just .md files"| E["Auto-discover chapters\n(best for a focused docs folder)"]
-    B -->|"MkDocs nav"| M["Use the existing navigation order"]
-    C --> F["Build any format"]
-    D --> F
-    M --> F
-    E --> F
-```
-
-### Already have a docs folder?
-
-```bash
-mdpress build ./docs --format html
-mdpress serve ./docs
-```
-
-### Migrating from GitBook?
-
-If your project has a `SUMMARY.md`, mdPress picks it up automatically:
-
-```bash
-mdpress build    # reads SUMMARY.md, just works
-mdpress serve    # live preview
-```
-
-See the full [GitBook migration guide](docs/MIGRATION_FROM_GITBOOK.md).
-
-### Want full control?
-
-Create a `book.yaml`:
-
-```yaml
-book:
-  title: "My Book"
-  author: "Author Name"
-
-chapters:
-  - title: "Preface"
-    file: "README.md"
-  - title: "Getting Started"
-    file: "chapter01/README.md"
-
-style:
-  theme: "technical"    # or "elegant", "minimal"
-
-output:
-  toc: true
-  cover: true
-```
-
-Then `mdpress build --format pdf` generates a professional PDF with cover page, table of contents, and syntax highlighting.
-
-### Build from a GitHub repo
-
-```bash
-mdpress build https://github.com/yeasy/agentic_ai_guide --format html
-mdpress serve https://github.com/yeasy/agentic_ai_guide
-```
-
-## Built-In Themes
-
-mdPress ships with three themes. List them with `mdpress themes list`:
-
-```
-$ mdpress themes list
-Available themes:
-
-1. Technical (technical) [default]
-   Description: Clean, professional style for technical documentation and IT books
-   Colors: #12344D (heading) / #1C5A9E (link) / #1C5A9E (accent) / #FFFFFF (background)
-   Properties:
-     - Font: -apple-system
-     - Base size 11pt, line height 1.75
-     - Code highlighting: github
-     - Page A4, margins 20/20/20/20 mm (top/right/bottom/left)
-
-2. Elegant (elegant)
-   Description: Elegant serif-based style for fiction, essays, and publishing
-   Colors: #1B0000 (heading) / #8B6914 (link) / #A87B3B (accent) / #FFFBF0 (background)
-   Properties:
-     - Font: Songti SC
-     - Base size 12pt, line height 1.80
-     - Code highlighting: github
-     - Page A4, margins 25/25/25/25 mm (top/right/bottom/left)
-
-3. Minimal (minimal)
-   Description: Minimal style with generous whitespace and high readability
-   Colors: #000000 (heading) / #0000EE (link) / #1A1A1A (accent) / #FFFFFF (background)
-   Properties:
-     - Font: -apple-system
-     - Base size 10pt, line height 1.70
-     - Code highlighting: bw
-     - Page A4, margins 30/30/30/30 mm (top/right/bottom/left)
-
-Run 'mdpress themes show <theme-name>' to view theme details.
-Example: mdpress themes show elegant
-```
-
-Set `style.theme` in `book.yaml` to switch themes. Custom themes are supported too: place a `themes/<name>.yaml` file in your project to define (or override) a theme, or point `style.theme` directly at a YAML theme file (e.g. `style.theme: mytheme.yaml`).
-
-## All Commands
-
-| Command | What it does |
-| --- | --- |
-| `mdpress build [source]` | Build PDF, HTML, site, or ePub |
-| `mdpress serve [source]` | Start live preview with auto-reload |
-| `mdpress quickstart [directory]` | Create a complete sample project |
-| `mdpress migrate [directory]` | Migrate from GitBook/HonKit to mdPress |
-| `mdpress init [directory]` | Generate `book.yaml` from existing Markdown files |
-| `mdpress validate [directory]` | Check your config and files for errors (`--strict` fails on warnings too, for CI) |
-| `mdpress doctor [directory]` | Verify your environment is set up correctly |
-| `mdpress config show [directory]` | Print the configuration a build would actually use |
-| `mdpress cache info\|clear` | Inspect or delete the build cache |
-| `mdpress upgrade` | Check for and install a newer version of mdpress |
-| `mdpress completion <shell>` | Generate shell completion scripts |
-| `mdpress themes list\|show\|preview` | Explore built-in themes |
-| `mdpress version` | Print the current version (`--json` for scripts) |
-
-## Requirements
-
-- **Chrome or Chromium** — only needed for PDF output with the default backend. HTML, site, and ePub work without it.
-- **Typst CLI** (optional) — enables the `--format typst` backend as a Chromium-free alternative when Typst is installed.
-
-### Chrome/Chromium Installation
-
-| System | Chrome install |
-| --- | --- |
-| macOS | `brew install chromium` or install Chrome |
-| Ubuntu/Debian | `sudo apt install chromium-browser` |
-| Windows | Install [Google Chrome](https://www.google.com/chrome/) |
-
-### Typst Installation (Optional)
-
-For the Typst backend alternative, install Typst from [typst.app](https://typst.app).
-
-Run `mdpress doctor` to check if everything is ready.
-
-## Learn More
-
-| Document | Description |
-| --- | --- |
-| [User Manual](docs/manual/en/) | Complete guide to using mdPress |
-| [Command manuals](docs/COMMANDS.md) | Every flag and option explained |
-| [GitBook migration](docs/MIGRATION_FROM_GITBOOK.md) | Step-by-step migration guide |
-| [Architecture](docs/ARCHITECTURE.md) | How mdPress works internally |
-| [Roadmap](docs/ROADMAP.md) | What's coming next |
-| [Changelog](CHANGELOG.md) | Release history |
-
-## Build From Source
-
-```bash
-git clone https://github.com/yeasy/mdpress.git
-cd mdpress
-make build        # binary at bin/mdpress
-make test         # run all tests
-```
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[MIT License](LICENSE)
+</details>

@@ -1,131 +1,40 @@
 # 深色模式
 
-mdPress 的 Web 输出（`site`、独立 `html` 和 `serve` 预览）内置深色模式支持：自动跟随系统、手动切换、并持久化用户偏好。深色模式始终可用——无需任何配置。
+多页站点、实时预览和单文件 HTML 默认跟随读者的系统外观，也可以手动选择浅色或深色。这项设置只影响网页阅读。PDF 保留打印配色，EPUB 的阅读外观由电子书阅读器控制。
 
-**注意：**深色模式仅作用于 Web 输出。PDF、Typst 和 EPUB 输出不受影响。
+## 切换外观
 
-## 主题切换器
+在多页站点或 `mdpress serve` 预览中，用页首的三个按钮选择浅色、跟随系统或深色。单文件 HTML 的工具栏只有一个外观按钮，每点一次就切换到下一种模式。浏览器允许保存偏好时，刷新页面会保留选择。选中跟随系统后，切换系统外观，页面也会随之变化。
 
-生成的站点在导航栏中提供三档主题切换器：
+## 让自定义样式跟随读者的选择
 
-- **浅色** —— 强制浅色模式
-- **系统** —— 跟随操作系统偏好（`prefers-color-scheme`）
-- **深色** —— 强制深色模式
+两种网页格式启用深色模式时，mdPress 都会在 `<html>` 上设置 `data-theme="dark"`。先写浅色样式，再用 `html[data-theme="dark"]` 指定深色配色。即使操作系统使用浅色，读者在页面内选择深色后，这条规则也会生效。
 
-默认是**系统**：页面跟随操作系统主题，用户切换系统主题时自动更新。
-
-## 工作原理
-
-深色模式激活时，mdPress 会在 `<html>` 元素上添加 `dark` 类。所有深色样式都基于这个类，因此自定义 CSS 很容易挂接：
+例如，在 `style.custom_css` 指向的文件里加入下面两条规则，可以改变 Markdown 引用段落（以 `>` 开头）的边线颜色。[添加自定义样式表](custom-css.md)
 
 ```css
-/* 浅色模式 */
-.chapter-content {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+#main-content blockquote {
+  border-inline-start: 4px solid #265f70;
 }
-
-/* 深色模式 */
-html[data-theme="dark"] .chapter-content {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+html[data-theme="dark"] #main-content blockquote {
+  border-inline-start-color: #91d5e5;
 }
 ```
 
-页面绘制前有一段内联脚本会先应用已保存的偏好，因此深色模式用户在页面之间跳转时不会出现浅色闪烁。
+## 检查两种配色
 
-## 偏好持久化
+1. 运行 `mdpress serve --open`，打开含有引用段落的一章。选择浅色，引用左侧应出现一条深青色边线。
+2. 切换到深色，边线应变为浅蓝色。刷新页面，检查浏览器是否保留了选择。
+3. 选择跟随系统，再切换系统外观，观察边线是否跟着变色。也可以在浏览器开发者工具中模拟 `prefers-color-scheme`。
+4. 要检查单文件 HTML，先按 Ctrl+C 停止预览，再运行 `mdpress build --format html`。打开生成的文件，用工具栏中的外观按钮重复上述检查。
 
-用户的选择保存在浏览器 localStorage 的 `mdpress-theme` 键下：
+## 代码高亮配色
 
-- `"light"` —— 用户选择了浅色模式
-- `"dark"` —— 用户选择了深色模式
-- 键不存在 —— 跟随系统偏好（默认）
-
-可以直接用 JavaScript 读写：
-
-```javascript
-// 查看已保存的偏好
-const preference = localStorage.getItem('mdpress-theme');
-console.log(preference); // "light"、"dark" 或 null
-
-// 强制深色模式
-localStorage.setItem('mdpress-theme', 'dark');
-document.documentElement.classList.add('dark');
-
-// 恢复为跟随系统
-localStorage.removeItem('mdpress-theme');
-```
-
-## 深色模式下的语法高亮
-
-代码高亮基于 CSS 类实现，每个配置的代码配色都会自动获得深色模式的对应样式：
-
-- 本身就是深色的配色保持自身：`monokai` → `monokai`、`dracula` → `dracula`
-- 其余配色统一配对 `github-dark`（例如 `github` → `github-dark`、`bw` → `github-dark`）
-
-没有单独的深色代码配色选项——配对是自动的，代码在两种模式下都保持可读，无需额外配置。表格（包括斑马纹）和代码块同样针对深色模式做了完整样式。
+在 `book.yaml` 中设置 `style.code_theme` 可选择代码高亮配色。使用下面的配置，浅色模式采用 `github`，深色模式自动切换为 `github-dark`。
 
 ```yaml
 style:
-  code_theme: github   # 浅色模式：github；深色模式自动使用 github-dark
+  code_theme: github
 ```
 
-`style.code_theme` 留空即继承主题的代码配色（technical/elegant 为 `github`，minimal 为 `bw`）。
-
-## 自定义深色模式颜色
-
-通过 `style.custom_css`（指向一个 CSS 文件）在生成样式之上叠加覆盖：
-
-```yaml
-style:
-  theme: technical
-  custom_css: styles/overrides.css
-```
-
-```css
-/* styles/overrides.css */
-
-/* 通过 data-theme 属性调整深色模式 */
-html[data-theme="dark"] {
-  --md-accent: #7cb7ff;
-}
-
-/* 或直接跟随系统偏好 */
-@media (prefers-color-scheme: dark) {
-  .my-callout {
-    border-color: #444;
-  }
-}
-```
-
-凡是希望页面内切换器能控制的样式，优先使用 `html[data-theme="dark"]` 选择器；仅用 `prefers-color-scheme` 无法响应切换器。它在网站和单文件 HTML 中的效果相同。旧的 `html.dark` 类仍会在两者上设置，作为已弃用的别名，因此已有的自定义 CSS 依然有效。
-
-## 测试深色模式
-
-### 使用浏览器 DevTools
-
-1. 在浏览器中打开你的文档
-2. 打开 DevTools（F12 或 Cmd+Shift+I）
-3. 按 Cmd+Shift+P（Linux/Windows 上为 Ctrl+Shift+P）
-4. 搜索 "Emulate CSS media feature prefers-color-scheme"
-5. 选择 "prefers-color-scheme: dark" 或 "prefers-color-scheme: light"
-
-### 使用 mdPress Serve
-
-开发服务器生成同样的站点输出，包括切换器：
-
-```bash
-mdpress serve
-```
-
-用导航栏中的主题切换器测试两种模式。
-
-## 可访问性考虑
-
-深色模式可以帮助对强光敏感的用户，并减轻眼部疲劳。自定义时的最佳实践：
-
-1. **对比度**：确保两种模式下正文文本至少有 4.5:1 的对比度
-2. **不止用颜色**：不要仅依赖颜色传达含义
-3. **减少动效**：在过渡动画中尊重 `prefers-reduced-motion`
-4. **两种模式都测试**：在浅色和深色模式下都检查你的文档
-
-更多自定义选项参见[内置主题](./builtin-themes.md)和[自定义 CSS](./custom-css.md)。
+如果选择 `monokai` 或 `dracula`，两种模式都使用所选配色。其他配色在深色模式下搭配 `github-dark`。省略 `code_theme` 时使用书稿主题的默认值。[内置主题](builtin-themes.md)

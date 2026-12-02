@@ -6,11 +6,13 @@
 
 | 格式 | 你会得到什么 | 说明 |
 | --- | --- | --- |
-| `pdf` | `book.pdf` | 通过 Chromium 生成的默认 PDF 输出。遵循页面尺寸、页边距、目录、封面、页眉和页脚。 |
-| `html` | `book.html` | 单个 HTML 文件，图片、样式和脚本都已内联。公式和图表在构建时渲染进文件，无需联网；只有构建时无法使用 Chrome 时，Mermaid 图才回退为阅读时从 CDN 加载。 |
-| `site` | `_book/` | 多页面静态站点，包含 `index.html`、章节页面、搜索和侧边栏导航。 |
-| `epub` | `book.epub` | 面向电子阅读器的 EPUB 3 包。自包含：公式在构建时排版完成，既不需要联网，也不需要阅读器支持脚本。 |
-| `typst` | `book-typst.pdf` | 备选 PDF 后端，需要 `PATH` 中存在 Typst。 |
+| `pdf` | `book.pdf` | 适合打印或分发，保留分页。构建时需要 Chrome 或 Chromium。 |
+| `html` | `book.html` | 整本书放在一个文件中，用浏览器即可打开。 |
+| `site` | `_book/` | 用来部署网站，每章一页，带搜索和侧栏导航。 |
+| `epub` | `book.epub` | 适合在电子书阅读器中阅读，可调整字号。 |
+| `typst` | `book-typst.pdf` | 用 Typst 排版 PDF。构建时须能在终端运行 `typst` 命令。 |
+
+离线阅读时，单文件 HTML 和 EPUB 都能显示已经排好版的公式。构建时，mdPress 也会将 Chrome 或 Chromium 成功绘制的 Mermaid 图嵌入书中。若某张图无法嵌入（例如用户旅程图），打开 HTML 时浏览器会尝试从公共 CDN 加载 Mermaid 来绘图，EPUB 则显示图表源码。访问指向外部资源的链接仍需联网。[公式与图表用法](markdown-extensions.md)
 
 ## 构建多种格式
 
@@ -19,7 +21,9 @@ mdpress build --format pdf,html,epub
 mdpress build --format all
 ```
 
-`all` 会展开为 `pdf,html,site,epub`，不包含 `typst`：它依赖可选的 Typst CLI，且产物与 `pdf` 相同，否则在未安装 Typst 的机器上 `--format all` 必然失败。需要时请用 `--format typst` 显式指定。
+用 `--format all` 可同时生成站点、单文件 HTML、EPUB 和 PDF。其中的 PDF 需要 Chrome 或 Chromium。要比较两种 PDF 排版效果，请同时安装 Typst，再运行 `mdpress build --format pdf,typst`。以 `book` 为文件名的书稿会生成 `book.pdf` 和 `book-typst.pdf`。
+
+### 用 Typst 生成 PDF
 
 `typst` 后端使用与其他格式相同的 Markdown 解析器（支持 GFM 表格、任务列表、删除线和脚注），并把所有正文按字面交给 Typst，因此 `//`、`~`、`--`、`[`、`#`、`$` 等在 Typst 中有特殊含义的字符都会原样输出。远程图片会被下载、`data:` 图片会被解码后嵌入（无法获取或不存在的图片以其替代文本代替，并给出警告）。每个标题都带有与网站输出相同的 id，因此指向标题（`#setup`）、其他章节（`install.md`）以及其他章节中标题（`install.md#setup`）的链接都会在 PDF 内跳转；目标不存在的链接只保留文字，并给出警告。
 

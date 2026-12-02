@@ -2,8 +2,8 @@ book:
   title: "mdPress 用户手册"
   author: "mdPress 贡献者"
   version: "0.15.0"
-  language: "zh-hans"
-  description: "mdPress 完全指南 — 现代化的 Markdown 图书出版工具。"
+  language: "zh-Hans"
+  description: "用 mdPress 编辑 Markdown 书稿，发布文档网站，或导出单文件 HTML、PDF 和 EPUB。"
 
 style:
   theme: "technical"

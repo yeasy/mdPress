@@ -3,7 +3,7 @@ book:
   author: "mdPress Contributors"
   version: "0.15.0"
   language: "en"
-  description: "The complete guide to mdPress — a modern Markdown-to-book publishing toolkit."
+  description: "Edit Markdown and publish it as a website, a single HTML file, a PDF, or an EPUB."
 
 style:
   theme: "technical"

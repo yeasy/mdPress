@@ -4,7 +4,7 @@
 
 ## 作用
 
-从本地目录或 GitHub 仓库构建发布产物。支持 `pdf`、`html`、`site`、`epub`、`typst` 五种输出格式，也支持一次构建多种格式。
+将一篇 Markdown 文稿或整本书发布为网站、PDF、单文件 HTML 或 EPUB。一次构建可以同时生成多种格式。
 
 ## 语法
 
@@ -16,21 +16,24 @@ mdpress build [source] [flags]
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `[source]` | 否 | 输入源。可以省略、可以是本地目录，也可以是 GitHub 仓库 URL。省略时默认使用当前目录。 |
+| `[source]` | 否 | 本地 Markdown 文件、书稿目录或 GitHub 仓库地址。省略时使用当前目录。 |
 
 ## 命令参数
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-f, --format <list>` | 配置值或 `pdf` | 输出格式，逗号分隔（如 `pdf,html,epub`）或 `all` 表示所有格式。 |
+| `-f, --format <list>` | `output.formats` 或 `pdf` | 多种格式用逗号分隔。`all` 生成 `pdf,html,site,epub`。 |
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
 | `--subdir <path>` | 源根目录 | 书所在的源子目录（本地目录或远程仓库均可），不能越出源目录。 |
 | `-o, --output <path>` | `output.filename` / site 为 `_book/` | 输出文件路径、输出目录或文件名基名。 |
 | `--summary <path>` | 自动检测 | 显式指定 `SUMMARY.md` 文件路径。会覆盖 `book.yaml` 中的章节定义或自动发现结果。 |
-| `--allow-plugins` | 关闭 | 执行远程项目 `book.yaml` 中声明的插件（任意代码）。本地项目始终执行插件。 |
-| `--config <path>` | `book.yaml` | 本地构建时使用的配置文件路径。 |
+| `--file <path>` | 无 | 只发布指定的 Markdown 文件。路径相对于本地书稿目录，该目录也可包含共用的图片等资源。 |
+| `--plan` | 关闭 | 显示输出路径，随后退出，不生成文件。 |
+| `--allow-plugins` | 关闭 | 允许构建时运行远程书稿中的插件。 |
+| `--no-plugins` | 关闭 | 此次构建跳过书稿中的所有插件。 |
+| `--config <path>` | `book.yaml` | 整本书的构建配置文件。 |
 | `-v, --verbose` | 关闭 | 输出详细日志和逐条警告。 |
-| `-q, --quiet` | 关闭 | 只输出错误。 |
+| `-q, --quiet` | 关闭 | 省略进度和警告，构建成功后仍显示输出路径。 |
 | `--cache-dir <path>` | 系统默认 | 自定义构建缓存目录。 |
 | `--no-cache` | 关闭 | 禁用所有构建缓存。 |
 
@@ -38,20 +41,17 @@ mdpress build [source] [flags]
 
 ### 输入解析
 
-`build` 的配置加载优先级如下：
+只发布本地的一篇文稿时，可运行 `mdpress build notes.md --format html`。如果图片等资源位于文稿所在目录之外，请指定包含这些资源的书稿目录，再用 `--file` 选择文稿。单篇导出只收录选中的文件，不接受 `--config` 或 `--summary`。
 
-1. `book.yaml`
-2. `book.json`（GitBook 兼容）
-3. `SUMMARY.md`
-4. 自动扫描 `.md` 文件
+构建或预览整本书时，优先使用 `--config` 指定的配置。相对路径先在当前工作目录查找，再到所选的书稿目录查找。指定的文件不存在时，命令会报错。
 
-如果你没有提供 `[source]`，命令默认从当前目录工作。
+未指定配置文件时，mdPress 依次检查 `book.yaml`、GitBook 的配置和目录（`book.json` 或 `.gitbook.yaml`）、根目录的 `SUMMARY.md`，再检查 MkDocs 的导航（`mkdocs.yml` 或 `mkdocs.yaml`）。没有识别到项目配置或目录时，才扫描 Markdown 文件。
 
-如果当前目录是一个大型代码仓库，而不是单独的文档目录，建议不要直接在仓库根目录依赖自动发现。更稳妥的方式是：
+一个仓库中有多套文档时，把要发布的那套文档所在的目录传给命令。
 
 ```bash
 mdpress build ./docs --format html
-mdpress build --config ./docs/book.yaml ./docs --format pdf,html
+mdpress build ./my-book --file chapters/notes.md --format html
 ```
 
 ### `--format` 的行为
@@ -59,19 +59,18 @@ mdpress build --config ./docs/book.yaml ./docs --format pdf,html
 - 传入 `--format` 时，命令行值会覆盖配置文件中的 `output.formats`
 - 不传 `--format` 时，优先使用 `output.formats`
 - 如果两者都没有设置，默认构建 `pdf`
-- `--format all` 展开为 `pdf,html,site,epub`。`typst` 被有意排除：它依赖可选的 Typst CLI，且产物与 `pdf` 相同，需要时请用 `--format typst` 显式指定。
+- `--format all` 生成 `pdf,html,site,epub` 四种格式。要用 Typst 排版 PDF，请先安装 Typst，再指定 `--format typst`。
 
 ### `--output` 的行为
 
-不传 `--output` 时，文件类格式会写入项目目录（文件名取 `output.filename` 或书名），`site` 会写入项目目录下的 `_book/` —— 与 `mdpress serve` 使用相同的位置。多语言项目（含 `LANGS.md`）仍保留按语言划分的 `<lang>_site/` 目录。
+单语书的文件默认写入项目目录，以 `output.filename` 或书名命名。站点写入 `_book/`。多语言书的各格式成品写入 `_book/<语言目录>/`，各版本的入口在 `_book/index.html`。
 
 传 `--output` 时有两种用法：
 
 1. 传一个目录 —— 已存在的目录，或任何以斜杠结尾的路径
 
 ```bash
-mdpress build --output ./dist
-mdpress build --output ./dist/
+mdpress build --format html --output ./dist/
 ```
 
 文件类格式会写入该目录（例如 `./dist/<书名>.pdf`、`./dist/<书名>.html`）。`site` 的页面会直接写入该目录（就地写入，目录中已有的旧文件不会被清理）。
@@ -127,12 +126,12 @@ mdpress build --format site --output ./dist    # 生成 ./dist/index.html
 mdpress build
 mdpress build --format html
 mdpress build --format pdf,html,epub
-mdpress build --format all --output ./dist
+mdpress build --format all --output ./dist/
 mdpress build --format site --output ./dist/book
 mdpress build /path/to/book --format html
 mdpress build https://github.com/yeasy/agentic_ai_guide
-mdpress build https://github.com/yeasy/agentic_ai_guide --branch main --subdir docs
-mdpress build --config ./configs/book.yaml --verbose
+mdpress build https://github.com/yeasy/mdPress --branch main --subdir docs/manual/zh --format html
+mdpress build --format html,site --output release/manual --plan
 ```
 
 ## 构建结果
@@ -147,12 +146,11 @@ mdpress build --config ./configs/book.yaml --verbose
 
 ## 注意事项
 
-- 生成 PDF 依赖 Chrome 或 Chromium；如果系统没有浏览器，PDF 构建会失败。
+- `pdf` 格式需要 Chrome 或 Chromium。
 - Typst 输出依赖 Typst CLI；如果未安装，`--format typst` 构建会失败。
 - 构建过程中会检查章节标题编号、Markdown 链接和 Mermaid 诊断，但很多问题是警告，不一定直接终止构建。
 - 按项目原有目录构建单本书时，如果有 Markdown 文件未列入章节，标准错误会显示一个示例文件和总数。构建仍按原目录发布。在书稿目录运行 `mdpress validate --strict` 可查看详情。
 - 当项目根目录存在 `LANGS.md` 时，`build` 会按语言分别构建，并额外生成语言入口页。
-- 对远程 GitHub 仓库输入，当前实现优先使用远程仓库中的 `book.yaml`。本地传入的 `--config` 不会覆盖远程项目内的配置文件路径。
 - 对远程 GitHub 仓库输入，如果没有传 `--output`，产物会写入当前工作目录（文件为 `./<书名>.pdf` 等，站点为 `./_book/`）。
 - 对远程 GitHub 仓库输入，除非传入 `--allow-plugins`，否则不会执行远程 `book.yaml` 中声明的插件（插件是任意可执行程序）。
 - 如果同时传 `--quiet` 和 `--verbose`，当前实现以 `--quiet` 为准。
@@ -161,7 +159,7 @@ mdpress build --config ./configs/book.yaml --verbose
 
 ### 1. 为什么生成的章节比预期多？
 
-如果没有 `book.yaml` 或 `SUMMARY.md`，`build` 会递归扫描 Markdown。对代码仓库来说，这通常会把 `README.md`、`docs/`、`examples/`、测试数据等一起带进来。
+没有识别到项目配置或目录时，`build` 会扫描书稿目录下的 Markdown 文件。在仓库根目录运行，可能会把 `docs/`、`examples/` 和 `tests/` 下的文件一并收入书中。
 
 解决方式：
 

@@ -197,10 +197,15 @@ Golden 测试是基于快照的回归测试，用于验证 HTML 生成输出是�
 
 ## 文档贡献
 
-- 项目文档使用 Markdown 编写
-- `README.md` 和 `README_zh.md` 分别维护英文与中文说明
-- 新增功能需同步更新两个 README 文件中的功能列表和 CLI 命令说明
-- 架构变更需同步更新 `docs/ARCHITECTURE.md` 和 `docs/ARCHITECTURE_zh.md`
+[中文手册](docs/manual/zh/SUMMARY.md)和[英文手册](docs/manual/en/SUMMARY.md)应同步更新。操作步骤写在读者实际会用到的章节，README 和常见问答可以直接链接过去。新增命令参数时，请同步更新命令参考，在新项目中运行示例，并写清读者应看到哪个文件或界面。架构有变化时，同步更新两种语言的架构说明。
+
+在仓库根目录运行以下命令，可以检查本地链接和命令示例，并逐册检查章节文件与链接锚点。
+
+```sh
+go test ./cmd -run TestDocumented
+go run . validate --strict docs/manual/en
+go run . validate --strict docs/manual/zh
+```
 
 ## 发布清单
 

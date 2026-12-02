@@ -1,562 +1,87 @@
-# Migrating from GitBook
+# Migrating from GitBook or HonKit
 
-mdPress provides a migration tool to help you convert documentation from GitBook or HonKit to the mdPress format. This guide explains the migration process and what gets converted.
+Start in the directory containing `book.json`, `.gitbook.yaml` for a Git Sync book, or a standalone `SUMMARY.md`. To see how the original book renders, run `mdpress serve --open --output ../mdpress-preview` with a new preview directory. Press Ctrl+C to stop it. If the outline and chapters already look right, you can publish from the existing sources. Use migration when you want mdPress configuration or need to convert GitBook template tags.
 
-## Overview
+## Preview and apply the changes
 
-The mdPress migration command automatically converts:
-
-- `book.json` configuration to `book.yaml`
-- GitBook template syntax to standard Markdown and HTML
-- SUMMARY.md structure (compatible in both systems)
-- Assets and media files
-
-Plugins are **not** converted: mdPress has no equivalent for the GitBook plugin system, so
-migrate reports each plugin it found as a warning and leaves it to you.
-
-### Building Without Migrating
-
-`mdpress build` also reads a GitBook project as it is. From `book.json` it takes the title, author, description, language and version, and it honors GitBook's layout settings: `root` (the directory that holds `README.md`, `SUMMARY.md` and the chapters) and `structure.readme`, `structure.summary`, `structure.glossary` and `structure.languages` (renamed copies of those files). A `structure.summary` that names a missing file is reported as an error.
-
-## Running the Migration
-
-Use the `mdpress migrate` command to convert your GitBook documentation.
-
-### Basic Migration
-
-```bash
-mdpress migrate ./gitbook-project
+```sh
+mdpress migrate --dry-run
 ```
 
-This converts the project **in place**: `book.json` becomes `book.yaml`, and
-GitBook template tags are rewritten inside your existing Markdown files.
-There is no `--output` flag — migrate does not copy the project to a new
-directory.
+Read the report printed in the terminal. It groups the proposed changes under headings such as `Created`, `Modified`, `Skipped`, `Notes`, and `Warnings`. A dry run leaves the project untouched. To save the preview for review, redirect the command’s output to a file of your choice, for example `mdpress migrate --dry-run > ../migration-preview.txt`.
 
-`book.yaml` is written next to `book.json`. When `book.json` moves the content
-with `root` or renames the table of contents with `structure.summary`, migrate
-reads that summary and writes the chapters into `book.yaml` explicitly (paths
-relative to the project directory), so the migrated book builds the same
-chapters as before. A `root` outside the project, or a `structure.summary` that
-names a missing file, stops the migration with an error. A glossary or
-`LANGS.md` that is renamed or lives under `root` is reported as a warning: move
-it next to `book.yaml` as `GLOSSARY.md` / `LANGS.md`.
+Commit your current work or make a separate copy of the project. Once you have reviewed the proposed changes, apply them in place.
 
-> **Back up first.** Because the conversion rewrites your source files,
-> commit your work (or copy the directory) before running it, and always
-> preview with `--dry-run`.
-
-### Dry Run Mode
-
-Preview the migration without making changes:
-
-```bash
-mdpress migrate ./gitbook-project --dry-run
+```sh
+mdpress migrate
 ```
 
-Shows what would be converted, what might lose information, and what requires manual attention. No files are created in dry-run mode.
+For a project with `book.json`, the command writes `book.yaml` alongside it and keeps the JSON file. It skips an existing `book.yaml` by default and can still rewrite Markdown. Use `--force` only if you intend to replace the YAML and have saved a copy of it. Each time mdPress rewrites a Markdown file, it saves the original beside it as `<filename>.bak`, for example `setup.md.bak`. This backup covers the Markdown file it accompanies.
 
-### Verbose Output
+## What to review
 
-Get detailed information about each step of the migration:
+| Source | Result |
+| --- | --- |
+| `SUMMARY.md` and assets | mdPress reads the existing chapter list. Images stay in place and keep their original Markdown paths. |
+| `book.json` metadata | Title, author, description, language, and version carry over to `book.yaml`. When `root` or `structure.summary` relocates the outline, the converter uses it to write explicit chapter paths. Review any warnings about a renamed or relocated glossary or language list. |
+| GitBook variables | A `book.json` variable such as `"variables": {"product": "Orchid"}` becomes the key `book.product` in `book.yaml`’s `variables` map. Existing `{{ book.product }}` references in prose then expand to `Orchid`. Review custom includes, loops, and other Nunjucks expressions separately. |
+| Plugins, styles, and links | GitBook plugins and theme settings need individual review. Try built-in search on a site build, check code highlighting in a chapter, and port custom styling as needed. [Markdown extensions](markdown-extensions.md) · [Custom CSS](../themes/custom-css.md) |
 
-```bash
-mdpress migrate ./gitbook-project --verbose
-```
+## Template conversions
 
-Shows which files are being converted, what transformations are applied, and any warnings about potential issues.
-
-### Complete Migration Examples
-
-Typical migration commands:
-
-```bash
-# Preview the migration first
-mdpress migrate ./my-gitbook --dry-run
-
-# Then perform the actual migration (rewrites files in place)
-mdpress migrate ./my-gitbook
-
-# Overwrite an existing book.yaml as well
-mdpress migrate ./my-gitbook --force
-```
-
-## What Gets Converted
-
-The migration process handles several key conversion tasks.
-
-### Configuration: book.json to book.yaml
-
-GitBook `book.json`:
-
-```json
-{
-  "title": "My Documentation",
-  "description": "Complete guide",
-  "author": "John Doe",
-  "output": "docs",
-  "plugins": [
-    "search",
-    "highlight",
-    "mathjax"
-  ],
-  "pluginsConfig": {
-    "mathjax": {
-      "delimiters": ["$$", "$$"]
-    }
-  }
-}
-```
-
-Converts to mdPress `book.yaml`:
-
-```yaml
-# Generated by `mdpress migrate` from book.json
-# Review and adjust as needed.
-
-book:
-    author: John Doe
-    description: Complete guide
-    language: en
-    title: My Documentation
-output:
-    toc: true
-style:
-    theme: technical
-```
-
-Only the metadata carries over. Note what is *not* in that file:
-
-- No `chapters:` — mdPress reads your existing `SUMMARY.md` directly, so the chapter list
-  does not need to be duplicated into `book.yaml`.
-- No plugin settings. The run above prints two warnings and converts nothing:
-
-  ```text
-  Warnings:
-    ! book.json "plugins" has no direct mdpress equivalent and was not converted
-    ! GitBook plugin "mathjax" has no direct mdpress equivalent — check the mdpress plugin registry
-  ```
-
-  Syntax highlighting, math and diagrams are built into mdPress and are on by default, so
-  the `highlight`, `mathjax` and `mermaid` plugins have nothing to migrate to.
-- No search or site keys. Search is built into the `site` format and is always on; the
-  public URL of the site is `output.site_url`, which you set by hand if you need canonical
-  links and a `sitemap.xml`.
-
-Anything you add afterwards must use real mdPress keys — `mdpress validate` reports
-unrecognized ones (`⚠ Unknown config key "title" — ignored`), and a top-level `title:`
-instead of `book.title` leaves the book named "Untitled Book". See the
-[Configuration Reference](../reference/configuration.md) for the full key list.
-
-### Template Tags to Markdown
-
-GitBook template syntax like `{% hint %}` blocks is converted to Markdown
-mdPress renders natively.
-
-#### Hint Block Conversion
-
-GitBook `{% hint %}` blocks become [GFM alert callouts](markdown-extensions.md#callouts-gfm-alerts),
-which mdPress styles with an icon, label, and accent color in every format:
+This GitBook chapter warns the reader to save their changes.
 
 ```markdown
 {% hint style="warning" %}
-This is a warning message.
+Save your changes before closing the window.
 {% endhint %}
 ```
 
-Converts to:
+After conversion, the warning uses Markdown alert syntax.
 
 ```markdown
 > [!WARNING]
-> This is a warning message.
+> Save your changes before closing the window.
 ```
 
-The four GitBook styles map onto the GitHub alert types — `info` → `NOTE`,
-`success` → `TIP`, `warning` → `WARNING`, `danger` → `CAUTION` — and an
-unrecognized style falls back to `NOTE`, so no hint is ever left as raw
-template tags in the page.
+The other recognized hint styles are `info` (NOTE), `success` (TIP), and `danger` (CAUTION). A hint with an unfamiliar style becomes a NOTE.
 
-### Code Block Conversion
+In this example, the GitBook code wrapper gives a JavaScript snippet a filename.
 
-GitBook `{% code %}` blocks convert to standard fenced code blocks.
-
-#### Code Block Syntax
-
-GitBook syntax:
-
-```
+````markdown
 {% code title="example.js" %}
-function hello() {
-  console.log("Hello, world!");
-}
-{% endcode %}
-```
-
-Converts to mdPress:
-
-````markdown
 ```javascript
-// File: example.js
-function hello() {
-  console.log("Hello, world!");
-}
+console.log("Hello")
 ```
-````
-
-#### Code Block with Language
-
-GitBook:
-
-```
-{% code language="python" %}
-def hello():
-    print("Hello, world!")
 {% endcode %}
-```
-
-Converts to:
-
-````markdown
-```python
-def hello():
-    print("Hello, world!")
-```
 ````
 
-### Tab Block Conversion
+mdPress removes the outer tags and filename, leaving the JavaScript fence and its highlighting. A wrapper around plain code produces an unlabeled fence. Add the language to that fence if you want highlighting.
 
-GitBook tabs:
+Here the source has a tab for macOS instructions.
 
-```
+```markdown
 {% tabs %}
-{% tab title="JavaScript" %}
-console.log("Hello");
-{% endtab %}
-{% tab title="Python" %}
-print("Hello")
+{% tab title="macOS" %}
+Open Terminal.
 {% endtab %}
 {% endtabs %}
 ```
 
-Converts to mdPress Markdown with headings:
+Conversion turns the tab title into a level-four heading and keeps the instructions beneath it.
 
 ```markdown
-### JavaScript
-console.log("Hello");
-
-### Python
-print("Hello")
+#### macOS
+Open Terminal.
 ```
 
-## SUMMARY.md Compatibility
+## Check the migrated book
 
-SUMMARY.md has compatible syntax between GitBook and mdPress, so minimal conversion is needed.
+In a Git repository, use `git status --short` to see new files, including `book.yaml` and the backups. Open the generated YAML to check the title, variables, and chapter list. Use `git diff` to inspect the edits to tracked Markdown files. Outside Git, compare each changed chapter with its `.bak` copy.
 
-### SUMMARY.md Format
-
-Both systems support the same basic format:
-
-```markdown
-# Summary
-
-- [Introduction](README.md)
-- [Getting Started](getting-started.md)
-  - [Installation](getting-started/installation.md)
-  - [Configuration](getting-started/configuration.md)
-- [Advanced](advanced/README.md)
-  - [API Reference](advanced/api.md)
-  - [Plugins](advanced/plugins.md)
-- [FAQ](faq.md)
+```sh
+mdpress validate
+mdpress build --format html --output ../handbook.html
 ```
 
-This structure works identically in both GitBook and mdPress.
-
-### SUMMARY.md Links
-
-Both systems use relative file paths:
-
-```markdown
-- [Chapter Title](path/to/file.md)
-```
-
-mdPress automatically resolves these links, so no conversion is necessary. Link destinations are read the way CommonMark reads them:
-
-- a link title is ignored: `[Intro](intro.md "Introduction")` names `intro.md`;
-- percent-encoding is decoded and angle brackets allow spaces: `[Two](ch%202.md)` and `[Two](<ch 2.md>)` both name `ch 2.md`;
-- a `#fragment` is not part of the file name. An entry that links into a chapter already listed, as in `[Install](guide.md#install)` under `[Guide](guide.md)`, does not add that chapter a second time;
-- links to web pages (`https://…`) and anchor-only links (`#intro`) are skipped.
-
-Entries may use any list marker: `*`, `-`, `+`, or numbered `1.` / `1)`.
-
-## Asset File Handling
-
-Images, stylesheets, and other assets are copied to your mdPress project.
-
-### Asset Directory
-
-GitBook assets are copied to the mdPress assets directory:
-
-```
-gitbook-project/
-├── book.json
-└── assets/
-    ├── images/
-    └── styles/
-
-Becomes:
-
-mdpress-project/
-├── book.yaml
-└── assets/
-    ├── images/
-    └── styles/
-```
-
-### Image References
-
-Image references are automatically updated during migration:
-
-GitBook:
-```markdown
-![Screenshot](assets/screenshot.png)
-```
-
-mdPress (unchanged, still works):
-```markdown
-![Screenshot](./assets/screenshot.png)
-```
-
-## Manual Adjustments
-
-Some features require manual review or adjustment after migration.
-
-### Unsupported GitBook Features
-
-These features don't have direct equivalents in mdPress:
-
-- Advanced theme customization
-- Some GitBook-specific plugins
-- Custom JavaScript plugins
-- Complex layout configurations
-
-For these, the migration report lists a warning per item so you can work through them after
-the run. No `TODO` markers are inserted into your Markdown — the report is the whole
-record, so keep it.
-
-### Review the Plugin Warnings
-
-Plugins are never converted. Each one in `book.json` produces a line like:
-
-```text
-  ! GitBook plugin "mathjax" has no direct mdpress equivalent — check the mdpress plugin registry
-```
-
-Most of the popular ones need no replacement, because mdPress does the same thing natively
-and by default: `highlight` (syntax highlighting), `mathjax`/`katex`, `mermaid` — see
-[Markdown Extensions](./markdown-extensions.md) — and `search`, which is built into the
-`site` format. For anything left over, see [Plugins](../plugins/overview.md): mdPress
-plugins are external executables, not `book.yaml` entries.
-
-### Test Links After Migration
-
-After migration, verify that:
-
-1. All internal links work correctly
-2. Cross-chapter links resolve properly
-3. Navigation structure is correct
-4. Asset paths are correct
-
-Use the live preview server:
-
-```bash
-mdpress serve
-```
-
-Navigate through the entire documentation and check for broken links.
-
-## Migration Report
-
-The migration tool generates a report of what was converted.
-
-### Report Content
-
-The migration report includes:
-
-- Files converted
-- Conversions applied to each file
-- Warnings about potential issues
-- Features that couldn't be auto-converted
-- Summary statistics
-
-### Viewing the Report
-
-After migration, check the generated `MIGRATION_REPORT.md`:
-
-```bash
-cat MIGRATION_REPORT.md
-```
-
-The report shows:
-
-```markdown
-# Migration Report
-
-## Summary
-- Files processed: 42
-- Lines converted: 1,200+
-- Template blocks converted: 15
-- Warnings: 3
-
-## Converted Files
-- README.md: 1 hint block converted
-- getting-started.md: 2 code blocks converted
-- ...
-
-## Warnings
-- Line 45 in api.md: Complex CSS not converted
-- Line 120 in plugins.md: GitBook plugin syntax detected
-- ...
-```
-
-### Dry Run Report
-
-The dry run shows what would be converted:
-
-```bash
-mdpress migrate ./gitbook-project --dry-run --verbose
-```
-
-Output indicates:
-- Number of files that would be processed
-- Types of conversions that would be applied
-- Estimated success rate
-- Any potential data loss risks
-
-## Common Migration Issues
-
-### Template Syntax Not Found
-
-If your GitBook uses custom templates that aren't recognized:
-
-1. Check the migration report
-2. Manually convert using the patterns shown in this guide
-3. Test in the live preview
-
-### Complex CSS Not Converted
-
-Custom CSS in GitBook won't be automatically converted. Options:
-
-1. Use mdPress CSS customization
-2. Simplify the CSS to work with standard Markdown
-3. Re-create styles using mdPress theme configuration
-
-### Plugin Features Lost
-
-GitBook plugins that add functionality may not convert:
-
-1. Check if mdPress has equivalent features
-2. Use Markdown extensions instead (KaTeX, Mermaid, etc.)
-3. Manually recreate functionality if critical
-
-### Links Pointing to External GitBook
-
-If your documentation links to other GitBook projects:
-
-```markdown
-[See other docs](https://docs.example.gitbook.io)
-```
-
-These links remain unchanged but now point to external resources. Consider:
-
-1. Consolidating documentation into one project
-2. Using cross-references within mdPress instead
-3. Keeping external links if appropriate
-
-## Post-Migration Checklist
-
-After running the migration, verify:
-
-- [ ] All files migrated successfully
-- [ ] `book.yaml` configuration is complete
-- [ ] SUMMARY.md structure is correct
-- [ ] Run `mdpress serve` and preview the documentation
-- [ ] Click through major chapters and sections
-- [ ] Verify all images display correctly
-- [ ] Test internal links
-- [ ] Check code block syntax highlighting
-- [ ] Verify math equations render (if used)
-- [ ] Test search functionality
-- [ ] Build to final output formats and verify
-
-## Converting Specific Features
-
-### Tabs to Headings
-
-Convert GitBook tabs to mdPress:
-
-Instead of tabs, use H3 headings for each option:
-
-````markdown
-## Installation
-
-### Using npm
-```bash
-npm install my-package
-```
-
-### Using yarn
-```bash
-yarn add my-package
-```
-````
-
-### Callout Blocks
-
-Replace GitBook callouts with blockquotes:
-
-GitBook:
-```
-{% hint style="danger" %}
-Don't do this!
-{% endhint %}
-```
-
-mdPress:
-```markdown
-> **Danger:** Don't do this!
-```
-
-### Custom Attributes
-
-GitBook attributes like `{#custom-id}` are already supported in mdPress:
-
-```markdown
-# Chapter Title {#custom-id}
-```
-
-No conversion needed.
-
-## When to Migrate vs Rewrite
-
-Consider migrating if:
-- You have extensive documentation
-- Basic structure and content is good
-- You want to quickly switch platforms
-
-Consider rewriting if:
-- Documentation needs restructuring
-- You're significantly updating content
-- Documentation is small (50 pages or less)
-- You want to take advantage of mdPress-specific features from scratch
-
-## Getting Help
-
-If the migration doesn't produce expected results:
-
-1. Review the MIGRATION_REPORT.md
-2. Check specific sections mentioned in warnings
-3. Test individual conversions in the live preview
-4. Refer to the Writing Content guide for mdPress syntax
-5. Manually adjust specific problematic sections
-
-Migrations are typically successful, but complex GitBook projects may require minor adjustments.
+Open the HTML file and check a chapter with a converted tag, a chapter link, and an image. If you publish a website or print edition, also check that format before switching readers over. [Output formats](output-formats.md)

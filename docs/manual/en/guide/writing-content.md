@@ -1,10 +1,8 @@
 # Writing Content for mdPress
 
-mdPress uses standard Markdown for content authoring, with support for GitHub Flavored Markdown (GFM) and additional extensions. This guide covers the syntax and features available for writing your documentation.
+Write each chapter in a Markdown file. mdPress supports headings, links and images, along with GitHub Flavored Markdown (GFM) features such as tables and task lists.
 
 ## Basic Markdown Syntax
-
-Start with the fundamentals that every mdPress document supports.
 
 ### Headings
 
@@ -19,7 +17,7 @@ Use hash symbols to create headings from H1 to H6:
 ###### Heading 6
 ```
 
-Each heading automatically generates an ID for cross-references, using the same rules as GitHub (see [Heading IDs for Cross-References](#heading-ids-for-cross-references)).
+To link to a section, use its heading ID. See [Heading IDs for Cross-References](#heading-ids-for-cross-references).
 
 ### Paragraphs and Line Breaks
 
@@ -31,13 +29,9 @@ This is the first paragraph.
 This is the second paragraph.
 ```
 
-For a line break without starting a new paragraph, end a line with two spaces or a backslash:
+To start a new line in the same paragraph, end the line with two spaces or a backslash. The backslash is easier to see when copying an example.
 
 ```markdown
-Line one
-Line two
-
-Or use backslash:
 Line one\
 Line two
 ```
@@ -136,7 +130,7 @@ function hello() {
 
 ## GitHub Flavored Markdown (GFM)
 
-mdPress includes full GFM support for modern documentation needs.
+Use GFM tables for comparisons, task lists for checklists and strikethrough for deleted text.
 
 ### Tables
 
@@ -170,7 +164,7 @@ Task lists are useful for documentation about checklist features:
 
 ### Strikethrough
 
-Already mentioned in emphasis section, but critical for GFM:
+Wrap the text in two tildes on each side.
 
 ```markdown
 ~~This text is struck through~~
@@ -178,11 +172,7 @@ Already mentioned in emphasis section, but critical for GFM:
 
 ## Code Blocks with Syntax Highlighting
 
-mdPress supports syntax highlighting for over 100 programming languages using industry-standard themes.
-
-### Supported Languages
-
-Common languages include: bash, c, cpp, csharp, css, dart, elixir, elm, go, groovy, haskell, java, javascript, kotlin, lisp, lua, objective-c, perl, php, python, ruby, rust, scala, shell, sql, swift, typescript, xml, yaml, and many more.
+Add the language name after the opening backticks to color keywords, comments and other tokens. Common identifiers include `bash`, `go`, `javascript`, `python`, `sql` and `yaml`.
 
 ### Syntax Highlighting Example
 
@@ -201,10 +191,10 @@ print(f"Result: {result}")
 
 ### Line Highlighting
 
-Highlight specific lines in your code blocks:
+Use `hl_lines` to mark the lines you want readers to notice. The example highlights line 3 and lines 5 through 7. Count from the first line of code, including blank lines.
 
 ````markdown
-```javascript {3,5-7}
+```javascript {hl_lines=[3,"5-7"]}
 function process(data) {
   const trimmed = data.trim();
   const processed = transform(trimmed);  // Line 3
@@ -218,23 +208,23 @@ function process(data) {
 
 ### Themes
 
-mdPress includes multiple syntax highlighting themes. Light and dark variants are automatically applied based on user preference. Examples include: GitHub Light, GitHub Dark, Dracula, Nord, Solarized Light/Dark, and others.
+Set `style.code_theme` in `book.yaml` to choose a syntax theme, such as `github` or `dracula`. Web output also adjusts the colors for dark mode. [Dark mode](../themes/dark-mode.md)
 
 ## Images
 
-Include images in your documentation with alt text for accessibility:
+Describe the image for a reader who cannot see it. This example looks for `images/setup.png` relative to the chapter file.
 
 ```markdown
-![Alt text for image](./images/screenshot.png)
+![Setup screen with English selected](images/setup.png)
 ```
 
 ### Lazy Loading
 
-Images are automatically lazy-loaded in mdPress. The renderer defers image loading until the image is about to enter the viewport, improving page load performance.
+In web output, mdPress marks chapter images for lazy loading so the browser can defer images farther down the page.
 
 ### Image URLs
 
-Both relative and absolute URLs work:
+Use a local file for a book that must build offline. A remote image needs a connection to fetch.
 
 ```markdown
 ![Local image](./assets/diagram.svg)
@@ -275,19 +265,19 @@ Link to specific sections using heading IDs:
 
 ## Heading IDs for Cross-References
 
-Every heading automatically gets a unique ID, generated with GitHub's algorithm so that links written for GitHub or GitBook keep working:
+Within a chapter, mdPress derives each section’s anchor from the heading text.
 
 1. Convert the heading text to lowercase
 2. Keep letters and digits in any script, combining marks, `-` and `_`
 3. Replace each space with a hyphen (runs of spaces are not collapsed)
 4. Remove everything else
 
-A second heading with the same ID gets `-2`, the third `-3`, and so on.
+For repeated headings in a chapter, mdPress appends `-2` to the second ID, `-3` to the third, and so on. To link to the chapter itself, use its Markdown filename.
 
 ### Example Heading IDs
 
 ```markdown
-# Getting Started
+## Getting Started
 ```
 becomes `#getting-started`
 
@@ -307,7 +297,7 @@ You can reference these IDs from anywhere:
 [See the getting started section](#getting-started)
 ```
 
-Custom IDs can be specified in some mdPress configurations, but the auto-generated IDs work for all standard use cases.
+Give a section an explicit ID to keep its link stable if you later rename the heading. For example, `## Installation {#setup}` can always be linked as `[Install](#setup)`. [Markdown extensions](markdown-extensions.md)
 
 ## Best Practices
 
@@ -350,7 +340,7 @@ Custom IDs can be specified in some mdPress configurations, but the auto-generat
 
 ### Links Not Working
 
-Verify that relative paths use `./` prefix and correct file names. mdPress resolves paths relative to the current file location.
+Check the spelling, capitalization and path from the chapter containing the link. Both `setup.md` and `./setup.md` refer to a file beside the current chapter. Run `mdpress validate` to check chapter links and heading anchors.
 
 ### Code Highlighting Not Applied
 

@@ -62,9 +62,10 @@ var doctorCmd = &cobra.Command{
   - Whether the project can be loaded
   - Whether Markdown chapter links stay inside the build graph
 
-Pass --strict to exit with a non-zero status when any error-level check fails
-(for example a missing PDF backend or an unloadable book.yaml), which makes
-mdpress doctor usable as a CI gate. Without --strict the command always exits 0.`,
+By default, reported findings do not change the exit status. Use --strict in CI
+to fail on error-level findings, such as a missing PDF backend or an invalid
+project config. An inaccessible directory or a report that cannot be written
+causes the command to fail in either mode.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		targetDir := "."

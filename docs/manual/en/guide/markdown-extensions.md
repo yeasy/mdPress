@@ -1,30 +1,21 @@
-# Extended Markdown Features
+# Markdown Extensions
 
-mdPress extends standard Markdown with powerful features for technical documentation, including mathematical equations, diagrams, footnotes, and auto-linking. This guide covers the advanced Markdown capabilities available in mdPress.
+Write formulas, diagrams, footnotes and cross-references directly in a chapter. The examples below show the Markdown to put in your source files.
 
 ## KaTeX Mathematical Expressions
 
-Write mathematical equations using KaTeX syntax. Both inline and display modes are supported.
-
-How the formulas reach the reader depends on the format. The PDF is typeset at
-build time. So are the ePub and the portable HTML file: mdPress runs KaTeX
-during the build and ships finished formulas, so both work with no network
-connection and no scripting — which matters for e-readers, most of which run no
-JavaScript at all. The multi-page site does the same and ships the KaTeX
-stylesheet with only the font families your formulas use, so a published site
-needs no CDN for math either. A book that contains no formula carries none of
-this.
+Use LaTeX notation for formulas. mdPress typesets them during the build. HTML, site and EPUB readers can see the finished formulas without downloading a math library or running JavaScript. Chromium PDF also uses KaTeX. The Typst PDF backend handles a subset of LaTeX itself. [Output formats](output-formats.md)
 
 ### Inline Math
 
 Use single dollar signs to write inline mathematical expressions:
 
 ```markdown
-The quadratic formula is $ax^2 + bx + c = 0$.
+A quadratic equation has the form $ax^2 + bx + c = 0$, with $a \ne 0$.
 
 Einstein's famous equation is $E = mc^2$.
 
-The sum of the first $n$ natural numbers is $\frac{n(n+1)}{2}$.
+The sum of the integers from $1$ to $n$ is $\frac{n(n+1)}{2}$.
 ```
 
 ### Display Math
@@ -36,19 +27,19 @@ The Pythagorean theorem:
 
 $$a^2 + b^2 = c^2$$
 
-The formula for a circle:
+The area of a circle of radius $r$ is
 
 $$A = \pi r^2$$
 ```
 
 ### Complex Equations
 
-mdPress supports all standard KaTeX functions and symbols:
+Here are examples of an integral, a derivative and a matrix product.
 
 ```markdown
 $$\int_0^\infty e^{-x^2} dx = \frac{\sqrt{\pi}}{2}$$
 
-$$\frac{\partial f}{\partial x} = \lim_{h \to 0} \frac{f(x+h) - f(x)}{h}$$
+$$f'(x) = \lim_{h \to 0} \frac{f(x+h) - f(x)}{h}$$
 
 $$\begin{pmatrix} a & b \\ c & d \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix} = \begin{pmatrix} ax + by \\ cx + dy \end{pmatrix}$$
 ```
@@ -68,23 +59,23 @@ Create flowcharts, sequence diagrams, state diagrams, and more using Mermaid syn
 
 Visualize processes and decision trees:
 
-```markdown
-​```mermaid
+````markdown
+```mermaid
 flowchart TD
     A[Start] --> B{Decision}
     B -->|Yes| C[Process A]
     B -->|No| D[Process B]
     C --> E[End]
     D --> E
-​```
 ```
+````
 
 ### Sequence Diagrams
 
 Show interactions between systems or actors:
 
-```markdown
-​```mermaid
+````markdown
+```mermaid
 sequenceDiagram
     actor User
     User->>Browser: Click button
@@ -93,15 +84,15 @@ sequenceDiagram
     Database-->>Server: Return results
     Server-->>Browser: Send response
     Browser-->>User: Display result
-​```
 ```
+````
 
 ### State Diagrams
 
 Document state machines and workflows:
 
-```markdown
-​```mermaid
+````markdown
+```mermaid
 stateDiagram-v2
     [*] --> Idle
     Idle --> Loading: User clicks
@@ -109,15 +100,15 @@ stateDiagram-v2
     Ready --> Processing: Start button
     Processing --> Done: Complete
     Done --> [*]
-​```
 ```
+````
 
 ### Class Diagrams
 
 Model object-oriented systems:
 
-```markdown
-​```mermaid
+````markdown
+```mermaid
 classDiagram
     class Animal {
         -String name
@@ -128,15 +119,15 @@ classDiagram
         +void bark()
     }
     Animal <|-- Dog
-​```
 ```
+````
 
 ### Gantt Charts
 
 Plan projects with timeline visualization:
 
-```markdown
-​```mermaid
+````markdown
+```mermaid
 gantt
     title Project Timeline
     section Design
@@ -147,39 +138,26 @@ gantt
     Backend :d4, 2026-03-20, 25d
     section Testing
     QA :d5, after d3, 10d
-​```
 ```
+````
 
 ### Pie Charts
 
 Display data distribution:
 
-```markdown
-​```mermaid
+````markdown
+```mermaid
 pie title Browser Market Share
     "Chrome" : 65
     "Firefox" : 15
     "Safari" : 15
     "Others" : 5
-​```
 ```
+````
 
 ### How Diagrams Are Drawn
 
-mdPress draws Mermaid diagrams to SVG at build time and embeds them in the
-output, like PlantUML diagrams: the PDF, the portable HTML, the site, the ePub
-and the Typst PDF all carry the finished picture. Nothing is loaded from a CDN
-to show a diagram, the PDF does not wait for a script before printing, and an
-ePub shows the diagram even though reading systems run no JavaScript.
-
-Drawing happens in headless Chrome — the browser the PDF is printed with —
-using the Mermaid release bundled into mdPress (11.16.0, the same file the
-client-side fallback would load), with the network blocked. Mermaid runs with
-its `strict` security level and draws labels as SVG text, and every diagram is
-sanitized before it is inlined. The output is reproducible: the same source
-gives the same SVG on every build. Rendered diagrams are cached in the mdPress
-cache directory (`mermaid/`), so an unchanged diagram costs nothing on the next
-build or `mdpress serve` reload.
+mdPress uses Chrome or Chromium and its bundled copy of Mermaid to draw supported diagrams as SVG during the build. These diagrams can be read offline in a site, single-file HTML, EPUB or PDF. The browser renders each diagram with network access blocked. mdPress caches the resulting SVG and reuses it when the diagram source is unchanged.
 
 Diagram types drawn at build time: flowchart (`graph`), sequence, class,
 state, entity-relationship, Gantt, pie, git graph, mind map, timeline,
@@ -187,9 +165,7 @@ quadrant, XY chart, Sankey, block, kanban, architecture, packet, requirement,
 C4 and radar. In dark mode a diagram sits on a white card, the colors it was
 drawn with.
 
-A few cases are left to the reader's browser, which draws them with Mermaid
-from the jsDelivr CDN (version-pinned and integrity-checked) as before; the
-ePub shows their source:
+When mdPress cannot embed a diagram, HTML and site output can load Mermaid from the jsDelivr CDN to draw it in the reader’s browser. The EPUB shows the diagram source in these cases.
 
 - **No Chrome.** When Chrome or Chromium is not installed or cannot start, no
   diagram is drawn at build time and the build says so once. Install Chrome
@@ -203,16 +179,14 @@ ePub shows their source:
 
 ## PlantUML Diagrams
 
-mdPress renders ```plantuml blocks to SVG at build time, so the diagram is part
-of the output itself — in the PDF, the portable HTML, the site, the ePub and the
-Typst PDF alike — with no JavaScript in the reader's browser.
+Label a fenced code block `plantuml` to draw a diagram. With a renderer available, mdPress embeds the resulting SVG in the site, single-file HTML, EPUB and both PDF outputs.
 
-```markdown
-​```plantuml
+````markdown
+```plantuml
 Alice -> Bob: Request
 Bob --> Alice: Response
-​```
 ```
+````
 
 The `@startuml` / `@enduml` markers are optional; mdPress adds them when they are
 missing. The bundled standard library (`!include <C4/C4_Container>`) and
@@ -275,8 +249,7 @@ inlined SVG before it reaches the book.
 
 ## Callouts (GFM Alerts)
 
-mdPress renders GitHub-flavored alert blockquotes as styled callout boxes in
-every output format — site, portable HTML, PDF, and ePub:
+Begin a blockquote with one of the five GitHub alert markers. In the site, single-file HTML, Chromium PDF and EPUB, each type has its own styling.
 
 ```markdown
 > [!NOTE]
@@ -320,10 +293,7 @@ Another sentence with a different footnote[^2].
 
 ### Footnote Features
 
-- Footnotes are automatically numbered
-- Readers can click footnote references to jump to the footnote
-- Footnotes appear at the end of the document
-- Use meaningful labels for complex documents with many footnotes
+In the site and single-file HTML, footnotes are numbered within each chapter and collected at its end. A reader can follow a reference to the note and back to the text. Put the reference and its definition in the same Markdown file.
 
 ### Complex Footnote Content
 
@@ -341,21 +311,16 @@ The algorithm[^algo] is well-documented.
 
 ## Custom Heading IDs
 
-While mdPress auto-generates heading IDs, you can specify custom IDs for special cases:
+Give a section an explicit ID if its title may change. The link below will continue to work when you rename the heading and keep `{#setup}` in place.
 
 ```markdown
-# My Heading {#custom-id}
+## Installing the tools {#setup}
 
-Some content here.
+Install the command-line tool for your operating system.
 
-[Jump back](#custom-id)
+[Back to installation](#setup)
 ```
 
-Custom IDs are useful when:
-- You change heading text but want stable links
-- You need specific URL structure
-- You're migrating from another documentation system
-- You want short, memorable IDs
 
 ## Glossary Terms Auto-Linking
 
@@ -419,20 +384,20 @@ Link between documents using relative paths and fragment identifiers:
 
 ### Cross-Reference Best Practices
 
-- Use relative paths starting with `./` or `../`
-- Include fragment identifiers when linking to sections
-- Test links in the live preview to ensure they work
-- Avoid broken links in your final build
+- A relative path is resolved from the chapter containing the link. Both `setup.md` and `./setup.md` link to a file beside the current chapter.
+- Use `file.md#heading-id` to link to a section in another chapter. Run `mdpress validate` to catch a missing target before publishing.
 
-### Programmatic References
+### Numbered section references
 
-In complex documentation, you might reference sections programmatically:
+To show a section number in a reference, give the heading an ID and use `{{ref:ID}}` in the text. The following example produces a clickable section number in the web edition. The number follows the section’s place in the book.
 
 ```markdown
-See [Section {{section-number}}](./reference.md) for details.
-```
+## Installing the tools {#install-tools}
 
-(Note: This example shows the concept; actual implementation depends on your mdPress configuration.)
+Download the tools for your operating system.
+
+See {{ref:install-tools}} for the installation steps.
+```
 
 ## Advanced Features
 
@@ -440,28 +405,28 @@ See [Section {{section-number}}](./reference.md) for details.
 
 You can combine multiple extensions in sophisticated documentation:
 
-```markdown
+````markdown
 ## Algorithm Analysis {#algorithm-analysis}
 
 The time complexity is $O(n \log n)$. See the flowchart[^1] below:
 
-​```mermaid
+```mermaid
 flowchart LR
     A[Input] --> B[Sort]
     B --> C[Output]
-​```
+```
 
 [^1]: This diagram uses the merge sort approach.
-```
+````
 
 ### Escaping Special Characters
 
-When you need literal dollar signs or other special characters:
+To print a dollar sign or a backtick literally, put a backslash before it.
 
 ```markdown
-The price is \$50, not $50 as a formula.
+The print edition costs \$50.
 
-Escape backticks: \`literal backticks\`
+The character \` starts an inline code span.
 ```
 
 ## Troubleshooting
@@ -485,7 +450,7 @@ Test: $x + y = z$
 ### Footnote Issues
 
 - Ensure footnote labels match between reference and definition
-- Footnote definitions can go anywhere after the reference
+- Put the definition in the same chapter as the reference
 - Keep label names concise and meaningful
 
 ### Custom IDs Conflicting

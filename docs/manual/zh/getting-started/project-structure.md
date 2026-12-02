@@ -1,276 +1,56 @@
 # 项目结构
 
-理解 mdPress 项目布局有助于你有效地组织内容并使用所有可用功能。
+一篇 Markdown 就能单独发布。写到好几章时，把章节、图片和用到的文件放进同一个书稿文件夹。如果书稿只占仓库的一部分，把这个文件夹传给 mdPress 即可。
 
-## 目录结构
+## 从一个文件夹开始
 
-典型的 mdPress 项目看起来像这样：
-
-```
-my-documentation/
-├── book.yaml                # 配置文件（可选）
-├── README.md                # 登陆页 / 介绍
-├── SUMMARY.md               # 目录结构
-├── GLOSSARY.md              # 术语定义（可选）
-├── LANGS.md                 # 多语言支持（可选）
-├── static/                  # 原样复制到站点根目录（可选）
-│   ├── CNAME
-│   └── .nojekyll
-├── assets/                  # 图像、图表、文件
-│   ├── images/
-│   │   ├── logo.png
-│   │   └── diagram.svg
-│   ├── diagrams/
-│   └── downloads/
-└── chapters/                # 按目录组织的内容
-    ├── getting-started/
-    │   ├── installation.md
-    │   └── configuration.md
-    ├── guide/
-    │   ├── basic-usage.md
-    │   └── advanced-tips.md
-    └── reference/
-        └── api.md
+```text
+handbook/
+├── README.md
+├── chapters/
+│   ├── setup.md
+│   └── first-day.md
+└── images/
+    └── workstation.png
 ```
 
-## 核心文件
+在 `handbook/` 的上一级目录运行 `mdpress serve handbook`，然后打开终端显示的网址。没有配置文件和章节目录时，mdPress 会自动查找 Markdown。如果书稿顶层有 `README.md`，它会排在第一章。
 
-### README.md
+如果只想把其中一章发给同事，可以运行 `mdpress build handbook/chapters/setup.md --format html`。终端会显示生成文件的位置。
 
-用户首次访问你的文档时显示的登陆页：
+## 安排章节顺序
 
-```markdown
-# 项目标题
-
-介绍文本、概览和导航指南。
-
-## 关键部分
-
-- [快速开始](chapters/getting-started.md)
-- [用户指南](chapters/guide/index.md)
-```
-
-mdPress 在扫描书籍内容时会跳过顶层的 README.md（将其视为项目文档，而非书籍章节）。如需将其包含在书籍中，请在 SUMMARY.md 中显式列出。
-
-### SUMMARY.md
-
-定义目录和章节结构。这是最重要的文件：
+在顶层 README 旁边新建 `SUMMARY.md`，写下读者看到的章节标题和顺序。上面的书稿可以这样编排：
 
 ```markdown
 # 目录
 
-- [介绍](README.md)
-- [第1章](chapter1.md)
-- [第2章](chapter2.md)
-  - [部分 2.1](chapter2/section1.md)
-  - [部分 2.2](chapter2/section2.md)
-- [附录](appendix.md)
+- [欢迎加入](README.md)
+- [准备工作环境](chapters/setup.md)
+- [入职第一天](chapters/first-day.md)
 ```
 
-格式规则：
-- 以 `-` 开头的每一行是一个章节条目
-- 缩进创建嵌套（深度无限制）
-- 链接格式：`[显示文本](file_path.md)`
-- 路径相对于项目根目录
+将条目缩进一层，便可把它编为上一章的小节。文件路径从目录文件所在的文件夹算起。如果项目已经在 `book.yaml` 的 `chapters` 中列出了章节，直接修改那份列表即可。设置书名、作者和主题见[配置说明](configuration.md)。
 
-## 配置文件（可选）
+## 引用章节和图片
 
-为高级设置创建 `book.yaml`：
-
-```yaml
-book:
-  title: 我的文档
-  author: 作者名字
-  description: 简短描述
-
-style:
-  theme: technical
-```
-
-mdPress 也接受 `book.json`（用于 GitBook 兼容）。如果没有配置文件，mdPress 使用合理的默认值（零配置模式）。
-
-## 资源目录
-
-在 `assets/` 中存储媒体和可下载文件：
-
-```
-assets/
-├── images/          # PNG、JPG、SVG、GIF
-├── diagrams/        # Mermaid 源码或预渲染图片
-└── downloads/       # 可附加的文件
-```
-
-在 Markdown 中引用资源：
+正文中的相对路径从当前 Markdown 文件算起。例如，在 `chapters/setup.md` 里，下一章和它同级，图片目录则在上一级：
 
 ```markdown
-![我的图像](assets/images/screenshot.png)
+![配置完成的工作台](../images/workstation.png)
 
-[下载 PDF](assets/downloads/guide.pdf)
+接下来请阅读[入职第一天](first-day.md)。
 ```
 
-mdPress 自动处理图像并为网页输出优化它们。
+要链接到某一节，可以在章节路径后加上标题的锚点。发布前，在书稿目录运行 `mdpress validate --strict`，可以查出缺失的章节、图片或失效的章节链接。
 
-## `static/` 目录
+## 按需添加文件
 
-`static/` 里的所有内容都会被原样复制到 `site` 输出的根目录，保留文件名和子目录结构。用它来
-携带 mdPress 不会生成的文件（如 `CNAME`、`_headers`），或覆盖某个已生成的文件 —— mdPress 每次
-构建站点都会生成 `.nojekyll` 和 `robots.txt`，`static/` 中同名文件会替换掉生成的版本：
+| 文件或目录 | 什么时候需要 |
+| --- | --- |
+| `book.yaml` | 要设置书名、作者、主题，或明确列出章节时使用。见[配置说明](configuration.md)。 |
+| `GLOSSARY.md` | 给书中的术语加释义。每个术语用二级标题，下面写一段解释。见 [Markdown 扩展](../guide/markdown-extensions.md)。 |
+| `LANGS.md` | 同时发布几种语言的版本。把各版书稿分别放进 `en/`、`zh/` 等文件夹。见[多语言图书](../guide/multi-language.md)。 |
+| `static/` | 随网站发布额外文件。例如用 `static/CNAME` 设置自定义域名，用 `static/downloads/form.pdf` 提供表单下载。发布后的对应路径是 `CNAME` 和 `downloads/form.pdf`。 |
 
-```
-static/
-├── CNAME          -> _book/CNAME
-├── .nojekyll      -> _book/.nojekyll      （替换掉自动生成的那个）
-└── robots.txt     -> _book/robots.txt     （替换掉自动生成的那个）
-```
-
-不要改为手工把这类文件放进 `_book/`。构建会原子地替换那个目录，你放进去的东西会被下一次
-运行销毁。
-
-## 可选特殊文件
-
-### GLOSSARY.md
-
-定义整个文档中使用的术语：
-
-```markdown
-# 词汇表
-
-## API
-应用程序编程接口。定义软件组件如何通信。
-
-## CLI
-命令行界面。基于文本的用户界面。
-
-## REST
-表述性状态转移。API 架构风格。
-```
-
-当 GLOSSARY.md 中的术语出现在内容中时，它们会链接到定义。
-
-### LANGS.md
-
-支持多种语言（用于文档翻译）：
-
-```markdown
-# 语言
-
-- [English](.)
-- [Español](es/)
-- [Français](fr/)
-```
-
-这创建了一个语言切换器。每种语言都有自己的子目录：
-
-```
-documentation/
-├── README.md              # 英文
-├── SUMMARY.md
-├── es/
-│   ├── README.md          # 西班牙文
-│   └── SUMMARY.md
-└── fr/
-    ├── README.md          # 法文
-    └── SUMMARY.md
-```
-
-## 章节组织
-
-在嵌套目录中组织章节以清晰表达：
-
-```
-chapters/
-├── 01-getting-started/
-│   ├── index.md
-│   ├── installation.md
-│   └── first-project.md
-├── 02-user-guide/
-│   ├── index.md
-│   ├── basic-concepts.md
-│   ├── workflows/
-│   │   ├── workflow-a.md
-│   │   └── workflow-b.md
-│   └── best-practices.md
-└── 03-reference/
-    ├── api.md
-    └── cli.md
-```
-
-在 SUMMARY.md 中引用：
-
-```markdown
-- [快速开始](chapters/01-getting-started/index.md)
-  - [安装](chapters/01-getting-started/installation.md)
-  - [第一个项目](chapters/01-getting-started/first-project.md)
-- [用户指南](chapters/02-user-guide/index.md)
-  - [基本概念](chapters/02-user-guide/basic-concepts.md)
-  - [工作流](chapters/02-user-guide/workflows/index.md)
-    - [工作流 A](chapters/02-user-guide/workflows/workflow-a.md)
-```
-
-## 零配置自动发现
-
-mdPress 可以在没有任何配置的情况下运行：
-
-1. 将 Markdown 文件放在你的项目中
-2. 使用你的结构创建 SUMMARY.md
-3. 运行 `mdpress serve` 或 `mdpress build`
-
-mdPress 自动：
-- 将 README.md 作为登陆页
-- 解析 SUMMARY.md 结构
-- 在标准位置发现资源
-- 应用默认样式和格式化
-
-你仅在自定义默认行为时才需要配置文件。
-
-## 最佳实践
-
-### 文件命名
-
-使用清晰、小写的文件名和连字符：
-
-```
-好的：  installation.md, getting-started.md, api-reference.md
-不好的：Installation.md, Getting Started.md, API_REFERENCE.MD
-```
-
-### 目录深度
-
-保持嵌套合理（通常 3 层）：
-
-```
-✓ chapters/section/subsection/page.md
-✗ chapters/a/b/c/d/e/f/page.md （太深）
-```
-
-### 资源组织
-
-分组相似的资源：
-
-```
-assets/
-├── images/           # 所有图像
-├── icons/            # UI 图标
-├── screenshots/      # 应用截图
-└── downloads/        # 可附加的文件
-```
-
-### 交叉引用
-
-在章节之间链接：
-
-```markdown
-另请参阅：[安装指南](installation.md)
-
-或使用完整路径：[配置](../getting-started/configuration.md)
-```
-
-### 部分锚点
-
-链接到特定标题：
-
-```markdown
-[跳至 API 参考](#api-reference)
-
-或者：[跳至另一个章节](#installation)
-```
+请把书稿和资源文件保存在项目中。默认生成的网站位于 `_book/`，下次构建站点时会替换这个目录。

@@ -6,14 +6,14 @@
 
 | 标志 | 默认值 | 用途 |
 | --- | --- | --- |
-| `--config <path>` | `book.yaml` | 本地项目的配置文件。 |
+| `--config <path>` | `book.yaml` | 项目配置文件。 |
 | `--cache-dir <path>` | OS 默认 | 覆盖缓存目录。 |
 | `--no-cache` | off | 禁用运行时缓存。 |
 | `-v, --verbose` | off | 显示详细日志。 |
-| `-q, --quiet` | off | 仅打印错误。 |
+| `-q, --quiet` | 关闭 | 省略进度和警告，`build` 等命令仍显示结果。 |
 | `--version` | - | 打印版本号。 |
 
-`--config` 用于本地项目。当你传入 GitHub URL 作为源时，mdPress 使用抓取到的仓库内部的配置文件。
+构建或预览整本书时，优先使用 `--config` 指定的配置。相对路径先在当前工作目录查找，再到所选的书稿目录查找。指定的文件不存在时，命令会报错。
 
 ## 核心命令
 
@@ -23,17 +23,18 @@
 mdpress build [source] [flags]
 ```
 
-从当前目录、本地目录或 GitHub URL 构建文档。
+从当前目录、其他本地目录或 GitHub 仓库构建整本书。只发布一篇 Markdown 文稿，可运行 `mdpress build notes.md --format html`。
 
 主要标志：
 
-- `-f, --format` 接受逗号分隔的格式，例如 `pdf,html,epub`，或 `all`。
+- `-f, --format` 可接受多种格式，以逗号分隔。`--format all` 生成 `pdf,html,site,epub` 四种格式。要用 Typst 排版 PDF，请先安装 Typst，再指定 `--format typst`。 省略时使用 `output.formats`，未配置时默认生成 `pdf`。
+- `--file` 可指定本地书稿目录中的一篇文稿，例如 `mdpress build ./my-book --file chapters/notes.md --format html`。书稿目录可包含共用的图片等资源。单篇导出不接受 `--config` 或 `--summary`。
 - `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
 - `-o, --output` 设置输出目标：已存在的目录（或以斜杠结尾的路径）会接收各格式文件，站点页面直接写入该目录；其他路径作为文件名基名（`manual.pdf`、`manual.html`、`manual_site/`）。当 `site` 是唯一请求的格式时，该路径会被原样当作站点目录（`--format site -o ./dist` 生成 `dist/index.html`）。不传 `--output` 时，站点格式输出到项目目录下的 `_book/`。
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
-- `--allow-plugins` 执行远程项目 `book.yaml` 中声明的插件（插件是任意可执行程序，默认跳过；本地项目始终执行插件）。
+- `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件。
 
 中断构建（Ctrl+C）会在下一个阶段边界停止，并以状态码 130 退出。已经完成的格式会被保留并列出；被中断的构建只写了一部分的文件会被删除。
 
@@ -49,10 +50,10 @@ mdpress serve [source] [flags]
 
 主要标志：
 
-- `--host` 设置监听地址。
-- `--port` 设置监听端口。
+- `--host` 指定监听地址，默认是 `127.0.0.1`。使用反向代理时，可用 `--allowed-host` 添加主机名。
+- `--port` 指定端口。省略时从 `9000` 开始寻找可用端口。
 - `-o, --output` 设置预览输出目录（默认 `_book/`）。
-- `--open` 自动打开浏览器。
+- `--open` 自动打开浏览器。加上 `--edit` 可在预览页编辑本地书稿，编辑时须监听回环地址，不能同时指定 `--allowed-host`。按 Ctrl+C 停止预览。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
 - `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
@@ -64,15 +65,15 @@ mdpress serve [source] [flags]
 mdpress init [directory] [-i]
 ```
 
-扫描 Markdown 文件并生成 `book.yaml`。使用 `-i, --interactive` 可交互式回答标题、作者、语言和主题的提示。
+为已有 Markdown 文件生成 `book.yaml`。在空目录运行时，还会创建示例章节。加上 `-i, --interactive` 可依次设置书名、作者、语言和主题。
 
 ### `quickstart`
 
 ```bash
-mdpress quickstart [directory] [--lang en-US|zh-CN] [--force]
+mdpress quickstart [directory] [--lang en-US|zh-CN] [--blank] [--force]
 ```
 
-创建一个示例项目。用 `--lang zh-CN` 创建中文样书，默认语言为英语（`en-US`）。`--force` 允许在非空目录中生成脚手架（已有文件绝不会被覆盖）。
+在 `my-book` 或指定目录创建示例书。用 `--lang zh-CN` 生成中文内容，默认语言为英语。指定 `--blank` 可从单章书稿 `chapter.md` 开始写。`--force` 允许使用非空目录，如果要创建的书稿文件已存在，命令会停止。
 
 ### `validate`
 

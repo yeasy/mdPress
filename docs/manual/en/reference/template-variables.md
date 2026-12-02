@@ -2,6 +2,8 @@
 
 Header and footer strings in `style.header` / `style.footer` support a small set of placeholder tokens. They are replaced during PDF rendering; everything else in the string is treated as literal text (HTML-escaped for safety).
 
+To insert values into chapter text, see [Markdown variables](configuration.md#variables).
+
 ## Token Reference
 
 | Token | Replaced with | Example output |

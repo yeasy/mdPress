@@ -11,6 +11,7 @@
 
 ## 用户指南
 
+* [在 Mac 上编辑和导出书稿](guide/desktop.md)
 * [编写内容](guide/writing-content.md)
 * [Markdown 扩展](guide/markdown-extensions.md)
 * [输出格式](guide/output-formats.md)
@@ -41,12 +42,12 @@
 
 ## 故障排除
 
-* [常见问题](troubleshooting/common-issues.md)
+* [故障排查](troubleshooting/common-issues.md)
 * [环境检查](troubleshooting/doctor.md)
-* [FAQ](troubleshooting/faq.md)
+* [常见问答](troubleshooting/faq.md)
 
 ## 参考手册
 
 * [CLI 命令参考](reference/cli-commands.md)
 * [配置参考](reference/configuration.md)
-* [模板变量](reference/template-variables.md)
+* [PDF 页眉页脚占位符](reference/template-variables.md)
