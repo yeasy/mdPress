@@ -41,6 +41,10 @@ func TestEditOutlineKeepsYAMLAndSummaryPositions(t *testing.T) {
 				if err := os.Chmod(path, 0o640); err != nil {
 					t.Fatal(err)
 				}
+				initial, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
 				cfg, err := Discover(t.Context(), dir)
 				if err != nil {
 					t.Fatal(err)
@@ -77,7 +81,7 @@ func TestEditOutlineKeepsYAMLAndSummaryPositions(t *testing.T) {
 					}
 				}
 				info, err := os.Stat(path)
-				if err != nil || info.Mode().Perm() != 0o640 {
+				if err != nil || info.Mode().Perm() != initial.Mode().Perm() {
 					t.Fatalf("mode changed: %v %v", info, err)
 				}
 				cfg, err = Discover(t.Context(), dir)
