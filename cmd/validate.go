@@ -163,7 +163,9 @@ func (v *validationRun) checkConfiguredContent(ctx context.Context, cfg *config.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	v.checkOrphanFiles(cfg)
+	if !cfg.IsSingleFileExport() {
+		v.checkOrphanFiles(cfg)
+	}
 	return ctx.Err()
 }
 

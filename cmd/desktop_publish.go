@@ -12,11 +12,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/server"
 )
 
 var desktopPublishCmd = &cobra.Command{
-	Use:    "desktop-publish <folder> <check|preview-add|apply-add|preview-move>",
+	Use:    "desktop-publish <folder> <check|preflight|preview-add|apply-add|preview-move|apply-move|undo-move>",
 	Hidden: true,
 	Args:   cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -31,6 +32,16 @@ type desktopPublishReport struct {
 	ContentFolder string                  `json:"contentFolder,omitempty"`
 }
 
+type desktopExportRequest struct {
+	File string `json:"file,omitempty"`
+	PDF  bool   `json:"pdf"`
+}
+
+type desktopExportReport struct {
+	Issues          []server.PublishIssue `json:"issues"`
+	PDFNeedsBrowser bool                  `json:"pdfNeedsBrowser"`
+}
+
 func runDesktopPublish(ctx context.Context, directory, operation string, input io.Reader, output io.Writer) error {
 	request := projectRequest{Source: directory, LocalOnly: true}
 	proj, err := openProject(request, slog.Default())
@@ -41,6 +52,22 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 	proj.Dir, err = filepath.EvalSymlinks(proj.Dir)
 	if err != nil {
 		return err
+	}
+	if operation == "undo-move" {
+		return undoManuscriptMove(ctx, proj.Dir, input)
+	}
+	var export desktopExportRequest
+	if operation == "preflight" {
+		if err := decodeDesktopPublishRequest(input, &export); err != nil {
+			return err
+		}
+		if export.File != "" {
+			cfg, err := config.ExportFile(proj.Dir, export.File)
+			if err != nil {
+				return err
+			}
+			return encodeDesktopExportPreflight(ctx, proj.Dir, "", cfg, export, output)
+		}
 	}
 	configPath, _ := proj.configLocation()
 	if projectRelativePath(proj.Dir, proj.Dir, configPath) == "" {
@@ -62,6 +89,8 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 	outlinePath := projectRelativePath(proj.Dir, proj.Dir, cfg.OutlineFile)
 	encoder := json.NewEncoder(output)
 	switch operation {
+	case "preflight":
+		return encodeDesktopExportPreflight(ctx, proj.Dir, configPath, cfg, export, output)
 	case "check":
 		report, err := readDesktopPublishReport(ctx, proj.Dir, configPath, outlinePath, cfg)
 		if err != nil {
@@ -90,7 +119,7 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 			return errors.New("review the outline change before applying it")
 		}
 		return config.AddOutlineChapter(cfg, cfg.OutlineFile, addition)
-	case "preview-move":
+	case "preview-move", "apply-move":
 		var move manuscriptMoveRequest
 		if err := decodeDesktopPublishRequest(input, &move); err != nil {
 			return err
@@ -99,19 +128,42 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 		if err != nil {
 			return err
 		}
-		return encoder.Encode(preview)
+		if operation == "preview-move" {
+			return encoder.Encode(preview)
+		}
+		if move.Digest == "" || move.Digest != preview.Digest {
+			return errors.New("the move has changed; preview it again before applying")
+		}
+		undo, err := applyManuscriptMove(ctx, proj.Dir, preview)
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(undo)
 	default:
 		return errors.New("choose a desktop publishing operation")
 	}
 }
 
+func encodeDesktopExportPreflight(ctx context.Context, root, configPath string, cfg *config.BookConfig, request desktopExportRequest, out io.Writer) error {
+	issues, err := readDesktopPublishIssues(ctx, root, configPath, "", cfg)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(desktopExportReport{
+		Issues: issues, PDFNeedsBrowser: request.PDF && pdf.CheckChromiumAvailable() != nil,
+	})
+}
+
 func decodeDesktopPublishRequest(input io.Reader, request any) error {
-	const limit = 64 << 10
+	return decodeDesktopPublishRequestSize(input, request, 64<<10)
+}
+
+func decodeDesktopPublishRequestSize(input io.Reader, request any, limit int64) error {
 	data, err := io.ReadAll(io.LimitReader(input, limit+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > limit {
+	if int64(len(data)) > limit {
 		return errors.New("desktop publishing request is too large")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -124,6 +176,24 @@ func decodeDesktopPublishRequest(input io.Reader, request any) error {
 }
 
 func readDesktopPublishReport(ctx context.Context, root, configPath, outlinePath string, cfg *config.BookConfig) (*desktopPublishReport, error) {
+	issues, err := readDesktopPublishIssues(ctx, root, configPath, outlinePath, cfg)
+	if err != nil {
+		return nil, err
+	}
+	report := &desktopPublishReport{Issues: issues, ContentFolder: projectRelativePath(root, root, cfg.BaseDir())}
+	if outlinePath != "" {
+		outline, err := config.ReadEditableOutline(cfg, cfg.OutlineFile)
+		if err != nil {
+			report.OutlineError = err.Error()
+		} else {
+			outline.Source = outlinePath
+			report.Outline = outline
+		}
+	}
+	return report, ctx.Err()
+}
+
+func readDesktopPublishIssues(ctx context.Context, root, configPath, outlinePath string, cfg *config.BookConfig) ([]server.PublishIssue, error) {
 	issues, err := collectPublishIssues(ctx, cfg, configPath)
 	if err != nil {
 		return nil, err
@@ -143,17 +213,7 @@ func readDesktopPublishReport(ctx context.Context, root, configPath, outlinePath
 			issue.OutlineSource = outlinePath
 		}
 	}
-	report := &desktopPublishReport{Issues: issues, ContentFolder: projectRelativePath(root, root, cfg.BaseDir())}
-	if outlinePath != "" {
-		outline, err := config.ReadEditableOutline(cfg, cfg.OutlineFile)
-		if err != nil {
-			report.OutlineError = err.Error()
-		} else {
-			outline.Source = outlinePath
-			report.Outline = outline
-		}
-	}
-	return report, ctx.Err()
+	return issues, ctx.Err()
 }
 
 func projectRelativePath(root, base, file string) string {

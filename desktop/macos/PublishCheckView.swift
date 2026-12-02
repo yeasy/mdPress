@@ -18,19 +18,27 @@ enum PublishTool: String, Identifiable {
 struct PublishCheckView: View {
     let project: URL
     let mode: PublishTool
+    let selectedIssue: PublishIssueLocation?
     let openSource: (String, Int?) -> Void
     let outlineChanged: () -> Void
+    let moveChanged: (Data?, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: Session
 
-    init(project: URL, executable: URL, mode: PublishTool, openSource: @escaping (String, Int?) -> Void,
-         outlineChanged: @escaping () -> Void) {
+    init(project: URL, executable: URL, mode: PublishTool, selectedIssue: PublishIssueLocation?, lastFileMove: Data?,
+         requestedMoveSource: String?,
+         openSource: @escaping (String, Int?) -> Void, outlineChanged: @escaping () -> Void,
+         moveChanged: @escaping (Data?, String) -> Void, mutationState: @escaping (Bool) -> Void) {
         self.project = project
         self.mode = mode
+        self.selectedIssue = selectedIssue
         self.openSource = openSource
         self.outlineChanged = outlineChanged
-        _session = StateObject(wrappedValue: Session(project: project, executable: executable))
+        self.moveChanged = moveChanged
+        _session = StateObject(wrappedValue: Session(project: project, executable: executable,
+                                                    lastFileMove: lastFileMove, requestedMoveSource: requestedMoveSource,
+                                                    mutationState: mutationState))
     }
 
     var body: some View {
@@ -50,11 +58,16 @@ struct PublishCheckView: View {
                 ProgressView(activity.title)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        content
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            content
+                        }
+                        .padding(20)
                     }
-                    .padding(20)
+                    .onAppear {
+                        if selectedIssue != nil { scroll.scrollTo(selectedIssue, anchor: .center) }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -66,7 +79,7 @@ struct PublishCheckView: View {
         .frame(width: 660, height: 515)
         .onAppear { session.refresh() }
         .onDisappear { session.cancel() }
-        .interactiveDismissDisabled(session.activity == .applying)
+        .interactiveDismissDisabled(session.isMutating)
     }
 
     private var header: some View {
@@ -79,6 +92,11 @@ struct PublishCheckView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if mode == .check {
+                    Text(words("Checks the saved files in this project.", "检查此项目中已保存的文件。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             if session.draft == nil && !session.plansMove {
@@ -89,7 +107,7 @@ struct PublishCheckView: View {
             }
             Button(words("Done", "完成")) { dismiss() }
                 .keyboardShortcut(.cancelAction)
-                .disabled(session.activity == .applying)
+                .disabled(session.isMutating)
         }
         .padding(16)
     }
@@ -140,15 +158,19 @@ struct PublishCheckView: View {
                 .accessibilityAddTraits(.isHeader)
             ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
                 issueRow(issue, report: report)
+                    .id(issue.location)
             }
         }
     }
 
     private func issueRow(_ issue: PublishReport.Issue, report: PublishReport) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(issue.message)
+            Text(issue.summary)
                 .font(.body.weight(.medium))
                 .textSelection(.enabled)
+            if let target = issue.target, target != issue.file {
+                Text(target).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            }
             if let advice = advice(for: issue.kind) {
                 Text(advice)
                     .font(.callout)
@@ -164,16 +186,32 @@ struct PublishCheckView: View {
                     Button(words("Review Addition…", "预览加入目录…")) { session.choose(chapter) }
                 }
             }
+            DisclosureGroup(words("Technical Details", "技术详情")) {
+                Text(issue.message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if let selectedIssue, issue.location == selectedIssue {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.6))
+            }
+        }
     }
 
     @ViewBuilder
     private func organization(_ report: PublishReport) -> some View {
         Button(action: session.chooseMove) {
-            Label(words("Preview Move or Rename…", "预览移动或重命名…"), systemImage: "arrow.left.arrow.right")
+            Label(words("Move or Rename a Manuscript…", "移动或重命名文稿…"), systemImage: "arrow.left.arrow.right")
+        }
+        if let file = session.movedFile {
+            Label(words("Updated \(file)", "已更新 \(file)"), systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        }
+        if session.lastFileMove != nil {
+            Button(words("Undo Last Move", "撤销上次移动")) { session.undoMove(changed: moveChanged) }
         }
         if let written = session.writtenOutline {
             Label(words("Updated \(written)", "已更新 \(written)"), systemImage: "checkmark.circle.fill")
@@ -224,10 +262,33 @@ struct PublishCheckView: View {
                           prompt: Text("archive/notes.md"))
                     .textFieldStyle(.roundedBorder)
                     .labelsHidden()
+                Button(words("Choose Folder…", "选择文件夹…"), action: chooseMoveDestination)
+                    .disabled(session.moveFrom.isEmpty)
             }
-            Text(words("Use paths relative to the project folder.", "路径相对于项目文件夹。"))
+            Text(words("Enter paths relative to the project. Create new folders using Choose Folder.",
+                       "请填写项目内的相对路径。可在「选择文件夹」中创建新文件夹。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private func chooseMoveDestination() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = project
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = words("Choose Folder", "选择文件夹")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let root = project.resolvingSymlinksInPath().standardizedFileURL.path
+        let directory = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let name = URL(fileURLWithPath: session.moveFrom).lastPathComponent
+        if directory == root {
+            session.moveTo = name
+        } else if directory.hasPrefix(root + "/") {
+            session.moveTo = String(directory.dropFirst(root.count + 1)) + "/" + name
+        } else {
+            session.folderOutsideProject()
         }
     }
 
@@ -253,14 +314,19 @@ struct PublishCheckView: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             pathChange(before: preview.from, after: preview.to)
-            Text(words("This preview covers direct local links in Markdown files and the active outline. Review wiki links and generated references separately.",
-                       "预览检查 Markdown 文件中的直接本地链接和当前目录。双链和生成的引用需要另行核对。"))
+            Text(words("Applying this move updates the listed Markdown links, image paths and outline entry. Check wiki links and generated references separately.",
+                       "应用移动会更新列出的 Markdown 链接、图片路径和目录项。双链和生成的引用需要另行核对。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
             if preview.partial == true {
-                Label(words("Some project files could not be scanned within the preview limits.",
-                            "部分项目文件未能在预览限制内扫描。"), systemImage: "exclamationmark.triangle")
+                Label(words("Complete the move manually after reviewing unscanned files.",
+                            "部分文件超出扫描范围，请核对这些文件后手动移动。"), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
+            }
+            if let details = preview.applyError {
+                Label(words("This move requires a manual edit before it can be applied.", "应用移动前需要先手动修正相关文件。"),
+                      systemImage: "exclamationmark.triangle")
+                DisclosureGroup(words("Technical Details", "技术详情")) { Text(details).textSelection(.enabled) }
             }
             if let outline = preview.outline {
                 VStack(alignment: .leading, spacing: 6) {
@@ -363,6 +429,9 @@ struct PublishCheckView: View {
                     Button(words("Preview Impact", "预览影响"), action: session.prepareMove)
                         .buttonStyle(.borderedProminent)
                         .disabled(session.moveFrom.isEmpty || session.moveTo.isEmpty || session.moveFrom == session.moveTo)
+                } else if session.movePreview?.digest != nil {
+                    Button(words("Apply Move", "应用移动")) { session.applyMove(changed: moveChanged) }
+                        .buttonStyle(.borderedProminent)
                 }
             } else if session.review != nil {
                 Button(words("Apply Outline Change", "应用目录变更")) { session.apply(changed: outlineChanged) }
@@ -449,8 +518,8 @@ struct PublishCheckView: View {
             var title: String {
                 switch self {
                 case .checking: words("Checking the manuscript…", "正在检查书稿…")
-                case .previewing: words("Preparing the outline preview…", "正在生成目录变更预览…")
-                case .applying: words("Applying the outline change…", "正在应用目录变更…")
+                case .previewing: words("Preparing the preview…", "正在生成变更预览…")
+                case .applying: words("Saving project changes…", "正在保存项目变更…")
                 }
             }
         }
@@ -468,6 +537,8 @@ struct PublishCheckView: View {
         @Published private(set) var writtenOutline: String?
         @Published private(set) var plansMove = false
         @Published private(set) var movePreview: PublishMovePreview?
+        @Published private(set) var lastFileMove: Data?
+        @Published private(set) var movedFile: String?
         @Published var moveFrom = ""
         @Published var moveTo = ""
         @Published var title = ""
@@ -475,10 +546,20 @@ struct PublishCheckView: View {
 
         private let project: URL
         private let engine: DesktopExport
+        private let mutationState: (Bool) -> Void
         private var task: Task<Void, Never>?
+        private(set) var isMutating = false
 
-        init(project: URL, executable: URL) {
+        init(project: URL, executable: URL, lastFileMove: Data?, requestedMoveSource: String?,
+             mutationState: @escaping (Bool) -> Void) {
             self.project = project
+            self.lastFileMove = lastFileMove
+            self.mutationState = mutationState
+            if let requestedMoveSource {
+                moveFrom = requestedMoveSource
+                moveTo = requestedMoveSource
+                plansMove = true
+            }
             engine = DesktopExport(executable: executable)
         }
 
@@ -506,10 +587,42 @@ struct PublishCheckView: View {
             error = words("Choose a Markdown file inside this project.", "请选择此项目内的 Markdown 文件。")
         }
 
+        func folderOutsideProject() {
+            error = words("Choose a folder inside this project.", "请选择此项目内的文件夹。")
+        }
+
         func prepareMove() {
             let request = PublishMoveRequest(from: moveFrom, to: moveTo)
             perform(.previewing) {
                 self.movePreview = try await self.engine.previewManuscriptMove(project: self.project, request: request)
+            }
+        }
+
+        func applyMove(changed: @escaping (Data?, String) -> Void) {
+            guard let preview = movePreview, let digest = preview.digest else { return }
+            perform(.applying) {
+                let request = PublishMoveRequest(from: preview.from, to: preview.to, digest: digest)
+                let undo = try await self.engine.applyManuscriptMove(project: self.project, request: request)
+                self.lastFileMove = undo
+                self.movedFile = preview.to
+                self.movePreview = nil
+                self.plansMove = false
+                changed(undo, preview.to)
+                self.activity = .checking
+                self.report = try await self.engine.checkPublishing(project: self.project)
+            }
+        }
+
+        func undoMove(changed: @escaping (Data?, String) -> Void) {
+            struct UndoDestination: Decodable { let to: String }
+            guard let undo = lastFileMove, let destination = try? JSONDecoder().decode(UndoDestination.self, from: undo) else { return }
+            perform(.applying) {
+                try await self.engine.undoManuscriptMove(project: self.project, payload: undo)
+                self.lastFileMove = nil
+                self.movedFile = destination.to
+                changed(nil, destination.to)
+                self.activity = .checking
+                self.report = try await self.engine.checkPublishing(project: self.project)
             }
         }
 
@@ -547,6 +660,7 @@ struct PublishCheckView: View {
         }
 
         func cancel() {
+            guard !isMutating else { return }
             task?.cancel()
             engine.cancel()
         }
@@ -555,8 +669,17 @@ struct PublishCheckView: View {
             guard activity == nil else { return }
             error = nil
             activity = phase
+            isMutating = phase == .applying
+            if isMutating { mutationState(true) }
             task = Task {
-                defer { activity = nil; task = nil }
+                defer {
+                    if isMutating {
+                        isMutating = false
+                        mutationState(false)
+                    }
+                    activity = nil
+                    task = nil
+                }
                 do {
                     try await operation()
                 } catch is CancellationError {

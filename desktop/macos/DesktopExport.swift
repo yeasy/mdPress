@@ -54,6 +54,22 @@ struct PublishReport: Decodable {
         let file: String?
         let target: String?
         let line: Int?
+
+        var location: PublishIssueLocation? {
+            file.map { PublishIssueLocation(file: $0, line: line) }
+        }
+
+        var summary: String {
+            switch kind {
+            case "link-target": words("The Markdown link points outside this export.", "链接指向本次导出未包含的 Markdown 文稿。")
+            case "link-anchor": words("The linked heading was not found.", "链接指向的小节未找到。")
+            case "missing-image": words("A referenced image is missing.", "找不到引用的图片。")
+            case "missing-chapter": words("A chapter listed in the outline is missing.", "目录中列出的章节文件不存在。")
+            case "unlisted-chapter": words("This chapter is outside the outline and will be omitted.", "这篇文稿未加入目录，不会出现在成品中。")
+            case "unknown-config-key": words("The configuration contains an unrecognized setting.", "配置文件包含无法识别的设置。")
+            default: words("Review a publishing issue in this project.", "请检查此项目的发布问题。")
+            }
+        }
     }
 
     struct Outline: Decodable {
@@ -80,6 +96,62 @@ struct PublishReport: Decodable {
     }
 }
 
+struct PublishIssueLocation: Hashable {
+    let file: String
+    let line: Int?
+}
+
+struct ExportPreflight: Decodable {
+    let issues: [PublishReport.Issue]
+    let pdfNeedsBrowser: Bool
+
+    private struct Request: Encodable {
+        let file: String?
+        let pdf: Bool
+    }
+
+    @MainActor
+    static func check(engine: DesktopExport, project: URL, file: String?, pdf: Bool) async throws -> Self {
+        let result = try await engine.publishingCommand("preflight", project: project, request: Request(file: file, pdf: pdf))
+        return try JSONDecoder().decode(Self.self, from: result)
+    }
+}
+
+enum DesktopExportScope: String, Codable, CaseIterable, Identifiable {
+    case book, manuscript
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .book: words("Whole Book", "整本书")
+        case .manuscript: words("Current Manuscript", "当前文稿")
+        }
+    }
+}
+
+struct DesktopExportRecipe: Codable {
+    let scope: DesktopExportScope
+    let formats: [String]
+    let directory: URL
+
+    private static let preference = "desktopExportRecipes"
+
+    static func load(for project: URL) -> Self? {
+        let key = project.resolvingSymlinksInPath().standardizedFileURL.path
+        let recipes = UserDefaults.standard.dictionary(forKey: preference)
+        guard let data = recipes?[key] as? Data else { return nil }
+        return try? PropertyListDecoder().decode(Self.self, from: data)
+    }
+
+    func save(for project: URL) {
+        guard let data = try? PropertyListEncoder().encode(self) else { return }
+        let key = project.resolvingSymlinksInPath().standardizedFileURL.path
+        var recipes = UserDefaults.standard.dictionary(forKey: Self.preference) ?? [:]
+        recipes[key] = data
+        UserDefaults.standard.set(recipes, forKey: Self.preference)
+    }
+}
+
 struct PublishOutlineAddition: Encodable {
     let revision: String
     let file: String
@@ -99,6 +171,7 @@ struct PublishOutlinePreview: Decodable {
 struct PublishMoveRequest: Encodable {
     let from: String
     let to: String
+    var digest: String? = nil
 }
 
 struct PublishMovePreview: Decodable {
@@ -120,6 +193,8 @@ struct PublishMovePreview: Decodable {
     let references: [Reference]
     let outline: Outline?
     let partial: Bool?
+    let digest: String?
+    let applyError: String?
 }
 
 // The bundled driver uses a private working folder and writes the selected
@@ -220,7 +295,16 @@ final class DesktopExport {
         return try JSONDecoder().decode(PublishMovePreview.self, from: preview)
     }
 
-    private func publishingCommand(_ operation: String, project: URL, request: (any Encodable)? = nil) async throws -> Data {
+    func applyManuscriptMove(project: URL, request: PublishMoveRequest) async throws -> Data {
+        try await publishingCommand("apply-move", project: project, request: request)
+    }
+
+    func undoManuscriptMove(project: URL, payload: Data) async throws {
+        _ = try await publishingCommand("undo-move", project: project, rawRequest: payload)
+    }
+
+    fileprivate func publishingCommand(_ operation: String, project: URL, request: (any Encodable)? = nil,
+                                       rawRequest: Data? = nil) async throws -> Data {
         let scratch = try Self.scratchFolder()
         defer { try? FileManager.default.removeItem(at: scratch) }
         let result = scratch.appendingPathComponent("result.json")
@@ -228,9 +312,9 @@ final class DesktopExport {
         let output = try FileHandle(forUpdating: result)
         defer { try? output.close() }
         let input: FileHandle?
-        if let request {
+        if let bytes = try request.map({ try JSONEncoder().encode($0) }) ?? rawRequest {
             let requestURL = scratch.appendingPathComponent("request.json")
-            try JSONEncoder().encode(request).write(to: requestURL)
+            try bytes.write(to: requestURL)
             input = try FileHandle(forReadingFrom: requestURL)
         } else {
             input = nil
@@ -239,7 +323,7 @@ final class DesktopExport {
         try await run(["desktop-publish", project.path, operation, "--quiet"], in: scratch,
                       standardInput: input, standardOutput: output)
         try output.seek(toOffset: 0)
-        let limit = 16 * 1024 * 1024
+        let limit = (operation == "apply-move" ? 48 : 16) * 1024 * 1024
         let data = try output.read(upToCount: limit + 1) ?? Data()
         guard data.count <= limit else { throw CocoaError(.fileReadTooLarge) }
         return data

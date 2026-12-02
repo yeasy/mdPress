@@ -129,3 +129,37 @@ func TestDesktopPublishReportsMkDocsPathsRelativeToSelectedProject(t *testing.T)
 		t.Fatalf("link issue absent from report: %+v", report.Issues)
 	}
 }
+
+func TestDesktopExportPreflightUsesSelectedScope(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"book.yaml": "book:\n  title: Guide\n  author: Tester\nchapters:\n  - title: Intro\n    file: intro.md\n  - title: Route\n    file: route.md\n",
+		"intro.md":  "# Intro\n\n[Route](route.md)\n",
+		"route.md":  "# Route\n\n[Missing](missing.md)\n",
+		"draft.md":  "# Draft\n",
+	})
+	check := func(file string) desktopExportReport {
+		t.Helper()
+		input, err := json.Marshal(desktopExportRequest{File: file})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output bytes.Buffer
+		if err := runDesktopPublish(context.Background(), dir, "preflight", bytes.NewReader(input), &output); err != nil {
+			t.Fatal(err)
+		}
+		var report desktopExportReport
+		if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	book := check("")
+	if book.PDFNeedsBrowser || len(book.Issues) != 2 || book.Issues[0].File != "route.md" || book.Issues[1].Kind != "unlisted-chapter" {
+		t.Fatalf("unexpected whole-book preflight: %+v", book)
+	}
+	file := check("intro.md")
+	if len(file.Issues) != 1 || file.Issues[0].Kind != "link-target" || file.Issues[0].Target != "route.md" {
+		t.Fatalf("unexpected single-file preflight: %+v", file)
+	}
+}

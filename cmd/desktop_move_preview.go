@@ -3,10 +3,12 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
@@ -14,8 +16,9 @@ import (
 )
 
 type manuscriptMoveRequest struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Digest string `json:"digest,omitempty"`
 }
 
 type moveReference struct {
@@ -37,12 +40,18 @@ type manuscriptMovePreview struct {
 	References []moveReference `json:"references"`
 	Outline    *moveOutline    `json:"outline,omitempty"`
 	Partial    bool            `json:"partial,omitempty"`
+	Digest     string          `json:"digest,omitempty"`
+	ApplyError string          `json:"applyError,omitempty"`
+	changes    []moveChange
 }
 
 func previewManuscriptMove(ctx context.Context, directory string, cfg *config.BookConfig, outline string, request manuscriptMoveRequest) (*manuscriptMovePreview, error) {
 	from, to := path.Clean(request.From), path.Clean(request.To)
 	if !movableMarkdownPath(from) || !movableMarkdownPath(to) || from == to {
 		return nil, errors.New("choose two different Markdown paths inside this project")
+	}
+	if from == outline || to == outline {
+		return nil, errors.New("the active chapter list cannot be moved or replaced here")
 	}
 	root, err := os.OpenRoot(directory)
 	if err != nil {
@@ -54,7 +63,7 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 		return nil, errors.New("choose an existing Markdown file inside this project")
 	}
 	if destination, err := root.Lstat(to); err == nil {
-		if !strings.EqualFold(from, to) || !os.SameFile(source, destination) {
+		if !caseOnlyMove(root, from, to, source, destination) {
 			return nil, errors.New("a file already exists at the proposed destination")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -90,12 +99,15 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 	noteConfig.SetBaseDir(directory)
 	notes := wikiLinkResolver{config: noteConfig, projectGraph: true}
 	notes.indexNotes()
-	files := make([]string, 1, len(notes.notes)+1)
+	files := make([]string, 1, len(notes.notes)+2)
 	files[0] = from
 	for _, file := range notes.notes {
 		if file != from {
 			files = append(files, file)
 		}
+	}
+	if strings.EqualFold(path.Ext(outline), ".md") && !slices.Contains(files, outline) {
+		files = append(files, outline)
 	}
 	parser := markdown.NewParser(markdown.WithAllowHTML(true))
 	const fileLimit, maximumFile, referenceLimit = 2_000, 2 << 20, 2_000
@@ -115,18 +127,49 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 			continue
 		}
 		remaining -= len(data)
-		links, _ := parser.SourceReferences(normalizeLineEndings(data))
-		for _, link := range links {
+		links := parser.MoveReferences(normalizeLineEndings(data))
+		affected := len(result.References)
+		expected := slices.Clone(links)
+		for i, link := range links {
 			if replacement := movedLinkDestination(root, file, from, to, link.Destination); replacement != "" {
 				if len(result.References) == referenceLimit {
 					result.Partial = true
 					return result, nil
 				}
 				result.References = append(result.References, moveReference{File: file, Line: link.Line, Before: link.Destination, After: replacement})
+				expected[i].Destination = replacement
 			}
 		}
+		if file != from && affected == len(result.References) {
+			continue
+		}
+		updated, err := rewriteMoveReferences(data, result.References[affected:])
+		if err != nil || !slices.Equal(parser.MoveReferences(normalizeLineEndings(updated)), expected) {
+			result.ApplyError = "some references could not be rewritten safely; edit them in the source before moving"
+			continue
+		}
+		result.changes = append(result.changes, moveChange{file: file, before: data, after: updated})
+	}
+	if result.Outline != nil && result.ApplyError == "" {
+		if err := result.prepareOutlineChange(root, cfg); err != nil {
+			result.ApplyError = err.Error()
+		}
+	}
+	if parent, err := root.Stat(path.Dir(to)); (err != nil || !parent.IsDir()) && result.ApplyError == "" {
+		result.ApplyError = "choose or create the destination folder before applying the move"
+	}
+	if !result.Partial && result.ApplyError == "" {
+		result.Digest = result.changeDigest()
 	}
 	return result, nil
+}
+
+func caseOnlyMove(root *os.Root, from, to string, source, destination os.FileInfo) bool {
+	if !strings.EqualFold(from, to) || path.Base(from) == path.Base(to) || !os.SameFile(source, destination) {
+		return false
+	}
+	entries, err := fs.ReadDir(root.FS(), path.Dir(to))
+	return err == nil && !slices.ContainsFunc(entries, func(entry fs.DirEntry) bool { return entry.Name() == path.Base(to) })
 }
 
 func movableMarkdownPath(name string) bool {

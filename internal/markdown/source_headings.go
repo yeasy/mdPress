@@ -43,6 +43,17 @@ type SourceLink struct {
 // SourceReferences finds links and explicit HTML anchors in the publishing AST.
 // Fenced examples, inline code, comments and unused link definitions are skipped.
 func (p *Parser) SourceReferences(source []byte) (links []SourceLink, anchors []string) {
+	return p.sourceReferences(source, false)
+}
+
+// MoveReferences includes image assets whose relative URLs can change when a
+// manuscript moves to another directory.
+func (p *Parser) MoveReferences(source []byte) []SourceLink {
+	links, _ := p.sourceReferences(source, true)
+	return links
+}
+
+func (p *Parser) sourceReferences(source []byte, includeImages bool) (links []SourceLink, anchors []string) {
 	if !bytes.ContainsAny(source, "[<") {
 		return
 	}
@@ -80,6 +91,10 @@ func (p *Parser) SourceReferences(source []byte) (links []SourceLink, anchors []
 					if tag == "a" {
 						links = append(links, SourceLink{Destination: string(value), Line: start})
 					}
+				case "src":
+					if includeImages && tag == "img" {
+						links = append(links, SourceLink{Destination: string(value), Line: start})
+					}
 				case "id":
 					anchors = append(anchors, string(value))
 				case "name":
@@ -98,6 +113,10 @@ func (p *Parser) SourceReferences(source []byte) (links []SourceLink, anchors []
 		switch node := n.(type) {
 		case *ast.Link:
 			links = append(links, SourceLink{Destination: string(util.URLEscape(node.Destination, true)), Line: lineOf(node.Pos())})
+		case *ast.Image:
+			if includeImages {
+				links = append(links, SourceLink{Destination: string(util.URLEscape(node.Destination, true)), Line: lineOf(node.Pos())})
+			}
 		case *ast.RawHTML:
 			if p.allowHTML && node.Segments.Len() > 0 {
 				scan(node.Segments.Value(processed), lineOf(node.Segments.At(0).Start))

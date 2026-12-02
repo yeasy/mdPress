@@ -14,8 +14,14 @@ func collectPublishIssues(ctx context.Context, cfg *config.BookConfig, configPat
 		return nil, err
 	}
 	run := &validationRun{showAllOrphans: true}
-	run.checkUnknownConfigKeys(configPath)
-	run.checkConfiguredFiles(cfg)
+	if cfg.IsSingleFileExport() {
+		chapters := config.FlattenChapters(cfg.Chapters)
+		run.checkChapterFiles(cfg, chapters)
+		run.checkImageReferences(cfg, chapters)
+	} else {
+		run.checkUnknownConfigKeys(configPath)
+		run.checkConfiguredFiles(cfg)
+	}
 	if err := run.checkConfiguredContent(ctx, cfg); err != nil {
 		return nil, err
 	}

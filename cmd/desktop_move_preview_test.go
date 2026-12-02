@@ -72,3 +72,92 @@ func TestDesktopMovePreviewRejectsOutsideOrOccupiedDestination(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopMoveAppliesReviewedReferencesAndUndoesExactBytes(t *testing.T) {
+	dir := t.TempDir()
+	const from, to = "chapters/start.md", "archive/2026/first (edit).md"
+	original := map[string]string{
+		"book.yaml":          "# keep this header\nbook:\n  title: Handbook\n  author: Tester\nchapters:\n  - title: Intro\n    file: chapters/start.md # keep this too\n",
+		from:                 "# Intro\r\n\r\n![Image](../photo.png)\r\n\r\n[Outside](../manual.md#manual)\r\n",
+		"photo.png":          "fixture",
+		"manual.md":          "# Manual\n\n[Intro][start]\n\n[start]: chapters/start.md#intro\n\n`[Example](chapters/start.md#intro)`\n",
+		"archive/2026/.keep": "",
+	}
+	writeProject(t, dir, original)
+	read := func(file string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	run := func(operation string, input []byte) ([]byte, error) {
+		t.Helper()
+		var output bytes.Buffer
+		err := runDesktopPublish(context.Background(), dir, operation, bytes.NewReader(input), &output)
+		return output.Bytes(), err
+	}
+	request := manuscriptMoveRequest{From: from, To: to}
+	input, _ := json.Marshal(request)
+	data, err := run("preview-move", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preview manuscriptMovePreview
+	if err := json.Unmarshal(data, &preview); err != nil || preview.Digest == "" || len(preview.References) != 3 {
+		t.Fatalf("bad preview: %+v, %v", preview, err)
+	}
+	if _, err := run("apply-move", input); err == nil {
+		t.Fatal("applied without a preview digest")
+	}
+	request.Digest = preview.Digest
+	input, _ = json.Marshal(request)
+	writeProject(t, dir, map[string]string{to: "# Existing destination\n"})
+	if _, err := run("apply-move", input); err == nil || read(to) != "# Existing destination\n" || read(from) != original[from] {
+		t.Fatalf("a destination that appeared after preview was overwritten: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, to)); err != nil {
+		t.Fatal(err)
+	}
+	writeProject(t, dir, map[string]string{"manual.md": original["manual.md"] + "\nA concurrent edit.\n"})
+	if _, err := run("apply-move", input); err == nil {
+		t.Fatal("accepted a stale preview")
+	}
+	if _, err := os.Stat(filepath.Join(dir, to)); !os.IsNotExist(err) || read(from) != original[from] {
+		t.Fatalf("stale preview changed the source or destination: %v", err)
+	}
+	writeProject(t, dir, map[string]string{"manual.md": original["manual.md"]})
+	undo, err := run("apply-move", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, from)); !os.IsNotExist(err) {
+		t.Fatalf("source was not moved: %v", err)
+	}
+	if actual := read(to); !strings.Contains(actual, "![Image](../../photo.png)\r\n") ||
+		!strings.Contains(actual, "[Outside](../../manual.md#manual)\r\n") {
+		t.Fatalf("links or line endings were lost: %q", actual)
+	}
+	if manual := read("manual.md"); !strings.Contains(manual, "[start]: archive/2026/first%20%28edit%29.md#intro") ||
+		!strings.Contains(manual, "`[Example](chapters/start.md#intro)`") {
+		t.Fatalf("reference definition or example was rewritten incorrectly: %s", manual)
+	}
+	if outline := read("book.yaml"); !strings.Contains(outline, to) || !strings.Contains(outline, "# keep this too") {
+		t.Fatalf("outline was rewritten incorrectly: %s", outline)
+	}
+	moved := read(to)
+	writeProject(t, dir, map[string]string{to: moved + "\r\nA later edit.\r\n"})
+	if _, err := run("undo-move", undo); err == nil {
+		t.Fatal("undo would overwrite an external edit")
+	}
+	writeProject(t, dir, map[string]string{to: moved})
+	if _, err := run("undo-move", undo); err != nil {
+		t.Fatal(err)
+	}
+	for file, content := range original {
+		if read(file) != content {
+			t.Fatalf("undo did not restore the exact bytes of %s", file)
+		}
+	}
+}

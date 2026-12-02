@@ -36,7 +36,6 @@ private struct Problem {
     let title: String
     let recovery: String
     var details = ""
-    var needsChrome = false
 
     init(_ error: Error, reading: Bool) {
         switch error {
@@ -66,7 +65,6 @@ private struct Problem {
                 title = words("PDF export needs Chrome or Chromium", "导出 PDF 需要 Chrome 或 Chromium")
                 recovery = words("Choose HTML or EPUB to export now, or install a supported browser and try PDF again.",
                                  "可先导出 HTML 或 EPUB，也可安装支持的浏览器后重试 PDF。")
-                needsChrome = true
             } else if diagnostic.contains("permission denied") || diagnostic.contains("operation not permitted") {
                 title = words("A file in the manuscript could not be opened", "有书稿文件无法打开")
                 recovery = words("Check that the manuscript files open in Finder, then choose their folder again.",
@@ -117,12 +115,25 @@ private final class Workspace: ObservableObject {
     @Published private(set) var isChangingProjectView = false
     @Published var showsMissingMarkdownSource = false
     @Published var exportFormats: Set<BookFormat> = [.html]
+    @Published var exportScope: DesktopExportScope = .book
+    @Published private(set) var exportManuscript: String?
+    @Published private(set) var exportDiagnostics: ExportPreflight?
+    @Published private(set) var exportCheckError: String?
+    @Published private(set) var exportCheckRevision = 0
+    @Published private(set) var checkedExport: ExportCheckSelection?
+    @Published private(set) var canReturnToExportOptions = false
+    private var exportIssueToOpen: PublishIssueLocation?
     @Published private(set) var batchParent: URL?
     private var pendingCollection: ExportCollection?
     private(set) var exportedCollection = false
+    private(set) var exportedDraft = false
     @Published var choosingFormat = false
     @Published var showsQuickOpen = false
     @Published var publishTool: PublishTool?
+    @Published var isApplyingProjectChanges = false
+    @Published private(set) var publishReturn: PublishTool?
+    private(set) var lastPublishIssue: PublishIssueLocation?
+    private(set) var requestedMoveSource: String?
     @Published private(set) var activity: String?
     @Published private(set) var problem: Problem?
     @Published private(set) var output: URL?
@@ -164,20 +175,22 @@ private final class Workspace: ObservableObject {
     private let engine = DesktopExport(executable: Workspace.engineURL)
     private var sampleFolder: URL?
     private var sample: URL?
-    private var saveFolder: URL?
     private var choosingDestination = false
     private var operationTask: Task<Void, Never>?
     private var whenFinished: (() -> Void)?
     private var quickOpenTarget: (QuickOpenResult, Bool, URL?)?
     private var publishSource: (String, Int?, URL)?
     private var outlineChanged = false
+    private(set) var lastFileMove: Data?
+    private var movedFile: String?
 
     init() {
         recentBooks = history.books
     }
 
     var canChooseBook: Bool {
-        activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen && publishTool == nil && readerNoteDraft == nil
+        activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen
+            && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
     var canFindInMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true }
@@ -186,17 +199,38 @@ private final class Workspace: ObservableObject {
     var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true }
     var engineExecutable: URL { Self.engineURL }
     var shouldFinishBeforeQuitting: Bool { activity != nil || activeBookID != nil }
-    var selectedExportFile: String? {
+    private var selectedMarkdownFile: String? {
         guard projectView == .files, let folder else { return nil }
         if folder.markdownDraft != nil { return folder.selected?.relativePath }
         if case .markdown = folder.document { return folder.selected?.relativePath }
         return nil
     }
-    var hasExportSelection: Bool { projectView == .files ? selectedExportFile != nil : projectView == .reading && preview != nil }
+    var selectedExportFile: String? { exportScope == .manuscript ? exportManuscript : nil }
+    var hasExportSelection: Bool { hasBookView || selectedMarkdownFile != nil }
     var canExport: Bool { canChooseBook && hasExportSelection && folder?.hasUnsavedMarkdown != true }
     var exportName: String {
         selectedExportFile.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? manuscriptName
     }
+
+    struct ExportCheckSelection: Hashable {
+        let project: URL
+        let file: String?
+        let requiresBrowser: Bool
+        let revision: Int
+    }
+
+    var exportCheckSelection: ExportCheckSelection? {
+        guard let manuscript, exportScope == .book || exportManuscript != nil else { return nil }
+        return ExportCheckSelection(project: manuscript, file: selectedExportFile,
+                                    requiresBrowser: exportFormats.contains(.pdf), revision: exportCheckRevision)
+    }
+
+    var mayContinueExport: Bool {
+        guard !exportFormats.isEmpty, let check = exportCheckSelection, checkedExport == check else { return false }
+        return exportDiagnostics?.pdfNeedsBrowser != true
+    }
+
+    var exportRequiresReview: Bool { exportCheckError != nil || exportDiagnostics?.issues.isEmpty == false }
     var canUseReader: Bool {
         preview != nil && !showsProjectFiles && !choosingFormat && !showsKnowledgeMap && !showsQuickOpen && publishTool == nil
     }
@@ -323,26 +357,46 @@ private final class Workspace: ObservableObject {
     func showPublishTool(_ tool: PublishTool) {
         guard tool == .check ? canCheckPublication : canOrganizeProject else { return }
         publishTool = tool
+        publishReturn = nil
+        requestedMoveSource = nil
+    }
+
+    func requestFileMove(_ item: FolderProjectItem) {
+        guard canOrganizeProject, item.kind == .markdown else { return }
+        showPublishTool(.organize)
+        requestedMoveSource = item.relativePath
     }
 
     func choosePublishSource(_ path: String, line: Int?) {
-        guard publishTool != nil, let root = manuscript else { return }
+        guard let publishTool, let root = manuscript else { return }
         publishSource = (path, line, root)
-        publishTool = nil
+        lastPublishIssue = PublishIssueLocation(file: path, line: line)
+        publishReturn = publishTool
+        self.publishTool = nil
     }
 
     func publishOutlineChanged() { outlineChanged = true }
+
+    func publishMoveChanged(_ undo: Data?, file: String) {
+        lastFileMove = undo
+        movedFile = file
+        outlineChanged = true
+    }
 
     func publishToolClosed() {
         let changed = outlineChanged
         outlineChanged = false
         let source = publishSource
         publishSource = nil
+        let moved = movedFile
+        movedFile = nil
         guard canChooseBook, let folder else { return }
         if let (path, line, root) = source, root == manuscript, let item = folder.snapshot?.item(at: path) {
             let hit = line.flatMap { folder.index?.hit(at: $0, in: path) }
             openWorkspaceFile(item, hit: hit, editing: item.kind == .markdown && hit != nil,
                               refreshBookAfterOpen: changed)
+        } else if let moved, let manuscript {
+            openManuscript(manuscript, selecting: moved)
         } else if changed {
             reloadManuscript()
         }
@@ -727,12 +781,71 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func chooseExportFormat(_ format: BookFormat) {
-        guard canExport else { return }
-        exportFormats = [format]
-        batchParent = exportLocation
+    func chooseExportFormat(_ format: BookFormat, reuseRecipe: Bool = true) {
+        guard canExport, let manuscript else { return }
+        let recipe = reuseRecipe ? DesktopExportRecipe.load(for: manuscript) : nil
+        let savedFormats = recipe?.formats.compactMap(BookFormat.init(rawValue:)) ?? []
+        exportFormats = savedFormats.isEmpty ? [format] : Set(savedFormats)
+        exportManuscript = selectedMarkdownFile
+        let initialFile = exportManuscript
+        if hasBookView, initialFile == nil || recipe?.scope == .book {
+            exportScope = .book
+        } else {
+            exportScope = .manuscript
+        }
+        batchParent = recipe?.directory ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         pendingCollection = nil
+        canReturnToExportOptions = false
+        recheckExport()
         choosingFormat = true
+        if projectView == .reading || projectView == .graph {
+            Task {
+                let path = self.projectView == .graph ? self.readingSource : await self.readerActions.captureMarkdownSource()
+                guard self.choosingFormat, self.manuscript == manuscript else { return }
+                if let path, self.folder?.snapshot?.item(at: path)?.kind == .markdown {
+                    self.exportManuscript = path
+                    if recipe?.scope == .manuscript { self.exportScope = .manuscript }
+                }
+            }
+        }
+    }
+
+    func checkExport(_ selection: ExportCheckSelection?) async {
+        guard let selection, choosingFormat else { return }
+        exportDiagnostics = nil
+        exportCheckError = nil
+        let checker = DesktopExport(executable: Self.engineURL)
+        do {
+            let report = try await ExportPreflight.check(engine: checker, project: selection.project,
+                                                        file: selection.file, pdf: selection.requiresBrowser)
+            guard !Task.isCancelled, choosingFormat, exportCheckSelection == selection else { return }
+            exportDiagnostics = report
+        } catch {
+            guard !Task.isCancelled, choosingFormat, exportCheckSelection == selection else { return }
+            if case DesktopError.commandFailed(let details) = error { exportCheckError = details }
+            else { exportCheckError = error.localizedDescription }
+        }
+        checkedExport = selection
+    }
+
+    func recheckExport() {
+        checkedExport = nil
+        exportDiagnostics = nil
+        exportCheckError = nil
+        exportCheckRevision += 1
+    }
+
+    func chooseExportIssue(_ location: PublishIssueLocation) {
+        exportIssueToOpen = location
+        canReturnToExportOptions = true
+        choosingFormat = false
+    }
+
+    func resumeExportOptions() {
+        guard canExport else { return }
+        canReturnToExportOptions = false
+        choosingFormat = true
+        recheckExport()
     }
 
     var collection: ExportCollection? {
@@ -751,12 +864,20 @@ private final class Workspace: ObservableObject {
     }
 
     func chooseSaveLocation(collection: ExportCollection?) {
+        guard mayContinueExport else { return }
         pendingCollection = collection
         choosingDestination = true
         choosingFormat = false
     }
 
     func exportOptionsClosed() {
+        if let issue = exportIssueToOpen {
+            exportIssueToOpen = nil
+            if let folder, let item = folder.snapshot?.item(at: issue.file) {
+                let hit = issue.line.flatMap { folder.index?.hit(at: $0, in: issue.file) }
+                openWorkspaceFile(item, hit: hit, editing: item.kind == .markdown && hit != nil)
+            }
+        }
         guard choosingDestination else { return }
         choosingDestination = false
         export()
@@ -766,30 +887,42 @@ private final class Workspace: ObservableObject {
     private func export() {
         guard let manuscript, canExport else { return }
         let file = selectedExportFile
+        let isDraft = exportRequiresReview
         if let collection = pendingCollection {
             pendingCollection = nil
-            saveFolder = collection.directory.deletingLastPathComponent()
+            let directory = collection.directory.deletingLastPathComponent()
+            batchParent = directory
+            let recipe = exportRecipe(directory: directory)
             perform(words("Exporting your book…", "正在导出…")) {
-                try await self.engine.export(book: manuscript, file: file, collection: collection)
+                do { try await self.engine.export(book: manuscript, file: file, collection: collection) }
+                catch { self.canReturnToExportOptions = true; throw error }
+                recipe.save(for: manuscript)
                 self.exportedCollection = true
+                self.exportedDraft = isDraft
                 self.output = collection.directory
             }
             return
         }
         guard exportFormats.count == 1, let selectedFormat = exportFormats.first else { return }
         let destination = selectedFormat == .site ? chooseWebsiteDestination() : chooseFileDestination(for: selectedFormat)
-        guard let destination else { return }
-        saveFolder = destination.deletingLastPathComponent()
+        guard let destination else { resumeExportOptions(); return }
+        let directory = destination.deletingLastPathComponent()
+        batchParent = directory
+        let recipe = exportRecipe(directory: directory)
 
         perform(words("Exporting your book…", "正在导出…")) {
-            try await self.engine.export(book: manuscript, file: file, format: selectedFormat, to: destination)
+            do { try await self.engine.export(book: manuscript, file: file, format: selectedFormat, to: destination) }
+            catch { self.canReturnToExportOptions = true; throw error }
+            recipe.save(for: manuscript)
             self.exportedCollection = false
+            self.exportedDraft = isDraft
             self.output = destination
         }
     }
 
-    private var exportLocation: URL? {
-        saveFolder ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    private func exportRecipe(directory: URL) -> DesktopExportRecipe {
+        DesktopExportRecipe(scope: exportScope, formats: BookFormat.allCases.filter(exportFormats.contains).map(\.rawValue),
+                            directory: directory)
     }
 
     private func chooseFileDestination(for format: BookFormat) -> URL? {
@@ -797,7 +930,7 @@ private final class Workspace: ObservableObject {
         panel.title = words("Save your book", "保存成品")
         panel.prompt = words("Save", "保存")
         panel.canCreateDirectories = true
-        panel.directoryURL = exportLocation
+        panel.directoryURL = batchParent
         panel.allowedContentTypes = [format.contentType]
         panel.nameFieldStringValue = "\(exportName).\(format.rawValue)"
         return panel.runModal() == .OK ? panel.url : nil
@@ -814,7 +947,7 @@ private final class Workspace: ObservableObject {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.directoryURL = exportLocation
+        panel.directoryURL = batchParent
         guard panel.runModal() == .OK, let parent = panel.url else { return nil }
 
         var destination = parent.appendingPathComponent(baseName, isDirectory: true)
@@ -869,7 +1002,7 @@ private final class Workspace: ObservableObject {
         if let sampleFolder { try? FileManager.default.removeItem(at: sampleFolder) }
     }
 
-    func confirmLeavingEditor() -> Bool { folder?.finishEditing() != false }
+    func confirmLeavingEditor() -> Bool { !isApplyingProjectChanges && folder?.finishEditing() != false }
 
     private func openManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil, selecting file: String? = nil) {
         guard canChooseBook, confirmLeavingEditor() else { return }
@@ -884,6 +1017,7 @@ private final class Workspace: ObservableObject {
         guard FolderIdentity(root) != nil else { throw DesktopError.unreadableManuscript }
         await self.saveCurrentPosition()
         try Task.checkCancellation()
+        if manuscript != root { resetPublicationRoutes() }
         self.clearWorkspace()
 
         let bookmarksRelinked = self.loadBookmarks(for: root, remember: true, relinking: recent)
@@ -1069,6 +1203,7 @@ private final class Workspace: ObservableObject {
         defer { if !installed { removePreview(rendered) } }
         await saveCurrentPosition()
         try Task.checkCancellation()
+        resetPublicationRoutes()
         clearWorkspace()
         _ = loadBookmarks(for: manuscript, remember: false, relinking: nil)
         _ = loadReaderNotes(for: manuscript, remember: false, relinking: nil)
@@ -1078,6 +1213,13 @@ private final class Workspace: ObservableObject {
         preview = rendered
         prepareKnowledgeMap(in: rendered)
         installed = true
+    }
+
+    private func resetPublicationRoutes() {
+        publishReturn = nil
+        lastPublishIssue = nil
+        lastFileMove = nil
+        canReturnToExportOptions = false
     }
 
     private func clearWorkspace() {
@@ -1406,7 +1548,8 @@ private struct WorkspaceView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if workspace.showsProjectFiles, let folder = workspace.folder {
                 FolderWorkspaceView(folder: folder, openFile: workspace.openProjectFile,
-                                    createManuscript: workspace.createManuscript)
+                                    createManuscript: workspace.createManuscript,
+                                    moveFile: workspace.canOrganizeProject ? workspace.requestFileMove : nil)
                     .id(folder.root)
             } else if let preview = workspace.preview {
                 readingWorkspace(preview)
@@ -1416,6 +1559,19 @@ private struct WorkspaceView: View {
                 .frame(maxWidth: 510, alignment: .leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            if let tool = workspace.publishReturn {
+                Divider()
+                Button(words("Return to \(tool.title)", "返回\(tool.title)")) { workspace.showPublishTool(tool) }
+                    .disabled(!workspace.canCheckPublication || tool == .organize && !workspace.canOrganizeProject)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.vertical, 8)
+            } else if workspace.canReturnToExportOptions && workspace.problem == nil {
+                Divider()
+                Button(words("Return to Export Options", "返回导出选项"), action: workspace.resumeExportOptions)
+                    .disabled(!workspace.canExport)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.vertical, 8)
+            }
             if workspace.manuscript != nil,
                workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
                 Divider()
@@ -1424,7 +1580,7 @@ private struct WorkspaceView: View {
             DesktopUpdateBanner(updates: updates)
         }
         .frame(minWidth: 680, minHeight: 480)
-        .background(WorkspaceWindowCloseGuard(hasUnsavedEdits: workspace.folder?.hasUnsavedMarkdown == true ||
+        .background(WorkspaceWindowCloseGuard(hasUnsavedEdits: workspace.isApplyingProjectChanges || workspace.folder?.hasUnsavedMarkdown == true ||
                                               workspace.folder?.isComposingMarkdown == true,
                                               confirmClose: workspace.confirmLeavingEditor).allowsHitTesting(false))
         .preferredColorScheme(appearance.colorScheme)
@@ -1460,7 +1616,11 @@ private struct WorkspaceView: View {
         .sheet(item: $workspace.publishTool, onDismiss: workspace.publishToolClosed) { tool in
             if let project = workspace.manuscript {
                 PublishCheckView(project: project, executable: workspace.engineExecutable, mode: tool,
-                                 openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged)
+                                 selectedIssue: workspace.lastPublishIssue, lastFileMove: workspace.lastFileMove,
+                                 requestedMoveSource: workspace.requestedMoveSource,
+                                 openSource: workspace.choosePublishSource, outlineChanged: workspace.publishOutlineChanged,
+                                 moveChanged: workspace.publishMoveChanged,
+                                 mutationState: { workspace.isApplyingProjectChanges = $0 })
             }
         }
         .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingFinderURL) { note in
@@ -1651,8 +1811,7 @@ private struct WorkspaceView: View {
         if workspace.hasExportSelection {
             ToolbarItem(placement: .primaryAction) {
                 Button(action: { workspace.chooseExportFormat(defaultExportFormat) }) {
-                    Label(workspace.selectedExportFile == nil ? words("Export…", "导出…") : words("Export This File…", "导出当前文稿…"),
-                          systemImage: "square.and.arrow.up")
+                    Label(words("Export…", "导出…"), systemImage: "square.and.arrow.up")
                         .labelStyle(.titleAndIcon)
                 }
                 .disabled(!workspace.canExport)
@@ -1665,6 +1824,11 @@ private struct WorkspaceView: View {
             Text(words("Export", "导出"))
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
+            Picker(words("Include", "导出范围"), selection: $workspace.exportScope) {
+                if workspace.hasBookView { Text(DesktopExportScope.book.title).tag(DesktopExportScope.book) }
+                if workspace.exportManuscript != nil { Text(DesktopExportScope.manuscript.title).tag(DesktopExportScope.manuscript) }
+            }
+            .pickerStyle(.segmented)
             if let file = workspace.selectedExportFile {
                 Text(words("Only \(file) and its referenced assets will be included.", "仅包含 \(file) 及其引用的资源。"))
                     .font(.callout)
@@ -1697,20 +1861,33 @@ private struct WorkspaceView: View {
             } else if let format = workspace.exportFormats.first {
                 Text(format.explanation).foregroundStyle(.secondary)
             }
+            Divider()
+            ExportPreflightView(report: workspace.exportDiagnostics, details: workspace.exportCheckError,
+                                pending: workspace.checkedExport != workspace.exportCheckSelection,
+                                retry: workspace.recheckExport, openIssue: workspace.chooseExportIssue,
+                                canOpen: { workspace.folder?.snapshot?.item(at: $0.file) != nil })
             HStack {
                 Spacer()
                 Button(words("Cancel", "取消")) { workspace.choosingFormat = false }
                     .keyboardShortcut(.cancelAction)
-                Button(plan == nil ? words("Choose Save Location…", "选择保存位置…") : words("Export", "导出")) {
-                    workspace.chooseSaveLocation(collection: plan)
+                if workspace.exportRequiresReview {
+                    Button(words("Export Draft…", "仍然导出草稿…")) { workspace.chooseSaveLocation(collection: plan) }
+                        .disabled(!workspace.mayContinueExport || (workspace.exportFormats.count > 1 && plan == nil))
+                } else {
+                    Button(plan == nil ? words("Choose Save Location…", "选择保存位置…") : words("Export", "导出")) {
+                        workspace.chooseSaveLocation(collection: plan)
+                    }
+                    .disabled(!workspace.mayContinueExport || (workspace.exportFormats.count > 1 && plan == nil))
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                 }
-                .disabled(workspace.exportFormats.isEmpty || (workspace.exportFormats.count > 1 && plan == nil))
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
-        .frame(width: 480)
+        .frame(width: 540)
+        .task(id: workspace.exportCheckSelection) {
+            await workspace.checkExport(workspace.exportCheckSelection)
+        }
     }
 
     private func exportPaths(_ plan: ExportCollection) -> some View {
@@ -1876,8 +2053,9 @@ private struct WorkspaceView: View {
                 .font(.headline)
             Text(problem.recovery)
                 .foregroundStyle(.secondary)
-            if problem.needsChrome {
-                Button(words("Export a Web Page Instead…", "改为导出网页…")) { workspace.chooseExportFormat(.html) }
+            if workspace.canReturnToExportOptions {
+                Button(words("Review Export Options…", "检查导出选项…"), action: workspace.resumeExportOptions)
+                    .disabled(!workspace.canExport)
             }
             if !problem.details.isEmpty {
                 DisclosureGroup(words("Show details", "查看详细信息")) {
@@ -1903,7 +2081,8 @@ private struct WorkspaceView: View {
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(collection ? words("Exports Saved", "多格式成品已保存") : isWebsite ? words("Website Saved", "网站已保存") : words("Copy Saved", "成品已保存"))
+                Text(workspace.exportedDraft ? words("Draft Export Saved", "草稿成品已保存") :
+                     collection ? words("Exports Saved", "多格式成品已保存") : isWebsite ? words("Website Saved", "网站已保存") : words("Copy Saved", "成品已保存"))
                     .font(.headline)
                 Text(output.lastPathComponent)
                     .lineLimit(1)
