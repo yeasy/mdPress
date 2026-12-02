@@ -130,6 +130,10 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/EPUBReaderWorkflows.swift" -o "$RUNNER_TEMP/epub-reader-workflows"
           "$RUNNER_TEMP/epub-reader-workflows" "$engine"
 
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/ReaderWindowTabs.swift" \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderWindowTabWorkflows.swift" -o "$RUNNER_TEMP/reader-tab-workflows"
+          "$RUNNER_TEMP/reader-tab-workflows"
+
       - name: Upload the preview ZIP and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

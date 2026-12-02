@@ -11,9 +11,49 @@ struct ReadingWorkflows {
         defer { try? FileManager.default.removeItem(at: root) }
         try verifyNotes(in: root)
         try verifyProjectNotes(in: root)
+        try verifySharedHistory(in: root)
         verifyEditCaret()
         try await verifyPDFSearch()
         try await verifyPassageBridge()
+    }
+
+    @MainActor
+    static func verifySharedHistory(in root: URL) throws {
+        let suite = "mdpress-reading-workflows-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let firstWindow = ReadingHistory(defaults: defaults)
+        let secondWindow = ReadingHistory(defaults: UserDefaults(suiteName: suite)!)
+        let firstFolder = root.appendingPathComponent("history-first", isDirectory: true)
+        let secondFolder = root.appendingPathComponent("history-second", isDirectory: true)
+        try FileManager.default.createDirectory(at: firstFolder, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: secondFolder, withIntermediateDirectories: false)
+
+        let first = firstWindow.recordOpening(firstFolder)
+        let second = secondWindow.recordOpening(secondFolder)
+        let firstPosition = ReadingPosition(chapter: "first.html", anchor: "passage", offset: 420)
+        let secondPosition = ReadingPosition(chapter: "second.html", offset: 75)
+        var firstState = FolderResumeState()
+        firstState.file = "first.md"
+        firstWindow.savePosition(firstPosition, for: first.id)
+        secondWindow.savePosition(secondPosition, for: second.id)
+        firstWindow.saveFolder(firstState, for: first.id)
+
+        let saved = secondWindow.books
+        precondition(saved.map(\.id) == [second.id, first.id], "Saving progress must preserve the recent order")
+        precondition(saved.map(\.position) == [secondPosition, firstPosition])
+        precondition(saved.last?.folder == firstState)
+        let reopened = secondWindow.recordOpening(firstFolder)
+        precondition(reopened.id == first.id && reopened.position == firstPosition && reopened.folder == firstState)
+        precondition(firstWindow.latest?.id == first.id)
+
+        secondWindow.remove(first.id)
+        firstWindow.savePosition(firstPosition, for: first.id)
+        precondition(firstWindow.books.map(\.id) == [second.id], "An open tab must not restore a removed recent")
+        firstWindow.clear()
+        secondWindow.savePosition(secondPosition, for: second.id)
+        secondWindow.saveFolder(firstState, for: first.id)
+        precondition(secondWindow.books.isEmpty, "Open tabs must respect a cleared history")
     }
 
     static func verifyEditCaret() {

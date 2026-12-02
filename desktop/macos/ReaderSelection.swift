@@ -6,6 +6,21 @@ enum ReaderSelection {
     case document(StandaloneDocument)
     case epub(URL)
 
+    var identityURL: URL {
+        switch self {
+        case .project(let selection): selection.folder
+        case .document(let document): document.url
+        case .epub(let url): url
+        }
+    }
+
+    var sourceURL: URL {
+        if case .project(let selection) = self, let file = selection.file {
+            return selection.folder.appendingPathComponent(file)
+        }
+        return identityURL
+    }
+
     static let contentTypes: [UTType] = [
         .folder, UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText),
         .pdf, .epub, .html, .plainText, .commaSeparatedText, .tabSeparatedText,

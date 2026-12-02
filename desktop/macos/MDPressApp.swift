@@ -101,8 +101,47 @@ private enum ProjectView {
     case reading, files, graph
 }
 
+private struct ReaderWindowLaunch: Codable, Hashable {
+    let id: UUID
+    let parentWindowNumber: Int?
+    var source: URL? = nil
+    var editing = false
+    var sample = false
+
+    init(parentWindowNumber: Int?, source: URL? = nil, editing: Bool = false, sample: Bool = false) {
+        id = UUID()
+        self.parentWindowNumber = parentWindowNumber
+        self.source = source
+        self.editing = editing
+        self.sample = sample
+    }
+}
+
 @MainActor
 private final class Workspace: ObservableObject {
+    let id = UUID()
+    @Published var showsWindowTabs = false
+    var openInTab: ((ReaderSelection, Bool, Bool) -> Void)?
+    var openSampleInTab: (() -> Void)?
+    private var openingIdentity: URL?
+
+    var documentIdentity: URL? {
+        if activity != nil, let openingIdentity { return openingIdentity }
+        return standalone?.url ?? epub?.source ?? manuscript
+    }
+
+    var isEmpty: Bool { documentIdentity == nil && activity == nil && canChooseBook }
+
+    var windowTitle: String? {
+        if let standalone { return standalone.title }
+        if let epub { return epub.title }
+        return manuscript == nil ? openingIdentity?.lastPathComponent : manuscriptName
+    }
+
+    func refreshRecentBooks() {
+        let books = history.books
+        if recentBooks != books { recentBooks = books }
+    }
     @Published private(set) var manuscript: URL?
     @Published private(set) var standalone: StandaloneDocument?
     @Published private(set) var epub: EPUBBook?
@@ -155,10 +194,10 @@ private final class Workspace: ObservableObject {
 
     let graphSemanticAnalysis = GraphSemanticAnalysis()
     private(set) var readingPosition: ReadingPosition?
-    private var history = ReadingHistory()
+    private let history = ReadingHistory()
     private var activeBookID: UUID?
     private var didCheckLaunch = false
-    private var pendingFinderSelection: ReaderSelection?
+    private var pendingProjectFile: ManuscriptSelection?
     private let bookmarkStore = ReaderBookmarks()
     private let readerNoteStore = ReaderNotes()
     private var openReaderNoteStore: ReaderNotes?
@@ -424,7 +463,7 @@ private final class Workspace: ObservableObject {
             else { resetKnowledgeMap() }
         }
         notesChangedProjectFiles = false
-        openPendingFinderURL()
+        openPendingProjectFile()
     }
 
     func requestFileMove(_ item: FolderProjectItem) {
@@ -485,9 +524,16 @@ private final class Workspace: ObservableObject {
         openRecent(last)
     }
 
-    func chooseManuscript() {
+    func chooseManuscript() { chooseDocument(inNewWindow: false) }
+
+    func chooseDocument(inNewWindow: Bool) {
         guard let url = chooseFolder(relocating: nil), let selection = ReaderSelection(url) else { return }
-        openSelection(selection)
+        routeOpen(selection, inNewWindow: inNewWindow)
+    }
+
+    private func routeOpen(_ selection: ReaderSelection, editing: Bool = false, inNewWindow: Bool = false) {
+        if let openInTab { openInTab(selection, editing, inNewWindow) }
+        else { openSelection(selection, editing: editing) }
     }
 
     func reloadManuscript() {
@@ -502,23 +548,35 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func receiveFinderURL(_ url: URL) {
-        guard let selection = ReaderSelection(url) else { return }
+    func openInCurrentTab(_ selection: ReaderSelection, editing: Bool = false) {
         didCheckLaunch = true
-        pendingFinderSelection = selection
-        openPendingFinderURL()
+        if documentIdentity?.path == selection.identityURL.path {
+            guard case .project(let manuscript) = selection, manuscript.file != nil else { return }
+            pendingProjectFile = manuscript
+            openPendingProjectFile()
+        } else {
+            openSelection(selection, editing: editing)
+        }
     }
 
-    func openPendingFinderURL() {
-        guard canChooseBook, !choosingDestination, let selection = pendingFinderSelection else { return }
-        pendingFinderSelection = nil
-        openSelection(selection)
+    func openPendingProjectFile() {
+        guard canSwitchProjectViews, !choosingDestination, let target = pendingProjectFile,
+              target.folder.path == manuscript?.path, let file = target.file,
+              let folder, let snapshot = folder.snapshot else { return }
+        pendingProjectFile = nil
+        if let item = snapshot.item(at: file) {
+            openProjectFile(item)
+        } else {
+            showsFileSidebar = true
+            folder.issue = words("The selected file is unavailable.", "所选文件已不可用。")
+        }
     }
 
-    private func openSelection(_ selection: ReaderSelection) {
+    private func openSelection(_ selection: ReaderSelection, editing: Bool = false) {
+        openingIdentity = selection.identityURL
         switch selection {
         case .project(let manuscript):
-            openManuscript(manuscript.folder, selecting: manuscript.file)
+            openManuscript(manuscript.folder, selecting: manuscript.file, editing: editing)
         case .document(let document):
             openStandalone(document: document)
         case .epub(let url):
@@ -549,7 +607,8 @@ private final class Workspace: ObservableObject {
     func openRecent(_ book: RecentBook) {
         guard canChooseBook, book.id != activeBookID else { return }
         if let url = history.resolve(book) {
-            openManuscript(url, replacing: book.id)
+            if let selection = ManuscriptSelection(url), openInTab != nil { routeOpen(.project(selection)) }
+            else { openManuscript(url, replacing: book.id) }
         } else {
             output = nil
             problem = nil
@@ -877,6 +936,12 @@ private final class Workspace: ObservableObject {
     }
 
     func useSample() {
+        if !isEmpty, let openSampleInTab { openSampleInTab(); return }
+        openSampleHere()
+    }
+
+    func openSampleHere() {
+        didCheckLaunch = true
         guard canChooseBook, confirmLeavingEditor() else { return }
         if let sample {
             perform(words("Opening the sample book…", "正在打开示例书…"), reading: true) {
@@ -917,11 +982,17 @@ private final class Workspace: ObservableObject {
         if folder?.snapshot?.files.isEmpty == true { panel.directoryURL = manuscript }
         panel.prompt = words("Create", "创建")
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url, confirmLeavingEditor() else { return }
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        let openCreatedBook = documentIdentity == nil ? nil : openInTab
+        if openCreatedBook == nil, !confirmLeavingEditor() { return }
         perform(words("Creating your manuscript…", "正在创建书稿…")) {
-            guard await self.readerActions.finishInlineEditing() else { return }
+            if openCreatedBook == nil, !(await self.readerActions.finishInlineEditing()) { return }
             let firstChapter = try await self.engine.createManuscript(at: destination, fromSample: fromSample)
-            try await self.loadManuscript(destination, selecting: firstChapter.lastPathComponent, editing: true)
+            if let openCreatedBook, let selection = ManuscriptSelection(firstChapter) {
+                openCreatedBook(.project(selection), true, false)
+            } else {
+                try await self.loadManuscript(destination, selecting: firstChapter.lastPathComponent, editing: true)
+            }
         }
     }
 
@@ -1025,7 +1096,7 @@ private final class Workspace: ObservableObject {
         guard choosingDestination else { return }
         choosingDestination = false
         export()
-        openPendingFinderURL()
+        openPendingProjectFile()
     }
 
     private func export() {
@@ -1142,6 +1213,9 @@ private final class Workspace: ObservableObject {
     }
 
     func removeTemporaryBooks() {
+        operationTask?.cancel()
+        engine.cancel()
+        whenFinished = nil
         clearWorkspace()
         if let sampleFolder { try? FileManager.default.removeItem(at: sampleFolder) }
     }
@@ -1163,10 +1237,16 @@ private final class Workspace: ObservableObject {
         return confirmLeavingEditor()
     }
 
-    private func openManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil, selecting file: String? = nil) {
+    func prepareWindowClose() async -> Bool {
+        guard await confirmWindowClose() else { return false }
+        return await saveCurrentPosition()
+    }
+
+    private func openManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil,
+                                selecting file: String? = nil, editing: Bool = false) {
         guard canChooseBook, confirmLeavingEditor() else { return }
         perform(words("Opening the folder…", "正在打开文件夹…"), reading: true) {
-            try await self.loadManuscript(url, replacing: bookID, relinking: recent, selecting: file)
+            try await self.loadManuscript(url, replacing: bookID, relinking: recent, selecting: file, editing: editing)
         }
     }
 
@@ -1614,6 +1694,7 @@ private final class Workspace: ObservableObject {
                 problem = Problem(error, reading: reading)
             }
             operationTask = nil
+            openingIdentity = nil
             activity = nil
             let completion = whenFinished
             whenFinished = nil
@@ -1624,46 +1705,221 @@ private final class Workspace: ObservableObject {
 
 @MainActor
 private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
-    weak var workspace: Workspace?
+    private final class Scene {
+        weak var window: NSWindow?
+        weak var workspace: Workspace?
+
+        init(window: NSWindow, workspace: Workspace) {
+            self.window = window
+            self.workspace = workspace
+        }
+    }
+
+    private var scenes: [UUID: Scene] = [:]
+    private var pendingTabs: [UUID: ReaderSelection] = [:]
+    private var finderQueue: [ReaderSelection] = []
+    private var launchWindow: ((ReaderWindowLaunch) -> Void)?
+    private var lastActiveScene: UUID?
+    private var requestedInitialResume = false
+    private var updateTask: Task<Void, Never>?
+    private weak var updates: DesktopUpdates?
     private var quitDeadline: Timer?
     private var confirmingQuit = false
     private var confirmedQuit = false
+    let inactiveWorkspace = Workspace()
+
+    var currentWorkspace: Workspace? { currentScene?.workspace }
+
+    private var currentScene: Scene? {
+        if let key = NSApp.keyWindow, let scene = scenes.values.first(where: { $0.window === key }) { return scene }
+        if let main = NSApp.mainWindow, let scene = scenes.values.first(where: { $0.window === main }) { return scene }
+        if let lastActiveScene, let scene = scenes[lastActiveScene], scene.window != nil { return scene }
+        return scenes.values.first { $0.window != nil }
+    }
+
+    func workspace(_ id: UUID?) -> Workspace? {
+        id.flatMap { scenes[$0]?.workspace } ?? currentWorkspace
+    }
+
+    func window(number: Int) -> NSWindow? {
+        scenes.values.compactMap(\.window).first { $0.windowNumber == number }
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let entry = scenes.first(where: { $0.value.window === window }) else { return }
+        lastActiveScene = entry.key
+        entry.value.workspace?.refreshRecentBooks()
+        syncTabVisibility()
+    }
+
+    @objc private func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let id = scenes.first(where: { $0.value.window === window })?.key else { return }
+        let scene = scenes.removeValue(forKey: id)
+        scene?.workspace?.removeTemporaryBooks()
+        if lastActiveScene == id { lastActiveScene = nil }
+        Task { @MainActor [weak self] in self?.syncTabVisibility() }
+    }
+
+    private func syncTabVisibility() {
+        for scene in scenes.values {
+            guard let workspace = scene.workspace, let window = scene.window else { continue }
+            let visible = (window.tabbedWindows?.count ?? 0) > 1
+            if workspace.showsWindowTabs != visible { workspace.showsWindowTabs = visible }
+        }
+    }
+
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        finderQueue.append(contentsOf: urls.compactMap(ReaderSelection.init))
+        drainFinderQueue()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        updates?.checkAutomatically()
+    }
+
+    private func drainFinderQueue() {
+        guard launchWindow != nil, currentScene != nil, !confirmingQuit, !confirmedQuit else { return }
+        let pending = finderQueue
+        finderQueue.removeAll()
+        for selection in pending { open(selection, editing: false, inNewWindow: false, from: nil) }
+    }
+
+    func register(_ window: NSWindow, workspace: Workspace, launch: ReaderWindowLaunch?, updates: DesktopUpdates,
+                  launchWindow: @escaping (ReaderWindowLaunch) -> Void) {
+        guard scenes[workspace.id] == nil else { return }
+        scenes[workspace.id] = Scene(window: window, workspace: workspace)
+        if window.isKeyWindow || lastActiveScene == nil { lastActiveScene = workspace.id }
+        self.launchWindow = launchWindow
+        self.updates = updates
+        window.isRestorable = false
+        workspace.openInTab = { [weak self, weak workspace] selection, editing, separate in
+            self?.open(selection, editing: editing, inNewWindow: separate, from: workspace)
+        }
+        workspace.openSampleInTab = { [weak self, weak workspace] in self?.openSample(from: workspace) }
+
+        if let launch {
+            let selection = pendingTabs.removeValue(forKey: launch.id) ?? launch.source.flatMap(ReaderSelection.init)
+            if let selection { workspace.openInCurrentTab(selection, editing: launch.editing) }
+            if launch.sample { workspace.openSampleHere() }
+        } else if !requestedInitialResume {
+            requestedInitialResume = true
+            if finderQueue.isEmpty { workspace.resumeOnLaunch() }
+        }
+        syncTabVisibility()
+        drainFinderQueue()
+        if updateTask == nil, updates.installedVersion != nil {
+            updateTask = Task { [weak updates] in
+                while !Task.isCancelled, let updates {
+                    updates.checkAutomatically()
+                    try? await Task.sleep(for: .seconds(60 * 60))
+                }
+            }
+        }
+    }
+
+    private func activate(_ window: NSWindow, separate: Bool = false) {
+        window.tabGroup?.selectedWindow = window
+        window.makeKeyAndOrderFront(nil)
+        if separate, (window.tabbedWindows?.count ?? 0) > 1 {
+            window.moveTabToNewWindow(nil)
+            syncTabVisibility()
+        }
+    }
+
+    private func open(_ selection: ReaderSelection, editing: Bool, inNewWindow: Bool, from source: Workspace?) {
+        guard let launchWindow, !confirmingQuit, !confirmedQuit else { return }
+        if let scene = scenes.values.first(where: { $0.workspace?.documentIdentity?.path == selection.identityURL.path }),
+           let window = scene.window, let workspace = scene.workspace {
+            activate(window, separate: inNewWindow)
+            workspace.openInCurrentTab(selection, editing: editing)
+            return
+        }
+        if let pending = pendingTabs.first(where: { $0.value.identityURL.path == selection.identityURL.path }) {
+            if selection.sourceURL != selection.identityURL { pendingTabs[pending.key] = selection }
+            return
+        }
+        let scene = source.flatMap { scenes[$0.id] } ?? currentScene
+        if !inNewWindow, let workspace = scene?.workspace, workspace.isEmpty {
+            if let window = scene?.window { activate(window) }
+            workspace.openInCurrentTab(selection, editing: editing)
+            return
+        }
+        let request = ReaderWindowLaunch(parentWindowNumber: inNewWindow ? nil : scene?.window?.windowNumber,
+                                         source: selection.sourceURL, editing: editing)
+        pendingTabs[request.id] = selection
+        launchWindow(request)
+    }
+
+    private func openSample(from source: Workspace?) {
+        if let window = scenes.values.first(where: { $0.workspace?.isUsingSample == true })?.window {
+            activate(window)
+        } else {
+            let parent = source.flatMap { scenes[$0.id]?.window } ?? currentScene?.window
+            launchWindow?(ReaderWindowLaunch(parentWindowNumber: parent?.windowNumber, sample: true))
+        }
+    }
+
+    @objc func newWindowForTab(_ sender: Any?) {
+        guard !confirmingQuit, !confirmedQuit, let parent = currentScene?.window else { return }
+        launchWindow?(ReaderWindowLaunch(parentWindowNumber: parent.windowNumber))
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let workspace else { return .terminateNow }
+        let workspaces = scenes.values.compactMap(\.workspace)
+        guard !workspaces.isEmpty else { return .terminateNow }
         guard quitDeadline == nil else { return .terminateLater }
         guard !confirmingQuit else { return .terminateCancel }
-        if workspace.hasActiveMarkdownEditor && !confirmedQuit {
+        if !confirmedQuit {
             confirmingQuit = true
             Task {
-                let allowed = await workspace.confirmWindowClose()
+                for workspace in workspaces {
+                    guard await workspace.confirmWindowClose() else {
+                        confirmingQuit = false
+                        if let window = scenes[workspace.id]?.window { activate(window) }
+                        return
+                    }
+                }
                 confirmingQuit = false
-                guard allowed else { return }
                 confirmedQuit = true
                 sender.terminate(nil)
                 confirmedQuit = false
             }
-            // WebKit needs the normal run loop to return its latest edits.
+            // WebKit needs the normal run loop to return each editor's latest text.
             return .terminateCancel
         }
-        guard confirmedQuit || workspace.confirmLeavingEditor() else { return .terminateCancel }
-        guard workspace.shouldFinishBeforeQuitting else { return .terminateNow }
-        finishQuitting(sender, workspace: workspace)
+        let finishing = workspaces.filter(\.shouldFinishBeforeQuitting)
+        guard !finishing.isEmpty else { return .terminateNow }
+        finishQuitting(sender, workspaces: finishing)
         return .terminateLater
     }
 
-    private func finishQuitting(_ sender: NSApplication, workspace: Workspace) {
+    private func finishQuitting(_ sender: NSApplication, workspaces: [Workspace]) {
         // AppKit waits in modal mode. A stalled WebKit process must never prevent Quit.
         let deadline = Timer(timeInterval: 0.75, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.completeQuit(sender) }
         }
         quitDeadline = deadline
         RunLoop.main.add(deadline, forMode: .modalPanel)
-        workspace.finishBeforeQuitting { [weak self] in
-            RunLoop.main.perform(inModes: [.modalPanel]) {
-                MainActor.assumeIsolated { self?.completeQuit(sender) }
+        var remaining = workspaces.count
+        for workspace in workspaces {
+            workspace.finishBeforeQuitting { [weak self] in
+                remaining -= 1
+                if remaining == 0 {
+                    RunLoop.main.perform(inModes: [.modalPanel]) {
+                        MainActor.assumeIsolated { self?.completeQuit(sender) }
+                    }
+                }
             }
         }
     }
@@ -1676,7 +1932,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        workspace?.removeTemporaryBooks()
+        for scene in scenes.values { scene.workspace?.removeTemporaryBooks() }
     }
 }
 
@@ -1753,6 +2009,7 @@ private struct WorkspaceWindowCloseGuard: NSViewRepresentable {
 private struct ReaderMenuState: Equatable, FocusedValueKey {
     typealias Value = Self
 
+    let workspaceID: UUID
     let canChooseBook: Bool
     let canReloadManuscript: Bool
     let canUseEPUBReader: Bool
@@ -1805,7 +2062,6 @@ private struct WorkspaceView: View {
 
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
-    @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
 
     var body: some View {
@@ -1832,9 +2088,9 @@ private struct WorkspaceView: View {
             DesktopUpdateBanner(updates: updates)
         }
         .frame(minWidth: 680, minHeight: 480)
-        .background(WorkspaceWindowCloseGuard(needsCloseCheck: workspace.isApplyingProjectChanges || workspace.folder?.hasUnsavedMarkdown == true ||
-                                              workspace.hasActiveMarkdownEditor,
-                                              confirmClose: workspace.confirmWindowClose).allowsHitTesting(false))
+        .background(WorkspaceWindowCloseGuard(needsCloseCheck: workspace.documentIdentity != nil ||
+                                              workspace.isApplyingProjectChanges || workspace.hasActiveMarkdownEditor,
+                                              confirmClose: workspace.prepareWindowClose).allowsHitTesting(false))
         .onChange(of: markdownAutosave) { enabled in
             workspace.folder?.setAutosaveEnabled(enabled)
             workspace.readerActions.setInlineAutosave(enabled)
@@ -1872,7 +2128,7 @@ private struct WorkspaceView: View {
                                didChange: workspace.notesOrganizationChanged,
                                mutationState: { workspace.isApplyingProjectChanges = $0 })
         }
-        .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingFinderURL) { note in
+        .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingProjectFile) { note in
             ReaderNoteEditor(note: note) { workspace.saveReaderNote(note, text: $0) }
         }
         .alert(words("No Markdown Source for This Page", "当前页面没有 Markdown 源文件"),
@@ -1931,7 +2187,10 @@ private struct WorkspaceView: View {
         } else if let preview = workspace.preview {
             readingWorkspace(preview)
         } else {
-            welcomeView
+            Group {
+                if workspace.activity != nil { notice }
+                else { welcomeView }
+            }
             .padding(28)
             .frame(maxWidth: 510, alignment: .leading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1945,6 +2204,7 @@ private struct WorkspaceView: View {
 
     private var readerMenuState: ReaderMenuState {
         ReaderMenuState(
+            workspaceID: workspace.id,
             canChooseBook: workspace.canChooseBook,
             canReloadManuscript: workspace.canChooseBook && !workspace.isUsingSample &&
                 (workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil),
@@ -2082,7 +2342,7 @@ private struct WorkspaceView: View {
                 .help(title)
             }
         }
-        if let title = workspace.standalone?.title ?? workspace.epub?.title {
+        if !workspace.showsWindowTabs, let title = workspace.standalone?.title ?? workspace.epub?.title {
             ToolbarItem(placement: .principal) {
                 Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
             }
@@ -2122,67 +2382,21 @@ private struct WorkspaceView: View {
                 .help(words("Next Chapter", "下一章"))
             }
         }
-        if workspace.manuscript != nil {
+        if workspace.canUseReader {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if workspace.canUseReader {
-                        Button(words("Table of Contents", "图书目录"), action: workspace.readerActions.toggleContents)
-                    }
-                    if workspace.canShowProjectBook {
-                        Button(words("Return to Book", "返回图书"), action: workspace.showProjectBook)
-                    }
-                    if workspace.canShowQuickOpen {
-                        Button(words("Quick Open…", "快速打开…"), action: workspace.showQuickOpen)
-                    }
-                    if workspace.canUseReader {
-                        Menu(words("Reading", "阅读")) {
-                            if workspace.canToggleMarkdownMode {
-                                Button(words("Edit Chapter Source", "编辑章节源码"), action: workspace.toggleMarkdownMode)
-                            }
-                            Button(words("Add Bookmark", "添加书签"), action: workspace.addBookmark)
-                                .disabled(!workspace.canUseBookmarks)
-                            Button(workspace.showsBookmarks ? words("Hide Bookmarks", "隐藏书签") :
-                                   words("Show Bookmarks", "显示书签"), action: workspace.toggleBookmarks)
-                            Button(workspace.showsReaderNotes ? words("Hide Reading Notes", "隐藏阅读笔记") :
-                                   words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
-                            if workspace.previousReadingPosition != nil {
-                                Button(words("Return to Reading Position", "返回刚才的位置"),
-                                       action: workspace.returnToPreviousReadingPosition)
-                                    .disabled(!workspace.canUseBookmarks)
-                            }
-                        }
-                    }
-                    if workspace.canShowKnowledgeMap {
-                        Button(words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
-                    }
-                    if workspace.hasExportSelection || workspace.folder != nil {
-                        Divider()
-                        if workspace.folder != nil {
-                            Menu(words("Organize", "整理")) {
-                                Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
-                                    .disabled(!workspace.canOrganizeProject)
-                                Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
-                                    .disabled(!workspace.canOrganizeNotes)
-                            }
-                        }
-                        Menu(words("Publishing", "发布")) {
-                            if workspace.hasExportSelection {
-                                Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
-                                    .disabled(!workspace.canExport)
-                            }
-                            if workspace.folder != nil {
-                                Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
-                                    .disabled(!workspace.canCheckPublication)
-                                Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
-                                    .disabled(!workspace.canSetUpPages)
-                            }
-                        }
-                    }
-                } label: {
-                    Label(words("More", "更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                Button(action: workspace.readerActions.toggleContents) {
+                    Label(words("Table of Contents", "图书目录"), systemImage: "list.bullet")
+                        .labelStyle(.iconOnly)
                 }
-                .menuIndicator(.hidden)
-                .help(words("More actions", "更多操作"))
+                .help(words("Table of Contents", "图书目录"))
+            }
+        } else if workspace.canShowProjectBook && !workspace.showsKnowledgeMap {
+            ToolbarItem(placement: .navigation) {
+                Button(action: workspace.showProjectBook) {
+                    Label(words("Return to Book", "返回图书"), systemImage: "book")
+                        .labelStyle(.iconOnly)
+                }
+                .help(words("Return to Book", "返回图书"))
             }
         }
     }
@@ -2313,9 +2527,8 @@ private struct WorkspaceView: View {
                                 .lineLimit(2)
                         }
                     } else {
-                        heading(words("Write and Publish Markdown", "写作与发布"))
-                        Text(words("Open a Markdown project, PDF, text file, HTML site, or EPUB.",
-                                   "打开 Markdown 项目、PDF、纯文本、HTML 站点或 EPUB。"))
+                        heading(words("Read and Write", "阅读与写作"))
+                        Text(words("Open a document or a manuscript folder.", "打开文档或书稿文件夹。"))
                             .foregroundStyle(.primary.opacity(0.78))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2334,8 +2547,6 @@ private struct WorkspaceView: View {
                     chooseManuscriptButton
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                    Button(words("New Blank Manuscript…", "新建空白书稿…"), action: workspace.createManuscript)
-                        .buttonStyle(.bordered)
                 } else {
                     chooseManuscriptButton
                 }
@@ -2344,33 +2555,10 @@ private struct WorkspaceView: View {
             .disabled(!workspace.canChooseBook)
 
             if workspace.recentBooks.isEmpty {
-                HStack(spacing: 16) {
-                    sampleButton
-                    Button(words("Create from Sample…", "从示例创建书稿…"), action: workspace.createManuscriptFromSample)
-                }
-                .buttonStyle(.link)
-                .disabled(!workspace.canChooseBook)
+                sampleButton.buttonStyle(.link).disabled(!workspace.canChooseBook)
             }
 
             if workspace.missingBook == nil { notice }
-
-            if workspace.recentBooks.count > 1 {
-                Divider()
-                VStack(alignment: .leading, spacing: 9) {
-                    Text(words("Recently Opened", "最近打开"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(workspace.recentBooks.dropFirst().prefix(3)) { book in
-                        Button { workspace.openRecent(book) } label: {
-                            Label(recentBookLabel(book, among: workspace.recentBooks), systemImage: "book")
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-                .disabled(!workspace.canChooseBook)
-            }
         }
     }
 
@@ -2532,8 +2720,10 @@ private struct DesktopUpdateBanner: View {
 }
 
 private struct ReaderCommands: Commands {
-    let workspace: Workspace
+    let lifecycle: ApplicationDelegate
     let updates: DesktopUpdates
+
+    private var workspace: Workspace { lifecycle.workspace(menuState?.workspaceID) ?? lifecycle.inactiveWorkspace }
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.readerMenuState) private var menuState
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -2556,7 +2746,9 @@ private struct ReaderCommands: Commands {
         CommandGroup(after: .appInfo) {
             if updates.installedVersion != nil {
                 Button(words("Check for Updates…", "检查更新…")) {
-                    openWindow(id: "book")
+                    if lifecycle.currentWorkspace == nil {
+                        openWindow(id: "book", value: ReaderWindowLaunch(parentWindowNumber: nil))
+                    }
                     updates.checkManually()
                 }
             }
@@ -2564,6 +2756,15 @@ private struct ReaderCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(words("Open…", "打开…")) { workspace.chooseManuscript() }
                 .keyboardShortcut("o")
+                .disabled(menuState?.canChooseBook != true)
+
+            Button(words("Open in New Window…", "在新窗口中打开…")) {
+                workspace.chooseDocument(inNewWindow: true)
+            }
+            .disabled(menuState?.canChooseBook != true)
+
+            Button(words("New Tab", "新建标签页")) { lifecycle.newWindowForTab(nil) }
+                .keyboardShortcut("t")
                 .disabled(menuState?.canChooseBook != true)
 
             Button(words("Reload", "重新载入"), action: workspace.reloadManuscript)
@@ -2594,7 +2795,6 @@ private struct ReaderCommands: Commands {
                 .keyboardShortcut("n")
                 .disabled(menuState?.canChooseBook != true)
             Button(words("Create from Sample…", "从示例创建书稿…"), action: workspace.createManuscriptFromSample)
-                .keyboardShortcut("n")
                 .disabled(menuState?.canChooseBook != true)
             Divider()
             Button(words("Save", "保存"), action: workspace.saveCurrentMarkdown)
@@ -2609,14 +2809,20 @@ private struct ReaderCommands: Commands {
             Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(menuState?.canExport != true)
-            Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
-                .disabled(menuState?.canCheckPublication != true)
-            Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
-                .disabled(menuState?.canSetUpPages != true)
-            Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
-                .disabled(menuState?.canOrganizeProject != true)
-            Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
-                .disabled(menuState?.canOrganizeNotes != true)
+            Menu(words("Publishing", "发布")) {
+                Button(words("Publish Check…", "发布检查…")) { workspace.showPublishTool(.check) }
+                    .disabled(menuState?.canCheckPublication != true)
+                Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
+                    .disabled(menuState?.canSetUpPages != true)
+            }
+            .disabled(menuState?.canCheckPublication != true && menuState?.canSetUpPages != true)
+            Menu(words("Organize", "整理")) {
+                Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
+                    .disabled(menuState?.canOrganizeProject != true)
+                Button(words("Organize Notes…", "整理笔记…"), action: workspace.showNotesOrganizer)
+                    .disabled(menuState?.canOrganizeNotes != true)
+            }
+            .disabled(menuState?.canOrganizeProject != true && menuState?.canOrganizeNotes != true)
         }
 
         CommandGroup(replacing: .printItem) {
@@ -2733,39 +2939,50 @@ private struct ReaderCommands: Commands {
     }
 }
 
+private struct ReaderWindowScene: View {
+    let launch: ReaderWindowLaunch?
+    let lifecycle: ApplicationDelegate
+    let updates: DesktopUpdates
+
+    @Environment(\.openWindow) private var openWindow
+    @StateObject private var workspace = Workspace()
+
+    var body: some View {
+        WorkspaceView(workspace: workspace, updates: updates)
+            .background(ReaderWindowTabs(parentWindowNumber: launch?.parentWindowNumber,
+                                         title: workspace.windowTitle ?? launch?.source?.lastPathComponent ??
+                                             words("New Tab", "新标签页"),
+                                         tooltip: workspace.documentIdentity?.path ?? launch?.source?.path,
+                                         resolveParent: lifecycle.window(number:)) { window in
+                Task { @MainActor in
+                    lifecycle.register(window, workspace: workspace, launch: launch, updates: updates) { request in
+                        openWindow(id: "book", value: request)
+                    }
+                }
+            }.allowsHitTesting(false))
+            .onChange(of: workspace.canChooseBook) { ready in
+                if ready { workspace.openPendingProjectFile() }
+            }
+            .onChange(of: workspace.folder?.snapshot != nil && workspace.folder?.isOpeningBook == false) { ready in
+                if ready { workspace.openPendingProjectFile() }
+            }
+    }
+}
+
 #if !MDPRESS_WORKFLOW_TESTS
 @main
 #endif
 struct MDPressApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var lifecycle
-    @StateObject private var workspace = Workspace()
     @StateObject private var updates = DesktopUpdates(bundle: .main)
 
     var body: some Scene {
-        Window("mdPress", id: "book") {
-            WorkspaceView(workspace: workspace, updates: updates)
-                .onAppear {
-                    lifecycle.workspace = workspace
-                    workspace.resumeOnLaunch()
-                }
-                .task {
-                    guard updates.installedVersion != nil else { return }
-                    while !Task.isCancelled {
-                        updates.checkAutomatically()
-                        try? await Task.sleep(for: .seconds(60 * 60))
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    updates.checkAutomatically()
-                }
-                .onOpenURL { workspace.receiveFinderURL($0) }
-                .onChange(of: workspace.canChooseBook) { ready in
-                    if ready { workspace.openPendingFinderURL() }
-                }
+        WindowGroup("mdPress", id: "book", for: ReaderWindowLaunch.self) { $launch in
+            ReaderWindowScene(launch: launch, lifecycle: lifecycle, updates: updates)
         }
         .defaultSize(width: 1000, height: 720)
         .windowToolbarStyle(.unified(showsTitle: false))
-        .commands { ReaderCommands(workspace: workspace, updates: updates) }
+        .commands { ReaderCommands(lifecycle: lifecycle, updates: updates) }
 
         Settings { ReaderSettings(updates: updates) }
     }

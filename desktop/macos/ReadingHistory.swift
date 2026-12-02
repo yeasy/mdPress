@@ -79,19 +79,23 @@ struct RecentBook: Codable, Equatable, Identifiable {
     }
 }
 
+@MainActor
 struct ReadingHistory {
     private static let preference = "recentBooks"
     private static let limit = 10
 
     private let defaults: UserDefaults
-    private(set) var books: [RecentBook]
-
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    // Windows read the same store before each mutation so updating a position
+    // preserves books and progress recorded by every other open tab.
+    var books: [RecentBook] {
         let stored = defaults.data(forKey: Self.preference).flatMap {
             try? PropertyListDecoder().decode([RecentBook].self, from: $0)
         } ?? []
-        books = Array(stored.prefix(Self.limit))
+        return Array(stored.prefix(Self.limit))
     }
 
     var latest: RecentBook? { books.first }
@@ -114,9 +118,10 @@ struct ReadingHistory {
     }
 
     @discardableResult
-    mutating func recordOpening(_ url: URL, replacing id: UUID? = nil) -> RecentBook {
+    func recordOpening(_ url: URL, replacing id: UUID? = nil) -> RecentBook {
         let directory = url.standardizedFileURL.resolvingSymlinksInPath()
         let identity = FolderIdentity(directory)
+        var books = self.books
         let matching = books.filter { matches($0, directory: directory, identity: identity) }
         let existing = id.flatMap { id in books.first { $0.id == id } } ?? matching.first
         let book = RecentBook(
@@ -133,33 +138,35 @@ struct ReadingHistory {
         books.removeAll { $0.id == book.id || matchingIDs.contains($0.id) }
         books.insert(book, at: 0)
         if books.count > Self.limit { books.removeLast(books.count - Self.limit) }
-        persist()
+        persist(books)
         return book
     }
 
-    mutating func savePosition(_ position: ReadingPosition, for id: UUID) {
+    func savePosition(_ position: ReadingPosition, for id: UUID) {
         guard !position.chapter.isEmpty, position.offset.isFinite,
-              position.fraction.map({ (0...1).contains($0) }) ?? true,
-              let index = books.firstIndex(where: { $0.id == id }),
+              position.fraction.map({ (0...1).contains($0) }) ?? true else { return }
+        var books = self.books
+        guard let index = books.firstIndex(where: { $0.id == id }),
               books[index].position != position else { return }
         books[index].position = position
-        persist()
+        persist(books)
     }
 
-    mutating func saveFolder(_ state: FolderResumeState, for id: UUID) {
+    func saveFolder(_ state: FolderResumeState, for id: UUID) {
+        var books = self.books
         guard let index = books.firstIndex(where: { $0.id == id }), books[index].folder != state else { return }
         books[index].folder = state
-        persist()
+        persist(books)
     }
 
-    mutating func remove(_ id: UUID) {
+    func remove(_ id: UUID) {
+        var books = self.books
         guard let index = books.firstIndex(where: { $0.id == id }) else { return }
         books.remove(at: index)
-        persist()
+        persist(books)
     }
 
-    mutating func clear() {
-        books.removeAll()
+    func clear() {
         defaults.removeObject(forKey: Self.preference)
     }
 
@@ -175,7 +182,7 @@ struct ReadingHistory {
         return directory
     }
 
-    private func persist() {
+    private func persist(_ books: [RecentBook]) {
         if let data = try? PropertyListEncoder().encode(books) {
             defaults.set(data, forKey: Self.preference)
         }
