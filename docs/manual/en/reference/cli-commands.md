@@ -208,7 +208,7 @@ mdpress --version
 Features: automatic platform detection, backup and restore, semantic version comparison, progress feedback. Supports Linux, macOS, and Windows on x86_64 and ARM64.
 
 **Managed installs.** When mdpress belongs to a package manager, `upgrade` leaves it alone and
-prints the command that upgrades it instead: `brew upgrade --cask mdpress` for Homebrew,
+prints the command that upgrades it instead: `brew upgrade --cask yeasy/tap/mdpress-cli` for Homebrew,
 `go install github.com/yeasy/mdpress@latest` for `go install`, the `apt`/`rpm`/`apk` command
 for the release's `.deb`/`.rpm`/`.apk` packages (anything in `/usr/bin` on Linux), and
 `docker pull` inside the mdpress container image. `--force` replaces the binary anyway.

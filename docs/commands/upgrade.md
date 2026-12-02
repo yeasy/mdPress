@@ -40,7 +40,7 @@ If an error occurs during installation, the command automatically attempts to re
 
 ### Install-Method Awareness
 
-`upgrade` respects how mdpress was installed. Homebrew- and `go install`-managed binaries are not silently replaced: the command aborts with guidance (`brew upgrade --cask mdpress` / `go install github.com/yeasy/mdpress@latest`). Pass `--force` to override and replace the binary anyway.
+`upgrade` respects how mdpress was installed. Homebrew- and `go install`-managed binaries are not silently replaced: the command aborts with guidance (`brew upgrade --cask yeasy/tap/mdpress-cli` / `go install github.com/yeasy/mdpress@latest`). Pass `--force` to override and replace the binary anyway.
 
 ### Checksum Verification
 

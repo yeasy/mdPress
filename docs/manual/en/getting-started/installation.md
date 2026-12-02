@@ -1,6 +1,6 @@
 # Installation
 
-**You can use mdPress without installing Go.** Download the version for your computer, then open a terminal in the extracted folder to run it.
+**You can use the prebuilt command-line tool without installing Go.** Download the version for your computer, then open a terminal in the extracted folder to run it.
 
 ## Download and build your first book
 
@@ -51,11 +51,30 @@ Open `my-book/my-book.html` in a browser. You can edit the Markdown files in `my
 ## Homebrew (macOS)
 
 ```bash
-brew tap yeasy/tap
-brew install --cask mdpress
+# Desktop app
+brew install --formula yeasy/tap/mdpress
+mdpress-desktop
+
+# Command-line tool
+brew install --cask yeasy/tap/mdpress-cli
+mdpress-cli --version
 ```
 
-The current mdPress cask installs the command-line tool. Its install hook handles the downloaded binary’s quarantine attribute, so users do not have to sign it themselves. The publisher signs and notarizes a desktop app for public distribution. [View the cask definition](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
+The desktop app requires macOS 13 or later and the Xcode Command Line Tools. Homebrew verifies the release source archive, installs Go for the build, and compiles the app on your Mac. Run `mdpress-desktop` to open a window, or `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` to reveal the app in Finder. Both packages can be installed together. The CLI also provides the `mdpress` command for existing scripts.
+
+If you installed the CLI under its previous Homebrew name, run `brew update` followed by `brew upgrade --cask yeasy/tap/mdpress-cli`. To update the desktop app, run `brew upgrade --formula yeasy/tap/mdpress`.
+
+## Read a book on macOS
+
+**Open or create a manuscript.** Choose **Open…** (⌘O) to select a folder or a Markdown file. You can also use **Open With → mdPress** on a Markdown file in Finder or drag the folder onto the app. After saving edits elsewhere, choose **File → Reload Manuscript** (⌘R). **Create Manuscript…** saves the sample in a new folder you name and opens its editable first chapter in your default Markdown app. If the file cannot open, mdPress shows it in Finder. Choose **Try Sample Book** to read the example first. An ordinary folder opens with a searchable file tree. Markdown, text and PDF open in mdPress. Other files can open in their default apps. mdPress builds the text index in the background. A book with a valid outline opens in its authored chapter order. Use **Project Files** to browse the same folder, or **Read as a Book** to return to its outline. **File → Open Recent** switches projects. The app restores the last file or chapter and position when it launches. You can change this in **mdPress → Settings…**.
+
+Each Markdown, text, and PDF file remembers its own reading position. Select a Markdown or text search result to jump to the matching passage. CSV and TSV results show the table’s source text with the match selected. Use **Open in Default App** for a spreadsheet view or for large tables. PDF search matches file names. GitBook projects that declare a content root, introduction, and table of contents in `.gitbook.yaml` open in that order. Project notes support Obsidian links such as `[[folder/note#Heading|Label]]`.
+
+Click the **bookmark icon** in the toolbar or press **⌘D** to save your current location. Open the right sidebar to see this book’s bookmarks, jump back to a passage, or remove a bookmark. mdPress saves bookmarks on this Mac. You can try bookmarks in the sample book for the current session.
+
+Open **View → Knowledge Map…** to explore concepts and where they occur together in the book. mdPress builds the map locally in the background after opening the manuscript. Select a source to open its chapter or section. The back arrow returns you to your previous reading location.
+
+To save a copy, choose **File → Export…** (⇧⌘E). In the project file browser, select a Markdown file and choose **Export This File…** to include only its text and referenced assets. For assets shared above a chapter’s directory, open the folder containing both, then select the chapter. Choose a single web page for offline sharing, PDF for print, EPUB for e-readers, or a multi-page website for hosting. For a multi-page website, choose where to create the folder and use **Preview Website** to open its `index.html`. When exporting multiple formats, review each file path and the website entry page before confirming. Use **Change Location** to pick another folder. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, choose an interface language, a system, light, or dark appearance, an accent color, a reading zoom level, and a default export format. Reopen mdPress to apply a language change.
 
 ## macOS desktop preview
 
@@ -63,16 +82,6 @@ The desktop preview requires macOS 13 or later. Get the preview from a project m
 
 1. **Open the app.** Double-click the ZIP in Finder to extract it, then find and double-click `mdPress.app`. If you see a `mdPress Preview` folder, it contains the app and the offline guide, `打开 mdPress.html`.
 2. **Confirm the first launch if prompted.** If macOS blocks the app, verify the preview’s source and integrity, then go to **System Settings → Privacy & Security**. Choose **Open Anyway** if it appears and confirm that you want to open the app. [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
-3. **Open or create a manuscript.** Choose **Open…** (⌘O) to select a folder or a Markdown file. **Create Manuscript…** saves the sample in a new folder you name and opens its editable first chapter in your default Markdown app. If the file cannot open, mdPress shows it in Finder. Choose **Try Sample Book** to read the example first. An ordinary folder opens with a searchable file tree. Markdown, text and PDF open in mdPress. Other files can open in their default apps. mdPress builds the text index in the background. A book with a valid outline opens in its authored chapter order. Use **Project Files** to browse the same folder, or **Read as a Book** to return to its outline. **File → Open Recent** switches projects. The app restores the last file or chapter and position when it launches. You can change this in **mdPress → Settings…**.
-
-Each Markdown, text, and PDF file remembers its own reading position. Select a Markdown or text search result to jump to the matching passage. CSV and TSV searches find text inside tables and show a matching passage. Open the table in its default app to continue. PDF search matches file names. GitBook projects that declare a content root, introduction, and table of contents in `.gitbook.yaml` open in that order. Project notes support Obsidian links such as `[[folder/note#Heading|Label]]`.
-
-Click the **bookmark icon** in the toolbar or press **⌘D** to save your current location. Open the right sidebar to see this book’s bookmarks, jump back to a passage, or remove a bookmark. mdPress saves bookmarks on this Mac. You can try bookmarks in the sample book for the current session.
-
-Open **View → Knowledge Map…** to explore concepts and where they occur together in the book. mdPress builds the map locally in the background after opening the manuscript. Select a source to open its chapter or section. The back arrow returns you to your previous reading location.
-
-To save a copy, choose **File → Export…** (⇧⌘E). In the project file browser, select a Markdown file and choose **Export This File…** to include only its text and referenced assets. For assets shared above a chapter’s directory, open the folder containing both, then select the chapter. Choose a single web page for offline sharing, PDF for print, EPUB for e-readers, or a multi-page website for hosting. For a multi-page website, choose where to create the folder and use **Preview Website** to open its `index.html`. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, choose an interface language, a system, light, or dark appearance, an accent color, a reading zoom level, and a default export format. Reopen mdPress to apply a language change.
-
 ### Verify the download
 
 To check the SHA-256, type `shasum -a 256` followed by a space in Terminal, drag the ZIP into the window, and press Return. Compare the result with the checksum supplied by the maintainer. If they differ or macOS reports that the app is damaged, get a fresh copy from the maintainer.
@@ -141,4 +150,4 @@ mdpress upgrade
 
 Installs owned by a package manager (Homebrew, `go install`, the `.deb`/`.rpm`/`.apk`
 packages) or the container image are left to their owner: `mdpress upgrade` prints the
-command to run instead, such as `brew upgrade --cask mdpress`.
+command to run instead, such as `brew upgrade --cask yeasy/tap/mdpress-cli`.

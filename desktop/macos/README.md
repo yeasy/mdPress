@@ -1,6 +1,13 @@
 # mdPress for macOS
 
-The desktop preview runs on macOS 13 or later. In Finder, use **Open With → mdPress** on a Markdown file, or drag a manuscript folder onto the app. After saving edits in another app, choose **File → Reload Manuscript** (⌘R). Open a folder to browse a book, or open a Markdown file to read and export just that file and its referenced assets. **Create Manuscript from Sample** saves an editable copy and opens its first chapter in your default Markdown app, or reveals it in Finder if no app can open it. Project search includes Markdown, plain text, CSV, and TSV. Selecting a CSV or TSV match highlights it in the table’s source text. **Open in Default App** opens the spreadsheet app, including for tables too large for the preview. The app reopens the last file and reading position. Books with a configured outline use the chapter-by-chapter reader. The toolbar exports a single-page HTML file, a multi-page website folder, EPUB, or PDF. Select multiple formats in **Export a Copy** to see the absolute path of each file and the website entry page. Choose **Change Location** to review a different destination before exporting. The completed files are saved together in a new folder. The app builds the book’s knowledge map in the background on this Mac. PDF export also uses a compatible browser installed on the Mac.
+Install the stable desktop app on macOS 13 or later with the Xcode Command Line Tools and Homebrew.
+
+```sh
+brew install --formula yeasy/tap/mdpress
+mdpress-desktop
+```
+
+To open a book directly, run `mdpress-desktop /path/to/book`. In Finder, use **Open With → mdPress** on a Markdown file, or drag a manuscript folder onto the app. After saving edits in another app, choose **File → Reload Manuscript** (⌘R). Open a folder to browse a book, or open a Markdown file to read and export just that file and its referenced assets. **Create Manuscript from Sample** saves an editable copy and opens its first chapter in your default Markdown app, or reveals it in Finder if no app can open it. Project search includes Markdown, plain text, CSV, and TSV. Selecting a CSV or TSV match highlights it in the table’s source text. **Open in Default App** opens the spreadsheet app, including for tables too large for the preview. The app reopens the last file and reading position. Books with a configured outline use the chapter-by-chapter reader. The toolbar exports a single-page HTML file, a multi-page website folder, EPUB, or PDF. Select multiple formats in **Export a Copy** to see the absolute path of each file and the website entry page. Choose **Change Location** to review a different destination before exporting. The completed files are saved together in a new folder. The app builds the book’s knowledge map in the background on this Mac. PDF export also uses a compatible browser installed on the Mac.
 
 Instructions for opening a trusted preview on your own Mac are in the user manual. [简体中文](../../docs/manual/zh/getting-started/installation.md#macos-桌面预览版) · [English](../../docs/manual/en/getting-started/installation.md#macos-desktop-preview)
 
@@ -31,7 +38,7 @@ Use an existing app to create a ZIP and its SHA-256 file for invited testers. Ch
 
 The extracted `mdPress Preview` folder contains the app and its offline first-open guide, `打开 mdPress.html`.
 
-## Public distribution
+## Distributing a prebuilt app
 
 The default local build is ad-hoc signed for development. Publish a ZIP containing a Developer ID-signed, Apple-notarized app. Users can extract it and open it from a folder they own.
 

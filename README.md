@@ -95,7 +95,7 @@ Generated sites include:
 
 ## Installation
 
-**mdPress runs without Go.** Open the [latest release](https://github.com/yeasy/mdpress/releases/latest), download the archive for your computer under **Assets**, and extract it. If you already use Homebrew on macOS, you can also install it using the commands below.
+**The prebuilt command-line tool runs without Go.** Open the [latest release](https://github.com/yeasy/mdpress/releases/latest), download the archive for your computer under **Assets**, and extract it. If you already use Homebrew on macOS, you can also install it using the commands below.
 
 | System | Choose under Assets |
 | --- | --- |
@@ -108,13 +108,18 @@ You can build your first book straight from the extracted folder. [Step-by-step 
 ### Homebrew (macOS)
 
 ```bash
-brew tap yeasy/tap
-brew install --cask mdpress
+# Desktop app
+brew install --formula yeasy/tap/mdpress
+mdpress-desktop
+
+# Command-line tool
+brew install --cask yeasy/tap/mdpress-cli
+mdpress-cli --version
 ```
 
-The current mdPress cask installs the command-line tool. Its install hook handles the downloaded binary’s quarantine attribute, so users do not have to sign it themselves. The publisher signs and notarizes a desktop app for public distribution. [View the cask definition](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
+The desktop app requires macOS 13 or later and the Xcode Command Line Tools. Homebrew verifies the release source archive, installs Go for the build, and compiles the app on your Mac. Run `mdpress-desktop` to open a window, or `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` to reveal the app in Finder. Both packages can be installed together. The CLI also provides the `mdpress` command for existing scripts.
 
-If you received a desktop preview, follow the [macOS desktop preview guide](docs/manual/en/getting-started/installation.md#macos-desktop-preview) to verify and open it.
+To open an existing book, run `mdpress-desktop /path/to/book` or choose **File → Open…** in the app.
 
 ### Docker
 

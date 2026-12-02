@@ -201,7 +201,7 @@ mdpress --version
 特性：自动平台检测、备份与恢复、语义化版本比较、进度反馈。支持 Linux、macOS 和 Windows 上的 x86_64 与 ARM64。
 
 **包管理器安装。** 当 mdpress 归某个包管理器所有时，`upgrade` 不会改动它，而是打印应当执行的升级命令：
-Homebrew 为 `brew upgrade --cask mdpress`，`go install` 为 `go install github.com/yeasy/mdpress@latest`，
+Homebrew 为 `brew upgrade --cask yeasy/tap/mdpress-cli`，`go install` 为 `go install github.com/yeasy/mdpress@latest`，
 发布页的 `.deb`/`.rpm`/`.apk` 包（Linux 上位于 `/usr/bin` 的安装）对应 `apt`/`rpm`/`apk` 命令，
 在 mdpress 容器镜像中则为 `docker pull`。`--force` 会无视这一点强制替换。通过符号链接安装的
 （例如 `~/bin/mdpress` 指向某个带版本号的目录）会保留链接，被替换的是链接指向的文件。

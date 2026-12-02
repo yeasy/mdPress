@@ -40,7 +40,7 @@ mdpress upgrade [flags]
 
 ### 识别安装方式
 
-`upgrade` 会尊重 mdpress 的安装方式。由 Homebrew 或 `go install` 管理的二进制不会被静默替换：命令会中止并给出指引（`brew upgrade --cask mdpress` / `go install github.com/yeasy/mdpress@latest`）。传 `--force` 可强制替换。
+`upgrade` 会尊重 mdpress 的安装方式。由 Homebrew 或 `go install` 管理的二进制不会被静默替换：命令会中止并给出指引（`brew upgrade --cask yeasy/tap/mdpress-cli` / `go install github.com/yeasy/mdpress@latest`）。传 `--force` 可强制替换。
 
 ### 校验和验证
 

@@ -95,7 +95,7 @@ mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/man
 
 ## 安装
 
-**使用 mdPress 无需安装 Go。** 从[最新发布页](https://github.com/yeasy/mdpress/releases/latest)的 **Assets** 下载与你电脑匹配的版本，解压即可运行。已经使用 Homebrew 的 macOS 用户也可以用下面的命令安装。
+**使用预编译的命令行版无需安装 Go。** 从[最新发布页](https://github.com/yeasy/mdpress/releases/latest)的 **Assets** 下载与你电脑匹配的版本，解压即可运行。已经使用 Homebrew 的 macOS 用户也可以用下面的命令安装。
 
 | 系统 | 在发布页选择 |
 | --- | --- |
@@ -108,13 +108,18 @@ mdpress build docs/manual --format site,pdf,html,epub --output "$PWD/_output/man
 ### Homebrew（macOS）
 
 ```bash
-brew tap yeasy/tap
-brew install --cask mdpress
+# 桌面应用
+brew install --formula yeasy/tap/mdpress
+mdpress-desktop
+
+# 命令行工具
+brew install --cask yeasy/tap/mdpress-cli
+mdpress-cli --version
 ```
 
-当前 mdPress cask 安装的是命令行版。它的安装步骤会处理下载文件的隔离标记，使用者无需自行签名。公开分发的桌面应用仍由发布者完成 Developer ID 签名和 Apple 公证。[查看 cask 配置](https://github.com/yeasy/homebrew-tap/blob/master/Casks/mdpress.rb)
+桌面版需要 macOS 13 或更高版本和 Xcode 命令行工具。Homebrew 会下载并校验正式版本的源码，安装构建所需的 Go，然后在本机编译应用。运行 `mdpress-desktop` 打开窗口；运行 `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` 可在访达中找到应用。两个包可以同时安装。命令行版同时提供 `mdpress-cli` 和 `mdpress`，已有脚本可以继续使用原命令。
 
-收到桌面试用包后，可按[桌面预览版指南](docs/manual/zh/getting-started/installation.md#macos-桌面预览版)核对并打开应用。
+要阅读已有书稿，可运行 `mdpress-desktop /path/to/book`，也可以在应用中选择「文件 → 打开…」。
 
 ### Docker
 
