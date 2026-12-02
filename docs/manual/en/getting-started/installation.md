@@ -78,6 +78,8 @@ Choose **Graph** (⌥⌘G) in the toolbar. **Knowledge** shows concepts and supp
 
 To save a copy, choose **File → Export…** (⇧⌘E). In the project file browser, select a Markdown file and choose **Export This File…** to include only its text and referenced assets. For assets shared above a chapter’s directory, open the folder containing both, then select the chapter. Choose a single web page for offline sharing, PDF for print, EPUB for e-readers, or a multi-page website for hosting. For a multi-page website, choose where to create the folder and use **Preview Website** to open its `index.html`. When exporting multiple formats, review each file path and the website entry page before confirming. Use **Change Location** to pick another folder. PDF export uses Chrome or Chromium. In **mdPress → Settings…**, choose an interface language, a system, light, or dark appearance, an accent color, a reading zoom level, and a default export format. Reopen mdPress to apply a language change.
 
+In **Settings → AI**, choose OpenAI, Anthropic, Google Gemini, or a custom OpenAI-compatible API. For a local Ollama server, use `http://localhost:11434/v1`. Save an API key to macOS Keychain if the provider needs it. **Test Connection** checks the model list without sending manuscript text.
+
 ## macOS desktop preview
 
 The desktop preview requires macOS 13 or later. Get the preview from a project maintainer you trust.

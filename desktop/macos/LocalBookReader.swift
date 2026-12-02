@@ -378,13 +378,14 @@ struct LocalBookReader: NSViewRepresentable {
 
 struct ReaderSettings: View {
     private enum Pane: String, CaseIterable {
-        case general, reading, export, shortcuts
+        case general, reading, export, ai, shortcuts
 
         var title: String {
             switch self {
             case .general: words("General", "通用")
             case .reading: words("Reading", "阅读")
             case .export: words("Export", "导出")
+            case .ai: words("AI", "AI")
             case .shortcuts: words("Shortcuts", "快捷键")
             }
         }
@@ -394,6 +395,7 @@ struct ReaderSettings: View {
             case .general: "gearshape"
             case .reading: "book"
             case .export: "square.and.arrow.up"
+            case .ai: "sparkles"
             case .shortcuts: "keyboard"
             }
         }
@@ -431,6 +433,7 @@ struct ReaderSettings: View {
                     case .general: general
                     case .reading: reading
                     case .export: export
+                    case .ai: AISettingsView()
                     case .shortcuts: shortcuts
                     }
                 }

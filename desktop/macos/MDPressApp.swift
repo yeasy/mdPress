@@ -1212,10 +1212,9 @@ private struct WorkspaceView: View {
                 if workspace.canUseReader {
                     if workspace.folder != nil {
                         Button(action: workspace.toggleMarkdownMode) {
-                            Label(words("Edit", "编辑"), systemImage: "pencil")
-                                .labelStyle(.titleAndIcon)
+                            Label(words("Edit Markdown", "编辑 Markdown"), systemImage: "pencil")
+                                .labelStyle(.iconOnly)
                         }
-                        .accessibilityLabel(words("Edit Markdown", "编辑 Markdown"))
                         .help(words("Edit the Markdown source of this chapter (⌘E)", "编辑本章的 Markdown 源文件（⌘E）"))
                         .disabled(!workspace.canToggleMarkdownMode)
                     }
@@ -1690,7 +1689,7 @@ struct MDPressApp: App {
                 }
         }
         .defaultSize(width: 1000, height: 720)
-        .windowToolbarStyle(.unified(showsTitle: true))
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands { ReaderCommands(workspace: workspace) }
 
         Settings { ReaderSettings() }
