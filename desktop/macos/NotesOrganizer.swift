@@ -143,9 +143,11 @@ enum NotesOrganizer {
         makePlan(request, additional: [])
     }
 
-    static func analyze(_ request: Request, using configuration: AIConfiguration) async throws -> Plan {
+    static func analyze(_ request: Request, using configuration: AIConfiguration,
+                        sessionConfiguration: @escaping @Sendable () -> URLSessionConfiguration = { .ephemeral }) async throws -> Plan {
         try await analyze(request) { instructions, input, tokenLimit in
-            try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: tokenLimit)
+            try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: tokenLimit,
+                                                 using: sessionConfiguration())
         }
     }
 

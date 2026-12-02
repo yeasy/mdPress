@@ -6,12 +6,37 @@ struct AIConfiguration: Sendable {
     let model: String
     let chatGPTAccountID: String?
     let platformAccount: ProviderAccountConnection?
+    private let openRouterRoute: OpenRouterRoute?
+
+    private struct OpenRouterRoute: Sendable {
+        let account: OpenRouterAccount
+        let sessionID: UUID
+    }
 
     var usesChatGPTPlan: Bool { chatGPTAccountID != nil }
-    var providerTitle: String { usesChatGPTPlan ? words("ChatGPT plan", "ChatGPT 套餐") : platformAccount?.title ?? provider.title }
+    var providerTitle: String {
+        if usesChatGPTPlan { return words("ChatGPT plan", "ChatGPT 套餐") }
+        if openRouterRoute != nil { return words("OpenRouter browser account", "OpenRouter 浏览器账号") }
+        return platformAccount?.title ?? provider.title
+    }
     var chatGPTUsageURL: URL? { usesChatGPTPlan ? ChatGPTPlanClient.usageURL : nil }
+    var openRouterAccountID: UUID? { openRouterRoute?.sessionID }
 
-    static func configured(defaults: UserDefaults = .standard) throws -> Self {
+    func sameGenerationRoute(as other: Self) -> Bool {
+        guard provider == other.provider, baseURL == other.baseURL, model == other.model,
+              chatGPTAccountID == other.chatGPTAccountID, openRouterAccountID == other.openRouterAccountID else {
+            return false
+        }
+        switch (platformAccount, other.platformAccount) {
+        case (nil, nil): return true
+        case (.claude(let current), .claude(let reviewed)): return current.id == reviewed.id
+        case (.gemini(let currentID, let currentProject), .gemini(let reviewedID, let reviewedProject)):
+            return currentID == reviewedID && currentProject == reviewedProject
+        default: return false
+        }
+    }
+
+    static func configured(defaults: UserDefaults = .standard, openRouterAccount: OpenRouterAccount = .shared) throws -> Self {
         let provider = defaults.string(forKey: "aiProvider").flatMap(AIProvider.init(rawValue:)) ?? .openAI
         if provider == .openAI,
            defaults.string(forKey: OpenAIAuthentication.preference) == OpenAIAuthentication.chatGPT.rawValue {
@@ -22,20 +47,32 @@ struct AIConfiguration: Sendable {
                 throw ChatGPTPlanIssue.chooseModel
             }
             return Self(provider: provider, baseURL: ChatGPTPlanClient.baseURL, model: model,
-                        chatGPTAccountID: account, platformAccount: nil)
+                        chatGPTAccountID: account, platformAccount: nil, openRouterRoute: nil)
         }
         let address = defaults.string(forKey: "aiCustomBaseURL") ?? ""
         let connection = AIConnection(provider: provider, address: address, apiKey: "")
         let baseURL = try connection.generationBaseURL()
+        if provider == .openRouter,
+           defaults.string(forKey: OpenRouterAuthentication.preference) == OpenRouterAuthentication.browser.rawValue {
+            guard let session = try openRouterAccount.saved() else { throw OpenRouterAccount.Issue.signIn }
+            let savedModel = defaults.string(forKey: OpenRouterAuthentication.modelPreference) ?? ""
+            let model = try AIConnection.modelIdentifier(savedModel, for: provider)
+            let route = OpenRouterRoute(account: openRouterAccount, sessionID: session.id)
+            return Self(provider: provider, baseURL: baseURL, model: model,
+                        chatGPTAccountID: nil, platformAccount: nil, openRouterRoute: route)
+        }
         let configuredModel = defaults.string(forKey: provider.modelPreference)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let model = try AIConnection.modelIdentifier(configuredModel.isEmpty ? provider.defaultModel : configuredModel,
                                                      for: provider)
         let platformAccount = try ProviderAccountConnection.configured(provider: provider, defaults: defaults)
-        return Self(provider: provider, baseURL: baseURL, model: model, chatGPTAccountID: nil, platformAccount: platformAccount)
+        return Self(provider: provider, baseURL: baseURL, model: model, chatGPTAccountID: nil,
+                    platformAccount: platformAccount, openRouterRoute: nil)
     }
 
-    func generateText(instructions: String, input: String, maxOutputTokens: Int = 4096) async throws -> String {
+    func generateText(instructions: String, input: String, maxOutputTokens: Int = 4096,
+                      using configuration: URLSessionConfiguration = .ephemeral,
+                      readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) }) async throws -> String {
         try Task.checkCancellation()
         if let chatGPTAccountID {
             return try await ChatGPTSessions.shared.generate(accountID: chatGPTAccountID, model: model,
@@ -43,13 +80,15 @@ struct AIConfiguration: Sendable {
                                                              maxOutputTokens: maxOutputTokens)
         }
         let connection: AIConnection
-        if let platformAccount {
+        if let openRouterRoute {
+            connection = try await openRouterRoute.account.connection(for: openRouterRoute.sessionID)
+        } else if let platformAccount {
             connection = try await platformAccount.connection()
         } else {
-            let key = try AIKeychain.key(for: provider, baseURL: baseURL) ?? ""
+            let key = try readAPIKey(provider, baseURL) ?? ""
             connection = AIConnection(provider: provider, address: baseURL.absoluteString, apiKey: key)
         }
         return try await connection.generateText(model: model, instructions: instructions, input: input,
-                                                 maxOutputTokens: maxOutputTokens)
+                                                 maxOutputTokens: maxOutputTokens, using: configuration)
     }
 }

@@ -69,12 +69,15 @@ struct AIConnection: Sendable {
     let address: String
     private let credential: String
     private let quotaProject: String?
+    private let openRouterUserCatalog: Bool
 
-    init(provider: AIProvider, address: String, apiKey: String, quotaProject: String? = nil) {
+    init(provider: AIProvider, address: String, apiKey: String, quotaProject: String? = nil,
+         openRouterUserCatalog: Bool = false) {
         self.provider = provider
         self.address = address
         credential = apiKey
         self.quotaProject = quotaProject
+        self.openRouterUserCatalog = provider == .openRouter && openRouterUserCatalog
     }
 
     private static let requestTimeout: TimeInterval = 10
@@ -130,7 +133,9 @@ struct AIConnection: Sendable {
             let request = try authorizedRequest(to: base.appendingPathComponent("key", isDirectory: false))
             _ = try await send(request, using: configuration, generation: false)
         }
-        let url = base.appendingPathComponent("models", isDirectory: false)
+        let url = openRouterUserCatalog
+            ? base.appendingPathComponent("models", isDirectory: true).appendingPathComponent("user", isDirectory: false)
+            : base.appendingPathComponent("models", isDirectory: false)
         let response = try await send(authorizedRequest(to: url), using: configuration, generation: false)
         return try modelNames(from: response)
     }
@@ -210,7 +215,8 @@ struct AIConnection: Sendable {
             switch http.statusCode {
             case 200..<300: break
             case 300..<400: throw AIConnectionError.redirect
-            case 401, 403: throw AIConnectionError.authentication
+            case 401, 403: throw openRouterUserCatalog ? AIConnectionError.openRouterAccountAuthentication : AIConnectionError.authentication
+            case 402 where provider == .openRouter: throw AIConnectionError.openRouterCredits
             case 404: throw generation ? AIConnectionError.generationEndpoint : AIConnectionError.modelsEndpoint
             case 429: throw AIConnectionError.rateLimit
             default: throw AIConnectionError.status(http.statusCode)
@@ -310,6 +316,14 @@ struct AIConnection: Sendable {
             models = listing.models.map { model in
                 model.name.hasPrefix("models/") ? String(model.name.dropFirst("models/".count)) : model.name
             }
+        } else if openRouterUserCatalog {
+            guard let listing = try? decoder.decode(OpenRouterModelList.self, from: data) else {
+                throw AIConnectionError.response
+            }
+            models = listing.data.filter {
+                $0.architecture?.input_modalities?.contains("text") == true &&
+                    $0.architecture?.output_modalities?.contains("text") == true
+            }.map(\.id)
         } else {
             guard let listing = try? decoder.decode(ModelList.self, from: data) else {
                 throw AIConnectionError.response
@@ -342,6 +356,18 @@ struct AIConnection: Sendable {
 
     private struct ModelList: Decodable {
         struct Model: Decodable { let id: String }
+        let data: [Model]
+    }
+
+    private struct OpenRouterModelList: Decodable {
+        struct Model: Decodable {
+            struct Architecture: Decodable {
+                let input_modalities: [String]?
+                let output_modalities: [String]?
+            }
+            let id: String
+            let architecture: Architecture?
+        }
         let data: [Model]
     }
 
@@ -401,6 +427,7 @@ final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
 enum AIConnectionError: LocalizedError {
     case address, insecureKey, missingKey, invalidKey
     case redirect, authentication, modelsEndpoint, rateLimit, status(Int)
+    case openRouterAccountAuthentication, openRouterCredits
     case response, responseSize, timeout, transportSecurity, network
     case insecureContent, model, inputSize, generationEndpoint, generationResponse, generationResponseSize
 
@@ -433,6 +460,12 @@ enum AIConnectionError: LocalizedError {
             words("The service redirected the request. Verify the API base address.", "服务重定向了请求，请核对 API 基础地址。")
         case .authentication:
             words("The service rejected the credentials. Check the API key and its permissions.", "服务拒绝了凭据，请核对 API 密钥及其权限。")
+        case .openRouterAccountAuthentication:
+            words("OpenRouter rejected the browser connection. Check your permissions or reconnect in AI Settings.",
+                  "OpenRouter 拒绝了浏览器连接，请检查权限或在 AI 设置中重新连接。")
+        case .openRouterCredits:
+            words("OpenRouter couldn’t charge for this request. Check the account’s credits, key limit, and selected model.",
+                  "OpenRouter 无法为此请求扣费，请检查账号余额、密钥消费上限和所选模型。")
         case .modelsEndpoint:
             words("The service has no model listing at this address. Check the API base address.", "服务在此地址没有模型列表，请核对 API 基础地址。")
         case .rateLimit:

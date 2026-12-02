@@ -123,6 +123,9 @@ struct NotesOrganizerView: View {
         .frame(width: 884, height: 590)
         .background(Color(nsColor: .windowBackgroundColor))
         .interactiveDismissDisabled(state.work != nil)
+        .sheet(isPresented: $state.showsAISettings, onDismiss: loadConfiguration) {
+            aiSettingsSheet
+        }
         .onDisappear { if state.work?.changesFiles != true { cancelWork() } }
     }
 
@@ -287,6 +290,9 @@ struct NotesOrganizerView: View {
                         if let usageURL = configuration.chatGPTUsageURL {
                             Link(words("Manage ChatGPT Usage", "查看 ChatGPT 用量"), destination: usageURL)
                                 .font(.caption)
+                        } else if configuration.openRouterAccountID != nil {
+                            Link(words("OpenRouter Activity", "OpenRouter 用量记录"), destination: OpenRouterSettings.activityURL)
+                                .font(.caption)
                         }
                     }
                     Text(words("\(request.aiSources.count) excerpts to send. Exact duplicates are handled on this Mac.",
@@ -295,25 +301,33 @@ struct NotesOrganizerView: View {
                 }
                 Spacer(minLength: 8)
                 Button(words("AI Settings…", "AI 设置…")) { state.showsAISettings = true }
-                    .popover(isPresented: $state.showsAISettings, arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Form { AISettingsView() }.formStyle(.grouped)
-                            HStack {
-                                Spacer()
-                                Button(words("Done", "完成")) { state.showsAISettings = false }
-                                    .keyboardShortcut(.defaultAction)
-                            }
-                            .padding(12)
-                        }
-                        .frame(width: 480, height: 425)
-                    }
-                    .onChange(of: state.showsAISettings) { visible in if !visible { loadConfiguration() } }
             }
             .padding(16)
             Divider()
             sourceBrowser(request.aiSources, showOriginal: false)
             skippedNotes(request.skippedPaths)
         }
+    }
+
+    private var aiSettingsSheet: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(words("AI Settings", "AI 设置"))
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+            Form { AISettingsView() }.formStyle(.grouped)
+            Divider()
+            HStack {
+                Spacer()
+                Button(words("Done", "完成")) { state.showsAISettings = false }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(14)
+        }
+        .frame(width: 560, height: 540)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func reviewPane(_ plan: NotesOrganizer.Plan) -> some View {
@@ -628,7 +642,14 @@ struct NotesOrganizerView: View {
     }
 
     private func analyze() {
-        guard let request = state.request, let configuration = state.configuration else { return }
+        guard let request = state.request, let previewed = state.configuration else { return }
+        loadConfiguration()
+        guard let configuration = state.configuration else { return }
+        guard configuration.sameGenerationRoute(as: previewed) else {
+            state.issue = words("AI settings changed. Review the updated destination before sending.",
+                                "AI 设置已更新。请核对当前接收方后再发送。")
+            return
+        }
         run(.analyzing) { try await NotesOrganizer.analyze(request, using: configuration) } receive: { review($0) }
     }
 

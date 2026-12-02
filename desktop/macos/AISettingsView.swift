@@ -5,6 +5,7 @@ struct AISettingsView: View {
     @AppStorage("aiProvider") private var provider: AIProvider = .openAI
     @AppStorage("aiCustomBaseURL") private var savedAddress = ""
     @AppStorage(OpenAIAuthentication.preference) private var openAIAuthentication: OpenAIAuthentication = .apiKey
+    @AppStorage(OpenRouterAuthentication.preference) private var openRouterAuthentication: OpenRouterAuthentication = .apiKey
     @AppStorage(ProviderAccountConnection.preference(for: .anthropic)) private var usesClaudeAccount = false
     @AppStorage(ProviderAccountConnection.preference(for: .gemini)) private var usesGeminiAccount = false
     @FocusState private var editingAddress: Bool
@@ -32,10 +33,11 @@ struct AISettingsView: View {
 
     private var enteredKey: String { state.keyDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var usesChatGPTPlan: Bool { provider == .openAI && openAIAuthentication == .chatGPT }
+    private var usesOpenRouterBrowser: Bool { provider == .openRouter && openRouterAuthentication == .browser }
     private var usesPlatformAccount: Bool {
         (provider == .anthropic && usesClaudeAccount) || (provider == .gemini && usesGeminiAccount)
     }
-    private var usesAPIKey: Bool { !usesChatGPTPlan && !usesPlatformAccount }
+    private var usesAPIKey: Bool { !usesChatGPTPlan && !usesPlatformAccount && !usesOpenRouterBrowser }
 
     var body: some View {
         Group {
@@ -75,7 +77,7 @@ struct AISettingsView: View {
                         .textSelection(.enabled)
                 }
             }
-            if !usesChatGPTPlan { AIModelField(provider: provider).id(provider) }
+            if !usesChatGPTPlan && !usesOpenRouterBrowser { AIModelField(provider: provider).id(provider) }
         }
         .onAppear { state.customAddress = savedAddress }
         .onDisappear {
@@ -111,6 +113,14 @@ struct AISettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 if usesChatGPTPlan { ChatGPTSettings() }
+                else { apiKeyControls }
+            } else if provider == .openRouter {
+                Picker(words("Connect with", "连接方式"), selection: $openRouterAuthentication) {
+                    Text(words("API Key", "API 密钥")).tag(OpenRouterAuthentication.apiKey)
+                    Text(words("Browser Sign-In", "浏览器登录")).tag(OpenRouterAuthentication.browser)
+                }
+                .pickerStyle(.segmented)
+                if usesOpenRouterBrowser { OpenRouterSettings() }
                 else { apiKeyControls }
             } else if provider == .anthropic || provider == .gemini {
                 ProviderAccountSettings(provider: provider) { apiKeyControls }.id(provider)
@@ -173,31 +183,10 @@ struct AISettingsView: View {
     }
 
     private var modelList: some View {
-        let query = state.modelQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = state.models.filter { query.isEmpty || $0.localizedStandardContains(query) }
-        return VStack(spacing: 8) {
-            TextField(words("Find a model", "搜索模型"), text: $state.modelQuery)
-                .textFieldStyle(.roundedBorder)
-            if matching.isEmpty {
-                Text(words("No matching models", "没有匹配的模型"))
-                    .foregroundStyle(.secondary)
-                    .frame(maxHeight: .infinity)
-            } else {
-                List(matching, id: \.self) { name in
-                    Button {
-                        UserDefaults.standard.set(name, forKey: provider.modelPreference)
-                        state.showsModels = false
-                    } label: {
-                        Text(name).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+        AIModelList(models: state.models, query: $state.modelQuery) { name in
+            UserDefaults.standard.set(name, forKey: provider.modelPreference)
+            state.showsModels = false
         }
-        .padding(12)
-        .frame(width: 325, height: 280)
     }
 
     private var keyPlaceholder: String {
@@ -324,6 +313,37 @@ struct AISettingsView: View {
 
     private func showError(_ error: Error) {
         state.feedback = Feedback(message: error.localizedDescription, isError: true)
+    }
+}
+
+struct AIModelList: View {
+    let models: [String]
+    @Binding var query: String
+    let select: (String) -> Void
+
+    var body: some View {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = models.filter { term.isEmpty || $0.localizedStandardContains(term) }
+        VStack(spacing: 8) {
+            TextField(words("Find a model", "搜索模型"), text: $query)
+                .textFieldStyle(.roundedBorder)
+            if matching.isEmpty {
+                Text(words("No matching models", "没有匹配的模型"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxHeight: .infinity)
+            } else {
+                List(matching, id: \.self) { name in
+                    Button { select(name) } label: {
+                        Text(name).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 325, height: 280)
     }
 }
 
