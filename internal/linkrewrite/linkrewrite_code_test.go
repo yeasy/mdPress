@@ -50,3 +50,13 @@ func TestRewriteLinks_UnresolvedKeepsAuthorTitle(t *testing.T) {
 		t.Errorf("author title must survive and the link must still be marked: %s", got)
 	}
 }
+
+func TestRewriteMultilineHTMLLink(t *testing.T) {
+	targets := map[string]Target{"guide.md": {ChapterID: "guide", PageFilename: "guide.html"}}
+	raw := "<!-- <a href='guide.md'> -->\n<A title=\"Terms > examples: href='old.md'\"\n HREF = guide.md#start>Go</A>"
+	got := RewriteLinks(raw, "intro.md", targets, ModeSite)
+	want := "<!-- <a href='guide.md'> -->\n<A title=\"Terms > examples: href='old.md'\" href=\"guide.html#start\">Go</A>"
+	if got != want {
+		t.Errorf("rewritten link = %s, want %s", got, want)
+	}
+}

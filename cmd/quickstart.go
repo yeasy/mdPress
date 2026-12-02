@@ -286,7 +286,7 @@ This quickstart template demonstrates the core capabilities of mdpress:
 - **Automatic TOC**: Generate navigation from your headings
 - **Theme customization**: Choose built-in themes or add custom styles
 
-> Replace these sample files with your own content, then run ` + "`mdpress build`" + ` to generate your book.
+> Edit and save this chapter. In the macOS app, choose **File → Reload Manuscript** (⌘R) to read your changes, then **Export** to share the book. In a terminal, run ` + "`mdpress build`" + `.
 `
 }
 

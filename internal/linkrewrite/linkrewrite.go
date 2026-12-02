@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/yeasy/mdpress/pkg/utils"
+	nethtml "golang.org/x/net/html"
 )
 
 // Mode determines how links are rewritten.
@@ -35,14 +36,9 @@ type Target struct {
 	PageFilename string
 }
 
-// tagPattern matches one start or end tag. Text the Markdown renderer emitted
-// as content — including every code sample — has its "<" escaped as "&lt;",
-// so it can never match here: an href that appears in a code block is shown to
-// the reader, not followed, and must not be rewritten.
-var tagPattern = regexp.MustCompile(`<(/?)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>`)
-
-// hrefAttrPattern matches an href attribute inside a single tag.
-var hrefAttrPattern = regexp.MustCompile(`\shref="([^"]*)"|\shref='([^']*)'`)
+// Match complete attributes so quoted text such as title="see href='guide.md'"
+// cannot be mistaken for a second attribute. Changed tags keep authored quoting.
+var tagAttributePattern = regexp.MustCompile(`\s+([^\s="'<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?`)
 
 // titleAttrPattern detects an existing title attribute.
 var titleAttrPattern = regexp.MustCompile(`(?i)\stitle\s*=`)
@@ -117,10 +113,22 @@ func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string)
 	out.Grow(len(htmlContent))
 	last := 0
 	codeDepth := 0
-	for _, loc := range tagPattern.FindAllStringSubmatchIndex(htmlContent, -1) {
-		tag := htmlContent[loc[0]:loc[1]]
-		closing := loc[3] > loc[2]
-		name := strings.ToLower(htmlContent[loc[4]:loc[5]])
+	offset := 0
+	tokenizer := nethtml.NewTokenizer(strings.NewReader(htmlContent))
+	for {
+		kind := tokenizer.Next()
+		if kind == nethtml.ErrorToken {
+			break
+		}
+		start := offset
+		offset += len(tokenizer.Raw())
+		if kind != nethtml.StartTagToken && kind != nethtml.EndTagToken && kind != nethtml.SelfClosingTagToken {
+			continue
+		}
+		rawName, _ := tokenizer.TagName()
+		name := string(rawName)
+		closing := kind == nethtml.EndTagToken
+		tag := htmlContent[start:offset]
 		if name == "pre" || name == "code" {
 			if closing {
 				if codeDepth > 0 {
@@ -138,9 +146,9 @@ func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string)
 		if rewritten == tag {
 			continue
 		}
-		out.WriteString(htmlContent[last:loc[0]])
+		out.WriteString(htmlContent[last:start])
 		out.WriteString(rewritten)
-		last = loc[1]
+		last = offset
 	}
 	if last == 0 {
 		return htmlContent
@@ -151,20 +159,27 @@ func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string)
 
 // rewriteTag rewrites the href attribute of a single start tag.
 func rewriteTag(tag string, rewrite func(string) hrefResult) string {
-	m := hrefAttrPattern.FindStringSubmatchIndex(tag)
+	var m []int
+	for _, attr := range tagAttributePattern.FindAllStringSubmatchIndex(tag, -1) {
+		if strings.EqualFold(tag[attr[2]:attr[3]], "href") {
+			m = attr
+			break
+		}
+	}
 	if m == nil {
 		return tag
 	}
 	quote := `"`
 	href := ""
 	switch {
-	case m[2] >= 0:
-		href = tag[m[2]:m[3]]
 	case m[4] >= 0:
-		quote = `'`
 		href = tag[m[4]:m[5]]
+	case m[6] >= 0:
+		quote = "'"
+		href = tag[m[6]:m[7]]
+	case m[8] >= 0:
+		href = tag[m[8]:m[9]]
 	}
-
 	res := rewrite(href)
 	if !res.ok {
 		if !res.unresolved {

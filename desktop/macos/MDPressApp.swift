@@ -125,6 +125,7 @@ private final class Workspace: ObservableObject {
     private var history = ReadingHistory()
     private var activeBookID: UUID?
     private var didCheckLaunch = false
+    private var pendingFinderSelection: ManuscriptSelection?
     private let bookmarkStore = ReaderBookmarks()
     private var openBookBookmarkStore: ReaderBookmarks?
     private var bookmarkFeedbackTimer: Task<Void, Never>?
@@ -180,12 +181,26 @@ private final class Workspace: ObservableObject {
     }
 
     func chooseManuscript() {
-        guard let url = chooseFolder(relocating: nil) else { return }
-        if url.hasDirectoryPath {
-            openManuscript(url)
-        } else {
-            openManuscript(url.deletingLastPathComponent(), selecting: url.lastPathComponent)
-        }
+        guard let url = chooseFolder(relocating: nil), let selection = ManuscriptSelection(url) else { return }
+        openManuscript(selection.folder, selecting: selection.file)
+    }
+
+    func reloadManuscript() {
+        guard let manuscript, !isUsingSample else { return }
+        openManuscript(manuscript)
+    }
+
+    func receiveFinderURL(_ url: URL) {
+        guard let selection = ManuscriptSelection(url) else { return }
+        didCheckLaunch = true
+        pendingFinderSelection = selection
+        openPendingFinderURL()
+    }
+
+    func openPendingFinderURL() {
+        guard canChooseBook, !choosingDestination, let selection = pendingFinderSelection else { return }
+        pendingFinderSelection = nil
+        openManuscript(selection.folder, selecting: selection.file)
     }
 
     func openRecent(_ book: RecentBook) {
@@ -432,6 +447,7 @@ private final class Workspace: ObservableObject {
         guard choosingDestination else { return }
         choosingDestination = false
         export()
+        openPendingFinderURL()
     }
 
     private func export() {
@@ -809,6 +825,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     typealias Value = Self
 
     let canChooseBook: Bool
+    let canReloadManuscript: Bool
     let canExport: Bool
     let canUseReader: Bool
     let canUseBookmarks: Bool
@@ -870,7 +887,9 @@ private struct WorkspaceView: View {
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
         .toolbar { readerToolbar }
         .focusedSceneValue(\.readerMenuState, ReaderMenuState(
-            canChooseBook: workspace.canChooseBook, canExport: workspace.canExport, canUseReader: workspace.canUseReader,
+            canChooseBook: workspace.canChooseBook,
+            canReloadManuscript: workspace.canChooseBook && workspace.manuscript != nil && !workspace.isUsingSample,
+            canExport: workspace.canExport, canUseReader: workspace.canUseReader,
             canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
             canShowProjectFiles: workspace.folder != nil && workspace.canUseReader,
@@ -1275,6 +1294,10 @@ private struct ReaderCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(menuState?.canChooseBook != true)
 
+            Button(words("Reload Manuscript", "重新载入书稿"), action: workspace.reloadManuscript)
+                .keyboardShortcut("r")
+                .disabled(menuState?.canReloadManuscript != true)
+
             if let recentBooks = menuState?.recentBooks, !recentBooks.isEmpty {
                 Menu(words("Open Recent", "最近打开")) {
                     ForEach(recentBooks) { book in
@@ -1387,6 +1410,10 @@ struct MDPressApp: App {
                 .onAppear {
                     lifecycle.workspace = workspace
                     workspace.resumeOnLaunch()
+                }
+                .onOpenURL { workspace.receiveFinderURL($0) }
+                .onChange(of: workspace.canChooseBook) { ready in
+                    if ready { workspace.openPendingFinderURL() }
                 }
         }
         .defaultSize(width: 1000, height: 720)

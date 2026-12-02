@@ -46,6 +46,15 @@ struct AuthorWorkflows {
         let html = try String(contentsOf: output, encoding: .utf8)
         precondition(html.contains("Lecture") && html.contains("data:text/csv;base64,") && !html.contains("Private draft marker"))
 
+        // Finder and the open panel resolve a single file to the same isolated export.
+        let markdown = manuscript.appendingPathComponent("Release Notes.MARKDOWN")
+        try "# Release Notes".write(to: markdown, atomically: true, encoding: .utf8)
+        precondition(ManuscriptSelection(markdown)?.file == markdown.lastPathComponent)
+        precondition(ManuscriptSelection(markdown)?.folder.standardizedFileURL == manuscript.standardizedFileURL)
+        precondition(ManuscriptSelection(manuscript)?.folder == manuscript)
+        precondition(ManuscriptSelection(manuscript.appendingPathComponent("inventory.csv")) == nil)
+        precondition(ManuscriptSelection(manuscript.appendingPathComponent("missing.md")) == nil)
+
         let collection = ExportCollection(parent: root, name: "交流 v1.2", formats: [.epub, .site, .html])
         precondition(!files.fileExists(atPath: collection.directory.path))
         let expected = collection.formats.map { collection.entry($0) }

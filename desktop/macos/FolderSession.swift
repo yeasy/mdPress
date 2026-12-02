@@ -151,14 +151,14 @@ final class FolderSession: ObservableObject {
                     let rendered = try await engine.makeFilePreview(project: project, file: item.relativePath)
                     if Task.isCancelled { removePreview(rendered); return }
                     document = .markdown(rendered)
-                case .text:
+                case .text, .table:
                     let reader = Task.detached(priority: .userInitiated) { try Self.readText(url) }
                     let value = await withTaskCancellationHandler { await reader.result } onCancel: { reader.cancel() }
                     guard !Task.isCancelled else { return }
                     document = try value.get().map(Document.text) ?? .external
                 case .pdf:
                     document = .pdf(url)
-                case .table, .other:
+                case .other:
                     document = .external
                 case .folder:
                     document = .none

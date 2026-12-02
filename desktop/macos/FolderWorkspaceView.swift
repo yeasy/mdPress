@@ -47,9 +47,20 @@ struct FolderWorkspaceView: View {
                 .id(directory)
         case .text(let text):
             if let file = folder.selected?.relativePath {
-                FolderTextReader(text: text, position: folder.filePosition?.text, searchRequest: folder.searchRequest,
-                                 onPositionChange: { folder.rememberText($0, for: file) })
-                    .id(file)
+                VStack(spacing: 0) {
+                    if folder.selected?.kind == .table {
+                        HStack {
+                            Text(file).font(.headline).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button(words("Open in Default App", "用默认应用打开"), action: folder.openInDefaultApp)
+                        }
+                        .padding(10)
+                        Divider()
+                    }
+                    FolderTextReader(text: text, position: folder.filePosition?.text, searchRequest: folder.searchRequest,
+                                     onPositionChange: { folder.rememberText($0, for: file) })
+                        .id(file)
+                }
             }
         case .pdf(let url):
             if let file = folder.selected?.relativePath {

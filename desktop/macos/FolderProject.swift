@@ -28,6 +28,26 @@ struct FolderProjectItem: Identifiable, Hashable, Sendable {
     var id: String { relativePath }
 }
 
+/// An open-panel or Finder selection in the single-window reader.
+struct ManuscriptSelection {
+    let folder: URL
+    let file: String?
+
+    init?(_ url: URL) {
+        guard url.isFileURL, let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isPackageKey]),
+              values.isPackage != true else { return nil }
+        if values.isDirectory == true {
+            folder = url
+            file = nil
+        } else if values.isRegularFile == true, FolderProjectItem.Kind(url: url, isPackage: false) == .markdown {
+            folder = url.deletingLastPathComponent()
+            file = url.lastPathComponent
+        } else {
+            return nil
+        }
+    }
+}
+
 struct FolderProjectSnapshot: Sendable {
     enum BookCandidate: Equatable, Sendable {
         case none, book, multilingual

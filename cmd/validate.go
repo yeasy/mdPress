@@ -675,37 +675,14 @@ func (p *chapterParser) scanMarkdownRefs(filePath string) (markdownRefs, error) 
 		return markdownRefs{}, fmt.Errorf("failed to read markdown link file: %w", err)
 	}
 
-	var refs markdownRefs
-	for _, link := range p.parser.SourceLinks(source) {
+	links, anchors := p.parser.SourceReferences(source)
+	refs := markdownRefs{AnchorIDs: anchors}
+	for _, link := range links {
 		if ref, ok := parseMarkdownLinkRef(link.Destination); ok {
 			ref.Line = link.Line
 			refs.Links = append(refs.Links, ref)
 		}
 	}
-	var fences fenceTracker
-	for i, rawLine := range strings.Split(string(source), "\n") {
-		line := scannableLine(rawLine, &fences)
-		if line == "" {
-			continue
-		}
-		htmlMatches := htmlLinkHrefPattern.FindAllStringSubmatch(line, -1)
-		for _, m := range htmlMatches {
-			if len(m) < 2 {
-				continue
-			}
-			if ref, ok := parseMarkdownLinkRef(m[1]); ok {
-				ref.Line = i + 1
-				refs.Links = append(refs.Links, ref)
-			}
-		}
-
-		for _, m := range htmlAnchorIDPattern.FindAllStringSubmatch(line, -1) {
-			if len(m) >= 2 {
-				refs.AnchorIDs = append(refs.AnchorIDs, m[1])
-			}
-		}
-	}
-
 	slices.SortStableFunc(refs.Links, func(a, b markdownLinkRef) int { return a.Line - b.Line })
 	return refs, nil
 }
@@ -925,10 +902,6 @@ var (
 	relaxedChineseTitleSequencePattern = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百零〇两\d]+)\s*([章节篇部卷])(?:\s+|$)`)
 	mdImagePattern                     = regexp.MustCompile(`!\[([^\]]*)\]\(([^)]+)\)`)
 	htmlImgSrcPattern                  = regexp.MustCompile(`<img[^>]+src=["']([^"']+)["']`)
-	htmlLinkHrefPattern                = regexp.MustCompile(`<a[^>]+href=["']([^"']*)["']`)
-	// htmlAnchorIDPattern finds anchors an author declared by hand in raw
-	// HTML, which the renderer passes straight through to the page.
-	htmlAnchorIDPattern = regexp.MustCompile(`<[a-zA-Z][^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']`)
 )
 
 func parseSequenceParts(title string) ([]int, bool) {
