@@ -253,11 +253,15 @@ private final class Workspace: ObservableObject {
 
     func saveAllMarkdown() {
         guard canSaveAllMarkdown, let folder else { return }
-        let wasReading = projectView == .reading
-        if folder.saveAllMarkdown() {
-            if wasReading, preview == nil { prepareProjectBook(folder) }
-        } else if !showsProjectFiles {
-            showProjectFiles()
+        Task {
+            await folder.synchronizeActiveEditor()
+            guard self.folder === folder, canSaveAllMarkdown else { return }
+            let wasReading = projectView == .reading
+            if folder.saveAllMarkdown() {
+                if wasReading, preview == nil { prepareProjectBook(folder) }
+            } else if !showsProjectFiles {
+                showProjectFiles()
+            }
         }
     }
 
@@ -292,6 +296,8 @@ private final class Workspace: ObservableObject {
         isChangingProjectView = true
         Task {
             defer { isChangingProjectView = false }
+            await folder?.synchronizeActiveEditor()
+            guard folder?.isComposingMarkdown != true else { return }
             if !showsKnowledgeMap { await saveCurrentPosition() }
             guard self.preview == preview else { return }
             if let readingPosition, !readingPosition.isSameLocation(as: position) {
@@ -904,6 +910,8 @@ private final class Workspace: ObservableObject {
             isChangingProjectView = true
             Task {
                 defer { isChangingProjectView = false }
+                await folder.synchronizeActiveEditor()
+                guard !folder.isComposingMarkdown else { return }
                 await folder.checkpoint()
                 guard self.folder === folder else { return }
                 showsProjectFiles = false

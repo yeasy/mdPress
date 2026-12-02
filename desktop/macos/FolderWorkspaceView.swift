@@ -111,7 +111,7 @@ struct FolderWorkspaceView: View {
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityValue(dirty ? words("Unsaved", "未保存") : "")
-                            Button { folder.closeChapter(chapter) } label: {
+                            Button { Task { await folder.closeChapter(chapter) } } label: {
                                 Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                                     .padding(4).contentShape(Rectangle())
                             }
@@ -182,19 +182,31 @@ struct FolderWorkspaceView: View {
     private func markdownEditor(_ draft: MarkdownDraft, file: String) -> some View {
         if folder.usesNativeMarkdownEditor {
             MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, caret: folder.filePosition?.editorCaret,
-                                 actions: editorActions, onChange: folder.updateMarkdown,
-                                 onCompositionChange: folder.setMarkdownComposition,
+                                 actions: editorActions, onChange: { value in
+                                     withActiveEditor(file) { folder.updateMarkdown(value) }
+                                 }, onCompositionChange: { value in
+                                     withActiveEditor(file) { folder.setMarkdownComposition(value) }
+                                 },
                                  onCaret: { folder.rememberCaret($0, for: file) }, polish: polishSelection)
         } else {
             LiveMarkdownEditor(text: draft.liveText, sourceMode: folder.showsMarkdownSource, search: folder.searchRequest,
                                initialScroll: folder.filePosition?.liveScroll ?? folder.filePosition?.markdown?.fraction,
                                initialCaret: folder.filePosition?.editorCaret,
-                               actions: liveActions, onChange: folder.updateLiveMarkdown, onSave: { folder.saveMarkdown() },
-                               onLink: folder.openLiveLink, onScroll: { folder.rememberLiveScroll($0, for: file) },
+                               actions: liveActions, onChange: { value in
+                                   withActiveEditor(file) { folder.updateLiveMarkdown(value) }
+                               }, onSave: { withActiveEditor(file) { folder.saveMarkdown() } },
+                               onLink: { value in withActiveEditor(file) { folder.openLiveLink(value) } },
+                               onScroll: { folder.rememberLiveScroll($0, for: file) },
                                onCaret: { folder.rememberCaret($0, for: file) },
-                               onCompositionChange: folder.setMarkdownComposition, resolveImage: folder.resolveLiveImage,
-                               onLoadError: folder.fallBackToMarkdownSource)
+                               onCompositionChange: { value in withActiveEditor(file) { folder.setMarkdownComposition(value) } },
+                               resolveImage: { folder.selected?.id == file ? folder.resolveLiveImage($0) : nil },
+                               onLoadError: { withActiveEditor(file) { folder.fallBackToMarkdownSource() } })
         }
+    }
+
+    private func withActiveEditor(_ file: String, _ work: () -> Void) {
+        guard folder.selected?.id == file, folder.markdownDraft != nil else { return }
+        work()
     }
 
     private func editorText(_ draft: MarkdownDraft) -> String {

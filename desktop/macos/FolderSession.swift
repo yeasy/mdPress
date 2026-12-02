@@ -323,13 +323,18 @@ final class FolderSession: ObservableObject {
         else { liveActions.find(action) }
     }
 
+    func synchronizeActiveEditor() async {
+        if markdownDraft != nil, !usesNativeMarkdownEditor { await liveActions.synchronize() }
+    }
+
     func isChapterDirty(_ file: String) -> Bool {
         if selected?.id == file, let draft = markdownDraft { return draft.isDirty }
         if let parked = parkedDrafts[file] { return parked.draft?.isDirty == true }
         return recovery.contains(file)
     }
 
-    func closeChapter(_ chapter: FolderProjectItem) {
+    func closeChapter(_ chapter: FolderProjectItem) async {
+        if selected?.id == chapter.id { await synchronizeActiveEditor() }
         guard !isComposingMarkdown, let index = openChapters.firstIndex(where: { $0.id == chapter.id }) else { return }
         let active = selected?.id == chapter.id
         guard resolveClosingChapter(chapter, active: active) else { return }
@@ -506,8 +511,6 @@ final class FolderSession: ObservableObject {
                 return true
             }
         }
-        parkEditor()
-
         fileTask?.cancel()
         fileEngine?.cancel()
         cancelHeadingLookup()
@@ -520,8 +523,10 @@ final class FolderSession: ObservableObject {
         fileTask = Task { [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { openingFile = false } }
+            await synchronizeActiveEditor()
             if renderedBefore != nil { await checkpoint() }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isComposingMarkdown else { return }
+            parkEditor()
             state.file = item.relativePath
             markdownDestination = target
             searchRequest = search

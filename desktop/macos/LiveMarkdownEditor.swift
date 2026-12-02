@@ -14,6 +14,7 @@ final class LiveMarkdownEditorActions: ObservableObject {
     func requestSave() { editor?.requestSave() }
     func selection() -> MarkdownPolishSelection? { editor?.selection() }
     func find(_ action: NSTextFinder.Action) { editor?.find(action) }
+    func synchronize() async { await editor?.synchronize() }
 
     func replace(_ selection: MarkdownPolishSelection, with suggestion: String) async -> Bool {
         await editor?.replace(selection, with: suggestion) ?? false
@@ -168,6 +169,14 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             }
             view?.window?.makeFirstResponder(view)
             perform("window.mdpressEditor.find(command)", arguments: ["command": command])
+        }
+
+        func synchronize() async {
+            guard ready, isCurrent, let view else { return }
+            let result = try? await view.callAsyncJavaScript("return window.mdpressEditor.snapshot()", arguments: [:],
+                                                            in: nil, contentWorld: .page)
+            guard !Task.isCancelled, isCurrent, let body = result as? [String: Any], let text = body["text"] as? String else { return }
+            updateDocument(text, from: body)
         }
 
         func selection() -> MarkdownPolishSelection? {
