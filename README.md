@@ -21,7 +21,7 @@ brew install --formula yeasy/tap/mdpress
 mdpress-desktop
 ```
 
-1. **Open a book.** Choose **Try Sample Book** or press ⌘O to open a Markdown file or book folder. Other documents open as tabs in the same window.
+1. **Open a book.** Choose **File → Create from Sample…** or press ⌘O to open a Markdown file or book folder. Other documents open as tabs in the same window.
 2. **Read and edit in place.** Open the table of contents to jump to a section. Click text in your own Markdown to edit it. Changes are saved automatically by default.
 3. **Publish when ready.** Choose **File → Export…** for a website, single HTML file, PDF, or EPUB.
 
@@ -40,42 +40,6 @@ Compare the result with the [Markdown chapters](docs/manual/en/SUMMARY.md).
 
 ![A site built with mdPress, showing the chapter sidebar and reading pane](docs/assets/screenshots/site-preview.png)
 
-<a name="get-started-in-60-seconds"></a>
-
-## Try the command-line tool
-
-<a name="installation"></a>
-
-Download the archive for your computer from the [latest release](https://github.com/yeasy/mdPress/releases/latest) and extract it. The prebuilt tool runs without Go. Mac users with Homebrew can also install it with `brew install --cask yeasy/tap/mdpress-cli`. [Choose the right download](docs/manual/en/getting-started/installation.md)
-
-If you can already run `mdpress` in your terminal, use the commands below as written. If you just extracted it, open a terminal in the folder containing the executable. Use `./mdpress` in place of `mdpress` on macOS or Linux, or `.\mdpress.exe` in Windows PowerShell.
-
-Create a sample book and export it as HTML.
-
-```sh
-mdpress quickstart my-book
-mdpress build my-book --format html
-```
-
-Open `my-book/my-book.html` in a browser to read the finished book. To preview changes as you write, start the local server.
-
-```sh
-mdpress serve my-book --edit --open
-```
-
-Change a sentence in `my-book/preface.md` and save it. The preview refreshes in your browser. Press Ctrl+C in the terminal to stop the server. [Add a chapter and check the outline](docs/manual/en/guide/live-preview.md#check-before-publishing)
-
-## Existing Projects
-
-You can start with one Markdown file or a folder of chapters.
-
-```sh
-mdpress build notes.md --format html
-mdpress serve ./docs --open
-```
-
-For a book that already has a GitBook or HonKit `SUMMARY.md`, mdPress follows its chapter order. For MkDocs, use the directory containing `mkdocs.yml` to keep the names and order of local pages in its navigation. A folder of plain Markdown files also works. In a large repository, choose the folder that contains just the chapters you want to publish. [Project structure](docs/manual/en/getting-started/project-structure.md) · [GitBook migration](docs/MIGRATION_FROM_GITBOOK.md)
-
 ## What You Get
 
 | To give readers… | Choose | Result |
@@ -85,13 +49,13 @@ For a book that already has a GitBook or HonKit `SUMMARY.md`, mdPress follows it
 | A print edition | `pdf` | A paginated PDF with a cover and table of contents. The default PDF renderer uses Chrome or Chromium. |
 | An ebook with adjustable text | `epub` | An EPUB file for ebook readers. |
 
-Request several formats in the same build. With Chrome or Chromium installed, this command publishes all four editions of the sample book.
-
-```sh
-mdpress build my-book --format site,pdf,html,epub
-```
-
 Site readers can bookmark chapters, annotate passages, and optionally ask a local model questions with links back to the text. To share single-file HTML containing Mermaid diagrams offline, install Chrome or Chromium before building so mdPress can embed the diagrams. [Formats and reading tools](docs/manual/en/guide/output-formats.md)
+
+<a name="get-started-in-60-seconds"></a><a name="installation"></a><a name="existing-projects"></a>
+
+## Try the command-line tool
+
+Use the CLI for batch builds and automated publishing on macOS, Windows, or Linux. The manual covers installation, building a sample book, and running a local preview. [Install the CLI](docs/manual/en/getting-started/installation.md) · [CLI quickstart](docs/manual/en/getting-started/quickstart.md) · [Migrate an existing project](docs/MIGRATION_FROM_GITBOOK.md)
 
 ## Learn More
 

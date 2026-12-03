@@ -8,7 +8,7 @@
 
 [安装 Mac 版](#使用-mac-桌面版) · [查看发布成品](#场景展示) · [使用命令行](#试用命令行)
 
-![mdPress Mac 桌面版。在同一窗口的两个标签页中打开书稿，正文居中显示](docs/assets/screenshots/mac-reader.png)
+![在 mdPress Mac 桌面版阅读中文用户手册，左侧显示章节目录](docs/assets/screenshots/mac-reader-zh.png)
 
 <a name="homebrewmacos"></a>
 
@@ -21,13 +21,13 @@ brew install --formula yeasy/tap/mdpress
 mdpress-desktop
 ```
 
-1. **打开一本书。** 点「试读示例」，或按 ⌘O 打开自己的 Markdown 文件或书稿文件夹。打开其他文档时，会在当前窗口新增标签。
+1. **打开一本书。** 选「文件 → 从示例创建书稿…」，或按 ⌘O 打开自己的 Markdown 文件或书稿文件夹。打开其他文档时，会在当前窗口新增标签。
 2. **在正文读写。** 通过图书目录跳到想读的位置。单击自己书稿里的文字即可就地编辑，默认自动保存。
 3. **发布成品。** 从「文件 → 导出…」选择网站、单文件 HTML、PDF 或 EPUB。
 
 [桌面版使用指南](docs/manual/zh/guide/desktop.md) · [常见问答](docs/manual/zh/troubleshooting/faq.md)
 
-![在 mdPress Mac 桌面版就地编辑 Markdown 段落](docs/assets/screenshots/mac-inline-edit.png)
+![在 mdPress Mac 桌面版就地编辑中文用户手册的 Markdown 正文](docs/assets/screenshots/mac-inline-edit-zh.png)
 
 ## 场景展示
 
@@ -38,43 +38,7 @@ mdpress-desktop
 
 这些成品都来自同一套[中文 Markdown 书稿](docs/manual/zh/SUMMARY.md)。
 
-![mdPress 生成的文档网站，左侧为章节目录，右侧为正文](docs/assets/screenshots/site-preview.png)
-
-<a name="60-秒上手"></a>
-
-## 试用命令行
-
-<a name="安装"></a>
-
-在[最新版本的发布页](https://github.com/yeasy/mdPress/releases/latest)找到 **Assets**，下载适合你电脑的压缩包并解压，无需安装 Go。在 Mac 上使用 Homebrew 的用户也可以运行 `brew install --cask yeasy/tap/mdpress-cli` 安装命令行版。[查看各系统对应的下载文件](docs/manual/zh/getting-started/installation.md)
-
-如果终端里已经能运行 `mdpress`，可直接使用下面的命令。如果刚解压了下载包，请在可执行文件所在的目录打开终端。macOS 或 Linux 用户把命令开头的 `mdpress` 换成 `./mdpress`，Windows PowerShell 用户换成 `.\mdpress.exe`。
-
-运行以下两条命令，创建一本中文示例书并导出为 HTML。
-
-```sh
-mdpress quickstart my-book --lang zh-CN
-mdpress build my-book --format html
-```
-
-用浏览器打开 `my-book/my-book.html`，就能读到整本书。接下来可以启动本地预览，边写边看。
-
-```sh
-mdpress serve my-book --edit --open
-```
-
-在 `my-book/preface.md` 里改一句话并保存，浏览器就会显示修改后的内容。用完后，在终端按 Ctrl+C 停止预览。[添加章节和检查目录](docs/manual/zh/guide/live-preview.md#发布前检查)
-
-## 已有项目
-
-手头已经有 Markdown 文件的话，可以先发布一篇文章，也可以预览整套文档。
-
-```sh
-mdpress build notes.md --format html
-mdpress serve ./docs --open
-```
-
-GitBook 和 HonKit 项目可以沿用 `SUMMARY.md` 的章节顺序。对于 MkDocs 项目，在含有 `mkdocs.yml` 的目录运行命令，可沿用导航中本地页面的名称和顺序。只有 Markdown 文件也可以直接生成一本书。如果文档与代码在同一仓库，请选择存放书稿的子目录，以免把测试资料或开发笔记也编进去。[书稿目录结构](docs/manual/zh/getting-started/project-structure.md) · [GitBook 迁移指南](docs/MIGRATION_FROM_GITBOOK_zh.md)
+![mdPress 生成的中文用户手册网站，左侧为章节目录，右侧为正文](docs/assets/screenshots/site-preview-zh.png)
 
 ## 能生成什么
 
@@ -85,13 +49,13 @@ GitBook 和 HonKit 项目可以沿用 `SUMMARY.md` 的章节顺序。对于 MkDo
 | 打印分发 | `pdf` | 分好页的 PDF，含封面和目录。默认使用 Chrome 或 Chromium 排版。 |
 | 在电子书阅读器上阅读 | `epub` | 可调整字号、随屏幕宽度重新排版的 EPUB 电子书。 |
 
-同一次构建可以生成多种格式。安装 Chrome 或 Chromium 后，运行以下命令即可生成示例书的全部四种版本。
-
-```sh
-mdpress build my-book --format site,pdf,html,epub
-```
-
 读者可以在网站上收藏章节、给段落加批注，也可以连接本机的模型提问，并从回答跳回原文。如果要离线分享含 Mermaid 图表的单文件 HTML，请在生成前安装 Chrome 或 Chromium，让 mdPress 把图表嵌入文件。[输出格式与阅读工具](docs/manual/zh/guide/output-formats.md)
+
+<a name="60-秒上手"></a><a name="安装"></a><a name="已有项目"></a>
+
+## 试用命令行
+
+CLI 适合在 macOS、Windows 和 Linux 上批量构建或自动发布。安装方法、中文示例书和本地预览命令都在手册里。[安装命令行版](docs/manual/zh/getting-started/installation.md) · [命令行上手](docs/manual/zh/getting-started/quickstart.md) · [迁移已有项目](docs/MIGRATION_FROM_GITBOOK_zh.md)
 
 ## 深入了解
 
