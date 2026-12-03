@@ -1279,6 +1279,10 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.16.2 — Open mdPress from Applications
+
+Install the Mac app with the Homebrew desktop cask and open mdPress from Applications in Finder. The entry follows the active Homebrew version on upgrades.
+
 ## v0.16.1 — A single reading and editing workspace
 
 Open books and documents in one macOS window with tabs. Edit Markdown in place, adjust reading typography, and navigate by chapter or page heading. Organize notes with optional AI assistance, review knowledge graph relationships, and prepare a GitHub Pages workflow from the project.

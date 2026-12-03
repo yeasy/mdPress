@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-02
+
+### Fixed
+
+- Install the desktop app with `brew install --cask yeasy/tap/mdpress-desktop` to open mdPress from Applications in Finder. The Homebrew-managed entry follows the installed version on upgrades and is removed when you uninstall the cask.
+
+---
+
 ## [0.16.1] - 2026-12-02
 
 ### Added
@@ -1492,7 +1500,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.2...HEAD
+[0.16.2]: https://github.com/yeasy/mdpress/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/yeasy/mdpress/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/yeasy/mdpress/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/yeasy/mdpress/compare/v0.14.0...v0.15.0

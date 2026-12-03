@@ -1,7 +1,7 @@
 book:
   title: "mdPress 用户手册"
   author: "mdPress 贡献者"
-  version: "0.16.1"
+  version: "0.16.2"
   language: "zh-Hans"
   description: "用 mdPress 编辑 Markdown 书稿，发布文档网站，或导出单文件 HTML、PDF 和 EPUB。"
 
