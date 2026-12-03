@@ -73,12 +73,19 @@ struct FolderWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Label(issue, systemImage: folder.hasDiskConflict ? "exclamationmark.circle" : "info.circle")
                         .fixedSize(horizontal: false, vertical: true)
-                    if folder.hasActiveChanges {
+                    if folder.hasActiveChanges || folder.hasDiskConflict {
                         HStack {
                             if folder.hasDiskConflict {
                                 Button(words("Compare Versions…", "比较两个版本…"), action: folder.compareDiskChanges)
+                                    .disabled(folder.isComposingMarkdown)
+                                if !folder.hasActiveChanges {
+                                    Button(words("Reload from Disk", "从磁盘重新载入"), action: folder.reloadChangedSource)
+                                        .disabled(!folder.canReloadChangedSource)
+                                }
                             }
-                            Button(words("Save Draft as a Copy…", "另存草稿副本…"), action: folder.saveDraftCopy)
+                            if folder.hasActiveChanges {
+                                Button(words("Save Draft as a Copy…", "另存草稿副本…"), action: folder.saveDraftCopy)
+                            }
                         }
                         .controlSize(.small)
                     }
@@ -142,6 +149,20 @@ struct FolderWorkspaceView: View {
             }
             Spacer(minLength: 0)
             if folder.markdownDraft != nil {
+                if !folder.recoverableDrafts.isEmpty {
+                    Menu(words("Recover Draft", "恢复草稿")) {
+                        ForEach(folder.recoverableDrafts) { candidate in
+                            Button(candidate.modificationDate.formatted(date: .abbreviated, time: .standard)) {
+                                Task { await folder.recoverDraft(candidate) }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    .disabled(folder.hasActiveChanges || folder.isComposingMarkdown)
+                    .help(folder.hasActiveChanges
+                          ? words("Resolve the current draft before recovering another.", "请先处理当前草稿，再恢复其他草稿。")
+                          : words("Recover a draft saved by another tab.", "恢复其他标签页保留的草稿。"))
+                }
                 if compact { compactEditorControls(outlineVisibility: outlineVisibility).fixedSize() }
                 else { editorControls(outlineVisibility: outlineVisibility).fixedSize() }
             }
@@ -229,8 +250,15 @@ struct FolderWorkspaceView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(words("Compare \(versions.file)", "比较 \(versions.file)"))
                 .font(.headline).accessibilityAddTraits(.isHeader)
+            if versions.requiresReview {
+                Text(words("A version changed again. Review the latest changes before continuing.",
+                           "版本再次变动。请查看最新改动后再继续。"))
+                    .foregroundStyle(.secondary)
+            }
+            MarkdownSourceDiffView(before: versions.baseline, after: versions.disk)
             HStack(alignment: .top, spacing: 14) {
-                versionPane(words("Your Draft", "你的草稿"), text: versions.draft)
+                versionPane(folder.hasActiveChanges ? words("Your Draft", "你的草稿") : words("Open Version", "当前打开的版本"),
+                            text: versions.draft)
                 versionPane(words("File on Disk", "磁盘上的文件"), text: versions.disk)
             }
             HStack {
@@ -238,13 +266,41 @@ struct FolderWorkspaceView: View {
                     folder.diskComparison = nil
                     Task { folder.saveDraftCopy() }
                 }
+                .disabled(!folder.hasActiveChanges)
                 Spacer()
+                Button(words("Reload from Disk…", "从磁盘重新载入…")) {
+                    confirmDiskResolution(versions, overwrite: false)
+                }
+                .disabled(!versions.canResolve)
+                Button(words("Overwrite with Draft…", "用草稿覆盖…")) {
+                    confirmDiskResolution(versions, overwrite: true)
+                }
+                .disabled(!versions.canResolve || !folder.hasActiveChanges)
                 Button(words("Done", "完成")) { folder.diskComparison = nil }
                     .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(width: 664, height: 440)
+        .frame(width: 664, height: 510)
+    }
+
+    private func confirmDiskResolution(_ versions: FolderSession.DiskComparison, overwrite: Bool) {
+        let alert = NSAlert()
+        if overwrite {
+            alert.messageText = words("Overwrite the file on disk with your draft?", "用草稿覆盖磁盘上的文件？")
+            alert.informativeText = words("This replaces the file version you just reviewed.", "这将替换你刚才查看的磁盘版本。")
+            alert.addButton(withTitle: words("Overwrite File", "覆盖文件")).hasDestructiveAction = true
+        } else {
+            alert.messageText = words("Reload the saved file?", "重新载入已保存的文件？")
+            if folder.hasActiveChanges {
+                alert.informativeText = words("This discards the unsaved draft in this tab.", "当前标签页中尚未保存的草稿将被丢弃。")
+            }
+            alert.addButton(withTitle: words("Reload File", "重新载入")).hasDestructiveAction = true
+        }
+        alert.buttons.first?.keyEquivalent = ""
+        alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task { await folder.resolveDiskChanges(versions, overwrite: overwrite) }
     }
 
     private func versionPane(_ title: String, text: String?) -> some View {
@@ -264,33 +320,50 @@ struct FolderWorkspaceView: View {
 
     @ViewBuilder
     private func markdownEditor(_ draft: MarkdownDraft, file: String) -> some View {
+        let revision = folder.editorRevision
         if folder.usesNativeMarkdownEditor {
             MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, caret: folder.filePosition?.editorCaret,
+                                 initialScroll: folder.filePosition?.liveScroll,
+                                 revision: revision, restoresFocus: folder.editorFocusAfterReload ?? true,
                                  actions: editorActions, outlineActions: nativeOutline, outlineDocumentID: file,
                                  onChange: { value in
-                                     withActiveEditor(file) { folder.updateMarkdown(value) }
+                                     withActiveEditor(file, revision: revision) { folder.updateMarkdown(value) }
                                  }, onCompositionChange: { value in
-                                     withActiveEditor(file) { folder.setMarkdownComposition(value) }
+                                     withActiveEditor(file, revision: revision) { folder.setMarkdownComposition(value) }
                                  },
-                                 onCaret: { folder.rememberCaret($0, for: file) }, polish: polishSelection)
+                                 onCaret: { value in
+                                     withActiveEditor(file, revision: revision) { folder.rememberCaret(value, for: file) }
+                                 }, polish: polishSelection)
         } else {
             LiveMarkdownEditor(text: draft.liveText, sourceMode: folder.showsMarkdownSource, search: folder.searchRequest,
                                initialScroll: folder.filePosition?.liveScroll ?? folder.filePosition?.markdown?.fraction,
                                initialCaret: folder.filePosition?.editorCaret,
+                               restoresFocus: folder.editorFocusAfterReload ?? true,
                                actions: liveActions, outlineDocumentID: file, onChange: { value in
-                                   withActiveEditor(file) { folder.updateLiveMarkdown(value) }
-                               }, onSave: { withActiveEditor(file) { folder.saveMarkdown() } },
-                               onLink: { value in withActiveEditor(file) { folder.openLiveLink(value) } },
-                               onScroll: { folder.rememberLiveScroll($0, for: file) },
-                               onCaret: { folder.rememberCaret($0, for: file) },
-                               onCompositionChange: { value in withActiveEditor(file) { folder.setMarkdownComposition(value) } },
-                               resolveImage: { folder.selected?.id == file ? folder.resolveLiveImage($0) : nil },
-                               onLoadError: { withActiveEditor(file) { folder.fallBackToMarkdownSource() } })
+                                   withActiveEditor(file, revision: revision) { folder.updateLiveMarkdown(value) }
+                               }, onSave: { withActiveEditor(file, revision: revision) { folder.saveMarkdown() } },
+                               onLink: { value in
+                                   withActiveEditor(file, revision: revision) { folder.openLiveLink(value) }
+                               }, onScroll: { value in
+                                   withActiveEditor(file, revision: revision) { folder.rememberLiveScroll(value, for: file) }
+                               }, onCaret: { value in
+                                   withActiveEditor(file, revision: revision) { folder.rememberCaret(value, for: file) }
+                               }, onCompositionChange: { value in
+                                   withActiveEditor(file, revision: revision) { folder.setMarkdownComposition(value) }
+                               }, onReady: {
+                                   withActiveEditor(file, revision: revision) { folder.refreshRecoverableDrafts() }
+                               }, resolveImage: { value in
+                                   guard folder.selected?.id == file, folder.editorRevision == revision else { return nil }
+                                   return folder.resolveLiveImage(value)
+                               }, onLoadError: {
+                                   withActiveEditor(file, revision: revision) { folder.fallBackToMarkdownSource() }
+                               })
+                .id(revision)
         }
     }
 
-    private func withActiveEditor(_ file: String, _ work: () -> Void) {
-        guard folder.selected?.id == file, folder.markdownDraft != nil else { return }
+    private func withActiveEditor(_ file: String, revision: Int, _ work: () -> Void) {
+        guard folder.selected?.id == file, folder.editorRevision == revision, folder.markdownDraft != nil else { return }
         work()
     }
 
@@ -533,10 +606,81 @@ struct FolderWorkspaceView: View {
     }
 }
 
+struct MarkdownSourceDiffView: View {
+    let before: String?
+    let after: String?
+
+    var body: some View {
+        if let before, let after {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(words("Changes on Disk", "磁盘上的改动")).font(.subheadline.weight(.semibold))
+                if let changes = Self.changes(from: before, to: after) {
+                    if changes.isEmpty {
+                        Text(words("No line changes.", "文本行没有变化。")).foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(changes) { change in
+                                    Text(verbatim: "\(change.added ? "+" : "−") \(change.line)  \(change.text)")
+                                        .foregroundStyle(change.added ? Color.green : Color.red)
+                                }
+                            }
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                        }
+                        .frame(maxHeight: 115)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                } else {
+                    Text(words("Compare the versions below for changes in this long file.",
+                               "文件较长，可在下方对照两个版本。")).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    struct Change: Equatable, Identifiable {
+        let line: Int
+        let text: String
+        let added: Bool
+        var id: String { "\(added)-\(line)" }
+    }
+
+    static func changes(from before: String, to after: String) -> [Change]? {
+        let sizeLimit = 96 * 1024
+        let lineLimit = 400
+        guard before.utf8.count <= sizeLimit, after.utf8.count <= sizeLimit else { return nil }
+        let beforeLines = before.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        let afterLines = after.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        guard beforeLines.count <= lineLimit, afterLines.count <= lineLimit else { return nil }
+        return afterLines.difference(from: beforeLines).map { change in
+            switch change {
+            case .remove(let offset, let line, _): return Change(line: offset + 1, text: line, added: false)
+            case .insert(let offset, let line, _): return Change(line: offset + 1, text: line, added: true)
+            }
+        }.sorted { first, second in
+            first.line == second.line ? !first.added && second.added : first.line < second.line
+        }
+    }
+}
+
 @MainActor
 final class MarkdownEditorActions: ObservableObject {
     @Published private(set) var hasSelection = false
     private weak var editor: NSTextView?
+
+    var hasKeyboardFocus: Bool {
+        guard let editor else { return false }
+        return editor.window?.firstResponder === editor
+    }
+
+    var scrollFraction: Double? {
+        guard let editor, let scroll = editor.enclosingScrollView else { return nil }
+        let distance = max(0, editor.frame.height - scroll.contentView.bounds.height)
+        return distance > 0 ? min(1, max(0, scroll.contentView.bounds.minY / distance)) : 0
+    }
 
     func attach(_ view: NSTextView) {
         editor = view
@@ -584,6 +728,9 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     let text: String
     let search: FolderSearchRequest?
     let caret: Int?
+    let initialScroll: Double?
+    let revision: Int
+    let restoresFocus: Bool
     let actions: MarkdownEditorActions
     let outlineActions: NativeMarkdownOutlineActions
     let outlineDocumentID: String
@@ -593,7 +740,7 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     let polish: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(actions: actions, outlineActions: outlineActions, onChange: onChange,
+        Coordinator(revision: revision, actions: actions, outlineActions: outlineActions, onChange: onChange,
                     onCompositionChange: onCompositionChange, onCaret: onCaret, polish: polish)
     }
 
@@ -620,11 +767,17 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
             editor.scrollRangeToVisible(range)
         }
         editor.delegate = context.coordinator
-        DispatchQueue.main.async { [weak editor, weak actions, weak outlineActions] in
-            if let editor, let window = editor.window {
+        DispatchQueue.main.async { [weak editor, weak scroll, weak actions, weak outlineActions] in
+            if let editor, let scroll, let window = editor.window {
                 actions?.attach(editor)
                 outlineActions?.attach(editor, documentID: outlineDocumentID)
-                window.makeFirstResponder(editor)
+                if restoresFocus { window.makeFirstResponder(editor) }
+                if let initialScroll {
+                    if let container = editor.textContainer { editor.layoutManager?.ensureLayout(for: container) }
+                    let distance = max(0, editor.frame.height - scroll.contentView.bounds.height)
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: initialScroll * distance))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                }
             }
         }
         return scroll
@@ -635,7 +788,10 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
         context.coordinator.onCompositionChange = onCompositionChange
         context.coordinator.onCaret = onCaret
         context.coordinator.polish = polish
-        if let editor = view.documentView as? NSTextView { context.coordinator.reveal(search, in: editor) }
+        if let editor = view.documentView as? NSTextView {
+            context.coordinator.replaceDocument(text, revision: revision, in: editor, scroll: view)
+            context.coordinator.reveal(search, in: editor)
+        }
     }
 
     static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
@@ -660,16 +816,45 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
         var onCaret: (Int) -> Void
         var polish: () -> Void
         private var revealedSearch: UUID?
+        private var revision: Int
 
-        init(actions: MarkdownEditorActions, outlineActions: NativeMarkdownOutlineActions, onChange: @escaping (String) -> Void,
+        init(revision: Int, actions: MarkdownEditorActions, outlineActions: NativeMarkdownOutlineActions, onChange: @escaping (String) -> Void,
              onCompositionChange: @escaping (Bool) -> Void, onCaret: @escaping (Int) -> Void,
              polish: @escaping () -> Void) {
+            self.revision = revision
             self.actions = actions
             self.outlineActions = outlineActions
             self.onChange = onChange
             self.onCompositionChange = onCompositionChange
             self.onCaret = onCaret
             self.polish = polish
+        }
+
+        func replaceDocument(_ text: String, revision: Int, in editor: NSTextView, scroll: NSScrollView) {
+            guard self.revision != revision else { return }
+            self.revision = revision
+            let selections = editor.selectedRanges
+            let visible = scroll.contentView.bounds
+            let length = text.utf16.count
+            editor.delegate = nil
+            editor.undoManager?.removeAllActions(withTarget: editor)
+            editor.string = text
+            editor.selectedRanges = selections.map { selection in
+                let range = selection.rangeValue
+                let offset = min(length, range.location)
+                return NSValue(range: NSRange(location: offset, length: min(range.length, length - offset)))
+            }
+            if let container = editor.textContainer { editor.layoutManager?.ensureLayout(for: container) }
+            let origin = scroll.contentView.constrainBoundsRect(visible).origin
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+            editor.delegate = self
+            DispatchQueue.main.async { [weak self, weak editor] in
+                guard let self, self.revision == revision, let editor else { return }
+                actions.updateSelection(in: editor)
+                outlineActions.documentChanged(in: editor)
+                onCaret(editor.selectedRange().location)
+            }
         }
 
         func textDidChange(_ notification: Notification) {

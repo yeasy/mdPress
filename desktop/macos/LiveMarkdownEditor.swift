@@ -17,6 +17,7 @@ final class LiveMarkdownEditorActions: ObservableObject {
     func find(_ action: NSTextFinder.Action) { editor?.find(action) }
     func jump(to heading: MarkdownOutline.Heading) { editor?.jump(to: heading) }
     var hasAttachedEditor: Bool { editor != nil }
+    var hasKeyboardFocus: Bool { editor?.hasKeyboardFocus == true }
 
     @discardableResult
     func synchronize() async -> Bool { await editor?.synchronize() ?? true }
@@ -41,6 +42,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
     let search: FolderSearchRequest?
     var initialScroll: Double? = nil
     var initialCaret: Int? = nil
+    var restoresFocus = true
     let actions: LiveMarkdownEditorActions
     var outlineDocumentID: String? = nil
     let onChange: (String) -> Void
@@ -49,6 +51,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
     var onScroll: (Double) -> Void = { _ in }
     var onCaret: (Int) -> Void = { _ in }
     var onCompositionChange: (Bool) -> Void = { _ in }
+    var onReady: () -> Void = {}
     var resolveImage: (String) -> URL? = { _ in nil }
     let onLoadError: () -> Void
 
@@ -125,6 +128,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         }
 
         private var isCurrent: Bool { actions?.editor === self && view != nil && !failed }
+        var hasKeyboardFocus: Bool {
+            guard let view, let responder = view.window?.firstResponder as? NSView else { return false }
+            return responder.isDescendant(of: view)
+        }
 
         func attach(_ view: WKWebView) {
             self.view = view
@@ -455,7 +462,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                     guard (try? result.get()) as? Bool == true else { fail(); return }
                     ready = true
                     configureEditor()
-                    if pendingFocus || options.initialCaret != nil || options.search?.hit.range.length == 0 {
+                    if pendingFocus || (options.restoresFocus &&
+                        (options.initialCaret != nil || options.search?.hit.range.length == 0)) {
                         pendingFocus = false
                         focus()
                     }
@@ -463,6 +471,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                         self.pendingFind = nil
                         find(pendingFind)
                     }
+                    options.onReady()
                 }
         }
 

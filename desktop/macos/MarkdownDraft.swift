@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 struct MarkdownDraft: Codable, Sendable {
     static let autosavePreference = "markdownAutosave"
@@ -15,6 +16,7 @@ struct MarkdownDraft: Codable, Sendable {
     private static let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
     private static let byteLimit = 8 * 1024 * 1024
 
+    var savedVersion: String { savedText }
     var isDirty: Bool { !text.utf8.elementsEqual(savedText.utf8) }
     var supportsLivePreview: Bool { usesCRLF || !savedText.utf8.contains(13) }
     var liveText: String { usesCRLF ? text.replacingOccurrences(of: "\r\n", with: "\n") : text }
@@ -62,13 +64,14 @@ struct MarkdownDraft: Codable, Sendable {
         return String(target.path.dropFirst(prefix.count))
     }
 
-    mutating func save(to url: URL) throws {
-        guard isDirty else { return }
-        let previous = data(for: savedText)
+    @discardableResult
+    mutating func save(to url: URL, replacing diskRevision: MarkdownDraft? = nil) throws -> ReaderSourceMonitor.Revision? {
+        guard isDirty else { return nil }
+        let previous = diskRevision.map { $0.data(for: $0.savedText) } ?? data(for: savedText)
         let next = data(for: text)
         guard next.count <= Self.byteLimit else { throw Issue.tooLarge }
         var coordinationError: NSError?
-        var result: Result<Void, Error>?
+        var result: Result<ReaderSourceMonitor.Revision?, Error>?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { destination in
             result = Result {
                 guard try Self.read(destination) == previous else { throw Issue.changedOnDisk }
@@ -76,12 +79,17 @@ struct MarkdownDraft: Codable, Sendable {
                     throw CocoaError(.fileWriteNoPermission, userInfo: [NSURLErrorKey: destination])
                 }
                 try next.write(to: destination, options: .atomic)
+                let revision = ReaderSourceMonitor.Revision.read(at: destination)
+                guard let revision, (try? Self.read(destination)) == next,
+                      ReaderSourceMonitor.Revision.read(at: destination) == revision else { return nil }
+                return revision
             }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw CocoaError(.fileWriteUnknown) }
-        try result.get()
+        let revision = try result.get()
         savedText = text
+        return revision
     }
 
     func saveCopy(to url: URL) throws {
@@ -111,34 +119,122 @@ struct MarkdownDraft: Codable, Sendable {
 }
 
 struct MarkdownDraftRecovery: Sendable {
+    final class Owner: Sendable {
+        fileprivate let id = UUID()
+        fileprivate let allowsAutomaticRecovery: Bool
+        fileprivate let lease: Int32
+
+        init(allowsAutomaticRecovery: Bool = true) {
+            self.allowsAutomaticRecovery = allowsAutomaticRecovery
+            let path = Self.leasePath(for: id)
+            let descriptor = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            if descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+                close(descriptor)
+                unlink(path)
+                lease = -1
+            } else {
+                lease = descriptor
+            }
+        }
+
+        deinit {
+            guard lease >= 0 else { return }
+            close(lease)
+            unlink(Self.leasePath(for: id))
+        }
+
+        fileprivate static func isActive(_ id: UUID) -> Bool {
+            let path = leasePath(for: id)
+            let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+            guard descriptor >= 0 else { return errno != ENOENT }
+            defer { close(descriptor) }
+            // A process that crashes leaves its draft files and releases its lease.
+            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return true }
+            unlink(path)
+            return false
+        }
+
+        private static func leasePath(for id: UUID) -> String {
+            FileManager.default.temporaryDirectory.appendingPathComponent("mdpress-draft-\(id.uuidString).lock").path
+        }
+    }
+
+    struct Candidate: Identifiable, Sendable {
+        var id: URL { url }
+        let modificationDate: Date
+        fileprivate let url: URL
+    }
+
     private static let maxRecordBytes = 48 * 1024 * 1024
     private let directory: URL
+    private let owner: Owner?
 
-    init(root: URL, storage: URL? = nil) {
+    init(root: URL, storage: URL? = nil, owner: Owner? = nil) {
         let storage = storage ?? URL.applicationSupportDirectory
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop", isDirectory: true)
             .appendingPathComponent("Drafts", isDirectory: true)
-        directory = storage.appendingPathComponent(Self.digest(root.standardizedFileURL.path), isDirectory: true)
+        directory = storage.standardizedFileURL
+            .appendingPathComponent(Self.digest(root.standardizedFileURL.path), isDirectory: true)
+        self.owner = owner
     }
 
-    func contains(_ file: String) -> Bool { FileManager.default.fileExists(atPath: url(for: file).path) }
+    func hasOwnDraft(_ file: String) -> Bool {
+        FileManager.default.fileExists(atPath: url(for: file).path)
+    }
+
+    func contains(_ file: String) -> Bool {
+        hasOwnDraft(file) || (owner?.allowsAutomaticRecovery == true && !availableDrafts(for: file).isEmpty)
+    }
+
+    func availableDrafts(for file: String) -> [Candidate] {
+        let base = recordBase(for: file)
+        let records = (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
+        let candidates = records.filter {
+            $0.pathExtension == "plist" && candidateOwnerIsInactive($0)
+        } + [legacyURL(for: file)]
+        return candidates.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                  let date = values.contentModificationDate, let size = values.fileSize,
+                  size <= Self.maxRecordBytes else { return nil }
+            return Candidate(modificationDate: date, url: url.standardizedFileURL)
+        }.sorted {
+            if $0.modificationDate != $1.modificationDate { return $0.modificationDate > $1.modificationDate }
+            return $0.id.path < $1.id.path
+        }
+    }
 
     func load(_ file: String) -> MarkdownDraft? {
-        let fileURL = url(for: file)
-        guard let bytes = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              bytes <= Self.maxRecordBytes, let data = try? Data(contentsOf: fileURL),
-              let draft = try? PropertyListDecoder().decode(MarkdownDraft.self, from: data),
-              draft.isDirty, draft.fitsRecovery else { return nil }
+        if let own = Self.read(url(for: file)) { return own }
+        guard owner?.allowsAutomaticRecovery == true else { return nil }
+        for candidate in availableDrafts(for: file) {
+            if let recovered = load(file, recovering: candidate) { return recovered }
+        }
+        return Self.read(url(for: file))
+    }
+
+    func load(_ file: String, recovering candidate: Candidate) -> MarkdownDraft? {
+        let base = recordBase(for: file)
+        guard candidate.url == legacyURL(for: file) ||
+                (candidate.url.deletingLastPathComponent() == base && candidateOwnerIsInactive(candidate.url)),
+              let draft = Self.read(candidate.url) else { return nil }
+        guard let owner else { return candidate.url == url(for: file) ? draft : nil }
+        guard owner.lease >= 0 else { return nil }
+        let destination = url(for: file)
+        guard (try? Self.createDirectory(destination.deletingLastPathComponent())) != nil else { return nil }
+        // Claim only an inactive draft. An exclusive rename leaves the saved
+        // candidate intact if another pane claims it or already has a draft.
+        guard renamex_np(candidate.url.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { return nil }
         return draft
     }
 
     func write(_ draft: MarkdownDraft, for file: String) throws {
         guard draft.isDirty else { try remove(file); return }
         guard draft.fitsRecovery else { throw MarkdownDraft.Issue.tooLarge }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        if let owner, owner.lease < 0 { throw CocoaError(.fileWriteUnknown) }
+        let destination = url(for: file)
+        try Self.createDirectory(destination.deletingLastPathComponent())
         let data = try PropertyListEncoder().encode(draft)
-        try data.write(to: url(for: file), options: .atomic)
+        try data.write(to: destination, options: .atomic)
     }
 
     func remove(_ file: String) throws {
@@ -147,8 +243,38 @@ struct MarkdownDraftRecovery: Sendable {
         } catch let error as CocoaError where error.code == .fileNoSuchFile { }
     }
 
+    private func candidateOwnerIsInactive(_ url: URL) -> Bool {
+        guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent), id != owner?.id else {
+            return false
+        }
+        return !Owner.isActive(id)
+    }
+
     private func url(for file: String) -> URL {
-        directory.appendingPathComponent(Self.digest(file) + ".plist")
+        let base = recordBase(for: file)
+        guard let owner else { return legacyURL(for: file) }
+        return base.appendingPathComponent(owner.id.uuidString).appendingPathExtension("plist")
+    }
+
+    private func legacyURL(for file: String) -> URL {
+        directory.appendingPathComponent(Self.digest(file)).appendingPathExtension("plist")
+    }
+
+    private func recordBase(for file: String) -> URL {
+        directory.appendingPathComponent(Self.digest(file), isDirectory: true)
+    }
+
+    private static func createDirectory(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+    }
+
+    private static func read(_ url: URL) -> MarkdownDraft? {
+        guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              bytes <= Self.maxRecordBytes, let data = try? Data(contentsOf: url),
+              let draft = try? PropertyListDecoder().decode(MarkdownDraft.self, from: data),
+              draft.isDirty, draft.fitsRecovery else { return nil }
+        return draft
     }
 
     private static func digest(_ value: String) -> String {

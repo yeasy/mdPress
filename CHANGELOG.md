@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-03
+
+### Added
+
+- Duplicate a Mac document tab to open the same source with a separate draft. Saving refreshes unedited tabs in place.
+- Review changes made by another editor before reloading. When a Markdown draft conflicts with a saved version, explicitly reload or overwrite the version you reviewed.
+
+---
+
 ## [0.17.1] - 2026-12-03
 
 ### Fixed
@@ -1582,7 +1591,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/yeasy/mdpress/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/yeasy/mdpress/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/yeasy/mdpress/compare/v0.16.10...v0.17.0
 [0.16.10]: https://github.com/yeasy/mdpress/compare/v0.16.9...v0.16.10

@@ -12,6 +12,8 @@ The app opens new books and documents in tabs in the same window. Books open wit
 
 Double-click an empty part of the tab bar to open a blank tab. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
 
+Right-click a document tab and choose **Duplicate Tab** to open the same file in another tab. The two tabs keep separate drafts. After you save in one tab, the other reloads in place if it has no unsaved changes.
+
 On a wide window, right-click a document tab at the top of the window and choose **Open Side by Side on Right**. Scroll either document independently, drag the divider to adjust the widths, and use **Exit Split View** in the toolbar to return to a single pane. Both tabs keep their reading positions.
 
 ## Edit and save a chapter
@@ -20,7 +22,9 @@ Click the text in an editable book or Markdown file to edit it in place. The tex
 
 In a Markdown file with headings, **Outline** opens in the space to the right when the window is wide enough. Drag the header anywhere in that space. The outline stays where you leave it as you jump between headings. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline.
 
-Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter. If the file changes on disk while you are editing, compare the versions or save your draft as a new file. Use **File → Reload Manuscript** (⌘R) to refresh files changed in another app.
+Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter.
+
+If another app changes the file you're viewing, mdPress offers to reload it. Choose **View Changes** or **Compare Versions** to review changes to a text file. If your Markdown tab has an unsaved draft, automatic saving pauses. Reloading discards that tab's draft. Overwriting replaces the saved file with the draft and asks again if the file changed after you reviewed it. You can also save the draft as a new file.
 
 ## Export a copy
 

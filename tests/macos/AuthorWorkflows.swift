@@ -99,6 +99,7 @@ struct AuthorWorkflows {
         try verifyMarkdownEditing(in: root)
         try await verifyChapterRecovery(in: root, executable: executable)
         try await verifyMarkdownAutosave(in: root, executable: executable)
+        try await verifySameSourceChanges(in: root, executable: executable)
     }
 
     @MainActor
@@ -155,7 +156,7 @@ struct AuthorWorkflows {
         let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage) { _ in }
         var writes = 0
         var automaticWrites = 0
-        session.onMarkdownSave = { writes += 1 }
+        session.onMarkdownSaved = { _, _ in writes += 1 }
         session.onAutomaticSave = { automaticWrites += 1 }
         let recovery = MarkdownDraftRecovery(root: project, storage: storage)
         await withCheckedContinuation { done in session.start { _ in done.resume() } }
@@ -211,6 +212,125 @@ struct AuthorWorkflows {
         session.updateMarkdown("Save before closing")
         precondition(session.finishEditing() && disk(second) == "Save before closing")
         session.close()
+    }
+
+    @MainActor
+    private static func verifySameSourceChanges(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Shared chapters")
+        let storage = root.appendingPathComponent("Shared chapter recovery")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let source = project.appendingPathComponent("first.md")
+        let other = project.appendingPathComponent("second.md")
+        try "First".write(to: source, atomically: true, encoding: .utf8)
+        try "Second".write(to: other, atomically: true, encoding: .utf8)
+
+        let receiverOwner = MarkdownDraftRecovery.Owner(allowsAutomaticRecovery: false)
+        let sender = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage,
+                                   recoveryOwner: .init(), autosaveEnabled: false) { _ in }
+        let receiver = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage,
+                                     recoveryOwner: receiverOwner, autosaveEnabled: false) { _ in }
+        defer { sender.close(); receiver.close() }
+        await withCheckedContinuation { done in sender.start { _ in done.resume() } }
+        await withCheckedContinuation { done in receiver.start { _ in done.resume() } }
+        let first = receiver.snapshot!.item(at: "first.md")!
+        let second = receiver.snapshot!.item(at: "second.md")!
+        sender.onMarkdownSaved = { source, revision in
+            precondition(revision != nil)
+            receiver.sourceDidSave(source, revision: revision)
+        }
+
+        precondition(sender.openFile(first) && receiver.openFile(first, sourceMode: true))
+        try await waitForDraft(sender, "First")
+        try await waitForDraft(receiver, "First")
+        receiver.rememberCaret(3, for: first.id)
+        receiver.rememberLiveScroll(0.4, for: first.id)
+        var inlineDraft = try MarkdownDraft(contentsOf: source.resolvingSymlinksInPath())
+        inlineDraft.text = "Inline draft"
+        let ownRecovery = MarkdownDraftRecovery(root: project, storage: storage, owner: receiverOwner)
+        try ownRecovery.write(inlineDraft, for: first.id)
+
+        sender.updateMarkdown("Saved in another tab")
+        precondition(sender.saveMarkdown())
+        try await waitForDraft(receiver, "Saved in another tab")
+        precondition(receiver.showsMarkdownSource && receiver.filePosition?.editorCaret == 3 &&
+                     receiver.filePosition?.liveScroll == 0.4 && ownRecovery.load(first.id)?.text == "Inline draft")
+        try ownRecovery.remove(first.id)
+
+        try "Saved outside mdPress".write(to: source, atomically: true, encoding: .utf8)
+        receiver.fileDidChangeExternally(source)
+        try await waitForAutosave { receiver.hasDiskConflict }
+        precondition(!receiver.hasActiveChanges && receiver.markdownDraft?.text == "Saved in another tab")
+        receiver.compareDiskChanges()
+        try await waitForAutosave { receiver.diskComparison != nil }
+        let firstComparison = receiver.diskComparison!
+        precondition(firstComparison.baseline == "Saved in another tab" && firstComparison.disk == "Saved outside mdPress")
+        let changes = MarkdownSourceDiffView.changes(from: "First\nSecond", to: "First\nUpdated")
+        precondition(changes == [
+            .init(line: 2, text: "Second", added: false),
+            .init(line: 2, text: "Updated", added: true),
+        ])
+        await receiver.resolveDiskChanges(firstComparison, overwrite: false)
+        try await waitForDraft(receiver, "Saved outside mdPress")
+        precondition(!receiver.hasDiskConflict && receiver.showsMarkdownSource && receiver.filePosition?.editorCaret == 3)
+
+        try "A known app revision".write(to: source, atomically: true, encoding: .utf8)
+        let revision = ReaderSourceMonitor.Revision.read(at: source.resolvingSymlinksInPath())
+        precondition(revision != nil)
+        receiver.sourceDidSave(source, revision: revision)
+        try "Replaced externally before reconciliation".write(to: source, atomically: true, encoding: .utf8)
+        try await waitForAutosave { receiver.hasDiskConflict }
+        precondition(receiver.markdownDraft?.text == "Saved outside mdPress")
+        receiver.reloadChangedSource()
+        try await waitForDraft(receiver, "Replaced externally before reconciliation")
+        precondition(!receiver.hasDiskConflict)
+
+        receiver.updateMarkdown("Parked independent draft")
+        precondition(receiver.openFile(second))
+        try await waitForDraft(receiver, "Second")
+        sender.fileDidChangeExternally(source)
+        try await waitForAutosave { sender.hasDiskConflict }
+        sender.compareDiskChanges()
+        try await waitForAutosave { sender.diskComparison != nil }
+        await sender.resolveDiskChanges(sender.diskComparison!, overwrite: false)
+        sender.updateMarkdown("A more recent tab save")
+        precondition(sender.saveMarkdown() && receiver.isChapterDirty(first.id))
+        precondition(receiver.openFile(first))
+        try await waitForDraft(receiver, "Parked independent draft")
+        precondition(receiver.hasDiskConflict)
+        receiver.setAutosaveEnabled(true)
+        try await Task.sleep(for: .milliseconds(900))
+        precondition((try? String(contentsOf: source, encoding: .utf8)) == "A more recent tab save")
+
+        receiver.compareDiskChanges()
+        try await waitForAutosave { receiver.diskComparison != nil }
+        let outdated = receiver.diskComparison!
+        try "Changed again before confirmation".write(to: source, atomically: true, encoding: .utf8)
+        await receiver.resolveDiskChanges(outdated, overwrite: true)
+        precondition((try? String(contentsOf: source, encoding: .utf8)) == "Changed again before confirmation" &&
+                     receiver.diskComparison?.disk == "Changed again before confirmation" &&
+                     receiver.diskComparison?.requiresReview == true && receiver.hasActiveChanges)
+        await receiver.resolveDiskChanges(receiver.diskComparison!, overwrite: true)
+        precondition((try? String(contentsOf: source, encoding: .utf8)) == "Parked independent draft" &&
+                     !receiver.hasDiskConflict && !receiver.hasActiveChanges)
+
+        for text in ["First recoverable draft", "Second recoverable draft"] {
+            let inactiveRecovery = MarkdownDraftRecovery(root: project, storage: storage, owner: .init())
+            var draft = try MarkdownDraft(contentsOf: source.resolvingSymlinksInPath())
+            draft.text = text
+            try inactiveRecovery.write(draft, for: first.id)
+        }
+        receiver.refreshRecoverableDrafts()
+        precondition(receiver.recoverableDrafts.count == 2)
+        await receiver.recoverDraft(receiver.recoverableDrafts[0])
+        let recovered = receiver.markdownDraft?.text
+        precondition(recovered != nil && receiver.hasActiveChanges && receiver.recoverableDrafts.count == 1)
+        let remaining = receiver.recoverableDrafts[0]
+        await receiver.recoverDraft(remaining)
+        precondition(receiver.markdownDraft?.text == recovered && receiver.recoverableDrafts.count == 1)
+        precondition(receiver.saveMarkdown())
+        await receiver.recoverDraft(remaining)
+        precondition(receiver.markdownDraft?.text != recovered && receiver.hasActiveChanges &&
+                     receiver.hasDiskConflict && receiver.recoverableDrafts.isEmpty)
     }
 
     @MainActor

@@ -20,14 +20,17 @@ final class StandaloneReaderActions {
 struct StandaloneReaderView: View {
     let document: StandaloneDocument
     let actions: StandaloneReaderActions
+    private let onHTMLSource: (URL) -> Void
     private let history = StandaloneReadingHistory()
     @ObservedObject private var htmlActions: LocalHTMLActions
     @FocusState private var htmlFindFocused: Bool
     @StateObject private var loadingState = TextLoadingState()
+    @State private var currentHTMLPage: URL?
 
-    init(document: StandaloneDocument, actions: StandaloneReaderActions) {
+    init(document: StandaloneDocument, actions: StandaloneReaderActions, onHTMLSource: @escaping (URL) -> Void = { _ in }) {
         self.document = document
         self.actions = actions
+        self.onHTMLSource = onHTMLSource
         self._htmlActions = ObservedObject(wrappedValue: actions.html)
     }
 
@@ -59,6 +62,10 @@ struct StandaloneReaderView: View {
                 }
                 LocalHTMLReader(document: site, actions: htmlActions, position: initialPosition?.html) {
                     save(.init(html: $0))
+                    if currentHTMLPage != $0.page, let source = site.sourceFile(for: $0.page) {
+                        currentHTMLPage = $0.page
+                        onHTMLSource(source)
+                    }
                 }
                 .overlay {
                     if htmlActions.failed {

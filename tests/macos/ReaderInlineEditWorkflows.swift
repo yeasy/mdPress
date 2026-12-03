@@ -23,10 +23,14 @@ struct ReaderInlineEditWorkflows {
         let snapshot = try FolderProjectSnapshot.scan(in: root)
         let recovery = MarkdownDraftRecovery(root: root, storage: storage)
         var saved: [String] = []
+        var latestSavedRevision: ReaderSourceMonitor.Revision?
+        var detectedDiskChanges: [String] = []
         var finishes = 0
         let session = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
-                                              didFinish: { finishes += 1 }) {
-            saved.append($0)
+                                              didDetectDiskChange: { detectedDiskChanges.append($0) },
+                                              didFinish: { finishes += 1 }) { file, revision in
+            saved.append(file)
+            latestSavedRevision = revision
         }
         let revision = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
         func request(_ original: String, options: NSString.CompareOptions = []) -> ReaderInlineEditRequest {
@@ -46,6 +50,8 @@ struct ReaderInlineEditWorkflows {
         try session.close(keepingDraft: false)
         let afterSecond = source.replacingOccurrences(of: "\n\nRepeat this.\n\n**", with: "\n\n\(punctuation)\n\n**")
         try require(Data(contentsOf: file) == encoded(afterSecond), "precisely replace the second match and preserve BOM and CRLF")
+        require(latestSavedRevision != nil && latestSavedRevision == ReaderSourceMonitor.Revision.read(at: file),
+                "identify the exact revision written by the inline editor")
 
         let first = request("Repeat this.")
         _ = try session.begin(first)
@@ -76,14 +82,80 @@ struct ReaderInlineEditWorkflows {
             fatalError("external edits must stop automatic save")
         } catch ReaderInlineEditSession.Issue.changed { }
         try require(Data(contentsOf: file) == encoded(afterRich + "External change\n"), "leave the external edit on disk")
+        require(detectedDiskChanges == [chapter], "invalidate the preview after detecting a change outside the app")
         require(recovery.load(chapter)?.liveText.contains("**草稿仍在**") == true, "keep the unsaved draft for explicit recovery")
         try session.close(keepingDraft: true)
         do {
             _ = try session.begin(first)
             fatalError("an existing source draft must stop a new inline editor")
         } catch ReaderInlineEditSession.Issue.existingDraft { }
+        try verifySharedSource(in: directory.appendingPathComponent("shared-project"), storage: storage)
         try await verifyInlineLayout(in: directory.appendingPathComponent("margin-project"))
         print("Reader inline edit workflows passed")
+    }
+
+    @MainActor
+    private static func verifySharedSource(in root: URL, storage: URL) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let chapter = "chapter.md"
+        let file = root.appendingPathComponent(chapter)
+        let source = "Original passage"
+        let original = Data(source.utf8)
+        try original.write(to: file)
+        let snapshot = try FolderProjectSnapshot.scan(in: root)
+        let leftOwner = MarkdownDraftRecovery.Owner()
+        let rightOwner = MarkdownDraftRecovery.Owner()
+        let leftRecovery = MarkdownDraftRecovery(root: root, storage: storage, owner: leftOwner)
+        let rightRecovery = MarkdownDraftRecovery(root: root, storage: storage, owner: rightOwner)
+        var reloads: [String] = []
+        let left = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
+                                         recoveryOwner: leftOwner, didRequestReload: { reloads.append($0) }, didSave: { _, _ in })
+        let right = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
+                                           recoveryOwner: rightOwner, didSave: { _, _ in })
+        let revision = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        func request() -> ReaderInlineEditRequest {
+            ReaderInlineEditRequest([
+                "token": UUID().uuidString, "source": chapter, "marker": "\(revision):0:\(source.utf16.count)",
+            ])!
+        }
+
+        _ = try left.begin(request())
+        try Data("First disk edit".utf8).write(to: file, options: .atomic)
+        try require(left.sourceDidChange(chapter) == .reload, "reload a clean inline pane on shared-source saves")
+        require(reloads.isEmpty && left.token != nil, "let the pane keep the editor until a reload is requested")
+        try left.close(keepingDraft: false, reloading: true)
+        require(reloads == [chapter], "refresh the requested source when a reader reload is selected")
+        try original.write(to: file, options: .atomic)
+
+        let leftRequest = request(), rightRequest = request()
+        _ = try left.begin(leftRequest)
+        try left.update("Left draft", token: leftRequest.token)
+        try left.protectDraft()
+        _ = try right.begin(rightRequest)
+        try right.update("Right draft", token: rightRequest.token)
+        try right.protectDraft()
+        require(leftRecovery.load(chapter)?.text == "Left draft", "isolate the left inline recovery draft")
+        require(rightRecovery.load(chapter)?.text == "Right draft", "isolate the right inline recovery draft")
+
+        try right.save()
+        try right.close(keepingDraft: false)
+        try require(left.sourceDidChange(chapter) == .conflict, "show a conflict immediately for a dirty inline pane")
+        require(leftRecovery.load(chapter)?.text == "Left draft", "keep the second pane's draft after a save")
+        do {
+            try left.save()
+            fatalError("normal save must wait for an explicit conflict decision")
+        } catch ReaderInlineEditSession.Issue.changed { }
+        let firstCompared = left.comparedDiskRevision!
+        try Data("Another disk version".utf8).write(to: file, options: .atomic)
+        do {
+            try left.save(overwriting: firstCompared)
+            fatalError("a confirmed overwrite must compare against the exact revision it reviewed")
+        } catch ReaderInlineEditSession.Issue.changed { }
+        try require(String(contentsOf: file, encoding: .utf8) == "Another disk version", "leave newer disk bytes intact")
+        require(left.hasPending && leftRecovery.load(chapter)?.text == "Left draft", "retain the draft after a stale overwrite")
+        try left.save(overwriting: left.comparedDiskRevision!)
+        try left.close(keepingDraft: false)
+        try require(String(contentsOf: file, encoding: .utf8) == "Left draft", "write the confirmed draft to the original")
     }
 
     @MainActor
@@ -178,6 +250,16 @@ struct ReaderInlineEditWorkflows {
                 toolbarBounds.left < 0 || toolbarBounds.right > innerWidth) return "toolbar outside viewport";
             if (following.getBoundingClientRect().top !== editingTop) return "error moved following paragraph";
             if (document.activeElement !== field) return "error stole focus";
+            window.__mdpressInlineUpdate("edit-2", "Conflict", true, false, true, false);
+            const reload = [...tools.querySelectorAll("button")].find(button => button.textContent === labels.reloadConfirm);
+            const overwrite = [...tools.querySelectorAll("button")].find(button => button.textContent === labels.overwrite);
+            if (!reload || reload.hidden || !overwrite || overwrite.hidden || !overwrite.disabled ||
+                !tools.querySelector("button").hidden) return "wrong conflict actions";
+            window.__mdpressInlineUpdate("edit-2", "Conflict", true, false, true, true);
+            if (overwrite.disabled || following.getBoundingClientRect().top !== editingTop) return "overwrite is not ready";
+            window.__mdpressInlineUpdate("edit-2", "External edit", true, false, false, false, true);
+            if (reload.hidden || reload.textContent !== labels.reload || !overwrite.hidden || document.activeElement !== field ||
+                following.getBoundingClientRect().top !== editingTop) return "external edit disturbed the clean editor";
             window.__mdpressInlineUpdate("edit-2", "", false, false);
             window.__mdpressInlineAutosave(false);
             if (tools.hidden) return "missing manual save";
@@ -222,7 +304,7 @@ struct ReaderInlineEditWorkflows {
             let session = try ReaderInlineEditSession(root: marginProject, snapshot: FolderProjectSnapshot.scan(in: marginProject),
                                                       autosaveEnabled: true,
                                                       storage: marginProject.deletingLastPathComponent().appendingPathComponent("margin-drafts"),
-                                                      didSave: { _ in })
+                                                      didSave: { _, _ in })
             let request = ReaderInlineEditRequest([
                 "token": token, "source": chapter.lastPathComponent, "marker": "\(revision):0:\(original.count)",
             ])!

@@ -175,6 +175,7 @@ enum ReaderInlineEditBridge {
                     .mdpress-inline-panel button:hover {
                         background: color-mix(in srgb, CanvasText 8%, Canvas);
                     }
+                    .mdpress-inline-panel button:disabled { opacity: .5; cursor: default; }
                     .mdpress-inline-panel button:focus-visible {
                         outline: 2px solid var(--color-accent, AccentColor);
                         outline-offset: -2px;
@@ -270,6 +271,12 @@ enum ReaderInlineEditBridge {
             function updateControls() {
                 editor.tools.hidden = settings.autosave && !editor.failed;
                 editor.done.textContent = settings.autosave ? settings.done : settings.save;
+                editor.done.hidden = editor.needsReview;
+                editor.cancel.hidden = editor.needsReview;
+                editor.reload.textContent = editor.conflict ? settings.reloadConfirm : settings.reload;
+                editor.reload.hidden = !editor.needsReview;
+                editor.overwrite.hidden = !editor.conflict;
+                editor.overwrite.disabled = !editor.canOverwrite;
                 positionControls();
             }
 
@@ -295,11 +302,14 @@ enum ReaderInlineEditBridge {
                 tools.setAttribute("aria-label", settings.label);
                 const status = document.createElement("span");
                 status.setAttribute("role", "status");
-                const field = { token, block, rendered, wrapper, tools, status, composing: false };
+                const field = { token, block, rendered, wrapper, tools, status, composing: false, needsReview: false };
                 field.fallback = control(settings.open, () => send("transfer", field));
                 field.fallback.hidden = true;
                 field.done = control("", () => send("done", field));
-                tools.append(field.done, control(settings.cancel, () => send("cancel", field)), field.fallback, status);
+                field.cancel = control(settings.cancel, () => send("cancel", field));
+                field.reload = control(settings.reload, () => send("reload", field));
+                field.overwrite = control(settings.overwrite, () => send("overwrite", field));
+                tools.append(field.done, field.cancel, field.reload, field.overwrite, field.fallback, status);
                 const nodeStart = value.indexOf(node.data);
                 const caret = Number.isInteger(caretHint) && caretHint >= 0 && caretHint <= value.length ? caretHint
                     : nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
@@ -310,9 +320,11 @@ enum ReaderInlineEditBridge {
                 const keyDown = event => {
                     if (event.isComposing || field.composing || event.keyCode === 229) return false;
                     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") send("save", field);
-                    else if (event.key === "Escape") send("cancel", field);
+                    else if (event.key === "Escape" && !field.needsReview) send("cancel", field);
                     else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") send("done", field);
-                    else if (event.key === "Tab" && !event.shiftKey && !tools.hidden) field.done.focus({ preventScroll: true });
+                    else if (event.key === "Tab" && !event.shiftKey && !tools.hidden) {
+                        (field.needsReview ? field.reload : field.done).focus({ preventScroll: true });
+                    }
                     else return false;
                     event.preventDefault();
                     event.stopPropagation();
@@ -381,12 +393,15 @@ enum ReaderInlineEditBridge {
                 token: editor.token, value: editor.value(), composing: editor.composing
             } : null;
 
-            window.__mdpressInlineUpdate = (token, message, failed, close) => {
+            window.__mdpressInlineUpdate = (token, message, failed, close, conflict = false, canOverwrite = false, reload = false) => {
                 if (editor?.token !== token) return false;
                 if (!close) {
                     editor.status.textContent = message;
-                    editor.fallback.hidden = !failed;
+                    editor.fallback.hidden = !failed || reload;
                     editor.failed = failed;
+                    editor.conflict = conflict;
+                    editor.needsReview = conflict || reload;
+                    editor.canOverwrite = canOverwrite;
                     if (failed) editor.finishing = false;
                     updateControls();
                     return true;
@@ -422,6 +437,9 @@ enum ReaderInlineEditBridge {
             "done": words("Done", "完成"),
             "save": words("Save and Close", "保存并关闭"),
             "cancel": words("Cancel", "取消"),
+            "reload": words("Reload", "重新加载"),
+            "reloadConfirm": words("Reload…", "重新加载…"),
+            "overwrite": words("Overwrite File…", "覆盖文件…"),
         ]
     }
 

@@ -52,6 +52,14 @@ jobs:
           # AppKit native tab grouping needs an interactive desktop session.
           "$RUNNER_TEMP/reader-split-workflows" --without-native-tabs
 
+      - name: Verify external source changes
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderSourceMonitorTests.swift" -o "$RUNNER_TEMP/reader-source-monitor"
+          "$RUNNER_TEMP/reader-source-monitor"
+
       - name: Build and verify the preview
         env:
           COMMIT: ${{ steps.source.outputs.commit }}
@@ -134,7 +142,7 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/StandaloneReaderWorkflows.swift" -o "$RUNNER_TEMP/standalone-reader-workflows"
           "$RUNNER_TEMP/standalone-reader-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,MarkdownDraft,ReaderAppearance,ReaderInlineEdit,ReaderInlineEditBridge,ReaderPositionBridge,ReadingHistory}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,MarkdownDraft,ReaderAppearance,ReaderInlineEdit,ReaderInlineEditBridge,ReaderPositionBridge,ReaderSourceMonitor,ReadingHistory}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReaderInlineEditWorkflows.swift" -o "$RUNNER_TEMP/reader-inline-workflows"
           "$RUNNER_TEMP/reader-inline-workflows"
 

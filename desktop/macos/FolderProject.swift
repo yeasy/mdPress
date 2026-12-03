@@ -69,6 +69,14 @@ struct FolderProjectSnapshot: Sendable {
         itemsByPath[relativePath]
     }
 
+    func relativePath(of url: URL) -> String? {
+        let components = url.standardizedFileURL.pathComponents
+        let rootComponents = root.pathComponents
+        guard url.isFileURL, components.count > rootComponents.count,
+              components.starts(with: rootComponents) else { return nil }
+        return components.dropFirst(rootComponents.count).joined(separator: "/")
+    }
+
     func fileURL(for relativePath: String) -> URL? {
         guard let item = item(at: relativePath), item.kind != .folder else { return nil }
         let url = root.appendingPathComponent(relativePath).standardizedFileURL
