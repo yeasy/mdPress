@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-02
+
+### Fixed
+
+- Switch between Contents and Project Files from one compact menu in the Mac sidebar. The divider, reading position, and active editor stay in place while the list changes.
+- Keep keyboard focus from jumping to the full reading pane during a sidebar switch.
+
+---
+
 ## [0.16.2] - 2026-12-02
 
 ### Fixed
@@ -1500,7 +1509,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.3...HEAD
+[0.16.3]: https://github.com/yeasy/mdpress/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/yeasy/mdpress/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/yeasy/mdpress/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/yeasy/mdpress/compare/v0.15.0...v0.16.0

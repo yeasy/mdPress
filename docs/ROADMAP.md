@@ -1279,6 +1279,10 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.16.3 — A stable sidebar for reading and project files
+
+Switch between Contents and Project Files from a compact sidebar menu while keeping the divider, reading position, and active editor in place.
+
 ## v0.16.2 — Open mdPress from Applications
 
 Install the Mac app with the Homebrew desktop cask and open mdPress from Applications in Finder. The entry follows the active Homebrew version on upgrades.
