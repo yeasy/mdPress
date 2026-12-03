@@ -178,11 +178,14 @@ struct StandaloneReaderWorkflows {
         actions.forward()
         try await wait("Forward navigation") { view.title == "Local guide" && actions.canGoBack }
 
-        let reopened = NSHostingView(rootView: LocalHTMLReader(document: document, actions: LocalHTMLActions(), position: saved) { _ in })
+        var reopenedPosition: LocalHTMLPosition?
+        let reopened = NSHostingView(rootView: LocalHTMLReader(document: document, actions: LocalHTMLActions(), position: saved) {
+            reopenedPosition = $0
+        })
         window.contentView = reopened
         reopened.layoutSubtreeIfNeeded()
         try await wait("Restored webpage and scroll offset") {
-            guard let view = findWebView(in: reopened), view.url == saved.page else { return false }
+            guard let view = findWebView(in: reopened), view.url == saved.page, reopenedPosition == saved else { return false }
             let fraction = try? await view.evaluateJavaScript("""
                 window.scrollY / (document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight)
                 """)

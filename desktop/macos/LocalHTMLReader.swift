@@ -265,7 +265,7 @@ struct LocalHTMLReader: NSViewRepresentable {
             actions?.update(in: view)
             guard let page = view.url else { return }
             if let saved = startingPosition, saved.page == page, (0...1).contains(saved.fraction) {
-                previousPosition = saved
+                remember(saved)
                 view.callAsyncJavaScript("""
                     const page = document.scrollingElement;
                     page.scrollTop = fraction * (page.scrollHeight - page.clientHeight);
