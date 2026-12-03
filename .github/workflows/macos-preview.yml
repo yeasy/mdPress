@@ -130,6 +130,10 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/EPUBReaderWorkflows.swift" -o "$RUNNER_TEMP/epub-reader-workflows"
           "$RUNNER_TEMP/epub-reader-workflows" "$engine"
 
+      - name: Verify native reader tabs
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/ReaderWindowTabs.swift" \
             "$GITHUB_WORKSPACE/tests/macos/ReaderWindowTabWorkflows.swift" -o "$RUNNER_TEMP/reader-tab-workflows"
           "$RUNNER_TEMP/reader-tab-workflows"

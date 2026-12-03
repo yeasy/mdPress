@@ -4,21 +4,26 @@ import AppKit
 struct ReaderWindowTabWorkflows {
     @MainActor
     static func main() {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.setActivationPolicy(.prohibited)
         NSWindow.allowsAutomaticWindowTabbing = false
 
         let first = makeWindow()
         var attachCount = 0
-        let firstAnchor = ReaderWindowTabs.Anchor(configuration: .init(parentWindowNumber: nil, title: "First") { window in
+        let firstAnchor = ReaderWindowTabs.Anchor(configuration: .init(parentWindowNumber: nil, title: "First", onWindow: { window in
             precondition(window === first)
             attachCount += 1
-        })
+        }))
         first.contentView = firstAnchor
-        first.orderFrontRegardless()
         precondition(first.tabGroup?.isTabBarVisible == false)
 
         let second = makeWindow()
-        second.contentView = ReaderWindowTabs.Anchor(configuration: .init(parentWindowNumber: first.windowNumber, title: "Second"))
+        let firstNumber = first.windowNumber
+        second.contentView = ReaderWindowTabs.Anchor(configuration: .init(
+            parentWindowNumber: firstNumber, title: "Second", resolveParent: { number in
+                precondition(number == firstNumber)
+                return first
+            }
+        ))
         precondition(first.tabGroup?.windows == [first, second])
         precondition(first.tabGroup?.selectedWindow === second && first.tabGroup?.isTabBarVisible == true)
         precondition(second.tab.title == "Second")
@@ -29,7 +34,6 @@ struct ReaderWindowTabWorkflows {
 
         let independent = makeWindow()
         independent.contentView = ReaderWindowTabs.Anchor(configuration: .init(parentWindowNumber: nil, title: "Separate"))
-        independent.orderFrontRegardless()
         precondition(independent.tabGroup?.windows == [independent])
         precondition(first.tabGroup?.windows == [first, second])
 
@@ -39,9 +43,15 @@ struct ReaderWindowTabWorkflows {
         first.close()
 
         let fallback = makeWindow()
-        fallback.contentView = ReaderWindowTabs.Anchor(configuration: .init(parentWindowNumber: closedOrigin, title: "Fallback"))
+        fallback.contentView = ReaderWindowTabs.Anchor(configuration: .init(
+            parentWindowNumber: closedOrigin, title: "Fallback", resolveParent: { number in
+                precondition(number == closedOrigin)
+                return independent
+            }
+        ))
         precondition(independent.tabGroup?.windows == [independent, fallback])
         precondition(independent.tabGroup?.selectedWindow === fallback)
+        precondition(!NSApplication.shared.isActive)
         fallback.close()
         independent.close()
         print("Reader window and tab workflows passed")
@@ -52,6 +62,9 @@ struct ReaderWindowTabWorkflows {
         let frame = NSRect(x: -4000, y: -4000, width: 320, height: 260)
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.setFrameOrigin(frame.origin)
+        // AppKit can order a tab group when selecting its new tab.
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
         return window
     }
