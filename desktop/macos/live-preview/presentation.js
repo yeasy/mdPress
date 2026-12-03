@@ -1,4 +1,4 @@
-import { StateEffect, StateField } from "@codemirror/state";
+import { Facet, MapMode, StateEffect, StateField } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import katex from "katex";
@@ -11,6 +11,23 @@ export const interactionState = StateField.define({
       if (effect.is(interaction)) current = { ...current, ...effect.value };
     }
     return current;
+  },
+});
+
+const passage = Facet.define({ combine: values => values[0] ?? false });
+
+// In the reading page a soft Markdown break is prose whitespace. Keep existing
+// breaks compact and leave new breaks visible as the author types.
+const originalBreaks = StateField.define({
+  create(state) {
+    return Array.from(state.doc.toString().matchAll(/\n/g), match => match.index);
+  },
+  update(breaks, transaction) {
+    if (!transaction.docChanged) return breaks;
+    return breaks.flatMap(position => {
+      const next = transaction.changes.mapPos(position, 1, MapMode.TrackAfter);
+      return next === null ? [] : [next];
+    });
   },
 });
 
@@ -301,6 +318,10 @@ function presentation(state) {
   const { doc } = state;
   const lines = selectionLines(state);
   const isActive = (from, to) => lines.some(line => from <= line.to && to > line.from);
+  const inPassage = state.facet(passage);
+  const atCaret = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from < to && range.to >= from);
+  const activeInline = inPassage ? atCaret : isActive;
+  const softBreaks = state.field(originalBreaks, false) ?? [];
   const decorations = [];
   const hide = (from, to) => {
     if (to > from) decorations.push(Decoration.replace({}).range(from, to));
@@ -340,6 +361,13 @@ function presentation(state) {
       const active = isActive(from, to);
       const startsLine = doc.lineAt(from).from === from;
       const endsLine = doc.lineAt(to).to === to;
+      if (name === "Paragraph" && softBreaks.length) {
+        for (const position of softBreaks) {
+          if (position <= from || position >= to || doc.sliceString(position, position + 1) !== "\n" ||
+              /(?: {2}|\\)$/.test(doc.lineAt(position).text)) continue;
+          inline(position, position + 1, new InlineWidget("soft-break", " "));
+        }
+      }
       if (name === "FencedCode" || name === "CodeBlock") {
         if (!active && startsLine && endsLine) {
           block(from, to, codeWidget(doc, node));
@@ -375,7 +403,7 @@ function presentation(state) {
       if (/^(?:ATXHeading[1-6]|SetextHeading[12])$/.test(name)) {
         const level = name.at(-1);
         decorations.push(Decoration.line({ class: "md-heading md-h" + level }).range(doc.lineAt(from).from));
-        if (!active) {
+        if (!activeInline(from, to)) {
           const marks = node.getChildren("HeaderMark");
           const line = doc.lineAt(from);
           const closing = marks.length > 1 ? marks.at(-1).from : line.to;
@@ -400,7 +428,7 @@ function presentation(state) {
 
       if (inlineStyles[name]) {
         mark(from, to, inlineStyles[name]);
-        if (!active) {
+        if (!activeInline(from, to)) {
           if (node.firstChild) hide(node.firstChild.from, node.firstChild.to);
           if (node.lastChild) hide(node.lastChild.from, node.lastChild.to);
         }
@@ -414,7 +442,7 @@ function presentation(state) {
 
       if (name === "Image") {
         const alt = linkParts(doc, node, references);
-        if (alt && !active && doc.lineAt(from).number === doc.lineAt(to).number) {
+        if (alt && !inPassage && !active && doc.lineAt(from).number === doc.lineAt(to).number) {
           inline(from, to, new InlineWidget("image", alt.target, doc.sliceString(alt.from, alt.to) || "Image"));
           return false;
         }
@@ -425,7 +453,7 @@ function presentation(state) {
         const link = linkParts(doc, node, references);
         if (link && link.from < link.to) {
           mark(link.from, link.to, "md-link", { "data-link-target": link.target });
-          if (!active && doc.lineAt(from).number === doc.lineAt(to).number) {
+          if (!activeInline(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
             hide(from, link.from);
             hide(link.to, to);
           }
@@ -436,6 +464,13 @@ function presentation(state) {
       if (name === "ListMark" || name === "TaskMarker" || name === "QuoteMark") {
         if (name === "QuoteMark") {
           decorations.push(Decoration.line({ class: "md-quote" }).range(doc.lineAt(from).from));
+        }
+        if (inPassage) {
+          if (!activeInline(from, to)) {
+            const space = /^[ \t]*/.exec(doc.sliceString(to, doc.lineAt(to).to))[0];
+            hide(from, to + space.length);
+          }
+          return;
         }
         if (active) return;
         const raw = source(doc, node);
@@ -456,11 +491,12 @@ const liveDecorations = StateField.define({
     if (current.dragging || current.composing) return decorations.map(transaction.changes);
     const visibleChange = previous !== current ||
       syntaxTree(transaction.startState) !== syntaxTree(transaction.state);
-    const selectionChange = transaction.selection && current.focused &&
-      JSON.stringify(selectionLines(transaction.startState)) !== JSON.stringify(selectionLines(transaction.state));
+    const selectionChange = transaction.selection && current.focused && (transaction.state.facet(passage) ||
+      JSON.stringify(selectionLines(transaction.startState)) !== JSON.stringify(selectionLines(transaction.state)));
     return transaction.docChanged || visibleChange || selectionChange ? presentation(transaction.state) : decorations;
   },
   provide: field => EditorView.decorations.from(field),
 });
 
 export const livePresentation = [liveDecorations, EditorView.editorAttributes.of({ class: "md-live" })];
+export const passagePresentation = compactSoftBreaks => [livePresentation, passage.of(true), compactSoftBreaks ? originalBreaks : []];

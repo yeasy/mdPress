@@ -250,6 +250,16 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
     color: var(--reader-muted);
   }
   body[data-reading-preview] .sidebar-close:hover { background: var(--reader-soft); }
+  body[data-reading-preview] .reader-sidebar-picker {
+    flex-shrink: 0;
+    max-width: 55%;
+    min-height: 26px;
+    border: 0;
+    background: transparent;
+    color: var(--reader-muted);
+    font: 600 .75rem/1.3 -apple-system, sans-serif;
+    cursor: pointer;
+  }
   body[data-reading-preview] :is(.sidebar, .reader-page-outline) .page-toc:not(.toc-hidden) {
     display: block;
     position: static;

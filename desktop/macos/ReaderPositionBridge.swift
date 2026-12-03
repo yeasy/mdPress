@@ -203,7 +203,7 @@ enum ReaderPositionBridge {
                 }
                 const position = capture();
                 if (!position) return;
-                // A second mouse-down starts a double-click or a new text selection.
+                // Recheck selection after the browser processes the click.
                 pendingEdit = setTimeout(() => {
                     if (window.getSelection()?.isCollapsed !== false) {
                         const edit = { source, heading: heading ?? null, text, before, after, offset: offset - from };

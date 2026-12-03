@@ -1135,8 +1135,9 @@
       contentsChanged = true;
       setBookContents(expanded, focus);
     };
-    bookContentsBridge?.postMessage(null).then(function(expanded) {
-      if (!contentsChanged && typeof expanded === 'boolean') setBookContents(expanded, false);
+    bookContentsBridge?.postMessage(null).then(function(state) {
+      if (state.projectFiles && sidebarClose) addSidebarPicker(state);
+      if (!contentsChanged && typeof state.open === 'boolean') setBookContents(state.open, false);
     }).catch(function() {});
   }
   mobileSidebar.addEventListener('change', function() {
@@ -1170,7 +1171,20 @@
     body.classList.toggle('sidebar-collapsed', !expanded);
     syncSidebarState();
     placeDesktopPageOutline();
-    if (expanded && focus && sidebarClose) sidebarClose.focus({ preventScroll: true });
+    if (expanded && focus) (sidebar.querySelector('.reader-sidebar-picker') || sidebarClose)?.focus({ preventScroll: true });
+  }
+
+  function addSidebarPicker(state) {
+    var picker = document.createElement('select');
+    picker.className = 'reader-sidebar-picker';
+    picker.setAttribute('aria-label', state.label);
+    picker.append(new Option(state.contents, 'contents'), new Option(state.projectFiles, 'files'));
+    picker.addEventListener('change', function() {
+      if (picker.value !== 'files') return;
+      picker.value = 'contents';
+      bookContentsBridge.postMessage('projectFiles').catch(function() {});
+    });
+    sidebarClose.replaceWith(picker);
   }
 
   if (sidebarToggle) {

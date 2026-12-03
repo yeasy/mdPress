@@ -11,6 +11,7 @@ struct FolderProjectView: View {
     let createMarkdown: () -> Void
     let canCreateMarkdown: Bool
     var moveFile: ((FolderProjectItem) -> Void)? = nil
+    var showBookContents: (() -> Void)? = nil
 
     @ObservedObject var state: SidebarState
 
@@ -45,12 +46,24 @@ struct FolderProjectView: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            Text(projectName)
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let showBookContents {
+                Picker(words("Sidebar", "侧栏"), selection: Binding(get: { true }, set: { showsFiles in
+                    if !showsFiles { showBookContents() }
+                })) {
+                    Text(words("Contents", "目录")).tag(false)
+                    Text(words("Project Files", "项目文件")).tag(true)
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
                 .help(projectName)
-                .accessibilityAddTraits(.isHeader)
+            } else {
+                Text(projectName)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(projectName)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Spacer(minLength: 0)
             Button { state.reveal(selectedFile) } label: {
                 Label(words("Reveal Current File", "定位当前文件"), systemImage: "scope")

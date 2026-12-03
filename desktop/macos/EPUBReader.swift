@@ -201,6 +201,10 @@ struct EPUBReader: View {
 
     private var readingPosition: some View {
         HStack(spacing: 12) {
+            if book.chapters.count > 1 {
+                chapterButton(previous: true)
+                chapterButton(previous: false)
+            }
             if let chapter { Text(chapterName(for: chapter.path)).lineLimit(1) }
             Spacer()
             if let index = actions.chapterIndex {
@@ -217,6 +221,19 @@ struct EPUBReader: View {
         .padding(.horizontal, 16)
         .frame(height: 28)
         .background(.bar)
+    }
+
+    private func chapterButton(previous: Bool) -> some View {
+        let title = previous ? words("Previous Chapter", "上一章") : words("Next Chapter", "下一章")
+        return Button(action: previous ? actions.previousChapter : actions.nextChapter) {
+            Label(title, systemImage: previous != book.rightToLeft ? "chevron.left" : "chevron.right")
+                .labelStyle(.iconOnly)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(previous ? !actions.canGoBack : !actions.canGoForward)
+        .help(title)
     }
 }
 

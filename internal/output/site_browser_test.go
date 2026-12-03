@@ -16,6 +16,7 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
+	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
@@ -1032,6 +1033,43 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 		chromedp.EmulateViewport(740, 720),
 		chromedp.WaitReady(chromedp.CSS(".sidebar #page-toc a")),
 		evalInto(compactProbe, &failure),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if failure != "" {
+		t.Fatal(failure)
+	}
+	const bridge = `window.webkit = {messageHandlers: {mdpressBookContents: {
+	  postMessage(request) {
+	    if (request === 'projectFiles') {
+	      window.__mdpressSetBookContents(false, false);
+	      window.requestedProjectFiles = true;
+	    }
+	    return Promise.resolve({open: true, label: 'Sidebar', contents: 'Contents', projectFiles: 'Project Files'});
+	  }
+	}}};`
+	const pickerProbe = `(() => {
+	  const picker = document.querySelector('.reader-sidebar-picker');
+	  if (!picker || picker.getAttribute('aria-label') !== 'Sidebar' || picker.options.length !== 2 ||
+	      picker.value !== 'contents' || document.querySelector('.sidebar-close')) {
+	    return 'a native project should offer exactly two sidebar panes at the heading';
+	  }
+	  picker.value = 'files';
+	  picker.dispatchEvent(new Event('change', {bubbles: true}));
+	  if (!window.requestedProjectFiles || !document.querySelector('.sidebar').inert || picker.value !== 'contents') {
+	    return 'choosing Project Files should ask the native window to replace the contents sidebar';
+	  }
+	  window.__mdpressSetBookContents(true, true);
+	  return document.activeElement === picker ? '' : 'reopening contents should focus the heading picker';
+	})()`
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+			_, err := cdp.Call(ctx, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: bridge})
+			return err
+		}),
+		chromedp.Navigate(page),
+		chromedp.WaitReady(chromedp.CSS(".reader-sidebar-picker")),
+		evalInto(pickerProbe, &failure),
 	); err != nil {
 		t.Fatal(err)
 	}

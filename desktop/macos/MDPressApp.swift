@@ -151,6 +151,7 @@ private final class Workspace: ObservableObject {
     private(set) var projectSidebarState = FolderProjectView.SidebarState()
     @Published private(set) var showsFileDocument = false
     @Published private(set) var showsFileSidebar = false
+    private var prefersProjectSidebar = false
     @Published private(set) var isChangingProjectView = false
     @Published var showsMissingMarkdownSource = false
     @Published var exportFormats: Set<BookFormat> = [.html]
@@ -313,6 +314,10 @@ private final class Workspace: ObservableObject {
     var hasBookView: Bool { folder.map { $0.snapshot?.bookCandidate == .book } ?? (preview != nil) }
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
     var canToggleProjectSidebar: Bool { folder != nil }
+    var canToggleSidebar: Bool { canToggleProjectSidebar || canUseReader || epub?.hasNavigableContents == true }
+    var sidebarVisible: Bool {
+        showsFileSidebar || (canUseReader && readerActions.contentsOpen) || epubActions.contentsVisible && epub != nil
+    }
     var canShowProjectBook: Bool { hasBookView && projectView != .reading && canSwitchProjectViews }
     var showsMarkdownSource: Bool { projectView == .files && folder?.showsMarkdownSource == true }
     var canToggleMarkdownMode: Bool {
@@ -1328,19 +1333,40 @@ private final class Workspace: ObservableObject {
         else { revealProjectSidebar() }
     }
 
+    func toggleSidebar() {
+        if epub?.hasNavigableContents == true { epubActions.toggleContents() }
+        else if showsFileSidebar { showsFileSidebar = false }
+        else if canUseReader && readerActions.contentsOpen { readerActions.closeContents() }
+        else if canUseReader && !prefersProjectSidebar { revealBookContents() }
+        else { revealProjectSidebar() }
+    }
+
     func revealProjectSidebar() {
-        guard !showsFileSidebar else { return }
+        guard canToggleProjectSidebar, !showsFileSidebar else { return }
         readerActions.closeContents()
+        prefersProjectSidebar = true
         showsFileSidebar = true
     }
 
     func toggleBookContents() {
         if epub?.hasNavigableContents == true {
             epubActions.toggleContents()
-        } else if canUseReader {
-            showsFileSidebar = false
-            readerActions.toggleContents()
+        } else if canUseReader && readerActions.contentsOpen {
+            readerActions.closeContents()
+        } else {
+            revealBookContents()
         }
+    }
+
+    func revealBookContents() {
+        if canUseReader { openBookSidebar() }
+        else { showProjectBook(revealingContents: true) }
+    }
+
+    private func openBookSidebar() {
+        showsFileSidebar = false
+        prefersProjectSidebar = false
+        readerActions.openContents()
     }
 
     func toggleMarkdownMode() {
@@ -1434,10 +1460,11 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func showProjectBook() {
+    func showProjectBook(revealingContents: Bool = false) {
         guard canShowProjectBook else { return }
         if !showsFileDocument {
             showsKnowledgeMap = false
+            if revealingContents { openBookSidebar() }
             return
         }
         guard let folder, !folder.isComposingMarkdown else { return }
@@ -1448,11 +1475,13 @@ private final class Workspace: ObservableObject {
             guard self.folder === folder, !folder.isComposingMarkdown else { return }
             showsKnowledgeMap = false
             if preview == nil || previewNeedsRefresh {
+                if revealingContents { openBookSidebar() }
                 prepareProjectBook(folder)
             } else {
                 await folder.checkpoint()
                 guard self.folder === folder else { return }
                 showsFileDocument = false
+                if revealingContents { openBookSidebar() }
             }
         }
     }
@@ -1575,6 +1604,7 @@ private final class Workspace: ObservableObject {
         showsKnowledgeMap = false
         showsFileDocument = false
         showsFileSidebar = false
+        prefersProjectSidebar = false
         readerActions.resetContents()
         standalone = nil
         epub = nil
@@ -2093,6 +2123,8 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canReturnToReadingPosition: Bool
     let canToggleProjectSidebar: Bool
     let showsFileSidebar: Bool
+    let canToggleSidebar: Bool
+    let sidebarVisible: Bool
     let showsKnowledgeMap: Bool
     let canShowProjectBook: Bool
     let canToggleMarkdownMode: Bool
@@ -2165,7 +2197,7 @@ private struct WorkspaceView: View {
         }
         .preferredColorScheme(appearance.colorScheme)
         .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
-        .toolbar { readerToolbar }
+        .background(readerToolbar.allowsHitTesting(false))
         .focusedSceneValue(\.readerMenuState, readerMenuState)
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
             exportOptions
@@ -2218,12 +2250,7 @@ private struct WorkspaceView: View {
     private var projectWorkspace: some View {
         HSplitView {
             if workspace.showsFileSidebar, let folder = workspace.folder {
-                FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
-                                  isIndexing: folder.isIndexing, issue: folder.issue,
-                                  selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
-                                  openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
-                                  canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
-                                  moveFile: moveProjectFile, state: workspace.projectSidebarState)
+                projectFilesSidebar(folder)
                     .id(folder.root)
             }
             ZStack {
@@ -2240,6 +2267,16 @@ private struct WorkspaceView: View {
             }
             .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func projectFilesSidebar(_ folder: FolderSession) -> FolderProjectView {
+        let showContents: (() -> Void)? = workspace.hasBookView ? { workspace.revealBookContents() } : nil
+        return FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
+                                 isIndexing: folder.isIndexing, issue: folder.issue,
+                                 selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
+                                 openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
+                                 canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
+                                 moveFile: moveProjectFile, showBookContents: showContents, state: workspace.projectSidebarState)
     }
 
     @ViewBuilder
@@ -2287,6 +2324,8 @@ private struct WorkspaceView: View {
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
             canToggleProjectSidebar: workspace.canToggleProjectSidebar,
             showsFileSidebar: workspace.showsFileSidebar,
+            canToggleSidebar: workspace.canToggleSidebar,
+            sidebarVisible: workspace.sidebarVisible,
             showsKnowledgeMap: workspace.showsKnowledgeMap,
             canShowProjectBook: workspace.canShowProjectBook,
             canToggleMarkdownMode: workspace.canToggleMarkdownMode,
@@ -2320,6 +2359,7 @@ private struct WorkspaceView: View {
 
     private func readingWorkspace(_ preview: URL) -> some View {
         let editText: ((ReaderEditTarget) -> Void)?
+        let showProjectFiles: (() -> Void)? = workspace.folder == nil ? nil : { workspace.revealProjectSidebar() }
         if workspace.isUsingSample {
             editText = { _ in workspace.createManuscriptFromSample() }
         } else if workspace.folder != nil {
@@ -2327,6 +2367,11 @@ private struct WorkspaceView: View {
         } else {
             editText = nil
         }
+        let reader = LocalBookReader(directory: preview, actions: workspace.readerActions,
+                                     position: workspace.readingPosition, notes: workspace.readerNotes,
+                                     onShowProjectFiles: showProjectFiles, onEdit: editText, inlineEdits: workspace.inlineEdits,
+                                     offersSampleCopy: workspace.isUsingSample,
+                                     onPositionChange: { workspace.rememberPosition($0, in: preview) })
         return VStack(spacing: 0) {
             if workspace.folder?.hasUnsavedMarkdown == true {
                 Text(words("Reading saved content", "正在阅读已保存的内容"))
@@ -2337,12 +2382,7 @@ private struct WorkspaceView: View {
                 Divider()
             }
             HStack(spacing: 0) {
-                LocalBookReader(directory: preview, actions: workspace.readerActions,
-                                position: workspace.readingPosition, notes: workspace.readerNotes,
-                                onEdit: editText, inlineEdits: workspace.inlineEdits,
-                                offersSampleCopy: workspace.isUsingSample,
-                                onPositionChange: { workspace.rememberPosition($0, in: preview) })
-                    .id(preview)
+                reader.id(preview)
                 if workspace.showsBookmarks {
                     Divider()
                     BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
@@ -2382,86 +2422,22 @@ private struct WorkspaceView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var readerToolbar: some ToolbarContent {
+    private var readerToolbar: ReaderToolbar {
+        var buttons: [ReaderToolbar.Control] = []
         if workspace.showsKnowledgeMap {
-            ToolbarItem(placement: .navigation) {
-                Button(action: workspace.showKnowledgeMap) {
-                    Label(words("Back to Document", "返回正文"), systemImage: "chevron.backward")
-                        .labelStyle(.iconOnly)
-                }
-                .help(words("Back to Document", "返回正文"))
-            }
+            buttons.append(.init(id: .back, title: words("Back to Document", "返回正文"), symbol: "chevron.backward",
+                                 action: workspace.showKnowledgeMap))
         }
-        if workspace.folder != nil {
-            ToolbarItem(placement: .navigation) {
-                let title = workspace.showsFileSidebar
-                    ? words("Hide Project Sidebar", "隐藏项目侧栏") : words("Show Project Sidebar", "显示项目侧栏")
-                Button(action: workspace.toggleProjectSidebar) {
-                    Label(title, systemImage: "sidebar.left").labelStyle(.iconOnly)
-                }
-                .help(title)
-            }
+        if workspace.canToggleSidebar {
+            let label = workspace.sidebarVisible ? words("Hide Sidebar", "隐藏侧栏") : words("Show Sidebar", "显示侧栏")
+            buttons.append(.init(id: .sidebar, title: label, symbol: "sidebar.left", action: workspace.toggleSidebar))
         }
-        if !workspace.showsWindowTabs, let title = workspace.standalone?.title ?? workspace.epub?.title {
-            ToolbarItem(placement: .principal) {
-                Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
-            }
+        if workspace.canUseReader || workspace.canFindInMarkdown || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil {
+            buttons.append(.init(id: .find, title: words("Find", "查找"), symbol: "magnifyingglass",
+                                 help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findInDocument))
         }
-        let hasFind = workspace.canUseReader || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil
-        if hasFind || workspace.canShowQuickOpen {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    if hasFind { workspace.findInDocument() }
-                    else { workspace.showQuickOpen() }
-                } label: {
-                    Label(hasFind ? words("Find", "查找") : words("Quick Open", "快速打开"),
-                          systemImage: hasFind ? "magnifyingglass" : "doc.text.magnifyingglass").labelStyle(.iconOnly)
-                }
-                .help(hasFind ? words("Find (⌘F)", "查找（⌘F）") : words("Quick Open (⌘P)", "快速打开（⌘P）"))
-            }
-        }
-        if let epub = workspace.epub {
-            if epub.hasNavigableContents {
-                ToolbarItem(placement: .navigation) {
-                    Button(action: workspace.toggleBookContents) {
-                        Label(words("Table of Contents", "图书目录"), systemImage: "sidebar.left").labelStyle(.iconOnly)
-                    }
-                    .help(words("Table of Contents", "图书目录"))
-                }
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: workspace.epubActions.previousChapter) {
-                    Label(words("Previous Chapter", "上一章"), systemImage: epub.rightToLeft ? "chevron.right" : "chevron.left")
-                        .labelStyle(.iconOnly)
-                }
-                .disabled(!workspace.epubActions.canGoBack)
-                .help(words("Previous Chapter", "上一章"))
-                Button(action: workspace.epubActions.nextChapter) {
-                    Label(words("Next Chapter", "下一章"), systemImage: epub.rightToLeft ? "chevron.left" : "chevron.right")
-                        .labelStyle(.iconOnly)
-                }
-                .disabled(!workspace.epubActions.canGoForward)
-                .help(words("Next Chapter", "下一章"))
-            }
-        }
-        if workspace.canUseReader {
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: workspace.toggleBookContents) {
-                    Label(words("Table of Contents", "图书目录"), systemImage: "list.bullet")
-                        .labelStyle(.iconOnly)
-                }
-                .help(words("Table of Contents", "图书目录"))
-            }
-        } else if workspace.canShowProjectBook && !workspace.showsKnowledgeMap {
-            ToolbarItem(placement: .navigation) {
-                Button(action: workspace.showProjectBook) {
-                    Label(words("Return to Book", "返回图书"), systemImage: "book")
-                        .labelStyle(.iconOnly)
-                }
-                .help(words("Return to Book", "返回图书"))
-            }
-        }
+        return ReaderToolbar(controls: buttons, showsTitle: !workspace.showsWindowTabs &&
+                             (workspace.standalone != nil || workspace.epub != nil))
     }
 
     private var exportOptions: some View {
@@ -2926,9 +2902,13 @@ private struct ReaderCommands: Commands {
             Button(words("Return to Book", "返回图书")) { workspace.showProjectBook() }
                 .disabled(menuState?.canShowProjectBook != true)
 
+            Button(menuState?.sidebarVisible == true ? words("Hide Sidebar", "隐藏侧栏") :
+                   words("Show Sidebar", "显示侧栏"), action: workspace.toggleSidebar)
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(menuState?.canToggleSidebar != true)
+
             Button(menuState?.showsFileSidebar == true ? words("Hide Project Sidebar", "隐藏项目侧栏") :
                    words("Show Project Sidebar", "显示项目侧栏"), action: workspace.toggleProjectSidebar)
-                .keyboardShortcut("s", modifiers: [.command, .control])
                 .disabled(menuState?.canToggleProjectSidebar != true)
 
             Button(menuState?.showsMarkdownSource == true
@@ -2939,7 +2919,7 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
-            .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBContents != true)
+                .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBContents != true && menuState?.canShowProjectBook != true)
 
             Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
                 .keyboardShortcut("d")

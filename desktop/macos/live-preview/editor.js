@@ -4,7 +4,7 @@ import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { interaction, interactionState, linkAtCaret, livePresentation } from "./presentation.js";
+import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 
@@ -343,5 +343,54 @@ function open(text, options = {}) {
   return true;
 }
 
+function createPassageEditor(parent, markdownSource, { caret, label, compactSoftBreaks, onChange, onKeyDown }) {
+  const view = new EditorView({
+    state: EditorState.create({
+      doc: markdownSource,
+      selection: { anchor: caret },
+      extensions: [
+        interactionState.init(() => ({ focused: true, dragging: false, composing: false })),
+        history(),
+        markdown({ extensions: markdownExtensions, addKeymap: false }),
+        passagePresentation(compactSoftBreaks),
+        EditorView.lineWrapping,
+        EditorView.contentAttributes.of({
+          "aria-label": label,
+          "aria-keyshortcuts": "Meta+Enter Escape Meta+S",
+          autocapitalize: "off",
+          autocomplete: "off",
+          spellcheck: "false",
+        }),
+        EditorView.focusChangeEffect.of((_state, focused) => interaction.of({ focused })),
+        EditorView.domEventObservers({
+          compositionstart(_event, view) {
+            queueMicrotask(() => {
+              if (view.dom.isConnected) view.dispatch({ effects: interaction.of({ composing: true }) });
+            });
+          },
+          compositionend(_event, view) {
+            requestAnimationFrame(() => {
+              if (view.dom.isConnected) view.dispatch({ effects: interaction.of({ composing: false }) });
+            });
+          },
+        }),
+        EditorView.domEventHandlers({ keydown: onKeyDown }),
+        EditorView.updateListener.of(update => {
+          if (update.docChanged) onChange();
+        }),
+        keymap.of([...historyKeymap, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
+      ],
+    }),
+    parent,
+  });
+  return {
+    element: view.contentDOM,
+    value: () => view.state.doc.toString(),
+    focus: () => view.focus(),
+    destroy: () => view.destroy(),
+  };
+}
+
+window.__mdpressCreatePassageEditor = createPassageEditor;
 window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find };
 post({ type: "ready" });

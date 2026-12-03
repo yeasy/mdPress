@@ -16,7 +16,7 @@ final class ReaderActions: ObservableObject {
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
     var onAutomaticSave: (() -> Void)?
-    fileprivate var contentsOpen = true
+    @Published fileprivate(set) var contentsOpen = true
 
     var hasInlineEdit: Bool { inlineEditStatus.isActive }
 
@@ -24,16 +24,20 @@ final class ReaderActions: ObservableObject {
     func saveInlineEdit() async -> Bool { await navigation?.saveInlineEdit() ?? true }
     func finishInlineEditing() async -> Bool { await navigation?.finishInlineEditing() ?? true }
 
-    func toggleContents() {
+    func openContents() {
         if let webView { webView.window?.makeFirstResponder(webView) }
-        setContents(!contentsOpen, focus: true)
+        setContents(true, focus: true)
     }
 
     func closeContents() { setContents(false, focus: false) }
-    func resetContents() { contentsOpen = true }
+    func resetContents() { updateContents(true) }
+
+    fileprivate func updateContents(_ open: Bool) {
+        if contentsOpen != open { contentsOpen = open }
+    }
 
     private func setContents(_ open: Bool, focus: Bool) {
-        contentsOpen = open
+        updateContents(open)
         webView?.callAsyncJavaScript("window.__mdpressSetBookContents?.(open, focus)",
                                      arguments: ["open": open, "focus": focus], in: nil,
                                      in: .page, completionHandler: nil)
@@ -109,6 +113,7 @@ struct LocalBookReader: NSViewRepresentable {
     private let searchRequest: FolderSearchRequest?
     private let notes: [ReaderNote]?
     private let onProjectLink: ((String, String?) -> Void)?
+    private let onShowProjectFiles: (() -> Void)?
     private let onEdit: ((ReaderEditTarget) -> Void)?
     private let inlineEdits: ReaderInlineEditSession?
     private let offersSampleCopy: Bool
@@ -121,6 +126,7 @@ struct LocalBookReader: NSViewRepresentable {
     init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil, searchRequest: FolderSearchRequest? = nil,
          notes: [ReaderNote]? = nil,
          onProjectLink: ((String, String?) -> Void)? = nil,
+         onShowProjectFiles: (() -> Void)? = nil,
          onEdit: ((ReaderEditTarget) -> Void)? = nil,
          inlineEdits: ReaderInlineEditSession? = nil,
          offersSampleCopy: Bool = false,
@@ -131,6 +137,7 @@ struct LocalBookReader: NSViewRepresentable {
         self.searchRequest = searchRequest
         self.notes = notes
         self.onProjectLink = onProjectLink
+        self.onShowProjectFiles = onShowProjectFiles
         self.onEdit = onEdit
         self.inlineEdits = inlineEdits
         self.offersSampleCopy = offersSampleCopy
@@ -140,7 +147,8 @@ struct LocalBookReader: NSViewRepresentable {
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
                    actions: actions, searchRequest: searchRequest, notes: notes,
-                   onProjectLink: onProjectLink, onEdit: onEdit, inlineEdits: inlineEdits,
+                   onProjectLink: onProjectLink, onShowProjectFiles: onShowProjectFiles,
+                   onEdit: onEdit, inlineEdits: inlineEdits,
                    offersSampleCopy: offersSampleCopy, onPositionChange: onPositionChange)
     }
 
@@ -152,6 +160,9 @@ struct LocalBookReader: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
                                                                     name: ReaderActions.contentsMessage)
         configuration.userContentController.addUserScript(ReaderPositionBridge.script)
+        if inlineEdits != nil, let editor = ReaderInlineEditBridge.bundledEditor {
+            configuration.userContentController.addUserScript(editor)
+        }
         configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
         if notes != nil { configuration.userContentController.addUserScript(ReaderNoteBridge.script) }
         configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
@@ -187,6 +198,7 @@ struct LocalBookReader: NSViewRepresentable {
         private var typography: ReaderTypography?
         private weak var actions: ReaderActions?
         private let onProjectLink: ((String, String?) -> Void)?
+        private let onShowProjectFiles: (() -> Void)?
         private let onEdit: ((ReaderEditTarget) -> Void)?
         private let inlineEdits: ReaderInlineEditSession?
         private let offersSampleCopy: Bool
@@ -209,6 +221,7 @@ struct LocalBookReader: NSViewRepresentable {
         init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
              actions: ReaderActions, searchRequest: FolderSearchRequest?, notes: [ReaderNote]?,
              onProjectLink: ((String, String?) -> Void)?,
+             onShowProjectFiles: (() -> Void)?,
              onEdit: ((ReaderEditTarget) -> Void)?,
              inlineEdits: ReaderInlineEditSession?,
              offersSampleCopy: Bool,
@@ -220,6 +233,7 @@ struct LocalBookReader: NSViewRepresentable {
             self.searchRequest = searchRequest
             self.notes = notes
             self.onProjectLink = onProjectLink
+            self.onShowProjectFiles = onShowProjectFiles
             self.onEdit = onEdit
             self.inlineEdits = inlineEdits
             self.offersSampleCopy = offersSampleCopy
@@ -377,7 +391,7 @@ struct LocalBookReader: NSViewRepresentable {
                 "return window.__mdpressStartPosition?.(session, saved, hit, clickDelay, inline)",
                 arguments: ["session": session, "saved": ReaderPositionBridge.restorationArguments(target?.position),
                             "hit": ReaderPositionBridge.searchArguments(searchRequest),
-                            "clickDelay": onEdit == nil && inlineEdits == nil ? 0 : NSEvent.doubleClickInterval * 1000,
+                            "clickDelay": inlineEdits != nil ? 1 : (onEdit == nil ? 0 : NSEvent.doubleClickInterval * 1000),
                             "inline": inline],
                 in: nil, in: ReaderPositionBridge.world,
                 completionHandler: { result in target?.completion?((try? result.get()) as? Bool == true) }
@@ -460,8 +474,15 @@ struct LocalBookReader: NSViewRepresentable {
                     replyHandler(nil, "Book contents are available to the current book only")
                     return
                 }
-                if let open = message.body as? Bool { actions.contentsOpen = open }
-                replyHandler(actions.contentsOpen, nil)
+                if let open = message.body as? Bool { actions.updateContents(open) }
+                if message.body as? String == "projectFiles" { onShowProjectFiles?() }
+                var sidebar: [String: Any] = ["open": actions.contentsOpen]
+                if onShowProjectFiles != nil {
+                    sidebar["label"] = words("Sidebar", "侧栏")
+                    sidebar["contents"] = words("Contents", "目录")
+                    sidebar["projectFiles"] = words("Project Files", "项目文件")
+                }
+                replyHandler(sidebar, nil)
                 return
             }
             let index = directory.appendingPathComponent("search-index.json")
@@ -533,11 +554,12 @@ struct LocalBookReader: NSViewRepresentable {
             guard let inlineEdits, inlineEdits.token == nil else { return }
             do {
                 let value = try inlineEdits.begin(request)
+                let caret = fallback.hit(in: value)?.range(in: value)?.location
                 inlineFallback = fallback
                 inlineValid = true
                 reportInline()
-                view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value)",
-                                         arguments: ["token": request.token, "value": value],
+                view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value, caret)",
+                                         arguments: ["token": request.token, "value": value, "caret": caret as Any? ?? NSNull()],
                                          in: nil, in: ReaderPositionBridge.world) { [weak self] result in
                     guard let self, inlineEdits.token == request.token else { return }
                     if (try? result.get()) as? Bool == true { reportInline() }

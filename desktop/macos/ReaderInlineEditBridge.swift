@@ -2,6 +2,15 @@ import WebKit
 
 @MainActor
 enum ReaderInlineEditBridge {
+    static let bundledEditor = Bundle.main.resourceURL.map { $0.appendingPathComponent("LivePreview/editor.bundle.js") }
+        .flatMap(editorScript)
+
+    static func editorScript(at url: URL) -> WKUserScript? {
+        guard let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
+                            in: ReaderPositionBridge.world)
+    }
+
     static let script = WKUserScript(source: #"""
         (() => {
             let settings;
@@ -26,7 +35,7 @@ enum ReaderInlineEditBridge {
 
             function send(action, field = editor) {
                 if (!field || field.composing) return;
-                post({ inlineEvent: { token: field.token, action, value: field.text.value } });
+                post({ inlineEvent: { token: field.token, action, value: field.value() } });
             }
 
             function dismissNotice() {
@@ -46,15 +55,42 @@ enum ReaderInlineEditBridge {
                         width: 100%;
                         box-sizing: border-box;
                         resize: none;
-                        padding: .35em .5em;
-                        border: 1px solid var(--color-border, GrayText);
-                        border-radius: .35em;
-                        background: var(--color-bg, Canvas);
+                        padding: 0;
+                        border: 0;
+                        outline: none;
+                        background: transparent;
                         color: inherit;
-                        font: 400 min(1em, 1.0625rem)/1.55 ui-monospace, monospace;
+                        font: inherit;
+                        text-align: inherit;
+                        caret-color: var(--color-accent, AccentColor);
                         field-sizing: content;
                     }
-                    .mdpress-inline-text:focus { outline: 1px solid var(--color-accent, AccentColor); }
+                    .mdpress-inline-raw { font-family: ui-monospace, monospace; }
+                    .mdpress-inline-edit .cm-editor,
+                    .mdpress-inline-edit .cm-scroller,
+                    .mdpress-inline-edit .cm-content {
+                        font: inherit;
+                        letter-spacing: inherit;
+                        color: inherit;
+                        background: transparent;
+                        margin: 0;
+                        padding: 0;
+                        border: 0;
+                        outline: none;
+                    }
+                    .mdpress-inline-edit .cm-scroller { overflow: visible; }
+                    .mdpress-inline-edit .cm-content {
+                        flex: 1 1 100%;
+                        min-width: 0;
+                        caret-color: var(--color-accent, AccentColor);
+                        overflow-wrap: inherit;
+                    }
+                    .mdpress-inline-edit .cm-content .cm-line { padding: 0; }
+                    .mdpress-inline-edit .md-strong { font-weight: bolder; }
+                    .mdpress-inline-edit .md-emphasis { font-style: italic; }
+                    .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
+                    .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); text-decoration: underline; }
+                    .mdpress-inline-edit .md-code { font-family: ui-monospace, monospace; }
                     .mdpress-inline-panel {
                         position: fixed;
                         z-index: 1300;
@@ -200,7 +236,7 @@ enum ReaderInlineEditBridge {
                 if (editor) updateControls();
             };
 
-            window.__mdpressOpenInline = (token, value) => {
+            window.__mdpressOpenInline = (token, value, caretHint) => {
                 if (settings?.sampleMessage || editor || candidate?.token !== token || !candidate.node.isConnected ||
                     !candidate.block.contains(candidate.node)) return false;
                 introduceStyle();
@@ -209,31 +245,63 @@ enum ReaderInlineEditBridge {
                 const wrapper = document.createElement("span");
                 wrapper.className = "mdpress-inline-edit";
                 wrapper.dataset.savedText = block.textContent;
-                const text = document.createElement("textarea");
-                text.className = "mdpress-inline-text";
-                text.value = value;
-                text.rows = Math.min(12, value.split("\n").length);
-                text.spellcheck = false;
-                text.setAttribute("aria-label", settings.label);
-                text.setAttribute("aria-keyshortcuts", "Meta+Enter Escape Meta+S");
                 const tools = document.createElement("div");
                 tools.className = "mdpress-inline-panel mdpress-inline-controls";
                 tools.id = "mdpress-inline-controls";
                 tools.hidden = true;
-                text.setAttribute("aria-controls", tools.id);
                 tools.setAttribute("role", "group");
                 tools.setAttribute("aria-label", settings.label);
                 const status = document.createElement("span");
                 status.setAttribute("role", "status");
-                const field = { token, block, rendered, wrapper, text, tools, status, composing: false };
+                const field = { token, block, rendered, wrapper, tools, status, composing: false };
                 field.fallback = control(settings.open, () => send("transfer", field));
                 field.fallback.hidden = true;
                 field.done = control("", () => send("done", field));
                 tools.append(field.done, control(settings.cancel, () => send("cancel", field)), field.fallback, status);
-                wrapper.append(text);
                 const nodeStart = value.indexOf(node.data);
-                const caret = nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
-                    ? nodeStart + offset : Math.min(offset, value.length);
+                const caret = Number.isInteger(caretHint) && caretHint >= 0 && caretHint <= value.length ? caretHint
+                    : nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
+                        ? nodeStart + offset : Math.min(offset, value.length);
+                const prose = block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !block.querySelector("img, svg, math");
+                const shouldFinish = focus => editor === field && settings.autosave && !field.failed
+                    && !wrapper.contains(focus) && !tools.contains(focus);
+                const keyDown = event => {
+                    if (event.isComposing || field.composing || event.keyCode === 229) return false;
+                    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") send("save", field);
+                    else if (event.key === "Escape") send("cancel", field);
+                    else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") send("done", field);
+                    else if (event.key === "Tab" && !event.shiftKey && !tools.hidden) field.done.focus({ preventScroll: true });
+                    else return false;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return true;
+                };
+                const live = prose && window.__mdpressCreatePassageEditor?.(wrapper, value, {
+                    caret, label: settings.label, compactSoftBreaks: block.matches("p, span, li"),
+                    onChange: () => send("input", field), onKeyDown: keyDown,
+                });
+                if (live) {
+                    field.text = live.element;
+                    field.value = live.value;
+                    field.destroy = live.destroy;
+                } else {
+                    const text = document.createElement("textarea");
+                    text.className = prose ? "mdpress-inline-text" : "mdpress-inline-text mdpress-inline-raw";
+                    text.value = value;
+                    text.rows = Math.min(12, value.split("\n").length);
+                    text.spellcheck = false;
+                    text.setAttribute("aria-label", settings.label);
+                    text.setAttribute("aria-keyshortcuts", "Meta+Enter Escape Meta+S");
+                    text.addEventListener("input", event => {
+                        text.rows = Math.min(12, text.value.split("\n").length);
+                        if (!event.isComposing) send("input", field);
+                    });
+                    text.addEventListener("keydown", keyDown);
+                    text.setSelectionRange(caret, caret);
+                    wrapper.append(text);
+                    field.text = text;
+                    field.value = () => text.value;
+                }
                 if (block.matches("table")) {
                     block.classList.add("mdpress-inline-hidden");
                     block.before(wrapper);
@@ -244,9 +312,8 @@ enum ReaderInlineEditBridge {
                 document.body.append(tools);
                 editor = field;
                 updateControls();
-
-                const shouldFinish = focus => editor === field && settings.autosave && !field.failed
-                    && !wrapper.contains(focus) && !tools.contains(focus);
+                const text = field.text;
+                text.setAttribute("aria-controls", tools.id);
                 text.addEventListener("compositionstart", () => {
                     field.composing = true;
                     post({ inlineEvent: { token, action: "compose" } });
@@ -258,30 +325,13 @@ enum ReaderInlineEditBridge {
                 text.addEventListener("blur", event => {
                     if (shouldFinish(event.relatedTarget)) send("done", field);
                 });
-                text.addEventListener("input", event => {
-                    text.rows = Math.min(12, text.value.split("\n").length);
-                    if (!event.isComposing) send("input", field);
-                });
-                text.addEventListener("keydown", event => {
-                    if (event.isComposing || field.composing || event.keyCode === 229) return;
-                    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-                        event.preventDefault(); event.stopPropagation(); send("save", field);
-                    } else if (event.key === "Escape") {
-                        event.preventDefault(); event.stopPropagation(); send("cancel", field);
-                    } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                        event.preventDefault(); event.stopPropagation(); send("done", field);
-                    } else if (event.key === "Tab" && !event.shiftKey && !tools.hidden) {
-                        event.preventDefault();
-                        field.done.focus({ preventScroll: true });
-                    }
-                });
-                text.focus({ preventScroll: true });
-                text.setSelectionRange(caret, caret);
+                if (live) live.focus();
+                else text.focus({ preventScroll: true });
                 return true;
             };
 
             window.__mdpressInlineSnapshot = () => editor ? {
-                token: editor.token, value: editor.text.value, composing: editor.composing
+                token: editor.token, value: editor.value(), composing: editor.composing
             } : null;
 
             window.__mdpressInlineUpdate = (token, message, failed, close) => {
@@ -296,11 +346,15 @@ enum ReaderInlineEditBridge {
                 const field = editor;
                 editor = undefined;
                 candidate = undefined;
+                const next = nextChoice?.token === token ? nextChoice : undefined;
+                nextChoice = undefined;
                 const y = window.scrollY;
+                field.destroy?.();
                 field.wrapper.replaceWith(field.rendered);
                 field.block.classList.remove("mdpress-inline-hidden");
                 field.tools.remove();
                 if (window.scrollY !== y) window.scrollTo({ top: y, behavior: "instant" });
+                next?.open();
                 return true;
             };
             window.addEventListener("scroll", handleViewportChange, { passive: true });

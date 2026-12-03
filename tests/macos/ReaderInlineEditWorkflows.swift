@@ -7,6 +7,7 @@ import WebKit
 struct ReaderInlineEditWorkflows {
     @MainActor
     static func main() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = directory.appendingPathComponent("project")
         let storage = directory.appendingPathComponent("drafts")
@@ -88,14 +89,19 @@ struct ReaderInlineEditWorkflows {
     @MainActor
     private static func verifyInlineLayout() async throws {
         let configuration = WKWebViewConfiguration()
+        let editorURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview/editor.bundle.js")
+        guard let editor = ReaderInlineEditBridge.editorScript(at: editorURL) else { fatalError("Missing Live Preview bundle") }
+        configuration.userContentController.addUserScript(editor)
         configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: configuration)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = view
         defer { window.contentView = nil }
         view.loadHTMLString("""
-            <main id="main-content"><article data-reader-source="chapter.md"></article>
-            <p data-mdpress-inline="test">文字 🚀 <strong>Tokenizer</strong> and <a href="#following">a link</a>.</p>
+            <main id="main-content" style="font: 21px/2 Georgia, serif"><article data-reader-source="chapter.md"></article>
+            <p data-mdpress-inline="test">文字 🚀 <strong>Tokenizer</strong>
+            and <a href="#following">a link</a>.</p>
             <p id="following">The next paragraph stays in place.</p></main>
             """, baseURL: nil)
         for _ in 0..<120 {
@@ -104,29 +110,39 @@ struct ReaderInlineEditWorkflows {
         }
         var labels = ReaderInlineEditBridge.labels
         labels["autosave"] = true
-        let result: Any? = try await view.callAsyncJavaScript("""
+        let result: Any? = try await view.callAsyncJavaScript(#"""
             const block = document.querySelector("[data-mdpress-inline]");
             const next = document.querySelector("strong");
             const original = block.innerHTML;
-            const markdown = "文字 🚀 **Tokenizer** and [a link](#following).";
+            const markdown = "文字 🚀 **Tokenizer**\nand [a link](#following).";
             const following = document.querySelector("#following");
             const originalTop = following.getBoundingClientRect().top;
+            const originalFont = getComputedStyle(block).font;
             window.__mdpressConfigureInline(labels);
             window.__mdpressInlineChoose(block, next.firstChild, {source: "chapter.md"}, 3, null);
             if (!window.__mdpressOpenInline("edit-1", markdown)) return "not editable";
             const field = document.activeElement;
-            if (field.tagName !== "TEXTAREA" || field.selectionStart !== markdown.indexOf("Tokenizer") + 3) return "wrong caret";
-            if (field.value !== markdown || window.__mdpressInlineSnapshot().value !== markdown) return "missing raw Markdown";
-            const editingTop = following.getBoundingClientRect().top;
+            if (!field.matches(".cm-content[contenteditable=true]")) return "missing continuous editor";
+            const selection = getSelection();
+            const caret = document.createRange();
+            caret.selectNodeContents(field);
+            caret.setEnd(selection.anchorNode, selection.anchorOffset);
+            if (!caret.toString().endsWith("Tok")) return "wrong caret";
+            if (!field.textContent.includes("**Tokenizer**") || field.textContent.includes("#following")) return "nonlocal syntax: " + field.textContent;
+            if (window.__mdpressInlineSnapshot().value !== markdown) return "missing raw Markdown";
+            if (getComputedStyle(field).font !== originalFont || getComputedStyle(field).paddingLeft !== "0px" ||
+                getComputedStyle(field).outlineStyle !== "none" || following.getBoundingClientRect().top !== originalTop) return "changed reading layout";
             const tools = document.querySelector(".mdpress-inline-controls");
             if (getComputedStyle(tools).display !== "none") return "visible toolbar during autosave";
-            const plainEnter = new KeyboardEvent("keydown", {key: "Enter", cancelable: true});
-            if (!field.dispatchEvent(plainEnter)) return "Return cannot insert a newline";
+            const plainEnter = new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true});
+            field.dispatchEvent(plainEnter);
+            if (window.__mdpressInlineSnapshot().value.split("\n").length !== markdown.split("\n").length + 1) return "Return cannot insert a newline";
             const commandEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
             if (field.dispatchEvent(commandEnter)) return "Command-Return did not finish editing";
             field.dispatchEvent(new CompositionEvent("compositionstart"));
             const composingEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
             if (!field.dispatchEvent(composingEnter) || !window.__mdpressInlineSnapshot().composing) return "IME interrupted";
+            const editingTop = following.getBoundingClientRect().top;
             window.__mdpressInlineUpdate("edit-1", "Conflict", true, false);
             if (tools.hidden || !tools.textContent.includes("Conflict")) return "hidden error";
             const toolbarBounds = tools.getBoundingClientRect();
@@ -146,11 +162,11 @@ struct ReaderInlineEditWorkflows {
             window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 3, null);
             const notice = document.querySelector("#mdpress-inline-notice");
             if (!notice?.textContent.includes(sample.open)) return "sample copy prompt is missing";
-            if (window.__mdpressOpenInline("edit-2", markdown) || document.querySelector("textarea")) return "sample is editable";
+            if (window.__mdpressOpenInline("edit-2", markdown) || document.querySelector("[contenteditable], textarea")) return "sample is editable";
             if (following.getBoundingClientRect().top !== originalTop) return "sample copy prompt moved the page";
             notice.querySelector("button").click();
             return document.querySelector("#mdpress-inline-notice") ? "sample prompt remained open" : "OK";
-            """, arguments: ["labels": labels, "sample": ReaderInlineEditBridge.sampleLabels], in: nil,
+            """#, arguments: ["labels": labels, "sample": ReaderInlineEditBridge.sampleLabels], in: nil,
             contentWorld: ReaderPositionBridge.world)
         require(result as? String == "OK", "inline layout: " + String(describing: result))
     }
