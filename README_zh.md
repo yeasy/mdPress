@@ -116,7 +116,7 @@ mdpress build my-book --format site,pdf,html,epub
 使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过才算校验成功。
 
 ```bash
-VERSION=0.15.0
+VERSION=0.16.0
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

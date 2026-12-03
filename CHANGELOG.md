@@ -6,6 +6,30 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-02
+
+### Added
+
+- Open books and documents in tabs in one macOS window. Read PDF, EPUB, plain text, and local HTML files or websites alongside Markdown projects.
+- Click writable text in a book to edit its Markdown in place. Prose keeps the reading typography and reveals Markdown syntax at the caret. Autosave writes back to the source file.
+- Choose the reading font, size, and line spacing in Settings and preview changes immediately. Exported books use their own stylesheet and configuration.
+- Group related notes, find duplicates, review and create drafts with links back to their sources, and undo a completed batch. Save reading annotations as Markdown project notes.
+- Review knowledge graph relationships against source passages and merge duplicate concepts. Prepare a GitHub Pages workflow with a preview of the proposed changes before writing it to the project.
+- Connect OpenRouter in the browser or with an API key. Use DeepSeek, Zhipu AI, or SiliconFlow with an API key, or connect local models through Ollama and LM Studio. ChatGPT plan, Claude Console, and Google Cloud connections are available with their respective account requirements.
+
+### Changed
+
+- Book contents open by default in the shared navigation sidebar. Use the sidebar heading to switch between contents and project files, and use **On This Page** to jump between headings.
+- The README starts with the desktop workflow and includes screenshots. The bundled sample explains how to open a book, edit a copy, and export it.
+
+### Fixed
+
+- Opening a file from Finder no longer creates an extra blank window. A second click on the book search button now closes the search panel.
+- Clicking blank space in the knowledge graph clears the selected concept. Dragged concepts settle back with a spring animation.
+- Keep the current passage and publishing issue in view when returning from an editing or publishing action. Repair downloads of generated websites from the workspace.
+
+---
+
 ## [0.15.0] - 2026-12-02
 
 ### Added
@@ -1461,7 +1485,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/yeasy/mdpress/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/yeasy/mdpress/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/yeasy/mdpress/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/yeasy/mdpress/compare/v0.12.0...v0.13.0

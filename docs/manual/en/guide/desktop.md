@@ -4,15 +4,15 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 
 ## Open a manuscript
 
-- For a first look, choose **Create from Sample…** and pick a folder for the editable copy. If you opened the read-only sample with **Try Sample Book**, choose **Create Editable Copy…** before editing.
+- For a first look, choose **Create from Sample…** and pick a folder for the editable copy. If you opened the sample with **Try Sample Book**, click its text to bring up **Create Editable Copy…**.
 - For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. You can also drag the folder onto the app or open a single Markdown file from Finder.
 - To start writing in a new project, choose **New Blank Manuscript…** (⌘N).
 
-**Reading** shows the book in chapter order. **Project Files** shows the files on disk, including drafts outside the outline. The app remembers where you stopped reading.
+The app opens new books and documents in tabs in the same window. Books open with **Contents** on the left. Switch to **Project Files** from the sidebar heading to see drafts and other files on disk. Use **On This Page** to jump between headings, and **Settings → Reading** to adjust the font, size, and line spacing. You can also open PDF, EPUB, plain text, and local HTML to read alongside a manuscript.
 
 ## Edit and save a chapter
 
-Open a Markdown file from **Project Files**, click a sentence in **Live Edit**, and edit it. The paragraph shows its Markdown syntax while the caret is inside it. Press ⌘E to switch between Live Edit and Source. Open **Document Outline** in the document bar to jump between headings. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
+Click a sentence in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
 
 Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter. If the file changes on disk while you are editing, compare the versions or save your draft as a new file. Use **File → Reload Manuscript** (⌘R) to refresh files changed in another app.
 
@@ -25,22 +25,22 @@ Markdown saves to the original file shortly after you stop typing. To change thi
 
 To check the whole project in advance, open **File → Publish Check**. Use **Organize Project** to review and add a draft that is missing from the outline. To rename a Markdown file, choose **Move or Rename** from its context menu and review the affected links before applying the change.
 
-In development builds after v0.15.0, **File → Publish with GitHub Pages…** lets you review the repository, deployment branch, sources, and proposed workflow before writing it locally. Commit and push the reviewed files, then choose GitHub Actions in Pages settings. Deployment is manual by default. Whole-book workflows skip the app's working notes folders. To publish a working note on its own, open it and select it as the source in the wizard.
+**File → Publish with GitHub Pages…** lets you review the repository, deployment branch, sources, and proposed workflow before writing it locally. Commit and push the reviewed files, then choose GitHub Actions in Pages settings. Deployment is manual by default. Whole-book workflows skip the app's working notes folders. To publish a working note on its own, open it and select it as the source in the wizard.
 
 ## Find a passage or take notes
 
-- **Find a file or passage.** Open **Quick Open** (⌘P) and search by file, chapter, or text. Press Return to open a result. Inside a PDF, use ⌘F to find a passage. For a CSV or TSV file, a text result opens the matching cell's source text. Use **Open in Default App** for a spreadsheet view.
+- **Find a file or passage.** Use the toolbar magnifying glass or ⌘F to find text in a book or document. Click the magnifying glass again or press Esc to close book search. Open **Quick Open** (⌘P) to search by file, chapter, or text. For a CSV or TSV file, a text result opens the matching cell's source text. Use **Open in Default App** for a spreadsheet view.
 - **Mark your place.** Press ⌘D to bookmark a location. Select a passage to highlight it or add a note through **Reading Notes**. You can jump back to the passage or export your notes as Markdown. Bookmarks and notes stay on this Mac.
 - **Explore connections.** Open **Graph** (⌥⌘G). **File Links** shows links between files. **Knowledge** shows concepts and the passages that mention them. Select an entry to read its source. The app builds the graph on your Mac.
 
-In development builds, use **Save to Project Notes** beside a reading annotation to write a searchable Markdown note that links to the original section.
+Use **Save to Project Notes** beside a reading annotation to write a searchable Markdown note that links to the original section.
 
 ## Optional AI tools
 
 In **Settings → AI**, choose a provider and model. For a local Ollama server, enter `http://localhost:11434/v1` and an installed model ID. **Test Connection** checks the model list. When polishing selected text or extracting relationships for the graph, review the provider and passages before sending them. You can compare the proposed wording with the original before applying it.
 
-In development builds, open **Review Relationships** in the graph to accept or reject proposed relationships with evidence. Those decisions and synonym merges stay with the project. A changed source passage returns the affected relationship to review.
+Open **Review Relationships** in the graph to accept or reject proposed relationships with evidence. Those decisions and synonym merges stay with the project. A changed source passage returns the affected relationship to review.
 
 Use **File → Organize Notes…** to check for duplicates or group Markdown notes by topic in batches. Review excerpts before sending them to a model. Choose which groups to draft, retry failed groups individually, and compare drafts with their sources before creating them. Reopen the organizer to continue, or use **History** to undo a completed batch.
 
-In these builds, you can also connect OpenRouter in **Settings → AI**. Select **Browser Sign-In** and **Continue in Browser…**, approve the connection, then return to mdPress to choose a model.
+To connect OpenRouter in **Settings → AI**, select **Browser Sign-In** and **Continue in Browser…**. Approve the connection, then return to mdPress to choose a model.

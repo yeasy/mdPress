@@ -12,7 +12,7 @@ Choose **mdPress → Check for Updates…** to see whether a new version is avai
 ## Open, edit, and export a book
 
 1. Choose **Create from Sample…** for an editable example, or **File → Open…** for a Markdown file or manuscript folder. From Terminal, use `mdpress-desktop /path/to/book`.
-2. In **Project Files**, open a Markdown chapter and click the text to edit it. Changes save shortly after you stop typing, or immediately with ⌘S. Set your preference in **Settings → General → Automatically Save Markdown**. Press ⌘E to switch between Live Edit and Source.
+2. Click the text in an editable book or Markdown file to edit it in place. Changes save shortly after you stop typing, or immediately with ⌘S. Set your preference in **Settings → General → Automatically Save Markdown**. Use the sidebar heading to switch between **Contents** and **Project Files**.
 3. Choose **File → Export…**, select a format and destination, and open the result. A single HTML file is easy to share. A website export includes an `index.html` start page. PDF export requires Chrome or Chromium.
 
 The desktop guide covers search, highlights, bookmarks, and the knowledge graph. [English](../../docs/manual/en/guide/desktop.md) · [简体中文](../../docs/manual/zh/guide/desktop.md)
@@ -21,11 +21,11 @@ Instructions for opening a trusted preview on your own Mac are in the user manua
 
 ## Organize notes
 
-In development builds after v0.15.0, choose **File → Organize Notes…** and select a folder or a set of Markdown files. mdPress handles up to 60 files per batch. Check for exact duplicates on this Mac, or review the excerpts before sending them to an AI service. Review the proposed groups, draft the ones you choose, and retry a failed group on its own. Created drafts go into an **Organized Notes** folder with links back to the originals. Reopen **Organize Notes** to resume or use **History** to undo a batch whose output has not changed.
+Choose **File → Organize Notes…** and select a folder or a set of Markdown files. mdPress handles up to 60 files per batch. Check for exact duplicates on this Mac, or review the excerpts before sending them to an AI service. Review the proposed groups, draft the ones you choose, and retry a failed group on its own. Created drafts go into an **Organized Notes** folder with links back to the originals. Reopen **Organize Notes** to resume or use **History** to undo a batch whose output has not changed.
 
 In **Settings → AI**, choose a provider, connect, and select a text model. OpenAI supports API keys and **Continue with ChatGPT** for eligible plans. Claude Console sign-in uses Anthropic’s installed `ant` CLI. Gemini can use an API key or a Google Cloud project’s desktop OAuth client. These account connections use the selected Claude Console workspace or Google Cloud project for API usage.
 
-In development builds, OpenRouter supports both an API key and **Browser Sign-In**. Choose **Continue in Browser…** to authorize mdPress, then select a model in the app. DeepSeek, Zhipu AI (BigModel), and SiliconFlow have API-key presets. For local models, start an Ollama or LM Studio server on this Mac and select its preset. **Custom** accepts an OpenAI-compatible Chat Completions endpoint on HTTPS or loopback HTTP.
+OpenRouter supports both an API key and **Browser Sign-In**. Choose **Continue in Browser…** to authorize mdPress, then select a model in the app. DeepSeek, Zhipu AI (BigModel), and SiliconFlow have API-key presets. For local models, start an Ollama or LM Studio server on this Mac and select its preset. **Custom** accepts an OpenAI-compatible Chat Completions endpoint on HTTPS or loopback HTTP.
 
 ## Download a commit preview
 
