@@ -38,6 +38,7 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/mdPress.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/"{MacOS,Helpers,Resources/Licenses}
+install -m 755 "$desktop/mdpress-desktop" "$contents/Resources/mdpress-desktop"
 cp "$desktop/Info.plist" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$short_version" "$contents/Info.plist"
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")"

@@ -59,25 +59,41 @@ brew install --cask yeasy/tap/mdpress-cli
 mdpress-cli --version
 ```
 
-桌面版需要 macOS 13 或更高版本、Homebrew 7 或更高版本，以及 Xcode 命令行工具。Homebrew 会下载并校验正式版本的源码，安装构建所需的 Go，然后在本机编译应用。在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。升级后，访达中的入口会指向新版本。已经安装桌面版 Formula 的用户可以运行上面的 Cask 安装命令来添加访达入口。如果「应用程序」中已有 `mdPress.app`，请先将该项目移到其他文件夹。
+Homebrew 7 或更高版本会下载并校验桌面安装包。在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。如果之前从 ZIP 安装过，请先把那一份应用移出「应用程序」。
 
 桌面版可以和命令行版同时安装。命令行版提供 `mdpress-cli` 和 `mdpress` 两个命令，已有脚本可以继续使用原命令。
 
 如果以前通过 Homebrew 安装过旧包名的命令行版，先运行 `brew update`，再运行 `brew upgrade --cask yeasy/tap/mdpress-cli`。
 
+## macOS 桌面版
+
+桌面 ZIP 同时支持 Apple 芯片和 Intel Mac，系统需为 macOS 13 或更新版本。到[发布页](https://github.com/yeasy/mdPress/releases/latest)下载 `mdPress-macOS-<版本>.zip`，解压后把 **mdPress** 拖入「应用程序」。下载的是已经编译好的应用，直接用 ZIP 安装无需 Homebrew 或 Xcode 命令行工具。Homebrew 本身的系统要求见 [Homebrew 安装指南](https://docs.brew.sh/Installation#macos-requirements)。
+
+当前版本使用临时签名，未经 Apple 公证。安装或升级后首次打开时，如果 macOS 拦截，请先确认下载来自正式发布页，再到「系统设置 → 隐私与安全性」，点「仍要打开」并确认。发布页提供签名的 SHA-256 校验文件，也可查询 [GitHub 构建来源证明](https://github.com/yeasy/mdPress/attestations)。 [Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
+
 ### 更新桌面版
 
 随时可以从「mdPress → 检查更新…」查询新版本。应用打开时默认每天检查一次，发现新版会在应用内提示。你可以在「mdPress → 设置… → 通用」关闭「自动检查更新」。
 
-发现新版后，点「更新并重启」。Homebrew 会在后台下载并构建，期间可以继续编辑。新版安装完成后，mdPress 会按正常流程检查未保存的内容，再退出并重新打开。如果取消退出，可以稍后点「重启」。
+发现新版后，点「更新并重启」。Homebrew 会在后台安装成品，期间可以继续编辑。新版安装完成后，mdPress 会检查未保存的内容，再退出并重新打开。如果取消退出，可以稍后点「重启」。
 
 也可以先退出 mdPress，再通过「终端」更新。
 
 ```sh
-brew update && brew upgrade --formula yeasy/tap/mdpress
+brew update && brew upgrade --cask yeasy/tap/mdpress-desktop
 ```
 
 Homebrew 升级完成后，重新打开 mdPress。
+
+如果旧版桌面应用由 `mdpress` Formula 安装，请先退出 mdPress，再运行下面的命令迁移一次。以前同时安装过桌面 Cask 的用户也可以使用这组命令。
+
+```sh
+brew update
+brew unlink --formula mdpress
+brew install --cask yeasy/tap/mdpress-desktop
+```
+
+确认新版能打开后，可用 `brew uninstall --formula mdpress` 移除旧桌面 Formula。通过 ZIP 安装的用户可以退出 mdPress，再把新版 ZIP 中的应用拖入「应用程序」进行替换。书稿和设置会保留。
 
 ## 在 Mac 上阅读书稿
 

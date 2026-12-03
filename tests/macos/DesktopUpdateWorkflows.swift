@@ -7,7 +7,6 @@ struct DesktopUpdateWorkflows {
     static func main() async throws {
         try await verifyDesktopUpdateRelaunch()
         try verifyVersions()
-        try verifyInstallChannel()
         verifyCopyFeedback()
         try await verifyChecks()
         try await verifyInstallationAndRestart()
@@ -16,50 +15,25 @@ struct DesktopUpdateWorkflows {
 
     private static func verifyVersions() throws {
         let installed = DesktopUpdateVersion("0.9.9")!
-        let available = try HomebrewDesktopUpdate.parseFormula(formula("0.10.0"))
+        let available = try HomebrewDesktopUpdate.parseCask(cask("0.10.0"))
         precondition(installed < available && available.description == "0.10.0")
 
-        for invalid in [formula("0.10.0-rc.1"), formula("0.10.0", archiveVersion: "0.9.9"),
+        for invalid in [cask("0.10.0-rc.1"), cask("../0.9.9"), Data("version :latest".utf8),
                         Data("<html>Not Found</html>".utf8)] {
             do {
-                _ = try HomebrewDesktopUpdate.parseFormula(invalid)
-                preconditionFailure("Invalid Homebrew formula was accepted")
+                _ = try HomebrewDesktopUpdate.parseCask(invalid)
+                preconditionFailure("Invalid Homebrew Cask version was accepted")
             } catch {}
         }
     }
 
-    private static func formula(_ version: String, archiveVersion: String? = nil) -> Data {
+    private static func cask(_ version: String) -> Data {
         Data("""
-        class Mdpress < Formula
-          url "https://github.com/yeasy/mdPress/releases/download/v\(version)/mdpress-\(archiveVersion ?? version).tar.gz"
+        cask "mdpress-desktop" do
+          version "\(version)"
+          url "https://github.com/yeasy/mdPress/releases/download/v#{version}/mdPress-macOS-#{version}.zip"
         end
         """.utf8)
-    }
-
-    private static func verifyInstallChannel() throws {
-        let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let keg = root.appendingPathComponent("Cellar/mdpress/0.9.9", isDirectory: true)
-        let bundle = keg.appendingPathComponent("mdPress.app", isDirectory: true)
-        let receipt = keg.appendingPathComponent("INSTALL_RECEIPT.json")
-        try files.createDirectory(at: bundle, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: root) }
-
-        precondition(!HomebrewDesktopUpdate.manages(bundle), "A keg without a receipt was accepted")
-        try Data(#"{"source":{"tap":"other/tap","spec":"stable"}}"#.utf8).write(to: receipt)
-        precondition(!HomebrewDesktopUpdate.manages(bundle), "An unrelated tap was accepted")
-        try Data(#"{"source":{"tap":"yeasy/tap","spec":"head"}}"#.utf8).write(to: receipt)
-        precondition(!HomebrewDesktopUpdate.manages(bundle), "A development keg was accepted")
-        try Data(#"{"source":{"tap":"yeasy/tap","spec":"stable"}}"#.utf8).write(to: receipt)
-        precondition(HomebrewDesktopUpdate.manages(bundle))
-
-        let opt = root.appendingPathComponent("opt/mdpress", isDirectory: true)
-        try files.createDirectory(at: opt.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try files.createSymbolicLink(at: opt, withDestinationURL: keg)
-        precondition(HomebrewDesktopUpdate.manages(opt.appendingPathComponent("mdPress.app")))
-        let copy = root.appendingPathComponent("mdPress.app")
-        try files.copyItem(at: bundle, to: copy)
-        precondition(!HomebrewDesktopUpdate.manages(copy), "An unmanaged copy was accepted")
     }
 
     @MainActor

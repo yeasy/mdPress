@@ -14,13 +14,14 @@
 
 ## 使用 Mac 桌面版
 
-在 macOS 13 或更高版本上，安装好 Homebrew 7 或更高版本和 Xcode 命令行工具后，运行以下命令安装桌面版。
+在 macOS 13 或更高版本上，可从[发布页](https://github.com/yeasy/mdPress/releases/latest)下载通用 Mac 安装包，或用 Homebrew 7 及以上版本直接安装成品。
 
 ```sh
 brew install --cask yeasy/tap/mdpress-desktop
 ```
 
 在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。
+[首次打开与旧版 Homebrew 升级](docs/manual/zh/getting-started/installation.md#macos-桌面版)
 
 1. **打开一本书。** 选「文件 → 从示例创建书稿…」，或按 ⌘O 打开自己的 Markdown 文件或书稿文件夹。打开其他文档时，会在当前窗口新增标签。
 2. **在正文读写。** 通过图书目录跳到想读的位置。单击自己书稿里的文字即可就地编辑，默认自动保存。
@@ -81,7 +82,7 @@ CLI 适合在 macOS、Windows 和 Linux 上批量构建或自动发布。安装�
 使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过才算校验成功。
 
 ```bash
-VERSION=0.16.7
+VERSION=0.16.8
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

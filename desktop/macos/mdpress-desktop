@@ -1,0 +1,8 @@
+#!/bin/sh
+
+launcher="$0"
+if [ -L "$launcher" ]; then
+  launcher="$(/usr/bin/readlink "$launcher")" || exit 1
+fi
+app="$(CDPATH='' cd -- "$(/usr/bin/dirname "$launcher")/../.." && pwd -P)" || exit 1
+exec /usr/bin/open -a "$app" "$@"

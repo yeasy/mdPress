@@ -30,7 +30,7 @@ enum DesktopUpdateRelaunch {
         waiter.arguments = ["-p", "-c", """
             IFS= read -r -t 120 unused
             if [[ $? -eq 1 ]]; then
-                exec "$1" -n "$2"
+                "$1" -n "$2" || exec "$1" -R "$2"
             fi
             """, "mdpress-relaunch", opener.path, bundleURL.path]
         waiter.standardInput = lifetime

@@ -59,25 +59,41 @@ brew install --cask yeasy/tap/mdpress-cli
 mdpress-cli --version
 ```
 
-The desktop app requires macOS 13 or later, Homebrew 7 or later, and the Xcode Command Line Tools. Homebrew verifies the release source archive, installs Go for the build, and compiles the app on your Mac. Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal. The Finder entry follows the Homebrew-managed app when you upgrade it. If you already installed the desktop formula, install the cask to add the Finder entry. If `mdPress.app` is already in Applications, move that item to another folder before running the install command.
+Homebrew 7 or later verifies and installs the desktop ZIP. Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal. If you already installed a copy from a ZIP, move that copy out of Applications before installing with Homebrew.
 
 You can install the CLI alongside the desktop app. The CLI also provides the `mdpress` command for existing scripts.
 
 If you installed the CLI under its previous Homebrew name, run `brew update` followed by `brew upgrade --cask yeasy/tap/mdpress-cli`.
 
+## macOS desktop app
+
+The desktop ZIP supports Apple Silicon and Intel Macs with macOS 13 or later. Download `mdPress-macOS-<version>.zip` from [Releases](https://github.com/yeasy/mdPress/releases/latest), unzip it, and move **mdPress** to **Applications**. The app is already built, so you can use the ZIP without Homebrew or the Xcode Command Line Tools. For Homebrew’s own platform requirements, see [Homebrew Installation](https://docs.brew.sh/Installation#macos-requirements).
+
+Current builds use an ad-hoc signature and are distributed without Apple notarization. If macOS blocks the first launch after an install or upgrade, verify the download came from the official release, then go to **System Settings → Privacy & Security → Open Anyway** and confirm. The release includes signed SHA-256 checksums and [GitHub build provenance](https://github.com/yeasy/mdPress/attestations). [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
+
 ### Update the desktop app
 
 Choose **mdPress → Check for Updates…** to check for a new version at any time. By default, mdPress checks once a day while the app is open and shows an in-app notice when a new version is available. You can turn off **Automatically Check for Updates** under **mdPress → Settings… → General**.
 
-When you see a new version, click **Update and Restart**. Homebrew downloads and builds the update in the background while you work. Once the new version is installed, mdPress runs its normal quit checks, then reopens. If you cancel quitting, the update waits for you to click **Restart**.
+When you see a new version, click **Update and Restart**. Homebrew installs the prebuilt update in the background while you work. Once the new version is installed, mdPress checks for unsaved changes before reopening. If you cancel quitting, the update waits for you to click **Restart**.
 
 You can also quit mdPress and update from Terminal.
 
 ```sh
-brew update && brew upgrade --formula yeasy/tap/mdpress
+brew update && brew upgrade --cask yeasy/tap/mdpress-desktop
 ```
 
 Reopen mdPress once Homebrew finishes.
+
+If your old desktop installation used the `mdpress` Formula, quit mdPress and run these commands once. They also work when the old Cask is already installed.
+
+```sh
+brew update
+brew unlink --formula mdpress
+brew install --cask yeasy/tap/mdpress-desktop
+```
+
+Once the new app opens, you can remove the old desktop Formula with `brew uninstall --formula mdpress`. If you installed from a ZIP, quit mdPress and replace it in Applications with the app from the new ZIP. Your projects and settings stay in place.
 
 ## Read a book on macOS
 

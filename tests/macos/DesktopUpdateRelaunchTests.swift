@@ -3,7 +3,6 @@ import Foundation
 @MainActor
 func verifyDesktopUpdateRelaunch() async throws {
     let fixtureVariable = "MDPRESS_DESKTOP_RELAUNCH_TEST_DIRECTORY"
-    let files = FileManager.default
 
     if let fixturePath = ProcessInfo.processInfo.environment[fixtureVariable] {
         let fixture = URL(fileURLWithPath: fixturePath, isDirectory: true)
@@ -14,6 +13,12 @@ func verifyDesktopUpdateRelaunch() async throws {
         exit(EXIT_SUCCESS)
     }
 
+    try await verifyRelaunchFixture(variable: fixtureVariable, failsToOpen: false)
+    try await verifyRelaunchFixture(variable: fixtureVariable, failsToOpen: true)
+}
+
+private func verifyRelaunchFixture(variable: String, failsToOpen: Bool) async throws {
+    let files = FileManager.default
     let fixture = files.temporaryDirectory.appendingPathComponent("mdpress-relaunch-\(UUID())", isDirectory: true)
     try files.createDirectory(at: fixture, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: fixture) }
@@ -22,8 +27,9 @@ func verifyDesktopUpdateRelaunch() async throws {
     let opened = fixture.appendingPathComponent("opened")
     try Data("""
         #!/bin/sh
-        [ "$#" -eq 2 ] && [ "$1" = -n ] || exit 1
-        printf '%s' "$2" > "${0%/*}/opening"
+        [ "$#" -eq 2 ] || exit 1
+        if [ "$1" = -n ] && [ "\(failsToOpen ? 1 : 0)" = 1 ]; then exit 1; fi
+        printf '%s\\n%s' "$1" "$2" > "${0%/*}/opening"
         mv "${0%/*}/opening" "${0%/*}/opened"
         """.utf8).write(to: fakeOpener)
     try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeOpener.path)
@@ -31,7 +37,7 @@ func verifyDesktopUpdateRelaunch() async throws {
     let app = Process()
     app.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
     var environment = ProcessInfo.processInfo.environment
-    environment[fixtureVariable] = fixture.path
+    environment[variable] = fixture.path
     app.environment = environment
     try app.run()
     defer {
@@ -47,7 +53,8 @@ func verifyDesktopUpdateRelaunch() async throws {
     app.waitUntilExit()
     precondition(app.terminationStatus == 0)
     let openedPath = try String(contentsOf: opened, encoding: .utf8)
-    precondition(openedPath == bundle.path, "The helper opened a different path: \(openedPath)")
+    let expectedAction = failsToOpen ? "-R" : "-n"
+    precondition(openedPath == "\(expectedAction)\n\(bundle.path)", "The helper called open with unexpected arguments: \(openedPath)")
 }
 
 private func waitForRelaunchFixture(_ url: URL) async throws {

@@ -1492,8 +1492,15 @@ func TestUpgradeClassifyInstallPath(t *testing.T) {
 			name:          "homebrew bundled desktop helper",
 			rawPath:       "/opt/homebrew/opt/mdpress/mdPress.app/Contents/Helpers/mdpress",
 			resolvedPath:  "/opt/homebrew/Cellar/mdpress/0.13.0/mdPress.app/Contents/Helpers/mdpress",
-			wantMethod:    upgradeInstallBrew,
-			wantAdviceSub: "brew upgrade --formula yeasy/tap/mdpress",
+			wantMethod:    upgradeInstallDesktopApp,
+			wantAdviceSub: "replace the app with the new macOS ZIP",
+		},
+		{
+			name:          "desktop helper installed in Applications",
+			rawPath:       "/Applications/mdPress.app/Contents/Helpers/mdpress",
+			resolvedPath:  "/Applications/mdPress.app/Contents/Helpers/mdpress",
+			wantMethod:    upgradeInstallDesktopApp,
+			wantAdviceSub: "replace the app with the new macOS ZIP",
 		},
 		{
 			name:          "homebrew under usr local prefix cellar",

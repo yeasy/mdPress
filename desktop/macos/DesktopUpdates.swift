@@ -25,49 +25,23 @@ struct DesktopUpdateVersion: Comparable, CustomStringConvertible {
 }
 
 enum HomebrewDesktopUpdate {
-    static let command = "brew update && brew upgrade --formula yeasy/tap/mdpress"
-    private static let formulaURL = URL(string: "https://raw.githubusercontent.com/yeasy/homebrew-tap/HEAD/Formula/mdpress.rb")!
-
-    private struct Receipt: Decodable {
-        struct Source: Decodable {
-            let tap: String
-            let spec: String
-        }
-        let source: Source
-    }
-
-    static func manages(_ bundleURL: URL) -> Bool {
-        managedFormulaDirectory(for: bundleURL) != nil
-    }
-
-    static func managedFormulaDirectory(for bundleURL: URL) -> URL? {
-        let keg = bundleURL.resolvingSymlinksInPath().deletingLastPathComponent()
-        let formula = keg.deletingLastPathComponent()
-        guard formula.lastPathComponent == "mdpress",
-              formula.deletingLastPathComponent().lastPathComponent == "Cellar",
-              let data = try? Data(contentsOf: keg.appendingPathComponent("INSTALL_RECEIPT.json")),
-              let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
-              receipt.source.tap == "yeasy/tap", receipt.source.spec == "stable" else { return nil }
-        return formula
-    }
+    static let command = "brew update && brew upgrade --cask yeasy/tap/mdpress-desktop"
+    private static let caskURL = URL(string: "https://raw.githubusercontent.com/yeasy/homebrew-tap/HEAD/Casks/mdpress-desktop.rb")!
 
     static func check(session: URLSession = .shared) async throws -> DesktopUpdateVersion {
-        let request = URLRequest(url: formulaURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        let request = URLRequest(url: caskURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try parseFormula(data)
+        return try parseCask(data)
     }
 
-    static func parseFormula(_ data: Data) throws -> DesktopUpdateVersion {
-        // Match the source archive written by the release workflow, including both version fields.
-        let prefix = #"url "https://github.com/yeasy/mdPress/releases/download/v"#
+    static func parseCask(_ data: Data) throws -> DesktopUpdateVersion {
+        let prefix = #"version ""#
         for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
             let declaration = line.trimmingCharacters(in: .whitespaces)
             guard declaration.hasPrefix(prefix) else { continue }
-            let archive = declaration.dropFirst(prefix.count)
-            let version = archive.prefix(while: { $0 != "/" })
-            guard archive == "\(version)/mdpress-\(version).tar.gz\"",
-                  let parsed = DesktopUpdateVersion(String(version)) else { break }
+            guard declaration.last == "\"",
+                  let parsed = DesktopUpdateVersion(String(declaration.dropFirst(prefix.count).dropLast())) else { break }
             return parsed
         }
         throw URLError(.cannotParseResponse)
@@ -140,14 +114,10 @@ final class DesktopUpdates: ObservableObject {
     private var restartRequested = false
 
     convenience init(bundle: Bundle) {
-        let installedVersion = HomebrewDesktopUpdate.manages(bundle.bundleURL)
-            ? (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-                .flatMap(DesktopUpdateVersion.init) : nil
-        let installation = HomebrewDesktopInstallation(bundleURL: bundle.bundleURL)
-        self.init(installedVersion: installedVersion, installUpdate: installation.flatMap { installation in
-            installedVersion.map { installed in
-                { minimum in try await installation.upgrade(from: installed, toAtLeast: minimum) }
-            }
+        let installation = HomebrewDesktopInstallation(bundle: bundle)
+        self.init(installedVersion: installation?.installedVersion, installUpdate: installation.flatMap { installation in
+            guard installation.canUpgrade else { return nil }
+            return { minimum in try await installation.upgrade(toAtLeast: minimum) }
         })
     }
 

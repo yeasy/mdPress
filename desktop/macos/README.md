@@ -1,6 +1,6 @@
 # mdPress for macOS
 
-Install the stable desktop app on macOS 13 or later with the Xcode Command Line Tools and Homebrew 7 or later.
+Install the stable desktop app on macOS 13 or later from [Releases](https://github.com/yeasy/mdPress/releases/latest) or with Homebrew 7 or later.
 
 ```sh
 brew install --cask yeasy/tap/mdpress-desktop
@@ -55,11 +55,11 @@ Use an existing app to create a ZIP and its SHA-256 file for invited testers. Ch
 
 The extracted `mdPress Preview` folder contains the app and its offline first-open guide, `打开 mdPress.html`.
 
-## Distributing a prebuilt app
+## Distributing the app
 
-The default local build is ad-hoc signed for development. Publish a ZIP containing a Developer ID-signed, Apple-notarized app. Users can extract it and open it from a folder they own.
+The release workflow builds a universal ZIP with an ad-hoc signature, includes it in the signed release checksums, and attests its build provenance. The Homebrew desktop Cask points at that ZIP once the published digest and provenance have been verified. [First-launch instructions](../../docs/manual/en/getting-started/installation.md#macos-desktop-app)
 
-### Sign and submit
+### With a Developer ID certificate
 
 On the release Mac, install the **Developer ID Application** certificate and its private key. Store notarization credentials in a local Keychain profile named `mdpress-notary`. See [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for credential setup.
 

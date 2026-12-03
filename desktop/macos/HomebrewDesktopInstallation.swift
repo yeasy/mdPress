@@ -13,66 +13,85 @@ struct HomebrewDesktopInstallation {
         case updateNotInstalled
     }
 
+    private struct Receipt: Decodable {
+        struct Source: Decodable {
+            let tap: String
+            let version: String
+        }
+        let source: Source
+    }
+
     private static let logger = Logger(subsystem: "io.github.yeasy.mdpress.desktop", category: "HomebrewUpdate")
     private let prefix: URL
-    private let formulaDirectory: URL
     private let bundleIdentifier: String
+    private let runningBundleURL: URL
 
-    init?(bundleURL: URL) {
-        let runningBundle = bundleURL.resolvingSymlinksInPath()
-        guard let formulaDirectory = HomebrewDesktopUpdate.managedFormulaDirectory(for: runningBundle),
-              let bundleIdentifier = Bundle(url: runningBundle)?.bundleIdentifier else { return nil }
+    let installedVersion: DesktopUpdateVersion
+    var canUpgrade: Bool { FileManager.default.isExecutableFile(atPath: brew.path) }
 
-        let cellarParent = formulaDirectory.deletingLastPathComponent().deletingLastPathComponent()
-        // Older Intel Homebrew installations can keep the Cellar under /usr/local/Homebrew.
-        var prefixes = [cellarParent]
-        if cellarParent.lastPathComponent == "Homebrew" {
-            prefixes.append(cellarParent.deletingLastPathComponent())
-        }
-        guard let prefix = prefixes.first(where: { candidate in
-            let executable = candidate.appendingPathComponent("bin/brew")
-            let active = Self.activeBundle(in: candidate)
-            return FileManager.default.isExecutableFile(atPath: executable.path)
-                && HomebrewDesktopUpdate.managedFormulaDirectory(for: active)?.path == formulaDirectory.path
+    init?(bundle: Bundle, prefixes: [URL] = [URL(fileURLWithPath: "/opt/homebrew"), URL(fileURLWithPath: "/usr/local")]) {
+        let runningBundleURL = bundle.bundleURL.resolvingSymlinksInPath()
+        guard let bundleIdentifier = bundle.bundleIdentifier,
+              let value = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let version = DesktopUpdateVersion(value),
+              let prefix = prefixes.first(where: { candidate in
+                  Self.registeredCask(in: candidate)?.bundleURL.path == runningBundleURL.path
         }) else { return nil }
 
         self.prefix = prefix
-        self.formulaDirectory = formulaDirectory
         self.bundleIdentifier = bundleIdentifier
+        self.runningBundleURL = runningBundleURL
+        installedVersion = version
     }
 
-    func upgrade(from installed: DesktopUpdateVersion, toAtLeast minimum: DesktopUpdateVersion) async throws -> Update {
-        if let update = installedUpdate(newerThan: installed, atLeast: minimum) { return update }
+    func upgrade(toAtLeast minimum: DesktopUpdateVersion) async throws -> Update {
+        if let update = installedUpdate(atLeast: minimum) { return update }
 
         try await run(["update"])
-        try await run(["upgrade", "--formula", "yeasy/tap/mdpress"])
+        try await run(["upgrade", "--cask", "--no-quit", "yeasy/tap/mdpress-desktop"])
 
-        guard let update = installedUpdate(newerThan: installed, atLeast: minimum) else {
+        guard let update = installedUpdate(atLeast: minimum) else {
             throw UpgradeError.updateNotInstalled
         }
         return update
     }
 
-    private static func activeBundle(in prefix: URL) -> URL {
-        prefix.appendingPathComponent("opt/mdpress/mdPress.app", isDirectory: true)
+    private static func registeredCask(in prefix: URL) -> Update? {
+        let cask = prefix.appendingPathComponent("Caskroom/mdpress-desktop", isDirectory: true)
+        let receiptURL = cask.appendingPathComponent(".metadata/INSTALL_RECEIPT.json")
+        guard let data = try? Data(contentsOf: receiptURL), let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
+              receipt.source.tap == "yeasy/tap", let version = DesktopUpdateVersion(receipt.source.version) else { return nil }
+
+        // Homebrew leaves a symlink from the staging directory to the app, including with --appdir.
+        let staged = cask.appendingPathComponent("\(receipt.source.version)/mdPress.app")
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: staged.path)) != nil else { return nil }
+        return Update(version: version, bundleURL: staged.resolvingSymlinksInPath())
     }
 
-    private func installedUpdate(newerThan installed: DesktopUpdateVersion, atLeast minimum: DesktopUpdateVersion) -> Update? {
-        let target = Self.activeBundle(in: prefix).resolvingSymlinksInPath()
-        guard HomebrewDesktopUpdate.managedFormulaDirectory(for: target)?.path == formulaDirectory.path,
-              let bundle = Bundle(url: target), bundle.bundleIdentifier == bundleIdentifier,
-              let value = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-              let version = DesktopUpdateVersion(value), version > installed, version >= minimum,
-              let executable = bundle.executableURL?.resolvingSymlinksInPath(),
-              executable.deletingLastPathComponent().path == target.appendingPathComponent("Contents/MacOS").path,
+    private func installedUpdate(atLeast minimum: DesktopUpdateVersion) -> Update? {
+        guard let update = Self.registeredCask(in: prefix), update.version > installedVersion, update.version >= minimum,
+              update.bundleURL.path == runningBundleURL.path else { return nil }
+
+        // The Cask replaces the app at the same path. Bundle can still cache the old Info.plist.
+        let contents = update.bundleURL.appendingPathComponent("Contents", isDirectory: true)
+        guard let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
+              let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == bundleIdentifier,
+              let value = info["CFBundleShortVersionString"] as? String, DesktopUpdateVersion(value) == update.version,
+              let executableName = info["CFBundleExecutable"] as? String, !executableName.isEmpty,
+              !executableName.contains("/"), executableName != ".", executableName != ".." else { return nil }
+        let executables = contents.appendingPathComponent("MacOS", isDirectory: true)
+        let executable = executables.appendingPathComponent(executableName).resolvingSymlinksInPath()
+        guard executable.deletingLastPathComponent().path == executables.path,
               FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
 
-        return Update(version: version, bundleURL: target)
+        return update
     }
+
+    private var brew: URL { prefix.appendingPathComponent("bin/brew") }
 
     private func run(_ arguments: [String]) async throws {
         let process = Process()
-        let brew = prefix.appendingPathComponent("bin/brew")
         if prefix.path == "/usr/local" {
             // Keep using Intel Homebrew even when Apple Silicon is running the launcher.
             process.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
@@ -91,8 +110,6 @@ struct HomebrewDesktopInstallation {
         environment["SSH_ASKPASS"] = "/usr/bin/false"
         environment["HOMEBREW_NO_SUDO"] = "1"
         environment["HOMEBREW_NO_AUTO_UPDATE"] = "1"
-        // The next launch uses the new keg; the running app still needs the previous one.
-        environment["HOMEBREW_NO_INSTALL_CLEANUP"] = "1"
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice

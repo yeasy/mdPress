@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.8] - 2026-12-03
+
+### Changed
+
+- Install the prebuilt Mac app with Homebrew or download a universal ZIP for Apple Silicon and Intel. The app requires no local build. macOS may ask you to approve the first launch. [Migrate from the older Homebrew package](https://github.com/yeasy/mdPress/blob/main/docs/manual/en/getting-started/installation.md#update-the-desktop-app).
+
+---
+
 ## [0.16.7] - 2026-12-03
 
 ### Added
@@ -1541,7 +1549,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.7...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.8...HEAD
+[0.16.8]: https://github.com/yeasy/mdpress/compare/v0.16.7...v0.16.8
 [0.16.7]: https://github.com/yeasy/mdpress/compare/v0.16.6...v0.16.7
 [0.16.6]: https://github.com/yeasy/mdpress/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/yeasy/mdpress/compare/v0.16.4...v0.16.5

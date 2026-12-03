@@ -1279,6 +1279,10 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.16.8 — Prebuilt Mac desktop app
+
+Homebrew installs the universal desktop ZIP. The ZIP also supports direct installation on Apple Silicon and Intel Macs.
+
 ## v0.16.7 — Update and restart from the Mac app
 
 Start a Homebrew update from the app and keep working while it builds. mdPress checks for unsaved edits before reopening the new version.

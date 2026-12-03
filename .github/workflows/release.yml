@@ -53,9 +53,49 @@ jobs:
       - name: Every version location must agree (README, CHANGELOG, docs)
         run: go test ./cmd/ -run 'TestRepoVersionsAreConsistent|TestChangelogLinksNewestRelease' -count=1
 
+  macos-desktop:
+    name: Build the universal macOS desktop app
+    runs-on: macos-26
+    needs: preflight
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26'
+
+      - name: Build and verify the desktop ZIP
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          app="$RUNNER_TEMP/mdPress.app"
+          archive="$RUNNER_TEMP/mdPress-macOS-$version.zip"
+          ./scripts/build-macos-app.sh "$app"
+          ditto -c -k --keepParent "$app" "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/desktop-package"
+          app="$RUNNER_TEMP/desktop-package/mdPress.app"
+          engine="$app/Contents/Helpers/mdpress"
+          codesign --verify --deep --strict "$app"
+          test -x "$app/Contents/Resources/mdpress-desktop"
+          for executable in "$app/Contents/MacOS/MDPress" "$engine"; do
+            lipo "$executable" -verify_arch arm64
+            lipo "$executable" -verify_arch x86_64
+          done
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
+          "$engine" version --json | jq -e --arg version "$version" '.version == $version'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-desktop
+          path: ${{ runner.temp }}/mdPress-macOS-*.zip
+          if-no-files-found: error
+          compression-level: 0
+
   goreleaser:
     runs-on: ubuntu-latest
-    needs: preflight
+    needs: [preflight, macos-desktop]
     permissions:
       contents: write
       packages: write
@@ -90,6 +130,12 @@ jobs:
           cd _output
           python3 -m zipfile -c mdpress-user-manual.zip manual
 
+      - name: Download the desktop ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macos-desktop
+          path: _output
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
         with:
@@ -112,6 +158,7 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.apk
+            _output/mdPress-macOS-*.zip
 
   # v0.7.15 and v0.8.0 both published binaries that reported "<tag>+dirty" while
   # every job stayed green, because nothing in the pipeline ever ran a released
@@ -122,6 +169,7 @@ jobs:
     needs: goreleaser
     permissions:
       contents: read
+      attestations: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,6 +183,7 @@ jobs:
             --pattern 'mdpress_*_linux_amd64.tar.gz' \
             --pattern 'mdpress_*_linux_amd64.deb' \
             --pattern 'mdpress-user-manual.zip' \
+            --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}.zip" \
             --pattern 'checksums.txt'
           ls -la published
 
@@ -146,6 +195,7 @@ jobs:
           # covers every platform.
           grep -E ' +mdpress_.*_linux_amd64\.(tar\.gz|deb)$' checksums.txt > subset.txt
           grep -F '  mdpress-user-manual.zip' checksums.txt >> subset.txt
+          grep -F "  mdPress-macOS-${GITHUB_REF_NAME#v}.zip" checksums.txt >> subset.txt
           cat subset.txt
           sha256sum -c subset.txt
 
@@ -158,35 +208,16 @@ jobs:
           sudo dpkg -i published/mdpress_*_linux_amd64.deb
           ./scripts/verify-release-version.sh "${GITHUB_REF_NAME#v}" "$(command -v mdpress)"
 
-      - name: Publish the macOS desktop formula and cask
+      - name: Verify the macOS desktop ZIP provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh attestation verify "published/mdPress-macOS-${GITHUB_REF_NAME#v}.zip" --repo "$GITHUB_REPOSITORY"
+
+      - name: Publish the macOS desktop Cask
         if: ${{ !contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
-        run: |
-          set -euo pipefail
-          # A backport or a rerun must never downgrade the tap's stable app.
-          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
-          [[ "$latest" == "$GITHUB_REF_NAME" ]] || exit 0
-          version="${GITHUB_REF_NAME#v}"
-          archive="mdpress-$version.tar.gz"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir published
-          digest="$(sha256sum "published/$archive" | cut -d' ' -f1)"
-          grep -Fx "$digest  $archive" published/checksums.txt
-          publish_package() {
-            local folder="$1" file="$2" directory previous
-            sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$digest/g" \
-              "packaging/homebrew/$file.in" > "$RUNNER_TEMP/$file"
-            directory="repos/yeasy/homebrew-tap/contents/$folder"
-            previous="$(gh api "$directory" --jq ".[] | select(.name == \"$file\") | .sha")"
-            [[ "$previous" != "$(git hash-object "$RUNNER_TEMP/$file")" ]] || return 0
-            local -a args=(--method PUT "$directory/$file")
-            if [[ -n "$previous" ]]; then args+=(-f "sha=$previous"); fi
-            gh api "${args[@]}" \
-              -f "message=Update mdPress desktop app to $version" \
-              -f "content=$(base64 -w0 "$RUNNER_TEMP/$file")" --silent
-          }
-          publish_package Formula mdpress.rb
-          publish_package Casks mdpress-desktop.rb
+        run: bash scripts/publish-macos-cask.sh
 
   docker:
     runs-on: ubuntu-latest
