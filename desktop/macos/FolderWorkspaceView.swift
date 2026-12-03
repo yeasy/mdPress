@@ -2,20 +2,24 @@ import AppKit
 import SwiftUI
 
 struct FolderWorkspaceView: View {
+    struct OutlinePreferences {
+        let isOpen: Binding<Bool>
+        let rightOffset: Binding<Double>
+        let topOffset: Binding<Double>
+    }
+
     @ObservedObject var folder: FolderSession
     let createManuscript: () -> Void
+    let outlinePreferences: OutlinePreferences
     @ObservedObject private var editorActions: MarkdownEditorActions
     @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
     @StateObject private var outlineSession = OutlineSession()
-    @SceneStorage("showsMarkdownOutline") private var prefersOutlineOpen = true
-    @SceneStorage("markdownOutlineRightOffset") private var outlineRightOffset = 0.0
-    @SceneStorage("markdownOutlinePosition") private var outlineTopOffset = 0.0
-
-    init(folder: FolderSession, createManuscript: @escaping () -> Void) {
+    init(folder: FolderSession, createManuscript: @escaping () -> Void, outlinePreferences: OutlinePreferences) {
         self.folder = folder
         self.createManuscript = createManuscript
+        self.outlinePreferences = outlinePreferences
         self.editorActions = folder.sourceActions
         self.liveActions = folder.liveActions
     }
@@ -33,7 +37,7 @@ struct FolderWorkspaceView: View {
         GeometryReader { workspace in
             let gutter = MarkdownOutlinePlacement.gutter(for: workspace.size.width)
             let hasGutter = gutter > 0
-            let visibility = hasGutter ? $prefersOutlineOpen : $outlineSession.showsCompactOutline
+            let visibility = hasGutter ? outlinePreferences.isOpen : $outlineSession.showsCompactOutline
             workspaceContent(outlineVisibility: visibility, gutter: gutter)
                 .onChange(of: hasGutter) { _ in outlineSession.showsCompactOutline = false }
         }
@@ -101,8 +105,8 @@ struct FolderWorkspaceView: View {
             .overlay {
                 if outlineVisibility.wrappedValue, folder.markdownDraft != nil,
                    let outline = navigableOutline {
-                    MarkdownOutlineView(outline: outline, gutter: gutter, rightOffset: $outlineRightOffset,
-                                        topOffset: $outlineTopOffset) { heading in
+                    MarkdownOutlineView(outline: outline, gutter: gutter, rightOffset: outlinePreferences.rightOffset,
+                                        topOffset: outlinePreferences.topOffset) { heading in
                         guard jumpToHeading(heading) else { return }
                         if gutter == 0 { outlineSession.showsCompactOutline = false }
                     }

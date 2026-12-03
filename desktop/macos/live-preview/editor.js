@@ -3,7 +3,7 @@ import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { Direction, EditorView, keymap } from "@codemirror/view";
 import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
@@ -52,6 +52,45 @@ function composing(view) {
 function scrollFraction(view) {
   const { scrollTop, scrollHeight, clientHeight } = view.scrollDOM;
   return Math.max(0, Math.min(1, scrollTop / Math.max(1, scrollHeight - clientHeight)));
+}
+
+function captureViewport() {
+  if (!editor || !editor.scrollDOM.clientHeight) return null;
+  const { scrollDOM: scroller, contentDOM: content } = editor;
+  const documentEnd = editor.state.doc.length;
+  if (scroller.scrollTop < 1) return { position: 0, offset: 0, edge: "top" };
+  if (scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) {
+    return { position: documentEnd, offset: 0, edge: "bottom" };
+  }
+
+  const viewport = scroller.getBoundingClientRect();
+  const y = viewport.top + Math.min(32, viewport.height / 2);
+  const line = editor.lineBlockAtHeight(y - editor.documentTop);
+  const bounds = content.getBoundingClientRect();
+  const padding = getComputedStyle(content);
+  const x = editor.textDirectionAt(line.from) === Direction.RTL
+    ? bounds.right - parseFloat(padding.paddingRight) - 1
+    : bounds.left + parseFloat(padding.paddingLeft) + 1;
+  const position = editor.posAtCoords({ x, y }, false) ?? line.from;
+  const top = editor.coordsAtPos(position, 1)?.top ?? editor.documentTop + line.top;
+  return { position, offset: Math.max(0, top - viewport.top) };
+}
+
+function restoreViewport({ position, offset, edge } = {}) {
+  const view = editor;
+  if (!view || !Number.isInteger(position) || position < 0 || position > view.state.doc.length ||
+      !Number.isFinite(offset) || offset < 0) return false;
+
+  requestAnimationFrame(() => {
+    if (editor !== view) return;
+    const { scrollDOM: scroller } = view;
+    if (edge === "top" || edge === "bottom") {
+      scroller.scrollTop = edge === "top" ? 0 : scroller.scrollHeight - scroller.clientHeight;
+    } else {
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: "start", yMargin: offset }) });
+    }
+  });
+  return true;
 }
 
 function snapshot() {
@@ -392,5 +431,6 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
 }
 
 window.__mdpressCreatePassageEditor = createPassageEditor;
-window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find };
+window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find,
+  captureViewport, restoreViewport };
 post({ type: "ready" });

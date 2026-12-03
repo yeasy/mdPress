@@ -209,6 +209,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             }
             guard !Task.isCancelled, isCurrent, revision == synchronizationRevision, let snapshot else { return false }
             updateDocument(snapshot.text, from: snapshot.selection)
+            if let fraction = snapshot.scrollFraction { options.onScroll(fraction) }
             return !snapshot.composing
         }
 
@@ -217,12 +218,14 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             let composing: Bool
             let caret: Int?
             let range: [String: Int]?
+            let scrollFraction: Double?
 
             init?(_ body: [String: Any]) {
                 guard let text = body["text"] as? String, let composing = body["composing"] as? Bool else { return nil }
                 self.text = text
                 self.composing = composing
                 caret = body["caret"] as? Int
+                scrollFraction = body["scrollFraction"] as? Double
                 if let selected = body["selection"] as? [String: Any],
                    let location = selected["location"] as? Int, let length = selected["length"] as? Int {
                     range = ["location": location, "length": length]

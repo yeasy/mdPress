@@ -106,6 +106,7 @@ async function testWebKit() {
     assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "中文");
     await testOutline(page);
     await testLayout(browser);
+    await testSplitViewport(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
@@ -266,6 +267,32 @@ async function testLayout(browser) {
   await page.evaluate(() => mdpressEditor.open(mdpressEditor.snapshot().text, { sourceMode: false }));
   await checkColumn(420);
   console.log("WebKit responsive editor layout checks passed.");
+}
+
+async function testSplitViewport(browser) {
+  const text = Array.from({ length: 160 }, (_, index) => `Fixture ${index} ` +
+    (index < 80 ? "Long content that wraps differently on a narrower pane. ".repeat(3) : "short")).join("\n\n");
+  const left = await startPage(browser, text);
+  await left.setViewportSize({ width: 1480, height: 760 });
+  await left.evaluate(text => mdpressEditor.open(text, { sourceMode: true }), text);
+  await left.evaluate(() => {
+    const scroller = document.querySelector(".cm-scroller");
+    scroller.scrollTop = 0.42 * (scroller.scrollHeight - scroller.clientHeight);
+  });
+  await left.waitForFunction(() => mdpressEditor.captureViewport()?.position > 3000);
+  const original = await left.evaluate(() => mdpressEditor.captureViewport());
+  const paragraph = position => text.lastIndexOf("Fixture ", position);
+
+  const right = await startPage(browser, text);
+  await right.setViewportSize({ width: 450, height: 760 });
+  await right.evaluate(text => mdpressEditor.open(text, { sourceMode: true, caret: 4 }), text);
+  assert.equal(await right.evaluate(position => mdpressEditor.restoreViewport(position), original), true);
+  await right.waitForFunction(() => mdpressEditor.captureViewport()?.position > 3000);
+  const restored = await right.evaluate(() => mdpressEditor.captureViewport());
+  assert.equal(paragraph(restored.position), paragraph(original.position));
+  assert.equal(await right.evaluate(() => mdpressEditor.snapshot().caret), 4);
+  await left.close();
+  await right.close();
 }
 
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());
