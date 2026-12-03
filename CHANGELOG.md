@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-## [0.17.2] - 2026-12-03
+## [0.17.3] - 2026-12-03
 
 ### Added
 
@@ -1591,8 +1591,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.2...HEAD
-[0.17.2]: https://github.com/yeasy/mdpress/compare/v0.17.1...v0.17.2
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/yeasy/mdpress/compare/v0.17.1...v0.17.3
 [0.17.1]: https://github.com/yeasy/mdpress/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/yeasy/mdpress/compare/v0.16.10...v0.17.0
 [0.16.10]: https://github.com/yeasy/mdpress/compare/v0.16.9...v0.16.10

@@ -6,6 +6,26 @@ final class StandaloneReaderActions {
     fileprivate let pdf = FolderPDFSearch()
     fileprivate let text = FolderTextActions()
     fileprivate let html = LocalHTMLActions()
+    private var source: URL?
+    private(set) var position: StandaloneReadingHistory.Position?
+
+    func prepare(for source: URL?, position: StandaloneReadingHistory.Position? = nil) {
+        if self.source != source || position != nil {
+            self.source = source
+            self.position = position
+        }
+    }
+
+    fileprivate func remember(_ position: StandaloneReadingHistory.Position, for source: URL) {
+        if self.source == nil { self.source = source }
+        if self.source == source { self.position = position }
+    }
+
+    func reloadHTML() -> Bool {
+        guard html.canReload else { return false }
+        html.reload()
+        return true
+    }
 
     func find(in document: StandaloneDocument) {
         switch document {
@@ -82,7 +102,9 @@ struct StandaloneReaderView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var initialPosition: StandaloneReadingHistory.Position? { history.position(for: document.url) }
+    private var initialPosition: StandaloneReadingHistory.Position? {
+        actions.position ?? history.position(for: document.url)
+    }
 
     private func htmlControls(_ pages: [URL]) -> some View {
         HStack(spacing: 10) {
@@ -179,6 +201,7 @@ struct StandaloneReaderView: View {
     }
 
     private func save(_ position: StandaloneReadingHistory.Position) {
+        actions.remember(position, for: document.url)
         history.save(position, for: document.url)
     }
 }

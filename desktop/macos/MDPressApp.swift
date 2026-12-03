@@ -166,14 +166,16 @@ private final class Workspace: ObservableObject {
 
     enum TabContents {
         case empty
-        case document(ReaderSelection)
+        case standalone(StandaloneDocument, StandaloneReadingHistory.Position?)
+        case epub(URL, EPUBPosition?)
         case project(ProjectTab)
         case sample(ReaderSample, ReadingPosition?)
 
         var source: URL? {
             switch self {
             case .empty, .sample: nil
-            case .document(let selection): selection.sourceURL
+            case .standalone(let document, _): document.url
+            case .epub(let source, _): source
             case .project(let project): project.root
             }
         }
@@ -184,8 +186,8 @@ private final class Workspace: ObservableObject {
     func duplicateContents() -> TabContents? {
         guard canDuplicate else { return nil }
         if let sample, isUsingSample { return .sample(sample, latestReadingPosition ?? readingPosition) }
-        if let standalone { return .document(.document(standalone)) }
-        if let epub { return .document(.epub(epub.source)) }
+        if let standalone { return .standalone(standalone, standaloneActions.position) }
+        if let epub { return .epub(epub.source, epubActions.position) }
         if let project = currentProjectTab { return .project(project) }
         return isEmpty ? .empty : nil
     }
@@ -203,11 +205,16 @@ private final class Workspace: ObservableObject {
     }
 
     func openDuplicate(_ contents: TabContents) {
+        didCheckLaunch = true
         switch contents {
         case .empty: break
-        case .document(let selection): openInCurrentTab(selection)
+        case .standalone(let document, let position):
+            openingIdentity = document.url
+            openStandalone(document: document, standalonePosition: position)
+        case .epub(let source, let position):
+            openingIdentity = source
+            openStandalone(epubURL: source, epubPosition: position)
         case .project(let project):
-            didCheckLaunch = true
             recoveryOwner = MarkdownDraftRecovery.Owner(allowsAutomaticRecovery: false)
             openManuscript(project.root, selecting: project.file, duplicate: project)
         case .sample(let sample, let position): openSampleHere(sample, position: position)
@@ -762,7 +769,8 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    private func openStandalone(document: StandaloneDocument? = nil, epubURL: URL? = nil) {
+    private func openStandalone(document: StandaloneDocument? = nil, epubURL: URL? = nil,
+                                standalonePosition: StandaloneReadingHistory.Position? = nil, epubPosition: EPUBPosition? = nil) {
         guard canChooseBook, confirmLeavingEditor() else { return }
         perform(words("Opening the document…", "正在打开文档…"), reading: true) {
             var book: EPUBBook?
@@ -778,8 +786,9 @@ private final class Workspace: ObservableObject {
             self.manuscript = nil
             self.standaloneRevision += 1
             self.standalone = document
+            self.standaloneActions.prepare(for: document?.url, position: standalonePosition)
             if case .html(let site) = document { self.activeHTMLSource = site.sourceFile(for: site.entry) }
-            self.epubActions.prepareContents(for: book)
+            self.epubActions.prepareContents(for: book, position: epubPosition)
             self.epub = book
         }
     }
@@ -904,6 +913,8 @@ private final class Workspace: ObservableObject {
             requestedSourceReload = change
             invalidateProjectBook()
             refreshInlinePreview()
+        } else if case .html? = standalone, standaloneActions.reloadHTML() {
+            finishReloading(change)
         } else {
             reopenCurrentDocument()
         }
@@ -1880,10 +1891,7 @@ private final class Workspace: ObservableObject {
                                                           didRequestReload: { [weak self, weak folder] file in
                                                               guard let self, let folder, self.folder === folder else { return }
                                                               let source = folder.root.appendingPathComponent(file).standardizedFileURL
-                                                              externalChanges[source] = nil
-                                                              if source == watchedSource {
-                                                                  loadWatchedText(source, revision: ReaderSourceMonitor.Revision.read(at: source))
-                                                              }
+                                                              requestedSourceReload = externalChanges[source]
                                                               invalidateProjectBook()
                                                           },
                                                           didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] file, revision in

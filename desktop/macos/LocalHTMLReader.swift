@@ -23,6 +23,7 @@ final class LocalHTMLActions: ObservableObject {
 
     func back() { view?.goBack() }
     func forward() { view?.goForward() }
+    var canReload: Bool { reloadPage != nil }
     func reload() { reloadPage?() }
     func open(_ page: URL) { view?.load(URLRequest(url: page)) }
 

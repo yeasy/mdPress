@@ -64,7 +64,7 @@ v0.14.0 ████████████████████████
 v0.15.0 ██████████████████████████████████████████ released (2026-12-02)
 v0.16.1 ██████████████████████████████████████████ released (2026-12-02)
 v0.16.10 ██████████████████████████████████████████ released (2026-12-03)
-v0.17.2 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.3 ██████████████████████████████████████████ released (2026-12-03)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1281,7 +1281,7 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
-## v0.17.2 — Duplicate document tabs and review file changes
+## v0.17.3 — Duplicate document tabs and review file changes
 
 Open the same source in two tabs with separate drafts. Unedited tabs refresh after an in-app save. Review changes from another editor and choose whether to reload or keep your draft.
 

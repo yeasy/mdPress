@@ -56,6 +56,11 @@ struct EPUBReaderWorkflows {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let position = EPUBPosition(path: chapter, fraction: 0.375)
+        actions.prepareContents(for: book, position: position)
+        let otherTab = EPUBReaderActions()
+        otherTab.prepareContents(for: book, position: EPUBPosition(path: book.chapters[0].path, fraction: 0.8))
+        actions.prepareContents(for: book)
+        try check(actions.position == position && otherTab.position?.fraction == 0.8, "duplicate EPUB tabs shared their reload position")
         position.store(for: book.identity, defaults: defaults)
         try check(EPUBPosition.load(for: reopened.identity, defaults: defaults) == position,
                   "reopened title did not restore its position")

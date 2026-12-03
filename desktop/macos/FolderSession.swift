@@ -144,7 +144,10 @@ final class FolderSession: ObservableObject {
 
     func restoreFile() {
         if let selected {
-            if markdownDraft == nil, case .none = document { openFile(selected) }
+            if case .none = document, markdownDraft?.isDirty != true,
+               markdownDraft == nil || recovery.hasOwnDraft(selected.id) {
+                openFile(selected)
+            }
             return
         }
         guard let snapshot, let file = state.file else {
@@ -821,7 +824,8 @@ final class FolderSession: ObservableObject {
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
         let search = hit.map { FolderSearchRequest(hit: $0) }
-        if selected?.id == item.id, let draft = markdownDraft, !rendered {
+        if selected?.id == item.id, let draft = markdownDraft, !rendered,
+           draft.isDirty || !recovery.hasOwnDraft(item.id) {
             if let sourceMode { showsMarkdownSource = usesNativeMarkdownEditor || sourceMode }
             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
             return true
@@ -875,17 +879,19 @@ final class FolderSession: ObservableObject {
                     if !rendered {
                         let previous = parkedDrafts[item.id]
                         let loader = Task.detached(priority: .userInitiated) {
-                            let recovered = previous == nil ? recovery.load(item.id) : previous?.draft
+                            let recovered = previous?.draft ?? (previous == nil ? recovery.load(item.id) : recovery.loadOwn(item.id))
+                            let restored = previous?.draft == nil && recovered != nil
                             do {
                                 guard let url else { throw MarkdownDraft.Issue.changedOnDisk }
                                 let disk = try MarkdownDraft(contentsOf: url)
                                 if let recovered, !recovered.matchesDisk(disk) {
-                                    return (draft: recovered, conflict: !recovered.hasSameRevision(as: disk), restored: previous == nil)
+                                    return (draft: recovered, conflict: !recovered.hasSameRevision(as: disk), restored: restored,
+                                            alreadySaved: false)
                                 }
-                                return (draft: disk, conflict: false, restored: false)
+                                return (draft: disk, conflict: false, restored: false, alreadySaved: recovered != nil)
                             } catch {
                                 guard let recovered else { throw error }
-                                return (draft: recovered, conflict: true, restored: previous == nil)
+                                return (draft: recovered, conflict: true, restored: restored, alreadySaved: false)
                             }
                         }
                         let result = await withTaskCancellationHandler { await loader.result } onCancel: { loader.cancel() }
@@ -898,7 +904,7 @@ final class FolderSession: ObservableObject {
                             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
                             document = .none
                             parkedDrafts[item.id] = nil
-                            if !draft.isDirty, recovery.hasOwnDraft(item.id) { try? recovery.remove(item.id) }
+                            if recovered.alreadySaved { try? recovery.remove(item.id) }
                             markdownDraft = draft
                             if !openChapters.contains(where: { $0.id == item.id }) {
                                 openChapters.append(item)

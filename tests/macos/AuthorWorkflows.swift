@@ -100,6 +100,7 @@ struct AuthorWorkflows {
         try await verifyChapterRecovery(in: root, executable: executable)
         try await verifyMarkdownAutosave(in: root, executable: executable)
         try await verifySameSourceChanges(in: root, executable: executable)
+        try await verifyInlineRecoveryHandoff(in: root, executable: executable)
     }
 
     @MainActor
@@ -331,6 +332,52 @@ struct AuthorWorkflows {
         await receiver.recoverDraft(remaining)
         precondition(receiver.markdownDraft?.text != recovered && receiver.hasActiveChanges &&
                      receiver.hasDiskConflict && receiver.recoverableDrafts.isEmpty)
+    }
+
+    @MainActor
+    private static func verifyInlineRecoveryHandoff(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Inline recovery handoff")
+        let storage = root.appendingPathComponent("Inline handoff recovery")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let source = project.appendingPathComponent("first.md")
+        let other = project.appendingPathComponent("second.md")
+        try "First".write(to: source, atomically: true, encoding: .utf8)
+        try "Second".write(to: other, atomically: true, encoding: .utf8)
+
+        let owner = MarkdownDraftRecovery.Owner(allowsAutomaticRecovery: false)
+        let recovery = MarkdownDraftRecovery(root: project, storage: storage, owner: owner)
+        let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage,
+                                    recoveryOwner: owner, autosaveEnabled: false) { _ in }
+        defer { session.close() }
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        let first = session.snapshot!.item(at: "first.md")!
+        let second = session.snapshot!.item(at: "second.md")!
+        func keepInlineDraft(_ text: String) throws {
+            var draft = try MarkdownDraft(contentsOf: source.resolvingSymlinksInPath())
+            draft.text = text
+            try recovery.write(draft, for: first.id)
+        }
+
+        precondition(session.openFile(first))
+        try await waitForDraft(session, "First")
+        precondition(session.openFile(second))
+        try await waitForDraft(session, "Second")
+        try keepInlineDraft("Parked chapter inline draft")
+        precondition(session.openFile(first, editing: true))
+        try await waitForDraft(session, "Parked chapter inline draft")
+        precondition(session.hasActiveChanges && recovery.loadOwn(first.id)?.text == "Parked chapter inline draft")
+        precondition(session.saveMarkdown())
+
+        try keepInlineDraft("Current chapter inline draft")
+        precondition(session.openFile(first, editing: true))
+        try await waitForDraft(session, "Current chapter inline draft")
+        precondition(session.hasActiveChanges && recovery.loadOwn(first.id)?.text == "Current chapter inline draft")
+        precondition(session.saveMarkdown())
+
+        try keepInlineDraft("Inline draft recovered by restoring the file")
+        session.restoreFile()
+        try await waitForDraft(session, "Inline draft recovered by restoring the file")
+        precondition(session.hasActiveChanges && recovery.loadOwn(first.id)?.text == session.markdownDraft?.text)
     }
 
     @MainActor

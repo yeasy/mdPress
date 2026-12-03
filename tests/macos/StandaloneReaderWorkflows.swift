@@ -112,6 +112,13 @@ struct StandaloneReaderWorkflows {
         try require(history.position(for: pdf)?.pdf?.page == 2, "PDF progress")
         try require(history.position(for: selectedSite)?.html?.page == document.entry, "Site progress")
         try require(history.position(for: page.sourceURL) == nil, "Site and standalone HTML positions are independent")
+        let firstTab = StandaloneReaderActions()
+        let secondTab = StandaloneReaderActions()
+        firstTab.prepare(for: selectedSite, position: .init(html: .init(page: document.entry, fraction: 0.25)))
+        secondTab.prepare(for: selectedSite, position: .init(html: .init(page: document.pages[0], fraction: 0.75)))
+        firstTab.prepare(for: selectedSite)
+        try require(firstTab.position?.html?.fraction == 0.25 && secondTab.position?.html?.fraction == 0.75,
+                    "Same-site tabs keep separate reload positions")
         try await checkWebView(document)
     }
 
@@ -153,6 +160,19 @@ struct StandaloneReaderWorkflows {
             positions.contains { $0.page.fragment == "part" && $0.fraction > 0.2 }
         }
         let saved = positions.last!
+        let changed = document.directory.appendingPathComponent("guide/index.html")
+        let original = try String(contentsOf: changed, encoding: .utf8)
+        try original.replacingOccurrences(of: "Second local page", with: "Updated guide content")
+            .write(to: changed, atomically: true, encoding: .utf8)
+        actions.reload()
+        try await wait("Reload refreshes the active nested page at its current position") {
+            guard view.url == saved.page else { return false }
+            let updated = try? await view.evaluateJavaScript("""
+                document.body.textContent.includes('Updated guide content')
+                    && window.scrollY / (document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight) > 0.2
+                """)
+            return (updated as? Bool) == true
+        }
         actions.back()
         try await wait("Backward navigation") { view.title == "Local book" && actions.canGoForward }
         actions.forward()

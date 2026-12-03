@@ -13,12 +13,20 @@ final class EPUBReaderActions: ObservableObject {
     @Published fileprivate(set) var fragment: String?
     @Published fileprivate(set) var fraction = 0.0
     @Published fileprivate(set) var loadFailed = false
+    private var source: URL?
+    fileprivate(set) var position: EPUBPosition?
 
     fileprivate weak var navigation: EPUBReaderPage.Navigation?
 
     func previousChapter() { navigation?.step(-1) }
     func nextChapter() { navigation?.step(1) }
-    func prepareContents(for book: EPUBBook?) { contentsVisible = book?.hasNavigableContents == true }
+    func prepareContents(for book: EPUBBook?, position: EPUBPosition? = nil) {
+        if source != book?.source || position != nil {
+            source = book?.source
+            self.position = position
+        }
+        contentsVisible = book?.hasNavigableContents == true
+    }
     func toggleContents() { contentsVisible.toggle() }
     func findInBook() {
         showsFind = true
@@ -332,7 +340,8 @@ private struct EPUBReaderPage: NSViewRepresentable {
             Task { @MainActor [weak self, weak view] in
                 guard let self, let view, self.view === view else { return }
                 self.actions?.navigation = self
-                if let saved = EPUBPosition.load(for: self.book.identity), self.book.chapterIndex(at: saved.path) != nil {
+                if let saved = self.actions?.position ?? EPUBPosition.load(for: self.book.identity),
+                   self.book.chapterIndex(at: saved.path) != nil {
                     self.open(saved.path, fraction: saved.fraction)
                 } else if let chapter = self.book.chapters.first(where: \.linear) ?? self.book.chapters.first {
                     self.open(chapter.path)
@@ -468,7 +477,9 @@ private struct EPUBReaderPage: NSViewRepresentable {
                   let value = body["fraction"] as? Double, (0...1).contains(value) else { return }
             fraction = value
             if actions?.fraction != value { actions?.fraction = value }
-            EPUBPosition(path: path, fraction: value).store(for: book.identity)
+            let position = EPUBPosition(path: path, fraction: value)
+            if actions?.navigation === self { actions?.position = position }
+            position.store(for: book.identity)
         }
 
         private func capturePosition() {

@@ -71,7 +71,7 @@ struct MarkdownDraft: Codable, Sendable {
         let next = data(for: text)
         guard next.count <= Self.byteLimit else { throw Issue.tooLarge }
         var coordinationError: NSError?
-        var result: Result<ReaderSourceMonitor.Revision?, Error>?
+        var result: Result<ReaderSourceMonitor.Revision, Error>?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { destination in
             result = Result {
                 guard try Self.read(destination) == previous else { throw Issue.changedOnDisk }
@@ -79,16 +79,20 @@ struct MarkdownDraft: Codable, Sendable {
                     throw CocoaError(.fileWriteNoPermission, userInfo: [NSURLErrorKey: destination])
                 }
                 try next.write(to: destination, options: .atomic)
-                let revision = ReaderSourceMonitor.Revision.read(at: destination)
-                guard let revision, (try? Self.read(destination)) == next,
-                      ReaderSourceMonitor.Revision.read(at: destination) == revision else { return nil }
-                return revision
+                return try Self.verifiedSavedRevision(at: destination, matching: next)
             }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw CocoaError(.fileWriteUnknown) }
         let revision = try result.get()
         savedText = text
+        return revision
+    }
+
+    static func verifiedSavedRevision(at url: URL, matching contents: Data) throws -> ReaderSourceMonitor.Revision {
+        // A writer outside file coordination may supersede our atomic write.
+        guard let revision = ReaderSourceMonitor.Revision.read(at: url), (try? read(url)) == contents,
+              ReaderSourceMonitor.Revision.read(at: url) == revision else { throw Issue.changedOnDisk }
         return revision
     }
 
@@ -182,6 +186,10 @@ struct MarkdownDraftRecovery: Sendable {
         FileManager.default.fileExists(atPath: url(for: file).path)
     }
 
+    func loadOwn(_ file: String) -> MarkdownDraft? {
+        Self.read(url(for: file))
+    }
+
     func contains(_ file: String) -> Bool {
         hasOwnDraft(file) || (owner?.allowsAutomaticRecovery == true && !availableDrafts(for: file).isEmpty)
     }
@@ -204,12 +212,12 @@ struct MarkdownDraftRecovery: Sendable {
     }
 
     func load(_ file: String) -> MarkdownDraft? {
-        if let own = Self.read(url(for: file)) { return own }
+        if let own = loadOwn(file) { return own }
         guard owner?.allowsAutomaticRecovery == true else { return nil }
         for candidate in availableDrafts(for: file) {
             if let recovered = load(file, recovering: candidate) { return recovered }
         }
-        return Self.read(url(for: file))
+        return loadOwn(file)
     }
 
     func load(_ file: String, recovering candidate: Candidate) -> MarkdownDraft? {
