@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-03
+
+### Changed
+
+- Open the Markdown document outline as a small panel beside the editor on wide windows. Drag the panel along the right edge or pin it while navigating. Showing or hiding it preserves text layout and scroll position.
+
+---
+
 ## [0.16.3] - 2026-12-02
 
 ### Fixed
@@ -1509,7 +1517,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.3...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.4...HEAD
+[0.16.4]: https://github.com/yeasy/mdpress/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/yeasy/mdpress/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/yeasy/mdpress/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/yeasy/mdpress/compare/v0.16.0...v0.16.1
