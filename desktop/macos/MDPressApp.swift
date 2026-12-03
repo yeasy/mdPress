@@ -1871,7 +1871,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var quitDeadline: Timer?
     private var confirmingQuit = false
     private var confirmedQuit = false
-    private var splitMenu: ReaderTabContextMenu?
+    private var tabMenu: ReaderTabContextMenu?
     private var splitFocusMonitor: Any?
     private var splitTransitions: Set<UUID> = []
     private var pendingSplitClosures: Set<UUID> = []
@@ -1902,9 +1902,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
-        splitMenu = ReaderTabContextMenu { [weak self] window, clickedTab in
-            self?.splitMenuItem(in: window, for: clickedTab)
-        }
+        tabMenu = ReaderTabContextMenu(newTab: { [weak self] window in self?.newTab(from: window) ?? false },
+                                       makeItems: { [weak self] window, tab in self?.tabMenuItems(in: window, for: tab) ?? [] })
         splitFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             self?.focusSplitPane(for: event)
             return event
@@ -1957,6 +1956,19 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
               let dock = owner.documentDock, let pane = dock.pane(atWindowPoint: event.locationInWindow) else { return }
         let right = pane !== dock
         if owner.split.rightIsActive != right { owner.split.rightIsActive = right }
+    }
+
+    private func tabMenuItems(in window: NSWindow, for tab: NSWindow?) -> [NSMenuItem] {
+        guard scenes.values.contains(where: { $0.window === window }) else { return [] }
+        let new = NSMenuItem(title: words("New Tab", "新建标签页"), action: #selector(createTabFromMenu(_:)), keyEquivalent: "")
+        new.target = self
+        new.representedObject = window
+        if let tab, let split = splitMenuItem(in: window, for: tab) { return [new, split] }
+        return [new]
+    }
+
+    @objc private func createTabFromMenu(_ item: NSMenuItem) {
+        if let window = item.representedObject as? NSWindow { newTab(from: window) }
     }
 
     private func splitMenuItem(in window: NSWindow, for clickedTab: NSWindow) -> NSMenuItem? {
@@ -2184,8 +2196,15 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func newWindowForTab(_ sender: Any?) {
-        guard !confirmingQuit, !confirmedQuit, let parent = currentScene?.window else { return }
-        launchWindow?(ReaderWindowLaunch(parentWindowNumber: parent.windowNumber))
+        if let parent = currentScene?.window { newTab(from: parent) }
+    }
+
+    @discardableResult
+    private func newTab(from window: NSWindow) -> Bool {
+        guard !confirmingQuit, !confirmedQuit, let launchWindow,
+              scenes.values.contains(where: { $0.window === window }) else { return false }
+        launchWindow(ReaderWindowLaunch(parentWindowNumber: window.windowNumber))
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

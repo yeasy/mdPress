@@ -2,13 +2,12 @@ import AppKit
 
 @MainActor
 final class ReaderTabContextMenu {
-    private let makeItem: (NSWindow, NSWindow) -> NSMenuItem?
     private var monitor: Monitor?
 
-    init(makeItem: @escaping (NSWindow, NSWindow) -> NSMenuItem?) {
-        self.makeItem = makeItem
-        if let token = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown], handler: { [weak self] event in
-            guard let self, let presentation = Self.presentation(for: event, makeItem: self.makeItem) else { return event }
+    init(newTab: @escaping (NSWindow) -> Bool, makeItems: @escaping (NSWindow, NSWindow?) -> [NSMenuItem]) {
+        if let token = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown], handler: { event in
+            if let window = Self.newTabWindow(for: event), newTab(window) { return nil }
+            guard let presentation = Self.presentation(for: event, makeItems: makeItems) else { return event }
             NSMenu.popUpContextMenu(presentation.menu, with: event, for: presentation.view)
             return nil
         }) {
@@ -24,27 +23,60 @@ final class ReaderTabContextMenu {
         deinit { NSEvent.removeMonitor(token) }
     }
 
-    static func presentation(for event: NSEvent, makeItem: (NSWindow, NSWindow) -> NSMenuItem?)
+    static func newTabWindow(for event: NSEvent) -> NSWindow? {
+        let modifiers: NSEvent.ModifierFlags = [.control, .command, .option, .shift]
+        guard event.type == .leftMouseDown, event.clickCount == 2, event.modifierFlags.intersection(modifiers).isEmpty,
+              let hit = hitTest(event), hit.tab == nil else { return nil }
+        return hit.window
+    }
+
+    static func presentation(for event: NSEvent, makeItems: (NSWindow, NSWindow?) -> [NSMenuItem])
         -> (menu: NSMenu, view: NSView)? {
         guard event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
-              let window = event.window,
+              let hit = hitTest(event) else { return nil }
+
+        let stockMenu = hit.tab?.menu(for: event)
+        let closeAction = #selector(NSWindow.performClose(_:))
+        let stockTarget = stockMenu?.items.first(where: { $0.action == closeAction })?.target as? NSWindow
+        let clickedWindow: NSWindow?
+        if let tab = hit.tab {
+            // AppKit's close action identifies even inactive, identically titled tabs.
+            if let stockTarget, hit.group.windows.contains(where: { $0 === stockTarget }) {
+                clickedWindow = stockTarget
+            } else {
+                guard let tabs = hit.bar.accessibilityTabs() as? [NSView], tabs.count == hit.group.windows.count,
+                      let index = tabs.firstIndex(where: { $0 === tab }) else { return nil }
+                clickedWindow = hit.group.windows[index]
+            }
+        } else {
+            clickedWindow = nil
+        }
+        let items = makeItems(hit.window, clickedWindow)
+        guard !items.isEmpty else { return nil }
+        let menu = (stockMenu?.copy() as? NSMenu) ?? NSMenu()
+        if let clickedWindow, stockTarget !== clickedWindow {
+            let close = NSMenuItem(title: words("Close Tab", "关闭标签页"), action: closeAction, keyEquivalent: "")
+            close.target = clickedWindow
+            menu.addItem(close)
+        }
+        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+        for (index, item) in items.enumerated() { menu.insertItem(item, at: index) }
+        return (menu, hit.tab ?? hit.bar)
+    }
+
+    private static func hitTest(_ event: NSEvent)
+        -> (window: NSWindow, group: NSWindowTabGroup, bar: NSView, tab: NSView?)? {
+        guard let window = event.window, window.attachedSheet == nil,
               let group = window.tabGroup, group.isTabBarVisible, !group.isOverviewVisible else { return nil }
-
-        // AppKit exposes the tab buttons through accessibility even when a tab is inactive.
         let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
-        guard let tabBar = (window.accessibilityChildren() ?? []).compactMap({ $0 as? NSAccessibilityProtocol })
-                .first(where: { $0.accessibilityRole() == .tabGroup && $0.accessibilityFrame().contains(screenPoint) }),
-              let tab = (tabBar.accessibilityChildren() ?? []).compactMap({ $0 as? NSView })
-                .first(where: { $0.accessibilityRole() == .radioButton && $0.accessibilityFrame().contains(screenPoint) }),
-              let stockMenu = tab.menu(for: event),
-              // Use the window targeted by Close Tab to distinguish identically titled tabs.
-              let clickedWindow = stockMenu.items.first(where: { $0.action == #selector(NSWindow.performClose(_:)) })?.target as? NSWindow,
-              group.windows.contains(where: { $0 === clickedWindow }),
-              let item = makeItem(window, clickedWindow),
-              let menu = stockMenu.copy() as? NSMenu else { return nil }
-
-        menu.insertItem(.separator(), at: 0)
-        menu.insertItem(item, at: 0)
-        return (menu, tab)
+        guard let bar = (window.accessibilityChildren() ?? []).compactMap({ $0 as? NSView })
+            .first(where: { $0.accessibilityRole() == .tabGroup && $0.accessibilityFrame().contains(screenPoint) }) else { return nil }
+        let controls = (bar.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+        let control = controls.first { $0.accessibilityFrame().contains(screenPoint) }
+        // The native plus button and any other controls receive their own clicks.
+        if let control, control.accessibilityRole() != .radioButton { return nil }
+        if control == nil, let parent = bar.superview,
+           bar.hitTest(parent.convert(event.locationInWindow, from: nil)) is NSControl { return nil }
+        return (window, group, bar, control as? NSView)
     }
 }

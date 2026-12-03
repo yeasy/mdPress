@@ -10,6 +10,8 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 
 The app opens new books and documents in tabs in the same window. Books open with **Contents** on the left. Select **Project Files** at the top of the sidebar to see drafts and other files on disk while keeping your place. Use **On This Page** to jump between headings, and **Settings → Reading** to adjust the font, size, and line spacing. You can also open PDF, EPUB, plain text, and local HTML to read alongside a manuscript.
 
+Double-click an empty part of the tab bar to open a blank tab. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
+
 On a wide window, right-click a document tab at the top of the window and choose **Open Side by Side on Right**. Scroll either document independently, drag the divider to adjust the widths, and use **Exit Split View** in the toolbar to return to a single pane. Both tabs keep their reading positions.
 
 ## Edit and save a chapter

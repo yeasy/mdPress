@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Double-click an empty part of the macOS tab bar to open a blank tab. Right-click the bar to open a tab, or right-click a document tab to manage it.
+
 ## [0.16.9] - 2026-12-03
 
 ### Added
