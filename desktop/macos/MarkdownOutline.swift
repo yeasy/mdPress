@@ -38,35 +38,118 @@ struct MarkdownOutline: Equatable, Sendable {
     }
 }
 
+struct MarkdownOutlinePlacement {
+    private static let cardWidth: CGFloat = 216
+    private static let inset: CGFloat = 12
+
+    static func gutter(for width: CGFloat) -> CGFloat {
+        let minimumEditorWidth: CGFloat = 460
+        let gutter = cardWidth + 2 * inset
+        return width >= minimumEditorWidth + gutter ? gutter : 0
+    }
+
+    let width: CGFloat
+    let height: CGFloat
+    private let travel: CGFloat
+
+    init(size: CGSize, headingCount: Int) {
+        width = max(0, min(Self.cardWidth, size.width - 2 * Self.inset))
+        height = max(0, min(310, 48 + CGFloat(headingCount) * 32, size.height - 2 * Self.inset))
+        travel = max(0, size.height - height - 2 * Self.inset)
+    }
+
+    var rightInset: CGFloat { Self.inset }
+
+    func topInset(at position: Double, translation: CGFloat = 0) -> CGFloat {
+        let visiblePosition = min(travel, max(0, position))
+        return Self.inset + min(travel, max(0, visiblePosition + translation))
+    }
+
+    func position(after translation: CGFloat, from current: Double) -> Double {
+        guard travel > 0 else { return current }
+        return topInset(at: current, translation: translation) - Self.inset
+    }
+}
+
 struct MarkdownOutlineView: View {
-    let outline: MarkdownOutline?
+    let outline: MarkdownOutline
+    let inGutter: Bool
+    @Binding var isPinned: Bool
+    @Binding var position: Double
     let jump: (MarkdownOutline.Heading) -> Void
+    @GestureState private var translation: CGFloat = 0
+    @Namespace private var dragSpace
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        GeometryReader { geometry in
+            let placement = MarkdownOutlinePlacement(size: geometry.size, headingCount: outline.headings.count)
+            let shape = RoundedRectangle(cornerRadius: 10)
+            VStack(alignment: .leading, spacing: 0) {
+                header(placement)
+                Divider()
+                outlineRows(outline)
+            }
+            .frame(width: placement.width, height: placement.height, alignment: .topLeading)
+            .background(Color(nsColor: .windowBackgroundColor), in: shape)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
+            .contentShape(shape)
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            .padding(.trailing, placement.rightInset)
+            .padding(.top, placement.topInset(at: inGutter ? position : 0, translation: translation))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+        .coordinateSpace(name: dragSpace)
+    }
+
+    private func header(_ placement: MarkdownOutlinePlacement) -> some View {
+        HStack(spacing: 4) {
+            if inGutter && !isPinned {
+                headerTitle
+                    .gesture(DragGesture(coordinateSpace: .named(dragSpace))
+                        .updating($translation) { value, offset, _ in offset = value.translation.height }
+                        .onEnded { value in
+                            position = placement.position(after: value.translation.height, from: position)
+                        })
+                    .help(words("Drag along the right edge", "沿右侧上下拖动"))
+            } else {
+                headerTitle
+            }
+            if inGutter {
+                Button { isPinned.toggle() } label: {
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                        .foregroundStyle(isPinned ? Color.accentColor : .secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pinAction)
+                .help(pinAction)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 34)
+    }
+
+    private var pinAction: String {
+        isPinned ? words("Unpin outline", "取消固定大纲") : words("Pin outline", "固定大纲")
+    }
+
+    private var headerTitle: some View {
+        HStack(spacing: 5) {
+            if inGutter && !isPinned {
+                Image(systemName: "line.3.horizontal")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
             Text(words("Document Outline", "文稿大纲"))
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            Divider()
-            if let outline {
-                if outline.headings.isEmpty {
-                    Text(words("No headings in this document", "此文稿没有标题"))
-                        .foregroundStyle(.secondary)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    outlineRows(outline)
-                }
-            } else {
-                ProgressView(words("Building outline…", "正在生成大纲…"))
-                    .controlSize(.small)
-                    .padding(12)
-            }
-            Spacer(minLength: 0)
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func outlineRows(_ outline: MarkdownOutline) -> some View {
@@ -80,7 +163,7 @@ struct MarkdownOutlineView: View {
                             Text(heading.title)
                                 .font(.callout.weight(current ? .semibold : .regular))
                                 .foregroundStyle(current ? Color.accentColor : .primary)
-                                .lineLimit(3)
+                                .lineLimit(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.leading, 6 + 10 * CGFloat(heading.level - minimumLevel))
                                 .padding(.trailing, 6)

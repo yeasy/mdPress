@@ -8,7 +8,10 @@ struct FolderWorkspaceView: View {
     @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
-    @SceneStorage("showsMarkdownOutline") private var showsOutline = true
+    @StateObject private var outlineSession = OutlineSession()
+    @SceneStorage("showsMarkdownOutline") private var prefersOutlineOpen = true
+    @SceneStorage("pinsMarkdownOutline") private var pinsOutline = false
+    @SceneStorage("markdownOutlinePosition") private var outlinePosition = 0.0
 
     init(folder: FolderSession, createManuscript: @escaping () -> Void) {
         self.folder = folder
@@ -22,10 +25,44 @@ struct FolderWorkspaceView: View {
         @Published var issue: String?
     }
 
+    private final class OutlineSession: ObservableObject {
+        @Published var dismissedAfterJump = false
+        @Published var showsCompactOutline = false
+    }
+
     var body: some View {
+        GeometryReader { workspace in
+            let gutter = MarkdownOutlinePlacement.gutter(for: workspace.size.width)
+            workspaceContent(outlineVisibility: outlineVisibility(inGutter: gutter > 0), gutter: gutter)
+                .onChange(of: gutter) { _ in outlineSession.showsCompactOutline = false }
+        }
+        .onChange(of: folder.selected?.id) { _ in
+            outlineSession.dismissedAfterJump = false
+            outlineSession.showsCompactOutline = false
+        }
+        .sheet(item: $folder.diskComparison) { versions in
+            compareVersions(versions)
+        }
+        .sheet(item: $polishing.request) { request in
+            MarkdownPolishView(request: request) { suggestion in
+                guard folder.selected?.relativePath == request.file,
+                      let draft = folder.markdownDraft, request.selection.matches(editorText(draft)) else { return false }
+                if folder.usesNativeMarkdownEditor { return editorActions.replace(request.selection, with: suggestion) }
+                return await liveActions.replace(request.selection, with: suggestion)
+            }
+        }
+        .alert(words("Can’t Polish Selection", "无法润色选中文本"), isPresented: Binding(
+            get: { polishing.issue != nil }, set: { if !$0 { polishing.issue = nil } })) {
+            Button(words("OK", "好"), role: .cancel) {}
+        } message: {
+            Text(polishing.issue ?? "")
+        }
+    }
+
+    private func workspaceContent(outlineVisibility: Binding<Bool>, gutter: CGFloat) -> some View {
         VStack(spacing: 0) {
             if !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
-                documentBar
+                documentBar(outlineVisibility: outlineVisibility)
                 Divider()
             }
             if let issue = folder.markdownEditorIssue {
@@ -49,53 +86,44 @@ struct FolderWorkspaceView: View {
                 .background(.quaternary.opacity(0.35))
                 Divider()
             }
-            HSplitView {
-                Group {
-                    if let draft = folder.markdownDraft, let file = folder.selected?.relativePath {
-                        markdownEditor(draft, file: file).id(file)
-                    } else {
-                        content
+            Group {
+                if let draft = folder.markdownDraft, let file = folder.selected?.relativePath {
+                    markdownEditor(draft, file: file).id(file)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Keep the editor's width independent of outline visibility and heading updates.
+                        .padding(.trailing, gutter)
+                        .background(Color(nsColor: .textBackgroundColor))
+                } else {
+                    content
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if outlineVisibility.wrappedValue, folder.markdownDraft != nil,
+                   let outline = navigableOutline {
+                    MarkdownOutlineView(outline: outline, inGutter: gutter > 0,
+                                        isPinned: $pinsOutline, position: $outlinePosition) { heading in
+                        guard jumpToHeading(heading) else { return }
+                        if gutter == 0 { outlineSession.showsCompactOutline = false }
+                        else if !pinsOutline { outlineSession.dismissedAfterJump = true }
                     }
-                }
-                .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
-                if showsOutline, folder.markdownDraft != nil, hasNavigableOutline {
-                    MarkdownOutlineView(outline: currentOutline, jump: jumpToHeading)
-                        .frame(minWidth: 145, idealWidth: 198, maxWidth: 290)
-                        .frame(maxHeight: .infinity)
-                        .disabled(folder.isComposingMarkdown)
+                    .disabled(folder.isComposingMarkdown)
                 }
             }
-        }
-        .sheet(item: $folder.diskComparison) { versions in
-            compareVersions(versions)
-        }
-        .sheet(item: $polishing.request) { request in
-            MarkdownPolishView(request: request) { suggestion in
-                guard folder.selected?.relativePath == request.file,
-                      let draft = folder.markdownDraft, request.selection.matches(editorText(draft)) else { return false }
-                if folder.usesNativeMarkdownEditor { return editorActions.replace(request.selection, with: suggestion) }
-                return await liveActions.replace(request.selection, with: suggestion)
-            }
-        }
-        .alert(words("Can’t Polish Selection", "无法润色选中文本"), isPresented: Binding(
-            get: { polishing.issue != nil }, set: { if !$0 { polishing.issue = nil } })) {
-            Button(words("OK", "好"), role: .cancel) { polishing.issue = nil }
-        } message: {
-            Text(polishing.issue ?? "")
         }
     }
 
-    private var documentBar: some View {
+    private func documentBar(outlineVisibility: Binding<Bool>) -> some View {
         ViewThatFits(in: .horizontal) {
-            documentBarContent(compact: false)
-            documentBarContent(compact: true)
+            documentBarContent(compact: false, outlineVisibility: outlineVisibility)
+            documentBarContent(compact: true, outlineVisibility: outlineVisibility)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private func documentBarContent(compact: Bool) -> some View {
+    private func documentBarContent(compact: Bool, outlineVisibility: Binding<Bool>) -> some View {
         HStack(spacing: 10) {
             if !folder.openChapters.isEmpty {
                 if compact { chapterMenu }
@@ -111,8 +139,8 @@ struct FolderWorkspaceView: View {
             }
             Spacer(minLength: 0)
             if folder.markdownDraft != nil {
-                if compact { compactEditorControls.fixedSize() }
-                else { editorControls.fixedSize() }
+                if compact { compactEditorControls(outlineVisibility: outlineVisibility).fixedSize() }
+                else { editorControls(outlineVisibility: outlineVisibility).fixedSize() }
             }
         }
     }
@@ -276,18 +304,20 @@ struct FolderWorkspaceView: View {
         return outline?.documentID == folder.selected?.id ? outline : nil
     }
 
-    private var hasNavigableOutline: Bool {
-        guard let headings = currentOutline?.headings else { return false }
-        return headings.count > 1 || headings.contains { $0.level > 1 }
+    private var navigableOutline: MarkdownOutline? {
+        guard let outline = currentOutline,
+              outline.headings.count > 1 || outline.headings.contains(where: { $0.level > 1 }) else { return nil }
+        return outline
     }
 
-    private func jumpToHeading(_ heading: MarkdownOutline.Heading) {
-        guard !folder.isComposingMarkdown, currentOutline?.headings.contains(where: { $0 == heading }) == true else { return }
+    private func jumpToHeading(_ heading: MarkdownOutline.Heading) -> Bool {
+        guard !folder.isComposingMarkdown, currentOutline?.headings.contains(heading) == true else { return false }
         if folder.usesNativeMarkdownEditor { nativeOutline.jump(to: heading) }
         else { liveActions.jump(to: heading) }
+        return true
     }
 
-    private var editorControls: some View {
+    private func editorControls(outlineVisibility: Binding<Bool>) -> some View {
         HStack(spacing: 8) {
             Button { folder.findInMarkdown(.showFindInterface) } label: {
                 Label(words("Find in Document…", "在文稿中查找…"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
@@ -300,7 +330,7 @@ struct FolderWorkspaceView: View {
             .help(hasSelection ? words("Polish the selected text with AI", "用 AI 润色选中文本")
                   : words("Select text to polish with AI", "选择要用 AI 润色的文本"))
             .disabled(!hasSelection)
-            if hasNavigableOutline { outlineToggle }
+            if navigableOutline != nil { outlineToggle(outlineVisibility) }
 
             Button(action: toggleEditingMode) {
                 Label(editingModeAction, systemImage: folder.showsMarkdownSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
@@ -313,9 +343,9 @@ struct FolderWorkspaceView: View {
         .controlSize(.small)
     }
 
-    private var compactEditorControls: some View {
+    private func compactEditorControls(outlineVisibility: Binding<Bool>) -> some View {
         HStack(spacing: 8) {
-            if hasNavigableOutline { outlineToggle }
+            if navigableOutline != nil { outlineToggle(outlineVisibility) }
             Menu {
                 Button(editingModeAction, action: toggleEditingMode)
                 Divider()
@@ -342,12 +372,20 @@ struct FolderWorkspaceView: View {
         else { folder.beginEditingMarkdown() }
     }
 
-    private var outlineToggle: some View {
-        Toggle(isOn: $showsOutline) {
+    private func outlineVisibility(inGutter: Bool) -> Binding<Bool> {
+        guard inGutter else { return $outlineSession.showsCompactOutline }
+        return Binding(get: { prefersOutlineOpen && !outlineSession.dismissedAfterJump }, set: { isOpen in
+            prefersOutlineOpen = isOpen
+            outlineSession.dismissedAfterJump = false
+        })
+    }
+
+    private func outlineToggle(_ visibility: Binding<Bool>) -> some View {
+        Toggle(isOn: visibility) {
             Label(words("Document Outline", "文稿大纲"), systemImage: "list.bullet.indent").labelStyle(.iconOnly)
         }
         .toggleStyle(.button)
-        .help(showsOutline ? words("Hide document outline", "隐藏文稿大纲") : words("Show document outline", "显示文稿大纲"))
+        .help(visibility.wrappedValue ? words("Hide document outline", "隐藏文稿大纲") : words("Show document outline", "显示文稿大纲"))
     }
 
     private var saveStatus: some View {

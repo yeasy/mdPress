@@ -37,5 +37,31 @@ struct MarkdownOutlineWorkflows {
         precondition(limited.isPartial && limited.headings.count == MarkdownOutline.headingLimit)
         let eofMetadata = NativeMarkdownHeadings.extract("---\ntitle: Fixture\n---", documentID: "Empty.md", version: 1)
         precondition(eofMetadata.headings.isEmpty)
+
+        verifyFloatingOutlinePlacement()
+    }
+
+    private static func verifyFloatingOutlinePlacement() {
+        let workspace = CGSize(width: 714, height: 640)
+        let gutter = MarkdownOutlinePlacement.gutter(for: workspace.width)
+        let placement = MarkdownOutlinePlacement(size: workspace, headingCount: 30)
+        precondition(gutter >= placement.width + placement.rightInset)
+        precondition(MarkdownOutlinePlacement.gutter(for: 680) == 0)
+
+        let moved = placement.position(after: 110, from: 0)
+        precondition(placement.topInset(at: 0, translation: 110) == placement.topInset(at: moved))
+        precondition(placement.position(after: -900, from: moved) == 0)
+        let bottom = placement.position(after: 900, from: moved)
+        precondition(placement.topInset(at: bottom) + placement.height == workspace.height - placement.rightInset)
+        precondition(placement.position(after: -20, from: bottom + 90) == bottom - 20)
+
+        let resized = MarkdownOutlinePlacement(size: CGSize(width: 180, height: 210), headingCount: 30)
+        precondition(resized.width + 2 * resized.rightInset == 180)
+        precondition(resized.topInset(at: moved) + resized.height + resized.rightInset == 210)
+        precondition(resized.position(after: 90, from: moved) == moved)
+
+        let shortOutline = MarkdownOutlinePlacement(size: workspace, headingCount: 2)
+        precondition(shortOutline.height < placement.height)
+        precondition(shortOutline.topInset(at: moved) == placement.topInset(at: moved))
     }
 }
