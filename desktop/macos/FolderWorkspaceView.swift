@@ -10,8 +10,8 @@ struct FolderWorkspaceView: View {
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
     @StateObject private var outlineSession = OutlineSession()
     @SceneStorage("showsMarkdownOutline") private var prefersOutlineOpen = true
-    @SceneStorage("pinsMarkdownOutline") private var pinsOutline = false
-    @SceneStorage("markdownOutlinePosition") private var outlinePosition = 0.0
+    @SceneStorage("markdownOutlineRightOffset") private var outlineRightOffset = 0.0
+    @SceneStorage("markdownOutlinePosition") private var outlineTopOffset = 0.0
 
     init(folder: FolderSession, createManuscript: @escaping () -> Void) {
         self.folder = folder
@@ -26,18 +26,18 @@ struct FolderWorkspaceView: View {
     }
 
     private final class OutlineSession: ObservableObject {
-        @Published var dismissedAfterJump = false
         @Published var showsCompactOutline = false
     }
 
     var body: some View {
         GeometryReader { workspace in
             let gutter = MarkdownOutlinePlacement.gutter(for: workspace.size.width)
-            workspaceContent(outlineVisibility: outlineVisibility(inGutter: gutter > 0), gutter: gutter)
-                .onChange(of: gutter) { _ in outlineSession.showsCompactOutline = false }
+            let hasGutter = gutter > 0
+            let visibility = hasGutter ? $prefersOutlineOpen : $outlineSession.showsCompactOutline
+            workspaceContent(outlineVisibility: visibility, gutter: gutter)
+                .onChange(of: hasGutter) { _ in outlineSession.showsCompactOutline = false }
         }
         .onChange(of: folder.selected?.id) { _ in
-            outlineSession.dismissedAfterJump = false
             outlineSession.showsCompactOutline = false
         }
         .sheet(item: $folder.diskComparison) { versions in
@@ -101,11 +101,10 @@ struct FolderWorkspaceView: View {
             .overlay {
                 if outlineVisibility.wrappedValue, folder.markdownDraft != nil,
                    let outline = navigableOutline {
-                    MarkdownOutlineView(outline: outline, inGutter: gutter > 0,
-                                        isPinned: $pinsOutline, position: $outlinePosition) { heading in
+                    MarkdownOutlineView(outline: outline, gutter: gutter, rightOffset: $outlineRightOffset,
+                                        topOffset: $outlineTopOffset) { heading in
                         guard jumpToHeading(heading) else { return }
                         if gutter == 0 { outlineSession.showsCompactOutline = false }
-                        else if !pinsOutline { outlineSession.dismissedAfterJump = true }
                     }
                     .disabled(folder.isComposingMarkdown)
                 }
@@ -372,20 +371,12 @@ struct FolderWorkspaceView: View {
         else { folder.beginEditingMarkdown() }
     }
 
-    private func outlineVisibility(inGutter: Bool) -> Binding<Bool> {
-        guard inGutter else { return $outlineSession.showsCompactOutline }
-        return Binding(get: { prefersOutlineOpen && !outlineSession.dismissedAfterJump }, set: { isOpen in
-            prefersOutlineOpen = isOpen
-            outlineSession.dismissedAfterJump = false
-        })
-    }
-
     private func outlineToggle(_ visibility: Binding<Bool>) -> some View {
         Toggle(isOn: visibility) {
-            Label(words("Document Outline", "文稿大纲"), systemImage: "list.bullet.indent").labelStyle(.iconOnly)
+            Label(words("Outline", "大纲"), systemImage: "list.bullet.indent").labelStyle(.iconOnly)
         }
         .toggleStyle(.button)
-        .help(visibility.wrappedValue ? words("Hide document outline", "隐藏文稿大纲") : words("Show document outline", "显示文稿大纲"))
+        .help(visibility.wrappedValue ? words("Hide outline", "隐藏大纲") : words("Show outline", "显示大纲"))
     }
 
     private var saveStatus: some View {

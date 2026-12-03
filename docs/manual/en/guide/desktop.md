@@ -14,7 +14,7 @@ The app opens new books and documents in tabs in the same window. Books open wit
 
 Click a sentence in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
 
-In a Markdown file with headings, **Document Outline** opens in the space to the right when the window is wide enough. Drag its header up or down, or pin it to keep it open as you jump between headings. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline.
+In a Markdown file with headings, **Outline** opens in the space to the right when the window is wide enough. Drag the header anywhere in that space. The outline stays where you leave it as you jump between headings. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline.
 
 Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter. If the file changes on disk while you are editing, compare the versions or save your draft as a new file. Use **File → Reload Manuscript** (⌘R) to refresh files changed in another app.
 

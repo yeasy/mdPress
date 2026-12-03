@@ -42,26 +42,39 @@ struct MarkdownOutlineWorkflows {
     }
 
     private static func verifyFloatingOutlinePlacement() {
-        let workspace = CGSize(width: 714, height: 640)
+        let workspace = CGSize(width: 1_280, height: 640)
         let gutter = MarkdownOutlinePlacement.gutter(for: workspace.width)
-        let placement = MarkdownOutlinePlacement(size: workspace, headingCount: 30)
-        precondition(gutter >= placement.width + placement.rightInset)
+        let placement = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 30)
+        let initial = placement.insets(at: .zero)
         precondition(MarkdownOutlinePlacement.gutter(for: 680) == 0)
 
-        let moved = placement.position(after: 110, from: 0)
-        precondition(placement.topInset(at: 0, translation: 110) == placement.topInset(at: moved))
-        precondition(placement.position(after: -900, from: moved) == 0)
-        let bottom = placement.position(after: 900, from: moved)
-        precondition(placement.topInset(at: bottom) + placement.height == workspace.height - placement.rightInset)
-        precondition(placement.position(after: -20, from: bottom + 90) == bottom - 20)
+        let moved = placement.position(after: CGSize(width: -60, height: 110), from: .zero)
+        precondition(placement.insets(at: moved).trailing == initial.trailing + 60)
+        precondition(placement.insets(at: moved).top == initial.top + 110)
+        precondition(placement.position(after: .zero, from: moved) == moved)
+        precondition(placement.position(after: CGSize(width: 900, height: -900), from: moved) == .zero)
 
-        let resized = MarkdownOutlinePlacement(size: CGSize(width: 180, height: 210), headingCount: 30)
-        precondition(resized.width + 2 * resized.rightInset == 180)
-        precondition(resized.topInset(at: moved) + resized.height + resized.rightInset == 210)
-        precondition(resized.position(after: 90, from: moved) == moved)
+        let bottomLeft = placement.position(after: CGSize(width: -900, height: 900), from: moved)
+        let end = placement.insets(at: bottomLeft)
+        precondition(end.trailing + placement.width == gutter - initial.trailing)
+        precondition(end.top + placement.height == workspace.height - initial.top)
 
-        let shortOutline = MarkdownOutlinePlacement(size: workspace, headingCount: 2)
+        let narrowWorkspace = CGSize(width: 714, height: 640)
+        let narrowGutter = MarkdownOutlinePlacement.gutter(for: narrowWorkspace.width)
+        let narrow = MarkdownOutlinePlacement(size: narrowWorkspace, gutter: narrowGutter, headingCount: 30)
+        precondition(narrowGutter > 0 && narrowGutter < gutter)
+        precondition(narrow.position(after: CGSize(width: -32, height: 0), from: .zero).width == 32,
+                     "Leave room for horizontal dragging even when the gutter is at its narrowest.")
+        let fromClampedEdge = narrow.position(after: CGSize(width: 10, height: 0), from: bottomLeft)
+        precondition(fromClampedEdge.width == narrow.insets(at: bottomLeft).trailing - initial.trailing - 10)
+
+        let compact = MarkdownOutlinePlacement(size: CGSize(width: 180, height: 210), gutter: 0, headingCount: 30)
+        precondition(compact.width + 2 * initial.trailing == 180)
+        precondition(compact.insets(at: moved).top + compact.height + initial.top == 210)
+        precondition(compact.position(after: CGSize(width: 90, height: 90), from: moved) == moved)
+
+        let shortOutline = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 2)
         precondition(shortOutline.height < placement.height)
-        precondition(shortOutline.topInset(at: moved) == placement.topInset(at: moved))
+        precondition(shortOutline.insets(at: moved) == placement.insets(at: moved))
     }
 }
