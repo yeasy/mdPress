@@ -1280,6 +1280,10 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.17.0 — Read-only sharing on a local network
+
+Share a saved book from the Mac app using an expiring link with a visitor limit. The book window shows the visitor count and lets you stop sharing at any time.
+
 ## v0.16.10 — Mac tab bar gestures
 
 Double-click the blank area to open a tab. Use the tab context menu to open, close, or move tabs.

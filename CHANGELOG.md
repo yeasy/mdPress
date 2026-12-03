@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-03
+
+### Added
+
+- Share a read-only copy of the current Mac book over a trusted local network. Set a visitor limit and expiry, view anonymous visitors, and stop sharing from the book window. A separate sandboxed process serves only the reading copy.
+
+---
+
 ## [0.16.10] - 2026-12-03
 
 ### Fixed
@@ -1565,7 +1573,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.10...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/yeasy/mdpress/compare/v0.16.10...v0.17.0
 [0.16.10]: https://github.com/yeasy/mdpress/compare/v0.16.9...v0.16.10
 [0.16.9]: https://github.com/yeasy/mdpress/compare/v0.16.8...v0.16.9
 [0.16.8]: https://github.com/yeasy/mdpress/compare/v0.16.7...v0.16.8
