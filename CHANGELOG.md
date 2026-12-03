@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.4] - 2026-12-03
+
+### Added
+
+- Choose whether the Mac app reopens your last document, starts with a blank tab, or asks on startup. An update restart restores the document you were working on.
+
+---
+
 ## [0.17.3] - 2026-12-03
 
 ### Added
@@ -1591,7 +1599,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.3...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.4...HEAD
+[0.17.4]: https://github.com/yeasy/mdpress/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/yeasy/mdpress/compare/v0.17.1...v0.17.3
 [0.17.1]: https://github.com/yeasy/mdpress/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/yeasy/mdpress/compare/v0.16.10...v0.17.0

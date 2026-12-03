@@ -61,12 +61,18 @@ struct DesktopUpdateWorkflows {
         let upgrade = UpgradeFeed()
         let updates = DesktopUpdates(installedVersion: DesktopUpdateVersion("1.0.0"), defaults: defaults,
                                      installUpdate: upgrade.install, fetchVersion: { available })
-        let installed = HomebrewDesktopInstallation.Update(version: available, bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"),
+        let installed = HomebrewDesktopInstallation.Update(version: DesktopUpdateVersion("1.2.0")!,
+                                                           bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"),
                                                            mayRequireLaunchApproval: mayRequireLaunchApproval)
         var quits = 0
         var scheduled: [URL] = []
+        var confirmedVersions: [DesktopUpdateVersion] = []
         let quit = { quits += 1 }
         let schedule = { (url: URL) in scheduled.append(url) }
+        let didSchedule = { (version: DesktopUpdateVersion) in
+            precondition(scheduled == [installed.bundleURL], "Confirm the restart after scheduling it")
+            confirmedVersions.append(version)
+        }
 
         updates.checkManually()
         try await waitUntil { updates.notice == .available(available) }
@@ -79,28 +85,32 @@ struct DesktopUpdateWorkflows {
 
         upgrade.finish(.failure(URLError(.cannotConnectToHost)))
         try await waitUntil { updates.notice == .installFailed(available) }
-        precondition(quits == 0)
+        precondition(quits == 0 && updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
+                     scheduled.isEmpty && confirmedVersions.isEmpty)
         updates.installAndRestart(quit)
         try await waitUntil { upgrade.requests.count == 2 }
         upgrade.finish(.success(installed))
         try await waitUntil { updates.notice == .ready(installed) }
         if mayRequireLaunchApproval {
-            precondition(quits == 0 && updates.scheduleRelaunchIfRequested(using: schedule) && scheduled.isEmpty,
+            precondition(quits == 0 && updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
+                         scheduled.isEmpty && confirmedVersions.isEmpty,
                          "A quarantined update must stay installed and wait for the user to choose Restart")
             updates.restart(quit)
         }
         precondition(quits == 1 && scheduled.isEmpty)
 
         updates.cancelRestart()
-        precondition(updates.scheduleRelaunchIfRequested(using: schedule) && scheduled.isEmpty,
+        precondition(updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
+                     scheduled.isEmpty && confirmedVersions.isEmpty,
                      "Canceling Quit must keep the existing session running")
         updates.restart(quit)
-        precondition(!updates.scheduleRelaunchIfRequested { _ in throw URLError(.fileDoesNotExist) })
-        precondition(updates.notice == .restartFailed(installed))
+        precondition(!updates.scheduleRelaunchIfRequested(didSchedule: didSchedule) { _ in throw URLError(.fileDoesNotExist) })
+        precondition(updates.notice == .restartFailed(installed) && confirmedVersions.isEmpty)
         updates.restart(quit)
-        precondition(updates.scheduleRelaunchIfRequested(using: schedule))
-        precondition(updates.scheduleRelaunchIfRequested(using: schedule))
-        precondition(quits == 3 && scheduled == [installed.bundleURL], "Schedule one restart only after Quit is approved")
+        precondition(updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule))
+        precondition(updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule))
+        precondition(quits == 3 && scheduled == [installed.bundleURL] && confirmedVersions == [installed.version],
+                     "Confirm one restart with the actual installed version after Quit is approved")
     }
 
     @MainActor

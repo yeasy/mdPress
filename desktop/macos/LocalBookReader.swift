@@ -868,7 +868,7 @@ struct ReaderSettings: View {
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     private var typography = ReaderTypographyPreferences()
-    @AppStorage("resumeLastBook") private var resumeLastBook = true
+    @AppStorage(ReaderStartupBehavior.preference) private var startupBehavior: ReaderStartupBehavior = .current()
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
@@ -924,7 +924,11 @@ struct ReaderSettings: View {
                 LanguageSettingsRow()
             }
             Section(words("Startup", "启动")) {
-                Toggle(words("Continue Reading on Launch", "启动时继续阅读"), isOn: $resumeLastBook)
+                Picker(words("Open on Launch", "打开方式"), selection: $startupBehavior) {
+                    ForEach(ReaderStartupBehavior.allCases, id: \.self) { behavior in
+                        Text(behavior.title).tag(behavior)
+                    }
+                }
             }
             Section(words("Editing", "编辑")) {
                 Toggle(words("Automatically Save Markdown", "自动保存 Markdown"), isOn: $markdownAutosave)

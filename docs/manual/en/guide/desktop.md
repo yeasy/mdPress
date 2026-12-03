@@ -16,6 +16,8 @@ Right-click a document tab and choose **Duplicate Tab** to open the same file in
 
 On a wide window, right-click a document tab at the top of the window and choose **Open Side by Side on Right**. Scroll either document independently, drag the divider to adjust the widths, and use **Exit Split View** in the toolbar to return to a single pane. Both tabs keep their reading positions.
 
+In **Settings → General → Startup**, choose whether to reopen the last document, open a blank tab, or ask on startup. After mdPress installs an update and restarts, it reopens the document you were working on at its saved position. Opening a file from Finder still opens that file.
+
 ## Edit and save a chapter
 
 Click the text in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. With automatic saving on, clicking a page margin or the blank area after a short line saves and closes the inline editor. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.

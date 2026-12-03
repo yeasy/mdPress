@@ -189,11 +189,13 @@ final class DesktopUpdates: ObservableObject {
 
     func cancelRestart() { restartRequested = false }
 
-    func scheduleRelaunchIfRequested(using schedule: @MainActor (URL) throws -> Void = DesktopUpdateRelaunch.schedule(for:)) -> Bool {
+    func scheduleRelaunchIfRequested(didSchedule: @MainActor (DesktopUpdateVersion) -> Void = { _ in },
+                                     using schedule: @MainActor (URL) throws -> Void = DesktopUpdateRelaunch.schedule(for:)) -> Bool {
         guard restartRequested, let update = notice?.installedUpdate else { return true }
         restartRequested = false
         do {
             try schedule(update.bundleURL)
+            didSchedule(update.version)
             return true
         } catch {
             Self.logger.error("Could not schedule mdPress restart: \(error.localizedDescription, privacy: .private)")

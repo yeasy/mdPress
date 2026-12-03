@@ -60,6 +60,14 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/ReaderSourceMonitorTests.swift" -o "$RUNNER_TEMP/reader-source-monitor"
           "$RUNNER_TEMP/reader-source-monitor"
 
+      - name: Verify startup preferences
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderStartup}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderStartupBehaviorTests.swift" -o "$RUNNER_TEMP/reader-startup-behavior"
+          "$RUNNER_TEMP/reader-startup-behavior"
+
       - name: Build and verify the preview
         env:
           COMMIT: ${{ steps.source.outputs.commit }}
