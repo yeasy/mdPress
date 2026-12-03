@@ -27,6 +27,38 @@ func sidebarChapters(chapters []SiteChapter, siteTitle string) []SiteChapter {
 	return chapters
 }
 
+// readerContentsManifest is the book metadata and navigation used by the desktop sidebar.
+type readerContentsManifest struct {
+	Title    string                `json:"title"`
+	Subtitle string                `json:"subtitle,omitempty"`
+	Author   string                `json:"author,omitempty"`
+	Chapters []readerContentsEntry `json:"chapters"`
+}
+
+type readerContentsEntry struct {
+	Title    string                `json:"title"`
+	Chapter  string                `json:"chapter,omitempty"`
+	Children []readerContentsEntry `json:"children,omitempty"`
+}
+
+func readerContentsEntries(chapters []SiteChapter, depth int) []readerContentsEntry {
+	entries := make([]readerContentsEntry, 0, len(chapters))
+	if depth >= maxSidebarChapterDepth {
+		return entries
+	}
+	for _, ch := range chapters {
+		if ch.Section != "" {
+			entries = append(entries, readerContentsEntry{Title: ch.Section})
+		}
+		entries = append(entries, readerContentsEntry{
+			Title:    ch.Title,
+			Chapter:  ch.Filename,
+			Children: readerContentsEntries(ch.Children, depth+1),
+		})
+	}
+	return entries
+}
+
 // renderSidebarItems recursively renders sidebar chapter navigation items as HTML.
 // It processes the chapters list and their children, generating nested navigation
 // elements with appropriate classes and states.

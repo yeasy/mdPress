@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -64,6 +65,79 @@ func TestSiteGeneratorIndexPage(t *testing.T) {
 	// No meta-refresh redirect.
 	if strings.Contains(indexHTML, "meta http-equiv=\"refresh\"") {
 		t.Error("index.html must not use a meta-refresh redirect")
+	}
+}
+
+func TestReaderContentsManifest(t *testing.T) {
+	meta := SiteMeta{Title: "Test Book", Subtitle: "A guide", Author: "Author", Language: "en-US"}
+	chapters := []SiteChapter{
+		{Title: "Introduction", Filename: "README.html"},
+		{
+			Title: "1. Getting started", Filename: "part1/index.html", Section: "Basics",
+			Headings: []SiteNavHeading{{Title: "In this chapter", ID: "section"}},
+			Children: []SiteChapter{
+				{Title: "1.1 Setup & tools", Filename: "part1/setup.html"},
+				{Title: "1.2 First steps", Filename: "part1/first.html"},
+			},
+		},
+		{Title: "2. Going further", Filename: "further.html"},
+	}
+	const expected = `{
+		"title": "Test Book",
+		"subtitle": "A guide",
+		"author": "Author",
+		"chapters": [
+			{"title": "Basics"},
+			{
+				"title": "1. Getting started", "chapter": "part1/index.html",
+				"children": [
+					{"title": "1.1 Setup & tools", "chapter": "part1/setup.html"},
+					{"title": "1.2 First steps", "chapter": "part1/first.html"}
+				]
+			},
+			{"title": "2. Going further", "chapter": "further.html"}
+		]
+	}`
+	for _, tc := range []struct {
+		name        string
+		preview     bool
+		singleFile  bool
+		wantOutline bool
+	}{
+		{name: "book preview", preview: true, wantOutline: true},
+		{name: "single file preview", preview: true, singleFile: true},
+		{name: "published site"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gen := NewSiteGenerator(meta)
+			gen.Chapters = chapters
+			gen.ReadingPreview = tc.preview
+			gen.ReadingFile = tc.singleFile
+			dir := t.TempDir()
+			if err := gen.Generate(dir); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "reader-contents.json"))
+			if !tc.wantOutline {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("unexpected reader contents file: %s (%v)", data, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want any
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(expected), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("reader contents = %s\nwant %s", data, expected)
+			}
+		})
 	}
 }
 

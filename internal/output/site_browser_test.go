@@ -1008,7 +1008,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	  if (sidebar.inert || !sidebar.contains(outline) || !details.hidden) {
 	    return 'compact window should place headings below the current chapter';
 	  }
-	  window.__mdpressSetBookContents(false, false);
+	  sidebar.querySelector('.sidebar-close').click();
 	  if (!sidebar.inert || !details.contains(outline) || details.hidden) {
 	    return 'compact window should keep a page outline when book contents are closed';
 	  }
@@ -1039,37 +1039,43 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	if failure != "" {
 		t.Fatal(failure)
 	}
-	const bridge = `window.webkit = {messageHandlers: {mdpressBookContents: {
-	  postMessage(request) {
-	    if (request === 'projectFiles') {
-	      window.__mdpressSetBookContents(false, false);
-	      window.requestedProjectFiles = true;
-	    }
-	    return Promise.resolve({open: true, label: 'Sidebar', contents: 'Contents', projectFiles: 'Project Files'});
+	const nativeSidebar = `(() => {
+	  function markDocument() { document.documentElement.setAttribute('data-native-sidebar', ''); }
+	  if (document.documentElement) {
+	    markDocument();
+	  } else {
+	    new MutationObserver((_, observer) => {
+	      if (!document.documentElement) return;
+	      markDocument();
+	      observer.disconnect();
+	    }).observe(document, {childList: true});
 	  }
-	}}};`
-	const pickerProbe = `(() => {
-	  const picker = document.querySelector('.reader-sidebar-picker');
-	  if (!picker || picker.getAttribute('aria-label') !== 'Sidebar' || picker.options.length !== 2 ||
-	      picker.value !== 'contents' || document.querySelector('.sidebar-close')) {
-	    return 'a native project should offer exactly two sidebar panes at the heading';
+	})();`
+	const nativeProbe = `(() => {
+	  const sidebar = document.querySelector('.sidebar');
+	  const details = document.querySelector('.reader-page-outline');
+	  if (!sidebar.inert || getComputedStyle(sidebar).display !== 'none' ||
+	      getComputedStyle(document.querySelector('.main')).marginLeft !== '0px') {
+	    return 'the native window should reserve no space for the web sidebar';
 	  }
-	  picker.value = 'files';
-	  picker.dispatchEvent(new Event('change', {bubbles: true}));
-	  if (!window.requestedProjectFiles || !document.querySelector('.sidebar').inert || picker.value !== 'contents') {
-	    return 'choosing Project Files should ask the native window to replace the contents sidebar';
+	  const focused = document.activeElement;
+	  focused.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+	  if (document.activeElement !== focused || document.body.classList.contains('sidebar-collapsed')) {
+	    return 'the hidden web sidebar should neither handle Escape nor move focus';
 	  }
-	  window.__mdpressSetBookContents(true, true);
-	  return document.activeElement === picker ? '' : 'reopening contents should focus the heading picker';
+	  if (details.hidden) return 'the native window should still offer a page outline at compact widths';
+	  details.open = true;
+	  details.querySelector('a').click();
+	  return !details.open && location.hash === '#section' ? '' : 'the native window page outline should jump to the heading';
 	})()`
 	if err := chromedp.Do(ctx,
 		chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-			_, err := cdp.Call(ctx, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: bridge})
+			_, err := cdp.Call(ctx, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: nativeSidebar})
 			return err
 		}),
 		chromedp.Navigate(page),
-		chromedp.WaitReady(chromedp.CSS(".reader-sidebar-picker")),
-		evalInto(pickerProbe, &failure),
+		chromedp.WaitReady(chromedp.CSS(".reader-page-outline #page-toc a")),
+		evalInto(nativeProbe, &failure),
 	); err != nil {
 		t.Fatal(err)
 	}

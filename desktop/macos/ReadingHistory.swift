@@ -1,6 +1,6 @@
 import Foundation
 
-struct ReadingPosition: Codable, Equatable {
+struct ReadingPosition: Codable, Equatable, Sendable {
     let chapter: String
     let anchor: String?
     let offset: Double

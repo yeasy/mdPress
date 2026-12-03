@@ -89,6 +89,9 @@ struct ReaderInlineEditWorkflows {
     @MainActor
     private static func verifyInlineLayout() async throws {
         let configuration = WKWebViewConfiguration()
+        let inlineMessages = InlineMessages()
+        configuration.userContentController.add(inlineMessages, contentWorld: ReaderPositionBridge.world,
+                                                name: ReaderPositionBridge.messageName)
         let editorURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview/editor.bundle.js")
         guard let editor = ReaderInlineEditBridge.editorScript(at: editorURL) else { fatalError("Missing Live Preview bundle") }
@@ -118,9 +121,26 @@ struct ReaderInlineEditWorkflows {
             const following = document.querySelector("#following");
             const originalTop = following.getBoundingClientRect().top;
             const originalFont = getComputedStyle(block).font;
+            window.__mdpressCapturePosition = () => ({});
             window.__mdpressConfigureInline(labels);
             window.__mdpressInlineChoose(block, next.firstChild, {source: "chapter.md"}, 3, null);
-            if (!window.__mdpressOpenInline("edit-1", markdown)) return "not editable";
+            if (!window.__mdpressOpenInline("edit-1", markdown)) return "missing focus fixture";
+            const focusField = document.activeElement;
+            const hasFocus = document.hasFocus;
+            const nextFrame = window.requestAnimationFrame;
+            try {
+                window.requestAnimationFrame = callback => { callback(0); return 0; };
+                document.hasFocus = () => false;
+                focusField.dispatchEvent(new FocusEvent("blur"));
+                document.hasFocus = () => true;
+                focusField.dispatchEvent(new FocusEvent("blur", {relatedTarget: following}));
+            } finally {
+                document.hasFocus = hasFocus;
+                window.requestAnimationFrame = nextFrame;
+            }
+            window.__mdpressInlineUpdate("edit-1", "", false, true);
+            window.__mdpressInlineChoose(block, next.firstChild, {source: "chapter.md"}, 3, null);
+            if (!window.__mdpressOpenInline("edit-2", markdown)) return "not editable";
             const field = document.activeElement;
             if (!field.matches(".cm-content[contenteditable=true]")) return "missing continuous editor";
             const selection = getSelection();
@@ -143,18 +163,18 @@ struct ReaderInlineEditWorkflows {
             const composingEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
             if (!field.dispatchEvent(composingEnter) || !window.__mdpressInlineSnapshot().composing) return "IME interrupted";
             const editingTop = following.getBoundingClientRect().top;
-            window.__mdpressInlineUpdate("edit-1", "Conflict", true, false);
+            window.__mdpressInlineUpdate("edit-2", "Conflict", true, false);
             if (tools.hidden || !tools.textContent.includes("Conflict")) return "hidden error";
             const toolbarBounds = tools.getBoundingClientRect();
             if (toolbarBounds.top < 0 || toolbarBounds.bottom > innerHeight ||
                 toolbarBounds.left < 0 || toolbarBounds.right > innerWidth) return "toolbar outside viewport";
             if (following.getBoundingClientRect().top !== editingTop) return "error moved following paragraph";
             if (document.activeElement !== field) return "error stole focus";
-            window.__mdpressInlineUpdate("edit-1", "", false, false);
+            window.__mdpressInlineUpdate("edit-2", "", false, false);
             window.__mdpressInlineAutosave(false);
             if (tools.hidden) return "missing manual save";
             if (following.getBoundingClientRect().top !== editingTop) return "save actions moved following paragraph";
-            window.__mdpressInlineUpdate("edit-1", "", false, true);
+            window.__mdpressInlineUpdate("edit-2", "", false, true);
             if (tools.isConnected || following.getBoundingClientRect().top !== originalTop) return "toolbar remained after editing";
             if (block.innerHTML !== original || next.textContent !== "Tokenizer") return "damaged markup";
             window.__mdpressConfigureInline(sample);
@@ -162,13 +182,26 @@ struct ReaderInlineEditWorkflows {
             window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 3, null);
             const notice = document.querySelector("#mdpress-inline-notice");
             if (!notice?.textContent.includes(sample.open)) return "sample copy prompt is missing";
-            if (window.__mdpressOpenInline("edit-2", markdown) || document.querySelector("[contenteditable], textarea")) return "sample is editable";
+            if (window.__mdpressOpenInline("edit-3", markdown) || document.querySelector("[contenteditable], textarea")) return "sample is editable";
             if (following.getBoundingClientRect().top !== originalTop) return "sample copy prompt moved the page";
             notice.querySelector("button").click();
             return document.querySelector("#mdpress-inline-notice") ? "sample prompt remained open" : "OK";
             """#, arguments: ["labels": labels, "sample": ReaderInlineEditBridge.sampleLabels], in: nil,
             contentWorld: ReaderPositionBridge.world)
         require(result as? String == "OK", "inline layout: " + String(describing: result))
+        require(inlineMessages.finished.filter { $0 == "edit-1" }.count == 1,
+                "native focus changes preserve the draft and in-page focus changes finish editing")
+    }
+
+    @MainActor
+    private final class InlineMessages: NSObject, WKScriptMessageHandler {
+        private(set) var finished: [String] = []
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let data = message.body as? [String: Any], let event = data["inlineEvent"] as? [String: Any],
+                  event["action"] as? String == "done", let token = event["token"] as? String else { return }
+            finished.append(token)
+        }
     }
 
     private static func require(_ condition: Bool, _ reason: String) {

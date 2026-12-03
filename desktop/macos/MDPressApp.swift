@@ -150,8 +150,10 @@ private final class Workspace: ObservableObject {
     @Published private(set) var folder: FolderSession?
     private(set) var projectSidebarState = FolderProjectView.SidebarState()
     @Published private(set) var showsFileDocument = false
-    @Published private(set) var showsFileSidebar = false
-    private var prefersProjectSidebar = false
+    @Published private(set) var projectSidebarMode: ProjectSidebarMode = .contents
+    @Published private(set) var projectSidebarVisible = false
+    @Published private(set) var isLoadingBookContents = false
+    private(set) var bookContents: BookContents?
     @Published private(set) var isChangingProjectView = false
     @Published var showsMissingMarkdownSource = false
     @Published var exportFormats: Set<BookFormat> = [.html]
@@ -210,10 +212,12 @@ private final class Workspace: ObservableObject {
     private var bookEngine: DesktopExport?
     private var folderChanges: AnyCancellable?
     @Published private(set) var readingSource: String?
+    @Published private var readingChapter: String?
     private var bookChapters: [String: ReadingPosition] = [:]
     private var bookSources: [String: String] = [:]
     private var previewNeedsRefresh = false
-    private var inlinePreviewRevision = 0
+    private var previewRevision = 0
+    private var bookContentsNeedsRefresh = false
     private var readerChanges: AnyCancellable?
     private var epubChanges: AnyCancellable?
 
@@ -314,9 +318,14 @@ private final class Workspace: ObservableObject {
     var hasBookView: Bool { folder.map { $0.snapshot?.bookCandidate == .book } ?? (preview != nil) }
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
     var canToggleProjectSidebar: Bool { folder != nil }
-    var canToggleSidebar: Bool { canToggleProjectSidebar || canUseReader || epub?.hasNavigableContents == true }
+    var canToggleSidebar: Bool { canToggleProjectSidebar || hasBookView || epub?.hasNavigableContents == true }
+    var showsFileSidebar: Bool { projectSidebarVisible && projectSidebarMode == .files }
     var sidebarVisible: Bool {
-        showsFileSidebar || (canUseReader && readerActions.contentsOpen) || epubActions.contentsVisible && epub != nil
+        projectSidebarVisible || epubActions.contentsVisible && epub != nil
+    }
+    var selectedBookChapter: String? {
+        if showsFileDocument, let file = folder?.selected?.relativePath { return bookChapters[file]?.chapter }
+        return readingChapter
     }
     var canShowProjectBook: Bool { hasBookView && projectView != .reading && canSwitchProjectViews }
     var showsMarkdownSource: Bool { projectView == .files && folder?.showsMarkdownSource == true }
@@ -650,6 +659,7 @@ private final class Workspace: ObservableObject {
     func rememberPosition(_ position: ReadingPosition, in directory: URL) {
         guard !showsFileDocument, directory == preview else { return }
         if let activeBookID { history.savePosition(position, for: activeBookID) }
+        if readingChapter != position.chapter { readingChapter = position.chapter }
         let source = bookSources[position.chapter]
         if readingSource != source { readingSource = source }
     }
@@ -1308,6 +1318,7 @@ private final class Workspace: ObservableObject {
                     folder.issue = words("The selected file is unavailable.", "所选文件已不可用。")
                 }
             } else if snapshot.bookCandidate == .book {
+                self.projectSidebarVisible = true
                 self.prepareProjectBook(folder)
             } else {
                 self.revealProjectSidebar()
@@ -1334,44 +1345,43 @@ private final class Workspace: ObservableObject {
 
     func toggleProjectSidebar() {
         guard canToggleProjectSidebar else { return }
-        if showsFileSidebar { showsFileSidebar = false }
+        if showsFileSidebar { projectSidebarVisible = false }
         else { revealProjectSidebar() }
     }
 
     func toggleSidebar() {
         if epub?.hasNavigableContents == true { epubActions.toggleContents() }
-        else if showsFileSidebar { showsFileSidebar = false }
-        else if canUseReader && readerActions.contentsOpen { readerActions.closeContents() }
-        else if canUseReader && !prefersProjectSidebar { revealBookContents() }
-        else { revealProjectSidebar() }
+        else if canToggleSidebar { projectSidebarVisible.toggle() }
     }
 
     func revealProjectSidebar() {
-        guard canToggleProjectSidebar, !showsFileSidebar else { return }
-        readerActions.closeContents()
-        prefersProjectSidebar = true
-        showsFileSidebar = true
+        guard canToggleProjectSidebar else { return }
+        selectProjectSidebar(.files)
     }
 
     func toggleBookContents() {
         if epub?.hasNavigableContents == true {
             epubActions.toggleContents()
-        } else if canUseReader && readerActions.contentsOpen {
-            readerActions.closeContents()
-        } else {
-            revealBookContents()
+        } else if hasBookView {
+            if projectSidebarVisible && projectSidebarMode == .contents { projectSidebarVisible = false }
+            else { selectProjectSidebar(.contents) }
         }
     }
 
-    func revealBookContents() {
-        if canUseReader { openBookSidebar() }
-        else { showProjectBook(revealingContents: true) }
+    func selectProjectSidebar(_ mode: ProjectSidebarMode) {
+        let canSelect = mode == .contents ? hasBookView : canToggleProjectSidebar
+        guard canSelect else { return }
+        projectSidebarMode = mode
+        projectSidebarVisible = true
+        if mode == .contents, bookContents == nil || bookContentsNeedsRefresh, showsFileDocument,
+           let folder, !folder.isOpeningBook, !isLoadingBookContents {
+            prepareProjectBook(folder, keepingFileOpen: true)
+        }
     }
 
-    private func openBookSidebar() {
-        showsFileSidebar = false
-        prefersProjectSidebar = false
-        readerActions.openContents()
+    func openSidebarChapter(_ position: ReadingPosition) {
+        guard canSwitchProjectViews else { return }
+        openIndexedChapter(position)
     }
 
     func toggleMarkdownMode() {
@@ -1465,11 +1475,10 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    func showProjectBook(revealingContents: Bool = false) {
+    func showProjectBook() {
         guard canShowProjectBook else { return }
         if !showsFileDocument {
             showsKnowledgeMap = false
-            if revealingContents { openBookSidebar() }
             return
         }
         guard let folder, !folder.isComposingMarkdown else { return }
@@ -1480,13 +1489,11 @@ private final class Workspace: ObservableObject {
             guard self.folder === folder, !folder.isComposingMarkdown else { return }
             showsKnowledgeMap = false
             if preview == nil || previewNeedsRefresh {
-                if revealingContents { openBookSidebar() }
                 prepareProjectBook(folder)
             } else {
                 await folder.checkpoint()
                 guard self.folder === folder else { return }
                 showsFileDocument = false
-                if revealingContents { openBookSidebar() }
             }
         }
     }
@@ -1497,9 +1504,12 @@ private final class Workspace: ObservableObject {
         prepareProjectBook(folder, refreshing: preview)
     }
 
-    private func prepareProjectBook(_ folder: FolderSession, refreshing stalePreview: URL? = nil) {
+    private func prepareProjectBook(_ folder: FolderSession, refreshing stalePreview: URL? = nil,
+                                    keepingFileOpen: Bool = false) {
         cancelBookPreparation()
-        if stalePreview == nil {
+        if keepingFileOpen {
+            isLoadingBookContents = true
+        } else if stalePreview == nil {
             folder.issue = nil
             folder.isOpeningBook = true
         }
@@ -1512,20 +1522,27 @@ private final class Workspace: ObservableObject {
                     try await Task.sleep(for: .milliseconds(180))
                     guard inlineEdits?.token == nil, canUseReader else { return }
                 }
-                let revision = inlinePreviewRevision
+                let revision = previewRevision
                 let rendered = try await renderer.makePreview(book: folder.root)
                 var installed = false
                 defer { if !installed { removePreview(rendered) } }
                 guard !Task.isCancelled, self.folder === folder else { return }
-                if stalePreview == nil { await folder.checkpoint() }
-                let index = await Task.detached(priority: .utility) { QuickOpenResult.chapters(in: rendered) }.value
+                if stalePreview == nil && !keepingFileOpen { await folder.checkpoint() }
+                let (index, contents) = await Task.detached(priority: .utility) {
+                    (QuickOpenResult.chapters(in: rendered), BookContents.load(from: rendered))
+                }.value
                 if let stalePreview {
                     let position = await readerActions.capturePosition()
                     guard let position, preview == stalePreview, canUseReader, inlineEdits?.token == nil,
-                          revision == inlinePreviewRevision else { return }
+                          revision == previewRevision else { return }
                     readingPosition = position
                 }
                 guard !Task.isCancelled, self.folder === folder else { return }
+                if keepingFileOpen, revision != previewRevision {
+                    isLoadingBookContents = false
+                    if projectSidebarVisible, projectSidebarMode == .contents { selectProjectSidebar(.contents) }
+                    return
+                }
                 bookSources.removeAll()
                 bookChapters.removeAll()
                 for entry in index {
@@ -1536,6 +1553,13 @@ private final class Workspace: ObservableObject {
                                                                chapterTitle: entry.t, sectionTitle: nil)
                     }
                 }
+                bookContents = contents
+                bookContentsNeedsRefresh = false
+                if keepingFileOpen {
+                    isLoadingBookContents = false
+                    return
+                }
+                readingChapter = readingPosition?.chapter
                 readingSource = readingPosition.flatMap { self.bookSources[$0.chapter] }
                 if let preview { removePreview(preview) }
                 if let snapshot = folder.snapshot {
@@ -1543,7 +1567,7 @@ private final class Workspace: ObservableObject {
                                                           autosaveEnabled: folder.autosaveEnabled,
                                                           didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] _ in
                         guard let self, let folder, self.folder === folder else { return }
-                        self.inlinePreviewRevision += 1
+                        self.previewRevision += 1
                         self.previewNeedsRefresh = true
                         folder.refreshIndex()
                         self.resetKnowledgeMap()
@@ -1557,8 +1581,10 @@ private final class Workspace: ObservableObject {
             } catch {
                 guard stalePreview == nil, !Task.isCancelled, self.folder === folder else { return }
                 folder.isOpeningBook = false
+                isLoadingBookContents = false
                 folder.issue = words("The book outline couldn’t be loaded. You can still open the original files.",
                                      "无法加载图书目录。仍可打开原始文件。")
+                if keepingFileOpen { return }
                 revealProjectSidebar()
                 restoreProjectFile(folder)
             }
@@ -1570,6 +1596,7 @@ private final class Workspace: ObservableObject {
         bookEngine?.cancel()
         bookTask = nil
         bookEngine = nil
+        isLoadingBookContents = false
         folder?.isOpeningBook = false
     }
 
@@ -1577,6 +1604,7 @@ private final class Workspace: ObservableObject {
         let rendered = try await engine.makePreview(book: manuscript)
         var installed = false
         defer { if !installed { removePreview(rendered) } }
+        let contents = await Task.detached(priority: .utility) { BookContents.load(from: rendered) }.value
         guard await saveCurrentPosition() else { return }
         try Task.checkCancellation()
         resetPublicationRoutes()
@@ -1586,7 +1614,9 @@ private final class Workspace: ObservableObject {
         activeBookID = nil
         readingPosition = nil
         self.manuscript = manuscript
+        bookContents = contents
         preview = rendered
+        projectSidebarVisible = true
         prepareKnowledgeMap(in: rendered)
         installed = true
     }
@@ -1608,15 +1638,17 @@ private final class Workspace: ObservableObject {
         hasOpenedKnowledgeMap = false
         showsKnowledgeMap = false
         showsFileDocument = false
-        showsFileSidebar = false
-        prefersProjectSidebar = false
-        readerActions.resetContents()
+        projectSidebarVisible = false
+        projectSidebarMode = .contents
+        bookContents = nil
+        bookContentsNeedsRefresh = false
         standalone = nil
         epub = nil
         inlineEdits = nil
         previewNeedsRefresh = false
         if let preview { removePreview(preview) }
         preview = nil
+        readingChapter = nil
         readingSource = nil
         bookSources.removeAll()
         bookChapters.removeAll()
@@ -1628,10 +1660,12 @@ private final class Workspace: ObservableObject {
     }
 
     private func invalidateProjectBook() {
+        previewRevision += 1
+        bookContentsNeedsRefresh = true
         if !showsFileDocument {
             previewNeedsRefresh = true
         } else {
-            cancelBookPreparation()
+            if !isLoadingBookContents { cancelBookPreparation() }
             if let preview { removePreview(preview) }
             preview = nil
         }
@@ -2129,6 +2163,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canToggleProjectSidebar: Bool
     let showsFileSidebar: Bool
     let canToggleSidebar: Bool
+    let hasBookView: Bool
     let sidebarVisible: Bool
     let showsKnowledgeMap: Bool
     let canShowProjectBook: Bool
@@ -2150,7 +2185,7 @@ extension FocusedValues {
     }
 }
 
-private extension View {
+extension View {
     func workspaceTab(selected: Bool) -> some View {
         opacity(selected ? 1 : 0)
             .disabled(!selected)
@@ -2254,9 +2289,8 @@ private struct WorkspaceView: View {
 
     private var projectWorkspace: some View {
         HSplitView {
-            if workspace.showsFileSidebar, let folder = workspace.folder {
-                projectFilesSidebar(folder)
-                    .id(folder.root)
+            if workspace.projectSidebarVisible {
+                projectSidebar.id(workspace.manuscript)
             }
             ZStack {
                 projectContent
@@ -2274,14 +2308,25 @@ private struct WorkspaceView: View {
         }
     }
 
+    private var projectSidebar: ProjectSidebar {
+        let contents = workspace.bookContents
+        return ProjectSidebar(mode: Binding(get: { workspace.projectSidebarMode }, set: workspace.selectProjectSidebar),
+                              contents: contents?.chapters ?? [], selectedChapter: workspace.selectedBookChapter,
+                              files: workspace.folder.map(projectFilesSidebar), showContents: workspace.hasBookView,
+                              isLoadingContents: workspace.isLoadingBookContents || workspace.folder?.isOpeningBook == true,
+                              contentsIssue: workspace.folder?.issue,
+                              bookTitle: contents?.title, bookSubtitle: contents?.subtitle, bookAuthor: contents?.author,
+                              openChapter: workspace.openSidebarChapter)
+    }
+
     private func projectFilesSidebar(_ folder: FolderSession) -> FolderProjectView {
-        let showContents: (() -> Void)? = workspace.hasBookView ? { workspace.revealBookContents() } : nil
-        return FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
-                                 isIndexing: folder.isIndexing, issue: folder.issue,
-                                 selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
-                                 openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
-                                 canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
-                                 moveFile: moveProjectFile, showBookContents: showContents, state: workspace.projectSidebarState)
+        FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
+                          isIndexing: folder.isIndexing, issue: folder.issue,
+                          selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
+                          openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
+                          canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
+                          moveFile: moveProjectFile, showsProjectName: workspace.bookContents == nil,
+                          state: workspace.projectSidebarState)
     }
 
     @ViewBuilder
@@ -2330,6 +2375,7 @@ private struct WorkspaceView: View {
             canToggleProjectSidebar: workspace.canToggleProjectSidebar,
             showsFileSidebar: workspace.showsFileSidebar,
             canToggleSidebar: workspace.canToggleSidebar,
+            hasBookView: workspace.hasBookView,
             sidebarVisible: workspace.sidebarVisible,
             showsKnowledgeMap: workspace.showsKnowledgeMap,
             canShowProjectBook: workspace.canShowProjectBook,
@@ -2364,7 +2410,6 @@ private struct WorkspaceView: View {
 
     private func readingWorkspace(_ preview: URL) -> some View {
         let editText: ((ReaderEditTarget) -> Void)?
-        let showProjectFiles: (() -> Void)? = workspace.folder == nil ? nil : { workspace.revealProjectSidebar() }
         if workspace.isUsingSample {
             editText = { _ in workspace.createManuscriptFromSample() }
         } else if workspace.folder != nil {
@@ -2374,7 +2419,7 @@ private struct WorkspaceView: View {
         }
         let reader = LocalBookReader(directory: preview, actions: workspace.readerActions,
                                      position: workspace.readingPosition, notes: workspace.readerNotes,
-                                     onShowProjectFiles: showProjectFiles, onEdit: editText, inlineEdits: workspace.inlineEdits,
+                                     onEdit: editText, inlineEdits: workspace.inlineEdits,
                                      offersSampleCopy: workspace.isUsingSample,
                                      onPositionChange: { workspace.rememberPosition($0, in: preview) })
         return VStack(spacing: 0) {
@@ -2924,7 +2969,7 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
-                .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBContents != true && menuState?.canShowProjectBook != true)
+                .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)
 
             Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
                 .keyboardShortcut("d")

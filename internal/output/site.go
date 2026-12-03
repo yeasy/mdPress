@@ -492,6 +492,21 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		return err
 	}
 
+	if g.ReadingPreview && !g.ReadingFile {
+		contents, err := json.Marshal(readerContentsManifest{
+			Title:    g.Meta.Title,
+			Subtitle: g.Meta.Subtitle,
+			Author:   g.Meta.Author,
+			Chapters: readerContentsEntries(sidebarChapters(g.Chapters, g.Meta.Title), 0),
+		})
+		if err != nil {
+			return fmt.Errorf("failed to marshal reader contents: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(outputDir, "reader-contents.json"), contents, 0o644); err != nil {
+			return fmt.Errorf("failed to write reader-contents.json: %w", err)
+		}
+	}
+
 	// Generate search-index.json for client-side full-text search.
 	if len(flatPages) > 0 {
 		entries := make([]searchEntry, 0, len(flatPages))

@@ -263,7 +263,7 @@ enum ReaderInlineEditBridge {
                     : nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
                         ? nodeStart + offset : Math.min(offset, value.length);
                 const prose = block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !block.querySelector("img, svg, math");
-                const shouldFinish = focus => editor === field && settings.autosave && !field.failed
+                const shouldFinish = focus => document.hasFocus() && editor === field && settings.autosave && !field.failed
                     && !wrapper.contains(focus) && !tools.contains(focus);
                 const keyDown = event => {
                     if (event.isComposing || field.composing || event.keyCode === 229) return false;
@@ -323,7 +323,12 @@ enum ReaderInlineEditBridge {
                     if (editor === field) send(shouldFinish(document.activeElement) ? "done" : "input", field);
                 }));
                 text.addEventListener("blur", event => {
-                    if (shouldFinish(event.relatedTarget)) send("done", field);
+                    if (event.relatedTarget) {
+                        if (shouldFinish(event.relatedTarget)) send("done", field);
+                    } else {
+                        // Native controls can take focus without navigating away from the editor.
+                        requestAnimationFrame(() => { if (shouldFinish(document.activeElement)) send("done", field); });
+                    }
                 });
                 if (live) live.focus();
                 else text.focus({ preventScroll: true });

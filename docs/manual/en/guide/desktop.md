@@ -8,7 +8,7 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 - For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. You can also drag the folder onto the app or open a single Markdown file from Finder.
 - To start writing in a new project, choose **New Blank Manuscript…** (⌘N).
 
-The app opens new books and documents in tabs in the same window. Books open with **Contents** on the left. Switch to **Project Files** from the sidebar heading to see drafts and other files on disk. Use **On This Page** to jump between headings, and **Settings → Reading** to adjust the font, size, and line spacing. You can also open PDF, EPUB, plain text, and local HTML to read alongside a manuscript.
+The app opens new books and documents in tabs in the same window. Books open with **Contents** on the left. Select **Project Files** at the top of the sidebar to see drafts and other files on disk while keeping your place. Use **On This Page** to jump between headings, and **Settings → Reading** to adjust the font, size, and line spacing. You can also open PDF, EPUB, plain text, and local HTML to read alongside a manuscript.
 
 ## Edit and save a chapter
 

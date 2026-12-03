@@ -189,7 +189,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
     --reader-contents-width: clamp(9rem, 24vw, 16rem);
   }
   body[data-reading-preview] .main { margin-left: 0; }
-  body[data-reading-preview]:not([data-reading-file], .sidebar-collapsed) .main {
+  html:not([data-native-sidebar]) body[data-reading-preview]:not([data-reading-file], .sidebar-collapsed) .main {
     margin-left: var(--reader-contents-width) !important;
   }
   body[data-reading-preview] .main-body { grid-template-columns: minmax(0, 1fr); }
@@ -250,16 +250,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
     color: var(--reader-muted);
   }
   body[data-reading-preview] .sidebar-close:hover { background: var(--reader-soft); }
-  body[data-reading-preview] .reader-sidebar-picker {
-    flex-shrink: 0;
-    max-width: 55%;
-    min-height: 26px;
-    border: 0;
-    background: transparent;
-    color: var(--reader-muted);
-    font: 600 .75rem/1.3 -apple-system, sans-serif;
-    cursor: pointer;
-  }
+  html[data-native-sidebar] body[data-reading-preview] .sidebar { display: none; }
   body[data-reading-preview] :is(.sidebar, .reader-page-outline) .page-toc:not(.toc-hidden) {
     display: block;
     position: static;

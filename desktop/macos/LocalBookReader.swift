@@ -11,37 +11,16 @@ enum ReadingZoom {
 
 @MainActor
 final class ReaderActions: ObservableObject {
-    fileprivate static let contentsMessage = "mdpressBookContents"
     weak var webView: WKWebView?
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
     var onAutomaticSave: (() -> Void)?
-    @Published fileprivate(set) var contentsOpen = true
 
     var hasInlineEdit: Bool { inlineEditStatus.isActive }
 
     func setInlineAutosave(_ enabled: Bool) { navigation?.setInlineAutosave(enabled) }
     func saveInlineEdit() async -> Bool { await navigation?.saveInlineEdit() ?? true }
     func finishInlineEditing() async -> Bool { await navigation?.finishInlineEditing() ?? true }
-
-    func openContents() {
-        if let webView { webView.window?.makeFirstResponder(webView) }
-        setContents(true, focus: true)
-    }
-
-    func closeContents() { setContents(false, focus: false) }
-    func resetContents() { updateContents(true) }
-
-    fileprivate func updateContents(_ open: Bool) {
-        if contentsOpen != open { contentsOpen = open }
-    }
-
-    private func setContents(_ open: Bool, focus: Bool) {
-        updateContents(open)
-        webView?.callAsyncJavaScript("window.__mdpressSetBookContents?.(open, focus)",
-                                     arguments: ["open": open, "focus": focus], in: nil,
-                                     in: .page, completionHandler: nil)
-    }
 
     func findInBook(toggle: Bool = false) {
         guard let webView else { return }
@@ -114,7 +93,6 @@ struct LocalBookReader: NSViewRepresentable {
     private let searchRequest: FolderSearchRequest?
     private let notes: [ReaderNote]?
     private let onProjectLink: ((String, String?) -> Void)?
-    private let onShowProjectFiles: (() -> Void)?
     private let onEdit: ((ReaderEditTarget) -> Void)?
     private let inlineEdits: ReaderInlineEditSession?
     private let offersSampleCopy: Bool
@@ -127,7 +105,6 @@ struct LocalBookReader: NSViewRepresentable {
     init(directory: URL, actions: ReaderActions, position: ReadingPosition? = nil, searchRequest: FolderSearchRequest? = nil,
          notes: [ReaderNote]? = nil,
          onProjectLink: ((String, String?) -> Void)? = nil,
-         onShowProjectFiles: (() -> Void)? = nil,
          onEdit: ((ReaderEditTarget) -> Void)? = nil,
          inlineEdits: ReaderInlineEditSession? = nil,
          offersSampleCopy: Bool = false,
@@ -138,7 +115,6 @@ struct LocalBookReader: NSViewRepresentable {
         self.searchRequest = searchRequest
         self.notes = notes
         self.onProjectLink = onProjectLink
-        self.onShowProjectFiles = onShowProjectFiles
         self.onEdit = onEdit
         self.inlineEdits = inlineEdits
         self.offersSampleCopy = offersSampleCopy
@@ -148,8 +124,7 @@ struct LocalBookReader: NSViewRepresentable {
     func makeCoordinator() -> Navigation {
         Navigation(directory: directory, appearance: appearance, accent: accent,
                    actions: actions, searchRequest: searchRequest, notes: notes,
-                   onProjectLink: onProjectLink, onShowProjectFiles: onShowProjectFiles,
-                   onEdit: onEdit, inlineEdits: inlineEdits,
+                   onProjectLink: onProjectLink, onEdit: onEdit, inlineEdits: inlineEdits,
                    offersSampleCopy: offersSampleCopy, onPositionChange: onPositionChange)
     }
 
@@ -158,8 +133,10 @@ struct LocalBookReader: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
                                                                     name: "mdpressSearchIndex")
-        configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page,
-                                                                    name: ReaderActions.contentsMessage)
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "document.documentElement.setAttribute('data-native-sidebar', '')",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: ReaderPositionBridge.world
+        ))
         configuration.userContentController.addUserScript(ReaderPositionBridge.script)
         if inlineEdits != nil, let editor = ReaderInlineEditBridge.bundledEditor {
             configuration.userContentController.addUserScript(editor)
@@ -180,7 +157,6 @@ struct LocalBookReader: NSViewRepresentable {
         let controller = view.configuration.userContentController
         controller.removeScriptMessageHandler(forName: ReaderPositionBridge.messageName, contentWorld: ReaderPositionBridge.world)
         controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
-        controller.removeScriptMessageHandler(forName: ReaderActions.contentsMessage, contentWorld: .page)
         coordinator.detach(from: view)
     }
 
@@ -199,7 +175,6 @@ struct LocalBookReader: NSViewRepresentable {
         private var typography: ReaderTypography?
         private weak var actions: ReaderActions?
         private let onProjectLink: ((String, String?) -> Void)?
-        private let onShowProjectFiles: (() -> Void)?
         private let onEdit: ((ReaderEditTarget) -> Void)?
         private let inlineEdits: ReaderInlineEditSession?
         private let offersSampleCopy: Bool
@@ -222,7 +197,6 @@ struct LocalBookReader: NSViewRepresentable {
         init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
              actions: ReaderActions, searchRequest: FolderSearchRequest?, notes: [ReaderNote]?,
              onProjectLink: ((String, String?) -> Void)?,
-             onShowProjectFiles: (() -> Void)?,
              onEdit: ((ReaderEditTarget) -> Void)?,
              inlineEdits: ReaderInlineEditSession?,
              offersSampleCopy: Bool,
@@ -234,7 +208,6 @@ struct LocalBookReader: NSViewRepresentable {
             self.searchRequest = searchRequest
             self.notes = notes
             self.onProjectLink = onProjectLink
-            self.onShowProjectFiles = onShowProjectFiles
             self.onEdit = onEdit
             self.inlineEdits = inlineEdits
             self.offersSampleCopy = offersSampleCopy
@@ -469,23 +442,6 @@ struct LocalBookReader: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                    replyHandler: @escaping (Any?, String?) -> Void) {
-            if message.name == ReaderActions.contentsMessage {
-                guard message.frameInfo.isMainFrame, let page = message.frameInfo.request.url, contains(page),
-                      let actions, actions.webView === message.webView else {
-                    replyHandler(nil, "Book contents are available to the current book only")
-                    return
-                }
-                if let open = message.body as? Bool { actions.updateContents(open) }
-                if message.body as? String == "projectFiles" { onShowProjectFiles?() }
-                var sidebar: [String: Any] = ["open": actions.contentsOpen]
-                if onShowProjectFiles != nil {
-                    sidebar["label"] = words("Sidebar", "侧栏")
-                    sidebar["contents"] = words("Contents", "目录")
-                    sidebar["projectFiles"] = words("Project Files", "项目文件")
-                }
-                replyHandler(sidebar, nil)
-                return
-            }
             let index = directory.appendingPathComponent("search-index.json")
             guard message.frameInfo.isMainFrame, let page = message.frameInfo.request.url,
                   contains(page), contains(index) else {

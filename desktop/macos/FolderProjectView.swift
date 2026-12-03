@@ -11,15 +11,20 @@ struct FolderProjectView: View {
     let createMarkdown: () -> Void
     let canCreateMarkdown: Bool
     var moveFile: ((FolderProjectItem) -> Void)? = nil
-    var showBookContents: (() -> Void)? = nil
+    var showsProjectName = true
 
     @ObservedObject var state: SidebarState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
+            if showsProjectName { header }
             if let snapshot {
-                searchField
+                HStack(spacing: 3) {
+                    searchField
+                    if !showsProjectName { fileActions }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
                 if let issue {
                     status(words("Folder notice", "文件夹提示"), detail: issue, icon: "exclamationmark.circle")
                 }
@@ -33,9 +38,7 @@ struct FolderProjectView: View {
                     .padding(16)
             }
         }
-        .frame(minWidth: 180, idealWidth: 228, maxWidth: 286)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { state.reveal(selectedFile) }
         .onChange(of: selectedFile) { state.reveal($0) }
         .onChange(of: term.isEmpty) { cleared in
@@ -46,25 +49,22 @@ struct FolderProjectView: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            if let showBookContents {
-                Picker(words("Sidebar", "侧栏"), selection: Binding(get: { true }, set: { showsFiles in
-                    if !showsFiles { showBookContents() }
-                })) {
-                    Text(words("Contents", "目录")).tag(false)
-                    Text(words("Project Files", "项目文件")).tag(true)
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
+            Text(projectName)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
                 .help(projectName)
-            } else {
-                Text(projectName)
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(projectName)
-                    .accessibilityAddTraits(.isHeader)
-            }
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
+            fileActions
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 9)
+        .padding(.top, 9)
+    }
+
+    private var fileActions: some View {
+        HStack(spacing: 3) {
             Button { state.reveal(selectedFile) } label: {
                 Label(words("Reveal Current File", "定位当前文件"), systemImage: "scope")
                     .labelStyle(.iconOnly)
@@ -84,9 +84,6 @@ struct FolderProjectView: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
-        .padding(.leading, 14)
-        .padding(.trailing, 9)
-        .padding(.top, 9)
     }
 
     private var searchField: some View {
@@ -111,8 +108,6 @@ struct FolderProjectView: View {
         }
         .padding(7)
         .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
     }
 
     @ViewBuilder
