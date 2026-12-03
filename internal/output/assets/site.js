@@ -1474,6 +1474,14 @@
       activeIdx = -1;
     }
 
+    if (readingPreview) {
+      window.__mdpressFindInBook = function(toggle) {
+        if (!overlay.open) window.openSearch('');
+        else if (toggle) closeSearch();
+        else modalInput.focus();
+      };
+    }
+
     overlay.addEventListener('click', function(e) {
       const rect = overlay.getBoundingClientRect();
       if (e.target === overlay && (e.clientX < rect.left || e.clientX > rect.right)) closeSearch();

@@ -150,3 +150,34 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDesktopSearchToolbarTogglesSearch(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Reader", Language: "en-US"})
+	gen.ReadingPreview = true
+	gen.AddChapter(SiteChapter{Title: "Chapter", Filename: "chapter.html", Content: "<h1>Chapter</h1>"})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/index.html"),
+		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
+		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && !!document.querySelector('#search-overlay:modal')`),
+		chromedp.SendKeys(chromedp.CSS("#search-input"), "chapter"),
+		chromedp.Click(chromedp.CSS(".search-status")),
+		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(false)`),
+		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && document.activeElement.value === 'chapter'`),
+		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
+		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
+		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
+		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input'`),
+		chromedp.KeyEvent("\x1b"),
+		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
+	); err != nil {
+		t.Fatal(err)
+	}
+}

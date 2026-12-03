@@ -362,6 +362,11 @@ private final class Workspace: ObservableObject {
         else if canUseReader { readerActions.findInBook() }
     }
 
+    func findFromToolbar() {
+        if canUseReader { readerActions.findInBook(toggle: true) }
+        else { findInDocument() }
+    }
+
     func saveCurrentMarkdown() {
         guard canSaveCurrentMarkdown else { return }
         if readerActions.inlineEditStatus.isActive {
@@ -2434,7 +2439,7 @@ private struct WorkspaceView: View {
         }
         if workspace.canUseReader || workspace.canFindInMarkdown || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil {
             buttons.append(.init(id: .find, title: words("Find", "查找"), symbol: "magnifyingglass",
-                                 help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findInDocument))
+                                 help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findFromToolbar))
         }
         return ReaderToolbar(controls: buttons, showsTitle: !workspace.showsWindowTabs &&
                              (workspace.standalone != nil || workspace.epub != nil))

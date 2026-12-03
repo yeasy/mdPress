@@ -43,10 +43,11 @@ final class ReaderActions: ObservableObject {
                                      in: .page, completionHandler: nil)
     }
 
-    func findInBook() {
+    func findInBook(toggle: Bool = false) {
         guard let webView else { return }
         webView.window?.makeFirstResponder(webView)
-        webView.evaluateJavaScript("window.openSearch?.('')", completionHandler: nil)
+        webView.callAsyncJavaScript("window.__mdpressFindInBook?.(toggle)", arguments: ["toggle": toggle],
+                                    in: nil, in: .page, completionHandler: nil)
     }
 
     func capturePosition() async -> ReadingPosition? {
