@@ -6,9 +6,13 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.10] - 2026-12-03
+
 ### Fixed
 
 - Double-click an empty part of the macOS tab bar to open a blank tab. Right-click the bar to open a tab, or right-click a document tab to manage it.
+
+---
 
 ## [0.16.9] - 2026-12-03
 
@@ -1561,7 +1565,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.9...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.10...HEAD
+[0.16.10]: https://github.com/yeasy/mdpress/compare/v0.16.9...v0.16.10
 [0.16.9]: https://github.com/yeasy/mdpress/compare/v0.16.8...v0.16.9
 [0.16.8]: https://github.com/yeasy/mdpress/compare/v0.16.7...v0.16.8
 [0.16.7]: https://github.com/yeasy/mdpress/compare/v0.16.6...v0.16.7
