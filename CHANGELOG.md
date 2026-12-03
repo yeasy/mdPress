@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.7] - 2026-12-03
+
+### Added
+
+- Update and restart the macOS app from its update notice. Homebrew installs the new version in the background, and mdPress checks for unsaved edits before reopening.
+
+---
+
 ## [0.16.6] - 2026-12-03
 
 ### Fixed
@@ -1533,7 +1541,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.6...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.7...HEAD
+[0.16.7]: https://github.com/yeasy/mdpress/compare/v0.16.6...v0.16.7
 [0.16.6]: https://github.com/yeasy/mdpress/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/yeasy/mdpress/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/yeasy/mdpress/compare/v0.16.3...v0.16.4
