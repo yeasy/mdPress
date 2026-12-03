@@ -139,7 +139,7 @@ struct FolderTextReader: NSViewRepresentable {
     let searchRequest: FolderSearchRequest?
     let onPositionChange: (Double) -> Void
     var actions: FolderTextActions? = nil
-    private var typography = ReaderTypographyPreferences()
+    var typography = ReaderTypographyPreferences()
 
     nonisolated static func read(_ url: URL) throws -> String? {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])

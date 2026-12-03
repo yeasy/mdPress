@@ -241,7 +241,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
     let book: EPUBBook
     let actions: EPUBReaderActions
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
-    private var typography = ReaderTypographyPreferences()
+    var typography = ReaderTypographyPreferences()
 
     func makeCoordinator() -> Navigation { Navigation(book: book, actions: actions) }
 

@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-## [0.16.0] - 2026-12-02
+## [0.16.1] - 2026-12-02
 
 ### Added
 
@@ -27,6 +27,13 @@ All notable changes to this project will be documented in this file. The format 
 - Opening a file from Finder no longer creates an extra blank window. A second click on the book search button now closes the search panel.
 - Clicking blank space in the knowledge graph clears the selected concept. Dragged concepts settle back with a spring animation.
 - Keep the current passage and publishing issue in view when returning from an editing or publishing action. Repair downloads of generated websites from the workspace.
+- Build the desktop reader on the macOS CI toolchain by making reading preferences compatible with Swift's memberwise initializers.
+
+---
+
+## [0.16.0] - 2026-12-02
+
+The release run stopped after the macOS build check failed. The desktop changes shipped in v0.16.1.
 
 ---
 
@@ -1485,7 +1492,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/yeasy/mdpress/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/yeasy/mdpress/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/yeasy/mdpress/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/yeasy/mdpress/compare/v0.13.0...v0.14.0

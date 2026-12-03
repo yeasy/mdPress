@@ -806,6 +806,10 @@ struct ReaderSettings: View {
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
+    init(updates: DesktopUpdates) {
+        self.updates = updates
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             List(Pane.allCases, id: \.self, selection: paneSelection) { item in

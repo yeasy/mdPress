@@ -65,7 +65,7 @@ struct LocalHTMLReader: NSViewRepresentable {
     let actions: LocalHTMLActions
     let position: LocalHTMLPosition?
     let onPositionChange: (LocalHTMLPosition) -> Void
-    private var typography = ReaderTypographyPreferences()
+    var typography = ReaderTypographyPreferences()
 
     func makeCoordinator() -> Navigation {
         Navigation(document: document, actions: actions, position: position, onPositionChange: onPositionChange)

@@ -116,7 +116,7 @@ Site readers can bookmark chapters, annotate passages, and optionally ask a loca
 Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
 
 ```bash
-VERSION=0.16.0
+VERSION=0.16.1
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

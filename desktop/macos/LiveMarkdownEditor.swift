@@ -54,7 +54,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
-    private var typography = ReaderTypographyPreferences()
+    var typography = ReaderTypographyPreferences()
     @Environment(\.colorScheme) private var colorScheme
 
     private static let handler = "mdpressEditor"
