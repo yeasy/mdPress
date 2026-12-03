@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.9] - 2026-12-03
+
+### Added
+
+- Read two macOS document tabs side by side in a wide window. Right-click a tab to open it on the right, drag the divider to resize either pane, and exit the split while keeping both reading positions.
+
+---
+
 ## [0.16.8] - 2026-12-03
 
 ### Changed
@@ -1549,7 +1557,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.8...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.9...HEAD
+[0.16.9]: https://github.com/yeasy/mdpress/compare/v0.16.8...v0.16.9
 [0.16.8]: https://github.com/yeasy/mdpress/compare/v0.16.7...v0.16.8
 [0.16.7]: https://github.com/yeasy/mdpress/compare/v0.16.6...v0.16.7
 [0.16.6]: https://github.com/yeasy/mdpress/compare/v0.16.5...v0.16.6

@@ -1279,6 +1279,10 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.16.9 — Side-by-side document tabs
+
+Open another document tab on the right in a wide window. Each reader keeps its own scroll position, and dragging the divider changes the space each document uses.
+
 ## v0.16.8 — Prebuilt Mac desktop app
 
 Homebrew installs the universal desktop ZIP. The ZIP also supports direct installation on Apple Silicon and Intel Macs.
