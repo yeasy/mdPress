@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.6] - 2026-12-03
+
+### Fixed
+
+- Copy the macOS upgrade command with a small icon beside the command. The update notice briefly confirms a successful copy and reports a clipboard write failure.
+
+---
+
 ## [0.16.5] - 2026-12-03
 
 ### Changed
@@ -1525,7 +1533,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.5...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.6...HEAD
+[0.16.6]: https://github.com/yeasy/mdpress/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/yeasy/mdpress/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/yeasy/mdpress/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/yeasy/mdpress/compare/v0.16.2...v0.16.3

@@ -1279,6 +1279,10 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.16.6 — Copy the macOS upgrade command
+
+The update notice places a copy icon next to the Homebrew command and confirms a successful copy in place.
+
 ## v0.16.5 — A movable outline with fewer controls
 
 Drag the outline anywhere in the editor’s right margin. The panel stays where you leave it while you navigate.
