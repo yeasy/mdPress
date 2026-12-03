@@ -42,6 +42,16 @@ jobs:
         with:
           go-version: '1.26'
 
+      - name: Verify side-by-side reader panes
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderTabContextMenu,ReaderDocumentDock,ReaderSplitPosition,ReaderToolbar}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/"{ReaderTabContextMenuTests,ReaderDocumentDockTests,ReaderSplitPositionTests,ReaderSplitWorkflows}.swift \
+            -o "$RUNNER_TEMP/reader-split-workflows"
+          # AppKit native tab grouping needs an interactive desktop session.
+          "$RUNNER_TEMP/reader-split-workflows" --without-native-tabs
+
       - name: Build and verify the preview
         env:
           COMMIT: ${{ steps.source.outputs.commit }}
@@ -131,15 +141,6 @@ jobs:
           swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
             "$GITHUB_WORKSPACE/tests/macos/EPUBReaderWorkflows.swift" -o "$RUNNER_TEMP/epub-reader-workflows"
           "$RUNNER_TEMP/epub-reader-workflows" "$engine"
-
-      - name: Verify side-by-side reader panes
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderTabContextMenu,ReaderDocumentDock,ReaderSplitPosition,ReaderToolbar}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/"{ReaderTabContextMenuTests,ReaderDocumentDockTests,ReaderSplitPositionTests,ReaderSplitWorkflows}.swift \
-            -o "$RUNNER_TEMP/reader-split-workflows"
-          "$RUNNER_TEMP/reader-split-workflows"
 
       - name: Verify native reader tabs
         timeout-minutes: 2

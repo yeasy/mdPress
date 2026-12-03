@@ -6,7 +6,9 @@ struct ReaderSplitWorkflows {
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         NSWindow.allowsAutomaticWindowTabbing = false
-        verifyReaderTabContextMenu()
+        if !CommandLine.arguments.contains("--without-native-tabs") {
+            verifyReaderTabContextMenu()
+        }
         verifyReaderDocumentDock()
         verifyReaderToolbars()
         try await verifyReaderSplitPosition()
@@ -25,6 +27,8 @@ struct ReaderSplitWorkflows {
         let rightWindow = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
         leftWindow.contentView = left
         rightWindow.contentView = right
+        precondition(leftWindow.toolbar?.identifier != rightWindow.toolbar?.identifier,
+                     "Each window needs an independent toolbar configuration")
 
         for controls in [[find, exit], [find]] {
             left.configuration = ReaderToolbar(controls: controls, showsTitle: true)
