@@ -176,6 +176,7 @@ Common commands:
 	rootCmd.AddCommand(buildCmd)
 	rootCmd.AddCommand(projectGraphCmd)
 	rootCmd.AddCommand(desktopPublishCmd)
+	rootCmd.AddCommand(desktopShareSnapshotCmd)
 	rootCmd.AddCommand(desktopHeadingCmd)
 	rootCmd.AddCommand(desktopEPUBCmd)
 	rootCmd.AddCommand(serveCmd)

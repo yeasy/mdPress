@@ -188,6 +188,7 @@ private final class Workspace: ObservableObject {
     @Published var showsQuickOpen = false
     @Published var showsNotesOrganizer = false
     @Published var publishTool: PublishTool?
+    let localBookShare = LocalBookShare()
     @Published var isApplyingProjectChanges = false
     @Published private(set) var publishReturn: PublishTool?
     private(set) var lastPublishIssue: PublishIssueLocation?
@@ -235,6 +236,7 @@ private final class Workspace: ObservableObject {
     private var bookContentsNeedsRefresh = false
     private var readerChanges: AnyCancellable?
     private var epubChanges: AnyCancellable?
+    private var localShareChanges: AnyCancellable?
 
     let readerActions = ReaderActions()
     let epubActions = EPUBReaderActions()
@@ -260,6 +262,7 @@ private final class Workspace: ObservableObject {
         readerActions.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
         readerChanges = readerActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         epubChanges = epubActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        localShareChanges = localBookShare.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     var canChooseBook: Bool {
@@ -282,6 +285,13 @@ private final class Workspace: ObservableObject {
     var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
     var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true && !readerActions.inlineEditStatus.hasPending }
     var canSetUpPages: Bool { canCheckPublication && canExport && !isUsingSample && folder?.isComposingMarkdown != true }
+    var canStartLocalBookShare: Bool {
+        manuscript != nil && hasBookView && activity == nil && folder?.isOpeningBook != true &&
+            folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true && !readerActions.inlineEditStatus.hasPending
+    }
+    var canOpenLocalBookShare: Bool {
+        publishTool == nil && (localBookShare.isBusy || canChooseBook && manuscript != nil && hasBookView)
+    }
     var canOrganizeNotes: Bool {
         canSwitchProjectViews && folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true && !readerActions.inlineEditStatus.hasPending
     }
@@ -475,11 +485,22 @@ private final class Workspace: ObservableObject {
         case .check: available = canCheckPublication
         case .organize: available = canOrganizeProject
         case .pages: available = canSetUpPages
+        case .localShare: available = canOpenLocalBookShare
         }
         guard available else { return }
         publishTool = tool
         publishReturn = nil
         requestedMoveSource = nil
+    }
+
+    func startLocalBookShare(maxVisitors: Int, duration: Int) {
+        guard canStartLocalBookShare, let manuscript else { return }
+        localBookShare.start(book: manuscript, title: localShareBookTitle, engine: Self.engineURL,
+                            maxVisitors: maxVisitors, duration: duration)
+    }
+
+    var localShareBookTitle: String {
+        bookContents.flatMap { $0.title.isEmpty ? nil : $0.title } ?? manuscriptName
     }
 
     func showNotesOrganizer() {
@@ -1303,7 +1324,7 @@ private final class Workspace: ObservableObject {
         guard await self.saveCurrentPosition() else { return }
         try Task.checkCancellation()
         if manuscript != root { resetPublicationRoutes() }
-        self.clearWorkspace()
+        clearWorkspace(keepLocalShare: manuscript == root)
 
         let bookmarksRelinked = self.loadBookmarks(for: root, remember: true, relinking: recent)
         let notesRelinked = self.loadReaderNotes(for: root, remember: true, relinking: recent)
@@ -1643,7 +1664,8 @@ private final class Workspace: ObservableObject {
         canReturnToExportOptions = false
     }
 
-    private func clearWorkspace() {
+    private func clearWorkspace(keepLocalShare: Bool = false) {
+        if !keepLocalShare { localBookShare.clear() }
         cancelBookPreparation()
         resetKnowledgeMap()
         folder?.close()
@@ -2378,6 +2400,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canCheckPublication: Bool
     let canOrganizeProject: Bool
     let canSetUpPages: Bool
+    let canOpenLocalBookShare: Bool
     let canOrganizeNotes: Bool
     let recentBooks: [RecentBook]
 }
@@ -2505,6 +2528,7 @@ private struct ReaderWindowLayout<Document: View>: View {
             canCheckPublication: workspace.canCheckPublication,
             canOrganizeProject: workspace.canOrganizeProject,
             canSetUpPages: workspace.canSetUpPages,
+            canOpenLocalBookShare: workspace.canOpenLocalBookShare,
             canOrganizeNotes: workspace.canOrganizeNotes,
             recentBooks: workspace.recentBooks
         )
@@ -2559,6 +2583,17 @@ private struct WorkspaceView: View {
                workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
                 Divider()
                 notice.padding(.horizontal, 20).padding(.vertical, 13)
+            }
+            if let reading = workspace.localBookShare.reading {
+                Divider()
+                LocalBookShareBanner(reading: reading, showsDetails: { workspace.showPublishTool(.localShare) },
+                                     stop: workspace.localBookShare.stop)
+            } else if workspace.localBookShare.stoppingShare {
+                Divider()
+                ProgressView(words("Stopping the share…", "正在停止分享…"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
             }
         }
         .onChange(of: markdownAutosave) { enabled in
@@ -2656,7 +2691,10 @@ private struct WorkspaceView: View {
 
     @ViewBuilder
     private func publishPanel(_ tool: PublishTool) -> some View {
-        if let project = workspace.manuscript {
+        if tool == .localShare {
+            LocalBookShareView(share: workspace.localBookShare, title: workspace.localShareBookTitle,
+                               canStart: workspace.canStartLocalBookShare, start: workspace.startLocalBookShare)
+        } else if let project = workspace.manuscript {
             if tool == .pages {
                 GitHubPagesPublishingView(project: project, executable: workspace.engineExecutable,
                                           currentFile: workspace.pagesCurrentFile, canUseBook: workspace.hasBookView)
@@ -3207,8 +3245,11 @@ private struct ReaderCommands: Commands {
                     .disabled(menuState?.canCheckPublication != true)
                 Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
                     .disabled(menuState?.canSetUpPages != true)
+                Button(words("Share on Local Network…", "局域网阅读分享…")) { workspace.showPublishTool(.localShare) }
+                    .disabled(menuState?.canOpenLocalBookShare != true)
             }
-            .disabled(menuState?.canCheckPublication != true && menuState?.canSetUpPages != true)
+            .disabled(menuState?.canCheckPublication != true && menuState?.canSetUpPages != true &&
+                      menuState?.canOpenLocalBookShare != true)
             Menu(words("Organize", "整理")) {
                 Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
                     .disabled(menuState?.canOrganizeProject != true)

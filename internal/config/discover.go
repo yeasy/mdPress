@@ -280,7 +280,7 @@ func autoDiscover(ctx context.Context, dir string) (*BookConfig, error) {
 
 	// Zero-config projects have no `language:` to read, so classify the
 	// content instead of leaving every book on the built-in default.
-	cfg.Book.Language = detectContentLanguage(sampleChapterText(dir, cfg.Chapters))
+	cfg.Book.Language = DetectContentLanguage(sampleChapterText(dir, cfg.Chapters))
 
 	cfg.detectAuxFiles()
 
@@ -299,7 +299,7 @@ const (
 
 // sampleChapterText concatenates a bounded prefix of the first few chapters.
 // Truncation may split a UTF-8 sequence; the resulting RuneError is not a
-// letter, so it does not affect the CJK ratio detectContentLanguage computes.
+// letter, so it does not affect the CJK ratio DetectContentLanguage computes.
 func sampleChapterText(dir string, chapters []ChapterDef) string {
 	var b strings.Builder
 	for i, ch := range chapters {
@@ -569,7 +569,7 @@ func extractReadmeMetadata(ctx context.Context, path, summaryPath string) Readme
 	meta.Title = inferBookTitle(h1Title, content, filepath.Dir(path), summaryPath)
 
 	// Detect language from content.
-	meta.Language = detectContentLanguage(content)
+	meta.Language = DetectContentLanguage(content)
 
 	// Fallback author: prefer the git remote origin owner (the actual repo
 	// owner), then the first GitHub URL found in the README, then git user.name.
@@ -647,8 +647,8 @@ func TitleFromDirName(dir string) string {
 	return name
 }
 
-// detectContentLanguage detects the primary language of content by CJK character ratio.
-func detectContentLanguage(content string) string {
+// DetectContentLanguage detects the primary language of content by CJK character ratio.
+func DetectContentLanguage(content string) string {
 	if len(content) == 0 {
 		return "en-US"
 	}

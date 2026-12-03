@@ -82,6 +82,6 @@
     <true/>
   </dict>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>mdPress uses the local network to connect to the AI server you choose.</string>
+  <string>mdPress uses the local network to share a read-only copy of your book or connect to the AI server you choose.</string>
 </dict>
 </plist>

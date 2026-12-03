@@ -38,6 +38,10 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/mdPress.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/"{MacOS,Helpers,Resources/Licenses}
+share_bundle="$contents/Helpers/ReadingShare.app"
+share_executable="$share_bundle/Contents/MacOS/mdpress-share-server"
+mkdir -p "$(dirname "$share_executable")"
+cp "$desktop/ReadingShare-Info.plist" "$share_bundle/Contents/Info.plist"
 install -m 755 "$desktop/mdpress-desktop" "$contents/Resources/mdpress-desktop"
 cp "$desktop/Info.plist" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$short_version" "$contents/Info.plist"
@@ -70,16 +74,20 @@ for go_arch in "${arches[@]}"; do
     cd "$root"
     CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
       go build -trimpath -ldflags='-s -w' -o "$stage/engine-$go_arch" .
+    CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
+      go build -trimpath -ldflags='-s -w' -o "$stage/share-$go_arch" ./cmd/mdpress-share-server
   )
-  xcrun --sdk macosx swiftc -parse-as-library -O \
+  xcrun --sdk "${SDKROOT:-macosx}" swiftc -parse-as-library -O \
     -target "$swift_arch-apple-macosx$minimum_macos" "$desktop/"*.swift \
     -o "$stage/launcher-$go_arch"
 done
 if [[ ${#arches[@]} == 1 ]]; then
   mv "$stage/engine-${arches[0]}" "$contents/Helpers/mdpress"
+  mv "$stage/share-${arches[0]}" "$share_executable"
   mv "$stage/launcher-${arches[0]}" "$contents/MacOS/MDPress"
 else
   xcrun lipo -create "$stage"/engine-{arm64,amd64} -output "$contents/Helpers/mdpress"
+  xcrun lipo -create "$stage"/share-{arm64,amd64} -output "$share_executable"
   xcrun lipo -create "$stage"/launcher-{arm64,amd64} -output "$contents/MacOS/MDPress"
 fi
 
@@ -90,6 +98,7 @@ else
   signature=(--sign - --timestamp=none)
 fi
 codesign --force "${signature[@]}" "$contents/Helpers/mdpress"
+codesign --force "${signature[@]}" --entitlements "$desktop/ReadingShare.entitlements" "$share_bundle"
 codesign --force "${signature[@]}" "$bundle"
 codesign --verify --deep --strict "$bundle"
 

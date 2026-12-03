@@ -18,6 +18,8 @@ Choose **mdPress → Check for Updates…** and click **Update and Restart** whe
 
 The desktop guide covers search, highlights, bookmarks, and the knowledge graph. [English](../../docs/manual/en/guide/desktop.md) · [简体中文](../../docs/manual/zh/guide/desktop.md)
 
+Use **File → Publishing → Share on Local Network…** to share a read-only copy of a book on a trusted local network. [English](../../docs/manual/en/guide/desktop.md#share-a-book-on-your-local-network) · [简体中文](../../docs/manual/zh/guide/desktop.md#在局域网分享书稿)
+
 Instructions for opening a trusted preview on your own Mac are in the user manual. [简体中文](../../docs/manual/zh/getting-started/installation.md#macos-桌面预览版) · [English](../../docs/manual/en/getting-started/installation.md#macos-desktop-preview)
 
 ## Organize notes

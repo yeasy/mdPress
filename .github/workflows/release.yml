@@ -79,12 +79,13 @@ jobs:
           engine="$app/Contents/Helpers/mdpress"
           codesign --verify --deep --strict "$app"
           test -x "$app/Contents/Resources/mdpress-desktop"
-          for executable in "$app/Contents/MacOS/MDPress" "$engine"; do
+          for executable in "$app/Contents/MacOS/MDPress" "$engine" "$app/Contents/Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server"; do
             lipo "$executable" -verify_arch arm64
             lipo "$executable" -verify_arch x86_64
           done
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
           "$engine" version --json | jq -e --arg version "$version" '.version == $version'
+          python3 tests/macos/reading_share_package.py "$app"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

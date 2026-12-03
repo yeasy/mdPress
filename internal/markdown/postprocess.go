@@ -36,8 +36,14 @@ var alertPattern = regexp.MustCompile(
 
 // postProcess applies all post-processing transforms to goldmark-rendered HTML.
 func postProcess(html string) string {
+	return postProcessWithDiagrams(html, true)
+}
+
+func postProcessWithDiagrams(html string, renderDiagrams bool) string {
 	html = processAlerts(html)
-	html = processMermaid(html)
+	if renderDiagrams {
+		html = processMermaid(html)
+	}
 	html = stripChromaPreStyle(html)
 	html = addLazyLoading(html)
 	html = processCaptions(html)

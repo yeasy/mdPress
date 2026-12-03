@@ -21,7 +21,7 @@ var siteKaTeXDir = path.Join(siteAssetDir, "katex-"+katex.Version)
 // book has any, writes the KaTeX stylesheet and the fonts the formulas use
 // into the site. It returns the stylesheet's site-root-relative path, or ""
 // for a book without math.
-func renderSiteMath(pages []SiteChapter, outputDir string) (string, error) {
+func renderSiteMath(pages []SiteChapter, outputDir string, readingShare bool) (string, error) {
 	var markup strings.Builder
 	for i := range pages {
 		if !strings.Contains(pages[i].Content, `class="math math-`) {
@@ -43,8 +43,26 @@ func renderSiteMath(pages []SiteChapter, outputDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("package KaTeX for the site: %w", err)
 	}
+	var license []byte
+	if readingShare {
+		for _, file := range files {
+			if file.Path == "LICENSE" {
+				license = file.Data
+				break
+			}
+		}
+	}
 	stylesheet := ""
 	for _, f := range files {
+		if readingShare {
+			switch f.Path {
+			case "LICENSE":
+				continue
+			case "katex.min.css":
+				comment := "/*!\n" + strings.ReplaceAll(string(license), "*/", "* /") + "\n*/\n"
+				f.Data = append([]byte(comment), f.Data...)
+			}
+		}
 		rel := path.Join(siteKaTeXDir, f.Path)
 		dest := filepath.Join(outputDir, filepath.FromSlash(rel))
 		if err := utils.EnsureDir(filepath.Dir(dest)); err != nil {

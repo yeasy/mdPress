@@ -35,16 +35,22 @@ type ParserOption func(*Parser)
 
 // Parser is the Markdown parser.
 type Parser struct {
-	md           goldmark.Markdown
-	codeTheme    string
-	allowHTML    bool
-	wikiLinks    bool
-	readerRanges bool
+	md             goldmark.Markdown
+	codeTheme      string
+	allowHTML      bool
+	wikiLinks      bool
+	readerRanges   bool
+	diagramsAsCode bool
 }
 
 // WithReaderEditRanges records exact positions of plain text in desktop reading previews.
 func WithReaderEditRanges() ParserOption {
 	return func(p *Parser) { p.readerRanges = true }
+}
+
+// WithDiagramsAsCode keeps diagrams as source text for network-independent reading.
+func WithDiagramsAsCode() ParserOption {
+	return func(p *Parser) { p.diagramsAsCode = true }
 }
 
 // NewParser creates and returns a new Markdown parser instance.
@@ -183,7 +189,12 @@ func (p *Parser) ParseWithDiagnostics(source []byte) (string, []HeadingInfo, []D
 	}
 
 	// Post-process: GFM Alerts, Mermaid code blocks, etc.
-	htmlResult := postProcess(buf.String())
+	var htmlResult string
+	if p.diagramsAsCode {
+		htmlResult = postProcessWithDiagrams(buf.String(), false)
+	} else {
+		htmlResult = postProcess(buf.String())
+	}
 
 	// Restore math placeholders to KaTeX-recognizable HTML span elements.
 	htmlResult = mathProc.postprocess(htmlResult)

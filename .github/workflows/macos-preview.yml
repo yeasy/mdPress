@@ -66,7 +66,7 @@ jobs:
             test -s "$editor/$resource"
           done
           test -s "$app/Contents/Resources/Licenses/LivePreview.txt"
-          for executable in "$app/Contents/MacOS/MDPress" "$engine"; do
+          for executable in "$app/Contents/MacOS/MDPress" "$engine" "$app/Contents/Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server"; do
             lipo "$executable" -verify_arch x86_64
             lipo "$executable" -verify_arch arm64
           done
@@ -77,6 +77,7 @@ jobs:
           "$engine" build "$verified/Sample Book" --format site --output "$verified/Reader" --quiet --no-plugins --reading-preview
           test -s "$verified/Reader/index.html"
           test -s "$verified/Reader/preface.html"
+          python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
 
           swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
             "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"

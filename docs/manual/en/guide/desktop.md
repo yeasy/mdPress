@@ -33,6 +33,12 @@ To check the whole project in advance, open **File → Publish Check**. Use **Or
 
 **File → Publish with GitHub Pages…** lets you review the repository, deployment branch, sources, and proposed workflow before writing it locally. Commit and push the reviewed files, then choose GitHub Actions in Pages settings. Deployment is manual by default. Whole-book workflows skip the app's working notes folders. To publish a working note on its own, open it and select it as the source in the wizard.
 
+## Share a book on your local network
+
+Open a manuscript with an explicit chapter list and choose **File → Publishing → Share on Local Network…**. Start sharing and copy the link for readers on your trusted local network. The link shows a read-only copy of the saved chapters. The defaults are five simultaneous visitors and two hours.
+
+The book window shows the visitor count while sharing is on. A visitor's place is released when their last reading page closes, or after one minute in the background. Choose **Stop Sharing** to end access immediately. Closing the book, quitting mdPress, changing networks, or reaching the time limit also ends the share.
+
 ## Find a passage or take notes
 
 - **Find a file or passage.** Use the toolbar magnifying glass or ⌘F to find text in a book or document. Click the magnifying glass again or press Esc to close book search. Open **Quick Open** (⌘P) to search by file, chapter, or text. For a CSV or TSV file, a text result opens the matching cell's source text. Use **Open in Default App** for a spreadsheet view.
