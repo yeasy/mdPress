@@ -52,15 +52,16 @@ Open `my-book/my-book.html` in a browser. You can edit the Markdown files in `my
 
 ```bash
 # Desktop app
-brew install --formula yeasy/tap/mdpress
-mdpress-desktop
+brew install --cask yeasy/tap/mdpress-desktop
 
 # Command-line tool
 brew install --cask yeasy/tap/mdpress-cli
 mdpress-cli --version
 ```
 
-The desktop app requires macOS 13 or later and the Xcode Command Line Tools. Homebrew verifies the release source archive, installs Go for the build, and compiles the app on your Mac. Run `mdpress-desktop` to open a window, or `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` to reveal the app in Finder. Both packages can be installed together. The CLI also provides the `mdpress` command for existing scripts.
+The desktop app requires macOS 13 or later, Homebrew 7 or later, and the Xcode Command Line Tools. Homebrew verifies the release source archive, installs Go for the build, and compiles the app on your Mac. Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal. The Finder entry follows the Homebrew-managed app when you upgrade it. If you already installed the desktop formula, install the cask to add the Finder entry. If `mdPress.app` is already in Applications, move that item to another folder before running the install command.
+
+You can install the CLI alongside the desktop app. The CLI also provides the `mdpress` command for existing scripts.
 
 If you installed the CLI under its previous Homebrew name, run `brew update` followed by `brew upgrade --cask yeasy/tap/mdpress-cli`.
 

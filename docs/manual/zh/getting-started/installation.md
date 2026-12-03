@@ -52,15 +52,16 @@
 
 ```bash
 # 桌面应用
-brew install --formula yeasy/tap/mdpress
-mdpress-desktop
+brew install --cask yeasy/tap/mdpress-desktop
 
 # 命令行工具
 brew install --cask yeasy/tap/mdpress-cli
 mdpress-cli --version
 ```
 
-桌面版需要 macOS 13 或更高版本和 Xcode 命令行工具。Homebrew 会下载并校验正式版本的源码，安装构建所需的 Go，然后在本机编译应用。运行 `mdpress-desktop` 打开窗口；运行 `open -R "$(brew --prefix yeasy/tap/mdpress)/mdPress.app"` 可在访达中找到应用。两个包可以同时安装。命令行版同时提供 `mdpress-cli` 和 `mdpress`，已有脚本可以继续使用原命令。
+桌面版需要 macOS 13 或更高版本、Homebrew 7 或更高版本，以及 Xcode 命令行工具。Homebrew 会下载并校验正式版本的源码，安装构建所需的 Go，然后在本机编译应用。在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。升级后，访达中的入口会指向新版本。已经安装桌面版 Formula 的用户可以运行上面的 Cask 安装命令来添加访达入口。如果「应用程序」中已有 `mdPress.app`，请先将该项目移到其他文件夹。
+
+桌面版可以和命令行版同时安装。命令行版提供 `mdpress-cli` 和 `mdpress` 两个命令，已有脚本可以继续使用原命令。
 
 如果以前通过 Homebrew 安装过旧包名的命令行版，先运行 `brew update`，再运行 `brew upgrade --cask yeasy/tap/mdpress-cli`。
 

@@ -158,7 +158,7 @@ jobs:
           sudo dpkg -i published/mdpress_*_linux_amd64.deb
           ./scripts/verify-release-version.sh "${GITHUB_REF_NAME#v}" "$(command -v mdpress)"
 
-      - name: Publish the macOS desktop source formula
+      - name: Publish the macOS desktop formula and cask
         if: ${{ !contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
@@ -172,17 +172,21 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir published
           digest="$(sha256sum "published/$archive" | cut -d' ' -f1)"
           grep -Fx "$digest  $archive" published/checksums.txt
-          formula="mdpress.rb"
-          sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$digest/g" \
-            packaging/homebrew/mdpress.rb.in > "$RUNNER_TEMP/$formula"
-          directory="repos/yeasy/homebrew-tap/contents/Formula"
-          previous="$(gh api "$directory" --jq '.[] | select(.name == "mdpress.rb") | .sha')"
-          [[ "$previous" != "$(git hash-object "$RUNNER_TEMP/$formula")" ]] || exit 0
-          args=()
-          if [[ -n "$previous" ]]; then args+=(-f "sha=$previous"); fi
-          gh api --method PUT "$directory/$formula" "${args[@]}" \
-            -f "message=Update mdPress desktop app to $version" \
-            -f "content=$(base64 -w0 "$RUNNER_TEMP/$formula")" --silent
+          publish_package() {
+            local folder="$1" file="$2" directory previous
+            sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$digest/g" \
+              "packaging/homebrew/$file.in" > "$RUNNER_TEMP/$file"
+            directory="repos/yeasy/homebrew-tap/contents/$folder"
+            previous="$(gh api "$directory" --jq ".[] | select(.name == \"$file\") | .sha")"
+            [[ "$previous" != "$(git hash-object "$RUNNER_TEMP/$file")" ]] || return 0
+            local -a args=(--method PUT "$directory/$file")
+            if [[ -n "$previous" ]]; then args+=(-f "sha=$previous"); fi
+            gh api "${args[@]}" \
+              -f "message=Update mdPress desktop app to $version" \
+              -f "content=$(base64 -w0 "$RUNNER_TEMP/$file")" --silent
+          }
+          publish_package Formula mdpress.rb
+          publish_package Casks mdpress-desktop.rb
 
   docker:
     runs-on: ubuntu-latest

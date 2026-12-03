@@ -14,12 +14,13 @@ Use the Mac app to read and edit a book in place, or build a searchable website,
 
 ## Use the Mac app
 
-On macOS 13 or later, install the desktop app with Homebrew and the Xcode Command Line Tools.
+On macOS 13 or later, install the desktop app with Homebrew 7 or later and the Xcode Command Line Tools.
 
 ```sh
-brew install --formula yeasy/tap/mdpress
-mdpress-desktop
+brew install --cask yeasy/tap/mdpress-desktop
 ```
+
+Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal.
 
 1. **Open a book.** Choose **File → Create from Sample…** or press ⌘O to open a Markdown file or book folder. Other documents open as tabs in the same window.
 2. **Read and edit in place.** Open the table of contents to jump to a section. Click text in your own Markdown to edit it. Changes are saved automatically by default.
