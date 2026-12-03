@@ -81,7 +81,7 @@ Use the CLI for batch builds and automated publishing on macOS, Windows, or Linu
 Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
 
 ```bash
-VERSION=0.16.4
+VERSION=0.16.5
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

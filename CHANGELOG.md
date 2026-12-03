@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.16.5] - 2026-12-03
+
+### Changed
+
+- Drag the macOS outline in any direction within the space to the right of the editor. It stays where you drop it and remains open as you jump between headings. The panel now uses a quiet Outline label and a neutral highlight for the current heading.
+
+---
+
 ## [0.16.4] - 2026-12-03
 
 ### Changed
@@ -1517,7 +1525,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.4...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.5...HEAD
+[0.16.5]: https://github.com/yeasy/mdpress/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/yeasy/mdpress/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/yeasy/mdpress/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/yeasy/mdpress/compare/v0.16.1...v0.16.2
