@@ -16,7 +16,7 @@ On a wide window, right-click a document tab at the top of the window and choose
 
 ## Edit and save a chapter
 
-Click a sentence in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
+Click the text in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. With automatic saving on, clicking a page margin or the blank area after a short line saves and closes the inline editor. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
 
 In a Markdown file with headings, **Outline** opens in the space to the right when the window is wide enough. Drag the header anywhere in that space. The outline stays where you leave it as you jump between headings. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline.
 

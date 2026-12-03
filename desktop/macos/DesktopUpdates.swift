@@ -173,7 +173,7 @@ final class DesktopUpdates: ObservableObject {
             do {
                 let update = try await installUpdate(version)
                 self?.notice = .ready(update)
-                self?.restart(quit)
+                if !update.mayRequireLaunchApproval { self?.restart(quit) }
             } catch {
                 Self.logger.error("Homebrew update failed: \(error.localizedDescription, privacy: .private)")
                 self?.notice = .installFailed(version)

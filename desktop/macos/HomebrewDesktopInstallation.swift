@@ -1,10 +1,19 @@
+import Darwin
 import Foundation
 import OSLog
+import Security
 
 struct HomebrewDesktopInstallation {
     struct Update: Equatable {
         let version: DesktopUpdateVersion
         let bundleURL: URL
+        let mayRequireLaunchApproval: Bool
+
+        init(version: DesktopUpdateVersion, bundleURL: URL, mayRequireLaunchApproval: Bool = false) {
+            self.version = version
+            self.bundleURL = bundleURL
+            self.mayRequireLaunchApproval = mayRequireLaunchApproval
+        }
     }
 
     enum UpgradeError: Error {
@@ -85,7 +94,21 @@ struct HomebrewDesktopInstallation {
         guard executable.deletingLastPathComponent().path == executables.path,
               FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
 
-        return update
+        return Update(version: update.version, bundleURL: update.bundleURL,
+                      mayRequireLaunchApproval: Self.mayRequireLaunchApproval(at: update.bundleURL))
+    }
+
+    private static func mayRequireLaunchApproval(at bundleURL: URL) -> Bool {
+        let quarantined = bundleURL.path.withCString { getxattr($0, "com.apple.quarantine", nil, 0, 0, 0) > 0 }
+        guard quarantined else { return false }
+
+        // A quarantined ad-hoc signature can prompt Gatekeeper when Launch Services opens the update.
+        var code: SecStaticCode?
+        var signingInfo: CFDictionary?
+        guard SecStaticCodeCreateWithPath(bundleURL as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &signingInfo) == errSecSuccess,
+              let flags = (signingInfo as? [String: Any])?[kSecCodeInfoFlags as String] as? NSNumber else { return true }
+        return SecCodeSignatureFlags(rawValue: flags.uint32Value).contains(.adhoc)
     }
 
     private var brew: URL { prefix.appendingPathComponent("bin/brew") }

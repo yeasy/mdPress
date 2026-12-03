@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-03
+
+### Fixed
+
+- In the Mac reader, clicking either page margin or the end of a short visual line saves and closes the inline editor when automatic saving is on. Blank space next to text stays in reading mode.
+- Show restart instructions after installing a Mac update that may require approval in macOS Privacy & Security.
+
+---
+
 ## [0.17.0] - 2026-12-03
 
 ### Added
@@ -1573,7 +1582,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/yeasy/mdpress/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/yeasy/mdpress/compare/v0.16.10...v0.17.0
 [0.16.10]: https://github.com/yeasy/mdpress/compare/v0.16.9...v0.16.10
 [0.16.9]: https://github.com/yeasy/mdpress/compare/v0.16.8...v0.16.9

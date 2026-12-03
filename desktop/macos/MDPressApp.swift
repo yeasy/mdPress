@@ -3083,7 +3083,15 @@ private struct DesktopUpdateBanner: View {
                     }
                     Button(words("Retry", "重试"), action: install)
                 case let .ready(update):
-                    Text(words("mdPress \(update.version) is installed.", "mdPress \(update.version) 已安装。"))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(words("mdPress \(update.version) is installed.", "mdPress \(update.version) 已安装。"))
+                        if update.mayRequireLaunchApproval {
+                            Text(words("If macOS can’t verify the new version after restart, open System Settings → Privacy & Security and choose Open Anyway.",
+                                       "重启后，如果 macOS 提示无法验证新版，请在「系统设置 → 隐私与安全性」中点击「仍要打开」。"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Button(words("Restart", "重启"), action: restart)
                 case .restartFailed:
                     Text(words("Update installed. Couldn’t restart mdPress.", "新版本已安装，但未能重启 mdPress。"))

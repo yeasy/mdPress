@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 func verifyHomebrewUpgrade() async throws {
@@ -27,10 +28,21 @@ func verifyHomebrewUpgrade() async throws {
     let update = try await installation.upgrade(toAtLeast: announced)
     precondition(update.version == newer)
     precondition(update.bundleURL.path == normal.app.resolvingSymlinksInPath().path)
+    precondition(!update.mayRequireLaunchApproval, "An unquarantined update should relaunch automatically")
     let successfulCommands = try normal.invocations()
     precondition(successfulCommands == ["update", "upgrade --cask --no-quit yeasy/tap/mdpress-desktop"])
     let alreadyInstalled = try await installation.upgrade(toAtLeast: announced)
     precondition(alreadyInstalled == update)
+    let quarantineRecord = Array("0081;648F76FD;Homebrew Cask;".utf8)
+    let quarantineStatus = normal.app.path.withCString { path in
+        quarantineRecord.withUnsafeBytes {
+            setxattr(path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0)
+        }
+    }
+    precondition(quarantineStatus == 0)
+    let quarantinedUpdate = try await installation.upgrade(toAtLeast: announced)
+    precondition(quarantinedUpdate.mayRequireLaunchApproval, "A quarantined replacement without an identified signer should wait for confirmation")
+
     let repeatedCommands = try normal.invocations()
     precondition(repeatedCommands == successfulCommands, "An already installed update should just restart")
 

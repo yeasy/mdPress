@@ -1280,6 +1280,10 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.17.1 — Inline editing and update confirmation
+
+Save and exit inline edits by clicking a page margin or a blank line ending. See macOS launch approval instructions before restarting a prebuilt update that may need them.
+
 ## v0.17.0 — Read-only sharing on a local network
 
 Share a saved book from the Mac app using an expiring link with a visitor limit. The book window shows the visitor count and lets you stop sharing at any time.

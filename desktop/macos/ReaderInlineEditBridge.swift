@@ -35,7 +35,49 @@ enum ReaderInlineEditBridge {
 
             function send(action, field = editor) {
                 if (!field || field.composing) return;
+                if (action === "done") {
+                    if (field.finishing) return;
+                    field.finishing = true;
+                }
                 post({ inlineEvent: { token: field.token, action, value: field.value() } });
+            }
+
+            function besideVisualLine(line, x, y) {
+                const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                const range = document.createRange();
+                let left = Infinity;
+                let right = -Infinity;
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    const start = node.length - node.data.trimStart().length;
+                    const end = node.data.trimEnd().length;
+                    if (start >= end) continue;
+                    range.setStart(node, start);
+                    range.setEnd(node, end);
+                    for (const rect of range.getClientRects()) {
+                        if (rect.width <= 0 || y < rect.top || y > rect.bottom) continue;
+                        left = Math.min(left, rect.left);
+                        right = Math.max(right, rect.right);
+                    }
+                }
+                return left <= right && (x < left || x > right);
+            }
+
+            function finishAtBlankSpace(event) {
+                if (!editor || !settings.autosave || editor.failed || !event.isTrusted || event.defaultPrevented ||
+                    event.button !== 0 || event.detail !== 1 || event.metaKey || event.ctrlKey || event.shiftKey ||
+                    event.altKey || window.getSelection()?.isCollapsed === false) return;
+                const line = event.target.closest?.(".cm-line");
+                if (line && editor.text.contains(line)) {
+                    if (besideVisualLine(line, event.clientX, event.clientY)) send("done");
+                    return;
+                }
+                const page = editor.block.closest("#main-content");
+                if (!page || (event.target !== page && event.target !== page.parentElement)) return;
+                const { left, right } = page.getBoundingClientRect();
+                const style = getComputedStyle(page);
+                const textLeft = left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+                const textRight = right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+                if (event.clientX < textLeft || event.clientX > textRight) send("done");
             }
 
             function dismissNotice() {
@@ -345,6 +387,7 @@ enum ReaderInlineEditBridge {
                     editor.status.textContent = message;
                     editor.fallback.hidden = !failed;
                     editor.failed = failed;
+                    if (failed) editor.finishing = false;
                     updateControls();
                     return true;
                 }
@@ -364,6 +407,7 @@ enum ReaderInlineEditBridge {
             };
             window.addEventListener("scroll", handleViewportChange, { passive: true });
             window.addEventListener("resize", handleViewportChange);
+            document.addEventListener("click", finishAtBlankSpace);
             document.addEventListener("keydown", event => {
                 if (event.key === "Escape" && notice) dismissNotice();
             });

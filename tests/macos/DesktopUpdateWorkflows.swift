@@ -9,7 +9,8 @@ struct DesktopUpdateWorkflows {
         try verifyVersions()
         verifyCopyFeedback()
         try await verifyChecks()
-        try await verifyInstallationAndRestart()
+        try await verifyInstallationAndRestart(mayRequireLaunchApproval: false)
+        try await verifyInstallationAndRestart(mayRequireLaunchApproval: true)
         try await verifyHomebrewUpgrade()
     }
 
@@ -52,7 +53,7 @@ struct DesktopUpdateWorkflows {
     }
 
     @MainActor
-    private static func verifyInstallationAndRestart() async throws {
+    private static func verifyInstallationAndRestart(mayRequireLaunchApproval: Bool) async throws {
         let suite = "mdpress-install-fixtures-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -60,7 +61,8 @@ struct DesktopUpdateWorkflows {
         let upgrade = UpgradeFeed()
         let updates = DesktopUpdates(installedVersion: DesktopUpdateVersion("1.0.0"), defaults: defaults,
                                      installUpdate: upgrade.install, fetchVersion: { available })
-        let installed = HomebrewDesktopInstallation.Update(version: available, bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"))
+        let installed = HomebrewDesktopInstallation.Update(version: available, bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"),
+                                                           mayRequireLaunchApproval: mayRequireLaunchApproval)
         var quits = 0
         var scheduled: [URL] = []
         let quit = { quits += 1 }
@@ -82,6 +84,11 @@ struct DesktopUpdateWorkflows {
         try await waitUntil { upgrade.requests.count == 2 }
         upgrade.finish(.success(installed))
         try await waitUntil { updates.notice == .ready(installed) }
+        if mayRequireLaunchApproval {
+            precondition(quits == 0 && updates.scheduleRelaunchIfRequested(using: schedule) && scheduled.isEmpty,
+                         "A quarantined update must stay installed and wait for the user to choose Restart")
+            updates.restart(quit)
+        }
         precondition(quits == 1 && scheduled.isEmpty)
 
         updates.cancelRestart()

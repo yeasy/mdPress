@@ -75,7 +75,7 @@ Current builds use an ad-hoc signature and are distributed without Apple notariz
 
 Choose **mdPress → Check for Updates…** to check for a new version at any time. By default, mdPress checks once a day while the app is open and shows an in-app notice when a new version is available. You can turn off **Automatically Check for Updates** under **mdPress → Settings… → General**.
 
-When you see a new version, click **Update and Restart**. Homebrew installs the prebuilt update in the background while you work. Once the new version is installed, mdPress checks for unsaved changes before reopening. If you cancel quitting, the update waits for you to click **Restart**.
+When you see a new version, click **Update and Restart**. Homebrew installs the prebuilt update in the background while you work. If the new app may need macOS approval, mdPress shows the steps and waits for you to click **Restart**. mdPress checks for unsaved changes before reopening. If you cancel quitting, you can click **Restart** later.
 
 You can also quit mdPress and update from Terminal.
 
