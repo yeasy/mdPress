@@ -69,6 +69,26 @@ enum HomebrewDesktopUpdate {
 }
 
 @MainActor
+final class DesktopUpdateCommandCopy: ObservableObject {
+    enum Feedback: Equatable { case copied, failed }
+
+    @Published private(set) var feedback: Feedback?
+    private var dismissal: Task<Void, Never>?
+
+    deinit { dismissal?.cancel() }
+
+    func copy(using write: (String) -> Bool) {
+        dismissal?.cancel()
+        feedback = write(HomebrewDesktopUpdate.command) ? .copied : .failed
+        dismissal = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.feedback = nil
+        }
+    }
+}
+
+@MainActor
 final class DesktopUpdates: ObservableObject {
     enum Notice: Equatable {
         case checking, current, available(DesktopUpdateVersion), unavailable

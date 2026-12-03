@@ -2782,18 +2782,10 @@ private struct DesktopUpdateBanner: View {
                                    "保存并退出 mdPress，然后在终端运行升级命令。"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(HomebrewDesktopUpdate.command)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
+                        DesktopUpdateCommandRow()
                     }
                 }
                 Spacer(minLength: 0)
-                if case .available = notice {
-                    Button(words("Copy Homebrew Command", "复制 Homebrew 命令")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(HomebrewDesktopUpdate.command, forType: .string)
-                    }
-                }
                 if notice != .checking {
                     Button(action: updates.dismissNotice) {
                         Image(systemName: "xmark")
@@ -2804,6 +2796,49 @@ private struct DesktopUpdateBanner: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
+        }
+    }
+}
+
+private struct DesktopUpdateCommandRow: View {
+    @StateObject private var copy = DesktopUpdateCommandCopy()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(HomebrewDesktopUpdate.command)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+            Button {
+                copy.copy { command in
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    return pasteboard.setString(command, forType: .string)
+                }
+            } label: {
+                Image(systemName: copy.feedback == .copied ? "checkmark" : "doc.on.doc")
+                    .font(.caption)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(words("Copy upgrade command", "复制升级命令"))
+            .accessibilityValue(feedbackText ?? "")
+            .help(words("Copy upgrade command", "复制升级命令"))
+            if let feedbackText {
+                Text(feedbackText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var feedbackText: String? {
+        switch copy.feedback {
+        case .copied: words("Copied", "已复制")
+        case .failed: words("Copy failed", "复制失败")
+        case nil: nil
         }
     }
 }

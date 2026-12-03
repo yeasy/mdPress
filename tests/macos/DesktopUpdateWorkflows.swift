@@ -7,6 +7,7 @@ struct DesktopUpdateWorkflows {
     static func main() async throws {
         try verifyVersions()
         try verifyInstallChannel()
+        verifyCopyFeedback()
         try await verifyChecks()
     }
 
@@ -56,6 +57,21 @@ struct DesktopUpdateWorkflows {
         let copy = root.appendingPathComponent("mdPress.app")
         try files.copyItem(at: bundle, to: copy)
         precondition(!HomebrewDesktopUpdate.manages(copy), "An unmanaged copy was accepted")
+    }
+
+    @MainActor
+    private static func verifyCopyFeedback() {
+        let copy = DesktopUpdateCommandCopy()
+        precondition(copy.feedback == nil)
+        copy.copy { command in
+            precondition(command == HomebrewDesktopUpdate.command)
+            return true
+        }
+        precondition(copy.feedback == .copied, "A successful copy should show confirmation")
+        copy.copy { _ in false }
+        precondition(copy.feedback == .failed, "A failed write should not report a successful copy")
+        copy.copy { _ in true }
+        precondition(copy.feedback == .copied, "A failed copy should be retryable")
     }
 
     @MainActor
