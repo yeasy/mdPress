@@ -42,7 +42,7 @@ body {
 .cm-editor .cm-scroller { overscroll-behavior: contain; }
 .cm-editor .cm-content {
   box-sizing: border-box;
-  flex: 0 1 50rem;
+  flex: 0 1 clamp(50rem, calc(100% - 9rem), 76rem);
   min-width: 0;
   margin-inline: auto;
   padding: 2.25rem clamp(1.25rem, 5vw, 3rem) 5rem;

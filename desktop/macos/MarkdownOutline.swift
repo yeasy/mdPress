@@ -46,7 +46,7 @@ struct MarkdownOutlinePlacement {
         let minimumEditorWidth: CGFloat = 460
         let minimumGutter = cardWidth + 2 * inset
         guard width >= minimumEditorWidth + minimumGutter else { return 0 }
-        return max(minimumGutter, floor(width * 0.30))
+        return min(320, max(minimumGutter, floor(width * 0.30)))
     }
 
     let width: CGFloat
@@ -82,13 +82,45 @@ struct MarkdownOutlinePlacement {
     }
 }
 
+@MainActor
+final class MarkdownOutlineDrag: ObservableObject {
+    @Published private(set) var position: CGSize?
+    private var start: CGSize?
+
+    func move(_ translation: CGSize, from saved: CGSize, in placement: MarkdownOutlinePlacement) {
+        let origin = start ?? position ?? saved
+        start = origin
+        position = placement.position(after: translation, from: origin)
+    }
+
+    func finish(_ translation: CGSize, from saved: CGSize, in placement: MarkdownOutlinePlacement) -> CGSize? {
+        guard let start else { return nil }
+        let final = placement.position(after: translation, from: start)
+        self.start = nil
+        // Keep the dropped frame until both stored axes have caught up.
+        position = final == saved ? nil : final
+        return final
+    }
+
+    func didSave(_ saved: CGSize) {
+        if start == nil, position == saved { position = nil }
+    }
+
+    func cancel() {
+        guard start != nil else { return }
+        start = nil
+        position = nil
+    }
+}
+
 struct MarkdownOutlineView: View {
     let outline: MarkdownOutline
     let gutter: CGFloat
     @Binding var rightOffset: Double
     @Binding var topOffset: Double
     let jump: (MarkdownOutline.Heading) -> Void
-    @GestureState private var translation: CGSize = .zero
+    @StateObject private var drag = MarkdownOutlineDrag()
+    @GestureState private var gestureActive = false
     @Namespace private var dragSpace
 
     private var position: CGSize { CGSize(width: rightOffset, height: topOffset) }
@@ -96,7 +128,7 @@ struct MarkdownOutlineView: View {
     var body: some View {
         GeometryReader { geometry in
             let placement = MarkdownOutlinePlacement(size: geometry.size, gutter: gutter, headingCount: outline.headings.count)
-            let offset = gutter > 0 ? placement.position(after: translation, from: position) : .zero
+            let offset = gutter > 0 ? drag.position ?? position : .zero
             let shape = RoundedRectangle(cornerRadius: 10)
             VStack(alignment: .leading, spacing: 0) {
                 header(placement)
@@ -112,6 +144,11 @@ struct MarkdownOutlineView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
         .coordinateSpace(name: dragSpace)
+        .onChange(of: position) { drag.didSave($0) }
+        .onChange(of: gestureActive) { active in
+            // Let onEnded commit the drop before treating the gesture reset as a cancellation.
+            if !active { DispatchQueue.main.async { drag.cancel() } }
+        }
     }
 
     private func header(_ placement: MarkdownOutlinePlacement) -> some View {
@@ -125,9 +162,10 @@ struct MarkdownOutlineView: View {
             .frame(height: 26)
             .contentShape(Rectangle())
             .gesture(DragGesture(coordinateSpace: .named(dragSpace))
-                .updating($translation) { value, offset, _ in offset = value.translation }
-                .onEnded { value in
-                    let moved = placement.position(after: value.translation, from: position)
+                .updating($gestureActive) { _, active, _ in active = true }
+                .onChanged { drag.move($0.translation, from: position, in: placement) }
+                .onEnded {
+                    guard let moved = drag.finish($0.translation, from: position, in: placement) else { return }
                     rightOffset = moved.width
                     topOffset = moved.height
                 }, including: gutter > 0 ? .all : .none)

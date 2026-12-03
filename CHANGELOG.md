@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.5] - 2026-12-03
+
+### Fixed
+
+- Let the Markdown editor use more of a wide Mac window. Keep the floating outline at its final position when a drag ends.
+
+---
+
 ## [0.17.4] - 2026-12-03
 
 ### Added
@@ -1599,7 +1607,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.4...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.5...HEAD
+[0.17.5]: https://github.com/yeasy/mdpress/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/yeasy/mdpress/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/yeasy/mdpress/compare/v0.17.1...v0.17.3
 [0.17.1]: https://github.com/yeasy/mdpress/compare/v0.17.0...v0.17.1

@@ -2,6 +2,7 @@ import Foundation
 
 @main
 struct MarkdownOutlineWorkflows {
+    @MainActor
     static func main() throws {
         let lines = [
             "---", "title: Front matter", "## Metadata ignored", "---", "",
@@ -39,6 +40,7 @@ struct MarkdownOutlineWorkflows {
         precondition(eofMetadata.headings.isEmpty)
 
         verifyFloatingOutlinePlacement()
+        verifyDragRelease()
     }
 
     private static func verifyFloatingOutlinePlacement() {
@@ -46,7 +48,10 @@ struct MarkdownOutlineWorkflows {
         let gutter = MarkdownOutlinePlacement.gutter(for: workspace.width)
         let placement = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 30)
         let initial = placement.insets(at: .zero)
-        precondition(MarkdownOutlinePlacement.gutter(for: 680) == 0)
+        precondition(MarkdownOutlinePlacement.gutter(for: 699) == 0)
+        precondition(MarkdownOutlinePlacement.gutter(for: 700) == 240)
+        precondition(MarkdownOutlinePlacement.gutter(for: 900) == 270)
+        precondition(gutter == 320 && MarkdownOutlinePlacement.gutter(for: 1_920) == gutter)
 
         let moved = placement.position(after: CGSize(width: -60, height: 110), from: .zero)
         precondition(placement.insets(at: moved).trailing == initial.trailing + 60)
@@ -76,5 +81,32 @@ struct MarkdownOutlineWorkflows {
         let shortOutline = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 2)
         precondition(shortOutline.height < placement.height)
         precondition(shortOutline.insets(at: moved) == placement.insets(at: moved))
+    }
+
+    @MainActor
+    private static func verifyDragRelease() {
+        let placement = MarkdownOutlinePlacement(size: CGSize(width: 1_280, height: 640),
+                                                 gutter: MarkdownOutlinePlacement.gutter(for: 1_280), headingCount: 30)
+        let saved = CGSize(width: 10, height: 20)
+        let drag = MarkdownOutlineDrag()
+        drag.move(CGSize(width: -10, height: 20), from: saved, in: placement)
+        precondition(drag.position == CGSize(width: 20, height: 40))
+        let translation = CGSize(width: -40, height: 60)
+        drag.move(translation, from: saved, in: placement)
+        let dropped = CGSize(width: 50, height: 80)
+        precondition(drag.position == dropped)
+        precondition(drag.finish(translation, from: saved, in: placement) == dropped)
+
+        // Scene storage may notify SwiftUI separately for the horizontal and vertical bindings.
+        drag.didSave(CGSize(width: dropped.width, height: saved.height))
+        drag.cancel() // A completed gesture also resets its SwiftUI gesture state.
+        precondition(drag.position == dropped, "The outline must hold its dropped frame until the vertical offset is stored.")
+        drag.didSave(dropped)
+        precondition(drag.position == nil && placement.insets(at: drag.position ?? dropped) == placement.insets(at: dropped))
+
+        drag.move(CGSize(width: -900, height: 900), from: dropped, in: placement)
+        precondition(drag.position == CGSize(width: 80, height: 306))
+        drag.cancel()
+        precondition(drag.position == nil, "Cancelling a drag restores the previously saved position.")
     }
 }

@@ -222,25 +222,35 @@ async function testLayout(browser) {
     fence + "js", code, fence,
   ].join("\n");
   const page = await startPage(browser, text);
-  async function checkColumn(expectedWidth) {
+  async function checkColumn(expectedWidth, expectedTextWidth) {
     const layout = await page.evaluate(() => {
-      const content = document.querySelector(".cm-content").getBoundingClientRect();
+      const editor = document.querySelector(".cm-content");
+      const content = editor.getBoundingClientRect();
+      const textWidth = editor.querySelector(".cm-line").getBoundingClientRect().width;
       const scroller = document.querySelector(".cm-scroller");
       const viewport = scroller.getBoundingClientRect();
       return {
         width: content.width,
+        textWidth,
         centerOffset: content.left - viewport.left - (scroller.clientWidth - content.width) / 2,
         horizontalOverflow: scroller.scrollWidth - scroller.clientWidth,
       };
     });
     assert.ok(Math.abs(layout.width - expectedWidth) <= 2, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.textWidth - expectedTextWidth) <= 2, JSON.stringify(layout));
     assert.ok(Math.abs(layout.centerOffset) <= 2, JSON.stringify(layout));
     assert.ok(layout.horizontalOverflow <= 2, JSON.stringify(layout));
   }
 
+  await page.setViewportSize({ width: 900, height: 880 });
+  await checkColumn(800, 710);
+  await page.setViewportSize({ width: 1240, height: 880 });
+  await checkColumn(1096, 1000);
+  await page.setViewportSize({ width: 1360, height: 880 });
+  await checkColumn(1216, 1120);
   await page.setViewportSize({ width: 2000, height: 880 });
   await page.waitForSelector(".md-block-table");
-  await checkColumn(800);
+  await checkColumn(1216, 1120);
   for (const selector of [".md-block-table", ".md-block-code"]) {
     const hasLocalScroll = await page.locator(selector).evaluate(block => {
       block.scrollLeft = 96;
@@ -261,11 +271,11 @@ async function testLayout(browser) {
   assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), text.indexOf(code) + offset);
 
   assert.equal(await page.evaluate(() => mdpressEditor.setSourceMode(true)), true);
-  await checkColumn(800);
+  await checkColumn(1216, 1120);
   await page.setViewportSize({ width: 420, height: 880 });
-  await checkColumn(420);
+  await checkColumn(420, 378);
   await page.evaluate(() => mdpressEditor.open(mdpressEditor.snapshot().text, { sourceMode: false }));
-  await checkColumn(420);
+  await checkColumn(420, 378);
   console.log("WebKit responsive editor layout checks passed.");
 }
 
