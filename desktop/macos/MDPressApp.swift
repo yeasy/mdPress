@@ -2012,7 +2012,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let workspaces = scenes.values.compactMap(\.workspace)
-        guard !workspaces.isEmpty else { return .terminateNow }
+        guard !workspaces.isEmpty else { return preparedTermination() }
         guard quitDeadline == nil else { return .terminateLater }
         guard !confirmingQuit else { return .terminateCancel }
         if !confirmedQuit {
@@ -2021,6 +2021,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                 for workspace in workspaces {
                     guard await workspace.confirmWindowClose() else {
                         confirmingQuit = false
+                        updates?.cancelRestart()
                         if let window = scenes[workspace.id]?.window { activate(window) }
                         return
                     }
@@ -2034,9 +2035,13 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         let finishing = workspaces.filter(\.shouldFinishBeforeQuitting)
-        guard !finishing.isEmpty else { return .terminateNow }
+        guard !finishing.isEmpty else { return preparedTermination() }
         finishQuitting(sender, workspaces: finishing)
         return .terminateLater
+    }
+
+    private func preparedTermination() -> NSApplication.TerminateReply {
+        updates?.scheduleRelaunchIfRequested() == false ? .terminateCancel : .terminateNow
     }
 
     private func finishQuitting(_ sender: NSApplication, workspaces: [Workspace]) {
@@ -2063,7 +2068,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let quitDeadline else { return }
         quitDeadline.invalidate()
         self.quitDeadline = nil
-        sender.reply(toApplicationShouldTerminate: true)
+        sender.reply(toApplicationShouldTerminate: updates?.scheduleRelaunchIfRequested() != false)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -2775,18 +2780,36 @@ private struct DesktopUpdateBanner: View {
                 case .unavailable:
                     Text(words("Couldn’t check for updates. Try again later.", "无法检查更新，请稍后重试。"))
                 case let .available(version):
-                    VStack(alignment: .leading, spacing: 3) {
+                    if updates.canInstallUpdates {
                         Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))
                             .fontWeight(.semibold)
-                        Text(words("Save and quit mdPress, then run the upgrade command in Terminal.",
-                                   "保存并退出 mdPress，然后在终端运行升级命令。"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        DesktopUpdateCommandRow()
+                        Button(words("Update and Restart", "更新并重启"), action: install)
+                    } else {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))
+                                .fontWeight(.semibold)
+                            Text(words("Save and quit mdPress, then run the upgrade command in Terminal.",
+                                       "保存并退出 mdPress，然后在终端运行升级命令。"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            DesktopUpdateCommandRow()
+                        }
                     }
+                case .installing:
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(words("Updating mdPress through Homebrew…", "正在通过 Homebrew 更新 mdPress…"))
+                case .installFailed:
+                    Text(words("Homebrew couldn’t update mdPress.", "Homebrew 未能更新 mdPress。"))
+                    Button(words("Retry", "重试"), action: install)
+                case let .ready(update):
+                    Text(words("mdPress \(update.version) is installed.", "mdPress \(update.version) 已安装。"))
+                    Button(words("Restart", "重启"), action: restart)
+                case .restartFailed:
+                    Text(words("Update installed. Couldn’t restart mdPress.", "新版本已安装，但未能重启 mdPress。"))
+                    Button(words("Retry Restart", "重试重启"), action: restart)
                 }
                 Spacer(minLength: 0)
-                if notice != .checking {
+                if notice != .checking && !notice.holdsInstallation {
                     Button(action: updates.dismissNotice) {
                         Image(systemName: "xmark")
                     }
@@ -2798,6 +2821,9 @@ private struct DesktopUpdateBanner: View {
             .padding(.vertical, 10)
         }
     }
+
+    private func install() { updates.installAndRestart { NSApp.terminate(nil) } }
+    private func restart() { updates.restart { NSApp.terminate(nil) } }
 }
 
 private struct DesktopUpdateCommandRow: View {

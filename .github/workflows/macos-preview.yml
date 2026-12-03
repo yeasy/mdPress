@@ -110,8 +110,9 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/OpenRouterWorkflows.swift" -o "$RUNNER_TEMP/openrouter-workflows"
           "$RUNNER_TEMP/openrouter-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/DesktopUpdates.swift" \
-            "$GITHUB_WORKSPACE/tests/macos/DesktopUpdateWorkflows.swift" -o "$RUNNER_TEMP/desktop-update-workflows"
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopUpdates,HomebrewDesktopInstallation,DesktopUpdateRelaunch}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/"{DesktopUpdateWorkflows,HomebrewDesktopUpgradeTests,DesktopUpdateRelaunchTests}.swift \
+            -o "$RUNNER_TEMP/desktop-update-workflows"
           "$RUNNER_TEMP/desktop-update-workflows"
 
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,ReaderAppearance,ReaderBookmarks,ReaderNoteBridge,ReaderNotes,ReaderPositionBridge,ReadingHistory}.swift \

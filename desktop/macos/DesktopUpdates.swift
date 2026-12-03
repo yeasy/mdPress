@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import OSLog
 
 struct DesktopUpdateVersion: Comparable, CustomStringConvertible {
     private let major: Int
@@ -36,13 +37,18 @@ enum HomebrewDesktopUpdate {
     }
 
     static func manages(_ bundleURL: URL) -> Bool {
+        managedFormulaDirectory(for: bundleURL) != nil
+    }
+
+    static func managedFormulaDirectory(for bundleURL: URL) -> URL? {
         let keg = bundleURL.resolvingSymlinksInPath().deletingLastPathComponent()
         let formula = keg.deletingLastPathComponent()
         guard formula.lastPathComponent == "mdpress",
               formula.deletingLastPathComponent().lastPathComponent == "Cellar",
               let data = try? Data(contentsOf: keg.appendingPathComponent("INSTALL_RECEIPT.json")),
-              let receipt = try? JSONDecoder().decode(Receipt.self, from: data) else { return false }
-        return receipt.source.tap == "yeasy/tap" && receipt.source.spec == "stable"
+              let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
+              receipt.source.tap == "yeasy/tap", receipt.source.spec == "stable" else { return nil }
+        return formula
     }
 
     static func check(session: URLSession = .shared) async throws -> DesktopUpdateVersion {
@@ -92,14 +98,27 @@ final class DesktopUpdateCommandCopy: ObservableObject {
 final class DesktopUpdates: ObservableObject {
     enum Notice: Equatable {
         case checking, current, available(DesktopUpdateVersion), unavailable
+        case installing, installFailed(DesktopUpdateVersion)
+        case ready(HomebrewDesktopInstallation.Update), restartFailed(HomebrewDesktopInstallation.Update)
+
+        var holdsInstallation: Bool { self == .installing || installedUpdate != nil }
+
+        var installedUpdate: HomebrewDesktopInstallation.Update? {
+            switch self {
+            case let .ready(update), let .restartFailed(update): update
+            default: nil
+            }
+        }
     }
 
     private static let preference = "automaticallyCheckDesktopUpdates"
     private static let lastCheck = "lastDesktopUpdateCheck"
     private static let dismissedVersion = "dismissedDesktopUpdateVersion"
     private static let checkInterval: TimeInterval = 24 * 60 * 60
+    private static let logger = Logger(subsystem: "io.github.yeasy.mdpress.desktop", category: "Updates")
 
     let installedVersion: DesktopUpdateVersion?
+    var canInstallUpdates: Bool { installUpdate != nil }
     @Published private(set) var notice: Notice?
     @Published var automaticallyChecks: Bool {
         didSet {
@@ -116,32 +135,42 @@ final class DesktopUpdates: ObservableObject {
     private let defaults: UserDefaults
     private let now: () -> Date
     private let fetchVersion: () async throws -> DesktopUpdateVersion
+    private let installUpdate: ((DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update)?
     private var request: Task<Void, Never>?
+    private var restartRequested = false
 
     convenience init(bundle: Bundle) {
-        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        self.init(installedVersion: HomebrewDesktopUpdate.manages(bundle.bundleURL)
-                  ? version.flatMap(DesktopUpdateVersion.init) : nil)
+        let installedVersion = HomebrewDesktopUpdate.manages(bundle.bundleURL)
+            ? (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+                .flatMap(DesktopUpdateVersion.init) : nil
+        let installation = HomebrewDesktopInstallation(bundleURL: bundle.bundleURL)
+        self.init(installedVersion: installedVersion, installUpdate: installation.flatMap { installation in
+            installedVersion.map { installed in
+                { minimum in try await installation.upgrade(from: installed, toAtLeast: minimum) }
+            }
+        })
     }
 
     init(installedVersion: DesktopUpdateVersion?, defaults: UserDefaults = .standard,
          now: @escaping () -> Date = Date.init,
+         installUpdate: ((DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update)? = nil,
          fetchVersion: @escaping () async throws -> DesktopUpdateVersion = { try await HomebrewDesktopUpdate.check() }) {
         self.installedVersion = installedVersion
         self.defaults = defaults
         self.now = now
+        self.installUpdate = installUpdate
         self.fetchVersion = fetchVersion
         automaticallyChecks = defaults.object(forKey: Self.preference) as? Bool ?? true
     }
 
     func checkManually() {
-        guard let installedVersion else { return }
+        guard let installedVersion, notice?.holdsInstallation != true else { return }
         notice = .checking
         startCheck(installedVersion: installedVersion, at: now())
     }
 
     func checkAutomatically() {
-        guard automaticallyChecks, let installedVersion, request == nil else { return }
+        guard automaticallyChecks, let installedVersion, request == nil, notice?.holdsInstallation != true else { return }
         let date = now()
         if let last = defaults.object(forKey: Self.lastCheck) as? Date {
             let elapsed = date.timeIntervalSince(last)
@@ -151,11 +180,56 @@ final class DesktopUpdates: ObservableObject {
     }
 
     func dismissNotice() {
-        guard notice != .checking else { return }
-        if case let .available(version) = notice {
+        guard notice != .checking, notice?.holdsInstallation != true else { return }
+        switch notice {
+        case let .available(version), let .installFailed(version):
             defaults.set(version.description, forKey: Self.dismissedVersion)
+        default: break
         }
         notice = nil
+    }
+
+    func installAndRestart(_ quit: @escaping () -> Void) {
+        guard let installUpdate else { return }
+        let version: DesktopUpdateVersion
+        switch notice {
+        case let .available(available), let .installFailed(available): version = available
+        default: return
+        }
+        request?.cancel()
+        request = nil
+        notice = .installing
+        Task { [weak self] in
+            do {
+                let update = try await installUpdate(version)
+                self?.notice = .ready(update)
+                self?.restart(quit)
+            } catch {
+                Self.logger.error("Homebrew update failed: \(error.localizedDescription, privacy: .private)")
+                self?.notice = .installFailed(version)
+            }
+        }
+    }
+
+    func restart(_ quit: () -> Void) {
+        guard notice?.installedUpdate != nil, !restartRequested else { return }
+        restartRequested = true
+        quit()
+    }
+
+    func cancelRestart() { restartRequested = false }
+
+    func scheduleRelaunchIfRequested(using schedule: @MainActor (URL) throws -> Void = DesktopUpdateRelaunch.schedule(for:)) -> Bool {
+        guard restartRequested, let update = notice?.installedUpdate else { return true }
+        restartRequested = false
+        do {
+            try schedule(update.bundleURL)
+            return true
+        } catch {
+            Self.logger.error("Could not schedule mdPress restart: \(error.localizedDescription, privacy: .private)")
+            notice = .restartFailed(update)
+            return false
+        }
     }
 
     private func startCheck(installedVersion: DesktopUpdateVersion, at date: Date) {

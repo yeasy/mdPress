@@ -69,7 +69,9 @@ If you installed the CLI under its previous Homebrew name, run `brew update` fol
 
 Choose **mdPress → Check for Updates…** to check for a new version at any time. By default, mdPress checks once a day while the app is open and shows an in-app notice when a new version is available. You can turn off **Automatically Check for Updates** under **mdPress → Settings… → General**.
 
-Copy the Homebrew command from the update notice. Save your work, quit mdPress, and run the command in Terminal.
+When you see a new version, click **Update and Restart**. Homebrew downloads and builds the update in the background while you work. Once the new version is installed, mdPress runs its normal quit checks, then reopens. If you cancel quitting, the update waits for you to click **Restart**.
+
+You can also quit mdPress and update from Terminal.
 
 ```sh
 brew update && brew upgrade --formula yeasy/tap/mdpress

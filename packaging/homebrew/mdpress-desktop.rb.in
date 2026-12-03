@@ -19,6 +19,6 @@ cask "mdpress-desktop" do
 
   caveats <<~EOS
     Open mdPress from #{appdir}, or run mdpress-desktop.
-    Update the app with: brew upgrade --formula yeasy/tap/mdpress
+    In mdPress, choose Check for Updates to update and restart the app.
   EOS
 end

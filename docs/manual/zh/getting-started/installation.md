@@ -69,7 +69,9 @@ mdpress-cli --version
 
 随时可以从「mdPress → 检查更新…」查询新版本。应用打开时默认每天检查一次，发现新版会在应用内提示。你可以在「mdPress → 设置… → 通用」关闭「自动检查更新」。
 
-从更新提示中复制 Homebrew 命令。保存书稿并退出 mdPress，然后在「终端」运行命令。
+发现新版后，点「更新并重启」。Homebrew 会在后台下载并构建，期间可以继续编辑。新版安装完成后，mdPress 会按正常流程检查未保存的内容，再退出并重新打开。如果取消退出，可以稍后点「重启」。
+
+也可以先退出 mdPress，再通过「终端」更新。
 
 ```sh
 brew update && brew upgrade --formula yeasy/tap/mdpress

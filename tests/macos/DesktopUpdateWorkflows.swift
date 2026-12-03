@@ -5,10 +5,13 @@ import Foundation
 struct DesktopUpdateWorkflows {
     @MainActor
     static func main() async throws {
+        try await verifyDesktopUpdateRelaunch()
         try verifyVersions()
         try verifyInstallChannel()
         verifyCopyFeedback()
         try await verifyChecks()
+        try await verifyInstallationAndRestart()
+        try await verifyHomebrewUpgrade()
     }
 
     private static func verifyVersions() throws {
@@ -72,6 +75,51 @@ struct DesktopUpdateWorkflows {
         precondition(copy.feedback == .failed, "A failed write should not report a successful copy")
         copy.copy { _ in true }
         precondition(copy.feedback == .copied, "A failed copy should be retryable")
+    }
+
+    @MainActor
+    private static func verifyInstallationAndRestart() async throws {
+        let suite = "mdpress-install-fixtures-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let available = DesktopUpdateVersion("1.1.0")!
+        let upgrade = UpgradeFeed()
+        let updates = DesktopUpdates(installedVersion: DesktopUpdateVersion("1.0.0"), defaults: defaults,
+                                     installUpdate: upgrade.install, fetchVersion: { available })
+        let installed = HomebrewDesktopInstallation.Update(version: available, bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"))
+        var quits = 0
+        var scheduled: [URL] = []
+        let quit = { quits += 1 }
+        let schedule = { (url: URL) in scheduled.append(url) }
+
+        updates.checkManually()
+        try await waitUntil { updates.notice == .available(available) }
+        updates.installAndRestart(quit)
+        updates.installAndRestart(quit)
+        updates.checkManually()
+        updates.dismissNotice()
+        try await waitUntil { upgrade.requests.count == 1 }
+        precondition(upgrade.requests == [available] && updates.notice == .installing && quits == 0)
+
+        upgrade.finish(.failure(URLError(.cannotConnectToHost)))
+        try await waitUntil { updates.notice == .installFailed(available) }
+        precondition(quits == 0)
+        updates.installAndRestart(quit)
+        try await waitUntil { upgrade.requests.count == 2 }
+        upgrade.finish(.success(installed))
+        try await waitUntil { updates.notice == .ready(installed) }
+        precondition(quits == 1 && scheduled.isEmpty)
+
+        updates.cancelRestart()
+        precondition(updates.scheduleRelaunchIfRequested(using: schedule) && scheduled.isEmpty,
+                     "Canceling Quit must keep the existing session running")
+        updates.restart(quit)
+        precondition(!updates.scheduleRelaunchIfRequested { _ in throw URLError(.fileDoesNotExist) })
+        precondition(updates.notice == .restartFailed(installed))
+        updates.restart(quit)
+        precondition(updates.scheduleRelaunchIfRequested(using: schedule))
+        precondition(updates.scheduleRelaunchIfRequested(using: schedule))
+        precondition(quits == 3 && scheduled == [installed.bundleURL], "Schedule one restart only after Quit is approved")
     }
 
     @MainActor
@@ -174,6 +222,24 @@ private final class UpdateFeed {
     }
 
     func finish(_ result: Result<DesktopUpdateVersion, Error>) {
+        let request = pending!
+        pending = nil
+        request.resume(with: result)
+    }
+}
+
+@MainActor
+private final class UpgradeFeed {
+    private(set) var requests: [DesktopUpdateVersion] = []
+    private var pending: CheckedContinuation<HomebrewDesktopInstallation.Update, Error>?
+
+    func install(_ version: DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update {
+        precondition(pending == nil, "Installations overlapped")
+        requests.append(version)
+        return try await withCheckedThrowingContinuation { pending = $0 }
+    }
+
+    func finish(_ result: Result<HomebrewDesktopInstallation.Update, Error>) {
         let request = pending!
         pending = nil
         request.resume(with: result)
