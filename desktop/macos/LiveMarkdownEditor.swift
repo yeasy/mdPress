@@ -9,6 +9,7 @@ final class LiveMarkdownEditorActions: ObservableObject {
     @Published private(set) var hasSelection = false
     @Published private(set) var isComposing = false
     @Published private(set) var outline: MarkdownOutline?
+    @Published private(set) var layout: MarkdownEditorLayout?
     fileprivate weak var editor: LiveMarkdownEditor.Bridge?
 
     func focus() { editor?.focus() }
@@ -33,6 +34,10 @@ final class LiveMarkdownEditorActions: ObservableObject {
 
     fileprivate func updateOutline(_ outline: MarkdownOutline?) {
         if self.outline != outline { self.outline = outline }
+    }
+
+    fileprivate func updateLayout(_ layout: MarkdownEditorLayout?) {
+        if self.layout != layout { self.layout = layout }
     }
 }
 
@@ -140,6 +145,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             Task { [weak self] in
                 guard let self, isCurrent else { return }
                 actions?.updateOutline(nil)
+                actions?.updateLayout(nil)
             }
             guard let entry, FileManager.default.fileExists(atPath: entry.path),
                   view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent()) != nil else {
@@ -157,6 +163,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 guard let actions, actions.editor == nil else { return }
                 actions.update(hasSelection: false, isComposing: false)
                 actions.updateOutline(nil)
+                actions.updateLayout(nil)
             }
         }
 
@@ -317,6 +324,11 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                     options.onScroll(fraction)
                 }
             case "outline": updateOutline(body)
+            case "editorLayout":
+                guard options.outlineDocumentID != nil, let width = body["viewportWidth"] as? Double,
+                      let textRight = body["textRight"] as? Double, width.isFinite, width > 0,
+                      textRight.isFinite, (0...width).contains(textRight) else { return }
+                actions?.updateLayout(.init(viewportWidth: width, textRight: textRight))
             case "outlinePosition":
                 guard let outline = actions?.outline, outline.version == body["version"] as? Int else { return }
                 let offset = body["current"] as? Int

@@ -114,7 +114,9 @@ struct FolderWorkspaceView: View {
             .overlay {
                 if outlineVisibility.wrappedValue, folder.markdownDraft != nil,
                    let outline = navigableOutline {
-                    MarkdownOutlineView(outline: outline, gutter: gutter, rightOffset: outlinePreferences.rightOffset,
+                    MarkdownOutlineView(outline: outline, gutter: gutter,
+                                        editorLayout: folder.usesNativeMarkdownEditor ? nil : liveActions.layout,
+                                        rightOffset: outlinePreferences.rightOffset,
                                         topOffset: outlinePreferences.topOffset, preferredWidth: outlinePreferences.width,
                                         preferredHeight: outlinePreferences.height) { heading in
                         guard jumpToHeading(heading) else { return }

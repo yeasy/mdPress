@@ -40,6 +40,7 @@ struct MarkdownOutlineWorkflows {
         precondition(eofMetadata.headings.isEmpty)
 
         verifyFloatingOutlinePlacement()
+        verifyWideEditorMargin()
         verifyOutlineResizing()
         verifyDragRelease()
     }
@@ -83,6 +84,31 @@ struct MarkdownOutlineWorkflows {
         let shortOutline = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 2)
         precondition(shortOutline.height < placement.height)
         precondition(shortOutline.insets(at: moved) == placement.insets(at: moved))
+    }
+
+    private static func verifyWideEditorMargin() {
+        let workspace = CGSize(width: 1_900, height: 800)
+        let gutter = MarkdownOutlinePlacement.gutter(for: workspace.width)
+        let editor = MarkdownEditorLayout(viewportWidth: 1_580, textRight: 1_340)
+        let placement = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 30,
+                                                 editorLayout: editor)
+        let left = CGSize(width: -2_000, height: 0)
+        let moved = placement.position(after: left, from: .zero)
+        let expectedLeftEdge = editor.textRight + 12
+        precondition(workspace.width - placement.insets(at: moved).trailing - placement.width == expectedLeftEdge,
+                     "A wide window must allow the outline to move up to the text column.")
+
+        let initial = MarkdownOutlineFrame(position: CGSize(width: 40, height: 0))
+        let resized = placement.resized(by: left, from: initial)
+        let trailing = placement.insets(at: initial.position).trailing
+        precondition(resized.position == initial.position && resized.size.width == workspace.width - trailing - expectedLeftEdge,
+                     "Moving and resizing must stop at the same left edge.")
+
+        let narrowWorkspace = CGSize(width: 1_400, height: workspace.height)
+        let narrow = MarkdownOutlinePlacement(size: narrowWorkspace, gutter: gutter, headingCount: 30,
+                                              preferredSize: resized.size, editorLayout: editor)
+        precondition(narrow.insets(at: resized.position).trailing + narrow.width == gutter - 12,
+                     "After shrinking, a saved outline must fit without relying on outdated editor measurements.")
     }
 
     private static func verifyOutlineResizing() {

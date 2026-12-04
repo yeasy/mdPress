@@ -161,6 +161,26 @@ function updateOutlinePosition(current) {
   post({ type: "outlinePosition", current, version: outline.version });
 }
 
+function observeEditorLayout(view, signal) {
+  const { dom, scrollDOM, contentDOM } = view;
+  let previousWidth;
+  let previousTextRight;
+  const observer = new ResizeObserver(() => {
+    const viewport = dom.getBoundingClientRect();
+    const content = contentDOM.getBoundingClientRect();
+    const padding = parseFloat(getComputedStyle(contentDOM).paddingRight);
+    const viewportWidth = viewport.width;
+    const textRight = Math.min(viewportWidth, content.right - viewport.left + scrollDOM.scrollLeft - padding);
+    if (viewportWidth <= 0 || textRight <= 0 || (viewportWidth === previousWidth && textRight === previousTextRight)) return;
+    previousWidth = viewportWidth;
+    previousTextRight = textRight;
+    post({ type: "editorLayout", viewportWidth, textRight });
+  });
+  observer.observe(scrollDOM);
+  observer.observe(contentDOM);
+  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+}
+
 function revealHeading(offset, version) {
   if (!editor || composing(editor) || !outline || version !== outlineVersion || outline.version !== version ||
       !outline.headings.some(heading => heading.offset === offset)) return false;
@@ -378,7 +398,10 @@ function open(text, options = {}) {
     }
     if (options.focus) focus();
   }
-  if (outlineEnabled) scheduleOutline(view, 0);
+  if (outlineEnabled) {
+    observeEditorLayout(view, signal);
+    scheduleOutline(view, 0);
+  }
   return true;
 }
 

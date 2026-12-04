@@ -24,7 +24,7 @@ In **Settings → General → Startup**, choose whether to reopen the last docum
 
 Click the text in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. With automatic saving on, clicking a page margin or the blank area after a short line saves and closes the inline editor. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
 
-The Markdown editor uses a wider text column on wide screens. In a file with headings, **Outline** opens in the right margin. Drag its header to place it in that margin, or drag the lower-left handle to change its width and height. Long outlines open taller by default. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline that you can also resize.
+The Markdown editor uses a wider text column on wide screens. In a file with headings, **Outline** opens on the right. Drag its header to move it as close as the text column, or drag the lower-left handle to change its width and height. Long outlines open taller by default. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline that you can also resize.
 
 Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter.
 

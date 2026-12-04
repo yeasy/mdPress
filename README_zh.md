@@ -82,7 +82,7 @@ CLI 适合在 macOS、Windows 和 Linux 上批量构建或自动发布。安装�
 使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过才算校验成功。
 
 ```bash
-VERSION=0.17.7
+VERSION=0.17.8
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

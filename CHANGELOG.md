@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.8] - 2026-12-03
+
+### Fixed
+
+- On wide Mac windows, move or widen the Markdown outline up to the text column.
+
+---
+
 ## [0.17.7] - 2026-12-03
 
 ### Changed
@@ -1623,7 +1631,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.7...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.8...HEAD
+[0.17.8]: https://github.com/yeasy/mdpress/compare/v0.17.7...v0.17.8
 [0.17.7]: https://github.com/yeasy/mdpress/compare/v0.17.6...v0.17.7
 [0.17.6]: https://github.com/yeasy/mdpress/compare/v0.17.5...v0.17.6
 [0.17.5]: https://github.com/yeasy/mdpress/compare/v0.17.4...v0.17.5

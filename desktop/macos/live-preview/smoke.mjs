@@ -15,7 +15,7 @@ const note = [
   '[next]: next.md#note "Title"',
 ].join("\n");
 
-async function startPage(engine, text) {
+async function startPage(engine, text, options = {}) {
   const page = await engine.newPage({ viewport: { width: 1240, height: 880 } });
   await page.addInitScript(() => {
     window.events = [];
@@ -23,7 +23,8 @@ async function startPage(engine, text) {
   });
   await page.goto(target);
   await page.waitForFunction(() => window.events.some(event => event.type === "ready"));
-  assert.equal(await page.evaluate(text => mdpressEditor.open(text, { label: "Test Markdown" }), text), true);
+  assert.equal(await page.evaluate(({ text, options }) =>
+    mdpressEditor.open(text, { label: "Test Markdown", ...options }), { text, options }), true);
   return page;
 }
 
@@ -221,8 +222,14 @@ async function testLayout(browser) {
     tableRow(columns.map(() => "unbrokenValue".repeat(4))), "",
     fence + "js", code, fence,
   ].join("\n");
-  const page = await startPage(browser, text);
+  const page = await startPage(browser, text, { outline: true });
   async function checkColumn(expectedWidth, expectedTextWidth) {
+    await page.waitForFunction(() => {
+      const layout = events.findLast(event => event.type === "editorLayout");
+      const editor = document.querySelector(".cm-editor").getBoundingClientRect();
+      const text = document.querySelector(".cm-line").getBoundingClientRect();
+      return layout?.viewportWidth === editor.width && Math.abs(layout.textRight - (text.right - editor.left)) <= 1;
+    });
     const layout = await page.evaluate(() => {
       const editor = document.querySelector(".cm-content");
       const content = editor.getBoundingClientRect();
@@ -274,7 +281,7 @@ async function testLayout(browser) {
   await checkColumn(1216, 1120);
   await page.setViewportSize({ width: 420, height: 880 });
   await checkColumn(420, 378);
-  await page.evaluate(() => mdpressEditor.open(mdpressEditor.snapshot().text, { sourceMode: false }));
+  await page.evaluate(() => mdpressEditor.open(mdpressEditor.snapshot().text, { sourceMode: false, outline: true }));
   await checkColumn(420, 378);
   console.log("WebKit responsive editor layout checks passed.");
 }

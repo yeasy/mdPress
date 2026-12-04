@@ -43,6 +43,16 @@ struct MarkdownOutlineFrame: Equatable {
     var size: CGSize = .zero
 }
 
+struct MarkdownEditorLayout: Equatable {
+    let viewportWidth: CGFloat
+    let textRight: CGFloat
+
+    func trailingSpace(in editorWidth: CGFloat) -> CGFloat {
+        // During window resizing, use the more conservative of the measured and current widths.
+        max(0, min(viewportWidth, editorWidth) - textRight)
+    }
+}
+
 struct MarkdownOutlinePlacement {
     private static let cardWidth: CGFloat = 216
     private static let inset: CGFloat = 12
@@ -60,13 +70,16 @@ struct MarkdownOutlinePlacement {
     private let hasGutter: Bool
     private let travel: CGSize
 
-    init(size: CGSize, gutter: CGFloat, headingCount: Int, preferredSize: CGSize = .zero) {
+    init(size: CGSize, gutter: CGFloat, headingCount: Int, preferredSize: CGSize = .zero,
+         editorLayout: MarkdownEditorLayout? = nil) {
         let margin = 2 * Self.inset
         hasGutter = gutter > 0
-        maximumSize = CGSize(width: max(0, (hasGutter ? gutter : min(size.width, 320)) - margin),
+        let trailingSpace = editorLayout?.trailingSpace(in: size.width - gutter) ?? 0
+        let outlineAreaWidth = hasGutter ? gutter + trailingSpace : min(size.width, 320)
+        maximumSize = CGSize(width: max(0, outlineAreaWidth - margin),
                              height: max(0, size.height - margin))
         // The default leaves room to move the outline even in the narrowest gutter.
-        let defaultWidth = hasGutter ? min(Self.cardWidth, max(0, maximumSize.width - 32)) : Self.cardWidth
+        let defaultWidth = hasGutter ? min(Self.cardWidth, max(0, gutter - margin - 32)) : Self.cardWidth
         let defaultHeight = min(max(310, floor(size.height * 0.75)), 54 + CGFloat(headingCount) * 32)
         width = min(maximumSize.width, preferredSize.width > 0 ? max(144, preferredSize.width) : defaultWidth)
         height = min(maximumSize.height, preferredSize.height > 0 ? max(96, preferredSize.height) : defaultHeight)
@@ -140,6 +153,7 @@ final class MarkdownOutlineDrag: ObservableObject {
 struct MarkdownOutlineView: View {
     let outline: MarkdownOutline
     let gutter: CGFloat
+    let editorLayout: MarkdownEditorLayout?
     @Binding var rightOffset: Double
     @Binding var topOffset: Double
     @Binding var preferredWidth: Double
@@ -158,9 +172,11 @@ struct MarkdownOutlineView: View {
         GeometryReader { geometry in
             let frame = drag.frame ?? savedFrame
             let placement = MarkdownOutlinePlacement(size: geometry.size, gutter: gutter,
-                                                     headingCount: outline.headings.count, preferredSize: frame.size)
+                                                     headingCount: outline.headings.count, preferredSize: frame.size,
+                                                     editorLayout: editorLayout)
             let resting = MarkdownOutlinePlacement(size: geometry.size, gutter: gutter,
-                                                   headingCount: outline.headings.count, preferredSize: savedFrame.size)
+                                                   headingCount: outline.headings.count, preferredSize: savedFrame.size,
+                                                   editorLayout: editorLayout)
             let shape = RoundedRectangle(cornerRadius: 10)
             VStack(alignment: .leading, spacing: 0) {
                 header.gesture(dragGesture { origin, translation in
