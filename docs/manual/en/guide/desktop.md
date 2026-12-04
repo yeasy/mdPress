@@ -12,6 +12,8 @@ The app opens new books and documents in tabs in the same window. Books open wit
 
 Double-click an empty part of the tab bar to open a blank tab. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
 
+Click the red close button or press ⌘W to close the window or tab. mdPress keeps running after you close the last window. Click its Dock icon to open a new window, or press ⌘Q to quit.
+
 Right-click a document tab and choose **Duplicate Tab** to open the same file in another tab. The two tabs keep separate drafts. After you save in one tab, the other reloads in place if it has no unsaved changes.
 
 On a wide window, right-click a document tab at the top of the window and choose **Open Side by Side on Right**. Scroll either document independently, drag the divider to adjust the widths, and use **Exit Split View** in the toolbar to return to a single pane. Both tabs keep their reading positions.

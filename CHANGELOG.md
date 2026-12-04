@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.6] - 2026-12-03
+
+### Fixed
+
+- Keep mdPress running in the Dock after the last Mac window closes. Click the Dock icon to open a new window, or press ⌘Q to quit.
+
+---
+
 ## [0.17.5] - 2026-12-03
 
 ### Fixed
@@ -1607,7 +1615,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.5...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.6...HEAD
+[0.17.6]: https://github.com/yeasy/mdpress/compare/v0.17.5...v0.17.6
 [0.17.5]: https://github.com/yeasy/mdpress/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/yeasy/mdpress/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/yeasy/mdpress/compare/v0.17.1...v0.17.3

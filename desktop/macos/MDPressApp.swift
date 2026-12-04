@@ -2619,7 +2619,13 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func drainFinderQueue() {
-        guard launchWindow != nil, currentScene != nil, !confirmingQuit, !confirmedQuit else { return }
+        guard launchWindow != nil, !finderQueue.isEmpty, !confirmingQuit, !confirmedQuit else { return }
+        if currentScene == nil {
+            guard pendingTabs.isEmpty else { return }
+            // Wait for the first window before opening the remaining files as tabs.
+            open(finderQueue.removeFirst(), editing: false, inNewWindow: false, from: nil)
+            return
+        }
         let pending = finderQueue
         finderQueue.removeAll()
         for selection in pending { open(selection, editing: false, inNewWindow: false, from: nil) }
@@ -2742,7 +2748,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let workspaces = scenes.values.compactMap(\.workspace)
