@@ -54,38 +54,49 @@ func verifyReaderTabContextMenu() {
     }
 
     let barRect = tabBar.accessibilityFrame()
+    guard let plus = (tabBar.accessibilityChildren() ?? []).compactMap({ $0 as? NSAccessibilityProtocol })
+        .first(where: { $0.accessibilityRole() == .button }) else {
+        preconditionFailure("AppKit did not expose the native new tab button")
+    }
+    let plusRect = plus.accessibilityFrame()
     let blankPoint = first.convertPoint(fromScreen: NSPoint(x: barRect.minX + 1, y: barRect.midY))
     let blankDoubleClick = readerContextFixtureClick(.leftMouseDown, modifiers: [], point: blankPoint, in: first, count: 2)
-    precondition(ReaderTabContextMenu.newTabWindow(for: blankDoubleClick) === first)
-    var newTabCount = 0
-    let monitor = ReaderTabContextMenu(newTab: { window in
+    precondition(ReaderTabContextMenu.draftWindow(for: blankDoubleClick) === first)
+    var draftCount = 0
+    let monitor = ReaderTabContextMenu(openDraft: { window in
         precondition(window === first)
-        newTabCount += 1
+        draftCount += 1
         return true
     }, makeItems: { _, _ in [] })
     withExtendedLifetime(monitor) { app.sendEvent(blankDoubleClick) }
-    precondition(newTabCount == 1)
-    for point in [tabPoint, NSPoint(x: 20, y: 20)] {
+    precondition(draftCount == 1)
+
+    // AppKit can stretch the tabs up to the plus button. Exercise any remaining trailing gaps.
+    let lastTabEnd = buttons.map { $0.accessibilityFrame().maxX }.max()!
+    for (start, end) in [(lastTabEnd, plusRect.minX), (plusRect.maxX, barRect.maxX)] where end - start >= 1 {
+        let point = first.convertPoint(fromScreen: NSPoint(x: (start + end) / 2, y: barRect.midY))
         let doubleClick = readerContextFixtureClick(.leftMouseDown, modifiers: [], point: point, in: first, count: 2)
-        precondition(ReaderTabContextMenu.newTabWindow(for: doubleClick) == nil)
+        precondition(ReaderTabContextMenu.draftWindow(for: doubleClick) === first)
+    }
+
+    let titlePoint = first.convertPoint(fromScreen: NSPoint(x: barRect.midX, y: barRect.maxY + 1))
+    let plusPoint = first.convertPoint(fromScreen: NSPoint(x: plusRect.midX, y: plusRect.midY))
+    for point in [tabPoint, titlePoint, plusPoint, NSPoint(x: 20, y: 20)] {
+        let doubleClick = readerContextFixtureClick(.leftMouseDown, modifiers: [], point: point, in: first, count: 2)
+        precondition(ReaderTabContextMenu.draftWindow(for: doubleClick) == nil)
     }
     let blankSingleClick = readerContextFixtureClick(.leftMouseDown, modifiers: [], point: blankPoint, in: first)
-    precondition(ReaderTabContextMenu.newTabWindow(for: blankSingleClick) == nil)
+    precondition(ReaderTabContextMenu.draftWindow(for: blankSingleClick) == nil)
+    for modifier in [NSEvent.ModifierFlags.command, .control, .option, .shift] {
+        let event = readerContextFixtureClick(.leftMouseDown, modifiers: modifier, point: blankPoint, in: first, count: 2)
+        precondition(ReaderTabContextMenu.draftWindow(for: event) == nil)
+    }
     let blankRightClick = readerContextFixtureClick(.rightMouseDown, modifiers: [], point: blankPoint, in: first)
     let blankMenu = ReaderTabContextMenu.presentation(for: blankRightClick) { source, clicked in
         precondition(source === first && clicked == nil)
         return [NSMenuItem(title: "New Tab", action: nil, keyEquivalent: "")]
     }
     precondition(blankMenu?.menu.items.map(\.title) == ["New Tab"])
-
-    guard let plus = (tabBar.accessibilityChildren() ?? []).compactMap({ $0 as? NSAccessibilityProtocol })
-        .first(where: { $0.accessibilityRole() == .button }) else {
-        preconditionFailure("AppKit did not expose the native new tab button")
-    }
-    let plusRect = plus.accessibilityFrame()
-    let plusPoint = first.convertPoint(fromScreen: NSPoint(x: plusRect.midX, y: plusRect.midY))
-    let plusDoubleClick = readerContextFixtureClick(.leftMouseDown, modifiers: [], point: plusPoint, in: first, count: 2)
-    precondition(ReaderTabContextMenu.newTabWindow(for: plusDoubleClick) == nil)
 }
 
 private final class ReaderContextFixtureDelegate: NSObject, NSApplicationDelegate {

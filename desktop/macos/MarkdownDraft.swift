@@ -40,6 +40,13 @@ struct MarkdownDraft: Codable, Sendable {
                                                         after: request.hit.after, range: adjusted))
     }
 
+    init() {
+        text = ""
+        savedText = ""
+        hasBOM = false
+        usesCRLF = false
+    }
+
     init(contentsOf url: URL) throws {
         try Task.checkCancellation()
         let data = try Self.read(url)
@@ -98,6 +105,12 @@ struct MarkdownDraft: Codable, Sendable {
 
     func saveCopy(to url: URL) throws {
         try data(for: text).write(to: url, options: .withoutOverwriting)
+    }
+
+    mutating func saveNew(to url: URL) throws {
+        guard fitsRecovery else { throw Issue.tooLarge }
+        try saveCopy(to: url)
+        savedText = text
     }
 
     private func data(for source: String) -> Data {

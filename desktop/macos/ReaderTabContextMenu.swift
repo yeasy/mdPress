@@ -4,9 +4,9 @@ import AppKit
 final class ReaderTabContextMenu {
     private var monitor: Monitor?
 
-    init(newTab: @escaping (NSWindow) -> Bool, makeItems: @escaping (NSWindow, NSWindow?) -> [NSMenuItem]) {
+    init(openDraft: @escaping (NSWindow) -> Bool, makeItems: @escaping (NSWindow, NSWindow?) -> [NSMenuItem]) {
         if let token = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown], handler: { event in
-            if let window = Self.newTabWindow(for: event), newTab(window) { return nil }
+            if let window = Self.draftWindow(for: event), openDraft(window) { return nil }
             guard let presentation = Self.presentation(for: event, makeItems: makeItems) else { return event }
             NSMenu.popUpContextMenu(presentation.menu, with: event, for: presentation.view)
             return nil
@@ -23,7 +23,7 @@ final class ReaderTabContextMenu {
         deinit { NSEvent.removeMonitor(token) }
     }
 
-    static func newTabWindow(for event: NSEvent) -> NSWindow? {
+    static func draftWindow(for event: NSEvent) -> NSWindow? {
         let modifiers: NSEvent.ModifierFlags = [.control, .command, .option, .shift]
         guard event.type == .leftMouseDown, event.clickCount == 2, event.modifierFlags.intersection(modifiers).isEmpty,
               let hit = hitTest(event), hit.tab == nil else { return nil }
@@ -72,11 +72,13 @@ final class ReaderTabContextMenu {
         guard let bar = (window.accessibilityChildren() ?? []).compactMap({ $0 as? NSView })
             .first(where: { $0.accessibilityRole() == .tabGroup && $0.accessibilityFrame().contains(screenPoint) }) else { return nil }
         let controls = (bar.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
-        let control = controls.first { $0.accessibilityFrame().contains(screenPoint) }
-        // The native plus button and any other controls receive their own clicks.
-        if let control, control.accessibilityRole() != .radioButton { return nil }
-        if control == nil, let parent = bar.superview,
+        if let control = controls.first(where: { $0.accessibilityFrame().contains(screenPoint) }) {
+            // A native control still owns its hit area if AppKit exposes it without a view.
+            guard control.accessibilityRole() == .radioButton, let tab = control as? NSView else { return nil }
+            return (window, group, bar, tab)
+        }
+        if let parent = bar.superview,
            bar.hitTest(parent.convert(event.locationInWindow, from: nil)) is NSControl { return nil }
-        return (window, group, bar, control as? NSView)
+        return (window, group, bar, nil)
     }
 }

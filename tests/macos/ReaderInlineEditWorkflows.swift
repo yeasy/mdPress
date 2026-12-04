@@ -13,6 +13,7 @@ struct ReaderInlineEditWorkflows {
         let storage = directory.appendingPathComponent("drafts")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        try verifyUntitledSave(in: directory)
         let chapter = "chapter.md"
         let file = root.appendingPathComponent(chapter)
         let source = "# 第一章 🚀\n\nRepeat this.\n\nRepeat this.\n\n**Bold words** and [site](https://example.com).\n"
@@ -92,6 +93,27 @@ struct ReaderInlineEditWorkflows {
         try verifySharedSource(in: directory.appendingPathComponent("shared-project"), storage: storage)
         try await verifyInlineLayout(in: directory.appendingPathComponent("margin-project"))
         print("Reader inline edit workflows passed")
+    }
+
+    private static func verifyUntitledSave(in directory: URL) throws {
+        var draft = MarkdownDraft()
+        require(!draft.isDirty, "an empty untitled draft closes without prompting")
+        let content = "# 随手记\n\n**Markdown** 🚀\n"
+        draft.text = content
+        require(draft.isDirty, "typing in an untitled draft requires a close prompt")
+        let destination = directory.appendingPathComponent("first-save.md")
+        try draft.saveNew(to: destination)
+        try require(Data(contentsOf: destination) == Data(content.utf8), "first save writes exact UTF-8 Markdown")
+        require(!draft.isDirty, "saving records the draft's baseline")
+
+        var other = MarkdownDraft()
+        other.text = "This draft must survive a failed save."
+        do {
+            try other.saveNew(to: destination)
+            fatalError("first save must not replace an existing file")
+        } catch let error as CocoaError where error.code == .fileWriteFileExists { }
+        try require(other.isDirty && Data(contentsOf: destination) == Data(content.utf8),
+                    "a name collision preserves both texts")
     }
 
     @MainActor

@@ -10,7 +10,9 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 
 The app opens new books and documents in tabs in the same window. Books open with **Contents** on the left. Select **Project Files** at the top of the sidebar to see drafts and other files on disk while keeping your place. Use **On This Page** to jump between headings, and **Settings → Reading** to adjust the font, size, and line spacing. You can also open PDF, EPUB, plain text, and local HTML to read alongside a manuscript.
 
-Double-click an empty part of the tab bar to open a blank tab. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
+Double-click an empty part of the tab bar, or choose **File → New Markdown Draft**, to start typing in an untitled Markdown tab. The first save (⌘S) asks where to put the file. Closing a draft with unsaved text asks whether to save it. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
+
+Hold ⌘ by itself briefly to see shortcuts available in the current window. Release ⌘ to hide them. Choose **Help → Keyboard Shortcuts** to see the list any time.
 
 Click the red close button or press ⌘W to close the window or tab. mdPress keeps running after you close the last window. Click its Dock icon to open a new window, or press ⌘Q to quit.
 

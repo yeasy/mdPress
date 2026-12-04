@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.10] - 2026-12-04
+
+### Added
+
+- Hold ⌘ to see shortcuts available in the current macOS window, or open Keyboard Shortcuts from the Help menu.
+
+### Fixed
+
+- Double-click empty space in the macOS tab bar to start typing in an untitled Markdown draft. The first save asks for a file location, and closing a draft with unsaved text asks whether to save it.
+
+---
+
 ## [0.17.9] - 2026-12-03
 
 ### Fixed
@@ -1639,7 +1651,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.9...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.10...HEAD
+[0.17.10]: https://github.com/yeasy/mdpress/compare/v0.17.9...v0.17.10
 [0.17.9]: https://github.com/yeasy/mdpress/compare/v0.17.8...v0.17.9
 [0.17.8]: https://github.com/yeasy/mdpress/compare/v0.17.7...v0.17.8
 [0.17.7]: https://github.com/yeasy/mdpress/compare/v0.17.6...v0.17.7

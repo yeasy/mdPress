@@ -71,6 +71,7 @@ v0.17.6 ████████████████████████
 v0.17.7 ██████████████████████████████████████████ released (2026-12-03)
 v0.17.8 ██████████████████████████████████████████ released (2026-12-03)
 v0.17.9 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.10 █████████████████████████████████████████ released (2026-12-04)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1303,6 +1304,10 @@ Move or widen the outline up to the text column on wide Mac windows.
 
 Click Update and Restart once to install the Homebrew update and reopen mdPress.
 
+## v0.17.10 — Untitled drafts and shortcut hints on Mac
+
+Double-click empty space in the tab bar to start writing a Markdown draft. Hold ⌘ to see shortcuts available in the current window.
+
 ## v0.17.6 — Mac window closing
 
 Closing the last window leaves mdPress running. Reopen from the Dock or open a document from Finder.
@@ -1329,7 +1334,7 @@ Share a saved book from the Mac app using an expiring link with a visitor limit.
 
 ## v0.16.10 — Mac tab bar gestures
 
-Double-click the blank area to open a tab. Use the tab context menu to open, close, or move tabs.
+Double-click an empty part of the tab bar to start an untitled Markdown draft. Use the tab context menu to open, close, or move tabs.
 
 ## v0.16.9 — Side-by-side document tabs
 

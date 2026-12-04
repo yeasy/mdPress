@@ -107,13 +107,16 @@ private struct ReaderWindowLaunch: Codable, Hashable {
     var source: URL? = nil
     var editing = false
     var sample = false
+    var opensDraft: Bool?
 
-    init(parentWindowNumber: Int?, source: URL? = nil, editing: Bool = false, sample: Bool = false) {
+    init(parentWindowNumber: Int?, source: URL? = nil, editing: Bool = false, sample: Bool = false,
+         opensDraft: Bool? = nil) {
         id = UUID()
         self.parentWindowNumber = parentWindowNumber
         self.source = source
         self.editing = editing
         self.sample = sample
+        self.opensDraft = opensDraft
     }
 }
 
@@ -199,6 +202,9 @@ private final class Workspace: ObservableObject {
     let split = ReaderSplitPresentation()
     weak var documentDock: ReaderDocumentDock?
     @Published var showsWindowTabs = false
+    @Published private(set) var untitledMarkdown: UntitledMarkdown?
+    @Published private var isSavingUntitledMarkdown = false
+    private weak var window: NSWindow?
     var openInTab: ((ReaderSelection, Bool, Bool) -> Void)?
     var openSampleInTab: (() -> Void)?
     var onSourceSaved: ((URL, ReaderSourceMonitor.Revision?) -> Void)?
@@ -209,7 +215,7 @@ private final class Workspace: ObservableObject {
         return standalone?.url ?? epub?.source ?? manuscript
     }
 
-    var isEmpty: Bool { documentIdentity == nil && activity == nil && canChooseBook }
+    var isEmpty: Bool { untitledMarkdown == nil && documentIdentity == nil && activity == nil && canChooseBook }
 
     struct ProjectTab: Codable {
         let root: URL
@@ -237,7 +243,7 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    var canDuplicate: Bool { canChooseBook && folder?.isOpeningBook != true }
+    var canDuplicate: Bool { canChooseBook && untitledMarkdown == nil && folder?.isOpeningBook != true }
 
     func duplicateContents() -> TabContents? {
         guard canDuplicate else { return nil }
@@ -329,6 +335,7 @@ private final class Workspace: ObservableObject {
     }
 
     var windowTitle: String? {
+        if untitledMarkdown != nil { return UntitledMarkdown.title }
         if let standalone { return standalone.title }
         if let epub { return epub.title }
         return manuscript == nil ? openingIdentity?.lastPathComponent : manuscriptName
@@ -485,14 +492,17 @@ private final class Workspace: ObservableObject {
     var canChooseBook: Bool {
         activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen
             && !showsNotesOrganizer && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
+            && !isSavingUntitledMarkdown
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
     var hasActiveMarkdownEditor: Bool {
-        readerActions.inlineEditStatus.isActive || (projectView == .files && folder?.markdownDraft != nil)
+        untitledMarkdown != nil || readerActions.inlineEditStatus.isActive || (projectView == .files && folder?.markdownDraft != nil)
     }
-    var canFindInMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true }
+    var canFindInMarkdown: Bool {
+        untitledMarkdown != nil || (projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true)
+    }
     var canSaveCurrentMarkdown: Bool {
-        canChooseBook && (readerActions.inlineEditStatus.hasPending ||
+        canChooseBook && (untitledMarkdown != nil || readerActions.inlineEditStatus.hasPending ||
             (projectView == .files && folder?.hasActiveChanges == true && folder?.isComposingMarkdown != true))
     }
     var canSaveAllMarkdown: Bool {
@@ -602,7 +612,8 @@ private final class Workspace: ObservableObject {
 
     func findInMarkdown(_ action: NSTextFinder.Action) {
         guard canFindInMarkdown else { return }
-        folder?.findInMarkdown(action)
+        if let untitledMarkdown { untitledMarkdown.editor.find(action) }
+        else { folder?.findInMarkdown(action) }
     }
 
     func findInDocument() {
@@ -620,6 +631,10 @@ private final class Workspace: ObservableObject {
 
     func saveCurrentMarkdown() {
         guard canSaveCurrentMarkdown else { return }
+        if untitledMarkdown != nil {
+            Task { await saveUntitledMarkdown() }
+            return
+        }
         if readerActions.inlineEditStatus.isActive {
             Task { await readerActions.saveInlineEdit() }
             return
@@ -627,6 +642,37 @@ private final class Workspace: ObservableObject {
         guard let folder else { return }
         if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
         else { folder.liveActions.requestSave() }
+    }
+
+    func attach(to window: NSWindow) { self.window = window }
+
+    func openUntitledMarkdown() {
+        guard isEmpty else { return }
+        didCheckLaunch = true
+        untitledMarkdown = UntitledMarkdown()
+    }
+
+    func updateUntitledMarkdown(_ text: String) {
+        guard let untitledMarkdown else { return }
+        untitledMarkdown.contents.text = text
+        if let window, window.isDocumentEdited != untitledMarkdown.contents.isDirty {
+            window.isDocumentEdited = untitledMarkdown.contents.isDirty
+        }
+    }
+
+    @discardableResult
+    private func saveUntitledMarkdown() async -> Bool {
+        guard let draft = untitledMarkdown, let window, !isSavingUntitledMarkdown,
+              !draft.isComposing, window.attachedSheet == nil else { return false }
+        isSavingUntitledMarkdown = true
+        let destination = await draft.save(in: window)
+        isSavingUntitledMarkdown = false
+        guard let destination else { return false }
+        window.isDocumentEdited = false
+        onSourceSaved?(destination, ReaderSourceMonitor.Revision.read(at: destination))
+        openManuscript(destination.deletingLastPathComponent(), selecting: destination.lastPathComponent,
+                       editing: true, sourceMode: true)
+        return true
     }
 
     func saveAllMarkdown() {
@@ -1422,7 +1468,7 @@ private final class Workspace: ObservableObject {
         panel.prompt = words("Create", "创建")
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let openCreatedBook = documentIdentity == nil ? nil : openInTab
+        let openCreatedBook = isEmpty ? nil : openInTab
         if openCreatedBook == nil, !confirmLeavingEditor() { return }
         perform(words("Creating your manuscript…", "正在创建书稿…")) {
             if openCreatedBook == nil, !(await self.readerActions.finishInlineEditing()) { return }
@@ -1663,6 +1709,24 @@ private final class Workspace: ObservableObject {
 
     func confirmWindowClose() async -> Bool {
         guard !isApplyingProjectChanges else { return false }
+        if let draft = untitledMarkdown {
+            guard !isSavingUntitledMarkdown, !draft.isComposing else { return false }
+            if !draft.contents.isDirty { return true }
+            guard let window, window.attachedSheet == nil else { return false }
+            window.tabGroup?.selectedWindow = window
+            window.makeKeyAndOrderFront(nil)
+            let alert = NSAlert()
+            alert.messageText = words("Save the untitled Markdown draft?", "要保存无标题 Markdown 草稿吗？")
+            alert.informativeText = words("Discarding will lose the text in this draft.", "放弃后将丢失草稿中的内容。")
+            alert.addButton(withTitle: words("Save…", "保存…"))
+            alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: words("Discard", "放弃"))
+            switch await alert.beginSheetModal(for: window) {
+            case .alertFirstButtonReturn: return await saveUntitledMarkdown()
+            case .alertThirdButtonReturn: return true
+            default: return false
+            }
+        }
         guard await readerActions.finishInlineEditing() else { return false }
         if showsFileDocument, let folder, folder.markdownDraft != nil {
             guard await folder.synchronizeActiveEditor(), self.folder === folder else {
@@ -1682,17 +1746,17 @@ private final class Workspace: ObservableObject {
     }
 
     private func openManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil,
-                                selecting file: String? = nil, editing: Bool = false,
+                                selecting file: String? = nil, editing: Bool = false, sourceMode: Bool? = nil,
                                 restoring tab: ProjectTab? = nil, asDuplicate: Bool = false) {
         guard canChooseBook, confirmLeavingEditor() else { return }
         perform(words("Opening the folder…", "正在打开文件夹…"), reading: true) {
             try await self.loadManuscript(url, replacing: bookID, relinking: recent, selecting: file,
-                                          editing: editing, restoring: tab, asDuplicate: asDuplicate)
+                                          editing: editing, sourceMode: sourceMode, restoring: tab, asDuplicate: asDuplicate)
         }
     }
 
     private func loadManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil,
-                                selecting file: String? = nil, editing: Bool = false,
+                                selecting file: String? = nil, editing: Bool = false, sourceMode: Bool? = nil,
                                 restoring tab: ProjectTab? = nil, asDuplicate: Bool = false) async throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let folderIdentity = FolderIdentity(root) else { throw DesktopError.unreadableManuscript }
@@ -1734,7 +1798,7 @@ private final class Workspace: ObservableObject {
                 self.revealProjectSidebar()
                 if let item = snapshot.item(at: file) {
                     folder.openFile(item, editing: editing, rendered: tab?.rendered == true,
-                                    sourceMode: tab?.sourceMode)
+                                    sourceMode: sourceMode ?? tab?.sourceMode)
                 } else {
                     folder.issue = words("The selected file is unavailable.", "所选文件已不可用。")
                 }
@@ -2098,6 +2162,7 @@ private final class Workspace: ObservableObject {
 
     private func clearWorkspace(keepLocalShare: Bool = false) {
         if !keepLocalShare { localBookShare.clear() }
+        untitledMarkdown = nil
         cancelBookPreparation()
         resetKnowledgeMap()
         folder?.close()
@@ -2369,8 +2434,10 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
-        tabMenu = ReaderTabContextMenu(newTab: { [weak self] window in self?.newTab(from: window) ?? false },
-                                       makeItems: { [weak self] window, tab in self?.tabMenuItems(in: window, for: tab) ?? [] })
+        tabMenu = ReaderTabContextMenu(
+            openDraft: { [weak self] window in self?.newTab(from: window, opensDraft: true) ?? false },
+            makeItems: { [weak self] window, tab in self?.tabMenuItems(in: window, for: tab) ?? [] }
+        )
         splitFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             self?.focusSplitPane(for: event)
             return event
@@ -2652,6 +2719,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                   launchWindow: @escaping (ReaderWindowLaunch) -> Void) {
         guard scenes[workspace.id] == nil else { return }
         scenes[workspace.id] = Scene(window: window, workspace: workspace)
+        workspace.attach(to: window)
         if window.isKeyWindow || lastActiveScene == nil { lastActiveScene = workspace.id }
         self.launchWindow = launchWindow
         self.updates = updates
@@ -2668,7 +2736,9 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
 
         if let launch {
-            if let contents = pendingDuplicates.removeValue(forKey: launch.id) {
+            if launch.opensDraft == true {
+                workspace.openUntitledMarkdown()
+            } else if let contents = pendingDuplicates.removeValue(forKey: launch.id) {
                 workspace.openDuplicate(contents)
             } else {
                 let selection = pendingTabs.removeValue(forKey: launch.id) ?? launch.source.flatMap(ReaderSelection.init)
@@ -2740,11 +2810,15 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         if let parent = currentScene?.window { newTab(from: parent) }
     }
 
+    func newMarkdownDraft() {
+        if let parent = currentScene?.window { newTab(from: parent, opensDraft: true) }
+    }
+
     @discardableResult
-    private func newTab(from window: NSWindow) -> Bool {
+    private func newTab(from window: NSWindow, opensDraft: Bool? = nil) -> Bool {
         guard !confirmingQuit, !confirmedQuit, let launchWindow,
               scenes.values.contains(where: { $0.window === window }) else { return false }
-        launchWindow(ReaderWindowLaunch(parentWindowNumber: window.windowNumber))
+        launchWindow(ReaderWindowLaunch(parentWindowNumber: window.windowNumber, opensDraft: opensDraft))
         return true
     }
 
@@ -2934,6 +3008,15 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canOpenLocalBookShare: Bool
     let canOrganizeNotes: Bool
     let recentBooks: [RecentBook]
+
+    var canFind: Bool {
+        canUseReader || canUseEPUBReader || canFindInStandalone || canFindInMarkdown || canFindInPDF
+    }
+
+    var shortcutHints: [ReaderShortcut] {
+        [canChooseBook ? .open : nil, canShowQuickOpen ? .quickOpen : nil, canFind ? .find : nil,
+         canSaveCurrentMarkdown ? .save : nil, canToggleMarkdownMode ? .markdownMode : nil].compactMap { $0 }
+    }
 }
 
 extension FocusedValues {
@@ -2957,6 +3040,8 @@ private struct ReaderWorkspaceWindow: View {
     @ObservedObject var split: ReaderSplitPresentation
     let updates: DesktopUpdates
     let lifecycle: ApplicationDelegate
+    let shortcutHints: ReaderShortcutHints
+    let windowIdentity: ObjectIdentifier?
 
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -2976,6 +3061,7 @@ private struct ReaderWorkspaceWindow: View {
         VStack(spacing: 0) {
             ReaderWindowLayout(workspace: split.activeRight ?? owner,
                                exitSplit: split.right == nil ? nil : { lifecycle.closeSplit(for: owner) },
+                               shortcutHints: shortcutHints, windowIdentity: windowIdentity,
                                document: ReaderDocumentHost(content: WorkspaceView(workspace: owner, outline: outline)
                                 .environment(\.colorScheme, scheme)
                                 .tint(tint), onDock: { [weak owner] dock in owner?.documentDock = dock }))
@@ -2994,6 +3080,8 @@ private struct ReaderWorkspaceWindow: View {
 private struct ReaderWindowLayout<Document: View>: View {
     @ObservedObject var workspace: Workspace
     let exitSplit: (() -> Void)?
+    let shortcutHints: ReaderShortcutHints
+    let windowIdentity: ObjectIdentifier?
     let document: Document
 
     var body: some View {
@@ -3005,6 +3093,12 @@ private struct ReaderWindowLayout<Document: View>: View {
         }
         .background(readerToolbar.allowsHitTesting(false))
         .focusedSceneValue(\.readerMenuState, readerMenuState)
+        .overlay(alignment: .topTrailing) {
+            if workspace.folder?.isComposingMarkdown != true, workspace.untitledMarkdown?.isComposing != true {
+                ReaderShortcutOverlay(hints: shortcutHints, window: windowIdentity, shortcuts: readerMenuState.shortcutHints,
+                                      showsMarkdownSource: workspace.showsMarkdownSource)
+            }
+        }
     }
 
     private var projectSidebar: ProjectSidebar {
@@ -3088,7 +3182,7 @@ private struct ReaderWindowLayout<Document: View>: View {
                                  symbol: "rectangle.split.2x1", action: exitSplit))
         }
         return ReaderToolbar(controls: buttons, showsTitle: !workspace.showsWindowTabs &&
-                             (workspace.standalone != nil || workspace.epub != nil))
+                             (workspace.untitledMarkdown != nil || workspace.standalone != nil || workspace.epub != nil))
     }
 
 }
@@ -3287,7 +3381,12 @@ private struct WorkspaceView: View {
 
     @ViewBuilder
     private var projectContent: some View {
-        if let document = workspace.standalone {
+        if let draft = workspace.untitledMarkdown {
+            MarkdownSourceEditor(text: draft.contents.text, search: nil, caret: nil, initialScroll: nil,
+                                 revision: 0, restoresFocus: true, actions: draft.editor, outline: nil,
+                                 onChange: workspace.updateUntitledMarkdown,
+                                 onCompositionChange: { draft.isComposing = $0 }, onCaret: nil, polish: nil)
+        } else if let document = workspace.standalone {
             let revision = workspace.standaloneRevision
             StandaloneReaderView(document: document, actions: workspace.standaloneActions) {
                 workspace.setHTMLSource($0, revision: revision)
@@ -3812,7 +3911,7 @@ private struct ReaderCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {
             Button(words("Open…", "打开…")) { workspace.chooseManuscript() }
-                .keyboardShortcut("o")
+                .keyboardShortcut(ReaderShortcut.open.key)
                 .disabled(menuState?.canChooseBook != true)
 
             Button(words("Open in New Window…", "在新窗口中打开…")) {
@@ -3821,7 +3920,10 @@ private struct ReaderCommands: Commands {
             .disabled(menuState?.canChooseBook != true)
 
             Button(words("New Tab", "新建标签页")) { lifecycle.newWindowForTab(nil) }
-                .keyboardShortcut("t")
+                .keyboardShortcut(ReaderShortcut.newTab.key)
+                .disabled(menuState?.canChooseBook != true)
+
+            Button(words("New Markdown Draft", "新建 Markdown 草稿"), action: lifecycle.newMarkdownDraft)
                 .disabled(menuState?.canChooseBook != true)
 
             Button(words("Duplicate Tab", "复制标签页")) { lifecycle.duplicateTab(for: workspace) }
@@ -3858,7 +3960,7 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canChooseBook != true)
             Divider()
             Button(words("Save", "保存"), action: workspace.saveCurrentMarkdown)
-                .keyboardShortcut("s")
+                .keyboardShortcut(ReaderShortcut.save.key)
                 .disabled(menuState?.canSaveCurrentMarkdown != true)
             Button(words("Save All Chapters", "保存全部章节"), action: workspace.saveAllMarkdown)
                 .keyboardShortcut("s", modifiers: [.command, .option])
@@ -3890,15 +3992,14 @@ private struct ReaderCommands: Commands {
 
         CommandGroup(replacing: .printItem) {
             Button(words("Quick Open…", "快速打开…")) { workspace.showQuickOpen() }
-                .keyboardShortcut("p")
+                .keyboardShortcut(ReaderShortcut.quickOpen.key)
                 .disabled(menuState?.canShowQuickOpen != true)
         }
 
         CommandGroup(after: .pasteboard) {
             Button(findTitle, action: workspace.findInDocument)
-                .keyboardShortcut("f")
-                .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBReader != true &&
-                          menuState?.canFindInStandalone != true && !canNavigateFindResults)
+                .keyboardShortcut(ReaderShortcut.find.key)
+                .disabled(menuState?.canFind != true)
 
             Button(words("Find Next", "查找下一处")) {
                 if workspace.canFindInMarkdown { workspace.findInMarkdown(.nextMatch) }
@@ -3939,7 +4040,7 @@ private struct ReaderCommands: Commands {
                    ? words("Open Live Preview", "打开实时预览") : words("Show Markdown Source", "显示 Markdown 源码")) {
                 workspace.toggleMarkdownMode()
             }
-                .keyboardShortcut("e")
+                .keyboardShortcut(ReaderShortcut.markdownMode.key)
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
@@ -3994,6 +4095,7 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(replacing: .help) {
+            Button(words("Keyboard Shortcuts…", "键盘快捷键…")) { openWindow(id: "shortcuts") }
             Link(words("mdPress User Guide", "mdPress 使用手册"),
                  destination: URL(string: words(
                     "https://github.com/yeasy/mdPress/tree/main/docs/manual/en",
@@ -4007,18 +4109,22 @@ private struct ReaderWindowScene: View {
     let launch: ReaderWindowLaunch?
     let lifecycle: ApplicationDelegate
     let updates: DesktopUpdates
+    let shortcutHints: ReaderShortcutHints
 
     @Environment(\.openWindow) private var openWindow
     @StateObject private var workspace = Workspace()
+    @State private var windowIdentity: ObjectIdentifier?
 
     var body: some View {
-        ReaderWorkspaceWindow(owner: workspace, split: workspace.split, updates: updates, lifecycle: lifecycle)
+        ReaderWorkspaceWindow(owner: workspace, split: workspace.split, updates: updates, lifecycle: lifecycle,
+                              shortcutHints: shortcutHints, windowIdentity: windowIdentity)
             .background(ReaderWindowTabs(parentWindowNumber: launch?.parentWindowNumber,
                                          title: workspace.windowTitle ?? launch?.source?.lastPathComponent ??
-                                             words("New Tab", "新标签页"),
+                                             (launch?.opensDraft == true ? UntitledMarkdown.title : words("New Tab", "新标签页")),
                                          tooltip: workspace.documentIdentity?.path ?? launch?.source?.path,
                                          resolveParent: lifecycle.window(number:)) { window in
                 Task { @MainActor in
+                    windowIdentity = ObjectIdentifier(window)
                     lifecycle.register(window, workspace: workspace, launch: launch, updates: updates) { request in
                         openWindow(id: "book", value: request)
                     }
@@ -4040,15 +4146,87 @@ private struct ReaderWindowScene: View {
 struct MDPressApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var lifecycle
     @StateObject private var updates = DesktopUpdates(bundle: .main)
+    @State private var shortcutHints = ReaderShortcutHints()
 
     var body: some Scene {
         WindowGroup("mdPress", id: "book", for: ReaderWindowLaunch.self) { $launch in
-            ReaderWindowScene(launch: launch, lifecycle: lifecycle, updates: updates)
+            ReaderWindowScene(launch: launch, lifecycle: lifecycle, updates: updates, shortcutHints: shortcutHints)
         }
         .defaultSize(width: 1000, height: 720)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands { ReaderCommands(lifecycle: lifecycle, updates: updates) }
 
+        Window(words("Keyboard Shortcuts", "键盘快捷键"), id: "shortcuts") {
+            ReaderShortcutHelp()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+
         Settings { ReaderSettings(updates: updates) }
     }
 }
+
+#if MDPRESS_WORKFLOW_TESTS
+@MainActor
+func verifyUntitledMarkdownWorkflow() async {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.accessory)
+    let frame = NSRect(x: -4000, y: -4000, width: 720, height: 500)
+    let origin = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    let draftWindow = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    for window in [origin, draftWindow] {
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+    }
+    defer {
+        draftWindow.close()
+        origin.close()
+    }
+    let lifecycle = ApplicationDelegate()
+    let updates = DesktopUpdates(bundle: .main)
+    let first = Workspace()
+    var request: ReaderWindowLaunch?
+    lifecycle.register(origin, workspace: first, launch: nil, updates: updates) { request = $0 }
+    lifecycle.newMarkdownDraft()
+    guard let request else { preconditionFailure("New Markdown Draft must request a scene") }
+    precondition(request.parentWindowNumber == origin.windowNumber)
+
+    let workspace = Workspace()
+    lifecycle.register(draftWindow, workspace: workspace, launch: request, updates: updates) { _ in }
+    guard let draft = workspace.untitledMarkdown else {
+        preconditionFailure("The new tab must contain an untitled editor instead of a welcome page")
+    }
+    precondition(!workspace.isEmpty && workspace.canSaveCurrentMarkdown && workspace.documentIdentity == nil)
+    let canCloseEmptyDraft = await workspace.confirmWindowClose()
+    precondition(canCloseEmptyDraft)
+
+    draftWindow.contentView = NSHostingView(rootView: ReaderWorkspaceWindow(
+        owner: workspace, split: workspace.split, updates: updates, lifecycle: lifecycle,
+        shortcutHints: ReaderShortcutHints(), windowIdentity: nil
+    ))
+    draftWindow.orderBack(nil)
+    draftWindow.displayIfNeeded()
+    for _ in 0..<20 {
+        if draftWindow.firstResponder is NSTextView { break }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+    guard let editor = draftWindow.firstResponder as? NSTextView else {
+        preconditionFailure("Opening an untitled tab must focus its Markdown editor")
+    }
+    editor.insertText("# First line", replacementRange: NSRange(location: NSNotFound, length: 0))
+    precondition(draft.contents.text == "# First line" && draftWindow.isDocumentEdited)
+    let close = Task { await workspace.confirmWindowClose() }
+    for _ in 0..<20 {
+        if draftWindow.attachedSheet != nil { break }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+    guard let alert = draftWindow.attachedSheet else {
+        preconditionFailure("Closing a draft with unsaved text must ask what to do")
+    }
+    draftWindow.endSheet(alert, returnCode: .alertSecondButtonReturn)
+    let didClose = await close.value
+    precondition(!didClose && draft.contents.text == "# First line")
+    precondition(!application.isActive)
+}
+#endif

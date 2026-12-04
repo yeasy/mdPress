@@ -166,6 +166,14 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/ReaderWindowTabWorkflows.swift" -o "$RUNNER_TEMP/reader-tab-workflows"
           "$RUNNER_TEMP/reader-tab-workflows"
 
+      - name: Verify modifier-key shortcut hints
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderShortcutHints}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderShortcutHintsTests.swift" -o "$RUNNER_TEMP/reader-shortcut-hints"
+          "$RUNNER_TEMP/reader-shortcut-hints"
+
       - name: Upload the preview ZIP and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

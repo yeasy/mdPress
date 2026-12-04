@@ -330,7 +330,7 @@ struct FolderWorkspaceView: View {
             MarkdownSourceEditor(text: draft.text, search: folder.searchRequest, caret: folder.filePosition?.editorCaret,
                                  initialScroll: folder.filePosition?.liveScroll,
                                  revision: revision, restoresFocus: folder.editorFocusAfterReload ?? true,
-                                 actions: editorActions, outlineActions: nativeOutline, outlineDocumentID: file,
+                                 actions: editorActions, outline: (nativeOutline, file),
                                  onChange: { value in
                                      withActiveEditor(file, revision: revision) { folder.updateMarkdown(value) }
                                  }, onCompositionChange: { value in
@@ -729,7 +729,7 @@ final class MarkdownEditorActions: ObservableObject {
     }
 }
 
-private struct MarkdownSourceEditor: NSViewRepresentable {
+struct MarkdownSourceEditor: NSViewRepresentable {
     let text: String
     let search: FolderSearchRequest?
     let caret: Int?
@@ -737,15 +737,14 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     let revision: Int
     let restoresFocus: Bool
     let actions: MarkdownEditorActions
-    let outlineActions: NativeMarkdownOutlineActions
-    let outlineDocumentID: String
+    let outline: (actions: NativeMarkdownOutlineActions, documentID: String)?
     let onChange: (String) -> Void
     let onCompositionChange: (Bool) -> Void
-    let onCaret: (Int) -> Void
-    let polish: () -> Void
+    let onCaret: ((Int) -> Void)?
+    let polish: (() -> Void)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(revision: revision, actions: actions, outlineActions: outlineActions, onChange: onChange,
+        Coordinator(revision: revision, actions: actions, outlineActions: outline?.actions, onChange: onChange,
                     onCompositionChange: onCompositionChange, onCaret: onCaret, polish: polish)
     }
 
@@ -772,10 +771,11 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
             editor.scrollRangeToVisible(range)
         }
         editor.delegate = context.coordinator
-        DispatchQueue.main.async { [weak editor, weak scroll, weak actions, weak outlineActions] in
+        let outlineDocumentID = outline?.documentID
+        DispatchQueue.main.async { [weak editor, weak scroll, weak actions, weak outlineActions = outline?.actions] in
             if let editor, let scroll, let window = editor.window {
                 actions?.attach(editor)
-                outlineActions?.attach(editor, documentID: outlineDocumentID)
+                if let outlineDocumentID { outlineActions?.attach(editor, documentID: outlineDocumentID) }
                 if restoresFocus { window.makeFirstResponder(editor) }
                 if let initialScroll {
                     if let container = editor.textContainer { editor.layoutManager?.ensureLayout(for: container) }
@@ -815,17 +815,17 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         let actions: MarkdownEditorActions
-        let outlineActions: NativeMarkdownOutlineActions
+        let outlineActions: NativeMarkdownOutlineActions?
         var onChange: (String) -> Void
         var onCompositionChange: (Bool) -> Void
-        var onCaret: (Int) -> Void
-        var polish: () -> Void
+        var onCaret: ((Int) -> Void)?
+        var polish: (() -> Void)?
         private var revealedSearch: UUID?
         private var revision: Int
 
-        init(revision: Int, actions: MarkdownEditorActions, outlineActions: NativeMarkdownOutlineActions, onChange: @escaping (String) -> Void,
-             onCompositionChange: @escaping (Bool) -> Void, onCaret: @escaping (Int) -> Void,
-             polish: @escaping () -> Void) {
+        init(revision: Int, actions: MarkdownEditorActions, outlineActions: NativeMarkdownOutlineActions?,
+             onChange: @escaping (String) -> Void, onCompositionChange: @escaping (Bool) -> Void,
+             onCaret: ((Int) -> Void)?, polish: (() -> Void)?) {
             self.revision = revision
             self.actions = actions
             self.outlineActions = outlineActions
@@ -857,8 +857,8 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
             DispatchQueue.main.async { [weak self, weak editor] in
                 guard let self, self.revision == revision, let editor else { return }
                 actions.updateSelection(in: editor)
-                outlineActions.documentChanged(in: editor)
-                onCaret(editor.selectedRange().location)
+                outlineActions?.documentChanged(in: editor)
+                onCaret?(editor.selectedRange().location)
             }
         }
 
@@ -866,14 +866,14 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
             guard let editor = notification.object as? NSTextView else { return }
             onCompositionChange(editor.hasMarkedText())
             onChange(editor.string)
-            outlineActions.documentChanged(in: editor)
+            outlineActions?.documentChanged(in: editor)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
             onCompositionChange(editor.hasMarkedText())
             actions.updateSelection(in: editor)
-            if !editor.hasMarkedText() { onCaret(editor.selectedRange().location) }
+            if !editor.hasMarkedText() { onCaret?(editor.selectedRange().location) }
         }
 
         func reveal(_ request: FolderSearchRequest?, in editor: NSTextView) {
@@ -890,7 +890,7 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
-            guard actions.selection() != nil else { return menu }
+            guard polish != nil, actions.selection() != nil else { return menu }
             let item = NSMenuItem(title: words("Polish Selection with AI…", "AI 润色选中文本…"),
                                   action: #selector(polishFromMenu), keyEquivalent: "")
             item.target = self
@@ -899,6 +899,6 @@ private struct MarkdownSourceEditor: NSViewRepresentable {
             return menu
         }
 
-        @objc private func polishFromMenu() { polish() }
+        @objc private func polishFromMenu() { polish?() }
     }
 }
