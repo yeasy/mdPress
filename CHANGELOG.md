@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.7] - 2026-12-03
+
+### Changed
+
+- Long Markdown outlines open taller on Mac. Drag the lower-left handle to resize the outline.
+
+---
+
 ## [0.17.6] - 2026-12-03
 
 ### Fixed
@@ -1615,7 +1623,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.6...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.7...HEAD
+[0.17.7]: https://github.com/yeasy/mdpress/compare/v0.17.6...v0.17.7
 [0.17.6]: https://github.com/yeasy/mdpress/compare/v0.17.5...v0.17.6
 [0.17.5]: https://github.com/yeasy/mdpress/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/yeasy/mdpress/compare/v0.17.3...v0.17.4

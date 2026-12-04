@@ -2964,12 +2964,15 @@ private struct ReaderWorkspaceWindow: View {
     @SceneStorage("showsMarkdownOutline") private var outlineIsOpen = true
     @SceneStorage("markdownOutlineRightOffset") private var outlineRightOffset = 0.0
     @SceneStorage("markdownOutlinePosition") private var outlineTopOffset = 0.0
+    @SceneStorage("markdownOutlineWidth") private var outlineWidth = 0.0
+    @SceneStorage("markdownOutlineHeight") private var outlineHeight = 0.0
 
     var body: some View {
         let scheme = appearance.colorScheme ?? colorScheme
         let tint = accent.tint(in: scheme)
         let outline = FolderWorkspaceView.OutlinePreferences(isOpen: $outlineIsOpen, rightOffset: $outlineRightOffset,
-                                                             topOffset: $outlineTopOffset)
+                                                             topOffset: $outlineTopOffset, width: $outlineWidth,
+                                                             height: $outlineHeight)
         VStack(spacing: 0) {
             ReaderWindowLayout(workspace: split.activeRight ?? owner,
                                exitSplit: split.right == nil ? nil : { lifecycle.closeSplit(for: owner) },

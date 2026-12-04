@@ -6,6 +6,8 @@ struct FolderWorkspaceView: View {
         let isOpen: Binding<Bool>
         let rightOffset: Binding<Double>
         let topOffset: Binding<Double>
+        let width: Binding<Double>
+        let height: Binding<Double>
     }
 
     @ObservedObject var folder: FolderSession
@@ -113,7 +115,8 @@ struct FolderWorkspaceView: View {
                 if outlineVisibility.wrappedValue, folder.markdownDraft != nil,
                    let outline = navigableOutline {
                     MarkdownOutlineView(outline: outline, gutter: gutter, rightOffset: outlinePreferences.rightOffset,
-                                        topOffset: outlinePreferences.topOffset) { heading in
+                                        topOffset: outlinePreferences.topOffset, preferredWidth: outlinePreferences.width,
+                                        preferredHeight: outlinePreferences.height) { heading in
                         guard jumpToHeading(heading) else { return }
                         if gutter == 0 { outlineSession.showsCompactOutline = false }
                     }

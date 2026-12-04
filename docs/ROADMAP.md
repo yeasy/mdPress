@@ -68,6 +68,7 @@ v0.17.3 ████████████████████████
 v0.17.4 ██████████████████████████████████████████ released (2026-12-03)
 v0.17.5 ██████████████████████████████████████████ released (2026-12-03)
 v0.17.6 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.7 ██████████████████████████████████████████ released (2026-12-03)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1283,6 +1284,10 @@ A whole-tree audit fixed 110 commits' worth of reproduced bugs across every outp
 Mermaid diagrams are now rendered at build time to inline SVG in every format, using the Chrome mdPress already drives for PDFs, so a published book needs no CDN for diagrams and the ePub shows them instead of their source. Every ePub passes epubcheck, the validator bookstores run on upload: obsolete presentational HTML becomes CSS, unpackageable remote content becomes links, and links never point at missing anchors. CI runs a pinned epubcheck over a fixture book and both manuals. `validate` and the build now agree on what they report.
 
 ---
+
+## v0.17.7 — Resizable Markdown outline
+
+Long outlines use more of the window height. Drag the lower-left handle to change the width and height.
 
 ## v0.17.6 — Mac window closing
 

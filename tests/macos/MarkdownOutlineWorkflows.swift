@@ -40,6 +40,7 @@ struct MarkdownOutlineWorkflows {
         precondition(eofMetadata.headings.isEmpty)
 
         verifyFloatingOutlinePlacement()
+        verifyOutlineResizing()
         verifyDragRelease()
     }
 
@@ -52,6 +53,7 @@ struct MarkdownOutlineWorkflows {
         precondition(MarkdownOutlinePlacement.gutter(for: 700) == 240)
         precondition(MarkdownOutlinePlacement.gutter(for: 900) == 270)
         precondition(gutter == 320 && MarkdownOutlinePlacement.gutter(for: 1_920) == gutter)
+        precondition(placement.height == 480, "Long outlines should use most of the available height.")
 
         let moved = placement.position(after: CGSize(width: -60, height: 110), from: .zero)
         precondition(placement.insets(at: moved).trailing == initial.trailing + 60)
@@ -83,30 +85,70 @@ struct MarkdownOutlineWorkflows {
         precondition(shortOutline.insets(at: moved) == placement.insets(at: moved))
     }
 
+    private static func verifyOutlineResizing() {
+        let workspace = CGSize(width: 1_280, height: 640)
+        let gutter = MarkdownOutlinePlacement.gutter(for: workspace.width)
+        let placement = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 30)
+        let initial = MarkdownOutlineFrame(position: CGSize(width: 42, height: 60))
+        let expanded = placement.resized(by: CGSize(width: -900, height: 900), from: initial)
+        precondition(expanded.position == initial.position)
+        precondition(expanded.size == CGSize(width: 254, height: 556))
+        let restored = MarkdownOutlinePlacement(size: workspace, gutter: gutter, headingCount: 3,
+                                                preferredSize: expanded.size)
+        precondition(restored.width == expanded.size.width && restored.height == expanded.size.height)
+        precondition(restored.insets(at: expanded.position) == placement.insets(at: initial.position))
+
+        let shrunk = restored.resized(by: CGSize(width: 900, height: -900), from: expanded)
+        precondition(shrunk.size == CGSize(width: 144, height: 96) && shrunk.position == initial.position)
+        let taller = placement.resized(by: CGSize(width: 0, height: 50), from: initial)
+        precondition(taller.size == CGSize(width: 0, height: 530), "A vertical drag should keep automatic width.")
+
+        let compact = MarkdownOutlinePlacement(size: CGSize(width: 500, height: 420), gutter: 0,
+                                               headingCount: 30, preferredSize: expanded.size)
+        let compactSize = compact.resized(by: CGSize(width: -900, height: 900), from: expanded)
+        precondition(compact.width == 254 && compact.height == 396)
+        precondition(compact.insets(at: expanded.position) == compact.insets(at: .zero))
+        precondition(compactSize.position == initial.position && compactSize.size == CGSize(width: 296, height: 556),
+                     "A horizontal resize in a compact window should preserve the saved height and position.")
+    }
+
     @MainActor
     private static func verifyDragRelease() {
         let placement = MarkdownOutlinePlacement(size: CGSize(width: 1_280, height: 640),
                                                  gutter: MarkdownOutlinePlacement.gutter(for: 1_280), headingCount: 30)
-        let saved = CGSize(width: 10, height: 20)
+        let saved = MarkdownOutlineFrame(position: CGSize(width: 10, height: 20))
         let drag = MarkdownOutlineDrag()
-        drag.move(CGSize(width: -10, height: 20), from: saved, in: placement)
-        precondition(drag.position == CGSize(width: 20, height: 40))
+        func move(_ frame: MarkdownOutlineFrame, by translation: CGSize) -> MarkdownOutlineFrame {
+            MarkdownOutlineFrame(position: placement.position(after: translation, from: frame.position), size: frame.size)
+        }
+        drag.update(from: saved) { move($0, by: CGSize(width: -10, height: 20)) }
+        precondition(drag.frame?.position == CGSize(width: 20, height: 40))
         let translation = CGSize(width: -40, height: 60)
-        drag.move(translation, from: saved, in: placement)
-        let dropped = CGSize(width: 50, height: 80)
-        precondition(drag.position == dropped)
-        precondition(drag.finish(translation, from: saved, in: placement) == dropped)
+        drag.update(from: saved) { move($0, by: translation) }
+        let dropped = MarkdownOutlineFrame(position: CGSize(width: 50, height: 80))
+        precondition(drag.frame == dropped)
+        precondition(drag.finish(from: saved) { move($0, by: translation) } == dropped)
 
         // Scene storage may notify SwiftUI separately for the horizontal and vertical bindings.
-        drag.didSave(CGSize(width: dropped.width, height: saved.height))
+        drag.didSave(MarkdownOutlineFrame(position: CGSize(width: dropped.position.width, height: saved.position.height)))
         drag.cancel() // A completed gesture also resets its SwiftUI gesture state.
-        precondition(drag.position == dropped, "The outline must hold its dropped frame until the vertical offset is stored.")
+        precondition(drag.frame == dropped, "The outline must hold its dropped frame until the vertical offset is stored.")
         drag.didSave(dropped)
-        precondition(drag.position == nil && placement.insets(at: drag.position ?? dropped) == placement.insets(at: dropped))
+        precondition(drag.frame == nil)
 
-        drag.move(CGSize(width: -900, height: 900), from: dropped, in: placement)
-        precondition(drag.position == CGSize(width: 80, height: 306))
+        drag.update(from: dropped) { move($0, by: CGSize(width: -900, height: 900)) }
+        precondition(drag.frame?.position == CGSize(width: 80, height: 136))
         drag.cancel()
-        precondition(drag.position == nil, "Cancelling a drag restores the previously saved position.")
+        precondition(drag.frame == nil, "Cancelling a drag restores the previously saved position.")
+
+        let resize = CGSize(width: -16, height: 20)
+        drag.update(from: dropped) { placement.resized(by: resize, from: $0) }
+        let resized = drag.finish(from: dropped) { placement.resized(by: resize, from: $0) }
+        precondition(resized?.size == CGSize(width: 232, height: 500))
+        drag.didSave(MarkdownOutlineFrame(position: dropped.position, size: CGSize(width: 232, height: 0)))
+        drag.cancel()
+        precondition(drag.frame == resized, "The outline must keep its resized frame until both dimensions are stored.")
+        drag.didSave(resized!)
+        precondition(drag.frame == nil)
     }
 }
