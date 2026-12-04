@@ -9,8 +9,7 @@ struct DesktopUpdateWorkflows {
         try verifyVersions()
         verifyCopyFeedback()
         try await verifyChecks()
-        try await verifyInstallationAndRestart(mayRequireLaunchApproval: false)
-        try await verifyInstallationAndRestart(mayRequireLaunchApproval: true)
+        try await verifyInstallationAndRestart()
         try await verifyHomebrewUpgrade()
     }
 
@@ -53,7 +52,7 @@ struct DesktopUpdateWorkflows {
     }
 
     @MainActor
-    private static func verifyInstallationAndRestart(mayRequireLaunchApproval: Bool) async throws {
+    private static func verifyInstallationAndRestart() async throws {
         let suite = "mdpress-install-fixtures-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -62,8 +61,7 @@ struct DesktopUpdateWorkflows {
         let updates = DesktopUpdates(installedVersion: DesktopUpdateVersion("1.0.0"), defaults: defaults,
                                      installUpdate: upgrade.install, fetchVersion: { available })
         let installed = HomebrewDesktopInstallation.Update(version: DesktopUpdateVersion("1.2.0")!,
-                                                           bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"),
-                                                           mayRequireLaunchApproval: mayRequireLaunchApproval)
+                                                           bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"))
         var quits = 0
         var scheduled: [URL] = []
         var confirmedVersions: [DesktopUpdateVersion] = []
@@ -91,16 +89,13 @@ struct DesktopUpdateWorkflows {
         try await waitUntil { upgrade.requests.count == 2 }
         upgrade.finish(.success(installed))
         try await waitUntil { updates.notice == .ready(installed) }
-        if mayRequireLaunchApproval {
-            precondition(quits == 0 && updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
-                         scheduled.isEmpty && confirmedVersions.isEmpty,
-                         "A quarantined update must stay installed and wait for the user to choose Restart")
-            updates.restart(quit)
-        }
-        precondition(quits == 1 && scheduled.isEmpty)
+        precondition(quits == 1 && updates.isRestarting && scheduled.isEmpty,
+                     "A successful installation must request Quit automatically")
+        updates.restart(quit)
+        precondition(quits == 1, "An ongoing restart must not request Quit again")
 
         updates.cancelRestart()
-        precondition(updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
+        precondition(!updates.isRestarting && updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
                      scheduled.isEmpty && confirmedVersions.isEmpty,
                      "Canceling Quit must keep the existing session running")
         updates.restart(quit)
@@ -191,7 +186,7 @@ struct DesktopUpdateWorkflows {
     }
 
     @MainActor
-    private static func waitUntil(_ condition: () -> Bool) async throws {
+    static func waitUntil(_ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(2)
         while !condition() {

@@ -70,6 +70,7 @@ v0.17.5 ████████████████████████
 v0.17.6 ██████████████████████████████████████████ released (2026-12-03)
 v0.17.7 ██████████████████████████████████████████ released (2026-12-03)
 v0.17.8 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.9 ██████████████████████████████████████████ released (2026-12-03)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1295,6 +1296,12 @@ Long outlines use more of the window height. Drag the lower-left handle to chang
 ## v0.17.8 — Markdown outline on wide screens
 
 Move or widen the outline up to the text column on wide Mac windows.
+
+---
+
+## v0.17.9 — One-click Mac updates
+
+Click Update and Restart once to install the Homebrew update and reopen mdPress.
 
 ## v0.17.6 — Mac window closing
 

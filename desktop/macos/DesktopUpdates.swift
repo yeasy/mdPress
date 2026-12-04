@@ -94,6 +94,7 @@ final class DesktopUpdates: ObservableObject {
     let installedVersion: DesktopUpdateVersion?
     var canInstallUpdates: Bool { installUpdate != nil }
     @Published private(set) var notice: Notice?
+    @Published private(set) var isRestarting = false
     @Published var automaticallyChecks: Bool {
         didSet {
             defaults.set(automaticallyChecks, forKey: Self.preference)
@@ -111,7 +112,6 @@ final class DesktopUpdates: ObservableObject {
     private let fetchVersion: () async throws -> DesktopUpdateVersion
     private let installUpdate: ((DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update)?
     private var request: Task<Void, Never>?
-    private var restartRequested = false
 
     convenience init(bundle: Bundle) {
         let installation = HomebrewDesktopInstallation(bundle: bundle)
@@ -173,7 +173,7 @@ final class DesktopUpdates: ObservableObject {
             do {
                 let update = try await installUpdate(version)
                 self?.notice = .ready(update)
-                if !update.mayRequireLaunchApproval { self?.restart(quit) }
+                self?.restart(quit)
             } catch {
                 Self.logger.error("Homebrew update failed: \(error.localizedDescription, privacy: .private)")
                 self?.notice = .installFailed(version)
@@ -182,17 +182,17 @@ final class DesktopUpdates: ObservableObject {
     }
 
     func restart(_ quit: () -> Void) {
-        guard notice?.installedUpdate != nil, !restartRequested else { return }
-        restartRequested = true
+        guard notice?.installedUpdate != nil, !isRestarting else { return }
+        isRestarting = true
         quit()
     }
 
-    func cancelRestart() { restartRequested = false }
+    func cancelRestart() { isRestarting = false }
 
     func scheduleRelaunchIfRequested(didSchedule: @MainActor (DesktopUpdateVersion) -> Void = { _ in },
                                      using schedule: @MainActor (URL) throws -> Void = DesktopUpdateRelaunch.schedule(for:)) -> Bool {
-        guard restartRequested, let update = notice?.installedUpdate else { return true }
-        restartRequested = false
+        guard isRestarting, let update = notice?.installedUpdate else { return true }
+        isRestarting = false
         do {
             try schedule(update.bundleURL)
             didSchedule(update.version)

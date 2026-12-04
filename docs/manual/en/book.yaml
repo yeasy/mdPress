@@ -1,7 +1,7 @@
 book:
   title: "mdPress User Manual"
   author: "mdPress Contributors"
-  version: "0.17.8"
+  version: "0.17.9"
   language: "en"
   description: "Edit Markdown and publish it as a website, a single HTML file, a PDF, or an EPUB."
 

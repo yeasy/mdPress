@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 
+@MainActor
 func verifyHomebrewUpgrade() async throws {
     let files = FileManager.default
     let root = files.temporaryDirectory.appendingPathComponent("mdpress Homebrew update \(UUID())", isDirectory: true)
@@ -25,14 +26,7 @@ func verifyHomebrewUpgrade() async throws {
     precondition(installation.installedVersion == installed && installation.canUpgrade)
 
     try normal.prepareUpgrade(to: newer)
-    let update = try await installation.upgrade(toAtLeast: announced)
-    precondition(update.version == newer)
-    precondition(update.bundleURL.path == normal.app.resolvingSymlinksInPath().path)
-    precondition(!update.mayRequireLaunchApproval, "An unquarantined update should relaunch automatically")
-    let successfulCommands = try normal.invocations()
-    precondition(successfulCommands == ["update", "upgrade --cask --no-quit yeasy/tap/mdpress-desktop"])
-    let alreadyInstalled = try await installation.upgrade(toAtLeast: announced)
-    precondition(alreadyInstalled == update)
+    let update = HomebrewDesktopInstallation.Update(version: newer, bundleURL: normal.app.resolvingSymlinksInPath())
     let quarantineRecord = Array("0081;648F76FD;Homebrew Cask;".utf8)
     let quarantineStatus = normal.app.path.withCString { path in
         quarantineRecord.withUnsafeBytes {
@@ -40,9 +34,28 @@ func verifyHomebrewUpgrade() async throws {
         }
     }
     precondition(quarantineStatus == 0)
-    let quarantinedUpdate = try await installation.upgrade(toAtLeast: announced)
-    precondition(quarantinedUpdate.mayRequireLaunchApproval, "A quarantined replacement without an identified signer should wait for confirmation")
+    let suite = "mdpress-homebrew-restart-\(UUID())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let updater = DesktopUpdates(installedVersion: installed, defaults: defaults,
+                                 installUpdate: { try await installation.upgrade(toAtLeast: $0) },
+                                 fetchVersion: { announced })
+    updater.checkManually()
+    try await DesktopUpdateWorkflows.waitUntil { updater.notice == .available(announced) }
+    var quitCount = 0
+    updater.installAndRestart { quitCount += 1 }
+    try await DesktopUpdateWorkflows.waitUntil { updater.notice == .ready(update) }
+    precondition(quitCount == 1 && updater.isRestarting, "A quarantine attribute must not prompt for a second click in mdPress")
+    var reopenedBundle: URL?
+    precondition(updater.scheduleRelaunchIfRequested(using: { reopenedBundle = $0 }))
+    precondition(reopenedBundle == update.bundleURL, "Hand the quarantined app to the normal macOS launcher")
+    let retainedQuarantine = normal.app.path.withCString { getxattr($0, "com.apple.quarantine", nil, 0, 0, 0) }
+    precondition(retainedQuarantine == quarantineRecord.count, "The quarantine attribute must remain in place for macOS")
 
+    let successfulCommands = try normal.invocations()
+    precondition(successfulCommands == ["update", "upgrade --cask --no-quit yeasy/tap/mdpress-desktop"])
+    let alreadyInstalled = try await installation.upgrade(toAtLeast: announced)
+    precondition(alreadyInstalled == update)
     let repeatedCommands = try normal.invocations()
     precondition(repeatedCommands == successfulCommands, "An already installed update should just restart")
 
