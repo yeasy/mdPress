@@ -2712,6 +2712,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        AppLog.info(.app, "mdPress \(version) started" + (DiagnosticsSettings.isDetailed ? " with detailed logging" : ""))
         // SwiftUI also opens an empty scene for this event if it handles it.
         // Route document opens directly to the tab coordinator.
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleOpenDocuments(_:reply:)),
@@ -4175,6 +4177,7 @@ private struct ReaderCommands: Commands {
 
         CommandGroup(replacing: .help) {
             Button(words("Keyboard Shortcuts…", "键盘快捷键…")) { openWindow(id: "shortcuts") }
+            Button(words("Export Diagnostics…", "导出诊断信息…")) { openWindow(id: DiagnosticsReportView.windowID) }
             Link(words("mdPress User Guide", "mdPress 使用手册"),
                  destination: URL(string: words(
                     "https://github.com/yeasy/mdPress/tree/main/docs/manual/en",
@@ -4239,6 +4242,11 @@ struct MDPressApp: App {
             ReaderShortcutHelp()
         }
         .windowResizability(.contentSize)
+        .commandsRemoved()
+
+        Window(words("Diagnostics", "诊断信息"), id: DiagnosticsReportView.windowID) {
+            DiagnosticsReportView()
+        }
         .commandsRemoved()
 
         Settings { ReaderSettings(updates: updates) }

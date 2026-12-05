@@ -84,6 +84,26 @@ struct AIConfiguration: Sendable {
     func generateText(instructions: String, input: String, maxOutputTokens: Int = 4096,
                       using configuration: URLSessionConfiguration = .ephemeral,
                       readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) }) async throws -> String {
+        // Sizes and timing only: the request and the answer stay out of the log.
+        let started = Date()
+        AppLog.detail(.ai, "Request to \(providerTitle), model \(model), \(input.count) characters")
+        do {
+            let text = try await sendText(instructions: instructions, input: input, maxOutputTokens: maxOutputTokens,
+                                          using: configuration, readAPIKey: readAPIKey)
+            AppLog.info(.ai, "\(providerTitle) answered in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(text.count) characters")
+            return text
+        } catch is CancellationError {
+            AppLog.detail(.ai, "Request canceled")
+            throw CancellationError()
+        } catch {
+            AppLog.error(.ai, "\(providerTitle) request failed: \(String(describing: type(of: error))) \((error as NSError).code)")
+            throw error
+        }
+    }
+
+    private func sendText(instructions: String, input: String, maxOutputTokens: Int,
+                          using configuration: URLSessionConfiguration,
+                          readAPIKey: @Sendable (AIProvider, URL) throws -> String?) async throws -> String {
         try Task.checkCancellation()
         if let chatGPTAccountID {
             return try await ChatGPTSessions.shared.generate(accountID: chatGPTAccountID, model: model,

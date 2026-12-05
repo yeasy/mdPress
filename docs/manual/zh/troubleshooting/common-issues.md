@@ -63,3 +63,9 @@ flowchart LR
 ## 其他帮助
 
 反馈时请附上 mdPress 版本、操作系统、完整命令和错误信息。若构建失败，可以给原命令加上 `--verbose` 再运行一次。若是排版问题，附上一小段能重现问题的书稿和相关 `book.yaml` 配置，维护者就能按相同条件检查。[提交问题](https://github.com/yeasy/mdPress/issues)
+
+使用 macOS 应用时，先打开「设置 → 诊断 → 详细日志」，重现一次问题，再选「帮助 → 导出诊断信息…」。检查报告内容后保存，附在问题反馈中。报告列出应用和 macOS 版本，以及本次运行中应用做了什么，例如引擎运行、导入、AI 请求耗时和阅读页面中的脚本错误。报告不包含你的文字、选中的内容和 AI 对话，网址只保留网站名，个人主目录显示为 `~`。详细日志 24 小时后自动关闭。开发者可以实时查看同样的事件：
+
+```sh
+/usr/bin/log stream --level debug --predicate 'subsystem == "io.github.yeasy.mdpress.desktop"'
+```

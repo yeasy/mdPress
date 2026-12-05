@@ -51,9 +51,16 @@ final class ReaderActions: ObservableObject {
         webView.showDefinition(for: text, at: NSPoint(x: selection.baseline.x, y: y))
     }
 
-    fileprivate func selectionChanged(_ selection: ReaderTextSelection?) {
+    fileprivate func selectionChanged(_ selection: ReaderTextSelection?, reason: String? = nil) {
         guard selectionState.selection != selection else { return }
-        if (selectionState.selection == nil) != (selection == nil) { objectWillChange.send() }
+        if (selectionState.selection == nil) != (selection == nil) {
+            objectWillChange.send()
+            if let selection {
+                AppLog.detail(.selection, "Selected \(selection.isWord ? "a word" : "a passage"), \(selection.text.count) characters")
+            } else {
+                AppLog.detail(.selection, "Selection cleared: \(reason ?? "page changed")")
+            }
+        }
         selectionState.selection = selection
     }
 
@@ -179,6 +186,9 @@ struct LocalBookReader: NSViewRepresentable {
         configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
         if notes != nil { configuration.userContentController.addUserScript(ReaderNoteBridge.script) }
         configuration.userContentController.addUserScript(ReaderSelectionBridge.script)
+        configuration.userContentController.addUserScript(ReaderDiagnosticsBridge.script)
+        configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
+                                                name: ReaderDiagnosticsBridge.messageName)
         configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
                                                 name: ReaderPositionBridge.messageName)
         configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
@@ -195,6 +205,7 @@ struct LocalBookReader: NSViewRepresentable {
         let controller = view.configuration.userContentController
         controller.removeScriptMessageHandler(forName: ReaderPositionBridge.messageName, contentWorld: ReaderPositionBridge.world)
         controller.removeScriptMessageHandler(forName: ReaderSelectionBridge.messageName, contentWorld: ReaderPositionBridge.world)
+        controller.removeScriptMessageHandler(forName: ReaderDiagnosticsBridge.messageName, contentWorld: ReaderPositionBridge.world)
         controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
         coordinator.detach(from: view)
     }
@@ -498,9 +509,16 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == ReaderDiagnosticsBridge.messageName {
+                guard message.frameInfo.isMainFrame else { return }
+                ReaderDiagnosticsBridge.record(message.body)
+                return
+            }
             if message.name == ReaderSelectionBridge.messageName {
                 guard message.frameInfo.isMainFrame, let view = message.webView, actions?.webView === view else { return }
-                actions?.selectionChanged(view.isLoading ? nil : ReaderTextSelection(message.body, zoom: view.pageZoom))
+                let reason = (message.body as? [String: Any])?["reason"] as? String
+                actions?.selectionChanged(view.isLoading ? nil : ReaderTextSelection(message.body, zoom: view.pageZoom),
+                                          reason: view.isLoading ? "page loading" : reason)
                 return
             }
             guard message.frameInfo.isMainFrame, let view = message.webView,
@@ -881,7 +899,7 @@ struct ReaderSettings: View {
     @ObservedObject var updates: DesktopUpdates
 
     private enum Pane: String, CaseIterable {
-        case general, reading, export, ai, shortcuts
+        case general, reading, export, ai, shortcuts, diagnostics
 
         var title: String {
             switch self {
@@ -890,6 +908,7 @@ struct ReaderSettings: View {
             case .export: words("Export", "导出")
             case .ai: words("AI", "AI")
             case .shortcuts: words("Shortcuts", "快捷键")
+            case .diagnostics: words("Diagnostics", "诊断")
             }
         }
 
@@ -900,6 +919,7 @@ struct ReaderSettings: View {
             case .export: "square.and.arrow.up"
             case .ai: "sparkles"
             case .shortcuts: "keyboard"
+            case .diagnostics: "stethoscope"
             }
         }
     }
@@ -944,6 +964,7 @@ struct ReaderSettings: View {
                     case .export: export
                     case .ai: AISettingsView()
                     case .shortcuts: shortcuts
+                    case .diagnostics: DiagnosticsSettingsView()
                     }
                 }
                 .formStyle(.grouped)

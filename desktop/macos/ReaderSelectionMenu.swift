@@ -126,6 +126,7 @@ struct ReaderSelectionMenu: View {
 
     private func perform(_ action: ReaderSelectionAction) {
         guard let selection = state.selection else { return }
+        AppLog.info(.selection, "\(action) for \(selection.isWord ? "a word" : "a passage") of \(selection.text.count) characters")
         menu.anchor = selection.rect
         // The menu stays out of the way until the reader selects something else.
         menu.dismissed = selection

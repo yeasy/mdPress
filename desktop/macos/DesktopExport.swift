@@ -523,6 +523,14 @@ final class DesktopExport {
         let logHandle = try FileHandle(forWritingTo: log)
         defer { try? logHandle.close() }
 
+        var arguments = arguments
+        let command = arguments.first ?? "?"
+        if DiagnosticsSettings.isDetailed, command == "build", let quiet = arguments.firstIndex(of: "--quiet") {
+            arguments[quiet] = "--verbose"
+        }
+        let started = Date()
+        AppLog.detail(.engine, "Running \(command)")
+
         let process = Process()
         process.executableURL = executable
         process.currentDirectoryURL = folder
@@ -549,9 +557,21 @@ final class DesktopExport {
                 continuation.resume(throwing: error)
             }
         }
-        try Task.checkCancellation()
+        if Task.isCancelled {
+            AppLog.info(.engine, "\(command) canceled")
+            throw CancellationError()
+        }
+        let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
         if status != 0 {
-            throw DesktopError.commandFailed(Self.readLogTail(at: log))
+            let tail = Self.readLogTail(at: log)
+            AppLog.error(.engine, "\(command) failed with exit status \(status) after \(seconds) s")
+            AppLog.attach(.engine, "End of the \(command) log", tail)
+            throw DesktopError.commandFailed(tail)
+        }
+        AppLog.detail(.engine, "\(command) finished in \(seconds) s")
+        if DiagnosticsSettings.isDetailed, command == "build" {
+            let tail = Self.readLogTail(at: log)
+            if !tail.isEmpty { AppLog.attach(.engine, "End of the build log", tail) }
         }
     }
 

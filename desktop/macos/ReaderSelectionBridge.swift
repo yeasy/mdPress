@@ -73,20 +73,26 @@ enum ReaderSelectionBridge {
                 return heading;
             }
 
+            // Why there is no selection to show, for the diagnostics log.
+            let reason = "";
+            const none = why => { reason = why; return null; };
+
             function current() {
-                if (pointerDown) return null;
+                if (pointerDown) return none("mouse down");
                 const selection = window.getSelection();
-                if (!selection?.rangeCount || selection.isCollapsed) return null;
+                if (!selection?.rangeCount) return none("removed");
+                if (selection.isCollapsed) return none("collapsed to a caret");
                 const range = selection.getRangeAt(0);
                 const start = element(range.startContainer), end = element(range.endContainer);
                 const main = document.getElementById("main-content");
-                if (!start || !end || !main?.contains(start) || !main.contains(end) ||
-                    start.closest(excluded) || end.closest(excluded)) return null;
+                if (!start || !end || !main?.contains(start) || !main.contains(end)) return none("outside the page text");
+                if (start.closest(excluded) || end.closest(excluded)) return none("in an editor or control");
                 const text = clean(selection.toString());
-                if (!text || text.length > 4000) return null;
+                if (!text) return none("no text");
+                if (text.length > 4000) return none("too long");
                 const lines = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
                 const bounds = range.getBoundingClientRect();
-                if (!lines.length || bounds.bottom < 0 || bounds.top > window.innerHeight) return null;
+                if (!lines.length || bounds.bottom < 0 || bounds.top > window.innerHeight) return none("scrolled out of view");
                 const first = start.closest(blocks) ?? start;
                 const lastBlock = end.closest(blocks) ?? end;
                 let context = clean(first.textContent);
@@ -104,7 +110,7 @@ enum ReaderSelectionBridge {
                 const key = JSON.stringify(value);
                 if (key === last) return;
                 last = key;
-                window.webkit.messageHandlers.mdpressSelection.postMessage(value ?? {});
+                window.webkit.messageHandlers.mdpressSelection.postMessage(value ?? { reason });
             }
             // A timer, not an animation frame: frames pause while the window is hidden.
             const schedule = () => { if (!timer) timer = setTimeout(update, 30); };
@@ -143,4 +149,44 @@ enum ReaderSelectionAction: Equatable {
     case translate
     case ask
     case lookUp
+}
+
+/// Reports script errors in the reader page to the app's log. Only the error
+/// message and where it was raised are sent, never the page's text.
+@MainActor
+enum ReaderDiagnosticsBridge {
+    static let messageName = "mdpressDiagnostics"
+
+    static let script = WKUserScript(source: #"""
+        (() => {
+            let sent = 0;
+            const post = (kind, message, source, line) => {
+                if (++sent > 20) return;
+                window.webkit.messageHandlers.mdpressDiagnostics.postMessage({
+                    kind, message: String(message ?? "").slice(0, 300),
+                    source: String(source ?? "").split(/[?#]/)[0].split("/").pop().slice(0, 80), line: line ?? 0
+                });
+            };
+            window.addEventListener("error", event => {
+                if (event.target instanceof Element) {
+                    post("resource", "Could not load a " + event.target.localName, event.target.src || event.target.href, 0);
+                } else {
+                    post("script", event.message, event.filename, event.lineno);
+                }
+            }, true);
+            window.addEventListener("unhandledrejection", event => {
+                post("promise", event.reason?.message ?? event.reason, "", 0);
+            });
+        })()
+        """#, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: ReaderPositionBridge.world)
+
+    static func record(_ body: Any) {
+        guard let data = body as? [String: Any] else { return }
+        let kind = data["kind"] as? String ?? "script"
+        let message = (data["message"] as? String ?? "").replacingOccurrences(of: "\n", with: " ")
+        let source = data["source"] as? String ?? ""
+        let line = data["line"] as? Int ?? 0
+        let place = source.isEmpty ? "" : " (\(source)\(line > 0 ? ":\(line)" : ""))"
+        AppLog.error(.reader, "Page \(kind) error: \(message)\(place)")
+    }
 }

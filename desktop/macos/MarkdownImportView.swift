@@ -78,6 +78,9 @@ struct MarkdownImportView: View {
             let exporter = DesktopExport(executable: engine)
             self.exporter = exporter
             let mode = mode, file = file, addresses = webAddresses
+            let kind = mode == .web ? "\(addresses.count) web page\(addresses.count == 1 ? "" : "s")"
+                : (file?.pathExtension.uppercased() ?? "file")
+            AppLog.info(.importing, "Import started: \(kind)")
             task = Task {
                 defer {
                     task = nil
@@ -95,13 +98,18 @@ struct MarkdownImportView: View {
                         imported = try await exporter.importMarkdown(sources, to: destination)
                     }
                     try Task.checkCancellation()
+                    AppLog.info(.importing, "Imported \(imported.chapters) chapters and \(imported.images) images with \(imported.warnings.count) warnings")
+                    for warning in imported.warnings { AppLog.detail(.importing, "Warning: \(warning)") }
                     result = imported
                     completion(imported)
                 } catch is CancellationError {
+                    AppLog.info(.importing, "Import canceled")
                 } catch let DesktopError.commandFailed(log) {
+                    AppLog.error(.importing, "Import failed")
                     issue = Self.message(from: log)
                     details = log
                 } catch {
+                    AppLog.error(.importing, "Import failed: \(String(describing: type(of: error)))")
                     issue = error.localizedDescription
                 }
             }

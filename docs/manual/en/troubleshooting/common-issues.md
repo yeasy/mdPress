@@ -63,3 +63,9 @@ Use `mdpress serve --open` while writing so you can read edits as you save them.
 ## Additional Help
 
 Include the mdPress version, operating system, exact command and error message in your report. For a build error, rerun the failing command with `--verbose`. For a layout issue, a short chapter that shows the problem and the relevant settings in `book.yaml` make it easier to reproduce. [Report an issue](https://github.com/yeasy/mdPress/issues)
+
+In the macOS app, turn on **Settings → Diagnostics → Detailed logging**, repeat what went wrong, then choose **Help → Export Diagnostics…**. Check the report and save it to attach to your issue. It lists the app and macOS versions and what the app did this session, such as engine runs, imports, AI request timing, and script errors in the reader. It leaves out your text, selections, and AI conversations, shortens web addresses to the site name, and replaces your home folder with `~`. Detailed logging turns itself off after 24 hours. Developers can follow the same events live:
+
+```sh
+/usr/bin/log stream --level debug --predicate 'subsystem == "io.github.yeasy.mdpress.desktop"'
+```
