@@ -11,6 +11,15 @@ final class BookAssistant: ObservableObject {
         case book
         /// The chapter being read, by its file and title.
         case chapter(String, title: String)
+        /// Every book open in a tab, by title, this one first.
+        case openBooks([String])
+    }
+
+    /// A book open in another tab, which questions can also search.
+    struct OpenBook: Equatable {
+        let id: UUID
+        let title: String
+        let directory: URL
     }
 
     struct Source: Identifiable, Sendable {
@@ -44,12 +53,32 @@ final class BookAssistant: ObservableObject {
     @Published private(set) var configuration: AIConfiguration?
     /// Why questions can't be sent, such as no AI provider set up.
     @Published private(set) var setupIssue: String?
+    /// The books open in other tabs.
+    @Published private(set) var otherBooks: [OpenBook] = []
+    /// Whether questions search every open book rather than this one.
+    @Published var searchesOpenBooks = false
+    /// Lists the books open in other tabs.
+    var listOpenBooks: (() -> [OpenBook])?
 
+    let bookID: UUID
     private(set) var bookTitle = ""
     private var directory: URL?
-    private var index: (directory: URL, date: Date, value: BookPassageIndex)?
+    private var indexes: [URL: (date: Date, value: BookPassageIndex)] = [:]
+    private var merged: (key: [String], value: BookPassageIndex)?
     private var task: Task<Void, Never>?
     private var activeTurn: UUID?
+
+    init(bookID: UUID) {
+        self.bookID = bookID
+    }
+
+    /// Whether the next question searches every open book.
+    var asksOpenBooks: Bool { searchesOpenBooks && !otherBooks.isEmpty }
+
+    func refreshOpenBooks() {
+        let books = listOpenBooks?() ?? []
+        if books != otherBooks { otherBooks = books }
+    }
 
     /// Follows the book shown in the reader, which a rebuild may move.
     func attach(directory: URL?, title: String) {
@@ -62,8 +91,10 @@ final class BookAssistant: ObservableObject {
         stop()
         turns = []
         draft = ""
-        index = nil
+        indexes = [:]
+        merged = nil
         directory = nil
+        searchesOpenBooks = false
     }
 
     func newConversation() {
@@ -93,7 +124,23 @@ final class BookAssistant: ObservableObject {
             setupIssue = error.localizedDescription
             return
         }
-        if scope == .book { draft = "" }
+        var scope = scope
+        var books = [OpenBook(id: bookID, title: bookTitle, directory: directory)]
+        switch scope {
+        case .book, .openBooks:
+            // The books open now, which may have changed since the panel showed them.
+            let wantsOpenBooks = scope != .book || searchesOpenBooks
+            if wantsOpenBooks { refreshOpenBooks() }
+            if wantsOpenBooks, !otherBooks.isEmpty {
+                books += otherBooks
+                scope = .openBooks(books.map(\.title))
+            } else {
+                scope = .book
+            }
+            draft = ""
+        case .chapter:
+            break
+        }
         // Earlier answers give a follow-up its meaning, such as "and the second one?".
         let history = turns.filter { $0.state == .answered }.suffix(3).map { (question: $0.question, answer: $0.answer) }
         let turn = Turn(question: question, scope: scope, state: .searching)
@@ -102,7 +149,7 @@ final class BookAssistant: ObservableObject {
         isBusy = true
         task = Task { [weak self] in
             await self?.answer(turn.id, question: question, scope: scope, history: history,
-                               directory: directory, configuration: configuration)
+                               books: books, configuration: configuration)
             guard let self, activeTurn == turn.id else { return }
             task = nil
             activeTurn = nil
@@ -119,7 +166,7 @@ final class BookAssistant: ObservableObject {
         isBusy = false
         if let last = turns.last, !last.isFinished {
             turns.removeLast()
-            if last.scope == .book, draft.isEmpty { draft = last.question }
+            if case .chapter = last.scope {} else if draft.isEmpty { draft = last.question }
         }
     }
 
@@ -130,22 +177,22 @@ final class BookAssistant: ObservableObject {
     }
 
     private func answer(_ id: UUID, question: String, scope: Scope, history: [(question: String, answer: String)],
-                        directory: URL, configuration: AIConfiguration) async {
+                        books: [OpenBook], configuration: AIConfiguration) async {
         do {
-            let index = try await loadIndex(directory)
+            let index = try await loadIndex(books)
             try Task.checkCancellation()
             let matches: [BookPassageIndex.Match]
             var rewritten = false
             switch scope {
             case .chapter(let chapter, _):
                 matches = index.passages(inChapter: chapter, budget: 9_000)
-            case .book:
+            case .book, .openBooks:
                 // Search terms in the book's own words find passages the question's words would miss.
-                let terms = try? await searchTerms(for: question, history: history, language: index.language,
+                let terms = try? await searchTerms(for: question, history: history, languages: index.languages,
                                                    configuration: configuration)
                 try Task.checkCancellation()
                 rewritten = terms?.isEmpty == false
-                matches = index.search(question + "\n" + (terms ?? ""))
+                matches = index.search(question + "\n" + (terms ?? ""), limit: books.count > 1 ? 10 : 8)
             }
             guard !matches.isEmpty else {
                 AppLog.info(.ai, "Book assistant found no passages")
@@ -157,7 +204,7 @@ final class BookAssistant: ObservableObject {
                 $0.sources = sources
                 $0.state = .answering
             }
-            AppLog.info(.ai, "Book assistant asked with \(sources.count) passages\(rewritten ? ", search terms rewritten" : "")")
+            AppLog.info(.ai, "Book assistant asked with \(sources.count) passages from \(books.count) book(s)\(rewritten ? ", search terms rewritten" : "")")
             let input = Self.input(question: question, scope: scope, bookTitle: bookTitle, history: history, sources: sources)
             let reply = try await configuration.generateText(instructions: Self.instructions, input: input, maxOutputTokens: 2048)
             try Task.checkCancellation()
@@ -180,20 +227,40 @@ final class BookAssistant: ObservableObject {
         change(&turns[position])
     }
 
-    /// The book's passages, read again only when the reader rebuilds the book.
-    private func loadIndex(_ directory: URL) async throws -> BookPassageIndex {
-        let file = directory.appendingPathComponent("search-index.json")
-        let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        if let index, index.directory == directory, index.date == date { return index.value }
-        let worker = Task.detached(priority: .userInitiated) { try BookPassageIndex.build(in: directory) }
-        let value = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-        index = (directory, date, value)
+    /// The books' passages, each book read again only when the reader
+    /// rebuilds it. Several books are searched as one.
+    private func loadIndex(_ books: [OpenBook]) async throws -> BookPassageIndex {
+        var parts: [(book: BookPassageIndex.Book, index: BookPassageIndex)] = []
+        var key: [String] = []
+        for book in books {
+            let file = book.directory.appendingPathComponent("search-index.json")
+            let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let index: BookPassageIndex
+            if let cached = indexes[book.directory], cached.date == date {
+                index = cached.value
+            } else {
+                let directory = book.directory
+                let worker = Task.detached(priority: .userInitiated) { try BookPassageIndex.build(in: directory) }
+                index = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                indexes[book.directory] = (date, index)
+            }
+            parts.append((BookPassageIndex.Book(id: book.id, title: book.title), index))
+            key.append("\(book.id)|\(book.title)|\(book.directory.path)|\(date.timeIntervalSince1970)")
+        }
+        // Books no longer searched needn't stay in memory.
+        let used = Set(books.map(\.directory))
+        indexes = indexes.filter { used.contains($0.key) }
+        guard parts.count > 1 else { return parts[0].index }
+        if let merged, merged.key == key { return merged.value }
+        let value = BookPassageIndex(merging: parts)
+        merged = (key, value)
         return value
     }
 
-    private func searchTerms(for question: String, history: [(question: String, answer: String)], language: String?,
+    private func searchTerms(for question: String, history: [(question: String, answer: String)], languages: [String],
                              configuration: AIConfiguration) async throws -> String {
-        let name = language.map(TextLanguage.name(of:)) ?? "the book's language"
+        let names = languages.prefix(3).map(TextLanguage.name(of:))
+        let name = names.isEmpty ? "the book's language" : names.joined(separator: " and ")
         var input = ""
         if !history.isEmpty {
             input += "Earlier questions:\n" + history.map { "- \($0.question)" }.joined(separator: "\n") + "\n\n"
@@ -243,9 +310,17 @@ final class BookAssistant: ObservableObject {
 
     static func input(question: String, scope: Scope, bookTitle: String,
                       history: [(question: String, answer: String)], sources: [Source]) -> String {
-        var parts = ["Book: \(bookTitle)"]
-        if case .chapter(_, let title) = scope {
-            parts.append("The reader is reading the chapter “\(title)”. The passages are from it, in order.")
+        var parts: [String]
+        switch scope {
+        case .book:
+            parts = ["Book: \(bookTitle)"]
+        case .chapter(_, let title):
+            parts = ["Book: \(bookTitle)",
+                     "The reader is reading the chapter “\(title)”. The passages are from it, in order."]
+        case .openBooks(let titles):
+            parts = ["Books: " + titles.map { "“\($0)”" }.joined(separator: ", "),
+                     "The passages come from several books, and each one's location begins with its book's title. "
+                        + "When the books differ on a point, say which book says what."]
         }
         if !history.isEmpty {
             // Earlier citations number other passages, so they are left out.
@@ -353,6 +428,7 @@ struct BookAssistantPanel: View {
         .onAppear {
             assistant.attach(directory: directory, title: bookTitle)
             assistant.refreshConfiguration()
+            assistant.refreshOpenBooks()
             inputFocused = true
         }
         .onChange(of: directory) { assistant.attach(directory: $0, title: bookTitle) }
@@ -387,7 +463,9 @@ struct BookAssistantPanel: View {
     private var introduction: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(words("Ask about “\(bookTitle)”.", "就《\(bookTitle)》提问。"))
+                Text(assistant.asksOpenBooks
+                     ? words("Ask about the \(assistant.otherBooks.count + 1) open books.", "就打开的 \(assistant.otherBooks.count + 1) 本书提问。")
+                     : words("Ask about “\(bookTitle)”.", "就《\(bookTitle)》提问。"))
                     .font(.title3.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(words("Answers draw on passages from this book and cite them by number. Click a number to read the passage.",
@@ -449,8 +527,12 @@ struct BookAssistantPanel: View {
                         .controlSize(.small)
                 }
             }
+            if !assistant.otherBooks.isEmpty {
+                scopePicker
+            }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(words("Ask about this book", "就这本书提问"), text: $assistant.draft, axis: .vertical)
+                TextField(assistant.asksOpenBooks ? words("Ask about the open books", "就打开的书提问")
+                          : words("Ask about this book", "就这本书提问"), text: $assistant.draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .focused($inputFocused)
@@ -485,6 +567,20 @@ struct BookAssistantPanel: View {
             }
         }
         .padding(10)
+    }
+
+    /// Chooses between this book and every book open in a tab.
+    private var scopePicker: some View {
+        let titles = [bookTitle] + assistant.otherBooks.map(\.title)
+        return Picker(words("Search", "检索范围"), selection: $assistant.searchesOpenBooks) {
+            Text(words("This Book", "本书")).tag(false)
+            Text(words("All Open Books (\(titles.count))", "所有打开的书（\(titles.count) 本）")).tag(true)
+        }
+        .pickerStyle(.menu)
+        .fixedSize()
+        .controlSize(.small)
+        .disabled(assistant.isBusy)
+        .help(words("Open books: ", "打开的书：") + titles.joined(separator: words(", ", "、")))
     }
 
     private var canSend: Bool {
@@ -524,11 +620,20 @@ private struct BookAssistantTurnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                if case .chapter(_, let title) = turn.scope {
+                switch turn.scope {
+                case .book:
+                    EmptyView()
+                case .chapter(_, let title):
                     Text(words("In “\(title)”", "在《\(title)》中"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                case .openBooks(let titles):
+                    Text(words("Across \(titles.count) open books", "在打开的 \(titles.count) 本书中"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(titles.joined(separator: words(", ", "、")))
                 }
                 Text(turn.question)
                     .font(.body.weight(.semibold))

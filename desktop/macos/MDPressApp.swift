@@ -396,7 +396,9 @@ private final class Workspace: ObservableObject {
     @Published private(set) var readerNotes: [ReaderNote] = []
     @Published private(set) var showsReaderNotes = false
     @Published private(set) var showsBookAssistant = false
-    let bookAssistant = BookAssistant()
+    lazy var bookAssistant = BookAssistant(bookID: id)
+    /// Opens a passage the Book Assistant found in the book open in another tab.
+    var revealInOtherBook: ((UUID, BookPassageIndex.Match) -> Bool)?
     @Published var readerNoteDraft: ReaderNote?
     @Published private(set) var bookmarkInProgress = false
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
@@ -1164,6 +1166,13 @@ private final class Workspace: ObservableObject {
     /// Opens a passage the Book Assistant cited, scrolled to its sentence,
     /// or to its section when the sentence can't be found on the page.
     func openBookPassage(_ match: BookPassageIndex.Match) {
+        if let book = match.passage.book, book.id != id {
+            if revealInOtherBook?(book.id, match) != true {
+                showBookmarkFeedback(words("Couldn’t open this passage in “\(book.title)”. Check that the book is still open.",
+                                           "无法在《\(book.title)》中打开这段原文，请确认这本书仍然打开。"), isError: true)
+            }
+            return
+        }
         guard canUseBookmarks, let directory = preview else { return }
         let passage = match.passage
         let position = ReadingPosition(chapter: passage.chapter, anchor: passage.anchor, offset: passage.anchor == nil ? 0 : 1,
@@ -2550,6 +2559,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
               let entry = scenes.first(where: { $0.value.window === window }) else { return }
         lastActiveScene = entry.key
         entry.value.workspace?.refreshRecentBooks()
+        entry.value.workspace?.bookAssistant.refreshOpenBooks()
         if let workspace = entry.value.workspace { rememberActiveDocument(workspace) }
         entry.value.workspace?.checkWatchedSource()
         entry.value.workspace?.folder?.refreshRecoverableDrafts()
@@ -2583,6 +2593,30 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             let visible = (window.tabbedWindows?.count ?? 0) > 1
             if workspace.showsWindowTabs != visible { workspace.showsWindowTabs = visible }
         }
+    }
+
+    /// The books open in tabs other than this one, each once, that the
+    /// Book Assistant can search.
+    private func openBooks(besides workspace: Workspace) -> [BookAssistant.OpenBook] {
+        var seen: Set<String> = [workspace.documentIdentity?.standardizedFileURL.path ?? ""]
+        return scenes.values.compactMap { scene -> BookAssistant.OpenBook? in
+            guard let other = scene.workspace, other !== workspace, other.bookContents != nil, let directory = other.preview,
+                  let identity = other.documentIdentity?.standardizedFileURL.path, seen.insert(identity).inserted,
+                  FileManager.default.fileExists(atPath: directory.appendingPathComponent("search-index.json").path)
+            else { return nil }
+            return .init(id: other.id, title: other.localShareBookTitle, directory: directory)
+        }
+        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    /// Shows the tab with this book, or the split view it is in, and opens the passage there.
+    private func revealPassage(_ match: BookPassageIndex.Match, inBook id: UUID) -> Bool {
+        guard let book = scenes[id]?.workspace, book.canUseReader,
+              let window = splitOwner(containing: id).flatMap({ scenes[$0.id]?.window }) ?? scenes[id]?.window
+        else { return false }
+        activate(window)
+        book.openBookPassage(match)
+        return true
     }
 
     private func splitOwner(containing id: UUID) -> Workspace? {
@@ -2831,6 +2865,11 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             self?.open(selection, editing: editing, inNewWindow: separate, from: workspace)
         }
         workspace.openSampleInTab = { [weak self, weak workspace] in self?.openSample(from: workspace) }
+        workspace.bookAssistant.listOpenBooks = { [weak self, weak workspace] in
+            guard let self, let workspace else { return [] }
+            return openBooks(besides: workspace)
+        }
+        workspace.revealInOtherBook = { [weak self] id, match in self?.revealPassage(match, inBook: id) ?? false }
         workspace.onSourceSaved = { [weak self, weak workspace] source, revision in
             guard let self, let workspace else { return }
             for scene in scenes.values where scene.workspace !== workspace {

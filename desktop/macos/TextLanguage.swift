@@ -32,7 +32,17 @@ enum TextLanguage {
 
     /// The language's name, such as "Chinese", for a prompt.
     static func name(of language: String) -> String {
-        Locale(identifier: "en").localizedString(forIdentifier: language) ?? language
+        let english = Locale(identifier: "en")
+        let name = english.localizedString(forLanguageCode: primary(language)) ?? language
+        // The script decides which characters a Chinese book is written in.
+        switch language.lowercased() {
+        case let code where code.hasPrefix("zh") && (code.contains("hant") || code.hasSuffix("-tw") || code.hasSuffix("-hk")):
+            return "Traditional \(name)"
+        case let code where code.hasPrefix("zh"):
+            return "Simplified \(name)"
+        default:
+            return name
+        }
     }
 
     static func primary(_ language: String) -> String {

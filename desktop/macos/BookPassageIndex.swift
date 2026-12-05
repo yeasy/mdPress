@@ -10,6 +10,12 @@ import NaturalLanguage
 /// Japanese, which need no word segmentation and match however a phrase is
 /// split. Everything stays on this Mac.
 struct BookPassageIndex: Sendable {
+    /// One of several books searched together.
+    struct Book: Hashable, Sendable {
+        let id: UUID
+        let title: String
+    }
+
     struct Passage: Identifiable, Hashable, Sendable {
         let id: Int
         let chapter: String
@@ -17,12 +23,20 @@ struct BookPassageIndex: Sendable {
         let anchor: String?
         let heading: String?
         let text: String
+        /// The book it is from, when several books are searched together.
+        var book: Book? = nil
 
-        /// Where the passage is, such as "Installation › Homebrew".
+        /// Where the passage is, such as "Installation › Homebrew", after
+        /// the book's title when several books are searched together.
         var location: String {
-            guard let heading, !heading.isEmpty, heading != chapterTitle else { return chapterTitle }
-            return "\(chapterTitle) › \(heading)"
+            var parts = [chapterTitle]
+            if let heading, !heading.isEmpty, heading != chapterTitle { parts.append(heading) }
+            if let book { parts.insert(book.title, at: 0) }
+            return parts.joined(separator: " › ")
         }
+
+        /// The section it belongs to, which several books can share a name for.
+        var section: String { "\(book?.id.uuidString ?? "")/\(chapter)#\(anchor ?? "")" }
     }
 
     struct Match: Sendable {
@@ -32,7 +46,10 @@ struct BookPassageIndex: Sendable {
     }
 
     let passages: [Passage]
+    /// The main language, such as "zh-Hans".
     let language: String?
+    /// Every book's main language, most passages first.
+    let languages: [String]
     private let postings: [String: [(passage: Int, count: Int)]]
     private let lengths: [Int]
     private let averageLength: Double
@@ -68,6 +85,34 @@ struct BookPassageIndex: Sendable {
         var sample = ""
         for passage in passages where sample.count < 20_000 { sample += passage.text + "\n" }
         language = TextLanguage.dominant(in: sample)
+        languages = language.map { [$0] } ?? []
+    }
+
+    /// Several books' passages searched as one, so words rare across all of
+    /// them rank highest wherever they appear.
+    init(merging parts: [(book: Book, index: BookPassageIndex)]) {
+        var passages: [Passage] = []
+        var postings: [String: [(passage: Int, count: Int)]] = [:]
+        var lengths: [Int] = []
+        var weights: [String: Int] = [:]
+        for (book, index) in parts {
+            let offset = passages.count
+            passages += index.passages.map {
+                Passage(id: $0.id + offset, chapter: $0.chapter, chapterTitle: $0.chapterTitle, anchor: $0.anchor,
+                        heading: $0.heading, text: $0.text, book: book)
+            }
+            for (word, list) in index.postings {
+                postings[word, default: []] += list.map { (passage: $0.passage + offset, count: $0.count) }
+            }
+            lengths += index.lengths
+            if let language = index.language { weights[language, default: 0] += index.passages.count }
+        }
+        self.passages = passages
+        self.postings = postings
+        self.lengths = lengths
+        averageLength = lengths.isEmpty ? 1 : Double(lengths.reduce(0, +)) / Double(lengths.count)
+        languages = weights.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.map(\.key)
+        language = languages.first
     }
 
     /// The passages that best match a query, most relevant first, at most
@@ -87,19 +132,33 @@ struct BookPassageIndex: Sendable {
             }
         }
         guard let best = scores.values.max(), best > 0 else { return [] }
-        var perSection: [String: Int] = [:]
-        var matches: [Match] = []
         // Passages far below the best one rarely help and cost the reader's attention.
+        var candidates: [Passage] = []
+        var perSection: [String: Int] = [:]
         for (id, score) in scores.sorted(by: { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) })
         where score >= best * 0.3 {
             let passage = passages[id]
-            let section = "\(passage.chapter)#\(passage.anchor ?? "")"
-            guard perSection[section, default: 0] < 2 else { continue }
-            perSection[section, default: 0] += 1
-            matches.append(Match(passage: passage, quote: Self.quote(in: passage.text, for: Set(words))))
-            if matches.count == limit { break }
+            guard perSection[passage.section, default: 0] < 2 else { continue }
+            perSection[passage.section, default: 0] += 1
+            candidates.append(passage)
         }
-        return matches
+        // Among several books, one long book shouldn't crowd out the others
+        // that also answer: each first gets an even share, then the best of
+        // the rest fill the places left.
+        let books = Set(candidates.map(\.book))
+        let share = books.count > 1 ? (limit + books.count - 1) / books.count : limit
+        var chosen: [Passage] = []
+        var perBook: [BookPassageIndex.Book?: Int] = [:]
+        for passage in candidates where chosen.count < limit && perBook[passage.book, default: 0] < share {
+            perBook[passage.book, default: 0] += 1
+            chosen.append(passage)
+        }
+        for passage in candidates where chosen.count < limit && !chosen.contains(passage) {
+            chosen.append(passage)
+        }
+        let order = Dictionary(uniqueKeysWithValues: candidates.enumerated().map { ($0.element.id, $0.offset) })
+        return chosen.sorted { order[$0.id, default: 0] < order[$1.id, default: 0] }
+            .map { Match(passage: $0, quote: Self.quote(in: $0.text, for: Set(words))) }
     }
 
     /// A chapter's passages in reading order, spread evenly across it when
