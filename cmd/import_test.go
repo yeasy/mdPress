@@ -158,7 +158,6 @@ func TestImportRejectsUnsupportedSources(t *testing.T) {
 	}{
 		{[]string{"book.pdf"}, filepath.Join(dir, "a"), "PDF"},
 		{[]string{"notes.txt"}, filepath.Join(dir, "b"), "not a web address"},
-		{[]string{"a.epub", server.URL + "/one"}, filepath.Join(dir, "c"), "on its own"},
 		{[]string{server.URL + "/one"}, occupied, "not empty"},
 		{[]string{server.URL + "/data.pdf"}, filepath.Join(dir, "d"), "not a web page"},
 	}
@@ -267,5 +266,64 @@ func TestImportEPUB(t *testing.T) {
 	if !strings.Contains(config, "author: Lin") || !strings.Contains(config, "language: zh") ||
 		!strings.Contains(config, "image: images/") {
 		t.Fatalf("book.yaml = %s", config)
+	}
+}
+
+func TestImportCollection(t *testing.T) {
+	dir := t.TempDir()
+	epub := filepath.Join(dir, "novel.epub")
+	writeImportTestEPUB(t, epub)
+	page := func(name, part, title string) string {
+		file := filepath.Join(dir, name)
+		html := `<html><head><title>` + title + `</title><meta name="mdpress:part" content="` + part + `"></head>` +
+			`<body><h1>` + title + `</h1><p>Text of ` + title + ` that is long enough to be kept as the article.</p></body></html>`
+		if err := os.WriteFile(file, []byte(html), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	sources := []string{page("a1.html", "Report", "Findings"), page("a2.html", "Report", "Methods"), epub,
+		page("b.html", "", "Loose Note"), epub}
+	result, err := runImport(context.Background(), sources, importOptions{output: filepath.Join(dir, "reading"), images: true, title: "Reading"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Chapters != 7 || result.Title != "Reading" || result.Images != 1 {
+		t.Fatalf("result = %+v", result)
+	}
+	summary := readImported(t, filepath.Join(result.Output, "SUMMARY.md"))
+	want := "# Summary\n\n## Report\n\n* [Findings](01-findings.md)\n* [Methods](02-methods.md)\n\n" +
+		"## Test Novel · 第一部\n\n* [第一章](test-novel/01-第一章.md)\n* [第二章](test-novel/02-第二章.md)\n\n---\n\n" +
+		"* [Loose Note](03-loose-note.md)\n\n" +
+		"## Test Novel · 第一部\n\n* [第一章](test-novel-2/01-第一章.md)\n* [第二章](test-novel-2/02-第二章.md)\n"
+	if summary != want {
+		t.Fatalf("SUMMARY.md = %q, want %q", summary, want)
+	}
+	one := readImported(t, filepath.Join(result.Output, "test-novel", "01-第一章.md"))
+	for _, want := range []string{"[跳到场景](02-第二章.md#scene)", "![插图](../images/"} {
+		if !strings.Contains(one, want) {
+			t.Errorf("EPUB chapter lacks %q:\n%s", want, one)
+		}
+	}
+	if config := readImported(t, filepath.Join(result.Output, "book.yaml")); strings.Contains(config, "cover:") {
+		t.Errorf("a collection took one book's cover:\n%s", config)
+	}
+}
+
+func TestImportIgnoresPartsOfWebPages(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>Page</title><meta name="mdpress:part" content="Injected"></head>` +
+			`<body><p>Some text that is long enough to be the article of this page.</p></body></html>`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	result, err := runImport(context.Background(), []string{server.URL + "/a", server.URL + "/b"},
+		importOptions{output: filepath.Join(t.TempDir(), "web"), client: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary := readImported(t, filepath.Join(result.Output, "SUMMARY.md")); strings.Contains(summary, "Injected") {
+		t.Fatalf("SUMMARY.md = %q", summary)
 	}
 }

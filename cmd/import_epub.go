@@ -15,8 +15,9 @@ import (
 	"github.com/yeasy/mdpress/internal/htmlmd"
 )
 
-// importEPUB converts each chapter of an EPUB into a Markdown file.
-func importEPUB(ctx context.Context, source string, assets *importAssets) (*importedBook, error) {
+// importEPUB converts each chapter of an EPUB into a Markdown file. With
+// cover set, it also saves the cover image for book.yaml.
+func importEPUB(ctx context.Context, source string, assets *importAssets, cover bool) (*importedBook, error) {
 	input, _, members, err := openEPUBArchive(source)
 	if err != nil {
 		return nil, fmt.Errorf("could not open %s: %w", source, err)
@@ -118,8 +119,8 @@ func importEPUB(ctx context.Context, source string, assets *importAssets) (*impo
 	}
 
 	book := &importedBook{title: described.Title, author: described.Author, language: described.Language}
-	if described.Cover != "" {
-		book.cover = assets.add("epub:"+described.Cover, "", epubImage(members, described, described.Cover))
+	if cover && described.Cover != "" {
+		book.cover = assets.add("epub:"+source+"\x00"+described.Cover, "", epubImage(members, described, described.Cover))
 	}
 	for _, c := range chapters {
 		lowest, _ := htmlmd.HeadingRange(c.body)
@@ -161,7 +162,7 @@ func importEPUB(ctx context.Context, source string, assets *importAssets) (*impo
 				if member == nil {
 					return ""
 				}
-				return assets.add("epub:"+target, "", epubImage(members, described, target))
+				return assets.add("epub:"+source+"\x00"+target, "", epubImage(members, described, target))
 			},
 		})
 		markdown = strings.TrimSpace(markdown)

@@ -16,6 +16,10 @@ type Metadata struct {
 	Language    string
 	Description string
 	SiteName    string
+	// Part names the document a page belongs to, from
+	// <meta name="mdpress:part">, so pages split from one document stay
+	// together when several documents are imported into one book.
+	Part string
 }
 
 // ReadMetadata reads the title, author, language and description of a page.
@@ -58,6 +62,8 @@ func ReadMetadata(doc *html.Node) Metadata {
 				}
 			case "og:site_name":
 				meta.SiteName = content
+			case "mdpress:part":
+				meta.Part = content
 			}
 		}
 		return true

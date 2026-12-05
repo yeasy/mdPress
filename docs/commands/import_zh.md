@@ -10,7 +10,7 @@
 mdpress import <source>... [flags]
 ```
 
-来源可以是网页地址（`https://…`）、保存的 HTML 网页或 `.epub` 文件。传入多个网页地址或 HTML 文件时合成一本书，每个来源成为一章，按给出的顺序排列。EPUB 需要单独导入。
+来源可以是网页地址（`https://…`）、保存的 HTML 网页或 `.epub` 文件。传入多个来源时按给出的顺序合成一本书：每个网页或 HTML 文件成为一章；与其他来源一起导入的 EPUB 成为书中的一部分，放在单独的文件夹中。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -27,6 +27,7 @@ mdpress import https://go.dev/blog/go1.22
 mdpress import https://example.com/part-1 https://example.com/part-2 -o series
 mdpress import saved-page.html -o notes
 mdpress import novel.epub -o novel
+mdpress import guide.epub notes.html https://example.com/faq -o reading
 ```
 
 之后可以像其他书稿一样阅读、编辑或构建：
@@ -44,6 +45,6 @@ mdpress build novel --format pdf,epub
 - **EPUB 结构。**EPUB 会保留阅读顺序、目录中的分部、封面和章节之间的链接。带 DRM 保护的书无法导入。
 - **安全的 Markdown。**导入的书稿设置 `markdown.allow_html: false`，网页中的标记不会在读者的浏览器中运行。看起来像 Markdown 语法、模板变量或公式的文字会被转义。
 
-此命令不接受 PDF。PDF 记录的是文字画在哪里，而不是文档结构，从中重建书稿后需要对照检查。macOS 版 mdPress 可以用 **文件 › 导入为 Markdown…** 导入含文字的 PDF。
+此命令不接受 PDF。PDF 记录的是文字画在哪里，而不是文档结构，从中重建书稿后需要对照检查。macOS 版 mdPress 可以用 **文件 › 导入为 Markdown…** 导入 PDF（包括扫描页），可单独导入，也可与其他文档一起导入。
 
 [构建书籍](build_zh.md) · [检查项目](validate_zh.md) · [预览书籍](serve_zh.md)

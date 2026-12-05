@@ -243,7 +243,7 @@ Git Sync 项目沿用 `.gitbook.yaml` 指定的内容目录和导航。旧项目
 
 ## import
 
-将网页、保存的 HTML 文件或 EPUB 转成 Markdown 书稿。每个网页或 HTML 文件成为一章，按给出的顺序排列。
+将网页、保存的 HTML 文件或 EPUB 转成 Markdown 书稿。每个网页或 HTML 文件成为一章，按给出的顺序排列；与其他来源一起导入的 EPUB 成为书中的一部分。
 
 ```bash
 mdpress import <source>...
@@ -263,7 +263,7 @@ mdpress import https://example.com/part-1 https://example.com/part-2 -o series
 mdpress build series --format pdf,epub
 ```
 
-网页只保留正文和图片，去掉导航和评论。EPUB 保留章节、分部、封面和书内链接。导入的书稿设置 `markdown.allow_html: false`。导入 PDF 请使用 macOS 应用中的「文件 → 导入为 Markdown…」。
+网页只保留正文和图片，去掉导航和评论。EPUB 保留章节、分部、封面和书内链接。导入的书稿设置 `markdown.allow_html: false`。导入 PDF（包括扫描件）请使用 macOS 应用中的「文件 → 导入为 Markdown…」。
 
 ## themes
 

@@ -245,10 +245,10 @@ final class DesktopExport {
         let title: String
         let chapters: Int
         let images: Int
-        let warnings: [String]
+        var warnings: [String]
     }
 
-    /// Converts web pages, HTML files or an EPUB into a Markdown book at destination.
+    /// Converts web pages, HTML files and EPUBs into a Markdown book at destination.
     func importMarkdown(_ sources: [String], to destination: URL, title: String? = nil,
                         author: String? = nil) async throws -> ImportResult {
         let scratch = try Self.scratchFolder()

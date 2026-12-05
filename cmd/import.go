@@ -1,5 +1,5 @@
 // import.go implements `mdpress import`, which turns web pages, HTML files
-// or an EPUB into a Markdown book that mdpress can build into any format.
+// and EPUBs into a Markdown book that mdpress can build into any format.
 package cmd
 
 import (
@@ -38,7 +38,8 @@ const (
 	maxImportImage       = 20 << 20
 	maxImportImagesTotal = 256 << 20
 	maxImportImages      = 400
-	maxImportSources     = 200
+	maxImportPages       = 200
+	maxImportSources     = 2000
 	importImageWorkers   = 4
 )
 
@@ -52,15 +53,16 @@ var importFlags struct {
 
 var importCmd = &cobra.Command{
 	Use:   "import <source>...",
-	Short: "Convert web pages, HTML files, or an EPUB into a Markdown book",
-	Long: `Convert web pages, local HTML files, or an EPUB into a Markdown book.
+	Short: "Convert web pages, HTML files, or EPUBs into a Markdown book",
+	Long: `Convert web pages, local HTML files, or EPUBs into a Markdown book.
 
 Each web page or HTML file becomes a chapter, in the order given. Only the
 main text of a web page is kept: navigation, comments, and sharing links are
 left out. Images are saved in the book's images folder.
 
 An EPUB becomes a book with one Markdown file per chapter, following the
-EPUB's table of contents.
+EPUB's table of contents. Imported with other sources, each EPUB becomes a
+part of the book, in a folder of its own.
 
 The result is a folder with book.yaml, SUMMARY.md, and the chapters. Build
 it like any other book, for example as a PDF or EPUB:
@@ -74,7 +76,8 @@ Examples:
   mdpress import https://example.com/article
   mdpress import https://example.com/part-1 https://example.com/part-2 -o series
   mdpress import saved-page.html -o notes
-  mdpress import novel.epub -o novel`,
+  mdpress import novel.epub -o novel
+  mdpress import guide.epub notes.html https://example.com/faq -o reading`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := runImport(cmd.Context(), args, importOptions{
@@ -153,7 +156,7 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 		ctx = context.Background()
 	}
 	if len(sources) > maxImportSources {
-		return nil, fmt.Errorf("import at most %d pages at a time", maxImportSources)
+		return nil, fmt.Errorf("import at most %d sources at a time", maxImportSources)
 	}
 	if options.now.IsZero() {
 		options.now = time.Now()
@@ -161,14 +164,13 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 	if options.client == nil {
 		options.client = &http.Client{Timeout: 45 * time.Second}
 	}
-	var epub string
+	web := 0
 	for _, source := range sources {
 		switch kind := importSourceKind(source); kind {
-		case "epub":
-			if len(sources) > 1 {
-				return nil, errors.New("import an EPUB on its own, without other sources")
+		case "web":
+			if web++; web > maxImportPages {
+				return nil, fmt.Errorf("import at most %d web pages at a time", maxImportPages)
 			}
-			epub = source
 		case "pdf":
 			return nil, errors.New("PDF files can't be imported from the command line. In mdPress for Mac, open the PDF and " +
 				"choose File → Import as Markdown…, or convert it to HTML first")
@@ -190,10 +192,10 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 	assets := newImportAssets(ctx, staging, options)
 
 	var book *importedBook
-	if epub != "" {
-		book, err = importEPUB(ctx, epub, assets)
+	if len(sources) == 1 && importSourceKind(sources[0]) == "epub" {
+		book, err = importEPUB(ctx, sources[0], assets, true)
 	} else {
-		book, err = importPages(ctx, sources, assets, options)
+		book, err = importCollection(ctx, sources, assets, options)
 	}
 	if err != nil {
 		return nil, err
@@ -336,6 +338,67 @@ type importedPage struct {
 	headings map[string]bool
 }
 
+// importCollection imports several sources into one book, in the order
+// given. Pages become chapters; each EPUB becomes a part in its own folder,
+// so its chapters keep their names and the links between them.
+func importCollection(ctx context.Context, sources []string, assets *importAssets, options importOptions) (*importedBook, error) {
+	var pageSources []string
+	for _, source := range sources {
+		if importSourceKind(source) != "epub" {
+			pageSources = append(pageSources, source)
+		}
+	}
+	pages := &importedBook{}
+	if len(pageSources) > 0 {
+		var err error
+		if pages, err = importPages(ctx, pageSources, assets, options); err != nil {
+			return nil, err
+		}
+		if len(pageSources) == len(sources) {
+			return pages, nil
+		}
+	}
+	book := &importedBook{language: pages.language}
+	folders := map[string]bool{}
+	next := 0
+	for _, source := range sources {
+		if importSourceKind(source) != "epub" {
+			book.chapters = append(book.chapters, pages.chapters[next])
+			next++
+			continue
+		}
+		epub, err := importEPUB(ctx, source, assets, false)
+		if err != nil {
+			return nil, err
+		}
+		title := strings.TrimSpace(epub.title)
+		if title == "" {
+			title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
+		}
+		folder := slugify(title, 48)
+		if folder == "" {
+			folder = "book"
+		}
+		for base, n := folder, 2; folders[folder]; n++ {
+			folder = base + "-" + strconv.Itoa(n)
+		}
+		folders[folder] = true
+		for _, chapter := range epub.chapters {
+			chapter.file = folder + "/" + chapter.file
+			if chapter.part != "" {
+				chapter.part = title + " · " + chapter.part
+			} else {
+				chapter.part = title
+			}
+			book.chapters = append(book.chapters, chapter)
+		}
+		if book.language == "" {
+			book.language = epub.language
+		}
+	}
+	return book, nil
+}
+
 func importPages(ctx context.Context, sources []string, assets *importAssets, options importOptions) (*importedBook, error) {
 	pages := make([]*importedPage, 0, len(sources))
 	byAddress := map[string]*importedPage{}
@@ -425,7 +488,12 @@ func importPages(ctx context.Context, sources []string, assets *importAssets, op
 			front["author"] = page.meta.Author
 		}
 		body := frontMatter(front) + "# " + escapeHeading(title) + "\n\n" + strings.TrimSpace(markdown) + "\n"
-		book.chapters = append(book.chapters, importedChapter{title: title, file: page.chapter, markdown: body})
+		chapter := importedChapter{title: title, file: page.chapter, markdown: body}
+		// Only local files say which document they came from; a web page's tag is ignored.
+		if page.local != "" {
+			chapter.part = page.meta.Part
+		}
+		book.chapters = append(book.chapters, chapter)
 	}
 	first := pages[0].meta
 	book.language = first.Language

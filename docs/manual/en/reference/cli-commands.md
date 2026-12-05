@@ -253,7 +253,7 @@ Git Sync projects retain their `.gitbook.yaml` content root and navigation. Lega
 
 ## import
 
-Turn web pages, saved HTML files, or an EPUB into a Markdown book. Each web page or HTML file becomes a chapter, in the order given.
+Turn web pages, saved HTML files, or EPUBs into a Markdown book. Each web page or HTML file becomes a chapter, in the order given; an EPUB imported with other sources becomes a part.
 
 ```bash
 mdpress import <source>...
@@ -273,7 +273,7 @@ mdpress import https://example.com/part-1 https://example.com/part-2 -o series
 mdpress build series --format pdf,epub
 ```
 
-Web pages keep their article text and images, without navigation or comments. An EPUB keeps its chapters, parts, cover, and internal links. Imported books set `markdown.allow_html: false`. To import a PDF, use **File → Import as Markdown…** in the macOS app.
+Web pages keep their article text and images, without navigation or comments. An EPUB keeps its chapters, parts, cover, and internal links. Imported books set `markdown.allow_html: false`. To import PDFs, including scans, use **File → Import as Markdown…** in the macOS app.
 
 ## themes
 

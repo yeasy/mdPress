@@ -1,5 +1,7 @@
 import AppKit
+import NaturalLanguage
 import PDFKit
+import Vision
 
 /// Rebuilds the headings, paragraphs, lists and code of a text-based PDF as
 /// simple HTML chapters, which the engine then writes as a Markdown book.
@@ -7,7 +9,8 @@ import PDFKit
 /// A PDF records where glyphs are drawn, not its structure, so the result
 /// follows the layout: larger type becomes headings, gaps and indents start
 /// paragraphs, and running headers, footers and page numbers are dropped.
-/// Images, tables and formulas are not converted.
+/// Pages without a text layer, such as scans, are read with the system's
+/// text recognition. Images, tables and formulas are not converted.
 enum PDFMarkdownImport {
     struct Chapter {
         let title: String
@@ -18,6 +21,13 @@ enum PDFMarkdownImport {
         let title: String
         let author: String
         let chapters: [Chapter]
+        /// Pages read with text recognition, whose text may contain errors.
+        let recognizedPages: Int
+    }
+
+    enum Progress {
+        case reading(page: Int, of: Int)
+        case recognizing(page: Int, of: Int)
     }
 
     enum Issue: LocalizedError {
@@ -33,8 +43,8 @@ enum PDFMarkdownImport {
                 words("This PDF is protected with a password. Unlock it in Preview and import the unlocked copy.",
                       "这个 PDF 有密码保护。请先用“预览”解锁，再导入解锁后的副本。")
             case .noText:
-                words("This PDF has no selectable text, so it is probably a scan. Run text recognition on it first, for example in Preview or Acrobat.",
-                      "这个 PDF 没有可选择的文字，可能是扫描件。请先用“预览”或 Acrobat 等工具识别文字。")
+                words("No text could be read or recognized in this PDF.",
+                      "无法从这个 PDF 中读取或识别出文字。")
             }
         }
     }
@@ -43,21 +53,36 @@ enum PDFMarkdownImport {
         var text: String
         let page: Int
         let rect: CGRect
-        let size: CGFloat
+        var size: CGFloat
         let bold: Bool
         let monospaced: Bool
     }
 
     /// Reads the PDF and splits it into chapters at its top-level outline entries.
-    static func read(_ url: URL, progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws -> Book {
+    static func read(_ url: URL, progress: @Sendable (Progress) -> Void = { _ in }) throws -> Book {
         guard let document = PDFDocument(url: url) else { throw Issue.unreadable }
         if document.isLocked { throw Issue.locked }
         var lines: [Line] = []
+        var recognized: [Line] = []
+        var recognizedPages = 0
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
-            progress(index + 1, document.pageCount)
             guard let page = document.page(at: index) else { continue }
-            lines += pageLines(page, index: index)
+            progress(.reading(page: index + 1, of: document.pageCount))
+            let text = pageLines(page, index: index)
+            if text.reduce(0, { $0 + $1.text.count }) >= 3 {
+                lines += text
+                continue
+            }
+            progress(.recognizing(page: index + 1, of: document.pageCount))
+            let found = try recognizedLines(page, index: index)
+            if !found.isEmpty { recognizedPages += 1 }
+            recognized += found
+        }
+        if !recognized.isEmpty {
+            // Both lists run in page order; keep each page's lines in reading order.
+            lines = (lines + clusteredSizes(recognized)).enumerated()
+                .sorted { ($0.element.page, $0.offset) < ($1.element.page, $1.offset) }.map(\.element)
         }
         guard lines.contains(where: { $0.text.count > 3 }) else { throw Issue.noText }
         lines = withoutRunningHeads(lines, pages: document.pageCount)
@@ -70,6 +95,10 @@ enum PDFMarkdownImport {
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         let body = bodySize(lines)
+        let language = dominantLanguage(lines)
+        func html(title: String, lines: [Line]) -> String {
+            Self.html(title: title, lines: lines, body: body, language: language)
+        }
         var chapters: [Chapter] = []
         let sections = outlineSections(document)
         if sections.count >= 2 {
@@ -78,13 +107,128 @@ enum PDFMarkdownImport {
                 let start = offset == 0 ? 0 : section.page
                 let slice = lines.filter { $0.page >= start && $0.page < end }
                 guard !slice.isEmpty else { continue }
-                chapters.append(Chapter(title: section.title, html: html(title: section.title, lines: slice, body: body)))
+                chapters.append(Chapter(title: section.title, html: html(title: section.title, lines: slice)))
             }
         }
         if chapters.isEmpty {
-            chapters = [Chapter(title: title, html: html(title: title, lines: lines, body: body))]
+            chapters = [Chapter(title: title, html: html(title: title, lines: lines))]
         }
-        return Book(title: title, author: author, chapters: chapters)
+        return Book(title: title, author: author, chapters: chapters, recognizedPages: recognizedPages)
+    }
+
+    /// The language most of the text is in, so the book is set and
+    /// hyphenated for it; PDFs rarely record their language. Chinese,
+    /// Japanese and Korean technical writing is full of Latin commands and
+    /// names, so a fair share of their scripts decides it.
+    static func dominantLanguage(_ lines: [Line]) -> String? {
+        var sample = ""
+        for line in lines where sample.count < 20_000 { sample += line.text + "\n" }
+        var letters = 0, han = 0, kana = 0, hangul = 0
+        for scalar in sample.unicodeScalars where scalar.properties.isAlphabetic {
+            letters += 1
+            switch scalar.value {
+            case 0x3040...0x30FF: kana += 1
+            case 0xAC00...0xD7AF, 0x1100...0x11FF: hangul += 1
+            default: if scalar.properties.isIdeographic { han += 1 }
+            }
+        }
+        let recognizer = NLLanguageRecognizer()
+        if (han + kana + hangul) * 5 >= letters, letters > 0 {
+            if hangul > han + kana { return "ko" }
+            if kana * 10 >= han + kana { return "ja" }
+            // Mixed with Latin text, the recognizer may not name a script; simplified is the more common.
+            recognizer.languageConstraints = [.simplifiedChinese, .traditionalChinese]
+            recognizer.processString(sample)
+            return (recognizer.dominantLanguage ?? .simplifiedChinese).rawValue
+        }
+        recognizer.processString(sample)
+        return recognizer.dominantLanguage.map(\.rawValue)
+    }
+
+    /// Reads a page that has no text layer by recognizing the text in its image.
+    private static func recognizedLines(_ page: PDFPage, index: Int) throws -> [Line] {
+        let bounds = page.bounds(for: .cropBox)
+        guard bounds.width > 0, bounds.height > 0 else { return [] }
+        // About 300 dpi, enough for small print, capped for very large pages.
+        let scale = min(300 / 72, 4000 / max(bounds.width, bounds.height))
+        let image = page.thumbnail(of: CGSize(width: bounds.width * scale, height: bounds.height * scale), for: .cropBox)
+        guard let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        try VNImageRequestHandler(cgImage: picture).perform([request])
+        let pieces = (request.results ?? []).compactMap { observation -> Line? in
+            guard let candidate = observation.topCandidates(1).first, candidate.confidence >= 0.3 else { return nil }
+            let text = withFileNamesRejoined(candidate.string.trimmingCharacters(in: .whitespaces))
+            guard !text.isEmpty else { return nil }
+            // Vision measures from the bottom left, as a fraction of the image.
+            let box = observation.boundingBox
+            let rect = CGRect(x: box.minX * bounds.width, y: (1 - box.maxY) * bounds.height,
+                              width: box.width * bounds.width, height: box.height * bounds.height)
+            return Line(text: text, page: index, rect: rect, size: typeSize(text, rect: rect), bold: false, monospaced: false)
+        }
+        // Top to bottom, and left to right within a printed line.
+        let ordered = pieces.sorted { first, second in
+            abs(first.rect.midY - second.rect.midY) < min(first.rect.height, second.rect.height) * 0.5
+                ? first.rect.minX < second.rect.minX : first.rect.minY < second.rect.minY
+        }
+        return merged(ordered)
+    }
+
+    /// Estimates the type size of a recognized line, which reports only its
+    /// box. The box's height swings with ascenders, descenders and symbols;
+    /// its width per character is steadier in prose but too large where
+    /// symbols were read as fewer characters. The smaller of the two is close
+    /// for both.
+    static func typeSize(_ text: String, rect: CGRect) -> CGFloat {
+        let ems = text.reduce(CGFloat(0)) { total, character in
+            total + (isCJK(character) ? 1 : character == " " || "il.,:;'|!`".contains(character) ? 0.28
+                : character.isUppercase ? 0.66 : character.isNumber ? 0.55 : character.isLowercase ? 0.5 : 0.45)
+        }
+        let fromHeight = rect.height * 0.85
+        return ems < 3 ? fromHeight : min(fromHeight, rect.width / ems)
+    }
+
+    /// Language correction can read "book.yaml" as "book. yaml".
+    static func withFileNamesRejoined(_ text: String) -> String {
+        let range = NSRange(text.startIndex..., in: text)
+        return spacedExtension.stringByReplacingMatches(in: text, range: range, withTemplate: ".")
+    }
+
+    private static let spacedExtension = try! NSRegularExpression(
+        pattern: #"(?:(?<=\w)|(?<=^)|(?<=\s))\. (?=(?:md|markdown|ya?ml|json|toml|txt|csv|html?|css|js|ts|py|go|rs|swift|java|sh|png|jpe?g|gif|svg|webp|pdf|epub|zip|nojekyll|gitignore)\b)"#,
+        options: .caseInsensitive)
+
+    /// Recognized lines have no type size, only a height that varies a
+    /// little with the letters in each line. Snaps heights near the body
+    /// text to one size, and groups the rest, so that body text reads as
+    /// one size and headings stand apart.
+    static func clusteredSizes(_ lines: [Line]) -> [Line] {
+        guard !lines.isEmpty else { return lines }
+        var weights: [CGFloat: CGFloat] = [:]
+        for line in lines { weights[(line.size * 2).rounded() / 2, default: 0] += line.rect.width }
+        let body = weights.max { $0.value < $1.value }!.key
+        var groups: [[CGFloat]] = []
+        // Lines of one paragraph still differ a little; headings are set well above the body.
+        func isBody(_ size: CGFloat) -> Bool { size >= body * 0.8 && size <= body * 1.25 }
+        for size in lines.map(\.size).filter({ !isBody($0) }).sorted() {
+            if let first = groups.last?.first, size <= first * 1.12 {
+                groups[groups.count - 1].append(size)
+            } else {
+                groups.append([size])
+            }
+        }
+        func snapped(_ size: CGFloat) -> CGFloat {
+            if isBody(size) { return body }
+            guard let group = groups.first(where: { $0.first! <= size && size <= $0.last! }) else { return size }
+            return (group[group.count / 2] * 2).rounded() / 2
+        }
+        return lines.map { line in
+            var line = line
+            line.size = snapped(line.size)
+            return line
+        }
     }
 
     private static func pageLines(_ page: PDFPage, index: Int) -> [Line] {
@@ -228,9 +372,10 @@ enum PDFMarkdownImport {
         case code([String])
     }
 
-    static func html(title: String, lines: [Line], body: CGFloat) -> String {
+    static func html(title: String, lines: [Line], body: CGFloat, language: String? = nil) -> String {
         let blocks = blocks(lines, body: body)
-        var html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>\(escape(title))</title></head><body><article>\n"
+        let lang = language.map { " lang=\"\(escape($0))\"" } ?? ""
+        var html = "<!DOCTYPE html><html\(lang)><head><meta charset=\"utf-8\"><title>\(escape(title))</title></head><body><article>\n"
         var inList = false
         for block in blocks {
             if case .item = block {} else if inList { html += "</ul>\n"; inList = false }
