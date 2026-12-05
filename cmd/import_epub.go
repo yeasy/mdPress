@@ -1,0 +1,205 @@
+package cmd
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
+
+	"github.com/yeasy/mdpress/internal/htmlmd"
+)
+
+// importEPUB converts each chapter of an EPUB into a Markdown file.
+func importEPUB(ctx context.Context, source string, assets *importAssets) (*importedBook, error) {
+	input, _, members, err := openEPUBArchive(source)
+	if err != nil {
+		return nil, fmt.Errorf("could not open %s: %w", source, err)
+	}
+	defer input.Close()
+	described, err := describeDesktopEPUB(members)
+	if err != nil {
+		return nil, fmt.Errorf("could not read %s: %w", source, err)
+	}
+
+	type chapter struct {
+		path, title, file string
+		part              string
+		depth             int
+		body              *html.Node
+		targeted          map[string]bool
+		headings          map[string]bool
+	}
+	// Untitled rows at the top of the table of contents are parts, which
+	// SUMMARY.md writes as "## Part" headings.
+	depths := map[string]int{}
+	parts := map[string]string{}
+	part, partDepth := "", -1
+	for _, row := range described.Contents {
+		if row.Path == "" {
+			if row.Depth == 0 {
+				part, partDepth = strings.TrimSpace(row.Title), 0
+			}
+			continue
+		}
+		if row.Depth <= partDepth {
+			part, partDepth = "", -1
+		}
+		if _, seen := depths[row.Path]; !seen {
+			depths[row.Path] = row.Depth - (partDepth + 1)
+			parts[row.Path] = part
+		}
+	}
+	var chapters []*chapter
+	byPath := map[string]*chapter{}
+	for _, entry := range described.Chapters {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := readEPUBMember(members[entry.Path], maxEPUBFile)
+		if err != nil {
+			return nil, fmt.Errorf("could not read chapter %s: %w", entry.Path, err)
+		}
+		reader, err := charset.NewReader(bytes.NewReader(data), "application/xhtml+xml")
+		if err != nil {
+			reader = bytes.NewReader(data)
+		}
+		doc, err := html.Parse(reader)
+		if err != nil {
+			return nil, fmt.Errorf("could not read chapter %s: %w", entry.Path, err)
+		}
+		body := epubBody(doc)
+		// book.yaml uses the cover image instead of the EPUB's cover page.
+		if len(chapters) == 0 && described.Cover != "" && (strings.TrimSpace(htmlmd.TextContent(body)) == "" ||
+			strings.Contains(strings.ToLower(path.Base(entry.Path)), "cover")) {
+			continue
+		}
+		c := &chapter{path: entry.Path, title: strings.TrimSpace(entry.Title), depth: max(0, depths[entry.Path]),
+			part: parts[entry.Path], body: body,
+			targeted: map[string]bool{}, headings: htmlmd.HeadingIDs(body)}
+		if c.title == "" {
+			c.title = htmlmd.FirstHeading(body)
+		}
+		chapters = append(chapters, c)
+		byPath[entry.Path] = c
+	}
+	if len(chapters) == 0 {
+		return nil, fmt.Errorf("%s has no chapters with text", source)
+	}
+	width := max(2, len(strconv.Itoa(len(chapters))))
+	for index, c := range chapters {
+		name := slugify(c.title, 48)
+		if name == "" {
+			name = "chapter"
+		}
+		c.file = fmt.Sprintf("%0*d-%s.md", width, index+1, name)
+		if c.title == "" {
+			c.title = "Chapter " + strconv.Itoa(index+1)
+		}
+	}
+	for _, c := range chapters {
+		for _, href := range htmlmdLinks(c.body) {
+			target, fragment := resolveEPUBReference(c.path, href)
+			if fragment == "" {
+				continue
+			}
+			if target == "" {
+				target = c.path
+			}
+			if other := byPath[target]; other != nil && other.headings[fragment] {
+				other.targeted[fragment] = true
+			}
+		}
+	}
+
+	book := &importedBook{title: described.Title, author: described.Author, language: described.Language}
+	if described.Cover != "" {
+		book.cover = assets.add("epub:"+described.Cover, "", epubImage(members, described, described.Cover))
+	}
+	for _, c := range chapters {
+		lowest, _ := htmlmd.HeadingRange(c.body)
+		shift := 0
+		if lowest > 1 {
+			shift = 1 - lowest
+		}
+		markdown := htmlmd.Convert(c.body, htmlmd.Options{
+			HeadingIDs:   c.targeted,
+			HeadingShift: shift,
+			Link: func(href string) string {
+				if parsed := strings.ToLower(href); strings.HasPrefix(parsed, "http://") || strings.HasPrefix(parsed, "https://") ||
+					strings.HasPrefix(parsed, "mailto:") {
+					return href
+				}
+				target, fragment := resolveEPUBReference(c.path, href)
+				other := byPath[target]
+				if other == nil {
+					return ""
+				}
+				// Only headings keep their IDs in Markdown.
+				if !other.headings[fragment] {
+					fragment = ""
+				}
+				if other == c {
+					if fragment == "" {
+						return ""
+					}
+					return "#" + fragment
+				}
+				if fragment != "" {
+					return other.file + "#" + fragment
+				}
+				return other.file
+			},
+			Image: func(src string) string {
+				target, _ := resolveEPUBReference(c.path, src)
+				member := members[target]
+				if member == nil {
+					return ""
+				}
+				return assets.add("epub:"+target, "", epubImage(members, described, target))
+			},
+		})
+		markdown = strings.TrimSpace(markdown)
+		if lowest == 0 {
+			markdown = "# " + escapeHeading(c.title) + "\n\n" + markdown
+		}
+		book.chapters = append(book.chapters, importedChapter{title: c.title, part: c.part, depth: c.depth, file: c.file,
+			markdown: markdown + "\n"})
+	}
+	return book, nil
+}
+
+// epubImage reads an image now, while the archive is open. Images load
+// after every chapter is converted, when it has been closed.
+func epubImage(members map[string]*zip.File, book *desktopEPUB, name string) func() ([]byte, string, error) {
+	data, err := readEPUBMember(members[name], maxImportImage)
+	kind := book.Resources[name]
+	return func() ([]byte, string, error) { return data, kind, err }
+}
+
+func epubBody(doc *html.Node) *html.Node {
+	var body *html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if body != nil {
+			return
+		}
+		if n.Type == html.ElementNode && n.Data == "body" {
+			body = n
+			return
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(doc)
+	if body == nil {
+		return doc
+	}
+	return body
+}

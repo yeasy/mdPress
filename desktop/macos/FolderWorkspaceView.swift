@@ -551,6 +551,7 @@ struct FolderWorkspaceView: View {
                             onEdit: folder.editRenderedMarkdown,
                             onPositionChange: { folder.remember($0, in: directory) })
                 .id(directory)
+                .overlay { ReaderSelectionMenu(actions: folder.reader, highlight: nil, note: nil, saveAnswer: nil) }
         case .text(let text):
             if let file = folder.selected?.relativePath {
                 VStack(spacing: 0) {

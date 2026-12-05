@@ -1,0 +1,271 @@
+package cmd
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A 1×1 transparent PNG.
+var importTestPNG, _ = base64.StdEncoding.DecodeString(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
+
+func importTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/one", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html lang="en"><head><title>Part One - Example Site</title>
+<meta name="author" content="Ada"><meta name="description" content="The first part."></head><body>
+<nav><a href="/">Home</a> <a href="/about">About</a></nav>
+<article><h1>Part One</h1>
+<p>This is the first part of the series, long enough to be the article that readers want to keep.</p>
+<p><img src="/pic.png" alt="A picture"> See <a href="/two#details">the details</a> and <a href="#end">the end</a>.</p>
+<h2 id="end">End</h2><p>Closing words of the first part, with a <a href="/missing.png">broken image link</a>.</p>
+<p><img src="/missing.png" alt="gone"></p>
+</article><footer>Copyright</footer></body></html>`))
+	})
+	mux.HandleFunc("/two", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><head><title>Part Two</title></head><body><main>
+<h1>Part Two</h1><p>The second part continues the story with enough words to be chosen as content.</p>
+<h2 id="details">Details</h2><p>Here are the details, which the first part links to by fragment.</p>
+<p><img src="/pic.png" alt="Same picture"></p></main></body></html>`))
+	})
+	mux.HandleFunc("/pic.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(importTestPNG)
+	})
+	mux.HandleFunc("/missing.png", http.NotFound)
+	mux.HandleFunc("/data.pdf", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = w.Write([]byte("%PDF-1.4"))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func readImported(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestImportWebPages(t *testing.T) {
+	server := importTestServer(t)
+	output := filepath.Join(t.TempDir(), "series")
+	result, err := runImport(context.Background(), []string{server.URL + "/one", server.URL + "/two"},
+		importOptions{output: output, images: true, client: server.Client(), now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Chapters != 2 || result.Images != 1 || result.Output != output {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "missing.png") {
+		t.Fatalf("warnings = %q", result.Warnings)
+	}
+	summary := readImported(t, filepath.Join(output, "SUMMARY.md"))
+	if !strings.Contains(summary, "* [Part One](01-part-one.md)") || !strings.Contains(summary, "* [Part Two](02-part-two.md)") {
+		t.Fatalf("SUMMARY.md = %s", summary)
+	}
+	one := readImported(t, filepath.Join(output, "01-part-one.md"))
+	for _, want := range []string{
+		"title: \"Part One\"", "author: \"Ada\"", "source: \"" + server.URL + "/one\"",
+		"# Part One\n\nThis is the first part",
+		"](images/",
+		"[the details](02-part-two.md#details)",
+		"[the end](#end)",
+		"## End {#end}",
+	} {
+		if !strings.Contains(one, want) {
+			t.Errorf("chapter one lacks %q:\n%s", want, one)
+		}
+	}
+	// An image that could not be saved links to the original.
+	if !strings.Contains(one, "![gone]("+server.URL+"/missing.png)") {
+		t.Errorf("unsaved image lost its original address:\n%s", one)
+	}
+	for _, unwanted := range []string{"Home", "Copyright", "# Part One\n\n## Part One"} {
+		if strings.Contains(one, unwanted) {
+			t.Errorf("chapter one contains %q:\n%s", unwanted, one)
+		}
+	}
+	two := readImported(t, filepath.Join(output, "02-part-two.md"))
+	if !strings.Contains(two, "## Details {#details}") {
+		t.Errorf("chapter two keeps no targeted heading ID:\n%s", two)
+	}
+	config := readImported(t, filepath.Join(output, "book.yaml"))
+	if !strings.Contains(config, "allow_html: false") || !strings.Contains(config, "2026-12-05") ||
+		!strings.Contains(config, "language: en") {
+		t.Fatalf("book.yaml = %s", config)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(output))
+	if len(entries) != 1 {
+		t.Fatalf("staging folder left behind: %v", entries)
+	}
+}
+
+func TestImportNamesFolderAfterTitle(t *testing.T) {
+	server := importTestServer(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	result, err := runImport(context.Background(), []string{server.URL + "/two"},
+		importOptions{images: false, client: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(result.Output) != "part-two" {
+		t.Fatalf("output = %s", result.Output)
+	}
+	chapter := readImported(t, filepath.Join(result.Output, "01-part-two.md"))
+	if !strings.Contains(chapter, "]("+server.URL+"/pic.png)") {
+		t.Fatalf("--no-images should keep remote images:\n%s", chapter)
+	}
+	again, err := runImport(context.Background(), []string{server.URL + "/two"},
+		importOptions{images: false, client: server.Client()})
+	if err != nil || filepath.Base(again.Output) != "part-two-2" {
+		t.Fatalf("second import = %+v, %v", again, err)
+	}
+}
+
+func TestImportRejectsUnsupportedSources(t *testing.T) {
+	server := importTestServer(t)
+	dir := t.TempDir()
+	occupied := filepath.Join(dir, "occupied")
+	if err := os.MkdirAll(occupied, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(occupied, "keep.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		sources []string
+		output  string
+		want    string
+	}{
+		{[]string{"book.pdf"}, filepath.Join(dir, "a"), "PDF"},
+		{[]string{"notes.txt"}, filepath.Join(dir, "b"), "not a web address"},
+		{[]string{"a.epub", server.URL + "/one"}, filepath.Join(dir, "c"), "on its own"},
+		{[]string{server.URL + "/one"}, occupied, "not empty"},
+		{[]string{server.URL + "/data.pdf"}, filepath.Join(dir, "d"), "not a web page"},
+	}
+	for _, tc := range cases {
+		_, err := runImport(context.Background(), tc.sources, importOptions{output: tc.output, client: server.Client()})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("import %v: err = %v, want %q", tc.sources, err, tc.want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(occupied, "keep.md")); err != nil {
+		t.Fatal("an occupied folder was changed")
+	}
+}
+
+func TestImportLocalHTMLCopiesImages(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pic.png"), importTestPNG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page := `<html><head><title>Saved Page</title></head><body><p>Saved text with an image that is long enough to keep.</p>
+<p><img src="pic.png" alt="local"></p></body></html>`
+	if err := os.WriteFile(filepath.Join(dir, "saved.html"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runImport(context.Background(), []string{filepath.Join(dir, "saved.html")},
+		importOptions{output: filepath.Join(dir, "book"), images: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapter := readImported(t, filepath.Join(result.Output, "01-saved-page.md"))
+	if result.Images != 1 || !strings.Contains(chapter, "![local](images/") || strings.Contains(chapter, "source:") {
+		t.Fatalf("result = %+v, chapter:\n%s", result, chapter)
+	}
+}
+
+func writeImportTestEPUB(t *testing.T, name string) {
+	t.Helper()
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	add := func(name, content string, method uint16) {
+		writer, err := archive.CreateHeader(&zip.FileHeader{Name: name, Method: method})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("mimetype", "application/epub+zip", zip.Store)
+	add("META-INF/container.xml", `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`, zip.Deflate)
+	add("OEBPS/content.opf", `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test Novel</dc:title><dc:creator>Lin</dc:creator><dc:language>zh</dc:language></metadata>
+<manifest>
+<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>
+<item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+<item id="c2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>
+<item id="img" href="images/pic.png" media-type="image/png" properties="cover-image"/>
+</manifest>
+<spine><itemref idref="cover"/><itemref idref="c1"/><itemref idref="c2"/></spine></package>`, zip.Deflate)
+	add("OEBPS/nav.xhtml", `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="toc"><ol><li><a href="cover.xhtml">Cover</a></li><li><span>第一部</span><ol>
+<li><a href="text/ch1.xhtml">第一章</a></li><li><a href="text/ch2.xhtml">第二章</a></li></ol></li></ol></nav></body></html>`, zip.Deflate)
+	add("OEBPS/cover.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="images/pic.png" alt="cover"/></body></html>`, zip.Deflate)
+	add("OEBPS/text/ch1.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>第一章</h2>
+<p>开头的段落。<a href="ch2.xhtml#scene">跳到场景</a>，或<a href="ch2.xhtml#note">看注释</a>。</p>
+<p><img src="../images/pic.png" alt="插图"/></p></body></html>`, zip.Deflate)
+	add("OEBPS/text/ch2.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>第二章</h2>
+<h3 id="scene">场景</h3><p id="note">第二章的正文。</p></body></html>`, zip.Deflate)
+	add("OEBPS/images/pic.png", string(importTestPNG), zip.Store)
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, buffer.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImportEPUB(t *testing.T) {
+	dir := t.TempDir()
+	epub := filepath.Join(dir, "novel.epub")
+	writeImportTestEPUB(t, epub)
+	result, err := runImport(context.Background(), []string{epub}, importOptions{output: filepath.Join(dir, "novel"), images: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Chapters != 2 || result.Title != "Test Novel" || len(result.Warnings) != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	summary := readImported(t, filepath.Join(result.Output, "SUMMARY.md"))
+	if want := "# Summary\n\n## 第一部\n\n* [第一章](01-第一章.md)\n* [第二章](02-第二章.md)\n"; summary != want {
+		t.Fatalf("SUMMARY.md = %q, want %q", summary, want)
+	}
+	one := readImported(t, filepath.Join(result.Output, "01-第一章.md"))
+	for _, want := range []string{"# 第一章", "[跳到场景](02-第二章.md#scene)", "[看注释](02-第二章.md)", "![插图](images/"} {
+		if !strings.Contains(one, want) {
+			t.Errorf("chapter one lacks %q:\n%s", want, one)
+		}
+	}
+	two := readImported(t, filepath.Join(result.Output, "02-第二章.md"))
+	if !strings.Contains(two, "# 第二章\n\n## 场景 {#scene}") {
+		t.Errorf("chapter two headings:\n%s", two)
+	}
+	config := readImported(t, filepath.Join(result.Output, "book.yaml"))
+	if !strings.Contains(config, "author: Lin") || !strings.Contains(config, "language: zh") ||
+		!strings.Contains(config, "image: images/") {
+		t.Fatalf("book.yaml = %s", config)
+	}
+}

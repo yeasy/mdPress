@@ -14,6 +14,11 @@ final class ReaderActions: ObservableObject {
     weak var webView: WKWebView?
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
+    /// The passage selected in the book. It changes as the page scrolls, so
+    /// it publishes on its own object; this object changes only when a
+    /// selection appears or goes away.
+    let selectionState = ReaderSelectionState()
+    var textSelection: ReaderTextSelection? { selectionState.selection }
     var onAutomaticSave: (() -> Void)?
 
     var hasInlineEdit: Bool { inlineEditStatus.isActive }
@@ -23,6 +28,33 @@ final class ReaderActions: ObservableObject {
     func finishInlineEditing() async -> Bool { await navigation?.finishInlineEditing() ?? true }
     func inlineSourceDidChange(_ source: String, automaticallyReload: Bool = true) async -> Bool {
         await navigation?.inlineSourceDidChange(source, automaticallyReload: automaticallyReload) ?? false
+    }
+
+    /// Asks the selection menu to act, as the Edit menu does.
+    func requestSelectionAction(_ action: ReaderSelectionAction) {
+        guard textSelection != nil else { return }
+        selectionState.request = action
+    }
+
+    func clearTextSelection() {
+        selectionChanged(nil)
+        webView?.callAsyncJavaScript("window.__mdpressClearSelection?.()", arguments: [:], in: nil,
+                                     in: ReaderPositionBridge.world, completionHandler: nil)
+    }
+
+    /// Shows the system dictionary panel for the selection, as Force Click does.
+    func lookUp(_ selection: ReaderTextSelection) {
+        guard let webView else { return }
+        let size = max(11, min(40, selection.rect.height * 0.8))
+        let text = NSAttributedString(string: selection.text, attributes: [.font: NSFont.systemFont(ofSize: size)])
+        let y = webView.isFlipped ? selection.baseline.y : webView.bounds.height - selection.baseline.y
+        webView.showDefinition(for: text, at: NSPoint(x: selection.baseline.x, y: y))
+    }
+
+    fileprivate func selectionChanged(_ selection: ReaderTextSelection?) {
+        guard selectionState.selection != selection else { return }
+        if (selectionState.selection == nil) != (selection == nil) { objectWillChange.send() }
+        selectionState.selection = selection
     }
 
     func findInBook(toggle: Bool = false) {
@@ -146,8 +178,11 @@ struct LocalBookReader: NSViewRepresentable {
         }
         configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
         if notes != nil { configuration.userContentController.addUserScript(ReaderNoteBridge.script) }
+        configuration.userContentController.addUserScript(ReaderSelectionBridge.script)
         configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
                                                 name: ReaderPositionBridge.messageName)
+        configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
+                                                name: ReaderSelectionBridge.messageName)
         let view = WKWebView(frame: .zero, configuration: configuration)
         actions.webView = view
         actions.navigation = context.coordinator
@@ -159,6 +194,7 @@ struct LocalBookReader: NSViewRepresentable {
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
         let controller = view.configuration.userContentController
         controller.removeScriptMessageHandler(forName: ReaderPositionBridge.messageName, contentWorld: ReaderPositionBridge.world)
+        controller.removeScriptMessageHandler(forName: ReaderSelectionBridge.messageName, contentWorld: ReaderPositionBridge.world)
         controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
         coordinator.detach(from: view)
     }
@@ -346,6 +382,7 @@ struct LocalBookReader: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             positionSession = nil
+            if actions?.webView === webView { actions?.selectionChanged(nil) }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -461,6 +498,11 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == ReaderSelectionBridge.messageName {
+                guard message.frameInfo.isMainFrame, let view = message.webView, actions?.webView === view else { return }
+                actions?.selectionChanged(view.isLoading ? nil : ReaderTextSelection(message.body, zoom: view.pageZoom))
+                return
+            }
             guard message.frameInfo.isMainFrame, let view = message.webView,
                   let body = message.body as? [String: Any],
                   let position = readingPosition(from: body, in: view) else { return }

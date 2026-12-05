@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Select text in the macOS reader to look up a word, translate the selection in place (macOS 14.4 or later), or ask your AI model about it. In a book, the same bar highlights the passage, adds a note, or saves an answer as a note. These actions are also in the Edit menu.
+- Turn web pages, saved HTML pages, or an EPUB into an editable Markdown book with `mdpress import`, then build it as a PDF, EPUB, or website. Only a page's article text and images are kept, and imported books never render raw HTML.
+- Choose **File → Import as Markdown…** in the macOS app to import web pages, an EPUB, an HTML page, or a text-based PDF and open the result as a new book.
+
 ## [0.17.10] - 2026-12-04
 
 ### Added

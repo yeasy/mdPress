@@ -56,6 +56,9 @@ type desktopEPUB struct {
 	Chapters  []epubReadingChapter `json:"chapters"`
 	Contents  []epubTOCEntry       `json:"contents"`
 	Resources map[string]string    `json:"resources"`
+	// Language and Cover are used by mdpress import.
+	Language string `json:"-"`
+	Cover    string `json:"-"`
 }
 
 type epubReadingChapter struct {
@@ -119,35 +122,11 @@ func (reader *epubZIPReader) ReadAt(buffer []byte, offset int64) (int, error) {
 }
 
 func openDesktopEPUB(ctx context.Context, source, destination string) (*desktopEPUB, error) {
-	input, err := os.Open(source)
+	input, info, members, err := openEPUBArchive(source)
 	if err != nil {
 		return nil, err
 	}
 	defer input.Close()
-	info, err := input.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxEPUBArchive {
-		return nil, errors.New("EPUB is not a regular file or exceeds the archive size limit")
-	}
-	reader := &epubZIPReader{ReaderAt: input, budget: maxEPUBDirectory}
-	zipped, err := zip.NewReader(reader, info.Size())
-	reader.budget = -1
-	if errors.Is(err, zip.ErrInsecurePath) {
-		return nil, errors.New("unsafe EPUB archive entry")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("invalid EPUB ZIP container: %w", err)
-	}
-	members, err := epubMembers(zipped.File)
-	if err != nil {
-		return nil, err
-	}
-	if members["META-INF/encryption.xml"] != nil {
-		return nil, errors.New("EPUB encryption is not supported")
-	}
-	mimetype, err := readEPUBMember(members["mimetype"], 100)
-	if err != nil || string(bytes.TrimSpace(mimetype)) != "application/epub+zip" {
-		return nil, errors.New("invalid EPUB container media type")
-	}
 	book, err := describeDesktopEPUB(members)
 	if err != nil {
 		return nil, err
@@ -185,6 +164,44 @@ func openDesktopEPUB(ctx context.Context, source, destination string) (*desktopE
 	}
 	book.Identity = hex.EncodeToString(digest.Sum(nil))
 	return book, nil
+}
+
+// openEPUBArchive opens an EPUB and validates its container. The caller
+// closes the returned file.
+func openEPUBArchive(source string) (*os.File, os.FileInfo, map[string]*zip.File, error) {
+	input, err := os.Open(source)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fail := func(err error) (*os.File, os.FileInfo, map[string]*zip.File, error) {
+		_ = input.Close()
+		return nil, nil, nil, err
+	}
+	info, err := input.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxEPUBArchive {
+		return fail(errors.New("EPUB is not a regular file or exceeds the archive size limit"))
+	}
+	reader := &epubZIPReader{ReaderAt: input, budget: maxEPUBDirectory}
+	zipped, err := zip.NewReader(reader, info.Size())
+	reader.budget = -1
+	if errors.Is(err, zip.ErrInsecurePath) {
+		return fail(errors.New("unsafe EPUB archive entry"))
+	}
+	if err != nil {
+		return fail(fmt.Errorf("invalid EPUB ZIP container: %w", err))
+	}
+	members, err := epubMembers(zipped.File)
+	if err != nil {
+		return fail(err)
+	}
+	if members["META-INF/encryption.xml"] != nil {
+		return fail(errors.New("EPUB encryption is not supported"))
+	}
+	mimetype, err := readEPUBMember(members["mimetype"], 100)
+	if err != nil || string(bytes.TrimSpace(mimetype)) != "application/epub+zip" {
+		return fail(errors.New("invalid EPUB container media type"))
+	}
+	return input, info, members, nil
 }
 
 func epubMembers(files []*zip.File) (map[string]*zip.File, error) {
@@ -310,8 +327,9 @@ type epubManifestItem struct {
 type epubPackage struct {
 	XMLName  xml.Name `xml:"package"`
 	Metadata struct {
-		Titles   []string `xml:"title"`
-		Creators []string `xml:"creator"`
+		Titles    []string `xml:"title"`
+		Creators  []string `xml:"creator"`
+		Languages []string `xml:"language"`
 	} `xml:"metadata"`
 	Items []epubManifestItem `xml:"manifest>item"`
 	Spine struct {
@@ -357,6 +375,9 @@ func describeDesktopEPUB(members map[string]*zip.File) (*desktopEPUB, error) {
 		Author:    metadataText(strings.Join(opf.Metadata.Creators, ", ")),
 		Direction: opf.Spine.Direction, Contents: []epubTOCEntry{}, Resources: map[string]string{},
 	}
+	if len(opf.Metadata.Languages) > 0 {
+		book.Language = metadataText(opf.Metadata.Languages[0])
+	}
 	items := make(map[string]epubManifestItem)
 	var nav, ncx string
 	for _, item := range opf.Items {
@@ -379,6 +400,9 @@ func describeDesktopEPUB(members map[string]*zip.File) (*desktopEPUB, error) {
 		}
 		if item.MIME == "application/x-dtbncx+xml" && (ncx == "" || item.ID == opf.Spine.TOC) {
 			ncx = ref
+		}
+		if book.Cover == "" && containsEPUBToken(item.Properties, "cover-image") && strings.HasPrefix(item.MIME, "image/") {
+			book.Cover = ref
 		}
 		if allowedEPUBResource(item.MIME) {
 			if mime, exists := book.Resources[ref]; exists && mime != item.MIME {

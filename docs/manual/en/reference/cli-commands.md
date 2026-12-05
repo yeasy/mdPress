@@ -251,6 +251,30 @@ mdpress migrate ./gitbook-project
 
 Git Sync projects retain their `.gitbook.yaml` content root and navigation. Legacy projects can convert `book.json` to `book.yaml`. The command rewrites supported GitBook tags in Markdown and backs up modified files as `.bak`. Use `--dry-run` to preview changes.
 
+## import
+
+Turn web pages, saved HTML files, or an EPUB into a Markdown book. Each web page or HTML file becomes a chapter, in the order given.
+
+```bash
+mdpress import <source>...
+```
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `-o`, `--output` | named after the title | Folder to create; it must not exist or must be empty |
+| `--title` | page or EPUB title | Book title |
+| `--author` | page or EPUB author | Book author |
+| `--no-images` | off | Link to images on the web instead of saving them |
+| `--json` | off | Print the result as JSON |
+
+```bash
+# Save two articles as one book, then build it
+mdpress import https://example.com/part-1 https://example.com/part-2 -o series
+mdpress build series --format pdf,epub
+```
+
+Web pages keep their article text and images, without navigation or comments. An EPUB keeps its chapters, parts, cover, and internal links. Imported books set `markdown.allow_html: false`. To import a PDF, use **File → Import as Markdown…** in the macOS app.
+
 ## themes
 
 Manage themes and view theme information.

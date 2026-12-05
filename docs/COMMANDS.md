@@ -15,6 +15,7 @@ flowchart TD
     root --> init["init [directory]<br/>Generate book.yaml"]
     root --> quickstart["quickstart [directory]<br/>Sample project"]
     root --> migrate["migrate [directory]<br/>GitBook → mdPress"]
+    root --> importcmd["import &lt;source&gt;...<br/>Web, HTML, EPUB → Markdown"]
     root --> validate["validate [directory]<br/>Check config"]
     root --> doctor["doctor [directory]<br/>Check environment"]
     root --> config["config<br/>Inspect resolved config"]
@@ -49,6 +50,7 @@ flowchart TD
 | `mdpress init [directory]` | Scan Markdown files and generate `book.yaml` | [init](commands/init.md) |
 | `mdpress quickstart [directory]` | Create a sample book or start a blank manuscript | [quickstart](commands/quickstart.md) |
 | `mdpress migrate [directory]` | Convert a GitBook/HonKit project to mdPress format | [migrate](commands/migrate.md) |
+| `mdpress import <source>...` | Convert web pages, HTML files, or an EPUB into a Markdown book | [import](commands/import.md) |
 | `mdpress validate [directory]` | Validate config, chapter files, and referenced assets | [validate](commands/validate.md) |
 | `mdpress doctor [directory]` | Check environment readiness and project buildability | [doctor](commands/doctor.md) |
 | `mdpress config show [directory]` | Print the effective configuration a build would use | [config](commands/config.md) |

@@ -241,6 +241,30 @@ mdpress migrate ./gitbook-project
 
 Git Sync 项目沿用 `.gitbook.yaml` 指定的内容目录和导航。旧项目可将 `book.json` 转换为 `book.yaml`。迁移命令转换 Markdown 中支持的 GitBook 标记，并为修改的文件保留 `.bak` 备份。加上 `--dry-run` 可先预览变更。
 
+## import
+
+将网页、保存的 HTML 文件或 EPUB 转成 Markdown 书稿。每个网页或 HTML 文件成为一章，按给出的顺序排列。
+
+```bash
+mdpress import <source>...
+```
+
+| 标志 | 默认值 | 用途 |
+| --- | --- | --- |
+| `-o`、`--output` | 以书名命名 | 要新建的文件夹，必须尚不存在或为空 |
+| `--title` | 网页或 EPUB 标题 | 书名 |
+| `--author` | 网页或 EPUB 作者 | 作者 |
+| `--no-images` | off | 图片保留网络链接，不保存副本 |
+| `--json` | off | 以 JSON 输出结果 |
+
+```bash
+# 把两篇文章存成一本书，再构建
+mdpress import https://example.com/part-1 https://example.com/part-2 -o series
+mdpress build series --format pdf,epub
+```
+
+网页只保留正文和图片，去掉导航和评论。EPUB 保留章节、分部、封面和书内链接。导入的书稿设置 `markdown.allow_html: false`。导入 PDF 请使用 macOS 应用中的「文件 → 导入为 Markdown…」。
+
 ## themes
 
 管理主题并查看主题信息。

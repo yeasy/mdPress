@@ -15,6 +15,7 @@ flowchart TD
     root --> init["init [directory]<br/>生成 book.yaml"]
     root --> quickstart["quickstart [directory]<br/>示例项目"]
     root --> migrate["migrate [directory]<br/>GitBook 转 mdPress"]
+    root --> importcmd["import &lt;source&gt;...<br/>网页、HTML、EPUB 转 Markdown"]
     root --> validate["validate [directory]<br/>校验配置"]
     root --> doctor["doctor [directory]<br/>环境检查"]
     root --> config["config<br/>查看解析后的配置"]
@@ -49,6 +50,7 @@ flowchart TD
 | `mdpress init [directory]` | 扫描 Markdown 并生成 `book.yaml` | [init](commands/init_zh.md) |
 | `mdpress quickstart [directory]` | 创建示例书或空白书稿 | [quickstart](commands/quickstart_zh.md) |
 | `mdpress migrate [directory]` | 将 GitBook/HonKit 项目转换为 mdPress 格式 | [migrate](commands/migrate_zh.md) |
+| `mdpress import <source>...` | 将网页、HTML 文件或 EPUB 转成 Markdown 书稿 | [import](commands/import_zh.md) |
 | `mdpress validate [directory]` | 校验配置、章节文件和引用资源 | [validate](commands/validate_zh.md) |
 | `mdpress doctor [directory]` | 检查运行环境和项目可构建性 | [doctor](commands/doctor_zh.md) |
 | `mdpress config show [directory]` | 打印构建时实际生效的配置 | [config](commands/config_zh.md) |

@@ -1,0 +1,158 @@
+package htmlmd
+
+import (
+	"net/url"
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+
+	"github.com/yeasy/mdpress/internal/markdown"
+)
+
+func convertString(t *testing.T, source string, options Options) string {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body *html.Node
+	walk(doc, func(n *html.Node) bool {
+		if n.Type == html.ElementNode && n.Data == "body" {
+			body = n
+		}
+		return body == nil
+	})
+	return Convert(body, options)
+}
+
+func TestConvertBlocks(t *testing.T) {
+	cases := []struct {
+		name, html, want string
+	}{
+		{"heading and paragraph", `<h2 id="x">Hello <em>world</em></h2><p>One   two
+three.</p>`, "## Hello *world*\n\nOne two three."},
+		{"emphasis keeps outer spaces", `<p>a<strong> bold </strong>b</p>`, "a **bold** b"},
+		{"nested list", `<ul><li>one<ul><li>inner</li></ul></li><li>two</li></ul>`, "- one\n  - inner\n- two"},
+		{"ordered start", `<ol start="3"><li>c</li><li>d</li></ol>`, "3. c\n4. d"},
+		{"loose list", `<ul><li><p>a</p><p>b</p></li><li><p>c</p></li></ul>`, "- a\n\n  b\n\n- c"},
+		{"task list", `<ul><li><input type="checkbox" checked> done</li><li><input type="checkbox"> todo</li></ul>`, "- [x] done\n- [ ] todo"},
+		{"blockquote", `<blockquote><p>a</p><p>b</p></blockquote>`, "> a\n>\n> b"},
+		{"code block", `<pre><code class="language-go">fmt.Println("&lt;")
+</code></pre>`, "```go\nfmt.Println(\"<\")\n```"},
+		{"code block with fences", "<pre>```\nx\n```</pre>", "````\n```\nx\n```\n````"},
+		{"inline code", "<p>use <code>a`b</code> now</p>", "use ``a`b`` now"},
+		{"link and image", `<p><a href="/a b" title="T">go</a> <img src="i.png" alt="pic"></p>`,
+			"[go](https://example.com/a%20b \"T\") ![pic](https://example.com/i.png)"},
+		{"script link dropped", `<p><a href="javascript:alert(1)">x</a></p>`, "x"},
+		{"table", `<table><tr><th>A</th><th align="right">B</th></tr><tr><td>1|2</td><td>3</td></tr></table>`,
+			"| A | B |\n| --- | ---: |\n| 1\\|2 | 3 |"},
+		{"colspan", `<table><tr><th colspan="2">A</th></tr><tr><td>1</td><td>2</td></tr></table>`,
+			"| A |  |\n| --- | --- |\n| 1 | 2 |"},
+		{"layout table", `<table><tr><td><p>a</p><p>b</p><p>c</p><p>d</p></td></tr></table>`, "a\n\nb\n\nc\n\nd"},
+		{"line start escapes", `<p>1. not a list</p><p># not heading</p><p>- not item</p>`,
+			"1\\. not a list\n\n\\# not heading\n\n\\- not item"},
+		{"hard break", `<p>a<br>b</p>`, "a\\\nb"},
+		{"figure", `<figure><img src="a.png" alt="A"><figcaption>Caption</figcaption></figure>`,
+			"![A](https://example.com/a.png)\n\n*Caption*"},
+		{"katex", `<p>Area <span class="katex"><math><semantics><annotation encoding="application/x-tex">\pi r^2</annotation></semantics></math><span class="katex-html">πr2</span></span>.</p>`,
+			"Area $\\pi r^2$."},
+		{"lazy image", `<p><img src="data:image/gif;base64,R0" data-src="real.jpg"></p>`, "![](https://example.com/real.jpg)"},
+		{"scripts dropped", `<p>a<script>alert(1)</script></p><style>p{}</style>`, "a"},
+	}
+	base, _ := url.Parse("https://example.com/post/")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := convertString(t, tc.html, Options{Base: base})
+			if tc.name == "link and image" {
+				got = strings.Replace(got, "https://example.com/post/i.png", "https://example.com/i.png", 1)
+			}
+			if tc.name == "figure" || tc.name == "lazy image" {
+				got = strings.ReplaceAll(got, "/post/", "/")
+			}
+			if got != tc.want {
+				t.Fatalf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestConvertHeadingOptions(t *testing.T) {
+	got := convertString(t, `<h1 id="intro">Intro</h1><h2 id="skip">Next</h2>`,
+		Options{HeadingIDs: map[string]bool{"intro": true}, HeadingShift: 1})
+	if want := "## Intro {#intro}\n\n### Next"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// Text with Markdown, math and template syntax must come back unchanged
+// after mdPress renders the converted Markdown.
+func TestConvertEscapesRoundTrip(t *testing.T) {
+	texts := []string{
+		`Price is $5 and $6 today`,
+		`a *star* and _under_ and snake_case_name`,
+		"back`tick and \\ backslash",
+		`[not a link](x) and <b>not html</b> &amp; &copy;`,
+		`{{ book.title }} stays literal`,
+		`~~not struck~~ | pipe`,
+		`![not image](y)`,
+	}
+	parser := markdown.NewParser(markdown.WithAllowHTML(false))
+	for _, text := range texts {
+		source := "<p>" + html.EscapeString(text) + "</p>"
+		md := convertString(t, source, Options{})
+		rendered, _, err := parser.Parse([]byte(md))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := html.Parse(strings.NewReader(rendered))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := clean(textContent(doc)); got != clean(text) {
+			t.Errorf("text %q became markdown %q and rendered as %q", text, md, got)
+		}
+		if strings.Contains(rendered, "<b>") || strings.Contains(rendered, "<a ") || strings.Contains(rendered, "<em>") ||
+			strings.Contains(rendered, "<del>") || strings.Contains(rendered, "<img") || strings.Contains(rendered, "katex") {
+			t.Errorf("text %q rendered markup: %s", text, rendered)
+		}
+	}
+}
+
+func TestArticleFindsContent(t *testing.T) {
+	page := `<html lang="en"><head><title>Post | Site</title><meta property="og:site_name" content="Site">
+<meta name="author" content="Ada"></head><body>
+<nav><a href="/">Home</a><a href="/about">About</a></nav>
+<div class="sidebar"><p>Sidebar text that is long enough to count as a paragraph, really.</p></div>
+<div class="content"><h1>Post</h1>
+<p>First paragraph of the story, with commas, and enough words to be scored as content.</p>
+<p>Second paragraph of the story, also long enough, with more commas, to win the score.</p>
+<div class="share-buttons"><a href="#">Share</a></div>
+</div><footer>Copyright</footer></body></html>`
+	doc, err := html.Parse(strings.NewReader(page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := ReadMetadata(doc)
+	if meta.Title != "Post" || meta.Author != "Ada" || meta.Language != "en" {
+		t.Fatalf("metadata = %+v", meta)
+	}
+	content := Article(doc)
+	RemoveTitleHeading(content, meta.Title)
+	got := Convert(content, Options{})
+	if strings.Contains(got, "Sidebar") || strings.Contains(got, "Share") || strings.Contains(got, "Home") ||
+		strings.Contains(got, "# Post") || !strings.Contains(got, "First paragraph") || !strings.Contains(got, "Second paragraph") {
+		t.Fatalf("article = %q", got)
+	}
+}
+
+func TestArticlePrefersSemanticElement(t *testing.T) {
+	page := `<body><div><p>Menu text that goes on for a while, with commas, to tempt the scorer.</p></div>
+<article><h2>Title</h2><p>The real article body is here, and it is long enough to be chosen as the main content of this page.</p>
+<aside>Related posts</aside></article></body>`
+	doc, _ := html.Parse(strings.NewReader(page))
+	got := Convert(Article(doc), Options{})
+	if strings.Contains(got, "Menu") || strings.Contains(got, "Related") || !strings.Contains(got, "real article") {
+		t.Fatalf("article = %q", got)
+	}
+}

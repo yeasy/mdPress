@@ -240,6 +240,36 @@ final class DesktopExport {
         return try Data(contentsOf: metadata)
     }
 
+    struct ImportResult: Decodable {
+        let output: String
+        let title: String
+        let chapters: Int
+        let images: Int
+        let warnings: [String]
+    }
+
+    /// Converts web pages, HTML files or an EPUB into a Markdown book at destination.
+    func importMarkdown(_ sources: [String], to destination: URL, title: String? = nil,
+                        author: String? = nil) async throws -> ImportResult {
+        let scratch = try Self.scratchFolder()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let result = scratch.appendingPathComponent("import.json")
+        try Data().write(to: result)
+        let output = try FileHandle(forUpdating: result)
+        defer { try? output.close() }
+        var arguments = ["import", "--json", "--output", destination.path]
+        if let title, !title.isEmpty { arguments += ["--title", title] }
+        if let author, !author.isEmpty { arguments += ["--author", author] }
+        arguments += ["--"] + sources
+        try await withTaskCancellationHandler {
+            try await run(arguments, in: scratch, standardOutput: output)
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+        try output.seek(toOffset: 0)
+        return try JSONDecoder().decode(ImportResult.self, from: output.readToEnd() ?? Data())
+    }
+
     func makeSample(in folder: URL) async throws -> URL {
         let book = folder.appendingPathComponent("Sample Book", isDirectory: true)
         try await run(["quickstart", book.path, "--lang", words("en-US", "zh-CN")], in: folder)

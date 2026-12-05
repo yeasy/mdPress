@@ -376,6 +376,7 @@ private final class Workspace: ObservableObject {
     @Published var choosingFormat = false
     @Published var showsQuickOpen = false
     @Published var showsNotesOrganizer = false
+    @Published var showsMarkdownImport = false
     @Published var publishTool: PublishTool?
     let localBookShare = LocalBookShare()
     @Published var isApplyingProjectChanges = false
@@ -422,6 +423,7 @@ private final class Workspace: ObservableObject {
     private var bookTask: Task<Void, Never>?
     private var bookEngine: DesktopExport?
     private var folderChanges: AnyCancellable?
+    private var folderReaderChanges: AnyCancellable?
     @Published private(set) var readingSource: String?
     @Published private var readingChapter: String?
     private var bookChapters: [String: ReadingPosition] = [:]
@@ -492,7 +494,7 @@ private final class Workspace: ObservableObject {
     var canChooseBook: Bool {
         activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen
             && !showsNotesOrganizer && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
-            && !isSavingUntitledMarkdown
+            && !isSavingUntitledMarkdown && !showsMarkdownImport
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
     var hasActiveMarkdownEditor: Bool {
@@ -764,6 +766,21 @@ private final class Workspace: ObservableObject {
 
     var localShareBookTitle: String {
         bookContents.flatMap { $0.title.isEmpty ? nil : $0.title } ?? manuscriptName
+    }
+
+    func showMarkdownImport() {
+        guard canChooseBook else { return }
+        showsMarkdownImport = true
+    }
+
+    /// The open PDF, EPUB or HTML page, which Import as Markdown offers first.
+    var markdownImportCandidate: URL? {
+        if let epub { return epub.source }
+        switch standalone {
+        case .pdf(let url): return url
+        case .html(let document): return document.sourceURL.pathExtension.isEmpty ? nil : document.sourceURL
+        default: return nil
+        }
     }
 
     func showNotesOrganizer() {
@@ -1147,6 +1164,39 @@ private final class Workspace: ObservableObject {
             } else {
                 showBookmarkFeedback(words("This passage is already highlighted.", "这段文字已有高亮。"))
             }
+        }
+    }
+
+    /// The reader whose selected text the Edit menu's selection commands act on.
+    private var selectionReader: ReaderActions? {
+        if canUseReader, readerActions.textSelection != nil { return readerActions }
+        if showsFileDocument, let reader = folder?.reader, reader.textSelection != nil { return reader }
+        return nil
+    }
+    var hasReaderTextSelection: Bool { selectionReader != nil }
+
+    func performSelectionAction(_ action: ReaderSelectionAction) {
+        selectionReader?.requestSelectionAction(action)
+    }
+
+    /// Saves text, such as an answer about the selection, as a note on it.
+    func noteSelection(_ body: String) {
+        guard canUseBookmarks, readerNoteDraft == nil, let directory = preview else { return }
+        Task {
+            let target = await readerActions.captureNoteTarget()
+            guard preview == directory else { return }
+            guard let target else {
+                showBookmarkFeedback(words("Select text within a single paragraph or list item to save a note.",
+                                           "请在同一段落或列表项中选中文字，再保存旁注。"), isError: true)
+                return
+            }
+            if let existing = readerNotes.first(where: { $0.target.matches(target) }) {
+                _ = saveReaderNote(existing, text: existing.body.isEmpty ? body : existing.body + "\n\n" + body)
+            } else {
+                _ = saveReaderNote(ReaderNote(target: target), text: body)
+            }
+            showsReaderNotes = true
+            showsBookmarks = false
         }
     }
 
@@ -1792,6 +1842,7 @@ private final class Workspace: ObservableObject {
         }
         folder.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
         folderChanges = folder.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        folderReaderChanges = folder.reader.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folder.start { [weak self, weak folder] snapshot in
             guard let self, let folder, self.folder === folder else { return }
             if let file {
@@ -2989,6 +3040,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canFindInPDF: Bool
     let showsReaderNotes: Bool
     let canUseBookmarks: Bool
+    let hasReaderTextSelection: Bool
     let showsBookmarks: Bool
     let canReturnToReadingPosition: Bool
     let canToggleProjectSidebar: Bool
@@ -3141,7 +3193,8 @@ private struct ReaderWindowLayout<Document: View>: View {
             canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
-            canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
+            canUseBookmarks: workspace.canUseBookmarks, hasReaderTextSelection: workspace.hasReaderTextSelection,
+            showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
             canToggleProjectSidebar: workspace.canToggleProjectSidebar,
             showsFileSidebar: workspace.showsFileSidebar,
@@ -3260,6 +3313,11 @@ private struct WorkspaceView: View {
             set: { if workspace.publishTool != .check { workspace.publishTool = $0 } }
         ), onDismiss: workspace.publishToolClosed) { tool in
             publishPanel(tool)
+        }
+        .sheet(isPresented: $workspace.showsMarkdownImport) {
+            MarkdownImportView(engine: workspace.engineExecutable, current: workspace.markdownImportCandidate) { book in
+                NSApp.delegate?.application?(NSApp, open: [book])
+            }
         }
         .sheet(isPresented: $workspace.showsNotesOrganizer, onDismiss: workspace.notesOrganizerClosed) {
             NotesOrganizerView(snapshot: workspace.isUsingSample ? nil : workspace.folder?.snapshot,
@@ -3456,6 +3514,13 @@ private struct WorkspaceView: View {
             }
             HStack(spacing: 0) {
                 reader.id(preview)
+                    .overlay {
+                        ReaderSelectionMenu(
+                            actions: workspace.readerActions,
+                            highlight: workspace.canUseBookmarks ? { workspace.annotateSelection(addNote: false) } : nil,
+                            note: workspace.canUseBookmarks ? { workspace.annotateSelection(addNote: true) } : nil,
+                            saveAnswer: workspace.canUseBookmarks ? { workspace.noteSelection($0) } : nil)
+                    }
                 if workspace.showsBookmarks {
                     Divider()
                     BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
@@ -3968,6 +4033,9 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(after: .importExport) {
+            Button(words("Import as Markdown…", "导入为 Markdown…"), action: workspace.showMarkdownImport)
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(menuState?.canChooseBook != true)
             Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(menuState?.canExport != true)
@@ -4018,6 +4086,17 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canUseBookmarks != true)
             Button(words("Add Note to Selection…", "为选中文字写旁注…")) { workspace.annotateSelection(addNote: true) }
                 .disabled(menuState?.canUseBookmarks != true)
+            Button(words("Look Up Selection", "查询所选文字")) { workspace.performSelectionAction(.lookUp) }
+                .keyboardShortcut("d", modifiers: [.command, .control])
+                .disabled(menuState?.hasReaderTextSelection != true)
+            if ReaderSelectionMenu.canTranslate {
+                Button(words("Translate Selection", "翻译所选文字")) { workspace.performSelectionAction(.translate) }
+                    .keyboardShortcut("t", modifiers: [.command, .control])
+                    .disabled(menuState?.hasReaderTextSelection != true)
+            }
+            Button(words("Ask About Selection…", "就所选文字提问…")) { workspace.performSelectionAction(.ask) }
+                .keyboardShortcut("k", modifiers: [.command, .control])
+                .disabled(menuState?.hasReaderTextSelection != true)
             Button(menuState?.showsReaderNotes == true ? words("Hide Reading Notes", "隐藏阅读笔记")
                    : words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
                 .disabled(menuState?.canUseReader != true)
