@@ -6,6 +6,148 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.10] - 2026-12-04
+
+### Added
+
+- Hold ⌘ to see shortcuts available in the current macOS window, or open Keyboard Shortcuts from the Help menu.
+
+### Fixed
+
+- Double-click empty space in the macOS tab bar to start typing in an untitled Markdown draft. The first save asks for a file location, and closing a draft with unsaved text asks whether to save it.
+
+---
+
+## [0.17.9] - 2026-12-03
+
+### Fixed
+
+- Click Update and Restart once to install and reopen mdPress through Homebrew.
+
+---
+
+## [0.17.8] - 2026-12-03
+
+### Fixed
+
+- On wide Mac windows, move or widen the Markdown outline up to the text column.
+
+---
+
+## [0.17.7] - 2026-12-03
+
+### Changed
+
+- Long Markdown outlines open taller on Mac. Drag the lower-left handle to resize the outline.
+
+---
+
+## [0.17.6] - 2026-12-03
+
+### Fixed
+
+- Keep mdPress running in the Dock after the last Mac window closes. Click the Dock icon to open a new window, or press ⌘Q to quit.
+
+---
+
+## [0.17.5] - 2026-12-03
+
+### Fixed
+
+- Let the Markdown editor use more of a wide Mac window. Keep the floating outline at its final position when a drag ends.
+
+---
+
+## [0.17.4] - 2026-12-03
+
+### Added
+
+- Choose whether the Mac app reopens your last document, starts with a blank tab, or asks on startup. An update restart restores the document you were working on.
+
+---
+
+## [0.17.3] - 2026-12-03
+
+### Added
+
+- Duplicate a Mac document tab to open the same source with a separate draft. Saving refreshes unedited tabs in place.
+- Review changes made by another editor before reloading. When a Markdown draft conflicts with a saved version, explicitly reload or overwrite the version you reviewed.
+
+---
+
+## [0.17.1] - 2026-12-03
+
+### Fixed
+
+- In the Mac reader, clicking either page margin or the end of a short visual line saves and closes the inline editor when automatic saving is on. Blank space next to text stays in reading mode.
+- Show restart instructions after installing a Mac update that may require approval in macOS Privacy & Security.
+
+---
+
+## [0.17.0] - 2026-12-03
+
+### Added
+
+- Share a read-only copy of the current Mac book over a trusted local network. Set a visitor limit and expiry, view anonymous visitors, and stop sharing from the book window. A separate sandboxed process serves only the reading copy.
+
+---
+
+## [0.16.10] - 2026-12-03
+
+### Fixed
+
+- Double-click an empty part of the macOS tab bar to open a blank tab. Right-click the bar to open a tab, or right-click a document tab to manage it.
+
+---
+
+## [0.16.9] - 2026-12-03
+
+### Added
+
+- Read two macOS document tabs side by side in a wide window. Right-click a tab to open it on the right, drag the divider to resize either pane, and exit the split while keeping both reading positions.
+
+---
+
+## [0.16.8] - 2026-12-03
+
+### Changed
+
+- Install the prebuilt Mac app with Homebrew or download a universal ZIP for Apple Silicon and Intel. The app requires no local build. macOS may ask you to approve the first launch. [Migrate from the older Homebrew package](https://github.com/yeasy/mdPress/blob/main/docs/manual/en/getting-started/installation.md#update-the-desktop-app).
+
+---
+
+## [0.16.7] - 2026-12-03
+
+### Added
+
+- Update and restart the macOS app from its update notice. Homebrew installs the new version in the background, and mdPress checks for unsaved edits before reopening.
+
+---
+
+## [0.16.6] - 2026-12-03
+
+### Fixed
+
+- Copy the macOS upgrade command with a small icon beside the command. The update notice briefly confirms a successful copy and reports a clipboard write failure.
+
+---
+
+## [0.16.5] - 2026-12-03
+
+### Changed
+
+- Drag the macOS outline in any direction within the space to the right of the editor. It stays where you drop it and remains open as you jump between headings. The panel now uses a quiet Outline label and a neutral highlight for the current heading.
+
+---
+
+## [0.16.4] - 2026-12-03
+
+### Changed
+
+- Open the Markdown document outline as a small panel beside the editor on wide windows. Drag the panel along the right edge or pin it while navigating. Showing or hiding it preserves text layout and scroll position.
+
+---
+
 ## [0.16.3] - 2026-12-02
 
 ### Fixed
@@ -1509,7 +1651,24 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.16.3...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.10...HEAD
+[0.17.10]: https://github.com/yeasy/mdpress/compare/v0.17.9...v0.17.10
+[0.17.9]: https://github.com/yeasy/mdpress/compare/v0.17.8...v0.17.9
+[0.17.8]: https://github.com/yeasy/mdpress/compare/v0.17.7...v0.17.8
+[0.17.7]: https://github.com/yeasy/mdpress/compare/v0.17.6...v0.17.7
+[0.17.6]: https://github.com/yeasy/mdpress/compare/v0.17.5...v0.17.6
+[0.17.5]: https://github.com/yeasy/mdpress/compare/v0.17.4...v0.17.5
+[0.17.4]: https://github.com/yeasy/mdpress/compare/v0.17.3...v0.17.4
+[0.17.3]: https://github.com/yeasy/mdpress/compare/v0.17.1...v0.17.3
+[0.17.1]: https://github.com/yeasy/mdpress/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/yeasy/mdpress/compare/v0.16.10...v0.17.0
+[0.16.10]: https://github.com/yeasy/mdpress/compare/v0.16.9...v0.16.10
+[0.16.9]: https://github.com/yeasy/mdpress/compare/v0.16.8...v0.16.9
+[0.16.8]: https://github.com/yeasy/mdpress/compare/v0.16.7...v0.16.8
+[0.16.7]: https://github.com/yeasy/mdpress/compare/v0.16.6...v0.16.7
+[0.16.6]: https://github.com/yeasy/mdpress/compare/v0.16.5...v0.16.6
+[0.16.5]: https://github.com/yeasy/mdpress/compare/v0.16.4...v0.16.5
+[0.16.4]: https://github.com/yeasy/mdpress/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/yeasy/mdpress/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/yeasy/mdpress/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/yeasy/mdpress/compare/v0.16.0...v0.16.1

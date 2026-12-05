@@ -1,6 +1,6 @@
 # mdPress for macOS
 
-Install the stable desktop app on macOS 13 or later with the Xcode Command Line Tools and Homebrew 7 or later.
+Install the stable desktop app on macOS 13 or later from [Releases](https://github.com/yeasy/mdPress/releases/latest) or with Homebrew 7 or later.
 
 ```sh
 brew install --cask yeasy/tap/mdpress-desktop
@@ -8,7 +8,7 @@ brew install --cask yeasy/tap/mdpress-desktop
 
 Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal.
 
-Choose **mdPress → Check for Updates…** to see whether a new version is available for your Homebrew installation. [Update instructions](../../docs/manual/en/getting-started/installation.md#update-the-desktop-app) · [更新说明](../../docs/manual/zh/getting-started/installation.md#更新桌面版)
+Choose **mdPress → Check for Updates…** and click **Update and Restart** when a new version is available for your Homebrew installation. [Update instructions](../../docs/manual/en/getting-started/installation.md#update-the-desktop-app) · [更新说明](../../docs/manual/zh/getting-started/installation.md#更新桌面版)
 
 ## Open, edit, and export a book
 
@@ -17,6 +17,8 @@ Choose **mdPress → Check for Updates…** to see whether a new version is avai
 3. Choose **File → Export…**, select a format and destination, and open the result. A single HTML file is easy to share. A website export includes an `index.html` start page. PDF export requires Chrome or Chromium.
 
 The desktop guide covers search, highlights, bookmarks, and the knowledge graph. [English](../../docs/manual/en/guide/desktop.md) · [简体中文](../../docs/manual/zh/guide/desktop.md)
+
+Use **File → Publishing → Share on Local Network…** to share a read-only copy of a book on a trusted local network. [English](../../docs/manual/en/guide/desktop.md#share-a-book-on-your-local-network) · [简体中文](../../docs/manual/zh/guide/desktop.md#在局域网分享书稿)
 
 Instructions for opening a trusted preview on your own Mac are in the user manual. [简体中文](../../docs/manual/zh/getting-started/installation.md#macos-桌面预览版) · [English](../../docs/manual/en/getting-started/installation.md#macos-desktop-preview)
 
@@ -55,11 +57,11 @@ Use an existing app to create a ZIP and its SHA-256 file for invited testers. Ch
 
 The extracted `mdPress Preview` folder contains the app and its offline first-open guide, `打开 mdPress.html`.
 
-## Distributing a prebuilt app
+## Distributing the app
 
-The default local build is ad-hoc signed for development. Publish a ZIP containing a Developer ID-signed, Apple-notarized app. Users can extract it and open it from a folder they own.
+The release workflow builds a universal ZIP with an ad-hoc signature, includes it in the signed release checksums, and attests its build provenance. The Homebrew desktop Cask points at that ZIP once the published digest and provenance have been verified. [First-launch instructions](../../docs/manual/en/getting-started/installation.md#macos-desktop-app)
 
-### Sign and submit
+### With a Developer ID certificate
 
 On the release Mac, install the **Developer ID Application** certificate and its private key. Store notarization credentials in a local Keychain profile named `mdpress-notary`. See [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for credential setup.
 

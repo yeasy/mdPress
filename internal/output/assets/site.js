@@ -1,3 +1,7 @@
+  var shareUI = document.querySelector('body > #mdpress-share-ui');
+  var readingShare = shareUI !== null;
+  var __ui = window.__ui || (readingShare ? shareUI.dataset : {});
+
   /* ===== Theme Management ===== */
   function isDarkTheme() {
     return document.documentElement.getAttribute('data-theme') === 'dark';
@@ -66,6 +70,8 @@
       }
     }
 
+    if (readingShare) applyTheme(stored || 'system');
+
     // Listen for system preference changes when in system mode
     prefersDark.addEventListener('change', function() {
       if (!stored) applyTheme('system');
@@ -114,7 +120,7 @@
   var pendingNavigation = null;
   var internalNavStateKey = 'mdpress-site-nav';
   var scrollStoreKey = 'mdpress-site-scroll';
-  var __page = window.__mdpressPage || {};
+  var __page = window.__mdpressPage || (readingShare ? shareUI.dataset : {});
   var currentFile = __page.activeFile || '';
   /* index.html re-serves the first chapter, so sidebar highlighting has to
      match that chapter's entry while URL resolution keeps using index.html's
@@ -176,7 +182,7 @@
   } catch (e) {}
 
   function getInternalPageURL(href) {
-    if (!href || localPreview || readingPreview) return null;
+    if (!href || localPreview || readingPreview || readingShare) return null;
     try {
       var url = new URL(href, window.location.href);
       if (url.origin !== window.location.origin) return null;
@@ -279,14 +285,14 @@
   }
 
   function saveScrollPosition(pathname) {
-    if (!pathname) return;
+    if (readingShare || !pathname) return;
     var store = readScrollStore();
     store[pathname] = window.scrollY || window.pageYOffset || 0;
     writeScrollStore(store);
   }
 
   function getSavedScrollPosition(pathname) {
-    if (!pathname) return null;
+    if (readingShare || !pathname) return null;
     var store = readScrollStore();
     return typeof store[pathname] === 'number' ? store[pathname] : null;
   }
@@ -693,6 +699,7 @@
   }
 
   function ensureMermaid() {
+    if (readingShare) return;
     var nodes = document.querySelectorAll('.mermaid');
     if (!nodes.length) return;
 
@@ -724,7 +731,7 @@
 
   function getClientNavigation(anchor) {
     // A disk preview can follow ordinary links, but cannot fetch chapter HTML.
-    if (!anchor || !anchor.href || localPreview || readingPreview) return null;
+    if (!anchor || !anchor.href || localPreview || readingPreview || readingShare) return null;
     try {
       var url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return null;
@@ -1352,6 +1359,7 @@
     }
 
     function saveRecentPage() {
+      if (readingShare) return;
       try {
         var titleNode = document.querySelector('.chapter-title, .content h1');
         var title = titleNode ? titleNode.textContent.trim() : (document.title || '').replace(/\s+-\s+.*$/, '');
@@ -1366,6 +1374,7 @@
     }
 
     function showSearchJumpNotice() {
+      if (readingShare) return;
       try {
         var raw = sessionStorage.getItem(searchJumpKey);
         if (!raw) return;
@@ -1397,6 +1406,15 @@
     }
 
     function renderRecentPages() {
+      if (readingShare) {
+        var prompt = document.createElement('div');
+        prompt.className = 'search-empty';
+        prompt.textContent = __ui.searchPlaceholder;
+        resultsBox.replaceChildren(prompt);
+        searchStatus.textContent = '';
+        activeIdx = -1;
+        return;
+      }
       var recent = getRecentPages();
       if (!recent.length) {
         resultsBox.innerHTML = '<div class="search-empty">' + __ui.recentEmpty + '</div>';
@@ -1660,14 +1678,16 @@
     // Click result → navigate via SPA
     resultsBox.addEventListener('click', function(e) {
       var link = e.target.closest('.search-result');
-      if (!link) return;
+      if (!link || readingShare) return;
       e.preventDefault();
       closeSearch();
       if (headerSearchBtn) headerSearchBtn.focus({ preventScroll: true });
       var href = link.getAttribute('href');
-      try {
-        sessionStorage.setItem(searchJumpKey, JSON.stringify(modalInput.value.trim()));
-      } catch (e) {}
+      if (!readingShare) {
+        try {
+          sessionStorage.setItem(searchJumpKey, JSON.stringify(modalInput.value.trim()));
+        } catch (e) {}
+      }
       // Use SPA navigation if available
       if (typeof navigateClientSide === 'function') {
         var target = getClientNavigation({ href: href });

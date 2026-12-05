@@ -21,6 +21,9 @@ final class ReaderActions: ObservableObject {
     func setInlineAutosave(_ enabled: Bool) { navigation?.setInlineAutosave(enabled) }
     func saveInlineEdit() async -> Bool { await navigation?.saveInlineEdit() ?? true }
     func finishInlineEditing() async -> Bool { await navigation?.finishInlineEditing() ?? true }
+    func inlineSourceDidChange(_ source: String, automaticallyReload: Bool = true) async -> Bool {
+        await navigation?.inlineSourceDidChange(source, automaticallyReload: automaticallyReload) ?? false
+    }
 
     func findInBook(toggle: Bool = false) {
         guard let webView else { return }
@@ -187,6 +190,8 @@ struct LocalBookReader: NSViewRepresentable {
         private var inlineTask: Task<Void, Never>?
         private var inlineComposing = false
         private var inlineValid = true
+        private var pendingInlineDiskChange: (source: String, automaticallyReload: Bool)?
+        private var inlineReloadSource: String?
 
         private struct Destination {
             let navigation: WKNavigation
@@ -483,15 +488,59 @@ struct LocalBookReader: NSViewRepresentable {
             if inlineEdits.hasPending { scheduleInlineSave() }
         }
 
+        func inlineSourceDidChange(_ source: String, automaticallyReload: Bool) async -> Bool {
+            guard let inlineEdits, let token = inlineEdits.token else { return false }
+            guard inlineEdits.activeSource == source else { return true }
+            pendingInlineDiskChange = (source, automaticallyReload)
+            inlineTask?.cancel()
+            inlineTask = nil
+            guard await synchronizeInline(), inlineEdits.token == token else { return inlineEdits.token != nil }
+            applyInlineDiskChange()
+            return inlineEdits.token != nil
+        }
+
+        private func applyInlineDiskChange() {
+            guard let inlineEdits else { return }
+            if pendingInlineDiskChange == nil, let source = inlineReloadSource, inlineEdits.hasPending {
+                pendingInlineDiskChange = (source, false)
+            }
+            guard let change = pendingInlineDiskChange else { return }
+            pendingInlineDiskChange = nil
+            inlineReloadSource = nil
+            do {
+                switch try inlineEdits.sourceDidChange(change.source) {
+                case .unchanged, .conflict:
+                    reportInline()
+                case .reload:
+                    if change.automaticallyReload {
+                        _ = closeInline(keepingDraft: false)
+                    } else {
+                        inlineReloadSource = change.source
+                        reportInline()
+                    }
+                }
+            } catch { reportInline(issue: error.localizedDescription) }
+        }
+
         func saveInlineEdit() async -> Bool {
             guard inlineEdits?.token != nil else { return true }
             guard await synchronizeInline() else { return false }
+            applyInlineDiskChange()
             return commitInline()
         }
 
         func finishInlineEditing() async -> Bool {
             guard let inlineEdits, inlineEdits.token != nil else { return true }
             guard await synchronizeInline() else { return false }
+            applyInlineDiskChange()
+            if inlineEdits.hasDiskConflict {
+                let alert = NSAlert()
+                alert.messageText = words("Keep the unsaved draft?", "要保留尚未保存的草稿吗？")
+                alert.informativeText = words("The file has changed since you started editing.", "文件在你开始编辑后发生了变化。")
+                alert.addButton(withTitle: words("Keep Draft", "保留草稿"))
+                alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+                return alert.runModal() == .alertFirstButtonReturn && closeInline(keepingDraft: true)
+            }
             if inlineEdits.hasPending, !inlineEdits.autosaveEnabled {
                 let alert = NSAlert()
                 alert.messageText = words("Save changes to this passage?", "保存对这段文字的修改？")
@@ -548,7 +597,11 @@ struct LocalBookReader: NSViewRepresentable {
                 }
                 return
             }
-            if action == "cancel" { _ = closeInline(keepingDraft: false); return }
+            if action == "cancel", inlineEdits?.hasDiskConflict != true,
+               pendingInlineDiskChange == nil, inlineReloadSource == nil {
+                _ = closeInline(keepingDraft: false)
+                return
+            }
             inlineComposing = false
             guard let value = data["value"] as? String else { return }
             let valid = updateInline(value, token: token)
@@ -560,6 +613,22 @@ struct LocalBookReader: NSViewRepresentable {
                 return
             }
             guard valid else { return }
+            applyInlineDiskChange()
+            guard inlineEdits?.token == token else { return }
+            if inlineReloadSource != nil, action == "reload" {
+                _ = closeInline(keepingDraft: false, reloading: true)
+                return
+            }
+            if inlineEdits?.hasDiskConflict == true {
+                if inlineEdits?.hasPending == false {
+                    _ = closeInline(keepingDraft: false)
+                } else if action == "reload" || action == "overwrite" {
+                    resolveInlineDiskConflict(token: token, overwriting: action == "overwrite")
+                } else if action == "input" {
+                    scheduleInlineSave()
+                }
+                return
+            }
             switch action {
             case "input": scheduleInlineSave()
             case "save": _ = commitInline()
@@ -601,37 +670,62 @@ struct LocalBookReader: NSViewRepresentable {
 
         private func scheduleInlineSave() {
             inlineTask?.cancel()
-            guard inlineEdits?.hasPending == true, !inlineComposing, inlineValid else { return }
+            guard inlineEdits?.hasPending == true, pendingInlineDiskChange == nil, !inlineComposing, inlineValid else { return }
             inlineTask = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
                 guard let self, let inlineEdits, !inlineComposing, inlineValid else { return }
                 do {
-                    if inlineEdits.autosaveEnabled { _ = commitInline(automatic: true) }
+                    if inlineEdits.autosaveEnabled, !inlineEdits.hasDiskConflict { _ = commitInline(automatic: true) }
                     else { try inlineEdits.protectDraft() }
                 } catch { reportInline(issue: error.localizedDescription) }
             }
         }
 
-        private func commitInline(automatic: Bool = false) -> Bool {
+        private func resolveInlineDiskConflict(token: String, overwriting: Bool) {
+            guard let inlineEdits, !overwriting || inlineEdits.comparedDiskRevision != nil else { return }
+            let revision = inlineEdits.comparedDiskRevision
+            let alert = NSAlert()
+            if overwriting {
+                alert.messageText = words("Overwrite the Markdown file?", "要覆盖 Markdown 文件吗？")
+                alert.informativeText = words("This replaces the entire saved file with your draft.",
+                                             "这会用你的草稿替换整个已保存的文件。")
+            } else {
+                alert.messageText = words("Reload the Markdown file?", "要重新加载 Markdown 文件吗？")
+                alert.informativeText = words("Your unsaved edit in this pane will be discarded.",
+                                             "此窗格内尚未保存的修改将被放弃。")
+            }
+            alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+            let confirm = alert.addButton(withTitle: overwriting ? words("Overwrite File", "覆盖文件")
+                                                               : words("Reload", "重新加载"))
+            confirm.hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn, inlineEdits.token == token else { return }
+            if overwriting, !commitInline(overwriting: revision) { return }
+            _ = closeInline(keepingDraft: false, reloading: true)
+        }
+
+        private func commitInline(automatic: Bool = false, overwriting revision: MarkdownDraft? = nil) -> Bool {
             guard !inlineComposing, inlineValid else { return false }
             inlineTask?.cancel()
             inlineTask = nil
             do {
                 let didChange = inlineEdits?.hasPending == true
-                try inlineEdits?.save()
+                try inlineEdits?.save(overwriting: revision)
                 reportInline()
                 if automatic && didChange { actions?.onAutomaticSave?() }
                 return true
+            } catch ReaderInlineEditSession.Issue.changed {
+                reportInline()
+                return false
             } catch {
                 reportInline(issue: error.localizedDescription)
                 return false
             }
         }
 
-        private func closeInline(keepingDraft: Bool) -> Bool {
+        private func closeInline(keepingDraft: Bool, reloading: Bool = false) -> Bool {
             guard let inlineEdits, let token = inlineEdits.token else { return true }
             do {
-                try inlineEdits.close(keepingDraft: keepingDraft)
+                try inlineEdits.close(keepingDraft: keepingDraft, reloading: reloading)
                 updateInlinePage(token: token, message: "", issue: false, close: true)
                 clearInline()
                 return true
@@ -652,21 +746,37 @@ struct LocalBookReader: NSViewRepresentable {
             inlineFallback = nil
             inlineComposing = false
             inlineValid = true
+            pendingInlineDiskChange = nil
+            inlineReloadSource = nil
             actions?.inlineEditStatus = ReaderInlineEditStatus()
         }
 
         private func reportInline(issue: String? = nil) {
             guard let inlineEdits, let token = inlineEdits.token else { return }
             let pending = inlineEdits.hasPending
+            let conflict = inlineEdits.hasDiskConflict
+            let reload = inlineReloadSource != nil
+            let diskIssue: String? = if conflict {
+                words("The Markdown file changed. Reload the saved version or overwrite it with this draft.",
+                      "Markdown 文件已变更。可以重新加载已保存的版本，或用当前草稿覆盖。")
+            } else if reload {
+                words("The Markdown file changed on disk.", "磁盘上的 Markdown 文件已变更。")
+            } else {
+                nil
+            }
+            let issue = issue ?? diskIssue
             actions?.inlineEditStatus = ReaderInlineEditStatus(isActive: true, hasPending: pending || !inlineValid,
                                                               isComposing: inlineComposing, issue: issue)
             let message = issue ?? (pending ? words("Unsaved", "未保存") : words("Saved", "已保存"))
-            updateInlinePage(token: token, message: message, issue: issue != nil, close: false)
+            updateInlinePage(token: token, message: message, issue: issue != nil, close: false,
+                             conflict: conflict, canOverwrite: inlineEdits.comparedDiskRevision != nil, reload: reload)
         }
 
-        private func updateInlinePage(token: String, message: String, issue: Bool, close: Bool) {
-            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineUpdate?.(token, message, issue, close)",
-                                                arguments: ["token": token, "message": message, "issue": issue, "close": close],
+        private func updateInlinePage(token: String, message: String, issue: Bool, close: Bool,
+                                      conflict: Bool = false, canOverwrite: Bool = false, reload: Bool = false) {
+            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineUpdate?.(token, message, issue, close, conflict, canOverwrite, reload)",
+                                                arguments: ["token": token, "message": message, "issue": issue, "close": close,
+                                                            "conflict": conflict, "canOverwrite": canOverwrite, "reload": reload],
                                                 in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
         }
 
@@ -758,7 +868,7 @@ struct ReaderSettings: View {
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
     private var typography = ReaderTypographyPreferences()
-    @AppStorage("resumeLastBook") private var resumeLastBook = true
+    @AppStorage(ReaderStartupBehavior.preference) private var startupBehavior: ReaderStartupBehavior = .current()
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
@@ -814,7 +924,11 @@ struct ReaderSettings: View {
                 LanguageSettingsRow()
             }
             Section(words("Startup", "启动")) {
-                Toggle(words("Continue Reading on Launch", "启动时继续阅读"), isOn: $resumeLastBook)
+                Picker(words("Open on Launch", "打开方式"), selection: $startupBehavior) {
+                    ForEach(ReaderStartupBehavior.allCases, id: \.self) { behavior in
+                        Text(behavior.title).tag(behavior)
+                    }
+                }
             }
             Section(words("Editing", "编辑")) {
                 Toggle(words("Automatically Save Markdown", "自动保存 Markdown"), isOn: $markdownAutosave)

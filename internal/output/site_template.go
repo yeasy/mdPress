@@ -83,6 +83,8 @@ var (
 // single-file HTML and with its CDN placeholders resolved, written once per
 // build to assets/mdpress-<hash>.js. It carries no per-page state; it reads
 // __mdpressPage, which each page sets inline just before loading it.
+var siteShareScriptJS = webassets.CommonJS() + "\n" + siteScriptFile
+
 var siteScriptJS = webassets.CommonJS() + "\n" + utils.ResolveCDNPlaceholders(siteScriptFile) + "\n" + readerShellJS + "\n" + readerNotesJS + "\n" + readerAskJS + "\n" + readerPreviewJS
 
 // siteStylesheet assembles the single stylesheet every page links to: the
@@ -103,7 +105,11 @@ type sharedSiteAssets struct {
 // output's assets/ directory.  Their names carry a hash of their contents so a
 // host can cache them indefinitely and a reader never gets last build's script
 // against this build's markup — the same trick the image extractor uses.
-func writeSharedSiteAssets(outputDir, themeCSS string) (sharedSiteAssets, error) {
+func writeSharedSiteAssets(outputDir, themeCSS string, readingShare bool) (sharedSiteAssets, error) {
+	script := siteScriptJS
+	if readingShare {
+		script = siteShareScriptJS
+	}
 	dir := filepath.Join(outputDir, siteAssetDir)
 	if err := utils.EnsureDir(dir); err != nil {
 		return sharedSiteAssets{}, fmt.Errorf("failed to create site asset directory: %w", err)
@@ -115,7 +121,7 @@ func writeSharedSiteAssets(outputDir, themeCSS string) (sharedSiteAssets, error)
 		dest   *string
 	}{
 		{".css", siteStylesheet(themeCSS), &shared.stylesheet},
-		{".js", siteScriptJS, &shared.script},
+		{".js", script, &shared.script},
 	}
 	for _, f := range files {
 		sum := sha256.Sum256([]byte(f.body))

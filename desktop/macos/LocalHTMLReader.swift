@@ -23,6 +23,7 @@ final class LocalHTMLActions: ObservableObject {
 
     func back() { view?.goBack() }
     func forward() { view?.goForward() }
+    var canReload: Bool { reloadPage != nil }
     func reload() { reloadPage?() }
     func open(_ page: URL) { view?.load(URLRequest(url: page)) }
 
@@ -264,7 +265,7 @@ struct LocalHTMLReader: NSViewRepresentable {
             actions?.update(in: view)
             guard let page = view.url else { return }
             if let saved = startingPosition, saved.page == page, (0...1).contains(saved.fraction) {
-                previousPosition = saved
+                remember(saved)
                 view.callAsyncJavaScript("""
                     const page = document.scrollingElement;
                     page.scrollTop = fraction * (page.scrollHeight - page.clientHeight);

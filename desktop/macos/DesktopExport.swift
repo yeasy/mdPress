@@ -268,6 +268,16 @@ final class DesktopExport {
         return try await makeReadingPreview(project: book)
     }
 
+    func makeSharingSnapshot(book: URL, at archive: URL) async throws {
+        try await withTaskCancellationHandler {
+            try checkManuscript(book)
+            try await run(["desktop-share-snapshot", "--source", book.path, "--output", archive.path],
+                          in: archive.deletingLastPathComponent())
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+    }
+
     func makeFilePreview(project: URL, file: String) async throws -> URL {
         try await makeReadingPreview(project: project, file: file)
     }

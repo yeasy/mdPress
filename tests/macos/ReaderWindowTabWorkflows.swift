@@ -4,7 +4,10 @@ import AppKit
 struct ReaderWindowTabWorkflows {
     @MainActor
     static func main() {
-        NSApplication.shared.setActivationPolicy(.prohibited)
+        FileHandle.standardError.write(Data("Starting native window and tab checks\n".utf8))
+        let app = NSApplication.shared
+        // The accessory policy permits real window creation. The fixtures stay transparent and ignore input.
+        precondition(app.setActivationPolicy(.accessory), "Could not enable window creation for the native tab test")
         NSWindow.allowsAutomaticWindowTabbing = false
 
         let first = makeWindow()
@@ -16,6 +19,7 @@ struct ReaderWindowTabWorkflows {
         first.contentView = firstAnchor
         precondition(first.tabGroup?.isTabBarVisible == false)
 
+        FileHandle.standardError.write(Data("Joining the second window to the first tab group\n".utf8))
         let second = makeWindow()
         let firstNumber = first.windowNumber
         second.contentView = ReaderWindowTabs.Anchor(configuration: .init(
@@ -42,6 +46,7 @@ struct ReaderWindowTabWorkflows {
         let closedOrigin = first.windowNumber
         first.close()
 
+        FileHandle.standardError.write(Data("Joining a window after its requested parent closed\n".utf8))
         let fallback = makeWindow()
         fallback.contentView = ReaderWindowTabs.Anchor(configuration: .init(
             parentWindowNumber: closedOrigin, title: "Fallback", resolveParent: { number in
@@ -51,7 +56,7 @@ struct ReaderWindowTabWorkflows {
         ))
         precondition(independent.tabGroup?.windows == [independent, fallback])
         precondition(independent.tabGroup?.selectedWindow === fallback)
-        precondition(!NSApplication.shared.isActive)
+        precondition(!app.isActive)
         fallback.close()
         independent.close()
         print("Reader window and tab workflows passed")

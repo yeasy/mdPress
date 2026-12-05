@@ -15,7 +15,7 @@ const note = [
   '[next]: next.md#note "Title"',
 ].join("\n");
 
-async function startPage(engine, text) {
+async function startPage(engine, text, options = {}) {
   const page = await engine.newPage({ viewport: { width: 1240, height: 880 } });
   await page.addInitScript(() => {
     window.events = [];
@@ -23,7 +23,8 @@ async function startPage(engine, text) {
   });
   await page.goto(target);
   await page.waitForFunction(() => window.events.some(event => event.type === "ready"));
-  assert.equal(await page.evaluate(text => mdpressEditor.open(text, { label: "Test Markdown" }), text), true);
+  assert.equal(await page.evaluate(({ text, options }) =>
+    mdpressEditor.open(text, { label: "Test Markdown", ...options }), { text, options }), true);
   return page;
 }
 
@@ -106,6 +107,7 @@ async function testWebKit() {
     assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "中文");
     await testOutline(page);
     await testLayout(browser);
+    await testSplitViewport(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
@@ -220,26 +222,42 @@ async function testLayout(browser) {
     tableRow(columns.map(() => "unbrokenValue".repeat(4))), "",
     fence + "js", code, fence,
   ].join("\n");
-  const page = await startPage(browser, text);
-  async function checkColumn(expectedWidth) {
+  const page = await startPage(browser, text, { outline: true });
+  async function checkColumn(expectedWidth, expectedTextWidth) {
+    await page.waitForFunction(() => {
+      const layout = events.findLast(event => event.type === "editorLayout");
+      const editor = document.querySelector(".cm-editor").getBoundingClientRect();
+      const text = document.querySelector(".cm-line").getBoundingClientRect();
+      return layout?.viewportWidth === editor.width && Math.abs(layout.textRight - (text.right - editor.left)) <= 1;
+    });
     const layout = await page.evaluate(() => {
-      const content = document.querySelector(".cm-content").getBoundingClientRect();
+      const editor = document.querySelector(".cm-content");
+      const content = editor.getBoundingClientRect();
+      const textWidth = editor.querySelector(".cm-line").getBoundingClientRect().width;
       const scroller = document.querySelector(".cm-scroller");
       const viewport = scroller.getBoundingClientRect();
       return {
         width: content.width,
+        textWidth,
         centerOffset: content.left - viewport.left - (scroller.clientWidth - content.width) / 2,
         horizontalOverflow: scroller.scrollWidth - scroller.clientWidth,
       };
     });
     assert.ok(Math.abs(layout.width - expectedWidth) <= 2, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.textWidth - expectedTextWidth) <= 2, JSON.stringify(layout));
     assert.ok(Math.abs(layout.centerOffset) <= 2, JSON.stringify(layout));
     assert.ok(layout.horizontalOverflow <= 2, JSON.stringify(layout));
   }
 
+  await page.setViewportSize({ width: 900, height: 880 });
+  await checkColumn(800, 710);
+  await page.setViewportSize({ width: 1240, height: 880 });
+  await checkColumn(1096, 1000);
+  await page.setViewportSize({ width: 1360, height: 880 });
+  await checkColumn(1216, 1120);
   await page.setViewportSize({ width: 2000, height: 880 });
   await page.waitForSelector(".md-block-table");
-  await checkColumn(800);
+  await checkColumn(1216, 1120);
   for (const selector of [".md-block-table", ".md-block-code"]) {
     const hasLocalScroll = await page.locator(selector).evaluate(block => {
       block.scrollLeft = 96;
@@ -260,12 +278,38 @@ async function testLayout(browser) {
   assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), text.indexOf(code) + offset);
 
   assert.equal(await page.evaluate(() => mdpressEditor.setSourceMode(true)), true);
-  await checkColumn(800);
+  await checkColumn(1216, 1120);
   await page.setViewportSize({ width: 420, height: 880 });
-  await checkColumn(420);
-  await page.evaluate(() => mdpressEditor.open(mdpressEditor.snapshot().text, { sourceMode: false }));
-  await checkColumn(420);
+  await checkColumn(420, 378);
+  await page.evaluate(() => mdpressEditor.open(mdpressEditor.snapshot().text, { sourceMode: false, outline: true }));
+  await checkColumn(420, 378);
   console.log("WebKit responsive editor layout checks passed.");
+}
+
+async function testSplitViewport(browser) {
+  const text = Array.from({ length: 160 }, (_, index) => `Fixture ${index} ` +
+    (index < 80 ? "Long content that wraps differently on a narrower pane. ".repeat(3) : "short")).join("\n\n");
+  const left = await startPage(browser, text);
+  await left.setViewportSize({ width: 1480, height: 760 });
+  await left.evaluate(text => mdpressEditor.open(text, { sourceMode: true }), text);
+  await left.evaluate(() => {
+    const scroller = document.querySelector(".cm-scroller");
+    scroller.scrollTop = 0.42 * (scroller.scrollHeight - scroller.clientHeight);
+  });
+  await left.waitForFunction(() => mdpressEditor.captureViewport()?.position > 3000);
+  const original = await left.evaluate(() => mdpressEditor.captureViewport());
+  const paragraph = position => text.lastIndexOf("Fixture ", position);
+
+  const right = await startPage(browser, text);
+  await right.setViewportSize({ width: 450, height: 760 });
+  await right.evaluate(text => mdpressEditor.open(text, { sourceMode: true, caret: 4 }), text);
+  assert.equal(await right.evaluate(position => mdpressEditor.restoreViewport(position), original), true);
+  await right.waitForFunction(() => mdpressEditor.captureViewport()?.position > 3000);
+  const restored = await right.evaluate(() => mdpressEditor.captureViewport());
+  assert.equal(paragraph(restored.position), paragraph(original.position));
+  assert.equal(await right.evaluate(() => mdpressEditor.snapshot().caret), 4);
+  await left.close();
+  await right.close();
 }
 
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

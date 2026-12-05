@@ -107,22 +107,107 @@ private struct ReaderWindowLaunch: Codable, Hashable {
     var source: URL? = nil
     var editing = false
     var sample = false
+    var opensDraft: Bool?
 
-    init(parentWindowNumber: Int?, source: URL? = nil, editing: Bool = false, sample: Bool = false) {
+    init(parentWindowNumber: Int?, source: URL? = nil, editing: Bool = false, sample: Bool = false,
+         opensDraft: Bool? = nil) {
         id = UUID()
         self.parentWindowNumber = parentWindowNumber
         self.source = source
         self.editing = editing
         self.sample = sample
+        self.opensDraft = opensDraft
     }
+}
+
+private final class ReaderSample {
+    let directory: URL
+    let source: URL
+
+    init(directory: URL, source: URL) {
+        self.directory = directory
+        self.source = source
+    }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+}
+
+private enum ReaderResumeDocument: Codable {
+    case project(Workspace.ProjectTab, FolderIdentity, RecentBook?)
+    case standalone(URL, StandaloneReadingHistory.Position?)
+    case epub(URL, EPUBPosition?)
+    case sample(ReadingPosition?)
+
+    var title: String {
+        switch self {
+        case .project(let tab, _, _): tab.file.map { ($0 as NSString).lastPathComponent } ?? tab.root.lastPathComponent
+        case .standalone(let url, _), .epub(let url, _): url.lastPathComponent
+        case .sample: words("Sample Book", "示例书")
+        }
+    }
+}
+
+private struct ReaderStartupHistory {
+    private struct PendingUpdate: Codable {
+        let version: String
+        let document: ReaderResumeDocument
+    }
+
+    let defaults: UserDefaults
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private static let lastDocumentKey = "readerLastDocument"
+    private static let updateKey = "readerPendingUpdateDocument"
+
+    var lastDocument: ReaderResumeDocument? {
+        defaults.data(forKey: Self.lastDocumentKey).flatMap { try? PropertyListDecoder().decode(ReaderResumeDocument.self, from: $0) }
+    }
+
+    func remember(_ document: ReaderResumeDocument) {
+        if let data = try? PropertyListEncoder().encode(document) { defaults.set(data, forKey: Self.lastDocumentKey) }
+    }
+
+    func forgetLastDocument(matching bookID: UUID? = nil) {
+        if let bookID {
+            guard case .project(_, _, let book)? = lastDocument, book?.id == bookID else { return }
+        }
+        defaults.removeObject(forKey: Self.lastDocumentKey)
+    }
+
+    func rememberForUpdate(_ document: ReaderResumeDocument, version: DesktopUpdateVersion) {
+        let pending = PendingUpdate(version: version.description, document: document)
+        if let data = try? PropertyListEncoder().encode(pending) { defaults.set(data, forKey: Self.updateKey) }
+    }
+
+    func takeUpdateDocument(installedVersion: DesktopUpdateVersion?) -> ReaderResumeDocument? {
+        guard let installedVersion, let data = defaults.data(forKey: Self.updateKey),
+              let pending = try? PropertyListDecoder().decode(PendingUpdate.self, from: data),
+              let target = DesktopUpdateVersion(pending.version), installedVersion >= target else { return nil }
+        defaults.removeObject(forKey: Self.updateKey)
+        return installedVersion == target ? pending.document : nil
+    }
+}
+
+@MainActor
+private final class ReaderSplitPresentation: ObservableObject {
+    @Published var right: Workspace?
+    @Published var rightIsActive = false
+
+    var activeRight: Workspace? { rightIsActive ? right : nil }
 }
 
 @MainActor
 private final class Workspace: ObservableObject {
     let id = UUID()
+    let split = ReaderSplitPresentation()
+    weak var documentDock: ReaderDocumentDock?
     @Published var showsWindowTabs = false
+    @Published private(set) var untitledMarkdown: UntitledMarkdown?
+    @Published private var isSavingUntitledMarkdown = false
+    private weak var window: NSWindow?
     var openInTab: ((ReaderSelection, Bool, Bool) -> Void)?
     var openSampleInTab: (() -> Void)?
+    var onSourceSaved: ((URL, ReaderSourceMonitor.Revision?) -> Void)?
     private var openingIdentity: URL?
 
     var documentIdentity: URL? {
@@ -130,9 +215,127 @@ private final class Workspace: ObservableObject {
         return standalone?.url ?? epub?.source ?? manuscript
     }
 
-    var isEmpty: Bool { documentIdentity == nil && activity == nil && canChooseBook }
+    var isEmpty: Bool { untitledMarkdown == nil && documentIdentity == nil && activity == nil && canChooseBook }
+
+    struct ProjectTab: Codable {
+        let root: URL
+        let file: String?
+        var state: FolderResumeState
+        let position: ReadingPosition?
+        let sourceMode: Bool
+        let rendered: Bool
+    }
+
+    enum TabContents {
+        case empty
+        case standalone(StandaloneDocument, StandaloneReadingHistory.Position?)
+        case epub(URL, EPUBPosition?)
+        case project(ProjectTab)
+        case sample(ReaderSample, ReadingPosition?)
+
+        var source: URL? {
+            switch self {
+            case .empty, .sample: nil
+            case .standalone(let document, _): document.url
+            case .epub(let source, _): source
+            case .project(let project): project.root
+            }
+        }
+    }
+
+    var canDuplicate: Bool { canChooseBook && untitledMarkdown == nil && folder?.isOpeningBook != true }
+
+    func duplicateContents() -> TabContents? {
+        guard canDuplicate else { return nil }
+        if let sample, isUsingSample { return .sample(sample, latestReadingPosition ?? readingPosition) }
+        if let standalone { return .standalone(standalone, standaloneActions.position) }
+        if let epub { return .epub(epub.source, epubActions.position) }
+        if var project = currentProjectTab {
+            project.state.openChapters = nil
+            return .project(project)
+        }
+        return isEmpty ? .empty : nil
+    }
+
+    private var currentProjectTab: ProjectTab? {
+        guard let folder else { return nil }
+        let rendered: Bool
+        if case .markdown = folder.document { rendered = true }
+        else { rendered = false }
+        return ProjectTab(root: folder.root, file: showsFileDocument ? folder.selected?.relativePath : nil,
+                          state: folder.state, position: latestReadingPosition ?? readingPosition,
+                          sourceMode: folder.showsMarkdownSource, rendered: rendered)
+    }
+
+    func openDuplicate(_ contents: TabContents) {
+        didCheckLaunch = true
+        switch contents {
+        case .empty: break
+        case .standalone(let document, let position):
+            openingIdentity = document.url
+            openStandalone(document: document, standalonePosition: position)
+        case .epub(let source, let position):
+            openingIdentity = source
+            openStandalone(epubURL: source, epubPosition: position)
+        case .project(let project):
+            recoveryOwner = MarkdownDraftRecovery.Owner(allowsAutomaticRecovery: false)
+            openManuscript(project.root, selecting: project.file, restoring: project, asDuplicate: true)
+        case .sample(let sample, let position): openSampleHere(sample, position: position)
+        }
+    }
+
+    var loadedDocumentSource: URL? {
+        guard activity == nil else { return nil }
+        return standalone?.url ?? epub?.source ?? manuscript
+    }
+
+    func documentToResume() -> ReaderResumeDocument? {
+        if let standalone { return .standalone(standalone.url, standaloneActions.position) }
+        if let epub { return .epub(epub.source, epubActions.position) }
+        if let project = currentProjectTab, let manuscriptIdentity {
+            let book = history.books.first { $0.id == activeBookID || $0.identity?.matches(manuscriptIdentity) == true }
+            return .project(project, manuscriptIdentity, book)
+        }
+        if isUsingSample { return .sample(latestReadingPosition ?? readingPosition) }
+        return nil
+    }
+
+    var documentForStartupHistory: ReaderResumeDocument? {
+        forgetsCurrentDocument ? nil : documentToResume()
+    }
+
+    @discardableResult
+    func restoreDocument(_ document: ReaderResumeDocument) -> Bool {
+        guard isEmpty else { return false }
+        switch document {
+        case .project(let tab, let identity, let book):
+            let root = book.flatMap(history.resolve) ?? tab.root
+            guard FolderIdentity(root)?.matches(identity) == true else { return false }
+            openingIdentity = root
+            openManuscript(root, replacing: book?.id, relinking: root == tab.root ? nil : book,
+                           selecting: tab.file, restoring: tab)
+        case .standalone(let url, let position):
+            guard case .document(let document)? = ReaderSelection(url) else { return false }
+            openingIdentity = url
+            openStandalone(document: document, standalonePosition: position)
+        case .epub(let url, let position):
+            guard case .epub? = ReaderSelection(url) else { return false }
+            openingIdentity = url
+            openStandalone(epubURL: url, epubPosition: position)
+        case .sample(let position):
+            openSampleHere(nil, position: position)
+        }
+        didCheckLaunch = true
+        return true
+    }
+
+    var canSplitReader: Bool {
+        documentIdentity != nil && canChooseBook && !showsKnowledgeMap && !isChangingProjectView
+            && folder?.isComposingMarkdown != true && !readerActions.inlineEditStatus.isComposing
+    }
 
     var windowTitle: String? {
+        if untitledMarkdown != nil { return UntitledMarkdown.title }
         if let standalone { return standalone.title }
         if let epub { return epub.title }
         return manuscript == nil ? openingIdentity?.lastPathComponent : manuscriptName
@@ -146,6 +349,7 @@ private final class Workspace: ObservableObject {
     @Published private(set) var standalone: StandaloneDocument?
     @Published private(set) var epub: EPUBBook?
     @Published private(set) var standaloneRevision = 0
+    @Published private var activeHTMLSource: URL?
     @Published private(set) var preview: URL?
     @Published private(set) var folder: FolderSession?
     private(set) var projectSidebarState = FolderProjectView.SidebarState()
@@ -173,6 +377,7 @@ private final class Workspace: ObservableObject {
     @Published var showsQuickOpen = false
     @Published var showsNotesOrganizer = false
     @Published var publishTool: PublishTool?
+    let localBookShare = LocalBookShare()
     @Published var isApplyingProjectChanges = false
     @Published private(set) var publishReturn: PublishTool?
     private(set) var lastPublishIssue: PublishIssueLocation?
@@ -183,6 +388,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var recentBooks: [RecentBook] = []
     @Published private(set) var missingBook: RecentBook?
     @Published var confirmingClearHistory = false
+    @Published var asksStartupChoice = false
+    private var startupDocument: ReaderResumeDocument?
     @Published private(set) var bookmarks: [ReaderBookmark] = []
     @Published private(set) var showsBookmarks = false
     @Published private(set) var readerNotes: [ReaderNote] = []
@@ -197,8 +404,12 @@ private final class Workspace: ObservableObject {
 
     let graphSemanticAnalysis = GraphSemanticAnalysis()
     private(set) var readingPosition: ReadingPosition?
+    private var latestReadingPosition: ReadingPosition?
     private let history = ReadingHistory()
     private var activeBookID: UUID?
+    private var manuscriptIdentity: FolderIdentity?
+    private var forgetsCurrentDocument = false
+    private(set) var isDuplicatedProject = false
     private var didCheckLaunch = false
     private var pendingProjectFile: ManuscriptSelection?
     private let bookmarkStore = ReaderBookmarks()
@@ -220,16 +431,46 @@ private final class Workspace: ObservableObject {
     private var bookContentsNeedsRefresh = false
     private var readerChanges: AnyCancellable?
     private var epubChanges: AnyCancellable?
+    private var localShareChanges: AnyCancellable?
 
     let readerActions = ReaderActions()
     let epubActions = EPUBReaderActions()
     let standaloneActions = StandaloneReaderActions()
     private(set) var inlineEdits: ReaderInlineEditSession?
+    private var recoveryOwner = MarkdownDraftRecovery.Owner()
+    private let sourceMonitor = ReaderSourceMonitor()
+    private var watchedSource: URL?
+    private var sourceText: String?
+    private var sourceReadTask: Task<Void, Never>?
+    @Published private var externalChanges: [URL: SourceChange] = [:]
+    private var requestedSourceReload: SourceChange?
+
+    struct SourceChange: Identifiable {
+        var id: URL { source }
+        let source: URL
+        let revision: ReaderSourceMonitor.Revision?
+        let before: String?
+        var after: String?
+    }
+
+    var observedSource: URL? {
+        if let epub { return epub.source }
+        if let standalone {
+            if case .html = standalone { return activeHTMLSource }
+            return standalone.url
+        }
+        guard let folder,
+              let relative = showsFileDocument ? folder.selected?.relativePath : readingSource else { return nil }
+        return folder.root.appendingPathComponent(relative)
+    }
+
+    var externalSourceChange: SourceChange? {
+        observedSource.flatMap { externalChanges[$0.standardizedFileURL] }
+    }
 
     private static let engineURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mdpress")
     private let engine = DesktopExport(executable: Workspace.engineURL)
-    private var sampleFolder: URL?
-    private var sample: URL?
+    private var sample: ReaderSample?
     private var choosingDestination = false
     private var operationTask: Task<Void, Never>?
     private var whenFinished: (() -> Void)?
@@ -245,19 +486,23 @@ private final class Workspace: ObservableObject {
         readerActions.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
         readerChanges = readerActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         epubChanges = epubActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        localShareChanges = localBookShare.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     var canChooseBook: Bool {
         activity == nil && !choosingFormat && !isChangingProjectView && !showsQuickOpen
             && !showsNotesOrganizer && publishTool == nil && readerNoteDraft == nil && !isApplyingProjectChanges
+            && !isSavingUntitledMarkdown
     }
     var canShowQuickOpen: Bool { canSwitchProjectViews && (folder?.snapshot != nil || preview != nil) }
     var hasActiveMarkdownEditor: Bool {
-        readerActions.inlineEditStatus.isActive || (projectView == .files && folder?.markdownDraft != nil)
+        untitledMarkdown != nil || readerActions.inlineEditStatus.isActive || (projectView == .files && folder?.markdownDraft != nil)
     }
-    var canFindInMarkdown: Bool { projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true }
+    var canFindInMarkdown: Bool {
+        untitledMarkdown != nil || (projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true)
+    }
     var canSaveCurrentMarkdown: Bool {
-        canChooseBook && (readerActions.inlineEditStatus.hasPending ||
+        canChooseBook && (untitledMarkdown != nil || readerActions.inlineEditStatus.hasPending ||
             (projectView == .files && folder?.hasActiveChanges == true && folder?.isComposingMarkdown != true))
     }
     var canSaveAllMarkdown: Bool {
@@ -267,6 +512,13 @@ private final class Workspace: ObservableObject {
     var canCheckPublication: Bool { canSwitchProjectViews && folder?.snapshot != nil }
     var canOrganizeProject: Bool { canCheckPublication && folder?.hasUnsavedMarkdown != true && !readerActions.inlineEditStatus.hasPending }
     var canSetUpPages: Bool { canCheckPublication && canExport && !isUsingSample && folder?.isComposingMarkdown != true }
+    var canStartLocalBookShare: Bool {
+        manuscript != nil && hasBookView && activity == nil && folder?.isOpeningBook != true &&
+            folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true && !readerActions.inlineEditStatus.hasPending
+    }
+    var canOpenLocalBookShare: Bool {
+        publishTool == nil && (localBookShare.isBusy || canChooseBook && manuscript != nil && hasBookView)
+    }
     var canOrganizeNotes: Bool {
         canSwitchProjectViews && folder?.hasUnsavedMarkdown != true && folder?.isComposingMarkdown != true && !readerActions.inlineEditStatus.hasPending
     }
@@ -360,7 +612,8 @@ private final class Workspace: ObservableObject {
 
     func findInMarkdown(_ action: NSTextFinder.Action) {
         guard canFindInMarkdown else { return }
-        folder?.findInMarkdown(action)
+        if let untitledMarkdown { untitledMarkdown.editor.find(action) }
+        else { folder?.findInMarkdown(action) }
     }
 
     func findInDocument() {
@@ -378,6 +631,10 @@ private final class Workspace: ObservableObject {
 
     func saveCurrentMarkdown() {
         guard canSaveCurrentMarkdown else { return }
+        if untitledMarkdown != nil {
+            Task { await saveUntitledMarkdown() }
+            return
+        }
         if readerActions.inlineEditStatus.isActive {
             Task { await readerActions.saveInlineEdit() }
             return
@@ -385,6 +642,37 @@ private final class Workspace: ObservableObject {
         guard let folder else { return }
         if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
         else { folder.liveActions.requestSave() }
+    }
+
+    func attach(to window: NSWindow) { self.window = window }
+
+    func openUntitledMarkdown() {
+        guard isEmpty else { return }
+        didCheckLaunch = true
+        untitledMarkdown = UntitledMarkdown()
+    }
+
+    func updateUntitledMarkdown(_ text: String) {
+        guard let untitledMarkdown else { return }
+        untitledMarkdown.contents.text = text
+        if let window, window.isDocumentEdited != untitledMarkdown.contents.isDirty {
+            window.isDocumentEdited = untitledMarkdown.contents.isDirty
+        }
+    }
+
+    @discardableResult
+    private func saveUntitledMarkdown() async -> Bool {
+        guard let draft = untitledMarkdown, let window, !isSavingUntitledMarkdown,
+              !draft.isComposing, window.attachedSheet == nil else { return false }
+        isSavingUntitledMarkdown = true
+        let destination = await draft.save(in: window)
+        isSavingUntitledMarkdown = false
+        guard let destination else { return false }
+        window.isDocumentEdited = false
+        onSourceSaved?(destination, ReaderSourceMonitor.Revision.read(at: destination))
+        openManuscript(destination.deletingLastPathComponent(), selecting: destination.lastPathComponent,
+                       editing: true, sourceMode: true)
+        return true
     }
 
     func saveAllMarkdown() {
@@ -460,11 +748,22 @@ private final class Workspace: ObservableObject {
         case .check: available = canCheckPublication
         case .organize: available = canOrganizeProject
         case .pages: available = canSetUpPages
+        case .localShare: available = canOpenLocalBookShare
         }
         guard available else { return }
         publishTool = tool
         publishReturn = nil
         requestedMoveSource = nil
+    }
+
+    func startLocalBookShare(maxVisitors: Int, duration: Int) {
+        guard canStartLocalBookShare, let manuscript else { return }
+        localBookShare.start(book: manuscript, title: localShareBookTitle, engine: Self.engineURL,
+                            maxVisitors: maxVisitors, duration: duration)
+    }
+
+    var localShareBookTitle: String {
+        bookContents.flatMap { $0.title.isEmpty ? nil : $0.title } ?? manuscriptName
     }
 
     func showNotesOrganizer() {
@@ -528,7 +827,7 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    var isUsingSample: Bool { sample != nil && manuscript == sample }
+    var isUsingSample: Bool { sample.map { manuscript == $0.source } ?? false }
 
     var manuscriptName: String {
         if let manuscript {
@@ -537,12 +836,29 @@ private final class Workspace: ObservableObject {
         return words("No folder selected", "尚未选择文件夹")
     }
 
-    func resumeOnLaunch() {
+    var startupResumeTitle: String? { startupDocument?.title ?? history.latest?.name }
+
+    func resumeOnLaunch(using behavior: ReaderStartupBehavior, previous: ReaderResumeDocument?) {
         guard !didCheckLaunch else { return }
         didCheckLaunch = true
-        guard manuscript == nil, let last = history.latest,
-              UserDefaults.standard.object(forKey: "resumeLastBook") as? Bool ?? true else { return }
-        openRecent(last)
+        guard isEmpty else { return }
+        startupDocument = previous
+        switch behavior {
+        case .resumeLastDocument: continueFromStartup()
+        case .blankTab: break
+        case .ask: asksStartupChoice = true
+        }
+    }
+
+    func continueFromStartup() {
+        guard isEmpty else { return }
+        if let startupDocument {
+            if !restoreDocument(startupDocument), case .project(_, _, let recent?) = startupDocument {
+                missingBook = recent
+            }
+            return
+        }
+        if let last = history.latest { openRecent(last) }
     }
 
     func chooseManuscript() { chooseDocument(inNewWindow: false) }
@@ -558,6 +874,19 @@ private final class Workspace: ObservableObject {
     }
 
     func reloadManuscript() {
+        if showsFileDocument, let folder, folder.hasDiskConflict {
+            if folder.canReloadChangedSource { folder.reloadChangedSource() }
+            else { folder.compareDiskChanges() }
+            return
+        }
+        if externalSourceChange != nil {
+            reloadChangedSource()
+            return
+        }
+        reopenCurrentDocument()
+    }
+
+    private func reopenCurrentDocument() {
         if let standalone {
             let refreshed = ReaderSelection(standalone.url)
             if let refreshed, case .document = refreshed { openSelection(refreshed) }
@@ -565,7 +894,11 @@ private final class Workspace: ObservableObject {
         } else if let epub {
             openSelection(.epub(epub.source))
         } else if let manuscript, !isUsingSample {
-            openManuscript(manuscript)
+            if isDuplicatedProject, let project = currentProjectTab {
+                openManuscript(project.root, selecting: project.file, restoring: project, asDuplicate: true)
+            } else {
+                openManuscript(manuscript)
+            }
         }
     }
 
@@ -605,7 +938,8 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    private func openStandalone(document: StandaloneDocument? = nil, epubURL: URL? = nil) {
+    private func openStandalone(document: StandaloneDocument? = nil, epubURL: URL? = nil,
+                                standalonePosition: StandaloneReadingHistory.Position? = nil, epubPosition: EPUBPosition? = nil) {
         guard canChooseBook, confirmLeavingEditor() else { return }
         perform(words("Opening the document…", "正在打开文档…"), reading: true) {
             var book: EPUBBook?
@@ -621,7 +955,9 @@ private final class Workspace: ObservableObject {
             self.manuscript = nil
             self.standaloneRevision += 1
             self.standalone = document
-            self.epubActions.prepareContents(for: book)
+            self.standaloneActions.prepare(for: document?.url, position: standalonePosition)
+            if case .html(let site) = document { self.activeHTMLSource = site.sourceFile(for: site.entry) }
+            self.epubActions.prepareContents(for: book, position: epubPosition)
             self.epub = book
         }
     }
@@ -644,13 +980,19 @@ private final class Workspace: ObservableObject {
 
     func removeRecent(_ book: RecentBook) {
         history.remove(book.id)
+        ReaderStartupHistory().forgetLastDocument(matching: book.id)
         recentBooks = history.books
-        if activeBookID == book.id { activeBookID = nil }
+        if activeBookID == book.id {
+            activeBookID = nil
+            forgetsCurrentDocument = true
+        }
         if missingBook?.id == book.id { missingBook = nil }
     }
 
     func clearRecent() {
         history.clear()
+        ReaderStartupHistory().forgetLastDocument()
+        forgetsCurrentDocument = true
         activeBookID = nil
         recentBooks = history.books
         missingBook = nil
@@ -658,10 +1000,118 @@ private final class Workspace: ObservableObject {
 
     func rememberPosition(_ position: ReadingPosition, in directory: URL) {
         guard !showsFileDocument, directory == preview else { return }
+        latestReadingPosition = position
         if let activeBookID { history.savePosition(position, for: activeBookID) }
         if readingChapter != position.chapter { readingChapter = position.chapter }
         let source = bookSources[position.chapter]
         if readingSource != source { readingSource = source }
+    }
+
+    func setHTMLSource(_ source: URL, revision: Int) {
+        guard standaloneRevision == revision, case .html? = standalone else { return }
+        activeHTMLSource = source
+    }
+
+    func watchSource() {
+        let source = observedSource?.standardizedFileURL
+        guard source != watchedSource else { return }
+        watchedSource = source
+        sourceText = nil
+        sourceReadTask?.cancel()
+        sourceMonitor.setSource(source) { [weak self] url, revision in
+            self?.sourceChangedExternally(url, revision: revision)
+        }
+        if let source {
+            loadWatchedText(source, revision: ReaderSourceMonitor.Revision.read(at: source))
+        }
+    }
+
+    func checkWatchedSource() { sourceMonitor.checkForChanges() }
+
+    private func loadWatchedText(_ source: URL, revision: ReaderSourceMonitor.Revision?, changed: Bool = false) {
+        sourceReadTask?.cancel()
+        sourceReadTask = Task { [weak self] in
+            let text = await Task.detached { Self.readSourceText(source, revision: revision) }.value
+            guard let self, !Task.isCancelled, watchedSource == source else { return }
+            if changed {
+                guard externalChanges[source]?.revision == revision else { return }
+                if let text, externalChanges[source]?.before == text {
+                    externalChanges[source] = nil
+                    refreshInlinePreview()
+                } else {
+                    externalChanges[source]?.after = text
+                }
+            } else {
+                sourceText = text
+            }
+        }
+    }
+
+    nonisolated private static func readSourceText(_ source: URL, revision: ReaderSourceMonitor.Revision?) -> String? {
+        guard let revision, ["md", "markdown", "txt", "text", "html", "htm", "csv", "tsv"].contains(source.pathExtension.lowercased()),
+              let handle = try? FileHandle(forReadingFrom: source) else { return nil }
+        defer { try? handle.close() }
+        let limit = 96 * 1024
+        guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit,
+              ReaderSourceMonitor.Revision.read(at: source) == revision else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func sourceChangedExternally(_ url: URL, revision: ReaderSourceMonitor.Revision?) {
+        guard observedSource?.standardizedFileURL == url else { return }
+        if showsFileDocument, let folder, folder.selected?.kind == .markdown {
+            folder.fileDidChangeExternally(url)
+            return
+        }
+        let before = externalChanges[url]?.before ?? sourceText
+        externalChanges[url] = SourceChange(source: url, revision: revision, before: before, after: nil)
+        if requestedSourceReload?.source == url, requestedSourceReload?.revision != revision {
+            requestedSourceReload = nil
+        }
+        loadWatchedText(url, revision: revision, changed: true)
+        guard !showsFileDocument, let file = folder?.snapshot?.relativePath(of: url), inlineEdits?.token != nil else { return }
+        Task { [weak self] in
+            guard let self, observedSource?.standardizedFileURL == url else { return }
+            _ = await readerActions.inlineSourceDidChange(file, automaticallyReload: false)
+        }
+    }
+
+    func reloadChangedSource() {
+        guard let change = externalSourceChange, change.revision != nil else { return }
+        if !showsFileDocument, folder != nil, inlineEdits?.token != nil {
+            // The inline editor asks before it discards a draft.
+            return
+        }
+        if showsFileDocument, let folder, let selected = folder.selected {
+            if folder.openFile(selected, rendered: true) { finishReloading(change) }
+        } else if folder != nil {
+            requestedSourceReload = change
+            invalidateProjectBook()
+            refreshInlinePreview()
+        } else if case .html? = standalone, standaloneActions.reloadHTML() {
+            finishReloading(change)
+        } else {
+            reopenCurrentDocument()
+        }
+    }
+
+    private func acknowledgeSourceSave(_ source: URL, revision: ReaderSourceMonitor.Revision?) {
+        let source = source.standardizedFileURL
+        guard let revision else {
+            if source == watchedSource { checkWatchedSource() }
+            return
+        }
+        sourceMonitor.acknowledge(revision, for: source)
+        if let change = externalChanges[source], change.revision == revision || revision == ReaderSourceMonitor.Revision.read(at: source) {
+            externalChanges[source] = nil
+        }
+        if source == watchedSource { loadWatchedText(source, revision: revision) }
+    }
+
+    private func finishReloading(_ change: SourceChange) {
+        guard externalChanges[change.source]?.revision == change.revision else { return }
+        externalChanges[change.source] = nil
+        if change.source == watchedSource { loadWatchedText(change.source, revision: change.revision) }
     }
 
     func toggleBookmarks() {
@@ -972,21 +1422,25 @@ private final class Workspace: ObservableObject {
     }
 
     func openSampleHere() {
+        openSampleHere(sample, position: nil)
+    }
+
+    private func openSampleHere(_ existing: ReaderSample?, position: ReadingPosition?) {
         didCheckLaunch = true
         guard canChooseBook, confirmLeavingEditor() else { return }
-        if let sample {
+        if let existing {
             perform(words("Opening the sample book…", "正在打开示例书…"), reading: true) {
-                try await self.loadSample(sample)
+                try await self.loadSample(existing.source, position: position)
+                self.sample = existing
             }
             return
         }
         perform(words("Preparing the sample book…", "正在准备示例书…"), reading: true) {
             let folder = try DesktopExport.scratchFolder()
             do {
-                let sample = try await self.engine.makeSample(in: folder)
-                try await self.loadSample(sample)
-                self.sampleFolder = folder
-                self.sample = sample
+                let source = try await self.engine.makeSample(in: folder)
+                try await self.loadSample(source, position: position)
+                self.sample = ReaderSample(directory: folder, source: source)
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 throw error
@@ -1014,7 +1468,7 @@ private final class Workspace: ObservableObject {
         panel.prompt = words("Create", "创建")
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let openCreatedBook = documentIdentity == nil ? nil : openInTab
+        let openCreatedBook = isEmpty ? nil : openInTab
         if openCreatedBook == nil, !confirmLeavingEditor() { return }
         perform(words("Creating your manuscript…", "正在创建书稿…")) {
             if openCreatedBook == nil, !(await self.readerActions.finishInlineEditing()) { return }
@@ -1248,13 +1702,31 @@ private final class Workspace: ObservableObject {
         engine.cancel()
         whenFinished = nil
         clearWorkspace()
-        if let sampleFolder { try? FileManager.default.removeItem(at: sampleFolder) }
+        sample = nil
     }
 
     func confirmLeavingEditor() -> Bool { !isApplyingProjectChanges && folder?.finishEditing() != false }
 
     func confirmWindowClose() async -> Bool {
         guard !isApplyingProjectChanges else { return false }
+        if let draft = untitledMarkdown {
+            guard !isSavingUntitledMarkdown, !draft.isComposing else { return false }
+            if !draft.contents.isDirty { return true }
+            guard let window, window.attachedSheet == nil else { return false }
+            window.tabGroup?.selectedWindow = window
+            window.makeKeyAndOrderFront(nil)
+            let alert = NSAlert()
+            alert.messageText = words("Save the untitled Markdown draft?", "要保存无标题 Markdown 草稿吗？")
+            alert.informativeText = words("Discarding will lose the text in this draft.", "放弃后将丢失草稿中的内容。")
+            alert.addButton(withTitle: words("Save…", "保存…"))
+            alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: words("Discard", "放弃"))
+            switch await alert.beginSheetModal(for: window) {
+            case .alertFirstButtonReturn: return await saveUntitledMarkdown()
+            case .alertThirdButtonReturn: return true
+            default: return false
+            }
+        }
         guard await readerActions.finishInlineEditing() else { return false }
         if showsFileDocument, let folder, folder.markdownDraft != nil {
             guard await folder.synchronizeActiveEditor(), self.folder === folder else {
@@ -1274,38 +1746,50 @@ private final class Workspace: ObservableObject {
     }
 
     private func openManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil,
-                                selecting file: String? = nil, editing: Bool = false) {
+                                selecting file: String? = nil, editing: Bool = false, sourceMode: Bool? = nil,
+                                restoring tab: ProjectTab? = nil, asDuplicate: Bool = false) {
         guard canChooseBook, confirmLeavingEditor() else { return }
         perform(words("Opening the folder…", "正在打开文件夹…"), reading: true) {
-            try await self.loadManuscript(url, replacing: bookID, relinking: recent, selecting: file, editing: editing)
+            try await self.loadManuscript(url, replacing: bookID, relinking: recent, selecting: file,
+                                          editing: editing, sourceMode: sourceMode, restoring: tab, asDuplicate: asDuplicate)
         }
     }
 
     private func loadManuscript(_ url: URL, replacing bookID: UUID? = nil, relinking recent: RecentBook? = nil,
-                                selecting file: String? = nil, editing: Bool = false) async throws {
+                                selecting file: String? = nil, editing: Bool = false, sourceMode: Bool? = nil,
+                                restoring tab: ProjectTab? = nil, asDuplicate: Bool = false) async throws {
         let root = url.standardizedFileURL.resolvingSymlinksInPath()
-        guard FolderIdentity(root) != nil else { throw DesktopError.unreadableManuscript }
+        guard let folderIdentity = FolderIdentity(root) else { throw DesktopError.unreadableManuscript }
         guard await self.saveCurrentPosition() else { return }
         try Task.checkCancellation()
         if manuscript != root { resetPublicationRoutes() }
-        self.clearWorkspace()
+        clearWorkspace(keepLocalShare: manuscript == root)
+        if isDuplicatedProject, !asDuplicate { recoveryOwner = MarkdownDraftRecovery.Owner() }
+        isDuplicatedProject = asDuplicate
 
         let bookmarksRelinked = self.loadBookmarks(for: root, remember: true, relinking: recent)
         let notesRelinked = self.loadReaderNotes(for: root, remember: true, relinking: recent)
-        let book = self.history.recordOpening(root, replacing: bookmarksRelinked && notesRelinked ? bookID : nil)
-        self.activeBookID = book.id
-        self.readingPosition = book.position ?? recent?.position
+        let book = !asDuplicate
+            ? history.recordOpening(root, replacing: bookmarksRelinked && notesRelinked ? bookID : nil) : nil
+        self.activeBookID = book?.id
+        self.readingPosition = tab?.position ?? book?.position ?? recent?.position
         self.recentBooks = self.history.books
         self.manuscript = root
+        self.manuscriptIdentity = folderIdentity
         self.showsFileDocument = true
         let autosave = UserDefaults.standard.object(forKey: MarkdownDraft.autosavePreference) as? Bool ?? true
-        let folder = FolderSession(root: root, state: book.folder ?? recent?.folder, executable: Self.engineURL,
-                                   autosaveEnabled: autosave) { [weak self] state in
-            guard let self, activeBookID == book.id else { return }
-            history.saveFolder(state, for: book.id)
+        let folder = FolderSession(root: root, state: tab?.state ?? book?.folder ?? recent?.folder,
+                                   executable: Self.engineURL, recoveryOwner: recoveryOwner, autosaveEnabled: autosave) { [weak self] state in
+            guard let self, let bookID = book?.id, activeBookID == bookID else { return }
+            history.saveFolder(state, for: bookID)
         }
         self.folder = folder
-        folder.onMarkdownSave = { [weak self] in self?.invalidateProjectBook() }
+        folder.onMarkdownSaved = { [weak self] source, revision in
+            guard let self else { return }
+            acknowledgeSourceSave(source, revision: revision)
+            invalidateProjectBook()
+            onSourceSaved?(source, revision)
+        }
         folder.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
         folderChanges = folder.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folder.start { [weak self, weak folder] snapshot in
@@ -1313,7 +1797,8 @@ private final class Workspace: ObservableObject {
             if let file {
                 self.revealProjectSidebar()
                 if let item = snapshot.item(at: file) {
-                    folder.openFile(item, editing: editing)
+                    folder.openFile(item, editing: editing, rendered: tab?.rendered == true,
+                                    sourceMode: sourceMode ?? tab?.sourceMode)
                 } else {
                     folder.issue = words("The selected file is unavailable.", "所选文件已不可用。")
                 }
@@ -1326,7 +1811,7 @@ private final class Workspace: ObservableObject {
                     folder.issue = words("Choose the folder for the language you want to read.",
                                          "这是多语言书稿。请打开要阅读的语言文件夹。")
                 }
-                if snapshot.bookCandidate == .none, book.folder == nil, let position = book.position {
+                if snapshot.bookCandidate == .none, book?.folder == nil, let position = book?.position {
                     folder.adaptLegacyPosition(position)
                 }
                 self.restoreProjectFile(folder)
@@ -1498,10 +1983,38 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    private func refreshInlinePreview() {
-        guard previewNeedsRefresh, canUseReader, !isChangingProjectView,
-              let folder, !folder.isOpeningBook, let preview else { return }
+    func sourceDidSave(_ source: URL, revision: ReaderSourceMonitor.Revision?) {
+        guard let folder, let file = folder.snapshot?.relativePath(of: source) else { return }
+        acknowledgeSourceSave(source, revision: revision)
+        // An external writer can replace our saved revision before other tabs see it.
+        guard let revision, ReaderSourceMonitor.Revision.read(at: source) == revision else {
+            checkWatchedSource()
+            return
+        }
+        folder.sourceDidSave(source, revision: revision)
+        invalidateProjectBook()
+        guard !showsFileDocument else { return }
+        Task { [weak self, weak folder] in
+            guard let self, let folder, self.folder === folder else { return }
+            let deferRefresh = await readerActions.inlineSourceDidChange(file)
+            guard !deferRefresh, self.folder === folder else { return }
+            guard ReaderSourceMonitor.Revision.read(at: source) == revision else {
+                checkWatchedSource()
+                return
+            }
+            refreshInlinePreview()
+        }
+    }
+
+    func refreshInlinePreview() {
+        guard previewNeedsRefresh, canUseReader, !isChangingProjectView, canRefreshSavedPreview,
+              inlineEdits?.token == nil, let folder, !folder.isOpeningBook, let preview else { return }
         prepareProjectBook(folder, refreshing: preview)
+    }
+
+    private var canRefreshSavedPreview: Bool {
+        guard let change = externalSourceChange else { return true }
+        return requestedSourceReload?.source == change.source && requestedSourceReload?.revision == change.revision
     }
 
     private func prepareProjectBook(_ folder: FolderSession, refreshing stalePreview: URL? = nil,
@@ -1520,7 +2033,7 @@ private final class Workspace: ObservableObject {
             do {
                 if stalePreview != nil {
                     try await Task.sleep(for: .milliseconds(180))
-                    guard inlineEdits?.token == nil, canUseReader else { return }
+                    guard inlineEdits?.token == nil, canUseReader, canRefreshSavedPreview else { return }
                 }
                 let revision = previewRevision
                 let rendered = try await renderer.makePreview(book: folder.root)
@@ -1533,14 +2046,18 @@ private final class Workspace: ObservableObject {
                 }.value
                 if let stalePreview {
                     let position = await readerActions.capturePosition()
-                    guard let position, preview == stalePreview, canUseReader, inlineEdits?.token == nil,
+                    guard preview == stalePreview, canUseReader, canRefreshSavedPreview, inlineEdits?.token == nil,
                           revision == previewRevision else { return }
-                    readingPosition = position
+                    readingPosition = position ?? latestReadingPosition ?? readingPosition
                 }
                 guard !Task.isCancelled, self.folder === folder else { return }
-                if keepingFileOpen, revision != previewRevision {
-                    isLoadingBookContents = false
-                    if projectSidebarVisible, projectSidebarMode == .contents { selectProjectSidebar(.contents) }
+                if revision != previewRevision {
+                    if keepingFileOpen {
+                        isLoadingBookContents = false
+                        if projectSidebarVisible, projectSidebarMode == .contents { selectProjectSidebar(.contents) }
+                    } else if stalePreview == nil {
+                        prepareProjectBook(folder)
+                    }
                     return
                 }
                 bookSources.removeAll()
@@ -1565,20 +2082,35 @@ private final class Workspace: ObservableObject {
                 if let snapshot = folder.snapshot {
                     inlineEdits = ReaderInlineEditSession(root: folder.root, snapshot: snapshot,
                                                           autosaveEnabled: folder.autosaveEnabled,
-                                                          didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] _ in
+                                                          recoveryOwner: recoveryOwner,
+                                                          didDetectDiskChange: { [weak self] _ in self?.invalidateProjectBook() },
+                                                          didRequestReload: { [weak self, weak folder] file in
+                                                              guard let self, let folder, self.folder === folder else { return }
+                                                              let source = folder.root.appendingPathComponent(file).standardizedFileURL
+                                                              requestedSourceReload = externalChanges[source]
+                                                              invalidateProjectBook()
+                                                          },
+                                                          didFinish: { [weak self] in self?.refreshInlinePreview() }) { [weak self, weak folder] file, revision in
                         guard let self, let folder, self.folder === folder else { return }
-                        self.previewRevision += 1
-                        self.previewNeedsRefresh = true
-                        folder.refreshIndex()
-                        self.resetKnowledgeMap()
+                        self.invalidateProjectBook()
+                        if let source = folder.snapshot?.fileURL(for: file) {
+                            self.acknowledgeSourceSave(source, revision: revision)
+                            folder.sourceDidSave(source, revision: revision)
+                            self.onSourceSaved?(source, revision)
+                        }
                     }
                 }
                 preview = rendered
                 installed = true
+                if let change = requestedSourceReload {
+                    finishReloading(change)
+                    requestedSourceReload = nil
+                }
                 previewNeedsRefresh = false
                 showsFileDocument = false
                 folder.isOpeningBook = false
             } catch {
+                if stalePreview != nil, !Task.isCancelled { requestedSourceReload = nil }
                 guard stalePreview == nil, !Task.isCancelled, self.folder === folder else { return }
                 folder.isOpeningBook = false
                 isLoadingBookContents = false
@@ -1600,7 +2132,7 @@ private final class Workspace: ObservableObject {
         folder?.isOpeningBook = false
     }
 
-    private func loadSample(_ manuscript: URL) async throws {
+    private func loadSample(_ manuscript: URL, position: ReadingPosition? = nil) async throws {
         let rendered = try await engine.makePreview(book: manuscript)
         var installed = false
         defer { if !installed { removePreview(rendered) } }
@@ -1612,7 +2144,7 @@ private final class Workspace: ObservableObject {
         _ = loadBookmarks(for: manuscript, remember: false, relinking: nil)
         _ = loadReaderNotes(for: manuscript, remember: false, relinking: nil)
         activeBookID = nil
-        readingPosition = nil
+        readingPosition = position
         self.manuscript = manuscript
         bookContents = contents
         preview = rendered
@@ -1628,12 +2160,16 @@ private final class Workspace: ObservableObject {
         canReturnToExportOptions = false
     }
 
-    private func clearWorkspace() {
+    private func clearWorkspace(keepLocalShare: Bool = false) {
+        if !keepLocalShare { localBookShare.clear() }
+        untitledMarkdown = nil
         cancelBookPreparation()
         resetKnowledgeMap()
         folder?.close()
         folderChanges = nil
         folder = nil
+        manuscriptIdentity = nil
+        forgetsCurrentDocument = false
         projectSidebarState = FolderProjectView.SidebarState()
         hasOpenedKnowledgeMap = false
         showsKnowledgeMap = false
@@ -1643,6 +2179,7 @@ private final class Workspace: ObservableObject {
         bookContents = nil
         bookContentsNeedsRefresh = false
         standalone = nil
+        activeHTMLSource = nil
         epub = nil
         inlineEdits = nil
         previewNeedsRefresh = false
@@ -1650,6 +2187,10 @@ private final class Workspace: ObservableObject {
         preview = nil
         readingChapter = nil
         readingSource = nil
+        latestReadingPosition = nil
+        externalChanges.removeAll()
+        requestedSourceReload = nil
+        watchSource()
         bookSources.removeAll()
         bookChapters.removeAll()
         previousReadingPosition = nil
@@ -1665,7 +2206,7 @@ private final class Workspace: ObservableObject {
         if !showsFileDocument {
             previewNeedsRefresh = true
         } else {
-            if !isLoadingBookContents { cancelBookPreparation() }
+            if !isLoadingBookContents, folder?.isOpeningBook != true { cancelBookPreparation() }
             if let preview { removePreview(preview) }
             preview = nil
         }
@@ -1792,6 +2333,19 @@ private final class Workspace: ObservableObject {
         return true
     }
 
+    func prepareReaderTransfer() async -> Bool {
+        if showsFileDocument, let folder {
+            guard await folder.synchronizeActiveEditor(), self.folder === folder else { return false }
+            await folder.checkpoint()
+        } else if let directory = preview {
+            guard await readerActions.finishInlineEditing(), preview == directory else { return false }
+            if let position = await readerActions.captureBookmarkPosition(), preview == directory {
+                readingPosition = position
+            }
+        }
+        return true
+    }
+
     private func removePreview(_ url: URL) {
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
@@ -1834,18 +2388,31 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private var scenes: [UUID: Scene] = [:]
     private var pendingTabs: [UUID: ReaderSelection] = [:]
+    private var pendingDuplicates: [UUID: Workspace.TabContents] = [:]
     private var finderQueue: [ReaderSelection] = []
     private var launchWindow: ((ReaderWindowLaunch) -> Void)?
     private var lastActiveScene: UUID?
-    private var requestedInitialResume = false
+    private let startupHistory = ReaderStartupHistory()
+    private weak var initialWorkspace: Workspace?
+    private weak var workspaceBeforeQuit: Workspace?
+    private var finishedLaunching = false
+    private var choseInitialLaunch = false
+    private var receivedLaunchDocument = false
     private var updateTask: Task<Void, Never>?
     private weak var updates: DesktopUpdates?
     private var quitDeadline: Timer?
     private var confirmingQuit = false
     private var confirmedQuit = false
+    private var tabMenu: ReaderTabContextMenu?
+    private var splitFocusMonitor: Any?
+    private var splitTransitions: Set<UUID> = []
+    private var pendingSplitClosures: Set<UUID> = []
     let inactiveWorkspace = Workspace()
 
-    var currentWorkspace: Workspace? { currentScene?.workspace }
+    var currentWorkspace: Workspace? {
+        guard let owner = currentScene?.workspace else { return nil }
+        return owner.split.activeRight ?? owner
+    }
 
     private var currentScene: Scene? {
         if let key = NSApp.keyWindow, let scene = scenes.values.first(where: { $0.window === key }) { return scene }
@@ -1867,6 +2434,14 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
+        tabMenu = ReaderTabContextMenu(
+            openDraft: { [weak self] window in self?.newTab(from: window, opensDraft: true) ?? false },
+            makeItems: { [weak self] window, tab in self?.tabMenuItems(in: window, for: tab) ?? [] }
+        )
+        splitFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            self?.focusSplitPane(for: event)
+            return event
+        }
     }
 
     @objc private func windowBecameKey(_ notification: Notification) {
@@ -1874,16 +2449,31 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
               let entry = scenes.first(where: { $0.value.window === window }) else { return }
         lastActiveScene = entry.key
         entry.value.workspace?.refreshRecentBooks()
+        if let workspace = entry.value.workspace { rememberActiveDocument(workspace) }
+        entry.value.workspace?.checkWatchedSource()
+        entry.value.workspace?.folder?.refreshRecoverableDrafts()
+        entry.value.workspace?.refreshInlinePreview()
+        let otherTabs = window.tabGroup?.windows ?? []
+        for scene in scenes.values {
+            guard let owner = scene.workspace, let host = scene.window, host !== window, owner.split.right != nil,
+                  otherTabs.contains(where: { $0 === host }) || owner.split.right?.id == entry.key else { continue }
+            closeSplit(for: owner)
+        }
         syncTabVisibility()
     }
 
     @objc private func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               let id = scenes.first(where: { $0.value.window === window })?.key else { return }
+        if let workspace = currentWorkspace, id == lastActiveScene || scenes.count == 1 { rememberActiveDocument(workspace) }
+        if let owner = splitOwner(containing: id) { detachSplit(from: owner) }
         let scene = scenes.removeValue(forKey: id)
         scene?.workspace?.removeTemporaryBooks()
         if lastActiveScene == id { lastActiveScene = nil }
-        Task { @MainActor [weak self] in self?.syncTabVisibility() }
+        Task { @MainActor [weak self] in
+            self?.syncTabVisibility()
+            self?.currentWorkspace?.folder?.refreshRecoverableDrafts()
+        }
     }
 
     private func syncTabVisibility() {
@@ -1894,8 +2484,179 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func splitOwner(containing id: UUID) -> Workspace? {
+        scenes.values.compactMap(\.workspace).first { owner in
+            guard let right = owner.split.right else { return false }
+            return owner.id == id || right.id == id
+        }
+    }
+
+    private func focusSplitPane(for event: NSEvent) {
+        guard let window = event.window,
+              let owner = scenes.values.first(where: { $0.window === window })?.workspace,
+              owner.split.right != nil,
+              let dock = owner.documentDock, let pane = dock.pane(atWindowPoint: event.locationInWindow) else { return }
+        let right = pane !== dock
+        if owner.split.rightIsActive != right {
+            owner.split.rightIsActive = right
+            rememberActiveDocument(owner.split.activeRight ?? owner)
+        }
+    }
+
+    private func tabMenuItems(in window: NSWindow, for tab: NSWindow?) -> [NSMenuItem] {
+        guard scenes.values.contains(where: { $0.window === window }) else { return [] }
+        let new = NSMenuItem(title: words("New Tab", "新建标签页"), action: #selector(createTabFromMenu(_:)), keyEquivalent: "")
+        new.target = self
+        new.representedObject = window
+        guard let tab, let scene = scenes.values.first(where: { $0.window === tab }) else { return [new] }
+        let duplicate = NSMenuItem(title: words("Duplicate Tab", "复制标签页"),
+                                   action: scene.workspace?.canDuplicate == true ? #selector(duplicateTabFromMenu(_:)) : nil,
+                                   keyEquivalent: "")
+        duplicate.target = self
+        duplicate.representedObject = tab
+        if let split = splitMenuItem(in: window, for: tab) { return [new, duplicate, split] }
+        return [new, duplicate]
+    }
+
+    @objc private func createTabFromMenu(_ item: NSMenuItem) {
+        if let window = item.representedObject as? NSWindow { newTab(from: window) }
+    }
+
+    @objc private func duplicateTabFromMenu(_ item: NSMenuItem) {
+        guard let window = item.representedObject as? NSWindow,
+              let workspace = scenes.values.first(where: { $0.window === window })?.workspace else { return }
+        duplicateTab(for: workspace)
+    }
+
+    func duplicateTab(for workspace: Workspace) {
+        guard !confirmingQuit, !confirmedQuit, let launchWindow, let window = scenes[workspace.id]?.window,
+              let contents = workspace.duplicateContents() else { return }
+        let request = ReaderWindowLaunch(parentWindowNumber: window.windowNumber, source: contents.source)
+        pendingDuplicates[request.id] = contents
+        launchWindow(request)
+    }
+
+    private func splitMenuItem(in window: NSWindow, for clickedTab: NSWindow) -> NSMenuItem? {
+        guard let group = window.tabGroup, let leftWindow = group.selectedWindow,
+              let owner = scenes.values.first(where: { $0.window === leftWindow })?.workspace,
+              owner.canSplitReader else { return nil }
+        let candidates = group.windows.compactMap { tab -> Workspace? in
+            guard tab !== leftWindow,
+                  let candidate = scenes.values.first(where: { $0.window === tab })?.workspace,
+                  candidate.canSplitReader else { return nil }
+            return candidate
+        }
+        let title = words("Open Side by Side on Right", "在右侧并排打开")
+        if clickedTab !== leftWindow {
+            guard let candidate = candidates.first(where: { scenes[$0.id]?.window === clickedTab }) else { return nil }
+            return splitMenuItem(title, left: owner, right: candidate)
+        }
+        guard let first = candidates.first else { return nil }
+        if candidates.count == 1 { return splitMenuItem(title, left: owner, right: first) }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: title)
+        submenu.autoenablesItems = false
+        for candidate in candidates {
+            submenu.addItem(splitMenuItem(candidate.windowTitle ?? words("Document", "文档"), left: owner, right: candidate))
+        }
+        item.submenu = submenu
+        return item
+    }
+
+    private func splitMenuItem(_ title: String, left: Workspace, right: Workspace) -> NSMenuItem {
+        let enabled = left.documentDock?.canSplit == true && left.split.right !== right
+        let item = NSMenuItem(title: title, action: enabled ? #selector(openSplitMenuItem(_:)) : nil, keyEquivalent: "")
+        item.target = self
+        item.representedObject = [left.id, right.id]
+        item.isEnabled = enabled
+        if left.documentDock?.canSplit != true {
+            item.toolTip = words("Widen the window to open two documents side by side", "拉宽窗口后即可并排打开两份文档")
+        }
+        return item
+    }
+
+    @objc private func openSplitMenuItem(_ sender: NSMenuItem) {
+        guard let ids = sender.representedObject as? [UUID], ids.count == 2 else { return }
+        Task { await openSplit(left: ids[0], right: ids[1]) }
+    }
+
+    private func openSplit(left leftID: UUID, right rightID: UUID) async {
+        guard let left = scenes[leftID]?.workspace, let right = scenes[rightID]?.workspace,
+              left !== right, left.canSplitReader, right.canSplitReader, left.split.right !== right else { return }
+        if left.split.right != nil { await finishSplit(for: left) }
+        guard !splitTransitions.contains(leftID), !splitTransitions.contains(rightID),
+              splitOwner(containing: leftID) == nil, splitOwner(containing: rightID) == nil,
+              let dock = left.documentDock, let other = right.documentDock, dock.canSplit else { return }
+        splitTransitions.formUnion([leftID, rightID])
+        defer {
+            splitTransitions.subtract([leftID, rightID])
+            if pendingSplitClosures.remove(leftID) != nil { closeSplit(for: left) }
+        }
+        guard await right.prepareReaderTransfer() else { return }
+        let leftPosition = await ReaderSplitPosition.capture(in: dock.documentView)
+        let rightPosition = await ReaderSplitPosition.capture(in: other.documentView)
+        guard let window = scenes[leftID]?.window, let rightWindow = scenes[rightID]?.window,
+              let group = window.tabGroup, group === rightWindow.tabGroup, group.selectedWindow === window,
+              left.canSplitReader, right.canSplitReader, dock.split(with: other) else { return }
+        left.split.right = right
+        dock.layoutSubtreeIfNeeded()
+        async let leftRestored = leftPosition.restore(in: dock.documentView)
+        async let rightRestored = rightPosition.restore(in: other.documentView)
+        _ = await (leftRestored, rightRestored)
+    }
+
+    private func detachSplit(from owner: Workspace) {
+        pendingSplitClosures.remove(owner.id)
+        owner.documentDock?.endSplit()
+        owner.split.rightIsActive = false
+        owner.split.right = nil
+    }
+
+    func closeSplit(for owner: Workspace) {
+        if splitTransitions.contains(owner.id) {
+            pendingSplitClosures.insert(owner.id)
+            return
+        }
+        Task { await finishSplit(for: owner) }
+    }
+
+    private func finishSplit(for owner: Workspace) async {
+        guard let right = owner.split.right, let leftDock = owner.documentDock, let rightDock = right.documentDock,
+              !splitTransitions.contains(owner.id), !splitTransitions.contains(right.id) else { return }
+        splitTransitions.formUnion([owner.id, right.id])
+        defer {
+            splitTransitions.subtract([owner.id, right.id])
+            pendingSplitClosures.remove(owner.id)
+        }
+        guard await right.prepareReaderTransfer() else { return }
+        let leftPosition = await ReaderSplitPosition.capture(in: leftDock.documentView)
+        let rightPosition = await ReaderSplitPosition.capture(in: rightDock.documentView)
+        guard owner.split.right === right else { return }
+        detachSplit(from: owner)
+        await Task.yield()
+        leftDock.layoutSubtreeIfNeeded()
+        rightDock.layoutSubtreeIfNeeded()
+        async let leftRestored = leftPosition.restore(in: leftDock.documentView)
+        async let rightRestored = rightPosition.restore(in: rightDock.documentView)
+        _ = await (leftRestored, rightRestored)
+    }
+
+    func prepareWindowClose(for workspace: Workspace) async -> Bool {
+        guard await workspace.prepareWindowClose() else { return false }
+        if let owner = splitOwner(containing: workspace.id) {
+            guard !splitTransitions.contains(owner.id) else { return false }
+            await finishSplit(for: owner)
+            guard owner.split.right == nil else { return false }
+        }
+        return true
+    }
+
     func application(_ sender: NSApplication, open urls: [URL]) {
-        finderQueue.append(contentsOf: urls.compactMap(ReaderSelection.init))
+        let selections = urls.compactMap(ReaderSelection.init)
+        guard !selections.isEmpty else { return }
+        if !choseInitialLaunch { receivedLaunchDocument = true }
+        initialWorkspace?.asksStartupChoice = false
+        finderQueue.append(contentsOf: selections)
         drainFinderQueue()
     }
 
@@ -1905,6 +2666,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleOpenDocuments(_:reply:)),
                                                       forEventClass: AEEventClass(kCoreEventClass),
                                                       andEventID: AEEventID(kAEOpenDocuments))
+        finishedLaunching = true
+        chooseInitialDocument()
     }
 
     @objc private func handleOpenDocuments(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
@@ -1919,19 +2682,44 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         updates?.checkAutomatically()
+        for scene in scenes.values { scene.workspace?.checkWatchedSource() }
     }
 
     private func drainFinderQueue() {
-        guard launchWindow != nil, currentScene != nil, !confirmingQuit, !confirmedQuit else { return }
+        guard launchWindow != nil, !finderQueue.isEmpty, !confirmingQuit, !confirmedQuit else { return }
+        if currentScene == nil {
+            guard pendingTabs.isEmpty else { return }
+            // Wait for the first window before opening the remaining files as tabs.
+            open(finderQueue.removeFirst(), editing: false, inNewWindow: false, from: nil)
+            return
+        }
         let pending = finderQueue
         finderQueue.removeAll()
         for selection in pending { open(selection, editing: false, inNewWindow: false, from: nil) }
+    }
+
+    private func chooseInitialDocument() {
+        guard finishedLaunching, !choseInitialLaunch, let workspace = initialWorkspace else { return }
+        choseInitialLaunch = true
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            .flatMap(DesktopUpdateVersion.init)
+        let updateDocument = startupHistory.takeUpdateDocument(installedVersion: version)
+        guard !receivedLaunchDocument else { return }
+        if let updateDocument, workspace.restoreDocument(updateDocument) { return }
+        workspace.resumeOnLaunch(using: ReaderStartupBehavior.current(),
+                                 previous: updateDocument ?? startupHistory.lastDocument)
+    }
+
+    func rememberActiveDocument(_ workspace: Workspace) {
+        guard currentWorkspace === workspace, let document = workspace.documentForStartupHistory else { return }
+        startupHistory.remember(document)
     }
 
     func register(_ window: NSWindow, workspace: Workspace, launch: ReaderWindowLaunch?, updates: DesktopUpdates,
                   launchWindow: @escaping (ReaderWindowLaunch) -> Void) {
         guard scenes[workspace.id] == nil else { return }
         scenes[workspace.id] = Scene(window: window, workspace: workspace)
+        workspace.attach(to: window)
         if window.isKeyWindow || lastActiveScene == nil { lastActiveScene = workspace.id }
         self.launchWindow = launchWindow
         self.updates = updates
@@ -1940,14 +2728,26 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             self?.open(selection, editing: editing, inNewWindow: separate, from: workspace)
         }
         workspace.openSampleInTab = { [weak self, weak workspace] in self?.openSample(from: workspace) }
+        workspace.onSourceSaved = { [weak self, weak workspace] source, revision in
+            guard let self, let workspace else { return }
+            for scene in scenes.values where scene.workspace !== workspace {
+                scene.workspace?.sourceDidSave(source, revision: revision)
+            }
+        }
 
         if let launch {
-            let selection = pendingTabs.removeValue(forKey: launch.id) ?? launch.source.flatMap(ReaderSelection.init)
-            if let selection { workspace.openInCurrentTab(selection, editing: launch.editing) }
-            if launch.sample { workspace.openSampleHere() }
-        } else if !requestedInitialResume {
-            requestedInitialResume = true
-            if finderQueue.isEmpty { workspace.resumeOnLaunch() }
+            if launch.opensDraft == true {
+                workspace.openUntitledMarkdown()
+            } else if let contents = pendingDuplicates.removeValue(forKey: launch.id) {
+                workspace.openDuplicate(contents)
+            } else {
+                let selection = pendingTabs.removeValue(forKey: launch.id) ?? launch.source.flatMap(ReaderSelection.init)
+                if let selection { workspace.openInCurrentTab(selection, editing: launch.editing) }
+                if launch.sample { workspace.openSampleHere() }
+            }
+        } else if !choseInitialLaunch, initialWorkspace == nil {
+            initialWorkspace = workspace
+            chooseInitialDocument()
         }
         syncTabVisibility()
         drainFinderQueue()
@@ -1972,7 +2772,10 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private func open(_ selection: ReaderSelection, editing: Bool, inNewWindow: Bool, from source: Workspace?) {
         guard let launchWindow, !confirmingQuit, !confirmedQuit else { return }
-        if let scene = scenes.values.first(where: { $0.workspace?.documentIdentity?.path == selection.identityURL.path }),
+        let preferred = (source ?? currentWorkspace).flatMap { scenes[$0.id] }
+        let matching = scenes.values.filter { $0.workspace?.documentIdentity?.path == selection.identityURL.path }
+        if let scene = matching.first(where: { $0 === preferred })
+            ?? matching.first(where: { $0.workspace?.isDuplicatedProject == false }) ?? matching.first,
            let window = scene.window, let workspace = scene.workspace {
             activate(window, separate: inNewWindow)
             workspace.openInCurrentTab(selection, editing: editing)
@@ -2004,23 +2807,37 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func newWindowForTab(_ sender: Any?) {
-        guard !confirmingQuit, !confirmedQuit, let parent = currentScene?.window else { return }
-        launchWindow?(ReaderWindowLaunch(parentWindowNumber: parent.windowNumber))
+        if let parent = currentScene?.window { newTab(from: parent) }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func newMarkdownDraft() {
+        if let parent = currentScene?.window { newTab(from: parent, opensDraft: true) }
+    }
+
+    @discardableResult
+    private func newTab(from window: NSWindow, opensDraft: Bool? = nil) -> Bool {
+        guard !confirmingQuit, !confirmedQuit, let launchWindow,
+              scenes.values.contains(where: { $0.window === window }) else { return false }
+        launchWindow(ReaderWindowLaunch(parentWindowNumber: window.windowNumber, opensDraft: opensDraft))
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let workspaces = scenes.values.compactMap(\.workspace)
-        guard !workspaces.isEmpty else { return .terminateNow }
+        guard !workspaces.isEmpty else { return preparedTermination() }
         guard quitDeadline == nil else { return .terminateLater }
         guard !confirmingQuit else { return .terminateCancel }
         if !confirmedQuit {
             confirmingQuit = true
+            workspaceBeforeQuit = currentWorkspace
             Task {
                 for workspace in workspaces {
                     guard await workspace.confirmWindowClose() else {
                         confirmingQuit = false
+                        workspaceBeforeQuit = nil
+                        updates?.cancelRestart()
                         if let window = scenes[workspace.id]?.window { activate(window) }
                         return
                     }
@@ -2034,9 +2851,22 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         let finishing = workspaces.filter(\.shouldFinishBeforeQuitting)
-        guard !finishing.isEmpty else { return .terminateNow }
+        guard !finishing.isEmpty else { return preparedTermination() }
         finishQuitting(sender, workspaces: finishing)
         return .terminateLater
+    }
+
+    private func preparedTermination() -> NSApplication.TerminateReply {
+        scheduleApprovedRestart() ? .terminateNow : .terminateCancel
+    }
+
+    private func scheduleApprovedRestart() -> Bool {
+        let document = workspaceBeforeQuit?.documentToResume()
+        if let recent = workspaceBeforeQuit?.documentForStartupHistory { startupHistory.remember(recent) }
+        workspaceBeforeQuit = nil
+        return updates?.scheduleRelaunchIfRequested(didSchedule: { version in
+            if let document { startupHistory.rememberForUpdate(document, version: version) }
+        }) ?? true
     }
 
     private func finishQuitting(_ sender: NSApplication, workspaces: [Workspace]) {
@@ -2063,7 +2893,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let quitDeadline else { return }
         quitDeadline.invalidate()
         self.quitDeadline = nil
-        sender.reply(toApplicationShouldTerminate: true)
+        sender.reply(toApplicationShouldTerminate: scheduleApprovedRestart())
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -2146,6 +2976,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
 
     let workspaceID: UUID
     let canChooseBook: Bool
+    let canDuplicate: Bool
     let canReloadManuscript: Bool
     let canUseEPUBReader: Bool
     let canUseEPUBContents: Bool
@@ -2174,8 +3005,18 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canCheckPublication: Bool
     let canOrganizeProject: Bool
     let canSetUpPages: Bool
+    let canOpenLocalBookShare: Bool
     let canOrganizeNotes: Bool
     let recentBooks: [RecentBook]
+
+    var canFind: Bool {
+        canUseReader || canUseEPUBReader || canFindInStandalone || canFindInMarkdown || canFindInPDF
+    }
+
+    var shortcutHints: [ReaderShortcut] {
+        [canChooseBook ? .open : nil, canShowQuickOpen ? .quickOpen : nil, canFind ? .find : nil,
+         canSaveCurrentMarkdown ? .save : nil, canToggleMarkdownMode ? .markdownMode : nil].compactMap { $0 }
+    }
 }
 
 extension FocusedValues {
@@ -2194,18 +3035,170 @@ extension View {
     }
 }
 
-private struct WorkspaceView: View {
-    @ObservedObject var workspace: Workspace
+private struct ReaderWorkspaceWindow: View {
+    @ObservedObject var owner: Workspace
+    @ObservedObject var split: ReaderSplitPresentation
     let updates: DesktopUpdates
-    @Environment(\.colorScheme) private var colorScheme
+    let lifecycle: ApplicationDelegate
+    let shortcutHints: ReaderShortcutHints
+    let windowIdentity: ObjectIdentifier?
 
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
+    @SceneStorage("showsMarkdownOutline") private var outlineIsOpen = true
+    @SceneStorage("markdownOutlineRightOffset") private var outlineRightOffset = 0.0
+    @SceneStorage("markdownOutlinePosition") private var outlineTopOffset = 0.0
+    @SceneStorage("markdownOutlineWidth") private var outlineWidth = 0.0
+    @SceneStorage("markdownOutlineHeight") private var outlineHeight = 0.0
+
+    var body: some View {
+        let scheme = appearance.colorScheme ?? colorScheme
+        let tint = accent.tint(in: scheme)
+        let outline = FolderWorkspaceView.OutlinePreferences(isOpen: $outlineIsOpen, rightOffset: $outlineRightOffset,
+                                                             topOffset: $outlineTopOffset, width: $outlineWidth,
+                                                             height: $outlineHeight)
+        VStack(spacing: 0) {
+            ReaderWindowLayout(workspace: split.activeRight ?? owner,
+                               exitSplit: split.right == nil ? nil : { lifecycle.closeSplit(for: owner) },
+                               shortcutHints: shortcutHints, windowIdentity: windowIdentity,
+                               document: ReaderDocumentHost(content: WorkspaceView(workspace: owner, outline: outline)
+                                .environment(\.colorScheme, scheme)
+                                .tint(tint), onDock: { [weak owner] dock in owner?.documentDock = dock }))
+            DesktopUpdateBanner(updates: updates)
+        }
+        .frame(minWidth: 680, minHeight: 480)
+        .background(WorkspaceWindowCloseGuard(needsCloseCheck: owner.documentIdentity != nil ||
+                                              owner.isApplyingProjectChanges || owner.hasActiveMarkdownEditor || split.right != nil,
+                                              confirmClose: { await lifecycle.prepareWindowClose(for: owner) })
+            .allowsHitTesting(false))
+        .preferredColorScheme(appearance.colorScheme)
+        .tint(tint)
+    }
+}
+
+private struct ReaderWindowLayout<Document: View>: View {
+    @ObservedObject var workspace: Workspace
+    let exitSplit: (() -> Void)?
+    let shortcutHints: ReaderShortcutHints
+    let windowIdentity: ObjectIdentifier?
+    let document: Document
+
+    var body: some View {
+        HSplitView {
+            if workspace.projectSidebarVisible {
+                projectSidebar.id(workspace.manuscript)
+            }
+            document.frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(readerToolbar.allowsHitTesting(false))
+        .focusedSceneValue(\.readerMenuState, readerMenuState)
+        .overlay(alignment: .topTrailing) {
+            if workspace.folder?.isComposingMarkdown != true, workspace.untitledMarkdown?.isComposing != true {
+                ReaderShortcutOverlay(hints: shortcutHints, window: windowIdentity, shortcuts: readerMenuState.shortcutHints,
+                                      showsMarkdownSource: workspace.showsMarkdownSource)
+            }
+        }
+    }
+
+    private var projectSidebar: ProjectSidebar {
+        let contents = workspace.bookContents
+        return ProjectSidebar(mode: Binding(get: { workspace.projectSidebarMode }, set: workspace.selectProjectSidebar),
+                              contents: contents?.chapters ?? [], selectedChapter: workspace.selectedBookChapter,
+                              files: workspace.folder.map(projectFilesSidebar), showContents: workspace.hasBookView,
+                              isLoadingContents: workspace.isLoadingBookContents || workspace.folder?.isOpeningBook == true,
+                              contentsIssue: workspace.folder?.issue,
+                              bookTitle: contents?.title, bookSubtitle: contents?.subtitle, bookAuthor: contents?.author,
+                              openChapter: workspace.openSidebarChapter)
+    }
+
+    private func projectFilesSidebar(_ folder: FolderSession) -> FolderProjectView {
+        FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
+                          isIndexing: folder.isIndexing, issue: folder.issue,
+                          selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
+                          openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
+                          canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
+                          moveFile: moveProjectFile, showsProjectName: workspace.bookContents == nil,
+                          state: workspace.projectSidebarState)
+    }
+
+    private var moveProjectFile: ((FolderProjectItem) -> Void)? {
+        guard workspace.canOrganizeProject else { return nil }
+        return workspace.requestFileMove
+    }
+
+    private var readerMenuState: ReaderMenuState {
+        ReaderMenuState(
+            workspaceID: workspace.id,
+            canChooseBook: workspace.canChooseBook,
+            canDuplicate: workspace.canDuplicate,
+            canReloadManuscript: workspace.canChooseBook && !workspace.isUsingSample &&
+                (workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil),
+            canUseEPUBReader: workspace.epub != nil,
+            canUseEPUBContents: workspace.epub?.hasNavigableContents == true,
+            canFindInStandalone: workspace.standalone != nil,
+            canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
+            canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
+            canSaveAllMarkdown: workspace.canSaveAllMarkdown,
+            canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
+            canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
+            canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
+            canToggleProjectSidebar: workspace.canToggleProjectSidebar,
+            showsFileSidebar: workspace.showsFileSidebar,
+            canToggleSidebar: workspace.canToggleSidebar,
+            hasBookView: workspace.hasBookView,
+            sidebarVisible: workspace.sidebarVisible,
+            showsKnowledgeMap: workspace.showsKnowledgeMap,
+            canShowProjectBook: workspace.canShowProjectBook,
+            canToggleMarkdownMode: workspace.canToggleMarkdownMode,
+            showsMarkdownSource: workspace.showsMarkdownSource,
+            canShowKnowledgeMap: workspace.canShowKnowledgeMap,
+            canShowQuickOpen: workspace.canShowQuickOpen,
+            canCheckPublication: workspace.canCheckPublication,
+            canOrganizeProject: workspace.canOrganizeProject,
+            canSetUpPages: workspace.canSetUpPages,
+            canOpenLocalBookShare: workspace.canOpenLocalBookShare,
+            canOrganizeNotes: workspace.canOrganizeNotes,
+            recentBooks: workspace.recentBooks
+        )
+    }
+
+    private var readerToolbar: ReaderToolbar {
+        var buttons: [ReaderToolbar.Control] = []
+        if workspace.showsKnowledgeMap {
+            buttons.append(.init(id: .back, title: words("Back to Document", "返回正文"), symbol: "chevron.backward",
+                                 action: workspace.showKnowledgeMap))
+        }
+        if workspace.canToggleSidebar {
+            let label = workspace.sidebarVisible ? words("Hide Sidebar", "隐藏侧栏") : words("Show Sidebar", "显示侧栏")
+            buttons.append(.init(id: .sidebar, title: label, symbol: "sidebar.left", action: workspace.toggleSidebar))
+        }
+        if workspace.canUseReader || workspace.canFindInMarkdown || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil {
+            buttons.append(.init(id: .find, title: words("Find", "查找"), symbol: "magnifyingglass",
+                                 help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findFromToolbar))
+        }
+        if let exitSplit {
+            buttons.append(.init(id: .exitSplit, title: words("Exit Split View", "退出并排"),
+                                 symbol: "rectangle.split.2x1", action: exitSplit))
+        }
+        return ReaderToolbar(controls: buttons, showsTitle: !workspace.showsWindowTabs &&
+                             (workspace.untitledMarkdown != nil || workspace.standalone != nil || workspace.epub != nil))
+    }
+
+}
+
+private struct WorkspaceView: View {
+    @ObservedObject var workspace: Workspace
+    let outline: FolderWorkspaceView.OutlinePreferences
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
+    @State private var showsSourceDiff = false
 
     var body: some View {
         VStack(spacing: 0) {
-            projectWorkspace
+            if let change = workspace.externalSourceChange {
+                sourceChangeBanner(change)
+            }
+            documentPane
             if let tool = workspace.publishReturn {
                 Divider()
                 Button(words("Return to \(tool.title)", "返回\(tool.title)")) { workspace.showPublishTool(tool) }
@@ -2224,21 +3217,28 @@ private struct WorkspaceView: View {
                 Divider()
                 notice.padding(.horizontal, 20).padding(.vertical, 13)
             }
-            DesktopUpdateBanner(updates: updates)
+            if let reading = workspace.localBookShare.reading {
+                Divider()
+                LocalBookShareBanner(reading: reading, showsDetails: { workspace.showPublishTool(.localShare) },
+                                     stop: workspace.localBookShare.stop)
+            } else if workspace.localBookShare.stoppingShare {
+                Divider()
+                ProgressView(words("Stopping the share…", "正在停止分享…"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+            }
         }
-        .frame(minWidth: 680, minHeight: 480)
-        .background(WorkspaceWindowCloseGuard(needsCloseCheck: workspace.documentIdentity != nil ||
-                                              workspace.isApplyingProjectChanges || workspace.hasActiveMarkdownEditor,
-                                              confirmClose: workspace.prepareWindowClose).allowsHitTesting(false))
         .onChange(of: markdownAutosave) { enabled in
             workspace.folder?.setAutosaveEnabled(enabled)
             workspace.readerActions.setInlineAutosave(enabled)
             workspace.inlineEdits?.setAutosave(enabled)
         }
-        .preferredColorScheme(appearance.colorScheme)
-        .tint(accent.tint(in: appearance.colorScheme ?? colorScheme))
-        .background(readerToolbar.allowsHitTesting(false))
-        .focusedSceneValue(\.readerMenuState, readerMenuState)
+        .onChange(of: workspace.observedSource) { _ in workspace.watchSource() }
+        .onChange(of: workspace.canUseReader) { ready in
+            if ready { workspace.refreshInlinePreview() }
+        }
+        .onAppear { workspace.watchSource() }
         .sheet(isPresented: $workspace.choosingFormat, onDismiss: workspace.exportOptionsClosed) {
             exportOptions
         }
@@ -2270,6 +3270,35 @@ private struct WorkspaceView: View {
         .sheet(item: $workspace.readerNoteDraft, onDismiss: workspace.openPendingProjectFile) { note in
             ReaderNoteEditor(note: note) { workspace.saveReaderNote(note, text: $0) }
         }
+        .sheet(isPresented: $showsSourceDiff) {
+            if let change = workspace.externalSourceChange {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(change.source.lastPathComponent).font(.headline)
+                    MarkdownSourceDiffView(before: change.before, after: change.after)
+                    if let before = change.before, let after = change.after,
+                       MarkdownSourceDiffView.changes(from: before, to: after) == nil {
+                        HStack(alignment: .top, spacing: 14) {
+                            sourceVersion(words("Open Version", "当前打开的版本"), text: before)
+                            sourceVersion(words("File on Disk", "磁盘上的文件"), text: after)
+                        }
+                        .frame(height: 270)
+                    }
+                    HStack {
+                        Spacer()
+                        Button(words("Done", "完成")) { showsSourceDiff = false }
+                        if change.revision != nil, !workspace.readerActions.hasInlineEdit {
+                            Button(words("Reload", "重新加载")) {
+                                showsSourceDiff = false
+                                workspace.reloadChangedSource()
+                            }
+                            .keyboardShortcut(.defaultAction)
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(minWidth: 480, idealWidth: 660)
+            }
+        }
         .alert(words("No Markdown Source for This Page", "当前页面没有 Markdown 源文件"),
                isPresented: $workspace.showsMissingMarkdownSource) {
             Button(words("Show Project Sidebar", "显示项目侧栏"), action: workspace.revealProjectSidebar)
@@ -2285,59 +3314,89 @@ private struct WorkspaceView: View {
             Text(words("This removes the recent books list and their saved reading positions.",
                        "这会清空最近打开的书目及其保存的阅读位置。"))
         }
-    }
-
-    private var projectWorkspace: some View {
-        HSplitView {
-            if workspace.projectSidebarVisible {
-                projectSidebar.id(workspace.manuscript)
+        .alert(words("What would you like to open?", "启动时打开什么？"), isPresented: $workspace.asksStartupChoice) {
+            if workspace.startupResumeTitle != nil {
+                Button(words("Continue Last Document", "继续上次文档"), action: workspace.continueFromStartup)
             }
-            ZStack {
-                projectContent
-                    .overlay(alignment: .bottom) { bookmarkFeedbackView }
-                    .workspaceTab(selected: !workspace.showsKnowledgeMap)
-                if workspace.hasOpenedKnowledgeMap {
-                    KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
-                                     openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
-                                     semanticAnalysis: workspace.graphSemanticAnalysis,
-                                     currentDocument: workspace.knowledgeMapCurrentDocument)
-                        .workspaceTab(selected: workspace.showsKnowledgeMap)
-                }
-            }
-            .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+            Button(words("Choose a File or Folder…", "选择文件或文件夹…"), action: workspace.chooseManuscript)
+            Button(words("Blank Tab", "空白标签页"), role: .cancel) {}
+        } message: {
+            if let title = workspace.startupResumeTitle { Text(words("Last opened: \(title)", "上次打开：\(title)")) }
         }
     }
 
-    private var projectSidebar: ProjectSidebar {
-        let contents = workspace.bookContents
-        return ProjectSidebar(mode: Binding(get: { workspace.projectSidebarMode }, set: workspace.selectProjectSidebar),
-                              contents: contents?.chapters ?? [], selectedChapter: workspace.selectedBookChapter,
-                              files: workspace.folder.map(projectFilesSidebar), showContents: workspace.hasBookView,
-                              isLoadingContents: workspace.isLoadingBookContents || workspace.folder?.isOpeningBook == true,
-                              contentsIssue: workspace.folder?.issue,
-                              bookTitle: contents?.title, bookSubtitle: contents?.subtitle, bookAuthor: contents?.author,
-                              openChapter: workspace.openSidebarChapter)
+    private func sourceVersion(_ title: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.semibold))
+            ScrollView {
+                Text(verbatim: text)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+            }
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .frame(maxWidth: .infinity)
     }
 
-    private func projectFilesSidebar(_ folder: FolderSession) -> FolderProjectView {
-        FolderProjectView(projectName: folder.root.lastPathComponent, snapshot: folder.snapshot, index: folder.index,
-                          isIndexing: folder.isIndexing, issue: folder.issue,
-                          selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
-                          openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
-                          canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
-                          moveFile: moveProjectFile, showsProjectName: workspace.bookContents == nil,
-                          state: workspace.projectSidebarState)
+    private func sourceChangeBanner(_ change: Workspace.SourceChange) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label(change.revision == nil
+                      ? words("The file is no longer available.", "该文件已不可用。")
+                      : words("The file changed outside mdPress.", "文件已在 mdPress 外部修改。"),
+                      systemImage: "arrow.clockwise.circle")
+                Spacer()
+                if change.before != nil, change.after != nil {
+                    Button(words("View Changes…", "查看差异…")) { showsSourceDiff = true }
+                }
+                if change.revision != nil, !workspace.readerActions.hasInlineEdit {
+                    Button(words("Reload", "重新加载"), action: workspace.reloadChangedSource)
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.quaternary.opacity(0.35))
+            Divider()
+        }
+    }
+
+    private var documentPane: some View {
+        ZStack {
+            projectContent
+                .overlay(alignment: .bottom) { bookmarkFeedbackView }
+                .workspaceTab(selected: !workspace.showsKnowledgeMap)
+            if workspace.hasOpenedKnowledgeMap {
+                KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
+                                 openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
+                                 semanticAnalysis: workspace.graphSemanticAnalysis,
+                                 currentDocument: workspace.knowledgeMapCurrentDocument)
+                    .workspaceTab(selected: workspace.showsKnowledgeMap)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
     private var projectContent: some View {
-        if let document = workspace.standalone {
-            StandaloneReaderView(document: document, actions: workspace.standaloneActions)
-                .id(workspace.standaloneRevision)
+        if let draft = workspace.untitledMarkdown {
+            MarkdownSourceEditor(text: draft.contents.text, search: nil, caret: nil, initialScroll: nil,
+                                 revision: 0, restoresFocus: true, actions: draft.editor, outline: nil,
+                                 onChange: workspace.updateUntitledMarkdown,
+                                 onCompositionChange: { draft.isComposing = $0 }, onCaret: nil, polish: nil)
+        } else if let document = workspace.standalone {
+            let revision = workspace.standaloneRevision
+            StandaloneReaderView(document: document, actions: workspace.standaloneActions) {
+                workspace.setHTMLSource($0, revision: revision)
+            }
+            .id(revision)
         } else if let book = workspace.epub {
             EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
         } else if workspace.showsFileDocument, let folder = workspace.folder {
-            FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript)
+            FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
+                                outlinePreferences: outline)
                 .id(folder.root)
         } else if let preview = workspace.preview {
             readingWorkspace(preview)
@@ -2352,48 +3411,12 @@ private struct WorkspaceView: View {
         }
     }
 
-    private var moveProjectFile: ((FolderProjectItem) -> Void)? {
-        guard workspace.canOrganizeProject else { return nil }
-        return workspace.requestFileMove
-    }
-
-    private var readerMenuState: ReaderMenuState {
-        ReaderMenuState(
-            workspaceID: workspace.id,
-            canChooseBook: workspace.canChooseBook,
-            canReloadManuscript: workspace.canChooseBook && !workspace.isUsingSample &&
-                (workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil),
-            canUseEPUBReader: workspace.epub != nil,
-            canUseEPUBContents: workspace.epub?.hasNavigableContents == true,
-            canFindInStandalone: workspace.standalone != nil,
-            canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
-            canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
-            canSaveAllMarkdown: workspace.canSaveAllMarkdown,
-            canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
-            canUseBookmarks: workspace.canUseBookmarks, showsBookmarks: workspace.showsBookmarks,
-            canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
-            canToggleProjectSidebar: workspace.canToggleProjectSidebar,
-            showsFileSidebar: workspace.showsFileSidebar,
-            canToggleSidebar: workspace.canToggleSidebar,
-            hasBookView: workspace.hasBookView,
-            sidebarVisible: workspace.sidebarVisible,
-            showsKnowledgeMap: workspace.showsKnowledgeMap,
-            canShowProjectBook: workspace.canShowProjectBook,
-            canToggleMarkdownMode: workspace.canToggleMarkdownMode,
-            showsMarkdownSource: workspace.showsMarkdownSource,
-            canShowKnowledgeMap: workspace.canShowKnowledgeMap,
-            canShowQuickOpen: workspace.canShowQuickOpen,
-            canCheckPublication: workspace.canCheckPublication,
-            canOrganizeProject: workspace.canOrganizeProject,
-            canSetUpPages: workspace.canSetUpPages,
-            canOrganizeNotes: workspace.canOrganizeNotes,
-            recentBooks: workspace.recentBooks
-        )
-    }
-
     @ViewBuilder
     private func publishPanel(_ tool: PublishTool) -> some View {
-        if let project = workspace.manuscript {
+        if tool == .localShare {
+            LocalBookShareView(share: workspace.localBookShare, title: workspace.localShareBookTitle,
+                               canStart: workspace.canStartLocalBookShare, start: workspace.startLocalBookShare)
+        } else if let project = workspace.manuscript {
             if tool == .pages {
                 GitHubPagesPublishingView(project: project, executable: workspace.engineExecutable,
                                           currentFile: workspace.pagesCurrentFile, canUseBook: workspace.hasBookView)
@@ -2470,24 +3493,6 @@ private struct WorkspaceView: View {
             .padding(14)
             .allowsHitTesting(feedback.isError)
         }
-    }
-
-    private var readerToolbar: ReaderToolbar {
-        var buttons: [ReaderToolbar.Control] = []
-        if workspace.showsKnowledgeMap {
-            buttons.append(.init(id: .back, title: words("Back to Document", "返回正文"), symbol: "chevron.backward",
-                                 action: workspace.showKnowledgeMap))
-        }
-        if workspace.canToggleSidebar {
-            let label = workspace.sidebarVisible ? words("Hide Sidebar", "隐藏侧栏") : words("Show Sidebar", "显示侧栏")
-            buttons.append(.init(id: .sidebar, title: label, symbol: "sidebar.left", action: workspace.toggleSidebar))
-        }
-        if workspace.canUseReader || workspace.canFindInMarkdown || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil {
-            buttons.append(.init(id: .find, title: words("Find", "查找"), symbol: "magnifyingglass",
-                                 help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findFromToolbar))
-        }
-        return ReaderToolbar(controls: buttons, showsTitle: !workspace.showsWindowTabs &&
-                             (workspace.standalone != nil || workspace.epub != nil))
     }
 
     private var exportOptions: some View {
@@ -2775,26 +3780,42 @@ private struct DesktopUpdateBanner: View {
                 case .unavailable:
                     Text(words("Couldn’t check for updates. Try again later.", "无法检查更新，请稍后重试。"))
                 case let .available(version):
-                    VStack(alignment: .leading, spacing: 3) {
+                    if updates.canInstallUpdates {
                         Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))
                             .fontWeight(.semibold)
-                        Text(words("Save and quit mdPress, then run the upgrade command in Terminal.",
-                                   "保存并退出 mdPress，然后在终端运行升级命令。"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(HomebrewDesktopUpdate.command)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
+                        Button(words("Update and Restart", "更新并重启"), action: install)
+                    } else {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))
+                                .fontWeight(.semibold)
+                            Text(words("Save and quit mdPress, then run the upgrade command in Terminal.",
+                                       "保存并退出 mdPress，然后在终端运行升级命令。"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            DesktopUpdateCommandRow()
+                        }
                     }
+                case .installing:
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(words("Updating mdPress through Homebrew…", "正在通过 Homebrew 更新 mdPress…"))
+                case .installFailed:
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(words("Homebrew couldn’t update mdPress.", "Homebrew 未能更新 mdPress。"))
+                        DesktopUpdateCommandRow()
+                    }
+                    Button(words("Retry", "重试"), action: install)
+                case .ready where updates.isRestarting, .restartFailed where updates.isRestarting:
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(words("Restarting mdPress…", "正在重启 mdPress…"))
+                case let .ready(update):
+                    Text(words("mdPress \(update.version) is installed.", "mdPress \(update.version) 已安装。"))
+                    Button(words("Restart", "重启"), action: restart)
+                case .restartFailed:
+                    Text(words("Update installed. Couldn’t restart mdPress.", "新版本已安装，但未能重启 mdPress。"))
+                    Button(words("Retry Restart", "重试重启"), action: restart)
                 }
                 Spacer(minLength: 0)
-                if case .available = notice {
-                    Button(words("Copy Homebrew Command", "复制 Homebrew 命令")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(HomebrewDesktopUpdate.command, forType: .string)
-                    }
-                }
-                if notice != .checking {
+                if notice != .checking && !notice.holdsInstallation {
                     Button(action: updates.dismissNotice) {
                         Image(systemName: "xmark")
                     }
@@ -2804,6 +3825,52 @@ private struct DesktopUpdateBanner: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
+        }
+    }
+
+    private func install() { updates.installAndRestart { NSApp.terminate(nil) } }
+    private func restart() { updates.restart { NSApp.terminate(nil) } }
+}
+
+private struct DesktopUpdateCommandRow: View {
+    @StateObject private var copy = DesktopUpdateCommandCopy()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(HomebrewDesktopUpdate.command)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+            Button {
+                copy.copy { command in
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    return pasteboard.setString(command, forType: .string)
+                }
+            } label: {
+                Image(systemName: copy.feedback == .copied ? "checkmark" : "doc.on.doc")
+                    .font(.caption)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(words("Copy upgrade command", "复制升级命令"))
+            .accessibilityValue(feedbackText ?? "")
+            .help(words("Copy upgrade command", "复制升级命令"))
+            if let feedbackText {
+                Text(feedbackText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var feedbackText: String? {
+        switch copy.feedback {
+        case .copied: words("Copied", "已复制")
+        case .failed: words("Copy failed", "复制失败")
+        case nil: nil
         }
     }
 }
@@ -2844,7 +3911,7 @@ private struct ReaderCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {
             Button(words("Open…", "打开…")) { workspace.chooseManuscript() }
-                .keyboardShortcut("o")
+                .keyboardShortcut(ReaderShortcut.open.key)
                 .disabled(menuState?.canChooseBook != true)
 
             Button(words("Open in New Window…", "在新窗口中打开…")) {
@@ -2853,8 +3920,14 @@ private struct ReaderCommands: Commands {
             .disabled(menuState?.canChooseBook != true)
 
             Button(words("New Tab", "新建标签页")) { lifecycle.newWindowForTab(nil) }
-                .keyboardShortcut("t")
+                .keyboardShortcut(ReaderShortcut.newTab.key)
                 .disabled(menuState?.canChooseBook != true)
+
+            Button(words("New Markdown Draft", "新建 Markdown 草稿"), action: lifecycle.newMarkdownDraft)
+                .disabled(menuState?.canChooseBook != true)
+
+            Button(words("Duplicate Tab", "复制标签页")) { lifecycle.duplicateTab(for: workspace) }
+                .disabled(menuState?.canDuplicate != true)
 
             Button(words("Reload", "重新载入"), action: workspace.reloadManuscript)
                 .keyboardShortcut("r")
@@ -2887,7 +3960,7 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canChooseBook != true)
             Divider()
             Button(words("Save", "保存"), action: workspace.saveCurrentMarkdown)
-                .keyboardShortcut("s")
+                .keyboardShortcut(ReaderShortcut.save.key)
                 .disabled(menuState?.canSaveCurrentMarkdown != true)
             Button(words("Save All Chapters", "保存全部章节"), action: workspace.saveAllMarkdown)
                 .keyboardShortcut("s", modifiers: [.command, .option])
@@ -2903,8 +3976,11 @@ private struct ReaderCommands: Commands {
                     .disabled(menuState?.canCheckPublication != true)
                 Button(words("Publish with GitHub Pages…", "通过 GitHub Pages 发布…")) { workspace.showPublishTool(.pages) }
                     .disabled(menuState?.canSetUpPages != true)
+                Button(words("Share on Local Network…", "局域网阅读分享…")) { workspace.showPublishTool(.localShare) }
+                    .disabled(menuState?.canOpenLocalBookShare != true)
             }
-            .disabled(menuState?.canCheckPublication != true && menuState?.canSetUpPages != true)
+            .disabled(menuState?.canCheckPublication != true && menuState?.canSetUpPages != true &&
+                      menuState?.canOpenLocalBookShare != true)
             Menu(words("Organize", "整理")) {
                 Button(words("Organize Project…", "整理项目…")) { workspace.showPublishTool(.organize) }
                     .disabled(menuState?.canOrganizeProject != true)
@@ -2916,15 +3992,14 @@ private struct ReaderCommands: Commands {
 
         CommandGroup(replacing: .printItem) {
             Button(words("Quick Open…", "快速打开…")) { workspace.showQuickOpen() }
-                .keyboardShortcut("p")
+                .keyboardShortcut(ReaderShortcut.quickOpen.key)
                 .disabled(menuState?.canShowQuickOpen != true)
         }
 
         CommandGroup(after: .pasteboard) {
             Button(findTitle, action: workspace.findInDocument)
-                .keyboardShortcut("f")
-                .disabled(menuState?.canUseReader != true && menuState?.canUseEPUBReader != true &&
-                          menuState?.canFindInStandalone != true && !canNavigateFindResults)
+                .keyboardShortcut(ReaderShortcut.find.key)
+                .disabled(menuState?.canFind != true)
 
             Button(words("Find Next", "查找下一处")) {
                 if workspace.canFindInMarkdown { workspace.findInMarkdown(.nextMatch) }
@@ -2965,7 +4040,7 @@ private struct ReaderCommands: Commands {
                    ? words("Open Live Preview", "打开实时预览") : words("Show Markdown Source", "显示 Markdown 源码")) {
                 workspace.toggleMarkdownMode()
             }
-                .keyboardShortcut("e")
+                .keyboardShortcut(ReaderShortcut.markdownMode.key)
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
@@ -3020,6 +4095,7 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(replacing: .help) {
+            Button(words("Keyboard Shortcuts…", "键盘快捷键…")) { openWindow(id: "shortcuts") }
             Link(words("mdPress User Guide", "mdPress 使用手册"),
                  destination: URL(string: words(
                     "https://github.com/yeasy/mdPress/tree/main/docs/manual/en",
@@ -3033,18 +4109,22 @@ private struct ReaderWindowScene: View {
     let launch: ReaderWindowLaunch?
     let lifecycle: ApplicationDelegate
     let updates: DesktopUpdates
+    let shortcutHints: ReaderShortcutHints
 
     @Environment(\.openWindow) private var openWindow
     @StateObject private var workspace = Workspace()
+    @State private var windowIdentity: ObjectIdentifier?
 
     var body: some View {
-        WorkspaceView(workspace: workspace, updates: updates)
+        ReaderWorkspaceWindow(owner: workspace, split: workspace.split, updates: updates, lifecycle: lifecycle,
+                              shortcutHints: shortcutHints, windowIdentity: windowIdentity)
             .background(ReaderWindowTabs(parentWindowNumber: launch?.parentWindowNumber,
                                          title: workspace.windowTitle ?? launch?.source?.lastPathComponent ??
-                                             words("New Tab", "新标签页"),
+                                             (launch?.opensDraft == true ? UntitledMarkdown.title : words("New Tab", "新标签页")),
                                          tooltip: workspace.documentIdentity?.path ?? launch?.source?.path,
                                          resolveParent: lifecycle.window(number:)) { window in
                 Task { @MainActor in
+                    windowIdentity = ObjectIdentifier(window)
                     lifecycle.register(window, workspace: workspace, launch: launch, updates: updates) { request in
                         openWindow(id: "book", value: request)
                     }
@@ -3056,6 +4136,7 @@ private struct ReaderWindowScene: View {
             .onChange(of: workspace.folder?.snapshot != nil && workspace.folder?.isOpeningBook == false) { ready in
                 if ready { workspace.openPendingProjectFile() }
             }
+            .onChange(of: workspace.loadedDocumentSource) { _ in lifecycle.rememberActiveDocument(workspace) }
     }
 }
 
@@ -3065,15 +4146,87 @@ private struct ReaderWindowScene: View {
 struct MDPressApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var lifecycle
     @StateObject private var updates = DesktopUpdates(bundle: .main)
+    @State private var shortcutHints = ReaderShortcutHints()
 
     var body: some Scene {
         WindowGroup("mdPress", id: "book", for: ReaderWindowLaunch.self) { $launch in
-            ReaderWindowScene(launch: launch, lifecycle: lifecycle, updates: updates)
+            ReaderWindowScene(launch: launch, lifecycle: lifecycle, updates: updates, shortcutHints: shortcutHints)
         }
         .defaultSize(width: 1000, height: 720)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands { ReaderCommands(lifecycle: lifecycle, updates: updates) }
 
+        Window(words("Keyboard Shortcuts", "键盘快捷键"), id: "shortcuts") {
+            ReaderShortcutHelp()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+
         Settings { ReaderSettings(updates: updates) }
     }
 }
+
+#if MDPRESS_WORKFLOW_TESTS
+@MainActor
+func verifyUntitledMarkdownWorkflow() async {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.accessory)
+    let frame = NSRect(x: -4000, y: -4000, width: 720, height: 500)
+    let origin = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    let draftWindow = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    for window in [origin, draftWindow] {
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+    }
+    defer {
+        draftWindow.close()
+        origin.close()
+    }
+    let lifecycle = ApplicationDelegate()
+    let updates = DesktopUpdates(bundle: .main)
+    let first = Workspace()
+    var request: ReaderWindowLaunch?
+    lifecycle.register(origin, workspace: first, launch: nil, updates: updates) { request = $0 }
+    lifecycle.newMarkdownDraft()
+    guard let request else { preconditionFailure("New Markdown Draft must request a scene") }
+    precondition(request.parentWindowNumber == origin.windowNumber)
+
+    let workspace = Workspace()
+    lifecycle.register(draftWindow, workspace: workspace, launch: request, updates: updates) { _ in }
+    guard let draft = workspace.untitledMarkdown else {
+        preconditionFailure("The new tab must contain an untitled editor instead of a welcome page")
+    }
+    precondition(!workspace.isEmpty && workspace.canSaveCurrentMarkdown && workspace.documentIdentity == nil)
+    let canCloseEmptyDraft = await workspace.confirmWindowClose()
+    precondition(canCloseEmptyDraft)
+
+    draftWindow.contentView = NSHostingView(rootView: ReaderWorkspaceWindow(
+        owner: workspace, split: workspace.split, updates: updates, lifecycle: lifecycle,
+        shortcutHints: ReaderShortcutHints(), windowIdentity: nil
+    ))
+    draftWindow.orderBack(nil)
+    draftWindow.displayIfNeeded()
+    for _ in 0..<20 {
+        if draftWindow.firstResponder is NSTextView { break }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+    guard let editor = draftWindow.firstResponder as? NSTextView else {
+        preconditionFailure("Opening an untitled tab must focus its Markdown editor")
+    }
+    editor.insertText("# First line", replacementRange: NSRange(location: NSNotFound, length: 0))
+    precondition(draft.contents.text == "# First line" && draftWindow.isDocumentEdited)
+    let close = Task { await workspace.confirmWindowClose() }
+    for _ in 0..<20 {
+        if draftWindow.attachedSheet != nil { break }
+        try? await Task.sleep(for: .milliseconds(25))
+    }
+    guard let alert = draftWindow.attachedSheet else {
+        preconditionFailure("Closing a draft with unsaved text must ask what to do")
+    }
+    draftWindow.endSheet(alert, returnCode: .alertSecondButtonReturn)
+    let didClose = await close.value
+    precondition(!didClose && draft.contents.text == "# First line")
+    precondition(!application.isActive)
+}
+#endif

@@ -18,8 +18,18 @@ final class FolderSession: ObservableObject {
     struct DiskComparison: Identifiable {
         let id = UUID()
         let file: String
-        let draft: String
-        let disk: String?
+        let draft: String?
+        let diskDraft: MarkdownDraft?
+        let baseline: String?
+        let isRendered: Bool
+        let canResolve: Bool
+        let requiresReview: Bool
+        var disk: String? { diskDraft?.text }
+    }
+
+    private enum SourceChange {
+        case savedInApp(ReaderSourceMonitor.Revision?)
+        case external
     }
 
     let root: URL
@@ -41,13 +51,20 @@ final class FolderSession: ObservableObject {
     @Published private(set) var markdownEditorIssue: String?
     @Published private(set) var hasDiskConflict = false
     @Published var diskComparison: DiskComparison?
+    @Published private(set) var recoverableDrafts: [MarkdownDraftRecovery.Candidate] = []
+    @Published private(set) var editorRevision = 0
+    private(set) var editorFocusAfterReload: Bool?
     @Published var issue: String?
     @Published var isOpeningBook = false
 
-    var onMarkdownSave: (() -> Void)?
+    var onMarkdownSaved: ((URL, ReaderSourceMonitor.Revision?) -> Void)?
     var onAutomaticSave: (() -> Void)?
     var hasUnsavedMarkdown: Bool { openChapters.contains { isChapterDirty($0.id) } }
     var hasActiveChanges: Bool { markdownDraft?.isDirty == true }
+    var canReloadChangedSource: Bool {
+        guard hasDiskConflict, !hasActiveChanges, !isComposingMarkdown, let file = selected?.id else { return false }
+        return snapshot?.fileURL(for: file) != nil
+    }
     private(set) var state: FolderResumeState
     private(set) var markdownDestination: ReadingPosition?
     var filePosition: FolderFilePosition? { selected.flatMap { state.positions[$0.id] } }
@@ -60,6 +77,9 @@ final class FolderSession: ObservableObject {
     private var autosaveTask: Task<Void, Never>?
     private var pendingAutosaveFile: String?
     private var pausedAutosaveFiles = Set<String>()
+    private var sourceRefreshTask: Task<Void, Never>?
+    private var pendingSourceRefresh: (file: String, change: SourceChange)?
+    private var renderedSource: MarkdownDraft?
     private var editorSynchronized = false
     private var caretSaveTask: Task<Void, Never>?
     private var approvedToClose = false
@@ -71,14 +91,15 @@ final class FolderSession: ObservableObject {
     private var headingEngine: DesktopExport?
     private var openingFile = false
 
-    init(root: URL, state: FolderResumeState?, executable: URL, recoveryStorage: URL? = nil, autosaveEnabled: Bool = true,
+    init(root: URL, state: FolderResumeState?, executable: URL, recoveryStorage: URL? = nil,
+         recoveryOwner: MarkdownDraftRecovery.Owner? = nil, autosaveEnabled: Bool = true,
          save: @escaping (FolderResumeState) -> Void) {
         self.root = root
         self.state = state ?? FolderResumeState()
         self.executable = executable
         self.save = save
         self.autosaveEnabled = autosaveEnabled
-        recovery = MarkdownDraftRecovery(root: root, storage: recoveryStorage)
+        recovery = MarkdownDraftRecovery(root: root, storage: recoveryStorage, owner: recoveryOwner)
     }
 
     func start(didScan: @escaping (FolderProjectSnapshot) -> Void) {
@@ -123,7 +144,10 @@ final class FolderSession: ObservableObject {
 
     func restoreFile() {
         if let selected {
-            if markdownDraft == nil, case .none = document { openFile(selected) }
+            if case .none = document, markdownDraft?.isDirty != true,
+               markdownDraft == nil || recovery.hasOwnDraft(selected.id) {
+                openFile(selected)
+            }
             return
         }
         guard let snapshot, let file = state.file else {
@@ -203,7 +227,8 @@ final class FolderSession: ObservableObject {
         do {
             let path = try MarkdownDraft.create(at: destination, in: root)
             issue = nil
-            onMarkdownSave?()
+            let source = destination.standardizedFileURL
+            onMarkdownSaved?(source, ReaderSourceMonitor.Revision.read(at: source))
             start { [weak self] snapshot in
                 guard let self else { return }
                 guard let file = snapshot.item(at: path) else {
@@ -244,6 +269,7 @@ final class FolderSession: ObservableObject {
         guard !isComposingMarkdown else { return }
         scheduleRecovery()
         scheduleAutosave()
+        refreshChangedSource()
     }
 
     func setAutosaveEnabled(_ enabled: Bool) {
@@ -281,13 +307,13 @@ final class FolderSession: ObservableObject {
     }
 
     @discardableResult
-    func saveMarkdown() -> Bool {
+    func saveMarkdown(replacing reviewed: MarkdownDraft? = nil) -> Bool {
         guard let file = selected?.id, var draft = markdownDraft, draft.isDirty else { return true }
         guard !isComposingMarkdown else { return false }
         stopAutosaveTimer()
         pendingAutosaveFile = nil
         do {
-            try saveDraft(&draft, at: file)
+            try saveDraft(&draft, at: file, replacing: reviewed)
             markdownDraft = draft
             pausedAutosaveFiles.remove(file)
             hasDiskConflict = false
@@ -305,30 +331,230 @@ final class FolderSession: ObservableObject {
         return false
     }
 
-    private func saveDraft(_ draft: inout MarkdownDraft, at file: String) throws {
+    private func saveDraft(_ draft: inout MarkdownDraft, at file: String, replacing reviewed: MarkdownDraft? = nil) throws {
         guard let snapshot, let url = snapshot.fileURL(for: file) else { throw MarkdownDraft.Issue.changedOnDisk }
-        try draft.save(to: url)
+        let revision = try draft.save(to: url, replacing: reviewed)
         pendingRecovery[file] = nil
         do { try recovery.remove(file) }
         catch { pendingRecovery[file] = draft }
         buildIndex(for: snapshot)
-        onMarkdownSave?()
+        onMarkdownSaved?(url, revision)
     }
 
     private func showDiskConflict() {
+        stopAutosaveTimer()
+        pendingAutosaveFile = nil
+        if let file = selected?.id { pausedAutosaveFiles.insert(file) }
         hasDiskConflict = true
-        markdownEditorIssue = words("The file on disk changed. Review both versions or save your draft as a copy.",
-                                    "磁盘上的文件已变动。可对照两个版本，或将草稿另存为副本。")
+        markdownEditorIssue = hasActiveChanges
+            ? words("The file on disk changed. Review both versions before choosing which one to keep.",
+                    "磁盘上的文件已变动。请先对照两个版本，再选择保留哪一个。")
+            : words("The file on disk changed. Review the changes or reload from disk.",
+                    "磁盘上的文件已变动。可以查看改动，或从磁盘重新载入。")
     }
 
     func compareDiskChanges() {
-        guard let file = selected?.id, let draft = markdownDraft else { return }
-        let url = snapshot?.fileURL(for: file)
+        guard let file = selected?.id else { return }
         Task { [weak self] in
-            let disk = await Task.detached { url.flatMap { try? MarkdownDraft(contentsOf: $0) }?.text }.value
-            guard let self, selected?.id == file, let current = markdownDraft, current.text == draft.text else { return }
-            diskComparison = DiskComparison(file: file, draft: draft.text, disk: disk)
+            guard let self, await synchronizeActiveEditor(), file == selected?.id else { return }
+            diskComparison = comparison(for: file, disk: readSource(file))
         }
+    }
+
+    func reloadChangedSource() {
+        guard canReloadChangedSource, let file = selected?.id else { return }
+        Task { [weak self] in
+            guard let self, await synchronizeActiveEditor(), let selected, selected.id == file,
+                  hasDiskConflict else { return }
+            if hasActiveChanges {
+                diskComparison = comparison(for: file, disk: readSource(file))
+            } else if markdownDirectory != nil {
+                openFile(selected, rendered: true)
+            } else if let disk = readSource(file) {
+                _ = reloadFromDisk(disk, file: file, discardDraft: false)
+            }
+        }
+    }
+
+    private func comparison(for file: String, disk: MarkdownDraft?, requiresReview: Bool = false) -> DiskComparison {
+        let current = markdownDraft ?? renderedSource
+        let isRendered = markdownDirectory != nil
+        return DiskComparison(file: file, draft: current?.text, diskDraft: disk,
+                              baseline: current?.savedVersion,
+                              isRendered: isRendered,
+                              canResolve: disk != nil || (isRendered && snapshot?.fileURL(for: file) != nil),
+                              requiresReview: requiresReview)
+    }
+
+    func resolveDiskChanges(_ comparison: DiskComparison, overwrite: Bool) async {
+        let file = comparison.file
+        guard diskComparison?.id == comparison.id, selected?.id == file,
+              await synchronizeActiveEditor(), diskComparison?.id == comparison.id,
+              let selected, selected.id == file else { return }
+        let disk = readSource(file)
+        if comparison.isRendered, !overwrite, markdownDraft == nil, markdownDirectory != nil {
+            guard let url = snapshot?.fileURL(for: file), FileManager.default.isReadableFile(atPath: url.path) else {
+                diskComparison = self.comparison(for: file, disk: disk, requiresReview: true)
+                return
+            }
+            if let disk, comparison.diskDraft?.hasSameRevision(as: disk) != true {
+                diskComparison = self.comparison(for: file, disk: disk, requiresReview: true)
+                return
+            }
+            diskComparison = nil
+            openFile(selected, rendered: true)
+            return
+        }
+        guard let current = markdownDraft, let comparedDraft = comparison.draft else { return }
+        guard let reviewed = comparison.diskDraft, let disk, reviewed.hasSameRevision(as: disk),
+              current.text.utf8.elementsEqual(comparedDraft.utf8) else {
+            diskComparison = self.comparison(for: file, disk: disk, requiresReview: true)
+            return
+        }
+        if overwrite {
+            guard current.isDirty, saveMarkdown(replacing: reviewed) else {
+                diskComparison = self.comparison(for: file, disk: readSource(file), requiresReview: true)
+                return
+            }
+        } else if !reloadFromDisk(disk, file: file, discardDraft: current.isDirty) {
+            return
+        }
+        diskComparison = nil
+    }
+
+    func sourceDidSave(_ source: URL, revision: ReaderSourceMonitor.Revision?) {
+        sourceChanged(source, change: .savedInApp(revision))
+    }
+
+    func fileDidChangeExternally(_ source: URL) {
+        sourceChanged(source, change: .external)
+    }
+
+    private func sourceChanged(_ source: URL, change: SourceChange) {
+        guard let snapshot, let file = snapshot.relativePath(of: source) ??
+            snapshot.relativePath(of: source.resolvingSymlinksInPath()) else { return }
+        if snapshot.item(at: file) == nil {
+            // A Markdown file created in another tab also belongs in this project's index.
+            start { _ in }
+        } else {
+            refreshIndex()
+        }
+        guard selected?.id == file, selected?.kind == .markdown else { return }
+        pendingSourceRefresh = (file, change)
+        stopAutosaveTimer()
+        refreshChangedSource()
+    }
+
+    private func refreshChangedSource() {
+        guard let pending = pendingSourceRefresh, selected?.id == pending.file,
+              !openingFile, !isComposingMarkdown, sourceRefreshTask == nil else { return }
+        pendingSourceRefresh = nil
+        sourceRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            let synchronized = await synchronizeActiveEditor()
+            sourceRefreshTask = nil
+            guard synchronized, !openingFile, selected?.id == pending.file else {
+                guard !Task.isCancelled else { return }
+                if selected?.id == pending.file {
+                    if pendingSourceRefresh == nil { pendingSourceRefresh = pending }
+                    reportUnsynchronizedEditor()
+                } else {
+                    refreshChangedSource()
+                }
+                return
+            }
+            let current = pendingSourceRefresh ?? pending
+            pendingSourceRefresh = nil
+            reconcileSourceChange(current.change, file: current.file)
+            scheduleAutosave()
+        }
+    }
+
+    private func reconcileSourceChange(_ change: SourceChange, file: String) {
+        let disk = readSource(file)
+        let savedInApp: Bool
+        switch change {
+        case .savedInApp(let revision):
+            let current = snapshot?.fileURL(for: file).flatMap(ReaderSourceMonitor.Revision.read(at:))
+            savedInApp = revision != nil && current == revision
+        case .external:
+            savedInApp = false
+        }
+        if let draft = markdownDraft {
+            if let disk, draft.hasSameRevision(as: disk) { return }
+            if let disk, savedInApp, !draft.isDirty || draft.matchesDisk(disk) {
+                _ = reloadFromDisk(disk, file: file, discardDraft: draft.isDirty)
+            } else {
+                showDiskConflict()
+            }
+        } else if let selected, markdownDirectory != nil {
+            if let disk, renderedSource?.hasSameRevision(as: disk) == true { return }
+            if savedInApp { openFile(selected, rendered: true) }
+            else { showDiskConflict() }
+        }
+    }
+
+    private func readSource(_ file: String) -> MarkdownDraft? {
+        guard let url = snapshot?.fileURL(for: file) else { return nil }
+        return try? MarkdownDraft(contentsOf: url)
+    }
+
+    private func reloadFromDisk(_ disk: MarkdownDraft, file: String, discardDraft: Bool) -> Bool {
+        if discardDraft {
+            do {
+                try recovery.remove(file)
+            } catch {
+                markdownEditorIssue = words("Couldn’t remove the recovery draft. Save the file or try again.",
+                                            "无法移除恢复草稿。请先保存文件或重试。")
+                return false
+            }
+            pendingRecovery[file] = nil
+        }
+        pausedAutosaveFiles.remove(file)
+        hasDiskConflict = false
+        markdownEditorIssue = nil
+        replaceEditorDraft(disk)
+        refreshRecoverableDrafts()
+        return true
+    }
+
+    private func replaceEditorDraft(_ draft: MarkdownDraft) {
+        editorFocusAfterReload = usesNativeMarkdownEditor ? sourceActions.hasKeyboardFocus : liveActions.hasKeyboardFocus
+        cancelHeadingLookup()
+        searchRequest = nil
+        usesNativeMarkdownEditor = usesNativeMarkdownEditor || !draft.supportsLivePreview
+        showsMarkdownSource = usesNativeMarkdownEditor || showsMarkdownSource
+        markdownDraft = draft
+        editorRevision &+= 1
+    }
+
+    func refreshRecoverableDrafts() {
+        recoverableDrafts = selected.map { recovery.availableDrafts(for: $0.id) } ?? []
+        refreshChangedSource()
+    }
+
+    func recoverDraft(_ candidate: MarkdownDraftRecovery.Candidate) async {
+        guard let file = selected?.id, await synchronizeActiveEditor(), selected?.id == file,
+              let current = markdownDraft, !current.isDirty else { return }
+        guard let recovered = recovery.load(file, recovering: candidate) else {
+            refreshRecoverableDrafts()
+            return
+        }
+        let disk = readSource(file)
+        if let disk, recovered.matchesDisk(disk) {
+            _ = reloadFromDisk(disk, file: file, discardDraft: true)
+            return
+        }
+        replaceEditorDraft(recovered)
+        if let disk, recovered.hasSameRevision(as: disk) {
+            // Give the user a chance to review the chosen draft before writing it.
+            pausedAutosaveFiles.insert(file)
+            markdownEditorIssue = words("Recovered your unsaved draft. Save it after reviewing.",
+                                        "已恢复未保存的草稿。请查看后手动保存。")
+        } else {
+            showDiskConflict()
+        }
+        refreshRecoverableDrafts()
     }
 
     func saveDraftCopy() {
@@ -360,6 +586,9 @@ final class FolderSession: ObservableObject {
         let file = selected?.id
         if markdownDraft != nil, !usesNativeMarkdownEditor, !(await liveActions.synchronize()) { return false }
         guard !Task.isCancelled, selected?.id == file, !isComposingMarkdown else { return false }
+        if usesNativeMarkdownEditor, let file, let scroll = sourceActions.scrollFraction {
+            rememberLiveScroll(scroll, for: file)
+        }
         editorSynchronized = true
         return true
     }
@@ -376,7 +605,7 @@ final class FolderSession: ObservableObject {
     func isChapterDirty(_ file: String) -> Bool {
         if selected?.id == file, let draft = markdownDraft { return draft.isDirty }
         if let parked = parkedDrafts[file] { return parked.draft?.isDirty == true }
-        return recovery.contains(file)
+        return recovery.hasOwnDraft(file)
     }
 
     func closeChapter(_ chapter: FolderProjectItem) async {
@@ -484,6 +713,7 @@ final class FolderSession: ObservableObject {
         stopAutosaveTimer()
         pendingAutosaveFile = nil
         guard autosaveEnabled, !isComposingMarkdown, !hasDiskConflict, !approvedToClose,
+              pendingSourceRefresh == nil, sourceRefreshTask == nil,
               let file = selected?.id, hasActiveChanges, !pausedAutosaveFiles.contains(file) else { return }
         pendingAutosaveFile = file
         autosaveTask = Task { [weak self] in
@@ -502,6 +732,7 @@ final class FolderSession: ObservableObject {
     // editor has no pending WebKit edits to collect.
     private func saveAutomatically() -> Bool {
         guard autosaveEnabled, !approvedToClose, let file = selected?.id,
+              pendingSourceRefresh == nil, sourceRefreshTask == nil,
               pendingAutosaveFile == file, !pausedAutosaveFiles.contains(file), !hasDiskConflict else { return true }
         guard !isComposingMarkdown, editorSynchronized || usesNativeMarkdownEditor || !liveActions.hasAttachedEditor else { return false }
         let didChange = hasActiveChanges
@@ -559,6 +790,10 @@ final class FolderSession: ObservableObject {
     private func clearEditor() {
         stopAutosaveTimer()
         pendingAutosaveFile = nil
+        pendingSourceRefresh = nil
+        editorFocusAfterReload = nil
+        recoverableDrafts = []
+        renderedSource = nil
         editorSynchronized = false
         markdownDraft = nil
         showsMarkdownSource = false
@@ -581,14 +816,16 @@ final class FolderSession: ObservableObject {
                   rendered: Bool = false, sourceMode: Bool? = nil, editTarget: ReaderEditTarget? = nil) -> Bool {
         guard !isComposingMarkdown else { return false }
         let url = snapshot?.fileURL(for: item.relativePath)
-        let hasDraft = item.kind == .markdown && !rendered && isChapterDirty(item.id)
+        let hasDraft = item.kind == .markdown && !rendered &&
+            (isChapterDirty(item.id) || (url == nil && recovery.contains(item.id)))
         guard item.kind != .folder, !editing || item.kind == .markdown, url != nil || hasDraft else {
             issue = words("This file is no longer available.", "此文件已不可用。")
             return false
         }
         let target = heading.map { ReadingPosition(chapter: "index.html", anchor: $0, offset: 1) }
         let search = hit.map { FolderSearchRequest(hit: $0) }
-        if selected?.id == item.id, let draft = markdownDraft, !rendered {
+        if selected?.id == item.id, let draft = markdownDraft, !rendered,
+           draft.isDirty || !recovery.hasOwnDraft(item.id) {
             if let sourceMode { showsMarkdownSource = usesNativeMarkdownEditor || sourceMode }
             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
             return true
@@ -618,7 +855,12 @@ final class FolderSession: ObservableObject {
         openingFile = true
         fileTask = Task { [weak self] in
             guard let self else { return }
-            defer { if !Task.isCancelled { openingFile = false } }
+            defer {
+                if !Task.isCancelled {
+                    openingFile = false
+                    refreshChangedSource()
+                }
+            }
             guard await synchronizeActiveEditor() else { reportUnsynchronizedEditor(); return }
             if renderedBefore != nil { await checkpoint() }
             guard !Task.isCancelled, !isComposingMarkdown else { return }
@@ -637,17 +879,19 @@ final class FolderSession: ObservableObject {
                     if !rendered {
                         let previous = parkedDrafts[item.id]
                         let loader = Task.detached(priority: .userInitiated) {
-                            let recovered = previous == nil ? recovery.load(item.id) : previous?.draft
+                            let recovered = previous?.draft ?? (previous == nil ? recovery.load(item.id) : recovery.loadOwn(item.id))
+                            let restored = previous?.draft == nil && recovered != nil
                             do {
                                 guard let url else { throw MarkdownDraft.Issue.changedOnDisk }
                                 let disk = try MarkdownDraft(contentsOf: url)
                                 if let recovered, !recovered.matchesDisk(disk) {
-                                    return (draft: recovered, conflict: !recovered.hasSameRevision(as: disk), restored: previous == nil)
+                                    return (draft: recovered, conflict: !recovered.hasSameRevision(as: disk), restored: restored,
+                                            alreadySaved: false)
                                 }
-                                return (draft: disk, conflict: false, restored: false)
+                                return (draft: disk, conflict: false, restored: false, alreadySaved: recovered != nil)
                             } catch {
                                 guard let recovered else { throw error }
-                                return (draft: recovered, conflict: true, restored: previous == nil)
+                                return (draft: recovered, conflict: true, restored: restored, alreadySaved: false)
                             }
                         }
                         let result = await withTaskCancellationHandler { await loader.result } onCancel: { loader.cancel() }
@@ -660,7 +904,7 @@ final class FolderSession: ObservableObject {
                             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
                             document = .none
                             parkedDrafts[item.id] = nil
-                            if !draft.isDirty, recovery.contains(item.id) { try? recovery.remove(item.id) }
+                            if recovered.alreadySaved { try? recovery.remove(item.id) }
                             markdownDraft = draft
                             if !openChapters.contains(where: { $0.id == item.id }) {
                                 openChapters.append(item)
@@ -674,13 +918,16 @@ final class FolderSession: ObservableObject {
                             else if recovered.restored {
                                 markdownEditorIssue = words("Recovered your unsaved draft.", "已恢复未保存的草稿。")
                             }
+                            refreshRecoverableDrafts()
                             return
                         case .failure(let error):
                             markdownEditorIssue = markdownOpenError(error)
                         }
                     }
+                    let source = readSource(item.id)
                     let preview = try await engine.makeFilePreview(project: project, file: item.relativePath)
                     if Task.isCancelled { removePreview(preview); return }
+                    renderedSource = source
                     document = .markdown(preview)
                 case .text, .table:
                     guard let url else { throw CocoaError(.fileNoSuchFile) }
@@ -810,6 +1057,7 @@ final class FolderSession: ObservableObject {
     func close() {
         stopAutosaveTimer()
         _ = saveAutomatically()
+        sourceRefreshTask?.cancel()
         flushRecovery()
         caretSaveTask?.cancel()
         save(state)

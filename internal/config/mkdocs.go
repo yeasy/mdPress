@@ -48,26 +48,35 @@ func discoverMkDocs(ctx context.Context, dir string) (*BookConfig, error) {
 	return nil, nil
 }
 
-func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, error) {
-	var spec struct {
-		Title       string    `yaml:"site_name"`
-		Author      string    `yaml:"site_author"`
-		Description string    `yaml:"site_description"`
-		Copyright   string    `yaml:"copyright"`
-		DocsDir     string    `yaml:"docs_dir"`
-		Nav         yaml.Node `yaml:"nav"`
-		Inherit     yaml.Node `yaml:"INHERIT"`
-		Exclude     yaml.Node `yaml:"exclude_docs"`
-		Drafts      yaml.Node `yaml:"draft_docs"`
+type mkDocsSpec struct {
+	Title       string    `yaml:"site_name"`
+	Author      string    `yaml:"site_author"`
+	Description string    `yaml:"site_description"`
+	Copyright   string    `yaml:"copyright"`
+	DocsDir     string    `yaml:"docs_dir"`
+	Nav         yaml.Node `yaml:"nav"`
+	Inherit     yaml.Node `yaml:"INHERIT"`
+	Exclude     yaml.Node `yaml:"exclude_docs"`
+	Drafts      yaml.Node `yaml:"draft_docs"`
+}
+
+func (spec mkDocsSpec) validateNavigation() error {
+	if spec.Inherit.Kind != 0 {
+		return errors.New("inherited MkDocs navigation requires an explicit outline")
 	}
+	if spec.Exclude.Kind != 0 || spec.Drafts.Kind != 0 {
+		return errors.New("exclude_docs and draft_docs require an explicit publication outline")
+	}
+	return nil
+}
+
+func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, error) {
+	var spec mkDocsSpec
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		return nil, err
 	}
-	if spec.Inherit.Kind != 0 {
-		return nil, errors.New("inherited MkDocs navigation requires an explicit outline")
-	}
-	if spec.Exclude.Kind != 0 || spec.Drafts.Kind != 0 {
-		return nil, errors.New("exclude_docs and draft_docs require an explicit publication outline")
+	if err := spec.validateNavigation(); err != nil {
+		return nil, err
 	}
 	root, err := localContentPath(dir, spec.DocsDir, "docs")
 	if err != nil {
@@ -92,7 +101,7 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 		if err := appendMkDocsNav(cfg, &spec.Nav, "", &previousGroup, nil); err != nil {
 			return nil, err
 		}
-		cfg.Book.Language = detectContentLanguage(sampleChapterText(root, cfg.Chapters))
+		cfg.Book.Language = DetectContentLanguage(sampleChapterText(root, cfg.Chapters))
 		cfg.detectAuxFiles()
 	}
 	seen := make(map[string]bool, len(cfg.Chapters))
@@ -122,6 +131,10 @@ func loadMkDocs(ctx context.Context, dir string, data []byte) (*BookConfig, erro
 // Section labels have no source page in MkDocs. Keep the full group path on
 // the first page after a transition, using mdPress's existing section labels.
 func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup *string, visit func(*yaml.Node, int, string)) error {
+	return readMkDocsNav(cfg, nav, group, previousGroup, visit, false)
+}
+
+func readMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGroup *string, visit func(*yaml.Node, int, string), outlineOnly bool) error {
 	if nav.Kind != yaml.SequenceNode || len(nav.Content) == 0 {
 		return fmt.Errorf("expected a nonempty page list at line %d", nav.Line)
 	}
@@ -135,7 +148,7 @@ func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGrou
 			if group != "" {
 				label = group + " / " + title
 			}
-			if err := appendMkDocsNav(cfg, item, label, previousGroup, visit); err != nil {
+			if err := readMkDocsNav(cfg, item, label, previousGroup, visit, outlineOnly); err != nil {
 				return err
 			}
 			continue
@@ -144,18 +157,23 @@ func appendMkDocsNav(cfg *BookConfig, nav *yaml.Node, group string, previousGrou
 			return fmt.Errorf("nav entry at line %d must refer to a local .md page", item.Line)
 		}
 		file := filepath.Clean(filepath.FromSlash(item.Value))
-		full, err := utils.SafeJoin(cfg.baseDir, file)
-		if err != nil || !filepath.IsLocal(file) {
+		if !filepath.IsLocal(file) {
 			return fmt.Errorf("nav path %q must stay inside docs_dir", item.Value)
 		}
-		info, err := os.Stat(full)
-		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("nav page %q is missing or unreadable", item.Value)
-		}
-		if title == "" {
-			title = utils.ExtractTitleFromFile(full)
+		if !outlineOnly {
+			full, err := utils.SafeJoin(cfg.baseDir, file)
+			if err != nil {
+				return fmt.Errorf("nav path %q must stay inside docs_dir", item.Value)
+			}
+			info, err := os.Stat(full)
+			if err != nil || !info.Mode().IsRegular() {
+				return fmt.Errorf("nav page %q is missing or unreadable", item.Value)
+			}
 			if title == "" {
-				title = fileNameToTitle(file)
+				title = utils.ExtractTitleFromFile(full)
+				if title == "" {
+					title = fileNameToTitle(file)
+				}
 			}
 		}
 		ch := ChapterDef{Title: title, File: filepath.ToSlash(file)}

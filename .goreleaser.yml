@@ -65,6 +65,7 @@ checksum:
   algorithm: sha256
   extra_files:
     - glob: _output/mdpress-user-manual.zip
+    - glob: _output/mdPress-macOS-*.zip
 
 # An unsigned checksums.txt was the only trust anchor for both the documented
 # `sha256sum -c` recipe and `mdpress upgrade`: anyone able to replace an asset
@@ -137,6 +138,7 @@ release:
     name: mdpress
   extra_files:
     - glob: _output/mdpress-user-manual.zip
+    - glob: _output/mdPress-macOS-*.zip
   draft: false
   prerelease: auto
   replace_existing_artifacts: true

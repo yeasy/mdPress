@@ -34,6 +34,10 @@ struct ReaderInlineEditRequest {
 
 @MainActor
 final class ReaderInlineEditSession {
+    enum SavedSourceChange: Equatable {
+        case unchanged, reload, conflict
+    }
+
     enum Issue: LocalizedError {
         case unavailable, changed, existingDraft, invalidText, couldNotSave
 
@@ -76,23 +80,33 @@ final class ReaderInlineEditSession {
     let root: URL
     private var snapshot: FolderProjectSnapshot
     private let recovery: MarkdownDraftRecovery
-    private let didSave: (String) -> Void
+    private let didSave: (String, ReaderSourceMonitor.Revision?) -> Void
+    private let didDetectDiskChange: (String) -> Void
+    private let didRequestReload: (String) -> Void
     private let didFinish: () -> Void
     private var active: Active?
     private var chapters: [String: Chapter] = [:]
     private(set) var autosaveEnabled: Bool
+    private(set) var hasDiskConflict = false
+    private(set) var comparedDiskRevision: MarkdownDraft?
 
     init(root: URL, snapshot: FolderProjectSnapshot, autosaveEnabled: Bool, storage: URL? = nil,
-         didFinish: @escaping () -> Void = {}, didSave: @escaping (String) -> Void) {
+         recoveryOwner: MarkdownDraftRecovery.Owner? = nil,
+         didDetectDiskChange: @escaping (String) -> Void = { _ in },
+         didRequestReload: @escaping (String) -> Void = { _ in },
+         didFinish: @escaping () -> Void = {}, didSave: @escaping (String, ReaderSourceMonitor.Revision?) -> Void) {
         self.root = root
         self.snapshot = snapshot
         self.autosaveEnabled = autosaveEnabled
-        self.recovery = MarkdownDraftRecovery(root: root, storage: storage)
+        self.recovery = MarkdownDraftRecovery(root: root, storage: storage, owner: recoveryOwner)
         self.didSave = didSave
+        self.didDetectDiskChange = didDetectDiskChange
+        self.didRequestReload = didRequestReload
         self.didFinish = didFinish
     }
 
     var token: String? { active?.request.token }
+    var activeSource: String? { active?.request.source }
     var hasPending: Bool { active?.draft.isDirty == true }
 
     func updateSnapshot(_ snapshot: FolderProjectSnapshot) {
@@ -154,15 +168,36 @@ final class ReaderInlineEditSession {
         }
     }
 
-    func save() throws {
+    func sourceDidChange(_ source: String) throws -> SavedSourceChange {
+        guard let edit = active, edit.request.source == source else { return .unchanged }
+        let disk = readDisk(source)
+        if let disk, edit.draft.hasSameRevision(as: disk) {
+            clearDiskConflict()
+            return .unchanged
+        }
+        guard edit.draft.isDirty else { return .reload }
+        recordDiskConflict(disk)
+        try protectDraft()
+        return .conflict
+    }
+
+    func save(overwriting revision: MarkdownDraft? = nil) throws {
         guard var edit = active, edit.draft.isDirty else { return }
+        if hasDiskConflict, revision == nil { throw Issue.changed }
+        let savedRevision: ReaderSourceMonitor.Revision?
         do {
             try protectDraft()
             guard let file = sourceURL(edit.request.source) else { throw Issue.changed }
-            try edit.draft.save(to: file)
+            savedRevision = try edit.draft.save(to: file, replacing: revision)
         } catch MarkdownDraft.Issue.changedOnDisk {
+            recordDiskConflict(readDisk(edit.request.source))
+            didDetectDiskChange(edit.request.source)
             throw Issue.changed
         } catch let issue as Issue {
+            if case .changed = issue {
+                recordDiskConflict(readDisk(edit.request.source))
+                didDetectDiskChange(edit.request.source)
+            }
             throw issue
         } catch {
             throw Issue.couldNotSave
@@ -173,16 +208,33 @@ final class ReaderInlineEditSession {
         chapter.patches[edit.request.marker] = Patch(range: edit.request.range, length: edit.markdown.utf16.count)
         chapters[edit.request.source] = chapter
         active = edit
+        clearDiskConflict()
         try? recovery.remove(edit.request.source)
-        didSave(edit.request.source)
+        didSave(edit.request.source, savedRevision)
     }
 
-    func close(keepingDraft: Bool) throws {
+    func close(keepingDraft: Bool, reloading: Bool = false) throws {
         guard let edit = active else { return }
         if keepingDraft { try protectDraft() }
         else { try recovery.remove(edit.request.source) }
         active = nil
+        clearDiskConflict()
+        if reloading { didRequestReload(edit.request.source) }
         didFinish()
+    }
+
+    private func readDisk(_ source: String) -> MarkdownDraft? {
+        sourceURL(source).flatMap { try? MarkdownDraft(contentsOf: $0) }
+    }
+
+    private func recordDiskConflict(_ disk: MarkdownDraft?) {
+        hasDiskConflict = true
+        comparedDiskRevision = disk
+    }
+
+    private func clearDiskConflict() {
+        hasDiskConflict = false
+        comparedDiskRevision = nil
     }
 
     private func sourceURL(_ source: String) -> URL? {

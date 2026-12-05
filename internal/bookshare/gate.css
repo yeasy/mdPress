@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: #162125;
+  background: #f4f7f6;
+}
+
+body {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  box-sizing: border-box;
+  place-items: center;
+  margin: 0;
+  padding: 1.25rem;
+}
+
+.share-card {
+  max-width: 24rem;
+  padding: clamp(1.5rem, 6vw, 2.5rem);
+  background: #fff;
+  border: 1px solid #d5dfdd;
+  border-radius: 1rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(1.55rem, 7vw, 2rem);
+  line-height: 1.2;
+}
+
+p {
+  margin: .85rem 0 1.4rem;
+}
+
+button {
+  min-height: 2.75rem;
+  padding: .55rem 1.05rem;
+  color: #fff;
+  background: #196657;
+  border: 0;
+  border-radius: .5rem;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    background: #141d1c;
+    color: #e8f1ee;
+  }
+  .share-card {
+    background: #1b2826;
+    border-color: #3f5551;
+  }
+  button {
+    background: #9bdbca;
+    color: #102d27;
+  }
+}

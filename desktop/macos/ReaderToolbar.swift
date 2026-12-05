@@ -22,7 +22,8 @@ struct ReaderToolbar: NSViewRepresentable {
 
     final class Anchor: NSView, NSToolbarDelegate {
         var configuration: ReaderToolbar
-        private let toolbar = NSToolbar(identifier: "mdPress.reader.toolbar")
+        // Native tabs can show different controls, including the split action.
+        private let toolbar = NSToolbar(identifier: .init("mdPress.reader.toolbar.\(UUID().uuidString)"))
 
         init(configuration: ReaderToolbar) {
             self.configuration = configuration
@@ -97,4 +98,5 @@ extension NSToolbarItem.Identifier {
     static let sidebar = Self("mdPress.reader.sidebar")
     static let find = Self("mdPress.reader.find")
     static let back = Self("mdPress.reader.back")
+    static let exitSplit = Self("mdPress.reader.exitSplit")
 }

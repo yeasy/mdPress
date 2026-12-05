@@ -10,11 +10,27 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 
 The app opens new books and documents in tabs in the same window. Books open with **Contents** on the left. Select **Project Files** at the top of the sidebar to see drafts and other files on disk while keeping your place. Use **On This Page** to jump between headings, and **Settings → Reading** to adjust the font, size, and line spacing. You can also open PDF, EPUB, plain text, and local HTML to read alongside a manuscript.
 
+Double-click an empty part of the tab bar, or choose **File → New Markdown Draft**, to start typing in an untitled Markdown tab. The first save (⌘S) asks where to put the file. Closing a draft with unsaved text asks whether to save it. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
+
+Hold ⌘ by itself briefly to see shortcuts available in the current window. Release ⌘ to hide them. Choose **Help → Keyboard Shortcuts** to see the list any time.
+
+Click the red close button or press ⌘W to close the window or tab. mdPress keeps running after you close the last window. Click its Dock icon to open a new window, or press ⌘Q to quit.
+
+Right-click a document tab and choose **Duplicate Tab** to open the same file in another tab. The two tabs keep separate drafts. After you save in one tab, the other reloads in place if it has no unsaved changes.
+
+On a wide window, right-click a document tab at the top of the window and choose **Open Side by Side on Right**. Scroll either document independently, drag the divider to adjust the widths, and use **Exit Split View** in the toolbar to return to a single pane. Both tabs keep their reading positions.
+
+In **Settings → General → Startup**, choose whether to reopen the last document, open a blank tab, or ask on startup. After mdPress installs an update and restarts, it reopens the document you were working on at its saved position. Opening a file from Finder still opens that file.
+
 ## Edit and save a chapter
 
-Click a sentence in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
+Click the text in an editable book or Markdown file to edit it in place. The text keeps its reading typography and reveals Markdown syntax around the caret. In the book, press ⌘Return or click another paragraph to finish the current edit. With automatic saving on, clicking a page margin or the blank area after a short line saves and closes the inline editor. In a Markdown file, use ⌘E to switch between Live Edit and Source. Use **Reveal Current File** in the sidebar to locate the chapter among the project files.
 
-Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter. If the file changes on disk while you are editing, compare the versions or save your draft as a new file. Use **File → Reload Manuscript** (⌘R) to refresh files changed in another app.
+The Markdown editor uses a wider text column on wide screens. In a file with headings, **Outline** opens on the right. Drag its header to move it as close as the text column, or drag the lower-left handle to change its width and height. Long outlines open taller by default. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline that you can also resize.
+
+Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter.
+
+If another app changes the file you're viewing, mdPress offers to reload it. Choose **View Changes** or **Compare Versions** to review changes to a text file. If your Markdown tab has an unsaved draft, automatic saving pauses. Reloading discards that tab's draft. Overwriting replaces the saved file with the draft and asks again if the file changed after you reviewed it. You can also save the draft as a new file.
 
 ## Export a copy
 
@@ -26,6 +42,12 @@ Markdown saves to the original file shortly after you stop typing. To change thi
 To check the whole project in advance, open **File → Publish Check**. Use **Organize Project** to review and add a draft that is missing from the outline. To rename a Markdown file, choose **Move or Rename** from its context menu and review the affected links before applying the change.
 
 **File → Publish with GitHub Pages…** lets you review the repository, deployment branch, sources, and proposed workflow before writing it locally. Commit and push the reviewed files, then choose GitHub Actions in Pages settings. Deployment is manual by default. Whole-book workflows skip the app's working notes folders. To publish a working note on its own, open it and select it as the source in the wizard.
+
+## Share a book on your local network
+
+Open a manuscript with an explicit chapter list and choose **File → Publishing → Share on Local Network…**. Start sharing and copy the link for readers on your trusted local network. The link shows a read-only copy of the saved chapters. The defaults are five simultaneous visitors and two hours.
+
+The book window shows the visitor count while sharing is on. A visitor's place is released when their last reading page closes, or after one minute in the background. Choose **Stop Sharing** to end access immediately. Closing the book, quitting mdPress, changing networks, or reaching the time limit also ends the share.
 
 ## Find a passage or take notes
 

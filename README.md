@@ -14,13 +14,14 @@ Use the Mac app to read and edit a book in place, or build a searchable website,
 
 ## Use the Mac app
 
-On macOS 13 or later, install the desktop app with Homebrew 7 or later and the Xcode Command Line Tools.
+On macOS 13 or later, download the universal Mac ZIP from [Releases](https://github.com/yeasy/mdPress/releases/latest) or install the prebuilt app with Homebrew 7 or later.
 
 ```sh
 brew install --cask yeasy/tap/mdpress-desktop
 ```
 
 Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal.
+[First launch and upgrades from the older Homebrew package](docs/manual/en/getting-started/installation.md#macos-desktop-app)
 
 1. **Open a book.** Choose **File → Create from Sample…** or press ⌘O to open a Markdown file or book folder. Other documents open as tabs in the same window.
 2. **Read and edit in place.** Open the table of contents to jump to a section. Click text in your own Markdown to edit it. Changes are saved automatically by default.
@@ -81,7 +82,7 @@ Use the CLI for batch builds and automated publishing on macOS, Windows, or Linu
 Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
 
 ```bash
-VERSION=0.16.3
+VERSION=0.17.10
 BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
 
 curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"

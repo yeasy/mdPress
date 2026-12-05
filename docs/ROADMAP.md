@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-02
+> Updated: 2026-12-03
 > Maintainer: mdPress product team
 
 ---
@@ -63,6 +63,15 @@ v0.13.0 ████████████████████████
 v0.14.0 ██████████████████████████████████████████ released (2026-12-01)
 v0.15.0 ██████████████████████████████████████████ released (2026-12-02)
 v0.16.1 ██████████████████████████████████████████ released (2026-12-02)
+v0.16.10 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.3 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.4 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.5 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.6 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.7 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.8 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.9 ██████████████████████████████████████████ released (2026-12-03)
+v0.17.10 █████████████████████████████████████████ released (2026-12-04)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1278,6 +1287,78 @@ A whole-tree audit fixed 110 commits' worth of reproduced bugs across every outp
 Mermaid diagrams are now rendered at build time to inline SVG in every format, using the Chrome mdPress already drives for PDFs, so a published book needs no CDN for diagrams and the ePub shows them instead of their source. Every ePub passes epubcheck, the validator bookstores run on upload: obsolete presentational HTML becomes CSS, unpackageable remote content becomes links, and links never point at missing anchors. CI runs a pinned epubcheck over a fixture book and both manuals. `validate` and the build now agree on what they report.
 
 ---
+
+## v0.17.7 — Resizable Markdown outline
+
+Long outlines use more of the window height. Drag the lower-left handle to change the width and height.
+
+---
+
+## v0.17.8 — Markdown outline on wide screens
+
+Move or widen the outline up to the text column on wide Mac windows.
+
+---
+
+## v0.17.9 — One-click Mac updates
+
+Click Update and Restart once to install the Homebrew update and reopen mdPress.
+
+## v0.17.10 — Untitled drafts and shortcut hints on Mac
+
+Double-click empty space in the tab bar to start writing a Markdown draft. Hold ⌘ to see shortcuts available in the current window.
+
+## v0.17.6 — Mac window closing
+
+Closing the last window leaves mdPress running. Reopen from the Dock or open a document from Finder.
+
+## v0.17.5 — Wider Mac editor and stable outline dragging
+
+The Markdown editor uses more room on wide displays, and the floating outline stays where it is dropped.
+
+## v0.17.4 — Startup preferences and update restart
+
+Choose what opens when mdPress starts. After installing an update, mdPress returns to the document you were working on.
+
+## v0.17.3 — Duplicate document tabs and review file changes
+
+Open the same source in two tabs with separate drafts. Unedited tabs refresh after an in-app save. Review changes from another editor and choose whether to reload or keep your draft.
+
+## v0.17.1 — Inline editing and update confirmation
+
+Save and exit inline edits by clicking a page margin or a blank line ending. See macOS launch approval instructions before restarting a prebuilt update that may need them.
+
+## v0.17.0 — Read-only sharing on a local network
+
+Share a saved book from the Mac app using an expiring link with a visitor limit. The book window shows the visitor count and lets you stop sharing at any time.
+
+## v0.16.10 — Mac tab bar gestures
+
+Double-click an empty part of the tab bar to start an untitled Markdown draft. Use the tab context menu to open, close, or move tabs.
+
+## v0.16.9 — Side-by-side document tabs
+
+Open another document tab on the right in a wide window. Each reader keeps its own scroll position, and dragging the divider changes the space each document uses.
+
+## v0.16.8 — Prebuilt Mac desktop app
+
+Homebrew installs the universal desktop ZIP. The ZIP also supports direct installation on Apple Silicon and Intel Macs.
+
+## v0.16.7 — Update and restart from the Mac app
+
+Start a Homebrew update from the app and keep working while it builds. mdPress checks for unsaved edits before reopening the new version.
+
+## v0.16.6 — Copy the macOS upgrade command
+
+The update notice places a copy icon next to the Homebrew command and confirms a successful copy in place.
+
+## v0.16.5 — A movable outline with fewer controls
+
+Drag the outline anywhere in the editor’s right margin. The panel stays where you leave it while you navigate.
+
+## v0.16.4 — A floating Markdown outline
+
+Navigate a Markdown file from a small panel at the right of the editor. Drag the outline to a comfortable position, or pin it to keep it open while navigating.
 
 ## v0.16.3 — A stable sidebar for reading and project files
 

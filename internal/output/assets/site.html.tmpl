@@ -16,18 +16,18 @@
 {{if .Author}}<meta name="author" content="{{.Author}}">{{end}}
 <title>{{.HeadTitle}}</title>
 {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
-{{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='75' font-size='75' font-weight='bold' fill='%234285f4'>📚</text></svg>">{{end}}
+{{if .FaviconHref}}<link rel="icon" href="{{.FaviconHref}}">{{else if not .ReadingShare}}<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='75' font-size='75' font-weight='bold' fill='%234285f4'>📚</text></svg>">{{end}}
 {{if .SitemapLink}}<link rel="sitemap" type="application/xml" href="{{.SitemapLink}}">{{end}}
 <link rel="stylesheet" href="{{.StylesheetLink}}">
 {{if .KaTeXStylesheet}}<link rel="stylesheet" href="{{.KaTeXStylesheet}}">{{end}}
-<script>
+{{if not .ReadingShare}}<script>
 /* Prevent flash of wrong theme. Dark mode is data-theme="dark" on <html>;
    the "dark" class is a deprecated alias kept for custom CSS written
    against html.dark. */
 (function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
-</script>
+</script>{{end}}
 </head>
-<body{{if .ReadingPreview}} data-reading-preview{{end}}{{if .ReadingFile}} data-reading-file{{end}}>
+<body{{if .ReadingShare}} data-reading-share{{end}}{{if .ReadingPreview}} data-reading-preview{{end}}{{if .ReadingFile}} data-reading-file{{end}}>
   <a href="#main-content" class="skip-link"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.SkipToContent}}</a>
 
   <dialog class="search-inline" id="search-overlay"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.Search}}">
@@ -129,7 +129,15 @@
     </div>
   </main>
 
-  <script>
+  {{if .ReadingShare}}<span hidden id="mdpress-share-ui"
+    data-search-placeholder="{{.UI.SearchPlaceholder}}" data-no-results="{{.UI.NoResultsFor}}"
+    data-search-unavailable="{{.UI.SearchUnavailable}}" data-search-results-one="{{.UI.SearchResultsOne}}"
+    data-search-results="{{.UI.SearchResults}}" data-recent-pages="{{.UI.RecentPages}}"
+    data-recent-empty="{{.UI.RecentEmpty}}" data-search-match-title="{{.UI.SearchMatchTitle}}"
+    data-search-match-path="{{.UI.SearchMatchPath}}" data-search-match-text="{{.UI.SearchMatchText}}"
+    data-search-matched="{{.UI.SearchMatched}}" data-copy="{{.UI.Copy}}" data-copied="{{.UI.Copied}}"
+    data-active-file="{{.ActiveFile}}" data-nav-file="{{.NavFile}}"></span>
+  {{else}}<script>
   /* ===== Localized UI Strings ===== */
   var __ui = {
     searchPlaceholder: "{{.UI.SearchPlaceholder}}",
@@ -151,7 +159,7 @@
      shared script below — so that the ~55 KB of behavior can be one cached
      file instead of a copy per page that differs by these two strings. */
   var __mdpressPage = { activeFile: "{{.ActiveFile}}", navFile: "{{.NavFile}}" };
-  </script>
+  </script>{{end}}
   <script src="{{.ScriptLink}}"></script>
 </body>
 </html>

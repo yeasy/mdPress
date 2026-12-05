@@ -38,35 +38,213 @@ struct MarkdownOutline: Equatable, Sendable {
     }
 }
 
+struct MarkdownOutlineFrame: Equatable {
+    var position: CGSize = .zero
+    var size: CGSize = .zero
+}
+
+struct MarkdownEditorLayout: Equatable {
+    let viewportWidth: CGFloat
+    let textRight: CGFloat
+
+    func trailingSpace(in editorWidth: CGFloat) -> CGFloat {
+        // During window resizing, use the more conservative of the measured and current widths.
+        max(0, min(viewportWidth, editorWidth) - textRight)
+    }
+}
+
+struct MarkdownOutlinePlacement {
+    private static let cardWidth: CGFloat = 216
+    private static let inset: CGFloat = 12
+
+    static func gutter(for width: CGFloat) -> CGFloat {
+        let minimumEditorWidth: CGFloat = 460
+        let minimumGutter = cardWidth + 2 * inset
+        guard width >= minimumEditorWidth + minimumGutter else { return 0 }
+        return min(320, max(minimumGutter, floor(width * 0.30)))
+    }
+
+    let width: CGFloat
+    let height: CGFloat
+    private let maximumSize: CGSize
+    private let hasGutter: Bool
+    private let travel: CGSize
+
+    init(size: CGSize, gutter: CGFloat, headingCount: Int, preferredSize: CGSize = .zero,
+         editorLayout: MarkdownEditorLayout? = nil) {
+        let margin = 2 * Self.inset
+        hasGutter = gutter > 0
+        let trailingSpace = editorLayout?.trailingSpace(in: size.width - gutter) ?? 0
+        let outlineAreaWidth = hasGutter ? gutter + trailingSpace : min(size.width, 320)
+        maximumSize = CGSize(width: max(0, outlineAreaWidth - margin),
+                             height: max(0, size.height - margin))
+        // The default leaves room to move the outline even in the narrowest gutter.
+        let defaultWidth = hasGutter ? min(Self.cardWidth, max(0, gutter - margin - 32)) : Self.cardWidth
+        let defaultHeight = min(max(310, floor(size.height * 0.75)), 54 + CGFloat(headingCount) * 32)
+        width = min(maximumSize.width, preferredSize.width > 0 ? max(144, preferredSize.width) : defaultWidth)
+        height = min(maximumSize.height, preferredSize.height > 0 ? max(96, preferredSize.height) : defaultHeight)
+        travel = CGSize(width: hasGutter ? maximumSize.width - width : 0,
+                        height: hasGutter ? maximumSize.height - height : 0)
+    }
+
+    func insets(at position: CGSize) -> EdgeInsets {
+        let visible = clamped(position)
+        return EdgeInsets(top: Self.inset + visible.height, leading: 0,
+                          bottom: 0, trailing: Self.inset + visible.width)
+    }
+
+    func position(after translation: CGSize, from current: CGSize) -> CGSize {
+        let visible = clamped(current)
+        let moved = clamped(CGSize(width: visible.width - translation.width,
+                                   height: visible.height + translation.height))
+        return CGSize(width: travel.width > 0 ? moved.width : current.width,
+                      height: travel.height > 0 ? moved.height : current.height)
+    }
+
+    func resized(by translation: CGSize, from frame: MarkdownOutlineFrame) -> MarkdownOutlineFrame {
+        let anchor = clamped(frame.position)
+        let availableWidth = maximumSize.width - anchor.width
+        let availableHeight = maximumSize.height - anchor.height
+        let resizedWidth = min(availableWidth, max(min(144, width), width - translation.width))
+        let resizedHeight = min(availableHeight, max(min(96, height), height + translation.height))
+        return MarkdownOutlineFrame(position: hasGutter ? anchor : frame.position,
+                                    size: CGSize(width: resizedWidth == width ? frame.size.width : resizedWidth,
+                                                 height: resizedHeight == height ? frame.size.height : resizedHeight))
+    }
+
+    private func clamped(_ position: CGSize) -> CGSize {
+        CGSize(width: min(travel.width, max(0, position.width)),
+               height: min(travel.height, max(0, position.height)))
+    }
+}
+
+@MainActor
+final class MarkdownOutlineDrag: ObservableObject {
+    @Published private(set) var frame: MarkdownOutlineFrame?
+    private var start: MarkdownOutlineFrame?
+
+    func update(from saved: MarkdownOutlineFrame, change: (MarkdownOutlineFrame) -> MarkdownOutlineFrame) {
+        let origin = start ?? frame ?? saved
+        start = origin
+        frame = change(origin)
+    }
+
+    func finish(from saved: MarkdownOutlineFrame,
+                change: (MarkdownOutlineFrame) -> MarkdownOutlineFrame) -> MarkdownOutlineFrame? {
+        guard let start else { return nil }
+        let final = change(start)
+        self.start = nil
+        // Keep the dropped frame until the scene storage bindings have caught up.
+        frame = final == saved ? nil : final
+        return final
+    }
+
+    func didSave(_ saved: MarkdownOutlineFrame) {
+        if start == nil, frame == saved { frame = nil }
+    }
+
+    func cancel() {
+        guard start != nil else { return }
+        start = nil
+        frame = nil
+    }
+}
+
 struct MarkdownOutlineView: View {
-    let outline: MarkdownOutline?
+    let outline: MarkdownOutline
+    let gutter: CGFloat
+    let editorLayout: MarkdownEditorLayout?
+    @Binding var rightOffset: Double
+    @Binding var topOffset: Double
+    @Binding var preferredWidth: Double
+    @Binding var preferredHeight: Double
     let jump: (MarkdownOutline.Heading) -> Void
+    @StateObject private var drag = MarkdownOutlineDrag()
+    @GestureState private var gestureActive = false
+    @Namespace private var dragSpace
+
+    private var savedFrame: MarkdownOutlineFrame {
+        MarkdownOutlineFrame(position: CGSize(width: rightOffset, height: topOffset),
+                             size: CGSize(width: preferredWidth, height: preferredHeight))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(words("Document Outline", "文稿大纲"))
-                .font(.subheadline.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            Divider()
-            if let outline {
-                if outline.headings.isEmpty {
-                    Text(words("No headings in this document", "此文稿没有标题"))
-                        .foregroundStyle(.secondary)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    outlineRows(outline)
-                }
-            } else {
-                ProgressView(words("Building outline…", "正在生成大纲…"))
-                    .controlSize(.small)
-                    .padding(12)
+        GeometryReader { geometry in
+            let frame = drag.frame ?? savedFrame
+            let placement = MarkdownOutlinePlacement(size: geometry.size, gutter: gutter,
+                                                     headingCount: outline.headings.count, preferredSize: frame.size,
+                                                     editorLayout: editorLayout)
+            let resting = MarkdownOutlinePlacement(size: geometry.size, gutter: gutter,
+                                                   headingCount: outline.headings.count, preferredSize: savedFrame.size,
+                                                   editorLayout: editorLayout)
+            let shape = RoundedRectangle(cornerRadius: 10)
+            VStack(alignment: .leading, spacing: 0) {
+                header.gesture(dragGesture { origin, translation in
+                    var moved = origin
+                    moved.position = resting.position(after: translation, from: origin.position)
+                    return moved
+                }, including: gutter > 0 ? .all : .none)
+                outlineRows(outline)
+                resizeHandle(resting)
             }
-            Spacer(minLength: 0)
+            .frame(width: placement.width, height: placement.height, alignment: .topLeading)
+            .background(Color(nsColor: .windowBackgroundColor), in: shape)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
+            .contentShape(shape)
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            .padding(placement.insets(at: frame.position))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .coordinateSpace(name: dragSpace)
+        .onChange(of: savedFrame) { drag.didSave($0) }
+        .onChange(of: gestureActive) { active in
+            // Let onEnded commit the drop before treating the gesture reset as a cancellation.
+            if !active { DispatchQueue.main.async { drag.cancel() } }
+        }
+    }
+
+    private var header: some View {
+        Text(words("Outline", "大纲"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .contentShape(Rectangle())
+    }
+
+    private func resizeHandle(_ placement: MarkdownOutlinePlacement) -> some View {
+        Image(systemName: "arrow.up.right.and.arrow.down.left")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 16)
+            .contentShape(Rectangle())
+            .help(words("Drag to resize the outline", "拖动调整大纲大小"))
+            .accessibilityLabel(words("Resize outline", "调整大纲大小"))
+            .accessibilityAdjustableAction { direction in
+                let change: CGFloat = direction == .increment ? 32 : -32
+                save(placement.resized(by: CGSize(width: 0, height: change), from: savedFrame))
+            }
+            .gesture(dragGesture { origin, translation in placement.resized(by: translation, from: origin) })
+    }
+
+    private func dragGesture(_ change: @escaping (MarkdownOutlineFrame, CGSize) -> MarkdownOutlineFrame) -> some Gesture {
+        DragGesture(coordinateSpace: .named(dragSpace))
+            .updating($gestureActive) { _, active, _ in active = true }
+            .onChanged { event in drag.update(from: savedFrame) { change($0, event.translation) } }
+            .onEnded { event in
+                if let final = drag.finish(from: savedFrame, change: { change($0, event.translation) }) { save(final) }
+            }
+    }
+
+    private func save(_ frame: MarkdownOutlineFrame) {
+        rightOffset = frame.position.width
+        topOffset = frame.position.height
+        preferredWidth = frame.size.width
+        preferredHeight = frame.size.height
     }
 
     private func outlineRows(_ outline: MarkdownOutline) -> some View {
@@ -79,13 +257,13 @@ struct MarkdownOutlineView: View {
                         Button { jump(heading) } label: {
                             Text(heading.title)
                                 .font(.callout.weight(current ? .semibold : .regular))
-                                .foregroundStyle(current ? Color.accentColor : .primary)
-                                .lineLimit(3)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.leading, 6 + 10 * CGFloat(heading.level - minimumLevel))
                                 .padding(.trailing, 6)
                                 .padding(.vertical, 5)
-                                .background(current ? Color.accentColor.opacity(0.12) : .clear,
+                                .background(current ? Color.secondary.opacity(0.12) : .clear,
                                             in: RoundedRectangle(cornerRadius: 5))
                                 .contentShape(Rectangle())
                         }

@@ -495,6 +495,8 @@ const (
 	// upgradeInstallContainer means mdpress is the binary baked into the
 	// mdpress container image; replacing it dies with the container.
 	upgradeInstallContainer
+	// upgradeInstallDesktopApp means the helper is part of a signed app bundle.
+	upgradeInstallDesktopApp
 )
 
 // upgradeReadBuildInfo is a hook allowing tests to inject build info. It returns
@@ -545,13 +547,12 @@ func upgradeClassifyInstallPath(
 	biVersion, biMainPath string,
 	hasBuildInfo bool,
 ) (upgradeInstallMethod, string) {
-	// Homebrew: the raw or resolved path is inside a Caskroom/Cellar or under a
-	// Homebrew prefix.
+	// Update the entire app bundle so the replacement retains its code signature.
 	for _, p := range []string{resolvedPath, rawPath} {
+		if strings.HasSuffix(filepath.ToSlash(p), "/mdPress.app/Contents/Helpers/mdpress") {
+			return upgradeInstallDesktopApp, "update mdPress from its menu or replace the app with the new macOS ZIP"
+		}
 		if upgradeIsBrewManaged(p, brewPrefixes) {
-			if strings.HasSuffix(filepath.ToSlash(p), "/mdPress.app/Contents/Helpers/mdpress") {
-				return upgradeInstallBrew, "run: brew update && brew upgrade --formula yeasy/tap/mdpress"
-			}
 			return upgradeInstallBrew,
 				"mdpress was installed via Homebrew -- run: brew update && brew upgrade --cask yeasy/tap/mdpress-cli"
 		}

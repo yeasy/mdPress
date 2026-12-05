@@ -13,6 +13,7 @@ struct ReaderInlineEditWorkflows {
         let storage = directory.appendingPathComponent("drafts")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        try verifyUntitledSave(in: directory)
         let chapter = "chapter.md"
         let file = root.appendingPathComponent(chapter)
         let source = "# 第一章 🚀\n\nRepeat this.\n\nRepeat this.\n\n**Bold words** and [site](https://example.com).\n"
@@ -23,10 +24,14 @@ struct ReaderInlineEditWorkflows {
         let snapshot = try FolderProjectSnapshot.scan(in: root)
         let recovery = MarkdownDraftRecovery(root: root, storage: storage)
         var saved: [String] = []
+        var latestSavedRevision: ReaderSourceMonitor.Revision?
+        var detectedDiskChanges: [String] = []
         var finishes = 0
         let session = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
-                                              didFinish: { finishes += 1 }) {
-            saved.append($0)
+                                              didDetectDiskChange: { detectedDiskChanges.append($0) },
+                                              didFinish: { finishes += 1 }) { file, revision in
+            saved.append(file)
+            latestSavedRevision = revision
         }
         let revision = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
         func request(_ original: String, options: NSString.CompareOptions = []) -> ReaderInlineEditRequest {
@@ -46,6 +51,8 @@ struct ReaderInlineEditWorkflows {
         try session.close(keepingDraft: false)
         let afterSecond = source.replacingOccurrences(of: "\n\nRepeat this.\n\n**", with: "\n\n\(punctuation)\n\n**")
         try require(Data(contentsOf: file) == encoded(afterSecond), "precisely replace the second match and preserve BOM and CRLF")
+        require(latestSavedRevision != nil && latestSavedRevision == ReaderSourceMonitor.Revision.read(at: file),
+                "identify the exact revision written by the inline editor")
 
         let first = request("Repeat this.")
         _ = try session.begin(first)
@@ -76,18 +83,105 @@ struct ReaderInlineEditWorkflows {
             fatalError("external edits must stop automatic save")
         } catch ReaderInlineEditSession.Issue.changed { }
         try require(Data(contentsOf: file) == encoded(afterRich + "External change\n"), "leave the external edit on disk")
+        require(detectedDiskChanges == [chapter], "invalidate the preview after detecting a change outside the app")
         require(recovery.load(chapter)?.liveText.contains("**草稿仍在**") == true, "keep the unsaved draft for explicit recovery")
         try session.close(keepingDraft: true)
         do {
             _ = try session.begin(first)
             fatalError("an existing source draft must stop a new inline editor")
         } catch ReaderInlineEditSession.Issue.existingDraft { }
-        try await verifyInlineLayout()
+        try verifySharedSource(in: directory.appendingPathComponent("shared-project"), storage: storage)
+        try await verifyInlineLayout(in: directory.appendingPathComponent("margin-project"))
         print("Reader inline edit workflows passed")
     }
 
+    private static func verifyUntitledSave(in directory: URL) throws {
+        var draft = MarkdownDraft()
+        require(!draft.isDirty, "an empty untitled draft closes without prompting")
+        let content = "# 随手记\n\n**Markdown** 🚀\n"
+        draft.text = content
+        require(draft.isDirty, "typing in an untitled draft requires a close prompt")
+        let destination = directory.appendingPathComponent("first-save.md")
+        try draft.saveNew(to: destination)
+        try require(Data(contentsOf: destination) == Data(content.utf8), "first save writes exact UTF-8 Markdown")
+        require(!draft.isDirty, "saving records the draft's baseline")
+
+        var other = MarkdownDraft()
+        other.text = "This draft must survive a failed save."
+        do {
+            try other.saveNew(to: destination)
+            fatalError("first save must not replace an existing file")
+        } catch let error as CocoaError where error.code == .fileWriteFileExists { }
+        try require(other.isDirty && Data(contentsOf: destination) == Data(content.utf8),
+                    "a name collision preserves both texts")
+    }
+
     @MainActor
-    private static func verifyInlineLayout() async throws {
+    private static func verifySharedSource(in root: URL, storage: URL) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let chapter = "chapter.md"
+        let file = root.appendingPathComponent(chapter)
+        let source = "Original passage"
+        let original = Data(source.utf8)
+        try original.write(to: file)
+        let snapshot = try FolderProjectSnapshot.scan(in: root)
+        let leftOwner = MarkdownDraftRecovery.Owner()
+        let rightOwner = MarkdownDraftRecovery.Owner()
+        let leftRecovery = MarkdownDraftRecovery(root: root, storage: storage, owner: leftOwner)
+        let rightRecovery = MarkdownDraftRecovery(root: root, storage: storage, owner: rightOwner)
+        var reloads: [String] = []
+        let left = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
+                                         recoveryOwner: leftOwner, didRequestReload: { reloads.append($0) }, didSave: { _, _ in })
+        let right = ReaderInlineEditSession(root: root, snapshot: snapshot, autosaveEnabled: true, storage: storage,
+                                           recoveryOwner: rightOwner, didSave: { _, _ in })
+        let revision = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        func request() -> ReaderInlineEditRequest {
+            ReaderInlineEditRequest([
+                "token": UUID().uuidString, "source": chapter, "marker": "\(revision):0:\(source.utf16.count)",
+            ])!
+        }
+
+        _ = try left.begin(request())
+        try Data("First disk edit".utf8).write(to: file, options: .atomic)
+        try require(left.sourceDidChange(chapter) == .reload, "reload a clean inline pane on shared-source saves")
+        require(reloads.isEmpty && left.token != nil, "let the pane keep the editor until a reload is requested")
+        try left.close(keepingDraft: false, reloading: true)
+        require(reloads == [chapter], "refresh the requested source when a reader reload is selected")
+        try original.write(to: file, options: .atomic)
+
+        let leftRequest = request(), rightRequest = request()
+        _ = try left.begin(leftRequest)
+        try left.update("Left draft", token: leftRequest.token)
+        try left.protectDraft()
+        _ = try right.begin(rightRequest)
+        try right.update("Right draft", token: rightRequest.token)
+        try right.protectDraft()
+        require(leftRecovery.load(chapter)?.text == "Left draft", "isolate the left inline recovery draft")
+        require(rightRecovery.load(chapter)?.text == "Right draft", "isolate the right inline recovery draft")
+
+        try right.save()
+        try right.close(keepingDraft: false)
+        try require(left.sourceDidChange(chapter) == .conflict, "show a conflict immediately for a dirty inline pane")
+        require(leftRecovery.load(chapter)?.text == "Left draft", "keep the second pane's draft after a save")
+        do {
+            try left.save()
+            fatalError("normal save must wait for an explicit conflict decision")
+        } catch ReaderInlineEditSession.Issue.changed { }
+        let firstCompared = left.comparedDiskRevision!
+        try Data("Another disk version".utf8).write(to: file, options: .atomic)
+        do {
+            try left.save(overwriting: firstCompared)
+            fatalError("a confirmed overwrite must compare against the exact revision it reviewed")
+        } catch ReaderInlineEditSession.Issue.changed { }
+        try require(String(contentsOf: file, encoding: .utf8) == "Another disk version", "leave newer disk bytes intact")
+        require(left.hasPending && leftRecovery.load(chapter)?.text == "Left draft", "retain the draft after a stale overwrite")
+        try left.save(overwriting: left.comparedDiskRevision!)
+        try left.close(keepingDraft: false)
+        try require(String(contentsOf: file, encoding: .utf8) == "Left draft", "write the confirmed draft to the original")
+    }
+
+    @MainActor
+    private static func verifyInlineLayout(in marginProject: URL) async throws {
         let configuration = WKWebViewConfiguration()
         let inlineMessages = InlineMessages()
         configuration.userContentController.add(inlineMessages, contentWorld: ReaderPositionBridge.world,
@@ -97,15 +191,23 @@ struct ReaderInlineEditWorkflows {
         guard let editor = ReaderInlineEditBridge.editorScript(at: editorURL) else { fatalError("Missing Live Preview bundle") }
         configuration.userContentController.addUserScript(editor)
         configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
+        configuration.userContentController.addUserScript(ReaderPositionBridge.script)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: configuration)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = view
-        defer { window.contentView = nil }
+        window.setFrameOrigin(NSPoint(x: -2000, y: -2000))
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
         view.loadHTMLString("""
-            <main id="main-content" style="font: 21px/2 Georgia, serif"><article data-reader-source="chapter.md"></article>
+            <div class="main-body" style="margin: 0">
+            <main id="main-content" style="width: 440px; padding: 24px 40px; margin: 0 auto; font: 21px/2 Georgia, serif">
+            <article hidden data-reader-source="chapter.md" data-reader-chapter="chapter.md"></article>
             <p data-mdpress-inline="test">文字 🚀 <strong>Tokenizer</strong>
             and <a href="#following">a link</a>.</p>
-            <p id="following">The next paragraph stays in place.</p></main>
+            <p id="following">The next paragraph stays in place.</p></main></div>
             """, baseURL: nil)
         for _ in 0..<120 {
             if !view.isLoading && view.url != nil { break }
@@ -170,6 +272,16 @@ struct ReaderInlineEditWorkflows {
                 toolbarBounds.left < 0 || toolbarBounds.right > innerWidth) return "toolbar outside viewport";
             if (following.getBoundingClientRect().top !== editingTop) return "error moved following paragraph";
             if (document.activeElement !== field) return "error stole focus";
+            window.__mdpressInlineUpdate("edit-2", "Conflict", true, false, true, false);
+            const reload = [...tools.querySelectorAll("button")].find(button => button.textContent === labels.reloadConfirm);
+            const overwrite = [...tools.querySelectorAll("button")].find(button => button.textContent === labels.overwrite);
+            if (!reload || reload.hidden || !overwrite || overwrite.hidden || !overwrite.disabled ||
+                !tools.querySelector("button").hidden) return "wrong conflict actions";
+            window.__mdpressInlineUpdate("edit-2", "Conflict", true, false, true, true);
+            if (overwrite.disabled || following.getBoundingClientRect().top !== editingTop) return "overwrite is not ready";
+            window.__mdpressInlineUpdate("edit-2", "External edit", true, false, false, false, true);
+            if (reload.hidden || reload.textContent !== labels.reload || !overwrite.hidden || document.activeElement !== field ||
+                following.getBoundingClientRect().top !== editingTop) return "external edit disturbed the clean editor";
             window.__mdpressInlineUpdate("edit-2", "", false, false);
             window.__mdpressInlineAutosave(false);
             if (tools.hidden) return "missing manual save";
@@ -191,16 +303,125 @@ struct ReaderInlineEditWorkflows {
         require(result as? String == "OK", "inline layout: " + String(describing: result))
         require(inlineMessages.finished.filter { $0 == "edit-1" }.count == 1,
                 "native focus changes preserve the draft and in-page focus changes finish editing")
+
+        try FileManager.default.createDirectory(at: marginProject, withIntermediateDirectories: true)
+        let chapter = marginProject.appendingPathComponent("chapter.md")
+        let original = Data("original".utf8)
+        let revision = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        let margins = [("left", 80.0), ("right", 560.0), ("outer left", 35.0), ("outer right", 605.0)]
+        func click(x: Double, y: Double) {
+            let point = view.convert(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1,
+                                               windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                                               clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+                window.sendEvent(event)
+            }
+        }
+        for (index, point) in margins.enumerated() {
+            let (side, x) = point
+            let number = index + 4
+            let token = "edit-\(number)"
+            try original.write(to: chapter)
+            let session = try ReaderInlineEditSession(root: marginProject, snapshot: FolderProjectSnapshot.scan(in: marginProject),
+                                                      autosaveEnabled: true,
+                                                      storage: marginProject.deletingLastPathComponent().appendingPathComponent("margin-drafts"),
+                                                      didSave: { _, _ in })
+            let request = ReaderInlineEditRequest([
+                "token": token, "source": chapter.lastPathComponent, "marker": "\(revision):0:\(original.count)",
+            ])!
+            try require(session.begin(request) == "original", "open the chapter backing the margin fixture")
+            let count = inlineMessages.finished.count
+            let result = try await view.callAsyncJavaScript(#"""
+                const block = document.querySelector("[data-mdpress-inline]");
+                window.__mdpressConfigureInline(labels);
+                window.__mdpressInlineChoose(block, block.firstChild, {source: "chapter.md"}, 0, null);
+                const token = "edit-" + number;
+                if (!window.__mdpressOpenInline(token, "original")) return null;
+                document.execCommand("insertText", false, side + " change ");
+                document.hasFocus = () => false; // A gutter click must work even without the blur path.
+                window.__marginTestClick = false;
+                document.addEventListener("click", event => { window.__marginTestClick = event.isTrusted; }, {once: true});
+                return block.getBoundingClientRect().top + 12;
+                """#, arguments: ["labels": labels, "number": number, "side": side], in: nil,
+                contentWorld: ReaderPositionBridge.world)
+            guard let y = result as? Double else { fatalError("Could not open the \(side) margin fixture") }
+            click(x: x, y: y)
+            for _ in 0..<20 where inlineMessages.finished.count == count {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let trusted = try await view.callAsyncJavaScript("return window.__marginTestClick === true",
+                                                          arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+            require(trusted as? Bool == true, "\(side) margin must receive the AppKit click")
+            let updated = "\(side) change original"
+            require(inlineMessages.finished.count == count + 1 && inlineMessages.finished.last == token
+                    && inlineMessages.lastValue == updated, "\(side) margin click must finish with the latest Markdown")
+            try session.update(updated, token: token)
+            try session.save()
+            try session.close(keepingDraft: false)
+            try require(Data(contentsOf: chapter) == Data(updated.utf8), "\(side) margin click must save to disk")
+            let closed = try await view.callAsyncJavaScript(#"""
+                return window.__mdpressInlineUpdate(token, "", false, true)
+                    && window.__mdpressInlineSnapshot() === null
+                """#, arguments: ["token": token], in: nil, contentWorld: ReaderPositionBridge.world)
+            require(closed as? Bool == true, "\(side) margin click must close the editor after saving")
+        }
+
+        let lastLine = try await view.callAsyncJavaScript(#"""
+            const page = document.getElementById("main-content");
+            page.insertAdjacentHTML("beforeend", '<ol><li><span data-mdpress-inline="short"><strong>有序列表</strong>正文换行后展示这一段重要的说明。<br>短结尾。&nbsp;&#x3000;</span></li></ol>');
+            window.__mdpressStartPosition("fixture", null, null, 1, labels);
+            const tail = page.querySelector("li span").lastChild;
+            const range = document.createRange();
+            range.setStart(tail, 4);
+            range.setEnd(tail, 6);
+            const space = range.getBoundingClientRect();
+            range.setStart(tail, 0);
+            range.setEnd(tail, 1);
+            const glyph = range.getBoundingClientRect();
+            return [space.x + space.width / 2, glyph.x + glyph.width / 2, glyph.y + glyph.height / 2];
+            """#, arguments: ["labels": labels], in: nil, contentWorld: ReaderPositionBridge.world)
+        guard let points = lastLine as? [Double], points.count == 3 else { fatalError("Missing short line fixture") }
+        click(x: points[0], y: points[2])
+        try await Task.sleep(for: .milliseconds(120))
+        require(inlineMessages.requests.isEmpty, "invisible spaces at the end of the list item must not open the editor")
+        click(x: points[1], y: points[2])
+        for _ in 0..<20 where inlineMessages.requests.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        guard let token = inlineMessages.requests.last else { fatalError("Clicking visible list text must open editing") }
+
+        let activeTail = try await view.callAsyncJavaScript(#"""
+            if (!window.__mdpressOpenInline(token, "短结尾。")) return null;
+            document.execCommand("insertText", false, "已修改");
+            document.getSelection().collapseToEnd();
+            const line = document.querySelector(".cm-line");
+            const text = document.createRange();
+            text.selectNodeContents(line);
+            const bounds = text.getBoundingClientRect();
+            return [bounds.right + 32, bounds.top + bounds.height / 2];
+            """#, arguments: ["token": token], in: nil, contentWorld: ReaderPositionBridge.world)
+        guard let tail = activeTail as? [Double], tail.count == 2 else { fatalError("Missing active short line fixture") }
+        let count = inlineMessages.finished.count
+        click(x: tail[0], y: tail[1])
+        for _ in 0..<20 where inlineMessages.finished.count == count { try await Task.sleep(for: .milliseconds(25)) }
+        require(inlineMessages.finished.count == count + 1 && inlineMessages.finished.last == token
+                && inlineMessages.lastValue?.contains("已修改") == true, "blank after the visible line must save the active edit")
     }
 
     @MainActor
     private final class InlineMessages: NSObject, WKScriptMessageHandler {
         private(set) var finished: [String] = []
+        private(set) var lastValue: String?
+        private(set) var requests: [String] = []
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let data = message.body as? [String: Any], let event = data["inlineEvent"] as? [String: Any],
+            guard let data = message.body as? [String: Any] else { return }
+            if let request = data["inlineRequest"] as? [String: Any], let token = request["token"] as? String {
+                requests.append(token)
+            }
+            guard let event = data["inlineEvent"] as? [String: Any],
                   event["action"] as? String == "done", let token = event["token"] as? String else { return }
             finished.append(token)
+            lastValue = event["value"] as? String
         }
     }
 

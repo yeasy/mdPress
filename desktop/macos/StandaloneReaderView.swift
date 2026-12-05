@@ -6,6 +6,26 @@ final class StandaloneReaderActions {
     fileprivate let pdf = FolderPDFSearch()
     fileprivate let text = FolderTextActions()
     fileprivate let html = LocalHTMLActions()
+    private var source: URL?
+    private(set) var position: StandaloneReadingHistory.Position?
+
+    func prepare(for source: URL?, position: StandaloneReadingHistory.Position? = nil) {
+        if self.source != source || position != nil {
+            self.source = source
+            self.position = position
+        }
+    }
+
+    fileprivate func remember(_ position: StandaloneReadingHistory.Position, for source: URL) {
+        if self.source == nil { self.source = source }
+        if self.source == source { self.position = position }
+    }
+
+    func reloadHTML() -> Bool {
+        guard html.canReload else { return false }
+        html.reload()
+        return true
+    }
 
     func find(in document: StandaloneDocument) {
         switch document {
@@ -20,14 +40,17 @@ final class StandaloneReaderActions {
 struct StandaloneReaderView: View {
     let document: StandaloneDocument
     let actions: StandaloneReaderActions
+    private let onHTMLSource: (URL) -> Void
     private let history = StandaloneReadingHistory()
     @ObservedObject private var htmlActions: LocalHTMLActions
     @FocusState private var htmlFindFocused: Bool
     @StateObject private var loadingState = TextLoadingState()
+    @State private var currentHTMLPage: URL?
 
-    init(document: StandaloneDocument, actions: StandaloneReaderActions) {
+    init(document: StandaloneDocument, actions: StandaloneReaderActions, onHTMLSource: @escaping (URL) -> Void = { _ in }) {
         self.document = document
         self.actions = actions
+        self.onHTMLSource = onHTMLSource
         self._htmlActions = ObservedObject(wrappedValue: actions.html)
     }
 
@@ -59,6 +82,10 @@ struct StandaloneReaderView: View {
                 }
                 LocalHTMLReader(document: site, actions: htmlActions, position: initialPosition?.html) {
                     save(.init(html: $0))
+                    if currentHTMLPage != $0.page, let source = site.sourceFile(for: $0.page) {
+                        currentHTMLPage = $0.page
+                        onHTMLSource(source)
+                    }
                 }
                 .overlay {
                     if htmlActions.failed {
@@ -75,7 +102,9 @@ struct StandaloneReaderView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var initialPosition: StandaloneReadingHistory.Position? { history.position(for: document.url) }
+    private var initialPosition: StandaloneReadingHistory.Position? {
+        actions.position ?? history.position(for: document.url)
+    }
 
     private func htmlControls(_ pages: [URL]) -> some View {
         HStack(spacing: 10) {
@@ -172,6 +201,7 @@ struct StandaloneReaderView: View {
     }
 
     private func save(_ position: StandaloneReadingHistory.Position) {
+        actions.remember(position, for: document.url)
         history.save(position, for: document.url)
     }
 }

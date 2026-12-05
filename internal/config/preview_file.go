@@ -52,7 +52,7 @@ func PreviewFile(dir, relativeFile string) (*BookConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.Book.Language = detectContentLanguage(string(sample))
+	cfg.Book.Language = DetectContentLanguage(string(sample))
 	cfg.Output.Formats = []string{"site"}
 	cfg.Output.Cover = false
 	cfg.Output.TOCChapterNumbers = false

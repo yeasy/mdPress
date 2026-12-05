@@ -5,57 +5,107 @@ import Foundation
 struct DesktopUpdateWorkflows {
     @MainActor
     static func main() async throws {
+        try await verifyDesktopUpdateRelaunch()
         try verifyVersions()
-        try verifyInstallChannel()
+        verifyCopyFeedback()
         try await verifyChecks()
+        try await verifyInstallationAndRestart()
+        try await verifyHomebrewUpgrade()
     }
 
     private static func verifyVersions() throws {
         let installed = DesktopUpdateVersion("0.9.9")!
-        let available = try HomebrewDesktopUpdate.parseFormula(formula("0.10.0"))
+        let available = try HomebrewDesktopUpdate.parseCask(cask("0.10.0"))
         precondition(installed < available && available.description == "0.10.0")
 
-        for invalid in [formula("0.10.0-rc.1"), formula("0.10.0", archiveVersion: "0.9.9"),
+        for invalid in [cask("0.10.0-rc.1"), cask("../0.9.9"), Data("version :latest".utf8),
                         Data("<html>Not Found</html>".utf8)] {
             do {
-                _ = try HomebrewDesktopUpdate.parseFormula(invalid)
-                preconditionFailure("Invalid Homebrew formula was accepted")
+                _ = try HomebrewDesktopUpdate.parseCask(invalid)
+                preconditionFailure("Invalid Homebrew Cask version was accepted")
             } catch {}
         }
     }
 
-    private static func formula(_ version: String, archiveVersion: String? = nil) -> Data {
+    private static func cask(_ version: String) -> Data {
         Data("""
-        class Mdpress < Formula
-          url "https://github.com/yeasy/mdPress/releases/download/v\(version)/mdpress-\(archiveVersion ?? version).tar.gz"
+        cask "mdpress-desktop" do
+          version "\(version)"
+          url "https://github.com/yeasy/mdPress/releases/download/v#{version}/mdPress-macOS-#{version}.zip"
         end
         """.utf8)
     }
 
-    private static func verifyInstallChannel() throws {
-        let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let keg = root.appendingPathComponent("Cellar/mdpress/0.9.9", isDirectory: true)
-        let bundle = keg.appendingPathComponent("mdPress.app", isDirectory: true)
-        let receipt = keg.appendingPathComponent("INSTALL_RECEIPT.json")
-        try files.createDirectory(at: bundle, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: root) }
+    @MainActor
+    private static func verifyCopyFeedback() {
+        let copy = DesktopUpdateCommandCopy()
+        precondition(copy.feedback == nil)
+        copy.copy { command in
+            precondition(command == HomebrewDesktopUpdate.command)
+            return true
+        }
+        precondition(copy.feedback == .copied, "A successful copy should show confirmation")
+        copy.copy { _ in false }
+        precondition(copy.feedback == .failed, "A failed write should not report a successful copy")
+        copy.copy { _ in true }
+        precondition(copy.feedback == .copied, "A failed copy should be retryable")
+    }
 
-        precondition(!HomebrewDesktopUpdate.manages(bundle), "A keg without a receipt was accepted")
-        try Data(#"{"source":{"tap":"other/tap","spec":"stable"}}"#.utf8).write(to: receipt)
-        precondition(!HomebrewDesktopUpdate.manages(bundle), "An unrelated tap was accepted")
-        try Data(#"{"source":{"tap":"yeasy/tap","spec":"head"}}"#.utf8).write(to: receipt)
-        precondition(!HomebrewDesktopUpdate.manages(bundle), "A development keg was accepted")
-        try Data(#"{"source":{"tap":"yeasy/tap","spec":"stable"}}"#.utf8).write(to: receipt)
-        precondition(HomebrewDesktopUpdate.manages(bundle))
+    @MainActor
+    private static func verifyInstallationAndRestart() async throws {
+        let suite = "mdpress-install-fixtures-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let available = DesktopUpdateVersion("1.1.0")!
+        let upgrade = UpgradeFeed()
+        let updates = DesktopUpdates(installedVersion: DesktopUpdateVersion("1.0.0"), defaults: defaults,
+                                     installUpdate: upgrade.install, fetchVersion: { available })
+        let installed = HomebrewDesktopInstallation.Update(version: DesktopUpdateVersion("1.2.0")!,
+                                                           bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"))
+        var quits = 0
+        var scheduled: [URL] = []
+        var confirmedVersions: [DesktopUpdateVersion] = []
+        let quit = { quits += 1 }
+        let schedule = { (url: URL) in scheduled.append(url) }
+        let didSchedule = { (version: DesktopUpdateVersion) in
+            precondition(scheduled == [installed.bundleURL], "Confirm the restart after scheduling it")
+            confirmedVersions.append(version)
+        }
 
-        let opt = root.appendingPathComponent("opt/mdpress", isDirectory: true)
-        try files.createDirectory(at: opt.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try files.createSymbolicLink(at: opt, withDestinationURL: keg)
-        precondition(HomebrewDesktopUpdate.manages(opt.appendingPathComponent("mdPress.app")))
-        let copy = root.appendingPathComponent("mdPress.app")
-        try files.copyItem(at: bundle, to: copy)
-        precondition(!HomebrewDesktopUpdate.manages(copy), "An unmanaged copy was accepted")
+        updates.checkManually()
+        try await waitUntil { updates.notice == .available(available) }
+        updates.installAndRestart(quit)
+        updates.installAndRestart(quit)
+        updates.checkManually()
+        updates.dismissNotice()
+        try await waitUntil { upgrade.requests.count == 1 }
+        precondition(upgrade.requests == [available] && updates.notice == .installing && quits == 0)
+
+        upgrade.finish(.failure(URLError(.cannotConnectToHost)))
+        try await waitUntil { updates.notice == .installFailed(available) }
+        precondition(quits == 0 && updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
+                     scheduled.isEmpty && confirmedVersions.isEmpty)
+        updates.installAndRestart(quit)
+        try await waitUntil { upgrade.requests.count == 2 }
+        upgrade.finish(.success(installed))
+        try await waitUntil { updates.notice == .ready(installed) }
+        precondition(quits == 1 && updates.isRestarting && scheduled.isEmpty,
+                     "A successful installation must request Quit automatically")
+        updates.restart(quit)
+        precondition(quits == 1, "An ongoing restart must not request Quit again")
+
+        updates.cancelRestart()
+        precondition(!updates.isRestarting && updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule) &&
+                     scheduled.isEmpty && confirmedVersions.isEmpty,
+                     "Canceling Quit must keep the existing session running")
+        updates.restart(quit)
+        precondition(!updates.scheduleRelaunchIfRequested(didSchedule: didSchedule) { _ in throw URLError(.fileDoesNotExist) })
+        precondition(updates.notice == .restartFailed(installed) && confirmedVersions.isEmpty)
+        updates.restart(quit)
+        precondition(updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule))
+        precondition(updates.scheduleRelaunchIfRequested(didSchedule: didSchedule, using: schedule))
+        precondition(quits == 3 && scheduled == [installed.bundleURL] && confirmedVersions == [installed.version],
+                     "Confirm one restart with the actual installed version after Quit is approved")
     }
 
     @MainActor
@@ -136,7 +186,7 @@ struct DesktopUpdateWorkflows {
     }
 
     @MainActor
-    private static func waitUntil(_ condition: () -> Bool) async throws {
+    static func waitUntil(_ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(2)
         while !condition() {
@@ -158,6 +208,24 @@ private final class UpdateFeed {
     }
 
     func finish(_ result: Result<DesktopUpdateVersion, Error>) {
+        let request = pending!
+        pending = nil
+        request.resume(with: result)
+    }
+}
+
+@MainActor
+private final class UpgradeFeed {
+    private(set) var requests: [DesktopUpdateVersion] = []
+    private var pending: CheckedContinuation<HomebrewDesktopInstallation.Update, Error>?
+
+    func install(_ version: DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update {
+        precondition(pending == nil, "Installations overlapped")
+        requests.append(version)
+        return try await withCheckedThrowingContinuation { pending = $0 }
+    }
+
+    func finish(_ result: Result<HomebrewDesktopInstallation.Update, Error>) {
         let request = pending!
         pending = nil
         request.resume(with: result)

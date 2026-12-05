@@ -42,6 +42,32 @@ jobs:
         with:
           go-version: '1.26'
 
+      - name: Verify side-by-side reader panes
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderTabContextMenu,ReaderDocumentDock,ReaderSplitPosition,ReaderToolbar}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/"{ReaderTabContextMenuTests,ReaderDocumentDockTests,ReaderSplitPositionTests,ReaderSplitWorkflows}.swift \
+            -o "$RUNNER_TEMP/reader-split-workflows"
+          # AppKit native tab grouping needs an interactive desktop session.
+          "$RUNNER_TEMP/reader-split-workflows" --without-native-tabs
+
+      - name: Verify external source changes
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderSourceMonitorTests.swift" -o "$RUNNER_TEMP/reader-source-monitor"
+          "$RUNNER_TEMP/reader-source-monitor"
+
+      - name: Verify startup preferences
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderStartup}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderStartupBehaviorTests.swift" -o "$RUNNER_TEMP/reader-startup-behavior"
+          "$RUNNER_TEMP/reader-startup-behavior"
+
       - name: Build and verify the preview
         env:
           COMMIT: ${{ steps.source.outputs.commit }}
@@ -66,7 +92,7 @@ jobs:
             test -s "$editor/$resource"
           done
           test -s "$app/Contents/Resources/Licenses/LivePreview.txt"
-          for executable in "$app/Contents/MacOS/MDPress" "$engine"; do
+          for executable in "$app/Contents/MacOS/MDPress" "$engine" "$app/Contents/Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server"; do
             lipo "$executable" -verify_arch x86_64
             lipo "$executable" -verify_arch arm64
           done
@@ -77,6 +103,7 @@ jobs:
           "$engine" build "$verified/Sample Book" --format site --output "$verified/Reader" --quiet --no-plugins --reading-preview
           test -s "$verified/Reader/index.html"
           test -s "$verified/Reader/preface.html"
+          python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
 
           swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
             "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"
@@ -110,8 +137,9 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/OpenRouterWorkflows.swift" -o "$RUNNER_TEMP/openrouter-workflows"
           "$RUNNER_TEMP/openrouter-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/DesktopUpdates.swift" \
-            "$GITHUB_WORKSPACE/tests/macos/DesktopUpdateWorkflows.swift" -o "$RUNNER_TEMP/desktop-update-workflows"
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopUpdates,HomebrewDesktopInstallation,DesktopUpdateRelaunch}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/"{DesktopUpdateWorkflows,HomebrewDesktopUpgradeTests,DesktopUpdateRelaunchTests}.swift \
+            -o "$RUNNER_TEMP/desktop-update-workflows"
           "$RUNNER_TEMP/desktop-update-workflows"
 
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,ReaderAppearance,ReaderBookmarks,ReaderNoteBridge,ReaderNotes,ReaderPositionBridge,ReadingHistory}.swift \
@@ -122,7 +150,7 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/StandaloneReaderWorkflows.swift" -o "$RUNNER_TEMP/standalone-reader-workflows"
           "$RUNNER_TEMP/standalone-reader-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,MarkdownDraft,ReaderAppearance,ReaderInlineEdit,ReaderInlineEditBridge,ReaderPositionBridge,ReadingHistory}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,MarkdownDraft,ReaderAppearance,ReaderInlineEdit,ReaderInlineEditBridge,ReaderPositionBridge,ReaderSourceMonitor,ReadingHistory}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReaderInlineEditWorkflows.swift" -o "$RUNNER_TEMP/reader-inline-workflows"
           "$RUNNER_TEMP/reader-inline-workflows"
 
@@ -137,6 +165,14 @@ jobs:
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/ReaderWindowTabs.swift" \
             "$GITHUB_WORKSPACE/tests/macos/ReaderWindowTabWorkflows.swift" -o "$RUNNER_TEMP/reader-tab-workflows"
           "$RUNNER_TEMP/reader-tab-workflows"
+
+      - name: Verify modifier-key shortcut hints
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderShortcutHints}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderShortcutHintsTests.swift" -o "$RUNNER_TEMP/reader-shortcut-hints"
+          "$RUNNER_TEMP/reader-shortcut-hints"
 
       - name: Upload the preview ZIP and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

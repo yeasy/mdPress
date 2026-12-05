@@ -75,6 +75,7 @@ enum ReaderPositionBridge {
         (() => {
             const headings = "#main-content :is(h1, h2, h3, h4, h5, h6)[id]";
             const passages = "#main-content :is(p, pre, figcaption, li:not(:has(li, p, pre)))";
+            const graphemes = new Intl.Segmenter();
             let session;
             let timer;
             let searchBlock;
@@ -173,12 +174,20 @@ enum ReaderPositionBridge {
                 const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
                 const node = caret?.startContainer;
                 if (node?.nodeType !== Node.TEXT_NODE || !target.contains(node)) return;
-                const textRange = caret.cloneRange();
-                textRange.selectNodeContents(node);
-                if (!Array.from(textRange.getClientRects()).some(rect =>
-                    event.clientX >= rect.left && event.clientX <= rect.right &&
-                    event.clientY >= rect.top && event.clientY <= rect.bottom)) return;
                 const offset = caret.startOffset;
+                const textRange = caret.cloneRange();
+                const segments = graphemes.segment(node.data);
+                // Probe inside a surrogate pair rather than at its boundary in WebKit.
+                const next = node.data.codePointAt(offset) > 0xffff ? offset + 1 : offset;
+                if (![offset - 1, next].some(index => {
+                    const glyph = segments.containing(index);
+                    if (!glyph?.segment.trim()) return false;
+                    textRange.setStart(node, glyph.index);
+                    textRange.setEnd(node, glyph.index + glyph.segment.length);
+                    return Array.from(textRange.getClientRects()).some(rect =>
+                        rect.width > 0 && event.clientX >= rect.left && event.clientX <= rect.right &&
+                        event.clientY >= rect.top && event.clientY <= rect.bottom);
+                })) return;
                 const start = Math.max(0, offset - 80);
                 const end = Math.min(node.length, offset + 80);
                 // Keep the snippet and adjacent context valid at UTF-16 boundaries.

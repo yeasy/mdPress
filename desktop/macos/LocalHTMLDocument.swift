@@ -54,6 +54,12 @@ struct LocalHTMLDocument: Hashable, Sendable {
         return Self.isHTML((resource.path as NSString).pathExtension)
     }
 
+    func sourceFile(for request: URL) -> URL? {
+        guard let resource = openResource(for: request) else { return nil }
+        defer { try? resource.file.close() }
+        return directory.appendingPathComponent(resource.path)
+    }
+
     func read(_ request: URL) throws -> (data: Data, mime: String) {
         guard let (path, file) = openResource(for: request) else {
             throw CocoaError(.fileReadNoSuchFile)
