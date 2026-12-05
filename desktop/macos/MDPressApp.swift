@@ -395,6 +395,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var showsBookmarks = false
     @Published private(set) var readerNotes: [ReaderNote] = []
     @Published private(set) var showsReaderNotes = false
+    @Published private(set) var showsBookAssistant = false
+    let bookAssistant = BookAssistant()
     @Published var readerNoteDraft: ReaderNote?
     @Published private(set) var bookmarkInProgress = false
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
@@ -1134,13 +1136,57 @@ private final class Workspace: ObservableObject {
     func toggleBookmarks() {
         guard canUseReader else { return }
         showsBookmarks.toggle()
-        if showsBookmarks { showsReaderNotes = false }
+        if showsBookmarks {
+            showsReaderNotes = false
+            showsBookAssistant = false
+        }
     }
 
     func toggleReaderNotes() {
         guard canUseReader else { return }
         showsReaderNotes.toggle()
-        if showsReaderNotes { showsBookmarks = false }
+        if showsReaderNotes {
+            showsBookmarks = false
+            showsBookAssistant = false
+        }
+    }
+
+    /// The panel beside the reader shows one of bookmarks, notes, or the assistant.
+    func toggleBookAssistant() {
+        guard canUseReader else { return }
+        showsBookAssistant.toggle()
+        if showsBookAssistant {
+            showsBookmarks = false
+            showsReaderNotes = false
+        }
+    }
+
+    /// Opens a passage the Book Assistant cited, scrolled to its sentence,
+    /// or to its section when the sentence can't be found on the page.
+    func openBookPassage(_ match: BookPassageIndex.Match) {
+        guard canUseBookmarks, let directory = preview else { return }
+        let passage = match.passage
+        let position = ReadingPosition(chapter: passage.chapter, anchor: passage.anchor, offset: passage.anchor == nil ? 0 : 1,
+                                       chapterTitle: passage.chapterTitle, sectionTitle: passage.heading)
+        let target = ReaderNoteTarget(position: position, source: nil, quote: match.quote, before: "", after: "",
+                                      paragraph: -1, start: -1)
+        dismissBookmarkFeedback()
+        bookmarkInProgress = true
+        Task { [self] in
+            let origin = await readerActions.captureBookmarkPosition()
+            guard preview == directory else { bookmarkInProgress = false; return }
+            readerActions.navigate(to: target) { [weak self] opened, _ in
+                guard let self else { return }
+                bookmarkInProgress = false
+                guard preview == directory else { return }
+                if opened, let origin, !origin.isSameLocation(as: position) {
+                    previousReadingPosition = origin
+                }
+                if !opened {
+                    showBookmarkFeedback(words("Couldn’t open this passage.", "无法打开这段原文。"), isError: true)
+                }
+            }
+        }
     }
 
     func annotateSelection(addNote: Bool) {
@@ -1152,6 +1198,7 @@ private final class Workspace: ObservableObject {
             guard preview == directory else { return }
             showsReaderNotes = true
             showsBookmarks = false
+            showsBookAssistant = false
             guard let target else {
                 showBookmarkFeedback(words("Select text within a single paragraph or list item.", "请在同一段落或列表项中选中文字。"), isError: true)
                 return
@@ -1197,6 +1244,7 @@ private final class Workspace: ObservableObject {
             }
             showsReaderNotes = true
             showsBookmarks = false
+            showsBookAssistant = false
         }
     }
 
@@ -2248,6 +2296,8 @@ private final class Workspace: ObservableObject {
         readerNotes = []
         readerNoteDraft = nil
         showsReaderNotes = false
+        showsBookAssistant = false
+        bookAssistant.reset()
         openReaderNoteStore = nil
     }
 
@@ -3041,6 +3091,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canSaveAllMarkdown: Bool
     let canFindInPDF: Bool
     let showsReaderNotes: Bool
+    let showsBookAssistant: Bool
     let canUseBookmarks: Bool
     let hasReaderTextSelection: Bool
     let showsBookmarks: Bool
@@ -3195,6 +3246,7 @@ private struct ReaderWindowLayout<Document: View>: View {
             canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
+            showsBookAssistant: workspace.showsBookAssistant,
             canUseBookmarks: workspace.canUseBookmarks, hasReaderTextSelection: workspace.hasReaderTextSelection,
             showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
@@ -3231,6 +3283,10 @@ private struct ReaderWindowLayout<Document: View>: View {
         if workspace.canUseReader || workspace.canFindInMarkdown || workspace.canFindInPDF || workspace.epub != nil || workspace.standalone != nil {
             buttons.append(.init(id: .find, title: words("Find", "查找"), symbol: "magnifyingglass",
                                  help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findFromToolbar))
+        }
+        if workspace.canUseReader {
+            buttons.append(.init(id: .assistant, title: words("Book Assistant", "读书助手"), symbol: "sparkles",
+                                 help: words("Book Assistant (⌥⌘K)", "读书助手（⌥⌘K）"), action: workspace.toggleBookAssistant))
         }
         if let exitSplit {
             buttons.append(.init(id: .exitSplit, title: words("Exit Split View", "退出并排"),
@@ -3528,6 +3584,12 @@ private struct WorkspaceView: View {
                     BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
                                     remove: workspace.removeBookmark)
                         .disabled(!workspace.canUseBookmarks)
+                } else if workspace.showsBookAssistant {
+                    Divider()
+                    BookAssistantPanel(assistant: workspace.bookAssistant, directory: preview,
+                                       bookTitle: workspace.bookContents?.title ?? workspace.manuscriptName,
+                                       currentPosition: { await workspace.readerActions.captureBookmarkPosition() },
+                                       open: workspace.openBookPassage, close: workspace.toggleBookAssistant)
                 } else if workspace.showsReaderNotes {
                     Divider()
                     ReaderNotesSidebar(notes: workspace.readerNotes, annotate: workspace.annotateSelection,
@@ -4136,6 +4198,11 @@ private struct ReaderCommands: Commands {
             }
             .keyboardShortcut("b", modifiers: [.command, .option])
             .disabled(menuState?.canUseReader != true)
+
+            Button(menuState?.showsBookAssistant == true ? words("Hide Book Assistant", "隐藏读书助手")
+                   : words("Show Book Assistant", "显示读书助手"), action: workspace.toggleBookAssistant)
+                .keyboardShortcut("k", modifiers: [.command, .option])
+                .disabled(menuState?.canUseReader != true)
 
             Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :
                    words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)

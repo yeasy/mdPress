@@ -1095,6 +1095,7 @@ struct ReaderSettings: View {
                 shortcut(words("Find in Book", "搜索全书"), keys: "⌘F")
                 shortcut(words("Add Bookmark", "添加书签"), keys: "⌘D")
                 shortcut(words("Show or Hide Bookmarks", "显示或隐藏书签"), keys: "⌥⌘B")
+                shortcut(words("Show or Hide Book Assistant", "显示或隐藏读书助手"), keys: "⌥⌘K")
             }
         }
     }

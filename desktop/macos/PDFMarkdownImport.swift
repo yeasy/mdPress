@@ -1,5 +1,4 @@
 import AppKit
-import NaturalLanguage
 import PDFKit
 import Vision
 
@@ -117,32 +116,11 @@ enum PDFMarkdownImport {
     }
 
     /// The language most of the text is in, so the book is set and
-    /// hyphenated for it; PDFs rarely record their language. Chinese,
-    /// Japanese and Korean technical writing is full of Latin commands and
-    /// names, so a fair share of their scripts decides it.
+    /// hyphenated for it; PDFs rarely record their language.
     static func dominantLanguage(_ lines: [Line]) -> String? {
         var sample = ""
         for line in lines where sample.count < 20_000 { sample += line.text + "\n" }
-        var letters = 0, han = 0, kana = 0, hangul = 0
-        for scalar in sample.unicodeScalars where scalar.properties.isAlphabetic {
-            letters += 1
-            switch scalar.value {
-            case 0x3040...0x30FF: kana += 1
-            case 0xAC00...0xD7AF, 0x1100...0x11FF: hangul += 1
-            default: if scalar.properties.isIdeographic { han += 1 }
-            }
-        }
-        let recognizer = NLLanguageRecognizer()
-        if (han + kana + hangul) * 5 >= letters, letters > 0 {
-            if hangul > han + kana { return "ko" }
-            if kana * 10 >= han + kana { return "ja" }
-            // Mixed with Latin text, the recognizer may not name a script; simplified is the more common.
-            recognizer.languageConstraints = [.simplifiedChinese, .traditionalChinese]
-            recognizer.processString(sample)
-            return (recognizer.dominantLanguage ?? .simplifiedChinese).rawValue
-        }
-        recognizer.processString(sample)
-        return recognizer.dominantLanguage.map(\.rawValue)
+        return TextLanguage.dominant(in: sample)
     }
 
     /// Reads a page that has no text layer by recognizing the text in its image.
