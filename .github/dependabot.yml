@@ -17,6 +17,10 @@ updates:
       interval: weekly
     target-branch: main
     open-pull-requests-limit: 5
+    groups:
+      codeql-actions:
+        patterns:
+          - "github/codeql-action/*"
     ignore:
       # cosign 4.x is not a drop-in replacement here: it was adopted once and
       # reverted, because sign-blob no longer matched the signing configuration
