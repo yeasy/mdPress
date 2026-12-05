@@ -112,8 +112,8 @@ struct MarkdownImportView: View {
             let book = try await Task.detached(priority: .userInitiated) {
                 try PDFMarkdownImport.read(file) { page, count in
                     guard page == 1 || page % 10 == 0 else { return }
-                    Task { @MainActor [weak self] in
-                        self?.status = words("Reading page \(page) of \(count)…", "正在读取第 \(page) 页，共 \(count) 页…")
+                    Task { @MainActor in
+                        self.status = words("Reading page \(page) of \(count)…", "正在读取第 \(page) 页，共 \(count) 页…")
                     }
                 }
             }.value
