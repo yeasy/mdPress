@@ -7,7 +7,7 @@ toolchain go1.26.11
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/chromedp/cdproto v0.160.13
-	github.com/chromedp/chromedp v0.24.1
+	github.com/chromedp/chromedp v0.24.2
 	github.com/dop251/goja v0.0.0-20260826204918-8f1c0696a37b
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
