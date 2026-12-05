@@ -226,8 +226,8 @@ struct DiagnosticsReportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(words("Check the report before you share it. mdPress does not send it anywhere.",
-                       "分享前请检查报告内容。mdPress 不会自动发送它。"))
+            Text(words("The engine log in this report can name your books and files. Check it before you share it; mdPress does not send it anywhere.",
+                       "报告中的引擎日志可能含有书名和文件名，分享前请检查。mdPress 不会自动发送它。"))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
