@@ -243,6 +243,14 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/ReaderShortcutHintsTests.swift" -o "$RUNNER_TEMP/reader-shortcut-hints"
           "$RUNNER_TEMP/reader-shortcut-hints"
 
+      - name: Verify printing
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderShortcutHints,ReaderPrinting}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderPrintingTests.swift" -o "$RUNNER_TEMP/reader-printing"
+          "$RUNNER_TEMP/reader-printing"
+
   # The Live Preview editor ships as a committed bundle: check that it is what
   # its sources build, then run its WebKit and IME smoke test.
   live-preview:

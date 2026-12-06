@@ -3730,9 +3730,12 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
         canUseReader || canUseEPUBReader || canFindInStandalone || canFindInMarkdown || canFindInPDF
     }
 
+    /// Whatever can be searched is on screen and can be printed.
+    var canPrint: Bool { canFind || hasBookView }
+
     var shortcutHints: [ReaderShortcut] {
         [canChooseBook ? .open : nil, canShowQuickOpen ? .quickOpen : nil, canFind ? .find : nil,
-         canSaveCurrentMarkdown ? .save : nil, canToggleMarkdownMode ? .markdownMode : nil].compactMap { $0 }
+         canPrint ? .print : nil, canSaveCurrentMarkdown ? .save : nil, canToggleMarkdownMode ? .markdownMode : nil].compactMap { $0 }
     }
 }
 
@@ -4751,6 +4754,10 @@ private struct ReaderCommands: Commands {
             }
             .disabled(menuState?.canChooseBook != true)
 
+            Button(words("Quick Open…", "快速打开…")) { workspace.showQuickOpen() }
+                .keyboardShortcut(ReaderShortcut.quickOpen.key, modifiers: ReaderShortcut.quickOpen.modifiers)
+                .disabled(menuState?.canShowQuickOpen != true)
+
             Button(words("New Tab", "新建标签页")) { lifecycle.newWindowForTab(nil) }
                 .keyboardShortcut(ReaderShortcut.newTab.key)
                 .disabled(menuState?.canChooseBook != true)
@@ -4826,9 +4833,14 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(replacing: .printItem) {
-            Button(words("Quick Open…", "快速打开…")) { workspace.showQuickOpen() }
-                .keyboardShortcut(ReaderShortcut.quickOpen.key)
-                .disabled(menuState?.canShowQuickOpen != true)
+            Button(words("Page Setup…", "页面设置…")) { NSApp.runPageLayout(nil) }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+
+            Button(words("Print…", "打印…")) {
+                if !ReaderPrinting.printDocument(in: NSApp.keyWindow) { NSSound.beep() }
+            }
+            .keyboardShortcut(ReaderShortcut.print.key)
+            .disabled(menuState?.canPrint != true)
         }
 
         CommandGroup(after: .pasteboard) {

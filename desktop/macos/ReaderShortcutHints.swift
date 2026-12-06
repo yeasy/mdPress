@@ -3,16 +3,25 @@ import Carbon.HIToolbox
 import SwiftUI
 
 enum ReaderShortcut: String, CaseIterable, Identifiable {
-    case open = "o"
-    case newTab = "t"
-    case quickOpen = "p"
-    case find = "f"
-    case save = "s"
-    case markdownMode = "e"
+    case open, newTab, quickOpen, find, print, save, markdownMode
 
     var id: Self { self }
-    var key: KeyEquivalent { KeyEquivalent(Character(rawValue)) }
-    var keycap: String { "⌘" + rawValue.uppercased() }
+
+    private var character: Character {
+        switch self {
+        case .open, .quickOpen: "o"
+        case .newTab: "t"
+        case .find: "f"
+        case .print: "p"
+        case .save: "s"
+        case .markdownMode: "e"
+        }
+    }
+
+    var key: KeyEquivalent { KeyEquivalent(character) }
+    /// Quick Open is ⇧⌘O, as Open Quickly is in Xcode, so ⌘P stays Print.
+    var modifiers: SwiftUI.EventModifiers { self == .quickOpen ? [.command, .shift] : .command }
+    var keycap: String { (self == .quickOpen ? "⇧⌘" : "⌘") + String(character).uppercased() }
 
     var title: String {
         switch self {
@@ -20,6 +29,7 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
         case .newTab: words("New Tab", "新建标签页")
         case .quickOpen: words("Quick Open", "快速打开")
         case .find: words("Find", "查找")
+        case .print: words("Print", "打印")
         case .save: words("Save", "保存")
         case .markdownMode: words("Switch Markdown Mode", "切换 Markdown 模式")
         }

@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. The format 
 - `mdpress serve` runs the `before_serve` and `after_serve` plugin hooks, before it accepts requests and when it stops. They were defined but never run.
 - EPUB publishing metadata in `book.yaml`: `book.publisher`, `book.isbn`, `book.date` and `book.subjects`, with `book.copyright` as the rights statement. Reading systems and library catalogs index them; the EPUB writer supported them, but nothing filled them in.
 - A Mac app installed from the release ZIP checks for updates too, and offers **Download…** for a new version. Only Homebrew installations used to check.
+- Print from the Mac app with **File → Print…** (⌘P), and set paper and orientation with **Page Setup…** (⇧⌘P). Book pages and HTML or EPUB chapters print without the sidebar and toolbars, PDFs print their pages, and Markdown and plain text print as text laid out for the paper, including from the Markdown editor.
 
 ### Changed
 
@@ -18,6 +19,7 @@ All notable changes to this project will be documented in this file. The format 
 - A file changed outside mdPress replaces the open version by itself when you have no unsaved changes, in the editor and while reading. If you have unsaved changes, mdPress asks whether to **Keep My Changes** or **Use the Version on Disk**, and you can compare the two first.
 - A chapter renamed or moved outside mdPress stays open under its new name, in the editor and while reading, instead of reporting a changed file or returning to the cover.
 - Plugin hooks get what their names promise. `before_render` receives the cover and its result becomes the cover; `after_render` runs once for each html and pdf output with the complete document, and its result is what is written or printed; `after_build` runs once per written format with `output_format` and `output_path`. `before_render` and `after_render` used to receive the cover and the table of contents and discard what plugins returned, and `after_build` was told nothing about the output.
+- **Quick Open** in the Mac app moves to ⇧⌘O, so ⌘P is Print again.
 
 ### Fixed
 
