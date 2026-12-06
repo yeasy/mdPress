@@ -22,7 +22,7 @@ import (
 // -ldflags (goreleaser release), Version is overridden to the real tag.
 // For `go install`/source builds it stays at defaultVersion, and we fall
 // back to runtime/debug build info at startup (see initBuildInfo).
-const defaultVersion = "0.17.10"
+const defaultVersion = "0.17.11"
 
 var (
 	// Version is the release version, injected at build time via -ldflags.

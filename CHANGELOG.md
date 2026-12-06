@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.11] - 2026-12-06
+
 ### Added
 
 - Select text in the macOS reader to look up a word, translate the selection in place (macOS 14.4 or later), or ask your AI model about it. In a book, the same bar highlights the passage, adds a note, or saves an answer as a note. These actions are also in the Edit menu.
@@ -17,6 +19,9 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - The macOS reader keeps your place when you show or hide Bookmarks, Reading Notes, or the Book Assistant beside it.
+- The macOS reader keeps your place when you open or close a split on a busy Mac, where the page takes longer to load.
+
+---
 
 ## [0.17.10] - 2026-12-04
 
@@ -1663,7 +1668,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.10...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.11...HEAD
+[0.17.11]: https://github.com/yeasy/mdpress/compare/v0.17.10...v0.17.11
 [0.17.10]: https://github.com/yeasy/mdpress/compare/v0.17.9...v0.17.10
 [0.17.9]: https://github.com/yeasy/mdpress/compare/v0.17.8...v0.17.9
 [0.17.8]: https://github.com/yeasy/mdpress/compare/v0.17.7...v0.17.8
