@@ -17,6 +17,98 @@ import (
 // browsers accept without complaint are not all valid EPUB 3 content
 // documents.
 
+// ---- MathML token elements wrapping markup --------------------------------
+
+// mathTokenElements are the MathML token elements. Their content model is
+// character data plus <mglyph> and <malignmark>; any other child element is a
+// schema error.
+var mathTokenElements = map[string]bool{"mi": true, "mn": true, "mo": true, "ms": true, "mtext": true}
+
+// mrowAttrs are the attributes the MathML schema accepts on <mrow>. A token
+// element turned into an <mrow> keeps only these; operator attributes such as
+// stretchy or lspace are not allowed on it.
+var mrowAttrs = map[string]bool{
+	"id": true, "class": true, "style": true, "xref": true, "href": true,
+	"mathcolor": true, "mathbackground": true, "dir": true,
+}
+
+// mathMLElements are the MathML presentation element names, used to tell a
+// MathML child the HTML parser misfiled as HTML from real HTML content.
+var mathMLElements = map[string]bool{
+	"mi": true, "mn": true, "mo": true, "ms": true, "mtext": true, "mspace": true,
+	"mglyph": true, "malignmark": true, "mrow": true, "mfrac": true, "msqrt": true,
+	"mroot": true, "mstyle": true, "merror": true, "mpadded": true, "mphantom": true,
+	"mfenced": true, "menclose": true, "msub": true, "msup": true, "msubsup": true,
+	"munder": true, "mover": true, "munderover": true, "mmultiscripts": true,
+	"mprescripts": true, "none": true, "mtable": true, "mtr": true, "mlabeledtr": true,
+	"mtd": true, "mstack": true, "mlongdiv": true, "msgroup": true, "msrow": true,
+	"mscarries": true, "mscarry": true, "msline": true, "maction": true,
+	"semantics": true, "annotation": true, "annotation-xml": true,
+}
+
+// rewriteNestedMathTokens turns a MathML token element that wraps other MathML
+// elements into an <mrow>.
+//
+// KaTeX's \mathrel, \mathbin and friends wrap a compound body in the token
+// element of the target class, so \overset{d}{=} comes out as
+// <mo><mover><mo><mo>=</mo></mo><mi>d</mi></mover></mo>. Browsers render it,
+// but the EPUB schema rejects every such formula (RSC-005) and the book cannot
+// be fixed from the Markdown side. An <mrow> groups the same children the way
+// the token was meant to.
+//
+// A token element is an HTML integration point, so the HTML parser files the
+// elements inside it as HTML; they are moved back into MathML first, or the
+// nested tokens would go unseen.
+func rewriteNestedMathTokens(n *html.Node) {
+	if isMathToken(n) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			adoptIntoMathML(c)
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		rewriteNestedMathTokens(c)
+	}
+	if !isMathToken(n) || !wrapsMathElement(n) {
+		return
+	}
+	n.Data = "mrow"
+	kept := n.Attr[:0]
+	for _, a := range n.Attr {
+		if a.Namespace == "" && mrowAttrs[strings.ToLower(a.Key)] {
+			kept = append(kept, a)
+		}
+	}
+	n.Attr = kept
+}
+
+func isMathToken(n *html.Node) bool {
+	return n.Type == html.ElementNode && n.Namespace == "math" && mathTokenElements[n.Data]
+}
+
+// adoptIntoMathML moves a misfiled MathML element and its MathML descendants
+// back into the MathML namespace. Real HTML content is left where it is.
+func adoptIntoMathML(n *html.Node) {
+	if n.Type != html.ElementNode || n.Namespace != "" || !mathMLElements[n.Data] {
+		return
+	}
+	n.Namespace = "math"
+	n.DataAtom = 0
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		adoptIntoMathML(c)
+	}
+}
+
+// wrapsMathElement reports whether n has a MathML child element other than
+// the <mglyph> and <malignmark> a token element may hold.
+func wrapsMathElement(n *html.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && c.Namespace == "math" && c.Data != "mglyph" && c.Data != "malignmark" {
+			return true
+		}
+	}
+	return false
+}
+
 // ---- Obsolete presentational HTML ----------------------------------------
 
 // rewriteObsoleteHTML replaces presentational elements and attributes that the

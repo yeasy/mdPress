@@ -127,3 +127,34 @@ func TestRemoteEmbedsAndMedia(t *testing.T) {
 		t.Errorf("manifest declares a resource that was turned into a link:\n%s", opf)
 	}
 }
+
+// KaTeX wraps the body of \overset (and \mathrel{...} generally) in a token
+// element, which the MathML schema forbids (RSC-005).
+func TestNormalizeHTMLForXHTMLUnnestsMathTokens(t *testing.T) {
+	in := `<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi>` +
+		`<mo lspace="0.2em"><mover><mo><mo>=</mo></mo><mi>d</mi></mover></mo>` +
+		`<mtext>iid</mtext><mo stretchy="false">(</mo></mrow>` +
+		`<annotation encoding="application/x-tex">x \overset{d}{=}</annotation></semantics></math>`
+	got, _ := normalizeHTMLForXHTML(in)
+	want := `<mrow><mover><mrow><mo>=</mo></mrow><mi>d</mi></mover></mrow><mtext>iid</mtext><mo stretchy="false">(</mo>`
+	if !strings.Contains(got, want) {
+		t.Fatalf("nested tokens not unwrapped:\n got: %s\nwant: %s", got, want)
+	}
+	if strings.Contains(got, "lspace") {
+		t.Errorf("operator attribute kept on <mrow>: %s", got)
+	}
+	if strings.Count(got, "xmlns=") != 1 {
+		t.Errorf("unwrapped children were written outside MathML: %s", got)
+	}
+	if err := validateXHTML("t.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><body>`+got+`</body></html>`); err != nil {
+		t.Errorf("not well-formed: %v", err)
+	}
+}
+
+// HTML inside <mtext> is real HTML content, not misfiled MathML.
+func TestNormalizeHTMLForXHTMLLeavesHTMLInMathText(t *testing.T) {
+	got, _ := normalizeHTMLForXHTML(`<math><mtext><span>a</span></mtext></math>`)
+	if !strings.Contains(got, `<mtext><span xmlns="http://www.w3.org/1999/xhtml">a</span></mtext>`) && !strings.Contains(got, `<mtext><span>a</span></mtext>`) {
+		t.Errorf("HTML inside <mtext> changed: %s", got)
+	}
+}

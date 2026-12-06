@@ -75,6 +75,7 @@ func normalizeHTMLForXHTML(fragment string) (string, map[string]string) {
 	for _, n := range nodes {
 		rewriteMermaidBlocks(n)
 		rewriteObsoleteHTML(n)
+		rewriteNestedMathTokens(n)
 	}
 	renames := rewriteInvalidIDs(nodes)
 	for _, n := range nodes {
