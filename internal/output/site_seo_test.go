@@ -224,3 +224,46 @@ func TestSiteSocialCardMeta(t *testing.T) {
 		}
 	})
 }
+
+func TestSiteDuplicatePageTitlesNameTheirChapter(t *testing.T) {
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "发布工程指南", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "前言", Filename: "preface.html", Content: "<p>Hi.</p>"})
+	gen.AddChapter(SiteChapter{Title: "第一章 版本", Filename: "ch01/index.html", Content: "<p>A.</p>", Children: []SiteChapter{
+		{Title: "语义化版本", Filename: "ch01/semver.html", Content: "<p>B.</p>", Depth: 1},
+		{Title: "本章小结", Filename: "ch01/summary.html", Content: "<p>C.</p>", Depth: 1},
+	}})
+	gen.AddChapter(SiteChapter{Title: "第二章 发布", Filename: "ch02/index.html", Content: "<p>D.</p>", Children: []SiteChapter{
+		{Title: "本章小结", Filename: "ch02/summary.html", Content: "<p>E.</p>", Depth: 1},
+	}})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	for file, want := range map[string]string{
+		"ch01/summary.html": "本章小结 - 第一章 版本 - 发布工程指南",
+		"ch02/summary.html": "本章小结 - 第二章 发布 - 发布工程指南",
+		"ch01/semver.html":  "语义化版本 - 发布工程指南",
+	} {
+		page := readSiteFile(t, dir, file)
+		if !strings.Contains(page, "<title>"+want+"</title>") {
+			t.Errorf("%s: want <title>%s</title>", file, want)
+		}
+		if !strings.Contains(page, `<meta property="og:title" content="`+want+`">`) {
+			t.Errorf("%s: og:title should be %q", file, want)
+		}
+	}
+}
+
+func TestPageHeadTitlesKeepsTopLevelDuplicates(t *testing.T) {
+	got := pageHeadTitles([]SiteChapter{
+		{Title: "Notes", Filename: "a.html"},
+		{Title: "Notes", Filename: "b.html"},
+		{Title: "Notes", Filename: "c.html", Children: []SiteChapter{{Title: "Notes", Filename: "c/notes.html"}}},
+	})
+	for file, want := range map[string]string{"a.html": "Notes", "b.html": "Notes", "c/notes.html": "Notes"} {
+		if got[file] != want {
+			t.Errorf("%s: got %q, want %q", file, got[file], want)
+		}
+	}
+}

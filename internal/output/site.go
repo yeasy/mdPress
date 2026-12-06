@@ -323,6 +323,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	}
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
 	backlinks := buildReaderBacklinks(flatPages, bodyLinks)
+	headTitles := pageHeadTitles(g.Chapters)
 	// Pages are independent once their content is extracted, so they are
 	// rendered and written in parallel: a 300-chapter book spent most of a
 	// rebuild here, one page at a time, and the desktop app rebuilds the book
@@ -382,7 +383,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			KaTeXStylesheet:  relativeSiteHref(page.Filename, katexStylesheet),
 			ScriptLink:       relativeSiteHref(page.Filename, shared.script),
 			ActiveFile:       page.Filename,
-			HeadTitle:        siteHeadTitle(page.Title, g.Meta.Title),
+			HeadTitle:        siteHeadTitle(headTitles[page.Filename], g.Meta.Title),
 			CanonicalURL:     canonical,
 			TotalPages:       len(flatPages),
 			CurrentPage:      i + 1,
@@ -1024,6 +1025,43 @@ func (g *SiteGenerator) editPageLink(ch SiteChapter) string {
 		return ""
 	}
 	return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(src, "/")
+}
+
+// pageHeadTitles returns, by output file name, the page part of each page's
+// <title>. It is the page's own title unless another page has the same one:
+// every chapter's "Summary" page used to be titled "Summary - Book", which
+// told a reader nothing in a tab, the history or a link preview. A duplicated
+// title is then followed by its parent chapter's, the same way the book title
+// follows it. A top-level duplicate has no parent to tell it apart and keeps
+// its title.
+func pageHeadTitles(chapters []SiteChapter) map[string]string {
+	count := map[string]int{}
+	var countTitles func([]SiteChapter)
+	countTitles = func(chs []SiteChapter) {
+		for _, ch := range chs {
+			count[strings.TrimSpace(ch.Title)]++
+			countTitles(ch.Children)
+		}
+	}
+	countTitles(chapters)
+
+	titles := map[string]string{}
+	var walk func([]SiteChapter, string)
+	walk = func(chs []SiteChapter, parent string) {
+		for _, ch := range chs {
+			title := strings.TrimSpace(ch.Title)
+			if _, seen := titles[ch.Filename]; !seen {
+				if title != "" && count[title] > 1 && parent != "" && parent != title {
+					titles[ch.Filename] = title + " - " + parent
+				} else {
+					titles[ch.Filename] = title
+				}
+			}
+			walk(ch.Children, title)
+		}
+	}
+	walk(chapters, "")
+	return titles
 }
 
 // siteHeadTitle builds the text used for both <title> and og:title.  A page
