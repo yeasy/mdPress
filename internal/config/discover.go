@@ -530,7 +530,7 @@ func extractReadmeMetadata(ctx context.Context, path, summaryPath string) Readme
 
 		// Extract H1 title.
 		if h1Title == "" && strings.HasPrefix(trimmed, "# ") {
-			h1Title = strings.TrimSpace(strings.TrimPrefix(trimmed, "#"))
+			h1Title = utils.PlainHeadingText(strings.TrimPrefix(trimmed, "#"))
 		}
 
 		// Extract version from **vX.Y.Z** pattern.

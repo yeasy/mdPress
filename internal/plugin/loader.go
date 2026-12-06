@@ -43,12 +43,14 @@ func LoadPlugins(cfg *config.BookConfig) (*Manager, error) {
 		// Resolve symlinks to prevent symlink-based escapes.
 		absPlugin, absErr := filepath.Abs(resolvedPath)
 		if absErr == nil {
-			// Resolve the plugin's parent directory (the file may not exist yet),
-			// then re-append the filename. This handles macOS /var -> /private/var.
-			pluginDir := filepath.Dir(absPlugin)
-			pluginBase := filepath.Base(absPlugin)
-			if evaled, err := filepath.EvalSymlinks(pluginDir); err == nil {
-				absPlugin = filepath.Join(evaled, pluginBase)
+			// Resolve the plugin itself, so a link inside the project that
+			// points at /bin/sh is judged by where it leads. When the file does
+			// not exist yet, resolve its parent directory and re-append the
+			// name. Either way macOS /var -> /private/var is handled.
+			if evaled, err := filepath.EvalSymlinks(absPlugin); err == nil {
+				absPlugin = evaled
+			} else if evaled, err := filepath.EvalSymlinks(filepath.Dir(absPlugin)); err == nil {
+				absPlugin = filepath.Join(evaled, filepath.Base(absPlugin))
 			}
 			absBaseDir, baseErr := filepath.Abs(cfg.ResolvePath("."))
 			if baseErr == nil {

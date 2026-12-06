@@ -619,3 +619,27 @@ func TestLoadPlugins_MultipleErrorScenarios(t *testing.T) {
 		})
 	}
 }
+
+// A plugin that is a link inside the project to a program outside it is
+// judged by where the link leads.
+func TestLoadPlugins_RejectsSymlinkToOutsideProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	stubLoaderMetaQueries(t)
+	outside := t.TempDir()
+	target := filepath.Join(outside, createTestPlugin(t, outside, "tool"))
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(project, "plugins", "pwn")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.SetBaseDir(project)
+	cfg.Plugins = []config.PluginConfig{{Name: "pwn", Path: "plugins/pwn"}}
+	if _, err := LoadPlugins(cfg); err == nil || !strings.Contains(err.Error(), "outside project directory") {
+		t.Fatalf("LoadPlugins error = %v, want an outside-project refusal", err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -403,6 +404,35 @@ func ExtractTitleFromFile(path string) string {
 	return ExtractTitle(f)
 }
 
+// headingTagPattern matches an inline HTML tag, opening or closing, that
+// names an element. A bare "<" or "a < b > c" is prose and is kept.
+var headingTagPattern = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9-]*(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?/?>`)
+
+// PlainHeadingText returns the text of a Markdown heading with its inline
+// HTML removed, so a README heading such as
+// `mdPress <img src="logo.png" width="40" />` names the book "mdPress"
+// rather than carrying the logo markup into titles and covers. Code spans
+// are kept as written, since `<div>` there is text the author typed.
+func PlainHeadingText(heading string) string {
+	if !strings.Contains(heading, "<") {
+		return strings.TrimSpace(heading)
+	}
+	parts := strings.Split(heading, "`")
+	if len(parts)%2 == 0 {
+		// An unclosed backtick opens no code span.
+		parts = []string{heading}
+	}
+	var b strings.Builder
+	for i, part := range parts {
+		if i%2 == 1 {
+			b.WriteString("`" + part + "`")
+			continue
+		}
+		b.WriteString(headingTagPattern.ReplaceAllString(part, " "))
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
 // ExtractTitle returns the first H1 in a bounded prefix of Markdown source.
 func ExtractTitle(r io.Reader) string {
 	scanner := bufio.NewScanner(r)
@@ -417,7 +447,7 @@ func ExtractTitle(r io.Reader) string {
 
 		line := strings.TrimSpace(scanner.Text())
 		if title, ok := strings.CutPrefix(line, "# "); ok {
-			return strings.TrimSpace(title)
+			return PlainHeadingText(title)
 		}
 	}
 

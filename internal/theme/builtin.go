@@ -28,9 +28,6 @@ func builtinTechnical() *Theme {
 			Left:   20.0,
 			Right:  20.0,
 		},
-
-		HeaderTemplate: "<div style='text-align: center; font-size: 10pt; color: #999;'>Technical Document</div>",
-		FooterTemplate: "<div style='text-align: center; font-size: 10pt; color: #999;'><span class='pageNumber'></span></div>",
 	}
 }
 
@@ -64,9 +61,6 @@ func builtinElegant() *Theme {
 			Left:   25.0,
 			Right:  25.0,
 		},
-
-		HeaderTemplate: "<div style='text-align: right; font-size: 11pt; color: #8B6914; border-bottom: 1px solid #E2D9C8; padding-bottom: 5px;'><span class='chapterTitle'></span></div>",
-		FooterTemplate: "<div style='text-align: center; font-size: 11pt; color: #8B6914; border-top: 1px solid #E2D9C8; padding-top: 5px;'>- <span class='pageNumber'></span> -</div>",
 	}
 }
 
@@ -100,9 +94,6 @@ func builtinMinimal() *Theme {
 			Left:   30.0,
 			Right:  30.0,
 		},
-
-		HeaderTemplate: "",
-		FooterTemplate: "<div style='text-align: center; font-size: 10pt; color: #666;'><span class='pageNumber'></span></div>",
 	}
 }
 

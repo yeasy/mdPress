@@ -21,16 +21,14 @@ const defaultCJKMonoFontFamily = "ui-monospace, 'SF Mono', Menlo, Monaco, Consol
 
 // Theme defines the document theme styling.
 type Theme struct {
-	Name           string         `yaml:"name"`
-	PageSize       string         `yaml:"page_size"` // e.g. A4, Letter
-	FontFamily     string         `yaml:"font_family"`
-	FontSize       int            `yaml:"font_size"` // in pt
-	CodeTheme      string         `yaml:"code_theme"`
-	LineHeight     float64        `yaml:"line_height"`
-	Colors         ColorScheme    `yaml:"colors"`
-	Margins        MarginSettings `yaml:"margins"`
-	HeaderTemplate string         `yaml:"header_template"`
-	FooterTemplate string         `yaml:"footer_template"`
+	Name       string         `yaml:"name"`
+	PageSize   string         `yaml:"page_size"` // e.g. A4, Letter
+	FontFamily string         `yaml:"font_family"`
+	FontSize   int            `yaml:"font_size"` // in pt
+	CodeTheme  string         `yaml:"code_theme"`
+	LineHeight float64        `yaml:"line_height"`
+	Colors     ColorScheme    `yaml:"colors"`
+	Margins    MarginSettings `yaml:"margins"`
 
 	// FontSizeCSS overrides FontSize with a literal CSS length. book.yaml's
 	// style.font_size accepts any CSS unit (px, em, rem, %), which the integer
@@ -489,18 +487,9 @@ func (t *Theme) ToCSS() string {
 	return css.String()
 }
 
-// Clone creates a deep copy of the theme.
+// Clone creates a deep copy of the theme. Every field is a value, so a plain
+// copy is deep, and a field added later cannot be forgotten here.
 func (t *Theme) Clone() *Theme {
-	return &Theme{
-		Name:           t.Name,
-		PageSize:       t.PageSize,
-		FontFamily:     t.FontFamily,
-		FontSize:       t.FontSize,
-		CodeTheme:      t.CodeTheme,
-		LineHeight:     t.LineHeight,
-		Colors:         t.Colors,
-		Margins:        t.Margins,
-		HeaderTemplate: t.HeaderTemplate,
-		FooterTemplate: t.FooterTemplate,
-	}
+	clone := *t
+	return &clone
 }

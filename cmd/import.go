@@ -33,6 +33,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/yeasy/mdpress/internal/htmlmd"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 const (
@@ -164,7 +165,7 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 		options.now = time.Now()
 	}
 	if options.client == nil {
-		options.client = &http.Client{Timeout: 45 * time.Second}
+		options.client = &http.Client{Timeout: 45 * time.Second, Transport: newImportTransport(sources)}
 	}
 	web := 0
 	for _, source := range sources {
@@ -230,6 +231,38 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 	succeeded = true
 	return &importResult{Output: final, Title: book.title, Chapters: len(book.chapters), Images: images,
 		Warnings: append([]string{}, assets.warnings...)}, nil
+}
+
+// importTransport reaches the hosts the user named on the command line as
+// they are, so a page on their own network still imports, and sends every
+// other request a page leads to (a redirect, an image) through the
+// SSRF-safe transport, so a page cannot steer import into the user's
+// network or a cloud metadata service. Each redirect hop is a request of its
+// own, so a named page that redirects elsewhere is checked too.
+type importTransport struct {
+	named  map[string]bool
+	direct http.RoundTripper
+	safe   http.RoundTripper
+}
+
+func newImportTransport(sources []string) importTransport {
+	named := map[string]bool{}
+	for _, source := range sources {
+		if importSourceKind(source) != "web" {
+			continue
+		}
+		if parsed, err := url.Parse(source); err == nil {
+			named[strings.ToLower(parsed.Hostname())] = true
+		}
+	}
+	return importTransport{named: named, direct: http.DefaultTransport, safe: utils.SSRFSafeTransport()}
+}
+
+func (t importTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if t.named[strings.ToLower(request.URL.Hostname())] {
+		return t.direct.RoundTrip(request)
+	}
+	return t.safe.RoundTrip(request)
 }
 
 func importSourceKind(source string) string {

@@ -741,3 +741,19 @@ func TestWriteFileAtomic(t *testing.T) {
 		t.Errorf("expected exactly one file in dir, got %d", len(entries))
 	}
 }
+
+func TestPlainHeadingText(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`mdPress <img src="docs/assets/logo.png" alt="" width="40" />`, "mdPress"},
+		{`<a href="x"><img src="b.svg"></a> Docker Guide`, "Docker Guide"},
+		{"Line<br>Break", "Line Break"},
+		{"a < b > c", "a < b > c"},
+		{"Using `<div>` tags", "Using `<div>` tags"},
+		{"Plain title ", "Plain title"},
+		{"Odd ` tick <b>x</b>", "Odd ` tick x"},
+	} {
+		if got := PlainHeadingText(tc.in); got != tc.want {
+			t.Errorf("PlainHeadingText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

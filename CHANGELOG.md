@@ -15,6 +15,14 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - Canceling a Typst build while mdPress checks the `typst` command now reports the cancellation, instead of "typst command found but failed to run: signal: killed".
+- Zero-config discovery strips inline HTML from a README's first heading, so a heading like `# mdPress <img src="logo.png">` names the book "mdPress" instead of carrying the logo markup into the title and cover.
+- `mdpress doctor` reports the Go version once, as the toolchain the binary was built with. It used to print it twice and judge it against a minimum the user can't change.
+- Theme copies keep a configured `style.font_size` that uses CSS units. The unused theme header and footer templates were removed.
+
+### Security
+
+- `mdpress import` refuses redirects and images that lead to private, loopback or link-local addresses, such as a cloud metadata service. Hosts you name on the command line are still fetched, so importing from your own network keeps working.
+- A plugin whose path is a symbolic link inside the project is checked by where the link leads, so a link to a program outside the project is refused.
 
 ## [0.17.14] - 2026-12-06
 

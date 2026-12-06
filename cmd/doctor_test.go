@@ -662,20 +662,6 @@ func TestDoctorWithFile(t *testing.T) {
 	}
 }
 
-// TestCheckGoVersion tests Go version checking
-func TestCheckGoVersion(t *testing.T) {
-	report := &doctorReport{}
-
-	// This test calls checkGoVersion which uses runtime.Version()
-	// We can't directly control the version, but we can verify the function doesn't error
-	checkGoVersion(report)
-
-	// Verify that GoVersionCheck field was populated
-	if report.GoVersionCheck == "" {
-		t.Error("GoVersionCheck should be populated")
-	}
-}
-
 // TestCheckGitAvailable tests Git availability check
 func TestCheckGitAvailable(t *testing.T) {
 	report := &doctorReport{}

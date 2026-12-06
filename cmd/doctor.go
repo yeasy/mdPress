@@ -52,7 +52,6 @@ var doctorCmd = &cobra.Command{
   - Go runtime version (informational)
   - Chrome/Chromium availability for PDF output
   - Typst availability for --format typst PDF output
-  - Go version (>=1.26 recommended)
   - Git availability for remote source builds
   - Network connectivity to github.com
   - Disk space in output directory
@@ -101,7 +100,6 @@ type doctorReport struct {
 	// PlantUMLRenderer names what will render them ("" when nothing can,
 	// in which case they are published as code blocks).
 	PlantUMLRenderer   string                   `json:"plantuml_renderer,omitempty"`
-	GoVersionCheck     string                   `json:"go_version_check,omitempty"`
 	GitAvailable       bool                     `json:"git_available"`
 	NetworkAvailable   bool                     `json:"network_available"`
 	DiskSpaceGB        float64                  `json:"disk_space_gb,omitempty"`
@@ -159,7 +157,9 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	utils.Header("mdpress Environment Check")
 	fmt.Println()
 	utils.Success("Platform: %s", report.Platform)
-	utils.Success("Go version: %s", report.GoVersion)
+	// The Go version is the toolchain this binary was built with, not one the
+	// user has to install, so it is reported once and never judged.
+	utils.Info("Built with %s", report.GoVersion)
 	switch {
 	case report.CacheDisabled:
 		utils.Warning("Runtime cache is disabled: %s", report.CacheStatus)
@@ -191,9 +191,6 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 			report.addDoctorError("No PDF backend available: Chromium/Chrome and Typst are both missing (PDF output will fail)")
 		}
 	}
-
-	// Check Go version
-	checkGoVersion(&report)
 
 	// Check Git availability
 	checkGitAvailable(&report)
@@ -389,43 +386,6 @@ func reportDoctorMarkdownLinks(cfg *config.BookConfig, report *doctorReport) {
 	}
 	if len(unresolved) > limit {
 		fmt.Printf("    - ... and %d more\n", len(unresolved)-limit)
-	}
-}
-
-func checkGoVersion(report *doctorReport) {
-	version := runtime.Version()
-	report.GoVersionCheck = version
-
-	// Extract version number (e.g., "go1.26.0" -> "1.26.0")
-	versionStr := strings.TrimPrefix(version, "go")
-	parts := strings.Split(versionStr, ".")
-	if len(parts) < 2 {
-		utils.Warning("Could not parse Go version")
-		return
-	}
-
-	// Check if major.minor >= 1.26
-	major, majorErr := utils.ParseVersionPart(parts[0])
-	if majorErr != nil {
-		if verbose {
-			utils.Warning("Could not parse Go major version: %v", majorErr)
-		}
-		return
-	}
-
-	minor, minorErr := utils.ParseVersionPart(parts[1])
-	if minorErr != nil {
-		if verbose {
-			utils.Warning("Could not parse Go minor version: %v", minorErr)
-		}
-		return
-	}
-
-	if major > 1 || (major == 1 && minor >= 26) {
-		utils.Success("Go version %s (>= 1.26)", versionStr)
-	} else {
-		utils.Warning("Go version %s (< 1.26) — some features may not work as expected", versionStr)
-		report.Warnings = append(report.Warnings, fmt.Sprintf("Go version %s is below recommended 1.26", versionStr))
 	}
 }
 
@@ -918,9 +878,6 @@ func renderDoctorMarkdown(report doctorReport) string {
 	b.WriteString("# mdpress Doctor Report\n\n")
 	fmt.Fprintf(&b, "- Platform: %s\n", report.Platform)
 	fmt.Fprintf(&b, "- Go version: %s\n", report.GoVersion)
-	if report.GoVersionCheck != "" {
-		fmt.Fprintf(&b, "- Go version check: %s\n", report.GoVersionCheck)
-	}
 	fmt.Fprintf(&b, "- Cache disabled: %t\n", report.CacheDisabled)
 	if report.CacheDir != "" {
 		fmt.Fprintf(&b, "- Cache dir: %s\n", report.CacheDir)

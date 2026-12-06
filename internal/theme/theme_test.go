@@ -999,20 +999,6 @@ func TestBuiltinThemePalettes(t *testing.T) {
 	}
 }
 
-// TestElegantHeaderFooterMatchesBorder tests that the elegant theme's
-// header/footer templates use the retuned warm hairline border color.
-func TestElegantHeaderFooterMatchesBorder(t *testing.T) {
-	thm := builtinElegant()
-	for _, tpl := range []string{thm.HeaderTemplate, thm.FooterTemplate} {
-		if strings.Contains(tpl, "#D7CCBB") {
-			t.Errorf("template still references the old border color #D7CCBB: %q", tpl)
-		}
-		if !strings.Contains(tpl, thm.Colors.Border) {
-			t.Errorf("template should use the theme border color %q: %q", thm.Colors.Border, tpl)
-		}
-	}
-}
-
 func TestThemeToCSS_NumericalValues(t *testing.T) {
 	thm := &Theme{
 		Name:       "test",
@@ -1749,5 +1735,20 @@ func TestScreenFontSizeCSS(t *testing.T) {
 	th.ApplyTypography(TypographyOverride{FontSize: "13pt"})
 	if got := th.ScreenFontSizeCSS(); got != "13pt" {
 		t.Errorf("explicit override should pass through verbatim, got %q", got)
+	}
+}
+
+// Clone used to list fields by hand and dropped FontSizeCSS, so a cloned
+// theme lost the book's configured font size.
+func TestCloneKeepsEveryField(t *testing.T) {
+	original := builtinElegant()
+	original.FontSizeCSS = "17px"
+	clone := original.Clone()
+	if *clone != *original {
+		t.Fatalf("Clone() = %+v, want %+v", *clone, *original)
+	}
+	clone.Colors.Text = "#000001"
+	if original.Colors.Text == "#000001" {
+		t.Fatal("Clone() shares state with the original")
 	}
 }

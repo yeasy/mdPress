@@ -425,3 +425,42 @@ func TestImportFillsAnEmptyOutputFolder(t *testing.T) {
 		t.Fatal("the book was not placed in the empty folder")
 	}
 }
+
+// A page the user names may be on their own network, but a redirect or an
+// image the page leads to must not reach a private address.
+func TestImportTransportOnlyTrustsNamedHosts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hop" {
+			http.Redirect(w, r, strings.Replace(serverURL(r), "127.0.0.1", "localhost", 1)+"/secret", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(server.Close)
+	client := &http.Client{Transport: newImportTransport([]string{server.URL + "/page"})}
+	get := func(address string) (*http.Response, error) {
+		request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, address, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.Do(request)
+	}
+
+	response, err := get(server.URL + "/page")
+	if err != nil {
+		t.Fatalf("a named host on a private address should be reachable: %v", err)
+	}
+	_ = response.Body.Close()
+
+	other := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	if response, err := get(other + "/secret"); err == nil {
+		_ = response.Body.Close()
+		t.Fatal("a host the page leads to on a private address should be refused")
+	}
+	if response, err := get(server.URL + "/hop"); err == nil {
+		_ = response.Body.Close()
+		t.Fatal("a redirect to a private host the user did not name should be refused")
+	}
+}
+
+func serverURL(r *http.Request) string { return "http://" + r.Host }
