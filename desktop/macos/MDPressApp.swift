@@ -1572,6 +1572,33 @@ private final class Workspace: ObservableObject {
         openIndexedChapter(position)
     }
 
+    /// Where the Graph's matrix reads the book's passages; a project has no single book to count in.
+    var knowledgeMapPassageSource: (() async -> BookPassageIndex?)? {
+        guard folder == nil else { return nil }
+        return { [weak self] in await self?.knowledgeMapPassages() }
+    }
+
+    /// The book's passages, read ahead or now, for the Graph's matrix.
+    func knowledgeMapPassages() async -> BookPassageIndex? {
+        guard let directory = preview else { return nil }
+        await bookAssistant.prepareIndex(for: directory)
+        return bookAssistant.preparedIndex(for: directory)
+    }
+
+    /// Opens a passage the Graph's matrix lists, leaving the Graph for the reader.
+    func openMatrixPassage(_ passage: BookPassageIndex.Passage) {
+        guard let index = preview.flatMap(bookAssistant.preparedIndex(for:)) else { return }
+        guard canUseBookmarks, !previewNeedsRefresh else {
+            // The reader isn't ready for a passage; open its section instead.
+            openKnowledgeMapSource(BookKnowledgeMap.Source(id: "\(passage.id)", chapter: passage.chapter,
+                                                           chapterTitle: passage.chapterTitle, anchor: passage.anchor,
+                                                           heading: passage.heading, excerpt: String(passage.text.prefix(280))))
+            return
+        }
+        if showsKnowledgeMap, !showsFileDocument { showsKnowledgeMap = false }
+        openBookPassage(index.match(for: passage))
+    }
+
     func returnToPreviousReadingPosition() {
         guard let previousReadingPosition else { return }
         jump(to: previousReadingPosition, returning: true,
@@ -3690,7 +3717,9 @@ private struct WorkspaceView: View {
                 KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
                                  openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
                                  semanticAnalysis: workspace.graphSemanticAnalysis,
-                                 currentDocument: workspace.knowledgeMapCurrentDocument)
+                                 currentDocument: workspace.knowledgeMapCurrentDocument,
+                                 passages: workspace.knowledgeMapPassageSource,
+                                 openPassage: workspace.openMatrixPassage)
                     .workspaceTab(selected: workspace.showsKnowledgeMap)
             }
         }

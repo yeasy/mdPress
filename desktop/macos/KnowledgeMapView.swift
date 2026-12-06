@@ -15,6 +15,13 @@ struct KnowledgeMapView: View {
     let retry: () -> Void
     @ObservedObject var semanticAnalysis: GraphSemanticAnalysis
     let currentDocument: String?
+    /// The book's passages, for the concept × chapter matrix; nil where
+    /// there is no single book to count in, as in a project.
+    var passages: (() async -> BookPassageIndex?)? = nil
+    var openPassage: (BookPassageIndex.Passage) -> Void = { _ in }
+
+    private enum Mode: String { case graph, matrix }
+    @AppStorage("knowledgeMapMode") private var mode: Mode = .graph
 
     private final class Presentation: ObservableObject {
         @Published var preview: KnowledgeSemanticPreview.Context?
@@ -65,6 +72,16 @@ struct KnowledgeMapView: View {
                     }
                 }
                 Spacer()
+                if passages != nil, baseMap.map({ !$0.concepts.isEmpty }) == true {
+                    Picker(words("View", "视图"), selection: $mode) {
+                        Label(words("Graph", "关系图"), systemImage: "point.3.connected.trianglepath.dotted").tag(Mode.graph)
+                        Label(words("Matrix", "矩阵"), systemImage: "square.grid.3x3").tag(Mode.matrix)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help(words("Show concepts as a graph, or against the chapters", "以关系图显示概念，或按章节列出"))
+                }
                 if let review, !review.entries.isEmpty {
                     let count = review.entries.count { $0.status == .suggested || $0.status == .needsReview }
                     Button {
@@ -179,6 +196,8 @@ struct KnowledgeMapView: View {
         case .loading:
             ProgressView(words("Mapping documents and concepts…", "正在整理文稿与概念…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .ready(let map) where !map.concepts.isEmpty && mode == .matrix && passages != nil:
+            ConceptMatrixHost(map: review?.map ?? map, tint: accent.tint(in: colorScheme), passages: passages, open: openPassage)
         case .ready(let map) where !map.concepts.isEmpty:
             KnowledgeMapExplorer(map: review?.map ?? map, tint: accent.tint(in: colorScheme),
                                  openSource: openSource, review: { showReview($0) },
@@ -1152,5 +1171,47 @@ struct KnowledgeSourceRow: View {
         }
         .buttonStyle(.plain)
         .help(words("Go to this passage", "跳到这段原文"))
+    }
+}
+
+/// Counts the matrix off the main thread whenever the map changes, keeping
+/// the last one on screen until the new one is ready.
+private struct ConceptMatrixHost: View {
+    let map: BookKnowledgeMap
+    let tint: Color
+    let passages: (() async -> BookPassageIndex?)?
+    let open: (BookPassageIndex.Passage) -> Void
+    @State private var matrix: ConceptMatrix?
+    @State private var failed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if let matrix, !matrix.rows.isEmpty {
+                ConceptMatrixView(matrix: matrix, tint: tint, open: open)
+                    .transition(.opacity)
+            } else if matrix != nil || failed {
+                Text(failed ? words("Couldn’t read the book’s chapters.", "无法读取本书的章节。")
+                     : words("None of the concepts appear in the chapters’ text.", "章节正文中没有出现这些概念。"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView(words("Counting concepts in each chapter…", "正在统计各章中的概念…"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: matrix == nil)
+        .task(id: map.revision) {
+            guard let index = await passages?() else {
+                failed = true
+                return
+            }
+            let map = map
+            let worker = Task.detached(priority: .userInitiated) { try? ConceptMatrix.build(map: map, index: index) }
+            let built = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            failed = built == nil
+            if let built { matrix = built }
+        }
     }
 }
