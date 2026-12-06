@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - See what the section you are reading connects to in the macOS reader's **Section Relations** panel (⌥⌘R): the places that link to it, the places it links to, chapters it names without a link, sections in other chapters that cover the same ground, and your highlights in the chapter. It follows you as you read, and it is worked out on your Mac without AI.
+- Have AI write knowledge pages for a book in the macOS reader: a short summary of each chapter and notes on the concepts it explains, every sentence citing the passage it comes from. Start from the foot of the **Section Relations** panel, which shows how many chapters will be sent and about how many tokens that takes. Section Relations then shows the chapter's summary and concepts, and the Book Assistant uses the pages to find the passages that answer a question. Pages are kept on your Mac outside the book, and only chapters that change are written again.
 - The macOS reader prepares a book's section relations, Book Assistant passages, and Graph concepts in the background while you read, so they open ready. It runs at low priority, does less in Low Power Mode or when the Mac is hot, and can be turned off in **Settings → Reading → Book Knowledge**. After a save, an open Graph keeps its layout and updates in place instead of starting over.
 
 ### Changed

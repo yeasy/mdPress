@@ -194,6 +194,11 @@ struct BookPassageIndex: Sendable {
         return chosen.map { Match(passage: $0, quote: Self.quote(in: $0.text, for: [])) }
     }
 
+    /// A passage as a search result, scrolled to its first sentence.
+    func match(for passage: Passage) -> Match {
+        Match(passage: passage, quote: Self.quote(in: passage.text, for: []))
+    }
+
     func title(ofChapter chapter: String) -> String? {
         passages.first { $0.chapter == chapter }?.chapterTitle
     }

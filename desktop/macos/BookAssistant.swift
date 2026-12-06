@@ -68,6 +68,9 @@ final class BookAssistant: ObservableObject {
     @Published var searchesOpenBooks = false
     /// Lists the books open in other tabs.
     var listOpenBooks: (() -> [OpenBook])?
+    /// The passages the book's knowledge pages point to for a question,
+    /// when the book built at the directory has pages.
+    var guidance: ((String, URL) -> [BookPassageIndex.Passage])?
 
     let bookID: UUID
     private(set) var bookTitle = ""
@@ -108,6 +111,9 @@ final class BookAssistant: ObservableObject {
         indexes = indexes.filter { FileManager.default.fileExists(atPath: $0.key.path) }
         indexes[directory] = (date, index)
     }
+
+    /// The passages read ahead for the book built at `directory`, if any.
+    func preparedIndex(for directory: URL) -> BookPassageIndex? { indexes[directory]?.value }
 
     /// Forgets the conversation and the book, as when the book closes.
     func reset() {
@@ -222,7 +228,7 @@ final class BookAssistant: ObservableObject {
         do {
             let index = try await loadIndex(books)
             try Task.checkCancellation()
-            let matches: [BookPassageIndex.Match]
+            var matches: [BookPassageIndex.Match]
             var rewritten = false
             switch scope {
             case .chapter(let chapter, _):
@@ -244,6 +250,14 @@ final class BookAssistant: ObservableObject {
                     matches = rewritten ? index.search(question + "\n" + (terms ?? ""), limit: limit) : direct
                 } else {
                     matches = direct
+                }
+                if books.count == 1, let pointed = guidance?(question, books[0].directory), !pointed.isEmpty {
+                    // The knowledge pages know which chapters explain an idea even when the question's words
+                    // aren't in them; their passages come first, then the search's.
+                    let guided = pointed.filter { index.passages.indices.contains($0.id) && index.passages[$0.id] == $0 }
+                        .map(index.match(for:))
+                    let ids = Set(guided.map(\.passage.id))
+                    matches = Array((guided + matches.filter { !ids.contains($0.passage.id) }).prefix(limit))
                 }
             }
             guard !matches.isEmpty else {

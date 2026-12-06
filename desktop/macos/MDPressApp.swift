@@ -400,7 +400,15 @@ private final class Workspace: ObservableObject {
     @Published private(set) var showsBookAssistant = false
     @Published private(set) var showsSectionRelations = false
     let sectionRelations = SectionRelations()
-    lazy var bookAssistant = BookAssistant(bookID: id)
+    let bookWiki = BookWikiKeeper()
+    lazy var bookAssistant: BookAssistant = {
+        let assistant = BookAssistant(bookID: id)
+        assistant.guidance = { [weak self] question, directory in
+            guard let self, bookWiki.directory == directory else { return [] }
+            return bookWiki.guidance(for: question)
+        }
+        return assistant
+    }()
     /// Opens a passage the Book Assistant found in the book open in another tab.
     var revealInOtherBook: ((UUID, BookPassageIndex.Match) -> Bool)?
     @Published var readerNoteDraft: ReaderNote?
@@ -1191,7 +1199,28 @@ private final class Workspace: ObservableObject {
             self.showsBookAssistant = false
             if let preview = self.preview {
                 self.sectionRelations.follow(self.latestReadingPosition ?? self.readingPosition, in: preview)
+                self.bookAssistant.refreshConfiguration()
+                Task { await self.readKnowledgePages(for: preview) }
             }
+        }
+    }
+
+    /// Reads the book's knowledge pages, and which chapters changed since
+    /// they were written.
+    private func readKnowledgePages(for directory: URL) async {
+        guard let root = folder?.root ?? manuscript else { return }
+        await bookAssistant.prepareIndex(for: directory)
+        guard preview == directory, let index = bookAssistant.preparedIndex(for: directory) else { return }
+        await bookWiki.attach(root: root, directory: directory, index: index)
+    }
+
+    /// Has the AI model chosen in Settings write knowledge pages for these chapters.
+    func writeKnowledgePages(_ chapters: [BookWiki.Chapter]) {
+        bookAssistant.refreshConfiguration()
+        guard let configuration = bookAssistant.configuration else { return }
+        bookWiki.write(chapters, bookTitle: bookAssistant.bookTitle.isEmpty ? manuscriptName : bookAssistant.bookTitle,
+                       model: configuration.model) { instructions, input, limit in
+            try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: limit)
         }
     }
 
@@ -1219,7 +1248,7 @@ private final class Workspace: ObservableObject {
             sectionRelations.prepare(directory)
             try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
             guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.canDoMoreWork else { return }
-            await bookAssistant.prepareIndex(for: directory)
+            await readKnowledgePages(for: directory)
             guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.canDoMoreWork else { return }
             // A project's Graph needs the engine; a built book's is read here.
             if folder == nil, knowledgeMapTask == nil, !showsKnowledgeMap, case .loading = knowledgeMapState {
@@ -2407,6 +2436,7 @@ private final class Workspace: ObservableObject {
         showsBookAssistant = false
         hideSectionRelations()
         sectionRelations.stop()
+        bookWiki.reset()
         bookAssistant.reset()
         openReaderNoteStore = nil
     }
@@ -3743,9 +3773,12 @@ private struct WorkspaceView: View {
                                        open: workspace.openBookPassage, close: workspace.toggleBookAssistant)
                 } else if workspace.showsSectionRelations {
                     Divider()
-                    SectionRelationsPanel(relations: workspace.sectionRelations, highlights: workspace.readerNotes,
-                                          open: workspace.openSectionPosition, openHighlight: workspace.openReaderNote,
-                                          close: workspace.toggleSectionRelations)
+                    SectionRelationsPanel(relations: workspace.sectionRelations, wiki: workspace.bookWiki,
+                                          highlights: workspace.readerNotes,
+                                          model: workspace.bookAssistant.configuration.map { "\($0.providerTitle) · \($0.model)" },
+                                          open: workspace.openSectionPosition, openPassage: workspace.openBookPassage,
+                                          writePages: workspace.writeKnowledgePages,
+                                          openHighlight: workspace.openReaderNote, close: workspace.toggleSectionRelations)
                 } else if workspace.showsReaderNotes {
                     Divider()
                     ReaderNotesSidebar(notes: workspace.readerNotes, annotate: workspace.annotateSelection,

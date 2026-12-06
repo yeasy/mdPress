@@ -137,7 +137,7 @@ struct SectionRelationsWorkflows {
         try await wait("the rebuilt book's relations") { shown() == numbering }
 
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            let panel = SectionRelationsPanel(relations: relations, highlights: [], open: { _ in }, openHighlight: { _ in },
+            let panel = SectionRelationsPanel(relations: relations, wiki: BookWikiKeeper(), highlights: [], open: { _ in }, openHighlight: { _ in },
                                               close: {})
             let host = NSHostingView(rootView: panel.frame(height: 640))
             host.appearance = NSAppearance(named: appearance)
