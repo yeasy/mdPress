@@ -74,6 +74,7 @@ v0.17.9 ████████████████████████
 v0.17.10 █████████████████████████████████████████ released (2026-12-04)
 v0.17.11 █████████████████████████████████████████ released (2026-12-06)
 v0.17.12 █████████████████████████████████████████ released (2026-12-06)
+v0.17.13 █████████████████████████████████████████ released (2026-12-06)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1313,6 +1314,10 @@ Double-click empty space in the tab bar to start writing a Markdown draft. Hold 
 ## v0.17.11 — Book Assistant and Markdown import
 
 Ask questions about the books you are reading and click a cited passage to open it. Import web pages, PDFs, EPUBs, and HTML pages as an editable Markdown book.
+
+## v0.17.13 — Printed contents number only chapters
+
+A PDF's contents no longer number a book's title page, appendices, epilogue, change log or contributing page as chapters, and site page titles tell same-named pages apart.
 
 ## v0.17.12 — Book knowledge on Mac
 
