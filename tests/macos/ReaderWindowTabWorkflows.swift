@@ -9,6 +9,9 @@ struct ReaderWindowTabWorkflows {
         // The accessory policy permits real window creation. The fixtures stay transparent and ignore input.
         precondition(app.setActivationPolicy(.accessory), "Could not enable window creation for the native tab test")
         NSWindow.allowsAutomaticWindowTabbing = false
+        // A tab shows the app's icon. A bare test binary has none, so AppKit would ask the icon
+        // service for one, and on a hosted runner that request never returns.
+        app.applicationIconImage = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
 
         let first = makeWindow()
         var attachCount = 0

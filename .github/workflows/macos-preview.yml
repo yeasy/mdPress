@@ -49,8 +49,7 @@ jobs:
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderTabContextMenu,ReaderDocumentDock,ReaderSplitPosition,ReaderToolbar}.swift \
             "$GITHUB_WORKSPACE/tests/macos/"{ReaderTabContextMenuTests,ReaderDocumentDockTests,ReaderSplitPositionTests,ReaderSplitWorkflows}.swift \
             -o "$RUNNER_TEMP/reader-split-workflows"
-          # AppKit native tab grouping needs an interactive desktop session.
-          "$RUNNER_TEMP/reader-split-workflows" --without-native-tabs
+          "$RUNNER_TEMP/reader-split-workflows"
 
       - name: Verify external source changes
         timeout-minutes: 2

@@ -6,9 +6,10 @@ struct ReaderSplitWorkflows {
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         NSWindow.allowsAutomaticWindowTabbing = false
-        if !CommandLine.arguments.contains("--without-native-tabs") {
-            verifyReaderTabContextMenu()
-        }
+        // A tab shows the app's icon. A bare test binary has none, so AppKit would ask the icon
+        // service for one, and on a hosted runner that request never returns.
+        NSApplication.shared.applicationIconImage = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
+        verifyReaderTabContextMenu()
         verifyReaderDocumentDock()
         verifyReaderToolbars()
         try await verifyReaderSplitPosition()
