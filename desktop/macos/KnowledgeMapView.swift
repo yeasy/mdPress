@@ -438,7 +438,8 @@ private struct KnowledgeMapExplorer: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                KnowledgeNetwork(nodes: nodes, edges: edges, focus: selection.focus, local: selection.scope == .local, tint: tint, select: select)
+                KnowledgeNetwork(nodes: nodes, edges: edges, focus: selection.focus, local: selection.scope == .local, tint: tint,
+                                 revision: map.revision, select: select)
             }
             HStack(spacing: 12) {
                 if edges.contains(where: { $0.kind == .reference }) {
@@ -636,6 +637,8 @@ private struct KnowledgeNetwork: View {
     let focus: String?
     let local: Bool
     let tint: Color
+    /// Which build of the map the nodes come from.
+    let revision: UUID
     let select: (String?) -> Void
 
     private struct NodeMovement {
@@ -652,6 +655,9 @@ private struct KnowledgeNetwork: View {
         /// The node the layout was centred on, so a refreshed map of the
         /// same view can start from where its nodes already are.
         var layoutCenter: String??
+        /// The map the layout was made for: a new build refreshes in place,
+        /// while a new filter or search lays the nodes out afresh.
+        var layoutRevision: UUID?
         var grabOffset: CGSize?
         var settling: Task<Void, Never>?
     }
@@ -769,7 +775,8 @@ private struct KnowledgeNetwork: View {
             // When the book is rebuilt the map refreshes in place: nodes keep
             // their places, new ones settle beside their neighbours, and the
             // reader's zoom and pan stay put.
-            let kept = viewport.layoutCenter == .some(center) ? viewport.layout : [:]
+            let rebuilt = viewport.layoutRevision.map { $0 != revision } ?? false
+            let kept = rebuilt && viewport.layoutCenter == .some(center) ? viewport.layout : [:]
             let refreshing = !ids.isEmpty && ids.filter { kept[$0] != nil }.count * 2 >= ids.count
             let seed = refreshing ? kept : [:]
             let worker = Task.detached(priority: .userInitiated) {
@@ -779,6 +786,7 @@ private struct KnowledgeNetwork: View {
             if !Task.isCancelled {
                 viewport.layout = positions
                 viewport.layoutCenter = .some(center)
+                viewport.layoutRevision = revision
                 if viewport.hovered.map({ positions[$0] == nil }) ?? false { clearHover() }
                 if !refreshing {
                     clearHover()
@@ -986,7 +994,7 @@ private struct KnowledgeNetwork: View {
 
     private var layoutID: [String] {
         let relationships = edges.filter { $0.kind.ontologyPredicate != nil || $0.kind.semanticPredicate != nil }.map(\.id)
-        return (local ? [focus ?? ""] : []) + nodes.map(\.id) + relationships
+        return [revision.uuidString] + (local ? [focus ?? ""] : []) + nodes.map(\.id) + relationships
     }
 }
 

@@ -134,11 +134,14 @@ final class BookAssistant: ObservableObject {
 
     func refreshConfiguration() {
         do {
-            configuration = try AIConfiguration.configured()
-            setupIssue = nil
+            let configured = try AIConfiguration.configured()
+            // Publishing only real changes keeps views that follow it from redrawing for nothing.
+            if configuration.map({ !$0.sameGenerationRoute(as: configured) }) ?? true { configuration = configured }
+            if setupIssue != nil { setupIssue = nil }
         } catch {
-            configuration = nil
-            setupIssue = words("Connect an AI provider in Settings to ask questions.", "请先在设置中连接 AI 服务商，再提问。")
+            if configuration != nil { configuration = nil }
+            let issue = words("Connect an AI provider in Settings to ask questions.", "请先在设置中连接 AI 服务商，再提问。")
+            if setupIssue != issue { setupIssue = issue }
         }
     }
 

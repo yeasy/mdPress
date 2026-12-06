@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Whether, and how gently, the app prepares a book's knowledge (its section
@@ -54,9 +55,10 @@ final class SectionRelations: ObservableObject {
         // The last book's graph answers until the new one is ready, so a
         // rebuild after a save doesn't flash the panel empty.
         buildTask = Task { [weak self] in
-            let result = await Task.detached(priority: .utility) { () -> Result<BookSectionGraph, Error> in
+            let worker = Task.detached(priority: .utility) { () -> Result<BookSectionGraph, Error> in
                 Result { try BookSectionGraph.build(in: directory) }
-            }.value
+            }
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard let self, !Task.isCancelled, self.directory == directory else { return }
             buildTask = nil
             switch result {
@@ -340,9 +342,11 @@ struct SectionRelationsPanel: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(problem).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             Spacer()
-                            Button(words("Try Again", "重试")) { writePages(wiki.pending) }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
+                            if !wiki.unfinished.isEmpty {
+                                Button(words("Try Again", "重试")) { writePages(wiki.unfinished) }
+                                    .buttonStyle(.borderless)
+                                    .font(.caption)
+                            }
                             Button { wiki.dismissProblem() } label: { Image(systemName: "xmark") }
                                 .buttonStyle(.borderless)
                                 .font(.caption)
@@ -492,5 +496,38 @@ private struct RelationRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(.primary.opacity(configuration.isPressed ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 7))
+    }
+}
+
+/// Passes on the AI model chosen in Settings, such as "Claude · claude-sonnet",
+/// following changes made while the view is open.
+struct AIModelReader<Content: View>: View {
+    @ObservedObject var assistant: BookAssistant
+    @ViewBuilder let content: (String?) -> Content
+    @State private var settings = ""
+
+    var body: some View {
+        content(assistant.configuration.map { "\($0.providerTitle) · \($0.model)" })
+            .onAppear {
+                settings = Self.aiSettings()
+                assistant.refreshConfiguration()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { _ in
+                // Most changes are the reader's place being saved; only AI settings need a look.
+                let current = Self.aiSettings()
+                guard current != settings else { return }
+                settings = current
+                assistant.refreshConfiguration()
+            }
+    }
+
+    private static func aiSettings() -> String {
+        // Every AI setting is stored under a key starting with "ai".
+        UserDefaults.standard.dictionaryRepresentation()
+            .filter { key, _ in key.hasPrefix("ai") }
+            .map { "\($0.key)=\($0.value)" }
+            .sorted()
+            .joined(separator: "\n")
     }
 }

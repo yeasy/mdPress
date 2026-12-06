@@ -351,7 +351,14 @@ private final class Workspace: ObservableObject {
     @Published private(set) var standaloneRevision = 0
     @Published private var activeHTMLSource: URL?
     @Published private(set) var preview: URL? {
-        didSet { if preview != oldValue { scheduleKnowledgePreparation() } }
+        didSet {
+            guard preview != oldValue else { return }
+            // An open panel follows the rebuilt book at once, keeping its list until the new one is ready.
+            if showsSectionRelations, let preview {
+                sectionRelations.follow(latestReadingPosition ?? readingPosition, in: preview)
+            }
+            scheduleKnowledgePreparation()
+        }
     }
     @Published private(set) var folder: FolderSession?
     private(set) var projectSidebarState = FolderProjectView.SidebarState()
@@ -1182,6 +1189,8 @@ private final class Workspace: ObservableObject {
                 self.showsBookmarks = false
                 self.showsReaderNotes = false
                 self.hideSectionRelations()
+                // Questions start from the knowledge pages, if the book has them.
+                if let preview = self.preview { Task { await self.readKnowledgePages(for: preview) } }
             }
         }
     }
@@ -1241,13 +1250,20 @@ private final class Workspace: ObservableObject {
     private func scheduleKnowledgePreparation() {
         knowledgePreparation?.cancel()
         knowledgePreparation = nil
-        guard BookKnowledgePreparation.isEnabled, let directory = preview else { return }
+        guard let directory = preview else { return }
+        guard BookKnowledgePreparation.isEnabled || showsSectionRelations || showsBookAssistant else { return }
         knowledgePreparation = Task { [weak self] in
             try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
             guard let self, !Task.isCancelled, preview == directory else { return }
-            sectionRelations.prepare(directory)
+            // An open Section Relations panel already follows the new build.
+            if BookKnowledgePreparation.isEnabled { sectionRelations.prepare(directory) }
+            // Open panels need the pages to match the rebuilt text whatever the Mac's power state.
+            if showsSectionRelations || showsBookAssistant {
+                await readKnowledgePages(for: directory)
+            }
             try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
-            guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.canDoMoreWork else { return }
+            guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.isEnabled,
+                  BookKnowledgePreparation.canDoMoreWork else { return }
             await readKnowledgePages(for: directory)
             guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.canDoMoreWork else { return }
             // A project's Graph needs the engine; a built book's is read here.
@@ -3773,12 +3789,13 @@ private struct WorkspaceView: View {
                                        open: workspace.openBookPassage, close: workspace.toggleBookAssistant)
                 } else if workspace.showsSectionRelations {
                     Divider()
-                    SectionRelationsPanel(relations: workspace.sectionRelations, wiki: workspace.bookWiki,
-                                          highlights: workspace.readerNotes,
-                                          model: workspace.bookAssistant.configuration.map { "\($0.providerTitle) · \($0.model)" },
-                                          open: workspace.openSectionPosition, openPassage: workspace.openBookPassage,
-                                          writePages: workspace.writeKnowledgePages,
-                                          openHighlight: workspace.openReaderNote, close: workspace.toggleSectionRelations)
+                    AIModelReader(assistant: workspace.bookAssistant) { model in
+                        SectionRelationsPanel(relations: workspace.sectionRelations, wiki: workspace.bookWiki,
+                                              highlights: workspace.readerNotes, model: model,
+                                              open: workspace.openSectionPosition, openPassage: workspace.openBookPassage,
+                                              writePages: workspace.writeKnowledgePages,
+                                              openHighlight: workspace.openReaderNote, close: workspace.toggleSectionRelations)
+                    }
                 } else if workspace.showsReaderNotes {
                     Divider()
                     ReaderNotesSidebar(notes: workspace.readerNotes, annotate: workspace.annotateSelection,

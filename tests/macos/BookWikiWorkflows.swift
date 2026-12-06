@@ -117,9 +117,13 @@ struct BookWikiWorkflows {
         try require(reopened.page(for: "figures.html") == nil && reopened.page(for: "pdf.html") != nil,
                     "An out-of-date page isn't shown; current ones are")
         let before = await requests.count
-        reopened.write(reopened.pending, bookTitle: "Pages", model: "Stand-in", generate: generate)
+        // Asked for before the rebuild, the chapter is still written from its text as it is now.
+        let asked = BookWiki.chapters(in: index).filter { $0.chapter == "figures.html" }
+        reopened.write(asked, bookTitle: "Pages", model: "Stand-in", generate: generate)
         try await wait("the updated page") { !reopened.isWriting }
-        try require(await requests.count == before + 1 && reopened.pending.isEmpty, "Updating sends only the changed chapter")
+        try require(await requests.count == before + 1 && reopened.pending.isEmpty,
+                    "Updating sends only the changed chapter, as it reads now")
+        try require(await requests.inputs.last?.contains("above a table") == true, "The page is written from the new text")
 
         // Stopping keeps what is done and says nothing went wrong; a failure keeps it too and says why.
         let stopping = BookWikiKeeper(store: BookWikiStore(folder: root.appendingPathComponent("Other", isDirectory: true)))
@@ -140,6 +144,34 @@ struct BookWikiWorkflows {
         try await wait("the failure") { !stopping.isWriting }
         try require(stopping.problem != nil && stopping.wiki.chapters.count == 1,
                     "A reply that can't be read stops the writing and keeps the finished chapter")
+        try require(stopping.unfinished.count == 2, "Trying again would send only the chapters asked for and not yet written")
+
+        // A reply that cites nothing real writes no page, and trying again covers only the chapter asked for.
+        stopping.dismissProblem()
+        let one = stopping.pending.filter { $0.chapter == "pdf.html" }
+        stopping.write(one, bookTitle: "Pages", model: "Stand-in") { _, _, _ in
+            #"{"summary":[{"text":"Unsupported.","passages":[42]}],"concepts":[]}"#
+        }
+        try await wait("the empty page") { !stopping.isWriting }
+        try require(stopping.problem != nil && stopping.page(for: "pdf.html") == nil,
+                    "A page with nothing to show isn't saved as done")
+        try require(stopping.unfinished.map(\.chapter) == ["pdf.html"], "Trying again sends just that chapter")
+
+        // Two windows writing pages for the same book keep each other's.
+        let shared = root.appendingPathComponent("Shared", isDirectory: true)
+        let rebuiltIndex = try BookPassageIndex.build(in: rebuilt)
+        let first = BookWikiKeeper(store: BookWikiStore(folder: shared))
+        let second = BookWikiKeeper(store: BookWikiStore(folder: shared))
+        await first.attach(root: book, directory: rebuilt, index: rebuiltIndex)
+        await second.attach(root: book, directory: rebuilt, index: rebuiltIndex)
+        first.write(first.pending.filter { $0.chapter == "refs.html" }, bookTitle: "Pages", model: "Stand-in", generate: generate)
+        try await wait("the first window's page") { !first.isWriting }
+        second.write(second.pending.filter { $0.chapter == "pdf.html" }, bookTitle: "Pages", model: "Stand-in", generate: generate)
+        try await wait("the second window's page") { !second.isWriting }
+        let both = try BookWikiStore(folder: shared).load(book: book)
+        try require(Set(both.chapters.keys) == ["refs.html", "pdf.html"],
+                    "Pages written in two windows are both kept: \(both.chapters.keys)")
+        try require(second.wiki.chapters.count == 2, "A window shows the pages another window wrote")
 
         try await snapshot(keeper: keeper, site: site, name: "wiki")
         stopping.dismissProblem()

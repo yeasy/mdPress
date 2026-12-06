@@ -122,6 +122,22 @@ struct BookWiki: Codable, Equatable, Sendable {
     /// Whether a page exists for the chapter, even an outdated one.
     func hasPage(for chapter: String) -> Bool { chapters[chapter] != nil }
 
+    /// Both sets of pages, the more recently written page of each chapter
+    /// winning, as when another window wrote pages for the same book.
+    func merging(_ other: Self) -> Self {
+        var merged = self
+        for (chapter, page) in other.chapters where (merged.chapters[chapter]?.written ?? .distantPast) < page.written {
+            merged.chapters[chapter] = page
+        }
+        return merged
+    }
+
+    /// Only the pages written from the chapters' current text.
+    func current(in chapters: [Chapter]) -> Self {
+        let fingerprints = Dictionary(chapters.map { ($0.chapter, $0.fingerprint) }, uniquingKeysWith: { first, _ in first })
+        return Self(chapters: self.chapters.filter { fingerprints[$0.key] == $0.value.fingerprint })
+    }
+
     /// Pages only for chapters still in the book.
     func keeping(_ chapters: [Chapter]) -> Self {
         let present = Set(chapters.map(\.chapter))
@@ -272,6 +288,8 @@ struct BookWiki: Codable, Equatable, Sendable {
                     concepts.append(Concept(name: name, note: note))
                 }
             }
+            // A reply whose every sentence cites nothing real is no page at all.
+            guard !summary.isEmpty || !concepts.isEmpty else { throw Issue.unreadableReply }
             return ChapterPage(chapter: chapter.chapter, title: chapter.title, fingerprint: chapter.fingerprint,
                                summary: Array(summary.prefix(6)), concepts: Array(concepts.prefix(12)), model: model,
                                written: date)
@@ -345,14 +363,16 @@ struct BookWikiStore: Sendable {
     func load(book root: URL) throws -> BookWiki {
         let identity = try readerFolderIdentity(root)
         guard let id = try books.read().first(where: { $0.identity.matches(identity) })?.id else { return BookWiki() }
-        do {
-            return try JSONDecoder().decode(BookWiki.self, from: Data(contentsOf: file(id)))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return BookWiki()
-        }
+        return try Self.read(file(id))
     }
 
     func save(_ wiki: BookWiki, book root: URL) throws {
+        _ = try update(book: root) { $0 = wiki }
+    }
+
+    /// Reads, changes and writes the book's pages as one step, so two
+    /// windows saving at once don't drop each other's pages.
+    func update(book root: URL, _ change: (inout BookWiki) -> Void) throws -> BookWiki {
         let identity = try readerFolderIdentity(root)
         let id = try books.update { books in
             if let book = books.first(where: { $0.identity.matches(identity) }) { return book.id }
@@ -362,9 +382,30 @@ struct BookWikiStore: Sendable {
         }
         let file = file(id)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(wiki).write(to: file, options: .atomic)
+        var coordinationError: NSError?
+        var result: Result<BookWiki, Error>?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: file, options: .forReplacing,
+                                                           error: &coordinationError) { file in
+            result = Result {
+                var wiki = try Self.read(file)
+                change(&wiki)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                try encoder.encode(wiki).write(to: file, options: .atomic)
+                return wiki
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: file]) }
+        return try result.get()
+    }
+
+    private static func read(_ file: URL) throws -> BookWiki {
+        do {
+            return try JSONDecoder().decode(BookWiki.self, from: Data(contentsOf: file))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return BookWiki()
+        }
     }
 
     private var books: ReaderCollectionFile<Book> {

@@ -22,6 +22,9 @@ final class BookWikiKeeper: ObservableObject {
     @Published private(set) var progress: Progress?
     @Published private(set) var problem: String?
     @Published private(set) var concepts: [BookWiki.ConceptPage] = []
+    /// The chapters the reader last asked for, so trying again after a
+    /// failure sends no more than they agreed to.
+    private(set) var requested: Set<String> = []
 
     private(set) var directory: URL?
     private var root: URL?
@@ -51,9 +54,8 @@ final class BookWikiKeeper: ObservableObject {
         }
         let (stored, chapters, resolver) = await work.value
         guard self.directory == directory else { return }
-        // Pages written while the book was read again are newer than the stored ones.
-        var wiki = root == self.root ? self.wiki : stored
-        for (chapter, page) in stored.chapters where wiki.chapters[chapter] == nil { wiki.chapters[chapter] = page }
+        // Pages written while the book was read again may be newer than the stored ones.
+        let wiki = root == self.root ? self.wiki.merging(stored) : stored
         self.root = root
         self.chapters = chapters
         self.resolver = resolver
@@ -82,6 +84,9 @@ final class BookWikiKeeper: ObservableObject {
         return guide.passages(for: question, in: resolver, limit: limit)
     }
 
+    /// The chapters asked for last time that still have no current page.
+    var unfinished: [BookWiki.Chapter] { pending.filter { requested.contains($0.chapter) } }
+
     /// About how many tokens writing these chapters' pages uses.
     func estimatedTokens(for chapters: [BookWiki.Chapter]) -> Int {
         chapters.reduce(0) { $0 + BookWiki.Request($1).estimatedTokens }
@@ -91,6 +96,7 @@ final class BookWikiKeeper: ObservableObject {
     func write(_ chapters: [BookWiki.Chapter], bookTitle: String, model: String, generate: @escaping Generate) {
         guard task == nil, let root, !chapters.isEmpty else { return }
         problem = nil
+        requested = Set(chapters.map(\.chapter))
         progress = Progress(done: 0, total: chapters.count, title: chapters[0].title)
         let store = store
         let operation = UUID()
@@ -102,8 +108,11 @@ final class BookWikiKeeper: ObservableObject {
                     self.progress = nil
                 }
             }
-            for (done, chapter) in chapters.enumerated() {
+            for (done, asked) in chapters.enumerated() {
                 guard let self, !Task.isCancelled, self.root == root else { return }
+                // The book may have been rebuilt since: write from the chapter's text as it is now,
+                // and skip one whose page is already current or that is gone.
+                guard let chapter = self.chapter(asked.chapter), page(for: chapter.chapter) == nil else { continue }
                 progress = Progress(done: done, total: chapters.count, title: chapter.title)
                 let request = BookWiki.Request(chapter)
                 do {
@@ -115,12 +124,16 @@ final class BookWikiKeeper: ObservableObject {
                     }
                     let page = try request.page(from: replies, model: model)
                     guard self.root == root else { return }
-                    var wiki = wiki
-                    wiki.chapters[chapter.chapter] = page
-                    wiki = wiki.keeping(self.chapters)
-                    let saved = wiki
-                    try await Task.detached(priority: .utility) { try store.save(saved, book: root) }.value
-                    show(wiki)
+                    var written = BookWiki()
+                    written.chapters[chapter.chapter] = page
+                    let ours = wiki.merging(written)
+                    let present = self.chapters
+                    // Another window may have written pages for this book meanwhile; keep them too.
+                    let saved = try await Task.detached(priority: .utility) {
+                        try store.update(book: root) { $0 = $0.merging(ours).keeping(present) }
+                    }.value
+                    guard self.root == root else { return }
+                    show(saved)
                 } catch {
                     if !(error is CancellationError), !Task.isCancelled {
                         problem = error.localizedDescription
@@ -143,6 +156,7 @@ final class BookWikiKeeper: ObservableObject {
     /// Lets go of the book, as when it closes.
     func reset() {
         stop()
+        requested = []
         directory = nil
         root = nil
         chapters = []
@@ -157,7 +171,8 @@ final class BookWikiKeeper: ObservableObject {
     private func show(_ wiki: BookWiki) {
         self.wiki = wiki
         guide = BookWiki.Guide(wiki: wiki)
-        concepts = wiki.concepts(order: chapters.map(\.chapter))
+        // Concepts from out-of-date pages could name what the chapter no longer says.
+        concepts = wiki.current(in: chapters).concepts(order: chapters.map(\.chapter))
         pending = wiki.pending(in: chapters)
         chapterCount = chapters.count
     }
