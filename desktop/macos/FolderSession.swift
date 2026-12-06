@@ -40,7 +40,15 @@ final class FolderSession: ObservableObject {
     @Published private(set) var index: FolderProjectIndex?
     @Published private(set) var isIndexing = false
     @Published private(set) var document: Document = .none
-    @Published private(set) var selected: FolderProjectItem?
+    @Published private(set) var selected: FolderProjectItem? {
+        didSet {
+            if selected?.id != oldValue?.id { selectedRevision = selected.flatMap(currentRevision(of:)) }
+        }
+    }
+    /// The open file as last read or written, to find it again after a move.
+    private var selectedRevision: ReaderSourceMonitor.Revision?
+    /// The open file is gone from disk: moved, renamed or deleted outside mdPress.
+    @Published private(set) var diskVersionMissing = false
     @Published private(set) var searchRequest: FolderSearchRequest?
     @Published private(set) var markdownDraft: MarkdownDraft?
     @Published private(set) var openChapters: [FolderProjectItem] = []
@@ -84,6 +92,8 @@ final class FolderSession: ObservableObject {
     private var caretSaveTask: Task<Void, Never>?
     private var approvedToClose = false
     private var scanTask: Task<Void, Never>?
+    private var isScanning = false
+    private var rescanRequested = false
     private var indexTask: Task<Void, Never>?
     private var fileTask: Task<Void, Never>?
     private var fileEngine: DesktopExport?
@@ -104,14 +114,23 @@ final class FolderSession: ObservableObject {
 
     func start(didScan: @escaping (FolderProjectSnapshot) -> Void) {
         scanTask?.cancel()
+        isScanning = true
         let path = root
         let scanner = Task.detached(priority: .userInitiated) { try FolderProjectSnapshot.scan(in: path) }
         scanTask = Task { [weak self] in
             let result = await withTaskCancellationHandler { await scanner.result } onCancel: { scanner.cancel() }
             guard let self, !Task.isCancelled else { return }
+            isScanning = false
+            defer {
+                if rescanRequested {
+                    rescanRequested = false
+                    start { _ in }
+                }
+            }
             switch result {
             case .success(let snapshot):
                 self.snapshot = snapshot
+                followMovedSelection(in: snapshot)
                 let chapters = self.state.openChapters ?? []
                 self.openChapters = chapters.compactMap { file in
                     if let item = snapshot.item(at: file), item.kind == .markdown { return item }
@@ -124,6 +143,16 @@ final class FolderSession: ObservableObject {
                               "无法读取此文件夹。请重新选择，或打开其他文件夹。")
             }
         }
+    }
+
+    /// Reads the folder again after files changed outside the app. A scan
+    /// already running finishes first, so whoever started it still hears back.
+    func rescan() {
+        guard !isScanning else {
+            rescanRequested = true
+            return
+        }
+        start { _ in }
     }
 
     func refreshIndex() {
@@ -334,6 +363,7 @@ final class FolderSession: ObservableObject {
     private func saveDraft(_ draft: inout MarkdownDraft, at file: String, replacing reviewed: MarkdownDraft? = nil) throws {
         guard let snapshot, let url = snapshot.fileURL(for: file) else { throw MarkdownDraft.Issue.changedOnDisk }
         let revision = try draft.save(to: url, replacing: reviewed)
+        if selected?.id == file, let revision { selectedRevision = revision }
         pendingRecovery[file] = nil
         do { try recovery.remove(file) }
         catch { pendingRecovery[file] = draft }
@@ -346,11 +376,46 @@ final class FolderSession: ObservableObject {
         pendingAutosaveFile = nil
         if let file = selected?.id { pausedAutosaveFiles.insert(file) }
         hasDiskConflict = true
-        markdownEditorIssue = hasActiveChanges
-            ? words("The file on disk changed. Review both versions before choosing which one to keep.",
-                    "磁盘上的文件已变动。请先对照两个版本，再选择保留哪一个。")
-            : words("The file on disk changed. Review the changes or reload from disk.",
-                    "磁盘上的文件已变动。可以查看改动，或从磁盘重新载入。")
+        let name = selected?.name ?? ""
+        diskVersionMissing = selected.map { readSource($0.id) == nil } ?? false
+        if diskVersionMissing {
+            markdownEditorIssue = hasActiveChanges
+                ? words("“\(name)” was moved or deleted outside mdPress. Save your draft as a copy to keep it.",
+                        "“\(name)”已在外部被移动或删除。要保留草稿，请另存为副本。")
+                : words("“\(name)” was moved or deleted outside mdPress.", "“\(name)”已在外部被移动或删除。")
+        } else {
+            markdownEditorIssue = hasActiveChanges
+                ? words("“\(name)” changed outside mdPress while you have unsaved changes here. Which version do you want to keep?",
+                        "“\(name)”在外部被修改，而这里还有未保存的修改。要保留哪个版本？")
+                : words("The file on disk changed. Review the changes or reload from disk.",
+                        "磁盘上的文件已变动。可以查看改动，或从磁盘重新载入。")
+        }
+    }
+
+    /// Keeps the unsaved draft and writes it over the version changed outside mdPress.
+    func keepDraftOverDisk() {
+        guard hasDiskConflict, !diskVersionMissing, hasActiveChanges, let file = selected?.id else { return }
+        Task { [weak self] in
+            guard let self, await synchronizeActiveEditor(), selected?.id == file, hasDiskConflict else { return }
+            guard let disk = readSource(file) else {
+                showDiskConflict()
+                return
+            }
+            if saveMarkdown(replacing: disk) { diskComparison = nil }
+        }
+    }
+
+    /// Drops the unsaved draft and shows the version changed outside mdPress.
+    func useDiskVersion() {
+        guard hasDiskConflict, !diskVersionMissing, let file = selected?.id else { return }
+        Task { [weak self] in
+            guard let self, await synchronizeActiveEditor(), selected?.id == file, hasDiskConflict else { return }
+            guard let disk = readSource(file) else {
+                showDiskConflict()
+                return
+            }
+            if reloadFromDisk(disk, file: file, discardDraft: hasActiveChanges) { diskComparison = nil }
+        }
     }
 
     func compareDiskChanges() {
@@ -472,26 +537,53 @@ final class FolderSession: ObservableObject {
 
     private func reconcileSourceChange(_ change: SourceChange, file: String) {
         let disk = readSource(file)
-        let savedInApp: Bool
-        switch change {
-        case .savedInApp(let revision):
-            let current = snapshot?.fileURL(for: file).flatMap(ReaderSourceMonitor.Revision.read(at:))
-            savedInApp = revision != nil && current == revision
-        case .external:
-            savedInApp = false
-        }
+        // Without unsaved changes there is nothing to lose, so the newer file
+        // simply replaces what is shown, wherever it was written. Only a draft
+        // that differs from the new file asks which version to keep.
         if let draft = markdownDraft {
             if let disk, draft.hasSameRevision(as: disk) { return }
-            if let disk, savedInApp, !draft.isDirty || draft.matchesDisk(disk) {
+            if let disk, !draft.isDirty || draft.matchesDisk(disk) {
                 _ = reloadFromDisk(disk, file: file, discardDraft: draft.isDirty)
             } else {
                 showDiskConflict()
             }
         } else if let selected, markdownDirectory != nil {
             if let disk, renderedSource?.hasSameRevision(as: disk) == true { return }
-            if savedInApp { openFile(selected, rendered: true) }
+            if disk != nil { openFile(selected, rendered: true) }
             else { showDiskConflict() }
         }
+    }
+
+    private func currentRevision(of item: FolderProjectItem) -> ReaderSourceMonitor.Revision? {
+        snapshot?.fileURL(for: item.relativePath).flatMap(ReaderSourceMonitor.Revision.read(at:))
+    }
+
+    /// Follows the open file after it was renamed or moved outside mdPress,
+    /// once a new scan of the folder lists it under its new name.
+    private func followMovedSelection(in snapshot: FolderProjectSnapshot) {
+        guard let current = selected, current.kind == .markdown, snapshot.item(at: current.relativePath) == nil,
+              let identity = selectedRevision else { return }
+        let moved = snapshot.files.first { item in
+            item.kind == .markdown && snapshot.fileURL(for: item.relativePath)
+                .flatMap(ReaderSourceMonitor.Revision.read(at:))?.isSameFile(as: identity) == true
+        }
+        guard let moved else { return }
+        guard !hasActiveChanges else {
+            hasDiskConflict = true
+            diskVersionMissing = true
+            markdownEditorIssue = words("“\(current.name)” was moved to “\(moved.relativePath)” outside mdPress. Save your draft as a copy to keep it.",
+                                        "“\(current.name)”已在外部被移到“\(moved.relativePath)”。要保留草稿，请另存为副本。")
+            return
+        }
+        if let index = openChapters.firstIndex(where: { $0.id == current.id }) {
+            openChapters[index] = moved
+            saveOpenChapters()
+        }
+        hasDiskConflict = false
+        diskVersionMissing = false
+        markdownEditorIssue = nil
+        diskComparison = nil
+        openFile(moved, rendered: markdownDirectory != nil)
     }
 
     private func readSource(_ file: String) -> MarkdownDraft? {
@@ -512,8 +604,10 @@ final class FolderSession: ObservableObject {
         }
         pausedAutosaveFiles.remove(file)
         hasDiskConflict = false
+        diskVersionMissing = false
         markdownEditorIssue = nil
         replaceEditorDraft(disk)
+        if let selected, selected.id == file { selectedRevision = currentRevision(of: selected) }
         refreshRecoverableDrafts()
         return true
     }

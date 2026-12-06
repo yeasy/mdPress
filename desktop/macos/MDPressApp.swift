@@ -472,7 +472,11 @@ private final class Workspace: ObservableObject {
     private var bookEngine: DesktopExport?
     private var folderChanges: AnyCancellable?
     private var folderReaderChanges: AnyCancellable?
-    @Published private(set) var readingSource: String?
+    @Published private(set) var readingSource: String? {
+        didSet { if readingSource != oldValue { rememberReadingSourceFile() } }
+    }
+    /// The chapter file being read, to find it again after a move outside mdPress.
+    private var readingSourceRevision: ReaderSourceMonitor.Revision?
     @Published private var readingChapter: String?
     private var bookChapters: [String: ReadingPosition] = [:]
     private var bookSources: [String: String] = [:]
@@ -489,6 +493,7 @@ private final class Workspace: ObservableObject {
     private(set) var inlineEdits: ReaderInlineEditSession?
     private var recoveryOwner = MarkdownDraftRecovery.Owner()
     private let sourceMonitor = ReaderSourceMonitor()
+    private let projectMonitor = ProjectTreeMonitor()
     private var watchedSource: URL?
     private var sourceText: String?
     private var sourceReadTask: Task<Void, Never>?
@@ -1154,6 +1159,15 @@ private final class Workspace: ObservableObject {
             requestedSourceReload = nil
         }
         loadWatchedText(url, revision: revision, changed: true)
+        // Reading a book with nothing being edited: there is nothing to lose,
+        // so show the newer chapter without asking.
+        if !showsFileDocument, folder != nil, revision != nil, inlineEdits?.token == nil,
+           !readerActions.hasInlineEdit, let change = externalChanges[url] {
+            requestedSourceReload = change
+            invalidateProjectBook()
+            refreshInlinePreview()
+            return
+        }
         guard !showsFileDocument, let file = folder?.snapshot?.relativePath(of: url), inlineEdits?.token != nil else { return }
         Task { [weak self] in
             guard let self, observedSource?.standardizedFileURL == url else { return }
@@ -1182,6 +1196,10 @@ private final class Workspace: ObservableObject {
 
     private func acknowledgeSourceSave(_ source: URL, revision: ReaderSourceMonitor.Revision?) {
         let source = source.standardizedFileURL
+        projectMonitor.acknowledge(source, revision: revision)
+        if let revision, let readingSource, folder?.root.appendingPathComponent(readingSource).standardizedFileURL == source {
+            readingSourceRevision = revision
+        }
         guard let revision else {
             if source == watchedSource { checkWatchedSource() }
             return
@@ -2306,6 +2324,11 @@ private final class Workspace: ObservableObject {
             onSourceSaved?(source, revision)
         }
         folder.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
+        projectMonitor.setRoot(folder.root, isKnown: { [weak folder] in folder?.snapshot?.item(at: $0) != nil }) {
+            [weak self, weak folder] change in
+            guard let self, let folder, self.folder === folder else { return }
+            projectChangedExternally(folder, change)
+        }
         folderChanges = folder.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folderReaderChanges = folder.reader.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folder.start { [weak self, weak folder] snapshot in
@@ -2627,6 +2650,18 @@ private final class Workspace: ObservableObject {
                                                                chapterTitle: entry.t, sectionTitle: nil)
                     }
                 }
+                // The chapter being read was renamed or moved outside mdPress:
+                // stay with it under its new name instead of the cover.
+                if let position = readingPosition, position.chapter != "index.html", bookSources[position.chapter] == nil,
+                   let identity = readingSourceRevision,
+                   let moved = bookChapters.keys.first(where: { source in
+                       ReaderSourceMonitor.Revision.read(at: folder.root.appendingPathComponent(source))?
+                           .isSameFile(as: identity) == true
+                   }), let target = bookChapters[moved] {
+                    readingPosition = ReadingPosition(chapter: target.chapter, anchor: position.anchor, offset: position.offset,
+                                                      fraction: position.fraction, chapterTitle: target.chapterTitle,
+                                                      sectionTitle: position.sectionTitle)
+                }
                 bookContents = contents
                 bookContentsNeedsRefresh = false
                 if keepingFileOpen {
@@ -2635,6 +2670,7 @@ private final class Workspace: ObservableObject {
                 }
                 readingChapter = readingPosition?.chapter
                 readingSource = readingPosition.flatMap { self.bookSources[$0.chapter] }
+                rememberReadingSourceFile()
                 if let preview { removePreview(preview) }
                 readerActions.holdPage(picture)
                 if let snapshot = folder.snapshot {
@@ -2724,6 +2760,7 @@ private final class Workspace: ObservableObject {
         cancelBookPreparation()
         resetKnowledgeMap()
         folder?.close()
+        projectMonitor.setRoot(nil)
         folderChanges = nil
         folder = nil
         manuscriptIdentity = nil
@@ -2761,6 +2798,28 @@ private final class Workspace: ObservableObject {
         bookWiki.reset()
         bookAssistant.reset()
         openReaderNoteStore = nil
+    }
+
+    /// Brings the book up to date after its files changed outside mdPress:
+    /// a chapter renamed in Finder, SUMMARY.md edited in another editor.
+    /// The open file's own changes go through the Reload prompt instead.
+    private func projectChangedExternally(_ folder: FolderSession, _ change: ProjectTreeMonitor.Change) {
+        if showsNotesOrganizer {
+            notesChangedProjectFiles = true
+            return
+        }
+        guard !isApplyingProjectChanges else { return }
+        var paths = change.paths
+        if let watchedSource, let file = folder.snapshot?.relativePath(of: watchedSource) { paths.remove(file) }
+        guard change.structural || !paths.isEmpty else { return }
+        if change.structural { folder.rescan() }
+        invalidateProjectBook()
+        refreshInlinePreview()
+    }
+
+    private func rememberReadingSourceFile() {
+        readingSourceRevision = readingSource.flatMap { source in folder?.root.appendingPathComponent(source) }
+            .flatMap(ReaderSourceMonitor.Revision.read(at:))
     }
 
     private func invalidateProjectBook() {

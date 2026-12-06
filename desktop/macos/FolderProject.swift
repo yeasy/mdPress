@@ -63,7 +63,9 @@ struct FolderProjectSnapshot: Sendable {
     let isPartial: Bool
     let files: [FolderProjectItem]
     private let itemsByPath: [String: FolderProjectItem]
-    private static let bookSourceNames: Set<String> = ["LANGS.md", "book.yaml", "book.json", "SUMMARY.md", "mkdocs.yml", "mkdocs.yaml"]
+    static let bookSourceNames: Set<String> = ["LANGS.md", "book.yaml", "book.json", "SUMMARY.md", "mkdocs.yml", "mkdocs.yaml"]
+    /// Folders the project tree leaves out.
+    static let excludedDirectories: Set<String> = ["_book", "node_modules", "vendor", "__MACOSX"]
 
     func item(at relativePath: String) -> FolderProjectItem? {
         itemsByPath[relativePath]
@@ -142,7 +144,6 @@ struct FolderProjectSnapshot: Sendable {
     }
 
     private struct Scanner {
-        private static let excludedDirectories: Set<String> = ["_book", "node_modules", "vendor", "__MACOSX"]
         private static let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey]
         // Leave headroom for the interactive tree even if a user selects an entire home directory.
         private static let itemLimit = 80_000
@@ -176,7 +177,7 @@ struct FolderProjectSnapshot: Sendable {
                 }
                 guard values.isSymbolicLink != true else { continue }
                 let isFolder = values.isDirectory == true && values.isPackage != true
-                if isFolder && Self.excludedDirectories.contains(name) { continue }
+                if isFolder && FolderProjectSnapshot.excludedDirectories.contains(name) { continue }
                 guard isFolder || values.isRegularFile == true || values.isPackage == true else { continue }
                 guard count < Self.itemLimit else {
                     isPartial = true

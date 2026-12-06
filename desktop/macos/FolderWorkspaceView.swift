@@ -77,18 +77,25 @@ struct FolderWorkspaceView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if folder.hasActiveChanges || folder.hasDiskConflict {
                         HStack {
-                            if folder.hasDiskConflict {
-                                Button(words("Compare Versions…", "比较两个版本…"), action: folder.compareDiskChanges)
-                                    .disabled(folder.isComposingMarkdown)
-                                if !folder.hasActiveChanges {
+                            if folder.hasDiskConflict && !folder.diskVersionMissing {
+                                if folder.hasActiveChanges {
+                                    Button(words("Keep My Changes", "保留我的修改"), action: folder.keepDraftOverDisk)
+                                        .help(words("Save your draft over the version changed outside mdPress.",
+                                                    "用你的草稿覆盖外部修改后的版本。"))
+                                    Button(words("Use the Version on Disk", "使用外部版本"), action: folder.useDiskVersion)
+                                        .help(words("Discard your unsaved changes and show the file as it is now.",
+                                                    "放弃未保存的修改，显示文件现在的内容。"))
+                                } else {
                                     Button(words("Reload from Disk", "从磁盘重新载入"), action: folder.reloadChangedSource)
                                         .disabled(!folder.canReloadChangedSource)
                                 }
+                                Button(words("Compare Versions…", "比较两个版本…"), action: folder.compareDiskChanges)
                             }
-                            if folder.hasActiveChanges {
+                            if folder.hasActiveChanges && (!folder.hasDiskConflict || folder.diskVersionMissing) {
                                 Button(words("Save Draft as a Copy…", "另存草稿副本…"), action: folder.saveDraftCopy)
                             }
                         }
+                        .disabled(folder.isComposingMarkdown)
                         .controlSize(.small)
                     }
                 }

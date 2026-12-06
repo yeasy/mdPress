@@ -258,31 +258,23 @@ struct AuthorWorkflows {
                      receiver.filePosition?.liveScroll == 0.4 && ownRecovery.load(first.id)?.text == "Inline draft")
         try ownRecovery.remove(first.id)
 
+        // With nothing unsaved, a change from outside simply replaces the open version.
         try "Saved outside mdPress".write(to: source, atomically: true, encoding: .utf8)
         receiver.fileDidChangeExternally(source)
-        try await waitForAutosave { receiver.hasDiskConflict }
-        precondition(!receiver.hasActiveChanges && receiver.markdownDraft?.text == "Saved in another tab")
-        receiver.compareDiskChanges()
-        try await waitForAutosave { receiver.diskComparison != nil }
-        let firstComparison = receiver.diskComparison!
-        precondition(firstComparison.baseline == "Saved in another tab" && firstComparison.disk == "Saved outside mdPress")
+        try await waitForDraft(receiver, "Saved outside mdPress")
+        precondition(!receiver.hasDiskConflict && !receiver.hasActiveChanges)
         let changes = MarkdownSourceDiffView.changes(from: "First\nSecond", to: "First\nUpdated")
         precondition(changes == [
             .init(line: 2, text: "Second", added: false),
             .init(line: 2, text: "Updated", added: true),
         ])
-        await receiver.resolveDiskChanges(firstComparison, overwrite: false)
-        try await waitForDraft(receiver, "Saved outside mdPress")
-        precondition(!receiver.hasDiskConflict && receiver.showsMarkdownSource && receiver.filePosition?.editorCaret == 3)
+        precondition(receiver.showsMarkdownSource && receiver.filePosition?.editorCaret == 3)
 
         try "A known app revision".write(to: source, atomically: true, encoding: .utf8)
         let revision = ReaderSourceMonitor.Revision.read(at: source.resolvingSymlinksInPath())
         precondition(revision != nil)
         receiver.sourceDidSave(source, revision: revision)
         try "Replaced externally before reconciliation".write(to: source, atomically: true, encoding: .utf8)
-        try await waitForAutosave { receiver.hasDiskConflict }
-        precondition(receiver.markdownDraft?.text == "Saved outside mdPress")
-        receiver.reloadChangedSource()
         try await waitForDraft(receiver, "Replaced externally before reconciliation")
         precondition(!receiver.hasDiskConflict)
 
@@ -290,10 +282,8 @@ struct AuthorWorkflows {
         precondition(receiver.openFile(second))
         try await waitForDraft(receiver, "Second")
         sender.fileDidChangeExternally(source)
-        try await waitForAutosave { sender.hasDiskConflict }
-        sender.compareDiskChanges()
-        try await waitForAutosave { sender.diskComparison != nil }
-        await sender.resolveDiskChanges(sender.diskComparison!, overwrite: false)
+        try await waitForDraft(sender, "Replaced externally before reconciliation")
+        precondition(!sender.hasDiskConflict)
         sender.updateMarkdown("A more recent tab save")
         precondition(sender.saveMarkdown() && receiver.isChapterDirty(first.id))
         precondition(receiver.openFile(first))
@@ -333,6 +323,33 @@ struct AuthorWorkflows {
         await receiver.recoverDraft(remaining)
         precondition(receiver.markdownDraft?.text != recovered && receiver.hasActiveChanges &&
                      receiver.hasDiskConflict && receiver.recoverableDrafts.isEmpty)
+
+        // Keep My Changes writes the draft over the version on disk.
+        let kept = receiver.markdownDraft!.text
+        receiver.keepDraftOverDisk()
+        try await waitForAutosave { !receiver.hasDiskConflict }
+        precondition((try? String(contentsOf: source, encoding: .utf8)) == kept && !receiver.hasActiveChanges)
+
+        // Use the Version on Disk drops the draft for the file changed outside mdPress.
+        receiver.updateMarkdown("Draft to drop")
+        try "Outside wins".write(to: source, atomically: true, encoding: .utf8)
+        receiver.fileDidChangeExternally(source)
+        try await waitForAutosave { receiver.hasDiskConflict }
+        precondition(!receiver.diskVersionMissing && receiver.hasActiveChanges)
+        receiver.useDiskVersion()
+        try await waitForDraft(receiver, "Outside wins")
+        precondition(!receiver.hasDiskConflict && !receiver.hasActiveChanges)
+
+        // A file renamed outside mdPress is followed to its new name once the folder is read again.
+        let moved = project.appendingPathComponent("first renamed.md")
+        try FileManager.default.moveItem(at: source, to: moved)
+        receiver.fileDidChangeExternally(source)
+        try await waitForAutosave { receiver.hasDiskConflict && receiver.diskVersionMissing }
+        await withCheckedContinuation { done in receiver.start { _ in done.resume() } }
+        try await waitForAutosave { receiver.selected?.id == "first renamed.md" }
+        try await waitForDraft(receiver, "Outside wins")
+        precondition(!receiver.hasDiskConflict && receiver.openChapters.map(\.id).contains("first renamed.md") &&
+                     !receiver.openChapters.map(\.id).contains("first.md"))
     }
 
     @MainActor

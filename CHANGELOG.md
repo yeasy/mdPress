@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- The macOS reader keeps an open book up to date with its folder. Rename or move a chapter in Finder, or edit SUMMARY.md or book.yaml in another editor, and the contents and pages update by themselves. The contents used to keep the old names until you reopened the book.
+- A file changed outside mdPress replaces the open version by itself when you have no unsaved changes, in the editor and while reading. If you have unsaved changes, mdPress asks whether to **Keep My Changes** or **Use the Version on Disk**, and you can compare the two first.
+- A chapter renamed or moved outside mdPress stays open under its new name, in the editor and while reading, instead of reporting a changed file or returning to the cover.
+
 ## [0.17.14] - 2026-12-06
 
 ### Added

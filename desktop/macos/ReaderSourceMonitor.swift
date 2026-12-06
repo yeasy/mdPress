@@ -12,6 +12,10 @@ final class ReaderSourceMonitor {
         private let changedSeconds: Int
         private let changedNanoseconds: Int
 
+        /// Whether both revisions are of the same file on disk, even under
+        /// another name after a move.
+        func isSameFile(as other: Revision) -> Bool { identity == other.identity }
+
         static func read(at url: URL) -> Revision? {
             guard let info = fileInfo(at: url), info.st_mode & S_IFMT == S_IFREG else { return nil }
             return Revision(identity: Identity(info), byteCount: info.st_size,
