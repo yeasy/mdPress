@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -504,30 +505,45 @@ private struct RelationRowStyle: ButtonStyle {
 struct AIModelReader<Content: View>: View {
     @ObservedObject var assistant: BookAssistant
     @ViewBuilder let content: (String?) -> Content
-    @State private var settings = ""
+    @StateObject private var settings = AISettingsWatcher()
 
     var body: some View {
         content(assistant.configuration.map { "\($0.providerTitle) · \($0.model)" })
-            .onAppear {
-                settings = Self.aiSettings()
-                assistant.refreshConfiguration()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-                .debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { _ in
-                // Most changes are the reader's place being saved; only AI settings need a look.
-                let current = Self.aiSettings()
-                guard current != settings else { return }
-                settings = current
-                assistant.refreshConfiguration()
-            }
+            .onAppear(perform: assistant.refreshConfiguration)
+            .onChange(of: settings.revision) { _ in assistant.refreshConfiguration() }
+    }
+}
+
+/// Notices changes to the AI settings: a setting saved in Settings, or an
+/// account signed in there, which is noticed when a window comes back.
+@MainActor
+final class AISettingsWatcher: ObservableObject {
+    @Published private(set) var revision = 0
+    private var settings = AISettingsWatcher.current()
+    private var subscriptions: Set<AnyCancellable> = []
+
+    init() {
+        // Most changes are the reader's place being saved; only AI settings count.
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.check() }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+            .sink { [weak self] _ in self?.revision += 1 }
+            .store(in: &subscriptions)
     }
 
-    private static func aiSettings() -> String {
-        // Every AI setting is stored under a key starting with "ai".
+    private func check() {
+        let current = Self.current()
+        guard current != settings else { return }
+        settings = current
+        revision += 1
+    }
+
+    /// Every AI setting is stored under a key starting with "ai".
+    private static func current() -> [String] {
         UserDefaults.standard.dictionaryRepresentation()
-            .filter { key, _ in key.hasPrefix("ai") }
-            .map { "\($0.key)=\($0.value)" }
+            .compactMap { key, value in key.hasPrefix("ai") ? "\(key)=\(value)" : nil }
             .sorted()
-            .joined(separator: "\n")
     }
 }

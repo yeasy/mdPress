@@ -387,7 +387,16 @@ struct BookWikiStore: Sendable {
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: file, options: .forReplacing,
                                                            error: &coordinationError) { file in
             result = Result {
-                var wiki = try Self.read(file)
+                var wiki: BookWiki
+                do {
+                    wiki = try Self.read(file)
+                } catch is DecodingError {
+                    // A damaged file, or one from another version, mustn't block new pages: set it aside.
+                    let aside = file.deletingPathExtension().appendingPathExtension("unreadable.json")
+                    try? FileManager.default.removeItem(at: aside)
+                    try? FileManager.default.moveItem(at: file, to: aside)
+                    wiki = BookWiki()
+                }
                 change(&wiki)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys]

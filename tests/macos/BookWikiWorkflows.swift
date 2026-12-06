@@ -173,6 +173,20 @@ struct BookWikiWorkflows {
                     "Pages written in two windows are both kept: \(both.chapters.keys)")
         try require(second.wiki.chapters.count == 2, "A window shows the pages another window wrote")
 
+        // A damaged pages file is set aside rather than blocking new pages.
+        let knowledge = shared.appendingPathComponent("Knowledge", isDirectory: true)
+        guard let damaged = try files.contentsOfDirectory(at: knowledge, includingPropertiesForKeys: nil).first else {
+            throw Failure("No pages file")
+        }
+        try Data("not json".utf8).write(to: damaged)
+        let third = BookWikiKeeper(store: BookWikiStore(folder: shared))
+        await third.attach(root: book, directory: rebuilt, index: rebuiltIndex)
+        third.write(third.pending.filter { $0.chapter == "refs.html" }, bookTitle: "Pages", model: "Stand-in", generate: generate)
+        try await wait("a page over a damaged file") { !third.isWriting }
+        try require(third.problem == nil && third.page(for: "refs.html") != nil, "Pages can be written over a damaged file")
+        try require(try files.contentsOfDirectory(atPath: knowledge.path).contains { $0.hasSuffix(".unreadable.json") },
+                    "The damaged file is kept aside")
+
         try await snapshot(keeper: keeper, site: site, name: "wiki")
         stopping.dismissProblem()
         try await snapshot(keeper: stopping, site: rebuilt, name: "wiki-pending")

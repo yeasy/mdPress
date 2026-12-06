@@ -1241,6 +1241,12 @@ private final class Workspace: ObservableObject {
 
     private var knowledgePreparation: Task<Void, Never>?
 
+    /// Whether the knowledge pages must follow a rebuild at once: a panel
+    /// shows them, or pages are being written from the book's text.
+    private var needsCurrentKnowledgePages: Bool {
+        showsSectionRelations || showsBookAssistant || bookWiki.isWriting
+    }
+
     /// Prepares the book's knowledge in the background once the reader has
     /// settled, so Section Relations, the Graph and the Book Assistant open
     /// ready: the section graph first, then, unless the Mac is saving power
@@ -1251,14 +1257,14 @@ private final class Workspace: ObservableObject {
         knowledgePreparation?.cancel()
         knowledgePreparation = nil
         guard let directory = preview else { return }
-        guard BookKnowledgePreparation.isEnabled || showsSectionRelations || showsBookAssistant else { return }
+        guard BookKnowledgePreparation.isEnabled || needsCurrentKnowledgePages else { return }
         knowledgePreparation = Task { [weak self] in
             try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
             guard let self, !Task.isCancelled, preview == directory else { return }
             // An open Section Relations panel already follows the new build.
             if BookKnowledgePreparation.isEnabled { sectionRelations.prepare(directory) }
             // Open panels need the pages to match the rebuilt text whatever the Mac's power state.
-            if showsSectionRelations || showsBookAssistant {
+            if needsCurrentKnowledgePages {
                 await readKnowledgePages(for: directory)
             }
             try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
