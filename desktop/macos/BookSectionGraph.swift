@@ -112,6 +112,11 @@ struct BookSectionGraph: Sendable {
                          outgoing: outgoing, mentions: mentions, related: related(to: index, excluding: shown))
     }
 
+    /// The names prose may give a section, longest first, and the section each names.
+    var mentionTargets: [(key: String, title: String, section: Section)] {
+        terms.map { ($0.key, $0.title, sections[$0.target]) }
+    }
+
     private func mentions(in index: Int, skipping linkedChapters: Set<String>) -> [Mention] {
         let original = texts[index]
         guard !original.isEmpty else { return [] }
@@ -372,6 +377,8 @@ struct BookSectionGraph: Sendable {
         "readme", "getting started", "options", "details", "description", "syntax", "configuration",
         "概述", "简介", "小结", "总结", "示例", "例子", "前言", "引言", "参考", "参考资料", "注意", "说明", "附录",
         "目录", "用法", "背景", "示例代码", "练习", "思考题", "本章小结", "延伸阅读", "注意事项", "常见问题",
+        "complete example", "full example", "basic usage", "advanced usage", "default values", "defaults",
+        "默认值", "默认设置", "完整示例", "完整例子", "基本用法", "高级用法", "配置示例", "示例配置", "常用命令",
     ]
 
     /// A short weighted list of each section's most telling words, and the

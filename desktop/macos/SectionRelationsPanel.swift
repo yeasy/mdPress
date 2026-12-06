@@ -130,6 +130,9 @@ struct SectionRelationsPanel: View {
     let open: (ReadingPosition) -> Void
     var openPassage: (BookPassageIndex.Match) -> Void = { _ in }
     var writePages: ([BookWiki.Chapter]) -> Void = { _ in }
+    /// Reviews links for the places the book names its own chapters, where its Markdown can be changed.
+    var suggestLinks: (() -> Void)? = nil
+    var canSuggestLinks = true
     let openHighlight: (ReaderNote) -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -211,6 +214,17 @@ struct SectionRelationsPanel: View {
                           help: words("Chapters and sections this text names without a link to them.",
                                       "这一节的文字提到了这些章节，但没有加链接。")) { mention in
                         row(mention.target.place, detail: mention.excerpt) { open(mention.target.position) }
+                    }
+                    if let suggestLinks, !found.mentions.isEmpty {
+                        Button(action: suggestLinks) {
+                            Label(words("Add Links…", "添加链接…"), systemImage: "link.badge.plus").font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .padding(.horizontal, 8)
+                        .padding(.top, -10)
+                        .help(words("Review links for the places the book names its chapters and sections without linking to them",
+                                    "审阅书中提到章节和小节却没有加链接的地方，并添加链接"))
+                        .disabled(!canSuggestLinks)
                     }
                     group(words("Related sections", "相关小节"), found.related,
                           help: words("Sections in other chapters that share the most words with this one.",

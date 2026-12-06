@@ -95,6 +95,14 @@ private struct Problem {
 private struct BookmarkFeedback {
     let message: String
     let isError: Bool
+    /// Something to do about it, such as Undo, offered while the message shows.
+    var action: (title: String, perform: () -> Void)? = nil
+}
+
+/// Links found for the reader to review before any file changes.
+struct LinkSuggestionSet: Identifiable {
+    let id = UUID()
+    let suggestions: [BookLinkSuggestions.Suggestion]
 }
 
 private enum ProjectView {
@@ -406,6 +414,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var showsReaderNotes = false
     @Published private(set) var showsBookAssistant = false
     @Published private(set) var showsSectionRelations = false
+    @Published var linkSuggestions: LinkSuggestionSet?
+    @Published private(set) var isFindingLinks = false
     let sectionRelations = SectionRelations()
     let bookWiki = BookWikiKeeper()
     lazy var bookAssistant: BookAssistant = {
@@ -1522,6 +1532,103 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    // MARK: - Suggested links
+
+    /// Whether the book's Markdown can take links here: an open project's book, read in the reader.
+    var canSuggestLinks: Bool {
+        folder != nil && canUseBookmarks && !isFindingLinks && folder?.isComposingMarkdown != true && inlineEdits?.token == nil
+    }
+
+    /// Where Section Relations can offer to add links: a project's book, whose Markdown is here.
+    var linkSuggestionAction: (() -> Void)? {
+        guard folder != nil else { return nil }
+        return { [weak self] in self?.suggestLinks() }
+    }
+
+    /// Whether a file has changes not yet saved, in an editor, an inline
+    /// edit or a recovered draft, which links must not write over.
+    private func isInUse(_ file: String, in folder: FolderSession) -> Bool {
+        folder.isChapterDirty(file) || inlineEdits?.activeSource == file
+    }
+
+    /// Finds the places the book names its own chapters and sections without
+    /// linking to them, for the reader to review.
+    func suggestLinks() {
+        guard canSuggestLinks, let folder, let directory = preview else { return }
+        isFindingLinks = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { isFindingLinks = false }
+            _ = await folder.flushAutosave()
+            guard let snapshot = folder.snapshot else { return }
+            let result = await Task.detached(priority: .userInitiated) {
+                let graph = try BookSectionGraph.build(in: directory)
+                return try BookLinkSuggestions.find(in: graph, site: directory) { path in
+                    guard snapshot.item(at: path)?.kind == .markdown, let url = snapshot.fileURL(for: path) else { return nil }
+                    return try? MarkdownDraft(contentsOf: url).text
+                }
+            }.result
+            guard self.folder === folder, preview == directory else { return }
+            switch result {
+            case .success(let all):
+                let found = all.filter { !self.isInUse($0.source, in: folder) }
+                if !found.isEmpty {
+                    linkSuggestions = LinkSuggestionSet(suggestions: found)
+                } else if all.isEmpty {
+                    showBookmarkFeedback(words("Every chapter and section the book names is already linked",
+                                               "书中提到的章节和小节都已加上链接"))
+                } else {
+                    showBookmarkFeedback(words("Links could be added only in files with unsaved changes. Save them, then try again.",
+                                               "可添加链接的文件都有未保存的修改，请先保存再试。"))
+                }
+            case .failure:
+                showBookmarkFeedback(words("Couldn’t look for links in this book.", "无法在本书中查找可添加的链接。"), isError: true)
+            }
+        }
+    }
+
+    /// Writes the accepted links into the Markdown, with a moment to undo them.
+    func addLinks(_ chosen: [BookLinkSuggestions.Suggestion]) {
+        linkSuggestions = nil
+        guard let folder, let snapshot = folder.snapshot, !chosen.isEmpty else { return }
+        let allowed = chosen.filter { !isInUse($0.source, in: folder) }
+        let outcome = BookLinkSuggestions.apply(allowed) { snapshot.fileURL(for: $0) }
+        linksSaved(outcome.written, in: folder)
+        let skipped = outcome.skipped + chosen.count - allowed.count
+        guard outcome.added > 0 else {
+            showBookmarkFeedback(words("No links were added: the files changed since. Try again.",
+                                       "未添加链接：相关文件已有改动，请重试。"), isError: true)
+            return
+        }
+        let added = outcome.added == 1 ? words("Added 1 link", "已添加 1 个链接") : words("Added \(outcome.added) links", "已添加 \(outcome.added) 个链接")
+        let message = skipped == 0 ? added
+            : added + words(" · \(skipped) skipped because their files changed", " · \(skipped) 个因文件已改动而跳过")
+        showBookmarkFeedback(message, action: (words("Undo", "撤销"), { [weak self] in self?.undoLinks(outcome.written) }))
+    }
+
+    private func undoLinks(_ written: [BookLinkSuggestions.Written]) {
+        dismissBookmarkFeedback()
+        guard let folder else { return }
+        // A file being edited again keeps its links; the edit wins.
+        let free = written.filter { !isInUse($0.source, in: folder) }
+        var (restored, kept) = BookLinkSuggestions.undo(free)
+        kept += written.filter { isInUse($0.source, in: folder) }.reduce(0) { $0 + $1.count }
+        linksSaved(restored, in: folder)
+        showBookmarkFeedback(kept == 0 ? words("Removed the links", "已撤销链接")
+                             : words("\(kept) links were kept because their files changed since", "\(kept) 个链接所在文件已有改动，未撤销"),
+                             isError: kept > 0)
+    }
+
+    /// Tells the project, the reader and other windows about files the links changed.
+    private func linksSaved(_ files: [BookLinkSuggestions.Written], in folder: FolderSession) {
+        guard !files.isEmpty, self.folder === folder else { return }
+        // As for a save in the editor: this window and the others reload the file.
+        for file in files {
+            sourceDidSave(file.url, revision: file.revision)
+            onSourceSaved?(file.url, file.revision)
+        }
+    }
+
     func openBookmark(_ bookmark: ReaderBookmark) {
         jump(to: bookmark.position, failure: words("Couldn’t find the bookmarked chapter.", "找不到该书签所在的章节。"))
     }
@@ -1669,17 +1776,20 @@ private final class Workspace: ObservableObject {
         showBookmarkFeedback(words("Saved automatically", "已自动保存"))
     }
 
-    private func showBookmarkFeedback(_ message: String, isError: Bool = false) {
+    private func showBookmarkFeedback(_ message: String, isError: Bool = false,
+                                      action: (title: String, perform: () -> Void)? = nil) {
         dismissBookmarkFeedback()
-        bookmarkFeedback = BookmarkFeedback(message: message, isError: isError)
+        bookmarkFeedback = BookmarkFeedback(message: message, isError: isError, action: action)
         if let window = NSApp.keyWindow {
             NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
                 .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
             ])
         }
         guard !isError else { return }
+        // A message with something to do stays long enough to do it.
+        let seconds: UInt64 = action == nil ? 2_500_000_000 : 8_000_000_000
         bookmarkFeedbackTimer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            try? await Task.sleep(nanoseconds: seconds)
             guard !Task.isCancelled else { return }
             self?.bookmarkFeedback = nil
         }
@@ -3326,6 +3436,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let showsReaderNotes: Bool
     let showsBookAssistant: Bool
     let showsSectionRelations: Bool
+    let canSuggestLinks: Bool
     let canUseBookmarks: Bool
     let hasReaderTextSelection: Bool
     let showsBookmarks: Bool
@@ -3482,6 +3593,7 @@ private struct ReaderWindowLayout<Document: View>: View {
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
             showsBookAssistant: workspace.showsBookAssistant,
             showsSectionRelations: workspace.showsSectionRelations,
+            canSuggestLinks: workspace.canSuggestLinks,
             canUseBookmarks: workspace.canUseBookmarks, hasReaderTextSelection: workspace.hasReaderTextSelection,
             showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
@@ -3609,6 +3721,9 @@ private struct WorkspaceView: View {
             set: { if workspace.publishTool != .check { workspace.publishTool = $0 } }
         ), onDismiss: workspace.publishToolClosed) { tool in
             publishPanel(tool)
+        }
+        .sheet(item: $workspace.linkSuggestions) { found in
+            LinkSuggestionsReview(suggestions: found.suggestions, add: workspace.addLinks) { workspace.linkSuggestions = nil }
         }
         .sheet(isPresented: $workspace.showsMarkdownImport) {
             MarkdownImportView(engine: workspace.engineExecutable, current: workspace.markdownImportCandidate) { book in
@@ -3842,6 +3957,8 @@ private struct WorkspaceView: View {
                                               highlights: workspace.readerNotes, model: model,
                                               open: workspace.openSectionPosition, openPassage: workspace.openBookPassage,
                                               writePages: workspace.writeKnowledgePages,
+                                              suggestLinks: workspace.linkSuggestionAction,
+                                              canSuggestLinks: workspace.canSuggestLinks,
                                               openHighlight: workspace.openReaderNote, close: workspace.toggleSectionRelations)
                     }
                 } else if workspace.showsReaderNotes {
@@ -3862,6 +3979,10 @@ private struct WorkspaceView: View {
         if let feedback = workspace.bookmarkFeedback {
             HStack(spacing: 8) {
                 Label(feedback.message, systemImage: feedback.isError ? "exclamationmark.circle" : "checkmark")
+                if let action = feedback.action {
+                    Button(action: action.perform) { Text(action.title).font(.callout.weight(.semibold)) }
+                        .buttonStyle(.borderless)
+                }
                 if feedback.isError {
                     Button(action: workspace.dismissBookmarkFeedback) { Image(systemName: "xmark") }
                         .buttonStyle(.borderless)
@@ -3874,7 +3995,7 @@ private struct WorkspaceView: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)) }
             .padding(14)
-            .allowsHitTesting(feedback.isError)
+            .allowsHitTesting(feedback.isError || feedback.action != nil)
         }
     }
 
@@ -4462,6 +4583,9 @@ private struct ReaderCommands: Commands {
                    : words("Show Section Relations", "显示本节关系"), action: workspace.toggleSectionRelations)
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(menuState?.canUseReader != true)
+
+            Button(words("Suggest Links…", "建议添加链接…"), action: workspace.suggestLinks)
+                .disabled(menuState?.canSuggestLinks != true)
 
             Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :
                    words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)

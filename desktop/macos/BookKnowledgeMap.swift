@@ -583,7 +583,7 @@ struct BookKnowledgeMap: Sendable {
         private func documentID(_ path: String) -> String { "document:\(path)" }
     }
 
-    private static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
+    static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
         (0x3400...0x9FFF).contains(scalar.value) || (0x3040...0x30FF).contains(scalar.value) ||
             (0xAC00...0xD7AF).contains(scalar.value) || (0x20000...0x323AF).contains(scalar.value)
     }
