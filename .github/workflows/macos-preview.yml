@@ -164,7 +164,7 @@ jobs:
           swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS -enable-testing -module-name MDPressCore \
             -emit-module -emit-module-path "$core/MDPressCore.swiftmodule" -emit-library -static \
             "$GITHUB_WORKSPACE/desktop/macos/"*.swift -o "$core/libMDPressCore.a"
-          for check in Author KnowledgeReview PagesPublishing NotesOrganizer EPUBReader ReaderReveal; do
+          for check in Author KnowledgeReview PagesPublishing NotesOrganizer EPUBReader ReaderReveal SectionRelations; do
             echo "::group::$check workflows"
             swiftc -parse-as-library -I "$core" -L "$core" -lMDPressCore \
               -Xfrontend -testable-import-module -Xfrontend MDPressCore \

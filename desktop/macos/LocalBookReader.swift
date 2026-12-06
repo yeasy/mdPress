@@ -1212,6 +1212,7 @@ struct ReaderSettings: View {
                 shortcut(words("Add Bookmark", "添加书签"), keys: "⌘D")
                 shortcut(words("Show or Hide Bookmarks", "显示或隐藏书签"), keys: "⌥⌘B")
                 shortcut(words("Show or Hide Book Assistant", "显示或隐藏读书助手"), keys: "⌥⌘K")
+                shortcut(words("Show or Hide Section Relations", "显示或隐藏本节关系"), keys: "⌥⌘R")
             }
         }
     }

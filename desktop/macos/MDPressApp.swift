@@ -396,6 +396,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var readerNotes: [ReaderNote] = []
     @Published private(set) var showsReaderNotes = false
     @Published private(set) var showsBookAssistant = false
+    @Published private(set) var showsSectionRelations = false
+    let sectionRelations = SectionRelations()
     lazy var bookAssistant = BookAssistant(bookID: id)
     /// Opens a passage the Book Assistant found in the book open in another tab.
     var revealInOtherBook: ((UUID, BookPassageIndex.Match) -> Bool)?
@@ -1022,6 +1024,7 @@ private final class Workspace: ObservableObject {
     func rememberPosition(_ position: ReadingPosition, in directory: URL) {
         guard !showsFileDocument, directory == preview else { return }
         latestReadingPosition = position
+        if showsSectionRelations { sectionRelations.follow(position, in: directory) }
         if let activeBookID { history.savePosition(position, for: activeBookID) }
         if readingChapter != position.chapter { readingChapter = position.chapter }
         let source = bookSources[position.chapter]
@@ -1142,6 +1145,7 @@ private final class Workspace: ObservableObject {
             if self.showsBookmarks {
                 self.showsReaderNotes = false
                 self.showsBookAssistant = false
+                self.hideSectionRelations()
             }
         }
     }
@@ -1153,11 +1157,13 @@ private final class Workspace: ObservableObject {
             if self.showsReaderNotes {
                 self.showsBookmarks = false
                 self.showsBookAssistant = false
+                self.hideSectionRelations()
             }
         }
     }
 
-    /// The panel beside the reader shows one of bookmarks, notes, or the assistant.
+    /// The panel beside the reader shows one of bookmarks, notes, the
+    /// assistant, or the current section's relations.
     func toggleBookAssistant() {
         guard canUseReader else { return }
         changeSidePanel {
@@ -1165,8 +1171,38 @@ private final class Workspace: ObservableObject {
             if self.showsBookAssistant {
                 self.showsBookmarks = false
                 self.showsReaderNotes = false
+                self.hideSectionRelations()
             }
         }
+    }
+
+    func toggleSectionRelations() {
+        guard canUseReader else { return }
+        changeSidePanel {
+            if self.showsSectionRelations {
+                self.hideSectionRelations()
+                return
+            }
+            self.showsSectionRelations = true
+            self.showsBookmarks = false
+            self.showsReaderNotes = false
+            self.showsBookAssistant = false
+            if let preview = self.preview {
+                self.sectionRelations.follow(self.latestReadingPosition ?? self.readingPosition, in: preview)
+            }
+        }
+    }
+
+    private func hideSectionRelations() {
+        guard showsSectionRelations else { return }
+        showsSectionRelations = false
+        sectionRelations.stop()
+    }
+
+    /// Opens a section the Section Relations panel lists. Return to Reading
+    /// Position (⌘[) comes back to where the reader was.
+    func openSectionPosition(_ position: ReadingPosition) {
+        jump(to: position, failure: words("Couldn’t open this section.", "无法打开这一节。"))
     }
 
     private var isChangingSidePanel = false
@@ -1232,6 +1268,7 @@ private final class Workspace: ObservableObject {
             showsReaderNotes = true
             showsBookmarks = false
             showsBookAssistant = false
+            hideSectionRelations()
             guard let target else {
                 showBookmarkFeedback(words("Select text within a single paragraph or list item.", "请在同一段落或列表项中选中文字。"), isError: true)
                 return
@@ -1278,6 +1315,7 @@ private final class Workspace: ObservableObject {
             showsReaderNotes = true
             showsBookmarks = false
             showsBookAssistant = false
+            hideSectionRelations()
         }
     }
 
@@ -2334,6 +2372,7 @@ private final class Workspace: ObservableObject {
         readerNoteDraft = nil
         showsReaderNotes = false
         showsBookAssistant = false
+        hideSectionRelations()
         bookAssistant.reset()
         openReaderNoteStore = nil
     }
@@ -3161,6 +3200,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canFindInPDF: Bool
     let showsReaderNotes: Bool
     let showsBookAssistant: Bool
+    let showsSectionRelations: Bool
     let canUseBookmarks: Bool
     let hasReaderTextSelection: Bool
     let showsBookmarks: Bool
@@ -3316,6 +3356,7 @@ private struct ReaderWindowLayout<Document: View>: View {
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
             showsBookAssistant: workspace.showsBookAssistant,
+            showsSectionRelations: workspace.showsSectionRelations,
             canUseBookmarks: workspace.canUseBookmarks, hasReaderTextSelection: workspace.hasReaderTextSelection,
             showsBookmarks: workspace.showsBookmarks,
             canReturnToReadingPosition: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
@@ -3354,6 +3395,9 @@ private struct ReaderWindowLayout<Document: View>: View {
                                  help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findFromToolbar))
         }
         if workspace.canUseReader {
+            buttons.append(.init(id: .relations, title: words("Section Relations", "本节关系"),
+                                 symbol: "point.3.connected.trianglepath.dotted",
+                                 help: words("Section Relations (⌥⌘R)", "本节关系（⌥⌘R）"), action: workspace.toggleSectionRelations))
             buttons.append(.init(id: .assistant, title: words("Book Assistant", "读书助手"), symbol: "sparkles",
                                  help: words("Book Assistant (⌥⌘K)", "读书助手（⌥⌘K）"), action: workspace.toggleBookAssistant))
         }
@@ -3660,6 +3704,11 @@ private struct WorkspaceView: View {
                                        bookTitle: workspace.bookContents?.title ?? workspace.manuscriptName,
                                        currentPosition: { await workspace.readerActions.captureBookmarkPosition() },
                                        open: workspace.openBookPassage, close: workspace.toggleBookAssistant)
+                } else if workspace.showsSectionRelations {
+                    Divider()
+                    SectionRelationsPanel(relations: workspace.sectionRelations, highlights: workspace.readerNotes,
+                                          open: workspace.openSectionPosition, openHighlight: workspace.openReaderNote,
+                                          close: workspace.toggleSectionRelations)
                 } else if workspace.showsReaderNotes {
                     Divider()
                     ReaderNotesSidebar(notes: workspace.readerNotes, annotate: workspace.annotateSelection,
@@ -4272,6 +4321,11 @@ private struct ReaderCommands: Commands {
             Button(menuState?.showsBookAssistant == true ? words("Hide Book Assistant", "隐藏读书助手")
                    : words("Show Book Assistant", "显示读书助手"), action: workspace.toggleBookAssistant)
                 .keyboardShortcut("k", modifiers: [.command, .option])
+                .disabled(menuState?.canUseReader != true)
+
+            Button(menuState?.showsSectionRelations == true ? words("Hide Section Relations", "隐藏本节关系")
+                   : words("Show Section Relations", "显示本节关系"), action: workspace.toggleSectionRelations)
+                .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(menuState?.canUseReader != true)
 
             Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :

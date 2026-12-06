@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- See what the section you are reading connects to in the macOS reader's **Section Relations** panel (⌥⌘R): the places that link to it, the places it links to, chapters it names without a link, sections in other chapters that cover the same ground, and your highlights in the chapter. It follows you as you read, and it is worked out on your Mac without AI.
+
 ### Changed
 
 - Books rebuild faster, which the macOS reader does after every save. A book's rebuild no longer slows down as mdpress's cache grows, which had cost up to a quarter of a second, and pages are written in parallel: a 300-chapter book rebuilds in about 0.3 seconds instead of 0.7.
