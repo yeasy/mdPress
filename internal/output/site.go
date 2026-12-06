@@ -15,7 +15,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/internal/i18n"
@@ -317,7 +320,12 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	}
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
 	backlinks := buildReaderBacklinks(flatPages, bodyLinks)
-	for i, page := range flatPages {
+	// Pages are independent once their content is extracted, so they are
+	// rendered and written in parallel: a 300-chapter book spent most of a
+	// rebuild here, one page at a time, and the desktop app rebuilds the book
+	// on every save.
+	err = forEachPage(flatPages, func(i int) error {
+		page := flatPages[i]
 		pageContent := extracted[i]
 		extracted[i] = stripKaTeX(pageContent)
 		var prevLink, nextLink, prevTitle, nextTitle string
@@ -391,7 +399,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if err := os.WriteFile(outPath, []byte(buf.String()), 0o644); err != nil {
 			return fmt.Errorf("failed to write %s: %w", page.Filename, err)
 		}
-
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 
 	// Generate index.html as a full first-chapter page so the SPA loads instantly
@@ -526,8 +537,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// Generate search-index.json for client-side full-text search.
 	if len(flatPages) > 0 {
-		entries := make([]searchEntry, 0, len(flatPages))
-		for i, page := range flatPages {
+		// Each page's entries are computed in parallel, then joined in page
+		// order so the index is the same from build to build.
+		pageEntries := make([][]searchEntry, len(flatPages))
+		_ = forEachPage(flatPages, func(i int) error {
+			page := flatPages[i]
 			crumbs := g.buildBreadcrumbs(g.Chapters, page.Filename)
 			var pathParts []string
 			for _, c := range crumbs {
@@ -540,11 +554,16 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			if g.ReadingPreview && !g.ReadingFile {
 				links = bodyLinks[i]
 			}
-			first := len(entries)
-			entries = appendSearchEntries(entries, page, extracted[i], pathStr, links)
+			own := appendSearchEntries(nil, page, extracted[i], pathStr, links)
 			if g.ReadingPreview {
-				entries[first].Source = readerSourcePath(page.SourcePath)
+				own[0].Source = readerSourcePath(page.SourcePath)
 			}
+			pageEntries[i] = own
+			return nil
+		})
+		entries := make([]searchEntry, 0, len(flatPages))
+		for _, own := range pageEntries {
+			entries = appendPageSearchEntries(entries, own)
 		}
 		// The index lives in shared assets and is never inlined into HTML, so the
 		// encoder's default \u003c-style escaping of <, > and & only adds
@@ -735,6 +754,78 @@ func WriteProjectKnowledgeIndex(output io.Writer, pages []SiteChapter, tagsByFil
 		Entries []searchEntry `json:"entries"`
 		Partial bool          `json:"partial"`
 	}{entries, partial})
+}
+
+// appendPageSearchEntries appends one page's entries, built on their own by
+// appendSearchEntries, pointing its heading records at the page's record in
+// the joined index.
+func appendPageSearchEntries(entries, own []searchEntry) []searchEntry {
+	if len(own) == 0 {
+		return entries
+	}
+	position := len(entries)
+	for i := range own[1:] {
+		own[i+1].Page = &position
+	}
+	return append(entries, own...)
+}
+
+// forEachPage calls render for every page index across a few workers and
+// returns the error of the earliest page that failed. Later pages are skipped
+// once one fails. Pages that share a file are rendered in order, as before,
+// so the last of them is the one written.
+func forEachPage(pages []SiteChapter, render func(i int) error) error {
+	workers := min(runtime.GOMAXPROCS(0), 8, len(pages))
+	if workers > 1 && !uniquePageFiles(pages) {
+		workers = 1
+	}
+	if workers <= 1 {
+		for i := range pages {
+			if err := render(i); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	errs := make([]error, len(pages))
+	var (
+		next   atomic.Int64
+		failed atomic.Bool
+		wg     sync.WaitGroup
+	)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for !failed.Load() {
+				i := int(next.Add(1) - 1)
+				if i >= len(pages) {
+					return
+				}
+				if errs[i] = render(i); errs[i] != nil {
+					failed.Store(true)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func uniquePageFiles(pages []SiteChapter) bool {
+	seen := make(map[string]bool, len(pages))
+	for _, page := range pages {
+		if seen[page.Filename] {
+			return false
+		}
+		seen[page.Filename] = true
+	}
+	return true
 }
 
 // searchEntriesForHeadings returns one compact record per heading of page,

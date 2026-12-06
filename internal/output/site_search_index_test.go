@@ -2,6 +2,7 @@ package output
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,5 +125,79 @@ func TestSearchEntriesForHeadingsDocumentOrder(t *testing.T) {
 	entries := searchEntriesForHeadings(page, text, 0)
 	if got := jsSnippet(text, entries[1]); !strings.HasPrefix(got, "Usage run the tool") {
 		t.Errorf("Usage snippet should come from under the heading, got %q", got)
+	}
+}
+
+// TestSearchIndexPointsHeadingsAtTheirPage covers a book large enough to be
+// rendered in parallel: every heading record still points at its own page's
+// record, and the pages keep book order.
+func TestSearchIndexPointsHeadingsAtTheirPage(t *testing.T) {
+	gen := NewSiteGenerator(SiteMeta{Title: "Book", Language: "en"})
+	const pages = 40
+	for n := range pages {
+		heading := fmt.Sprintf("Section %d", n)
+		gen.AddChapter(SiteChapter{
+			Title:    fmt.Sprintf("Chapter %d", n),
+			Filename: fmt.Sprintf("ch%02d.html", n),
+			Content:  fmt.Sprintf("<h2 id=\"s%d\">%s</h2><p>Words of chapter %d.</p>", n, heading, n),
+			Headings: []SiteNavHeading{{Title: heading, ID: fmt.Sprintf("s%d", n)}},
+		})
+	}
+	dir := t.TempDir()
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "search-index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []searchEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != pages*2 {
+		t.Fatalf("want %d records, got %d", pages*2, len(entries))
+	}
+	for n := range pages {
+		page, heading := entries[n*2], entries[n*2+1]
+		if want := fmt.Sprintf("ch%02d.html", n); page.Filename != want {
+			t.Fatalf("record %d is %q, want %q", n*2, page.Filename, want)
+		}
+		if heading.Page == nil || *heading.Page != n*2 || heading.Fragment != fmt.Sprintf("s%d", n) {
+			t.Errorf("heading of %s points at %v", page.Filename, heading.Page)
+		}
+	}
+	for n := range pages {
+		if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("ch%02d.html", n))); err != nil {
+			t.Errorf("page %d was not written: %v", n, err)
+		}
+	}
+}
+
+// TestForEachPageReportsTheEarliestFailure keeps parallel rendering's errors
+// the same as the sequential loop's: the first failing page in book order.
+func TestForEachPageReportsTheEarliestFailure(t *testing.T) {
+	pages := make([]SiteChapter, 64)
+	for i := range pages {
+		pages[i].Filename = fmt.Sprintf("p%d.html", i)
+	}
+	err := forEachPage(pages, func(i int) error {
+		if i == 9 || i == 40 {
+			return fmt.Errorf("page %d", i)
+		}
+		return nil
+	})
+	if err == nil || err.Error() != "page 9" {
+		t.Errorf("got %v, want the error of page 9", err)
+	}
+
+	// Pages that share a file are written in order, so the last one wins.
+	shared := []SiteChapter{{Filename: "same.html"}, {Filename: "other.html"}, {Filename: "same.html"}}
+	var order []int
+	if err := forEachPage(shared, func(i int) error { order = append(order, i); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(order) != "[0 1 2]" {
+		t.Errorf("pages sharing a file rendered as %v, want in order", order)
 	}
 }
