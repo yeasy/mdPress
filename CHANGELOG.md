@@ -14,6 +14,10 @@ All notable changes to this project will be documented in this file. The format 
 - Ask questions about the whole book, the chapter you are reading, or every book open in a tab, in the macOS reader's **Book Assistant** (⌥⌘K). Passages that answer the question are found on your Mac, and only the question and those passages go to the AI model you chose. Each answer cites its passages by number, and clicking a number opens the passage.
 - Choose **File → Import as Markdown…** in the macOS app to import web pages, or PDFs, EPUBs, and HTML pages, and open the result as a new book. Choose several files or a folder to combine them into one book, each document a chapter or a part. Scanned PDF pages are read with text recognition on the Mac.
 
+### Fixed
+
+- The macOS reader keeps your place when you show or hide Bookmarks, Reading Notes, or the Book Assistant beside it.
+
 ## [0.17.10] - 2026-12-04
 
 ### Added

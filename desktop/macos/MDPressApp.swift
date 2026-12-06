@@ -1137,29 +1137,53 @@ private final class Workspace: ObservableObject {
 
     func toggleBookmarks() {
         guard canUseReader else { return }
-        showsBookmarks.toggle()
-        if showsBookmarks {
-            showsReaderNotes = false
-            showsBookAssistant = false
+        changeSidePanel {
+            self.showsBookmarks.toggle()
+            if self.showsBookmarks {
+                self.showsReaderNotes = false
+                self.showsBookAssistant = false
+            }
         }
     }
 
     func toggleReaderNotes() {
         guard canUseReader else { return }
-        showsReaderNotes.toggle()
-        if showsReaderNotes {
-            showsBookmarks = false
-            showsBookAssistant = false
+        changeSidePanel {
+            self.showsReaderNotes.toggle()
+            if self.showsReaderNotes {
+                self.showsBookmarks = false
+                self.showsBookAssistant = false
+            }
         }
     }
 
     /// The panel beside the reader shows one of bookmarks, notes, or the assistant.
     func toggleBookAssistant() {
         guard canUseReader else { return }
-        showsBookAssistant.toggle()
-        if showsBookAssistant {
-            showsBookmarks = false
-            showsReaderNotes = false
+        changeSidePanel {
+            self.showsBookAssistant.toggle()
+            if self.showsBookAssistant {
+                self.showsBookmarks = false
+                self.showsReaderNotes = false
+            }
+        }
+    }
+
+    private var isChangingSidePanel = false
+
+    /// Shows or hides a panel beside the reader. The page narrows or widens
+    /// and its text reflows, so the reader's place is kept across the change.
+    private func changeSidePanel(_ change: @escaping () -> Void) {
+        guard !isChangingSidePanel, let view = documentDock?.documentView else {
+            change()
+            return
+        }
+        isChangingSidePanel = true
+        Task { [self] in
+            let position = await ReaderSplitPosition.capture(in: view)
+            change()
+            isChangingSidePanel = false
+            _ = await position.restore(in: view)
         }
     }
 

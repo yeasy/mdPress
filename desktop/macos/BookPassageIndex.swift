@@ -161,6 +161,16 @@ struct BookPassageIndex: Sendable {
             .map { Match(passage: $0, quote: Self.quote(in: $0.text, for: Set(words))) }
     }
 
+    /// The share of the query's words that the matched passages contain.
+    /// A low share means the book likely words things differently.
+    func coverage(of query: String, in matches: [Match]) -> Double {
+        let words = Set(Self.queryTerms(query)).subtracting(Self.stopWords)
+        guard !words.isEmpty else { return 0 }
+        let found = Set(matches.map(\.passage.id))
+        let covered = words.filter { word in postings[word]?.contains { found.contains($0.passage) } == true }
+        return Double(covered.count) / Double(words.count)
+    }
+
     /// A chapter's passages in reading order, spread evenly across it when
     /// the whole chapter is longer than the budget.
     func passages(inChapter chapter: String, budget: Int) -> [Match] {

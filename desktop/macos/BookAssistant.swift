@@ -187,12 +187,23 @@ final class BookAssistant: ObservableObject {
             case .chapter(let chapter, _):
                 matches = index.passages(inChapter: chapter, budget: 9_000)
             case .book, .openBooks:
-                // Search terms in the book's own words find passages the question's words would miss.
-                let terms = try? await searchTerms(for: question, history: history, languages: index.languages,
-                                                   configuration: configuration)
-                try Task.checkCancellation()
-                rewritten = terms?.isEmpty == false
-                matches = index.search(question + "\n" + (terms ?? ""), limit: books.count > 1 ? 10 : 8)
+                let limit = books.count > 1 ? 10 : 8
+                let direct = index.search(question, limit: limit)
+                // Search terms in the book's own words find what the question's words miss: a question in
+                // another language, a follow-up such as "and the second one?", or one whose words the book
+                // doesn't use.
+                // Most questions don't need them, and skipping them saves a round trip to the model.
+                let foreign = !index.languages.isEmpty
+                    && index.languages.allSatisfy { TextLanguage.differs(question: question, from: $0) }
+                if foreign || !history.isEmpty || direct.count < 3 || index.coverage(of: question, in: direct) < 0.8 {
+                    let terms = await searchTerms(for: question, history: history, languages: index.languages,
+                                                  configuration: configuration)
+                    try Task.checkCancellation()
+                    rewritten = terms?.isEmpty == false
+                    matches = rewritten ? index.search(question + "\n" + (terms ?? ""), limit: limit) : direct
+                } else {
+                    matches = direct
+                }
             }
             guard !matches.isEmpty else {
                 AppLog.info(.ai, "Book assistant found no passages")
@@ -257,8 +268,27 @@ final class BookAssistant: ObservableObject {
         return value
     }
 
+    /// Search terms from the model, or nil when it fails or takes long:
+    /// the question's own words still search the book.
     private func searchTerms(for question: String, history: [(question: String, answer: String)], languages: [String],
-                             configuration: AIConfiguration) async throws -> String {
+                             configuration: AIConfiguration) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            group.addTask {
+                try? await Self.requestSearchTerms(for: question, history: history, languages: languages,
+                                                   configuration: configuration)
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private nonisolated static func requestSearchTerms(for question: String, history: [(question: String, answer: String)],
+                                                       languages: [String], configuration: AIConfiguration) async throws -> String {
         let names = languages.prefix(3).map(TextLanguage.name(of:))
         let name = names.isEmpty ? "the book's language" : names.joined(separator: " and ")
         var input = ""
@@ -288,7 +318,7 @@ final class BookAssistant: ObservableObject {
 
     // MARK: - Prompts
 
-    static func searchInstructions(language: String) -> String {
+    nonisolated static func searchInstructions(language: String) -> String {
         """
         You turn a reader's question about a book into search terms for finding the passages that answer it. \
         The book is written mostly in \(language). Using any earlier questions for context, reply with one line \
@@ -408,20 +438,29 @@ struct BookAssistantPanel: View {
     let close: () -> Void
 
     @State private var showsSettings = false
+    @State private var appeared = false
     @FocusState private var inputFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            if assistant.turns.isEmpty {
-                introduction
-            } else {
-                conversation
+            Group {
+                if assistant.turns.isEmpty {
+                    introduction.transition(.opacity)
+                } else {
+                    conversation.transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.18), value: assistant.turns.isEmpty)
             Divider()
             composer
+                .animation(.easeOut(duration: 0.18), value: assistant.otherBooks.isEmpty)
+                .animation(.easeOut(duration: 0.18), value: assistant.setupIssue)
         }
+        // The panel takes its place at once, so the page doesn't reflow
+        // frame by frame, and its contents fade in.
+        .opacity(appeared ? 1 : 0)
         .frame(width: 320)
         .frame(maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
@@ -430,6 +469,7 @@ struct BookAssistantPanel: View {
             assistant.refreshConfiguration()
             assistant.refreshOpenBooks()
             inputFocused = true
+            withAnimation(.easeOut(duration: 0.16)) { appeared = true }
         }
         .onChange(of: directory) { assistant.attach(directory: $0, title: bookTitle) }
         .onChange(of: bookTitle) { assistant.attach(directory: directory, title: $0) }
@@ -576,8 +616,8 @@ struct BookAssistantPanel: View {
             Text(words("This Book", "本书")).tag(false)
             Text(words("All Open Books (\(titles.count))", "所有打开的书（\(titles.count) 本）")).tag(true)
         }
-        .pickerStyle(.menu)
-        .fixedSize()
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .controlSize(.small)
         .disabled(assistant.isBusy)
         .help(words("Open books: ", "打开的书：") + titles.joined(separator: words(", ", "、")))
@@ -642,17 +682,21 @@ private struct BookAssistantTurnView: View {
             }
             switch turn.state {
             case .searching:
-                progress(words("Searching the book…", "正在检索全书…"))
+                progress(searchingText)
+                    .transition(.opacity)
             case .answering:
                 progress(words("Reading \(turn.sources.count) passages…", "正在阅读 \(turn.sources.count) 段原文…"))
+                    .transition(.opacity)
             case .answered:
                 answer
+                    .transition(.opacity)
             case .notFound:
                 Label(words("No passages in this book seem to match. Try other words.", "书中似乎没有相关段落，请换个说法试试。"),
                       systemImage: "magnifyingglass")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             case .failed(let message):
                 VStack(alignment: .leading, spacing: 8) {
                     Label(message, systemImage: "exclamationmark.triangle")
@@ -664,8 +708,17 @@ private struct BookAssistantTurnView: View {
                             .controlSize(.small)
                     }
                 }
+                .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.22), value: turn.state)
+    }
+
+    private var searchingText: String {
+        if case .openBooks(let titles) = turn.scope {
+            return words("Searching \(titles.count) books…", "正在检索 \(titles.count) 本书…")
+        }
+        return words("Searching the book…", "正在检索全书…")
     }
 
     private func progress(_ text: String) -> some View {
@@ -676,8 +729,12 @@ private struct BookAssistantTurnView: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder
     private var answer: some View {
+        VStack(alignment: .leading, spacing: 10) { answerContents }
+    }
+
+    @ViewBuilder
+    private var answerContents: some View {
         Text(BookAssistant.attributed(turn.answer, turn: turn.id, count: turn.sources.count))
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -707,7 +764,11 @@ private struct BookAssistantTurnView: View {
         Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(BookAssistant.plainText(of: turn), forType: .string)
-            copied = true
+            withAnimation(.easeOut(duration: 0.15)) { copied = true }
+            Task {
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                withAnimation(.easeOut(duration: 0.2)) { copied = false }
+            }
         } label: {
             Label(copied ? words("Copied", "已拷贝") : words("Copy", "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
         }
@@ -749,7 +810,7 @@ private struct BookAssistantSourceRow: View {
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
         .help(words("Open this passage", "打开这段原文"))
         .accessibilityLabel(words("Source \(source.number): \(source.match.passage.location)",
                                   "出处 \(source.number)：\(source.match.passage.location)"))
