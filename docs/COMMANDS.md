@@ -79,7 +79,7 @@ These flags appear in `--help` output for most commands.
 
 Notes:
 
-- If `--quiet` and `--verbose` are both set, the current implementation gives precedence to `--quiet`.
+- `--quiet` and `--verbose` cannot be combined; passing both is an error.
 - `--config` is a global flag, but not every command actually uses it. `themes` and `completion` currently ignore it.
 
 ## Input Source Rules

@@ -54,9 +54,12 @@ mdpress (root)
   ├─ serve       Start the local preview server
   ├─ init        Initialize a project skeleton
   ├─ quickstart  Create a sample project and preview it
+  ├─ import      Convert web pages, HTML files or EPUBs into a Markdown book
   ├─ validate    Validate project configuration
   ├─ doctor      Verify environment setup
   ├─ migrate     Migrate from GitBook/HonKit
+  ├─ config      Inspect the resolved configuration
+  ├─ cache       Inspect or clear the runtime cache
   ├─ upgrade     Self-upgrade to the latest release
   ├─ completion  Generate shell completion scripts
   ├─ version     Print version information
@@ -388,25 +391,24 @@ Advantages over Chromium: faster compilation, native PDF output, no browser depe
 
 ### 3.17 `internal/plantuml` - PlantUML Diagram Renderer
 
-> **Not wired in.** No production code path constructs this renderer, so the
-> package is not linked into the binary and a ```plantuml block is published as
-> a plain code block. `mdpress build` warns about each one. The description
-> below documents what the package would do if it were connected; enabling it
-> would first need a decision about the default server, since the renderer's
-> default endpoint is the public plantuml.com service and sending a user's
-> diagram source there must not happen without an explicit opt-in.
-
 Responsibility: detect and render PlantUML code blocks in HTML to SVG.
+`cmd/chapter_plantuml.go` runs it in the chapter workers.
+
+Rendering is private by default: a diagram is drawn by a local PlantUML
+(`plantuml` on PATH, `plantuml.jar` in `book.yaml`, or `PLANTUML_JAR`). Its
+source is sent to a server only when `plantuml.server` names one, and that URL
+is checked against private and link-local addresses. With no renderer, each
+block is published as a code block and `build`, `validate` and `doctor` print
+one warning with the install hint.
 
 The `Renderer` type:
 
 - Searches HTML for `language-plantuml` code blocks
-- Encodes PlantUML syntax using deflate + base64 custom alphabet
-- Fetches SVG from the PlantUML online server or renders locally via `plantuml` CLI / `PLANTUML_JAR`
-- Caches rendered SVGs to avoid repeated network calls
+- Renders through the local backend, or the configured server (deflate + PlantUML's base64 alphabet)
+- Sanitizes the SVG and caches it under the cache root's `plantuml/`
 - Wraps each SVG in a div for styling
 
-Key method: `RenderHTML(ctx, html) -> (string, error)` replaces all PlantUML blocks with SVG output. Local rendering detects `plantuml` on PATH or uses `PLANTUML_JAR` env var.
+Key method: `RenderHTML(ctx, html) -> (string, error)` replaces all PlantUML blocks with SVG output.
 
 ### 3.17a `internal/mermaid` - Build-time Mermaid Renderer
 
@@ -513,15 +515,11 @@ Chapter parsing (`chapterPipeline`) uses worker pools to process chapters concur
 
 ### 4.4 Incremental Builds
 
-Build manifest (`cmd/build_manifest.go`) enables fast incremental rebuilds via SHA-256 hashing:
+The parsed-chapter cache (`cmd/chapter_cache.go`) lets an unchanged chapter skip parsing:
 
-- `loadManifest()` reads cached chapter state from `build-manifest.json`.
-- `computeChapterHash()` calculates SHA-256 of chapter file content.
-- `buildManifest.IsStale()` checks if app version, config, or CSS changed (invalidates entire cache if true).
-- `buildManifest.GetEntry()` looks up cached HTML and headings for unchanged chapters.
-- Chapters with matching hash skip parsing and reuse cached output.
-
-Cache is stored in the project cache directory and survives across builds unless `MDPRESS_CACHE_DIR` is disabled.
+- Each entry holds a chapter's HTML, headings and diagnostics, keyed by its Markdown source, the parser options and a fingerprint of the mdpress binary (`rendererFingerprint`), so a renderer change never serves stale HTML.
+- Entries live under the runtime cache root, are pruned after 14 days unused and capped at 512 MB in total.
+- `mdpress cache` inspects or clears the cache; `--no-cache` (or `MDPRESS_DISABLE_CACHE`) bypasses it.
 
 ## 5. Implemented And Planned Architecture Extensions
 
@@ -718,39 +716,38 @@ The server performs:
 
 ### 5.5 Plugin Extension Points
 
-Goal: provide plugin lifecycle hooks so external plugins can tap into the build pipeline.
-
-Lifecycle hooks:
+External plugins are executables declared in `book.yaml` (`internal/plugin`).
+mdPress probes each with `--mdpress-info` / `--mdpress-hooks`, then sends one
+JSON request per hook on stdin. A remote project's plugins run only with
+`--allow-plugins`. Errors warn and never abort the build; a failed phase keeps
+its original content.
 
 ```mermaid
 graph TD
-    ConfigLoaded[ConfigLoaded - after config loading]
-    BeforeParse[BeforeParse - before Markdown parsing]
-    AfterParse[AfterParse - after Markdown parsing]
-    BeforeRender[BeforeRender - before HTML assembly]
-    AfterRender[AfterRender - after HTML assembly]
-    BeforeOutput[BeforeOutput - before output]
-    AfterOutput[AfterOutput - after output]
+    BeforeBuild[before_build - config loaded]
+    AfterParse[after_parse - per chapter HTML]
+    BeforeRender[before_render - cover HTML]
+    AfterRender[after_render - html / pdf document]
+    AfterBuild[after_build - per written format]
 
-    ConfigLoaded --> BeforeParse
-    BeforeParse --> AfterParse
+    BeforeBuild --> AfterParse
     AfterParse --> BeforeRender
     BeforeRender --> AfterRender
-    AfterRender --> BeforeOutput
-    BeforeOutput --> AfterOutput
+    AfterRender --> AfterBuild
 ```
 
-Capability matrix:
+| Phase | Fires | Content | Returned content |
+| --- | --- | --- | --- |
+| `before_build` | once per build | empty | ignored |
+| `after_parse` | per chapter (also on every `serve` rebuild) | chapter HTML | replaces the chapter |
+| `before_render` | once per build | cover HTML | replaces the cover |
+| `after_render` | once per `html` / `pdf` output | complete document, `output_format` set | written or printed |
+| `after_build` | once per written format | `output_format`, `output_path` set | ignored |
+| `before_serve` | once, before `serve` accepts requests | empty | ignored |
+| `after_serve` | once, when `serve` stops | empty | ignored |
 
-| Hook | Typical Use | Example Plugins |
-| --- | --- | --- |
-| `ConfigLoaded` | Inject defaults or environment-derived config | Environment variable injection |
-| `BeforeParse` | Preprocess Markdown, include directives, custom syntax | Custom syntax plugins, include directives |
-| `AfterParse` | Transform generated HTML | Automatic link checking |
-| `BeforeRender` | Modify `RenderParts` | Custom cover plugins |
-| `AfterRender` | Inject SEO tags or watermarks | SEO plugins, watermark plugins |
-| `BeforeOutput` | Intercept output destination or output metadata | Output path customization |
-| `AfterOutput` | Upload artifacts or send notifications | CDN upload, notification plugins |
+Format builders run in parallel, so `cmd/build_run.go` serializes hook calls.
+See the [plugin lifecycle guide](manual/en/plugins/lifecycle-hooks.md).
 
 ## 6. Refactoring Notes
 
@@ -759,7 +756,7 @@ Capability matrix:
 #### 6.1.1 New Interface Files
 
 - `internal/source/source.go` for `Source` and `LocalSource`
-- `internal/plugin/plugin.go` for plugin interfaces and hook placeholders
+- `internal/plugin/plugin.go` for plugin interfaces and hook phases
 
 #### 6.1.2 Interface Design Principles
 

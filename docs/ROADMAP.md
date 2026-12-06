@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-03
+> Updated: 2026-12-06
 > Maintainer: mdPress product team
 
 ---
@@ -1291,6 +1291,88 @@ Mermaid diagrams are now rendered at build time to inline SVG in every format, u
 
 ---
 
+## v0.11.0 — Edit, check, read, and publish
+
+Authors can edit local Markdown from the preview and check for missing images, broken links, and unlisted chapters before exporting. Readers can preview links, follow citations, keep notes and bookmarks, or connect a local model for questions about the book. The default PDF uses a numbered contents hierarchy and embedded print fonts. Linked attachments travel with websites, HTML, and EPUB, and the release includes both user manuals in four formats.
+
+---
+
+## v0.13.0 — Desktop installation and publishing workflows
+
+Install mdPress on macOS with Homebrew, place missing chapters directly in the preview, and review each export destination before writing files.
+
+## v0.14.0 — Live Markdown editing and project tools
+
+Edit rendered Markdown in place on macOS and switch to source mode for the same draft. Use Quick Open, the interactive knowledge graph, and publication checks to find passages and prepare the project for export. AI polishing and relationship extraction are available through a configured provider.
+
+## v0.15.0 — Desktop writing, reading, and publishing
+
+Recover unfinished drafts and switch among open chapters. Find text in Markdown and PDFs, keep private reading notes, and check the selected scope before export. The app can apply and undo reviewed manuscript moves and check for Homebrew updates.
+
+## v0.16.1 — A single reading and editing workspace
+
+Open books and documents in one macOS window with tabs. Edit Markdown in place, adjust reading typography, and navigate by chapter or page heading. Organize notes with optional AI assistance, review knowledge graph relationships, and prepare a GitHub Pages workflow from the project.
+
+## v0.16.2 — Open mdPress from Applications
+
+Install the Mac app with the Homebrew desktop cask and open mdPress from Applications in Finder. The entry follows the active Homebrew version on upgrades.
+
+## v0.16.3 — A stable sidebar for reading and project files
+
+Switch between Contents and Project Files from a compact sidebar menu while keeping the divider, reading position, and active editor in place.
+
+## v0.16.4 — A floating Markdown outline
+
+Navigate a Markdown file from a small panel at the right of the editor. Drag the outline to a comfortable position, or pin it to keep it open while navigating.
+
+## v0.16.5 — A movable outline with fewer controls
+
+Drag the outline anywhere in the editor’s right margin. The panel stays where you leave it while you navigate.
+
+## v0.16.6 — Copy the macOS upgrade command
+
+The update notice places a copy icon next to the Homebrew command and confirms a successful copy in place.
+
+## v0.16.7 — Update and restart from the Mac app
+
+Start a Homebrew update from the app and keep working while it builds. mdPress checks for unsaved edits before reopening the new version.
+
+## v0.16.8 — Prebuilt Mac desktop app
+
+Homebrew installs the universal desktop ZIP. The ZIP also supports direct installation on Apple Silicon and Intel Macs.
+
+## v0.16.9 — Side-by-side document tabs
+
+Open another document tab on the right in a wide window. Each reader keeps its own scroll position, and dragging the divider changes the space each document uses.
+
+## v0.16.10 — Mac tab bar gestures
+
+Double-click an empty part of the tab bar to start an untitled Markdown draft. Use the tab context menu to open, close, or move tabs.
+
+## v0.17.0 — Read-only sharing on a local network
+
+Share a saved book from the Mac app using an expiring link with a visitor limit. The book window shows the visitor count and lets you stop sharing at any time.
+
+## v0.17.1 — Inline editing and update confirmation
+
+Save and exit inline edits by clicking a page margin or a blank line ending. See macOS launch approval instructions before restarting a prebuilt update that may need them.
+
+## v0.17.3 — Duplicate document tabs and review file changes
+
+Open the same source in two tabs with separate drafts. Unedited tabs refresh after an in-app save. Review changes from another editor and choose whether to reload or keep your draft.
+
+## v0.17.4 — Startup preferences and update restart
+
+Choose what opens when mdPress starts. After installing an update, mdPress returns to the document you were working on.
+
+## v0.17.5 — Wider Mac editor and stable outline dragging
+
+The Markdown editor uses more room on wide displays, and the floating outline stays where it is dropped.
+
+## v0.17.6 — Mac window closing
+
+Closing the last window leaves mdPress running. Reopen from the Dock or open a document from Finder.
+
 ## v0.17.7 — Resizable Markdown outline
 
 Long outlines use more of the window height. Drag the lower-left handle to change the width and height.
@@ -1322,88 +1404,6 @@ See what each section connects to, have AI write knowledge pages that cite their
 ## v0.17.14 — Document tabs and folder entries
 
 Open several of a book's documents in tabs, switch books from the sidebar, and drop files and folders on a reader window to open them. The sidebar folds a book by part or folder, and SUMMARY.md entries that carry an icon or link to a folder are no longer left out of the book. EPUBs with KaTeX formulas such as `\overset` pass epubcheck.
-
-## v0.17.6 — Mac window closing
-
-Closing the last window leaves mdPress running. Reopen from the Dock or open a document from Finder.
-
-## v0.17.5 — Wider Mac editor and stable outline dragging
-
-The Markdown editor uses more room on wide displays, and the floating outline stays where it is dropped.
-
-## v0.17.4 — Startup preferences and update restart
-
-Choose what opens when mdPress starts. After installing an update, mdPress returns to the document you were working on.
-
-## v0.17.3 — Duplicate document tabs and review file changes
-
-Open the same source in two tabs with separate drafts. Unedited tabs refresh after an in-app save. Review changes from another editor and choose whether to reload or keep your draft.
-
-## v0.17.1 — Inline editing and update confirmation
-
-Save and exit inline edits by clicking a page margin or a blank line ending. See macOS launch approval instructions before restarting a prebuilt update that may need them.
-
-## v0.17.0 — Read-only sharing on a local network
-
-Share a saved book from the Mac app using an expiring link with a visitor limit. The book window shows the visitor count and lets you stop sharing at any time.
-
-## v0.16.10 — Mac tab bar gestures
-
-Double-click an empty part of the tab bar to start an untitled Markdown draft. Use the tab context menu to open, close, or move tabs.
-
-## v0.16.9 — Side-by-side document tabs
-
-Open another document tab on the right in a wide window. Each reader keeps its own scroll position, and dragging the divider changes the space each document uses.
-
-## v0.16.8 — Prebuilt Mac desktop app
-
-Homebrew installs the universal desktop ZIP. The ZIP also supports direct installation on Apple Silicon and Intel Macs.
-
-## v0.16.7 — Update and restart from the Mac app
-
-Start a Homebrew update from the app and keep working while it builds. mdPress checks for unsaved edits before reopening the new version.
-
-## v0.16.6 — Copy the macOS upgrade command
-
-The update notice places a copy icon next to the Homebrew command and confirms a successful copy in place.
-
-## v0.16.5 — A movable outline with fewer controls
-
-Drag the outline anywhere in the editor’s right margin. The panel stays where you leave it while you navigate.
-
-## v0.16.4 — A floating Markdown outline
-
-Navigate a Markdown file from a small panel at the right of the editor. Drag the outline to a comfortable position, or pin it to keep it open while navigating.
-
-## v0.16.3 — A stable sidebar for reading and project files
-
-Switch between Contents and Project Files from a compact sidebar menu while keeping the divider, reading position, and active editor in place.
-
-## v0.16.2 — Open mdPress from Applications
-
-Install the Mac app with the Homebrew desktop cask and open mdPress from Applications in Finder. The entry follows the active Homebrew version on upgrades.
-
-## v0.16.1 — A single reading and editing workspace
-
-Open books and documents in one macOS window with tabs. Edit Markdown in place, adjust reading typography, and navigate by chapter or page heading. Organize notes with optional AI assistance, review knowledge graph relationships, and prepare a GitHub Pages workflow from the project.
-
-## v0.15.0 — Desktop writing, reading, and publishing
-
-Recover unfinished drafts and switch among open chapters. Find text in Markdown and PDFs, keep private reading notes, and check the selected scope before export. The app can apply and undo reviewed manuscript moves and check for Homebrew updates.
-
-## v0.14.0 — Live Markdown editing and project tools
-
-Edit rendered Markdown in place on macOS and switch to source mode for the same draft. Use Quick Open, the interactive knowledge graph, and publication checks to find passages and prepare the project for export. AI polishing and relationship extraction are available through a configured provider.
-
-## v0.13.0 — Desktop installation and publishing workflows
-
-Install mdPress on macOS with Homebrew, place missing chapters directly in the preview, and review each export destination before writing files.
-
-## v0.11.0 — Edit, check, read, and publish
-
-Authors can edit local Markdown from the preview and check for missing images, broken links, and unlisted chapters before exporting. Readers can preview links, follow citations, keep notes and bookmarks, or connect a local model for questions about the book. The default PDF uses a numbered contents hierarchy and embedded print fonts. Linked attachments travel with websites, HTML, and EPUB, and the release includes both user manuals in four formats.
-
----
 
 ## v1.0.0 - Stable Release
 

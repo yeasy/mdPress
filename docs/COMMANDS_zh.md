@@ -79,7 +79,7 @@ flowchart TD
 
 注意：
 
-- 如果同时传入 `--quiet` 和 `--verbose`，当前实现以 `--quiet` 为准。
+- `--quiet` 和 `--verbose` 不能同时使用，同时传入会报错。
 - `--config` 虽然是全局参数，但并不是每个命令都会真正使用它。`themes`、`completion` 等命令当前不会按这个参数切换配置文件。
 
 ## 输入源规则

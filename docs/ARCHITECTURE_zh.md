@@ -53,9 +53,12 @@ mdpress (root)
   ├─ serve       启动本地预览服务器
   ├─ init        初始化项目骨架
   ├─ quickstart  创建示例项目并立即构建
+  ├─ import      把网页、HTML 文件或 EPUB 转成 Markdown 书稿
   ├─ validate    验证项目配置
   ├─ doctor      验证环境设置
   ├─ migrate     从 GitBook/HonKit 迁移
+  ├─ config      查看解析后的配置
+  ├─ cache       查看或清理运行时缓存
   ├─ upgrade     自升级到最新版本
   ├─ completion  生成 shell 补全脚本
   ├─ version     打印版本信息
@@ -369,22 +372,18 @@ type Generator struct {
 
 ### 3.17 internal/plantuml — PlantUML 处理
 
-> **未接入。** 生产代码里没有任何路径构造这个渲染器，因此该包并未链接进二进制，
-> ```plantuml 代码块会按普通代码块发布，`mdpress build` 会对每一处发出警告。
-> 下面描述的是这个包在接入后会做的事；真要启用，首先得决定默认服务端——渲染器
-> 的默认端点是公网的 plantuml.com，把用户的图表源码发过去必须经过明确的显式开关。
+**职责：** 在 HTML 中检测 PlantUML 代码块并渲染成 SVG。由 `cmd/chapter_plantuml.go` 在章节工作协程中调用。
 
-**职责：** 处理 PlantUML 图表，支持本地 `plantuml` CLI 命令或通过 `PLANTUML_JAR` 环境变量指定本地 JAR 文件，以及远程 PlantUML 服务生成图像。
+默认私密渲染：图表由本地 PlantUML 绘制（PATH 中的 `plantuml`、`book.yaml` 里的 `plantuml.jar` 或 `PLANTUML_JAR`）。只有 `plantuml.server` 指定了服务端时才会发送图表源码，且该地址会经过私网与链路本地地址校验。没有可用渲染器时，代码块按普通代码块发布，`build`、`validate` 和 `doctor` 会给出一条带安装提示的警告。
 
 `Renderer` 类型：
 
 - 在 HTML 中搜索 `language-plantuml` 代码块
-- 使用 deflate + 自定义 base64 字母表编码 PlantUML 语法
-- 从 PlantUML 在线服务器获取 SVG 或通过本地 `plantuml` CLI / `PLANTUML_JAR` 渲染
-- 缓存已渲染的 SVG 以避免重复网络请求
+- 通过本地后端或配置的服务端渲染（服务端使用 deflate + PlantUML 自定义 base64 字母表编码）
+- 清理 SVG，并缓存到缓存根目录的 `plantuml/` 下
 - 将每个 SVG 包装在 div 中以便样式设置
 
-关键方法：`RenderHTML(ctx, html) -> (string, error)` 将所有 PlantUML 代码块替换为 SVG 输出。本地渲染会检测 PATH 中的 `plantuml` 或使用 `PLANTUML_JAR` 环境变量。
+关键方法：`RenderHTML(ctx, html) -> (string, error)` 将所有 PlantUML 代码块替换为 SVG 输出。
 
 ### 3.17a internal/mermaid — 构建时 Mermaid 渲染
 
@@ -510,15 +509,11 @@ chapter.md (原始 Markdown)
 
 ### 4.4 增量构建
 
-构建清单（`cmd/build_manifest.go`）通过 SHA-256 哈希使快速增量重构成为可能：
+解析后章节缓存（`cmd/chapter_cache.go`）让未修改的章节跳过解析：
 
-- `loadManifest()` 从 `build-manifest.json` 读取缓存的章节状态。
-- `computeChapterHash()` 计算章节文件内容的 SHA-256 哈希值。
-- `buildManifest.IsStale()` 检查应用版本、配置或 CSS 是否改变（如果改变则整个缓存失效）。
-- `buildManifest.GetEntry()` 查找未修改章节的缓存 HTML 和标题。
-- 哈希值匹配的章节跳过解析并复用缓存输出。
-
-缓存存储在项目缓存目录中，除非禁用 `MDPRESS_CACHE_DIR`，否则在构建之间保留。
+- 每个条目保存一章的 HTML、标题和诊断信息，键由 Markdown 源码、解析选项和 mdpress 可执行文件指纹（`rendererFingerprint`）组成，渲染器一变就不会再用旧 HTML。
+- 条目存放在运行时缓存根目录下，14 天未使用即清理，总量上限 512 MB。
+- `mdpress cache` 查看或清理缓存；`--no-cache`（或 `MDPRESS_DISABLE_CACHE`）可绕过缓存。
 
 ## 5. 已实现与计划中的架构扩展
 
@@ -714,43 +709,35 @@ type wsClient struct {
 4. 防抖处理文件变更事件并触发重建
 5. 向所有已连接的 WebSocket 客户端广播刷新消息
 
-### 5.5 插件系统预留
+### 5.5 插件扩展点
 
-**目标：** 提供 Plugin 接口和生命周期 Hook 点，使外部插件可接入构建流水线。
-
-**接口定义：** 见 `internal/plugin/plugin.go`
-
-**生命周期 Hook 点：**
+外部插件是 `book.yaml` 中声明的可执行文件（`internal/plugin`）。mdPress 先用 `--mdpress-info` / `--mdpress-hooks` 探测，再在每个钩子通过 stdin 发送一个 JSON 请求。远程项目的插件只有加 `--allow-plugins` 才会运行。出错只告警、不中断构建；出错的阶段保留原内容。
 
 ```mermaid
 graph TD
-    ConfigLoaded[ConfigLoaded - 配置加载后]
-    BeforeParse[BeforeParse - Markdown解析前]
-    AfterParse[AfterParse - Markdown解析后]
-    BeforeRender[BeforeRender - HTML组装前]
-    AfterRender[AfterRender - HTML组装后]
-    BeforeOutput[BeforeOutput - 输出前]
-    AfterOutput[AfterOutput - 输出后]
+    BeforeBuild[before_build - 配置已加载]
+    AfterParse[after_parse - 每章 HTML]
+    BeforeRender[before_render - 封面 HTML]
+    AfterRender[after_render - html / pdf 完整文档]
+    AfterBuild[after_build - 每个已写出的格式]
 
-    ConfigLoaded --> BeforeParse
-    BeforeParse --> AfterParse
+    BeforeBuild --> AfterParse
     AfterParse --> BeforeRender
     BeforeRender --> AfterRender
-    AfterRender --> BeforeOutput
-    BeforeOutput --> AfterOutput
+    AfterRender --> AfterBuild
 ```
 
-**插件能力矩阵：**
+| 阶段 | 触发 | 内容 | 返回的 content |
+| --- | --- | --- | --- |
+| `before_build` | 每次构建一次 | 空 | 忽略 |
+| `after_parse` | 每章一次（`serve` 每次重建也会触发） | 章节 HTML | 替换该章 |
+| `before_render` | 每次构建一次 | 封面 HTML | 替换封面 |
+| `after_render` | 每个 `html` / `pdf` 输出一次 | 完整文档，带 `output_format` | 写入或打印 |
+| `after_build` | 每个已写出的格式一次 | 带 `output_format`、`output_path` | 忽略 |
+| `before_serve` | `serve` 开始接受请求前一次 | 空 | 忽略 |
+| `after_serve` | `serve` 停止时一次 | 空 | 忽略 |
 
-| Hook 点 | 可做什么 | 示例插件 |
-|---------|---------|---------|
-| ConfigLoaded | 修改配置、注入默认值 | 环境变量注入插件 |
-| BeforeParse | 预处理 Markdown 源码 | 自定义语法插件、Include 插件 |
-| AfterParse | 修改解析后的 HTML | 自动链接检查插件 |
-| BeforeRender | 修改 RenderParts | 自定义封面插件 |
-| AfterRender | 修改最终 HTML | SEO 插件、水印插件 |
-| BeforeOutput | 拦截/修改输出流程 | 输出路径自定义插件 |
-| AfterOutput | 后处理动作 | 上传到 CDN 插件、通知插件 |
+各格式并行构建，`cmd/build_run.go` 会串行化钩子调用。详见[插件生命周期指南](manual/zh/plugins/lifecycle-hooks.md)。
 
 ## 6. 重构建议与改进
 
