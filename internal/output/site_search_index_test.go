@@ -200,4 +200,15 @@ func TestForEachPageReportsTheEarliestFailure(t *testing.T) {
 	if fmt.Sprint(order) != "[0 1 2]" {
 		t.Errorf("pages sharing a file rendered as %v, want in order", order)
 	}
+
+	// On a disk that ignores case, a book's GLOSSARY.html and the generated
+	// glossary.html are one file too, so they are written in order.
+	order = nil
+	cased := []SiteChapter{{Filename: "GLOSSARY.html"}, {Filename: "a.html"}, {Filename: "glossary.html"}}
+	if err := forEachPage(cased, func(i int) error { order = append(order, i); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(order) != "[0 1 2]" {
+		t.Errorf("pages whose files differ only in case rendered as %v, want in order", order)
+	}
 }

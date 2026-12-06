@@ -820,10 +820,13 @@ func forEachPage(pages []SiteChapter, render func(i int) error) error {
 func uniquePageFiles(pages []SiteChapter) bool {
 	seen := make(map[string]bool, len(pages))
 	for _, page := range pages {
-		if seen[page.Filename] {
+		// macOS and Windows disks ignore case, so GLOSSARY.html and the
+		// generated glossary.html are one file there.
+		name := strings.ToLower(filepath.ToSlash(filepath.Clean(page.Filename)))
+		if seen[name] {
 			return false
 		}
-		seen[page.Filename] = true
+		seen[name] = true
 	}
 	return true
 }
