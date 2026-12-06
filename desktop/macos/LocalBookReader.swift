@@ -9,9 +9,50 @@ enum ReadingZoom {
     static let levels = [minimum, normal, 1.15, 1.3, maximum]
 }
 
+/// A picture of the page a rebuilt book replaces. It stays under the new
+/// reader, which fades in over it once it shows the same place, so a refresh
+/// reads as one page settling instead of a blank flash and a jump.
+@MainActor
+final class ReaderCurtain: ObservableObject {
+    @Published fileprivate(set) var image: NSImage?
+    private var expiry: Task<Void, Never>?
+
+    fileprivate func hold(_ image: NSImage) {
+        self.image = image
+        expiry?.cancel()
+        // A reader that never appears must not leave an old page behind. It
+        // outlasts the reader's own wait for a page that never arrives.
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            self?.lift()
+        }
+    }
+
+    fileprivate func lift() {
+        expiry?.cancel()
+        expiry = nil
+        if image != nil { image = nil }
+    }
+}
+
+struct ReaderCurtainView: View {
+    @ObservedObject var curtain: ReaderCurtain
+
+    var body: some View {
+        if let image = curtain.image {
+            Image(nsImage: image)
+                .resizable()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 @MainActor
 final class ReaderActions: ObservableObject {
     weak var webView: WKWebView?
+    let curtain = ReaderCurtain()
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
     /// The passage selected in the book. It changes as the page scrolls, so
@@ -75,6 +116,23 @@ final class ReaderActions: ObservableObject {
         await withCheckedContinuation { continuation in
             capturePosition { continuation.resume(returning: $0) }
         }
+    }
+
+    /// Takes a picture of the page on screen, to keep it showing while a
+    /// rebuilt book loads in a new reader.
+    func pictureOfPage() async -> NSImage? {
+        guard let webView, webView.window != nil, !webView.isLoading, webView.alphaValue > 0,
+              webView.bounds.width > 0, webView.bounds.height > 0 else { return nil }
+        let configuration = WKSnapshotConfiguration()
+        configuration.afterScreenUpdates = false
+        return await withCheckedContinuation { continuation in
+            webView.takeSnapshot(with: configuration) { image, _ in continuation.resume(returning: image) }
+        }
+    }
+
+    /// Keeps this picture under the next reader until it has drawn its page.
+    func holdPage(_ image: NSImage?) {
+        if let image { curtain.hold(image) } else { curtain.lift() }
     }
 
     func captureBookmarkPosition() async -> ReadingPosition? {
@@ -197,6 +255,10 @@ struct LocalBookReader: NSViewRepresentable {
         actions.webView = view
         actions.navigation = context.coordinator
         view.navigationDelegate = context.coordinator
+        // Show the page once it is drawn at the reader's place, not while it
+        // is blank or still at the top of the chapter.
+        view.alphaValue = 0
+        context.coordinator.revealWhenReady(view)
         context.coordinator.openBook(at: position, in: view)
         return view
     }
@@ -208,6 +270,7 @@ struct LocalBookReader: NSViewRepresentable {
         controller.removeScriptMessageHandler(forName: ReaderDiagnosticsBridge.messageName, contentWorld: ReaderPositionBridge.world)
         controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
         coordinator.detach(from: view)
+        coordinator.stopRevealing()
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
@@ -239,6 +302,8 @@ struct LocalBookReader: NSViewRepresentable {
         private var inlineValid = true
         private var pendingInlineDiskChange: (source: String, automaticallyReload: Bool)?
         private var inlineReloadSource: String?
+        private var revealFallback: Task<Void, Never>?
+        private var isRevealed = false
 
         private struct Destination {
             let navigation: WKNavigation
@@ -264,6 +329,48 @@ struct LocalBookReader: NSViewRepresentable {
             self.inlineEdits = inlineEdits
             self.offersSampleCopy = offersSampleCopy
             self.onPositionChange = onPositionChange
+        }
+
+        func revealWhenReady(_ view: WKWebView) {
+            // Starting WebKit can take seconds on a cold Mac. Until the page
+            // arrives there is nothing to show, so only a page that never
+            // arrives waits this long.
+            revealAfter(.seconds(8), view)
+        }
+
+        /// Shows the page after this long even if it has not finished loading.
+        private func revealAfter(_ delay: Duration, _ view: WKWebView) {
+            guard !isRevealed else { return }
+            revealFallback?.cancel()
+            revealFallback = Task { @MainActor [weak self, weak view] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, let view else { return }
+                reveal(view)
+            }
+        }
+
+        func stopRevealing() {
+            revealFallback?.cancel()
+            revealFallback = nil
+        }
+
+        private func reveal(_ view: WKWebView) {
+            guard !isRevealed else { return }
+            isRevealed = true
+            stopRevealing()
+            let curtain = actions?.curtain
+            guard view.window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                view.alphaValue = 1
+                curtain?.lift()
+                return
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                view.animator().alphaValue = 1
+            } completionHandler: {
+                Task { @MainActor in curtain?.lift() }
+            }
         }
 
         func openBook(at position: ReadingPosition?, in view: WKWebView) {
@@ -392,6 +499,9 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            // The page has started to arrive. A slow image or script should
+            // not keep its text hidden for long.
+            revealAfter(.seconds(1), webView)
             positionSession = nil
             if actions?.webView === webView { actions?.selectionChanged(nil) }
         }
@@ -421,20 +531,26 @@ struct LocalBookReader: NSViewRepresentable {
                             "clickDelay": inlineEdits != nil ? 1 : (onEdit == nil ? 0 : NSEvent.doubleClickInterval * 1000),
                             "inline": inline],
                 in: nil, in: ReaderPositionBridge.world,
-                completionHandler: { result in target?.completion?((try? result.get()) as? Bool == true) }
+                completionHandler: { [weak self, weak webView] result in
+                    target?.completion?((try? result.get()) as? Bool == true)
+                    if let self, let webView { reveal(webView) }
+                }
             )
             renderNotes(in: webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             if destination?.navigation === navigation { cancelDestination() }
+            reveal(webView)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if destination?.navigation === navigation { cancelDestination() }
+            reveal(webView)
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            reveal(webView)
             preserveInlineDraft()
             positionSession = nil
             cancelDestination()

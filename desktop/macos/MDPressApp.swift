@@ -2176,8 +2176,11 @@ private final class Workspace: ObservableObject {
                 let (index, contents) = await Task.detached(priority: .utility) {
                     (QuickOpenResult.chapters(in: rendered), BookContents.load(from: rendered))
                 }.value
+                var picture: NSImage?
                 if let stalePreview {
+                    async let page = readerActions.pictureOfPage()
                     let position = await readerActions.capturePosition()
+                    picture = await page
                     guard preview == stalePreview, canUseReader, canRefreshSavedPreview, inlineEdits?.token == nil,
                           revision == previewRevision else { return }
                     readingPosition = position ?? latestReadingPosition ?? readingPosition
@@ -2211,6 +2214,7 @@ private final class Workspace: ObservableObject {
                 readingChapter = readingPosition?.chapter
                 readingSource = readingPosition.flatMap { self.bookSources[$0.chapter] }
                 if let preview { removePreview(preview) }
+                readerActions.holdPage(picture)
                 if let snapshot = folder.snapshot {
                     inlineEdits = ReaderInlineEditSession(root: folder.root, snapshot: snapshot,
                                                           autosaveEnabled: folder.autosaveEnabled,
@@ -3637,6 +3641,7 @@ private struct WorkspaceView: View {
             }
             HStack(spacing: 0) {
                 reader.id(preview)
+                    .background { ReaderCurtainView(curtain: workspace.readerActions.curtain) }
                     .overlay {
                         ReaderSelectionMenu(
                             actions: workspace.readerActions,
