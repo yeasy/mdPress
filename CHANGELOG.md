@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.12] - 2026-12-06
+
 ### Added
 
 - See what the section you are reading connects to in the macOS reader's **Section Relations** panel (⌥⌘R): the places that link to it, the places it links to, chapters it names without a link, sections in other chapters that cover the same ground, and your highlights in the chapter. It follows you as you read, and it is worked out on your Mac without AI.
@@ -24,6 +26,8 @@ All notable changes to this project will be documented in this file. The format 
 
 - Glossary term links work when a site built on a Mac or Windows PC is published to a case-sensitive host such as GitHub Pages, for books whose SUMMARY.md lists GLOSSARY.md. The generated glossary used to share a file with the book's own glossary page there, and the links pointed at a name the host couldn't find.
 - After a save or a change from another editor, the macOS reader fades in at your place instead of showing a blank page and then the top of the chapter.
+
+---
 
 ## [0.17.11] - 2026-12-06
 
@@ -1687,7 +1691,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.11...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.12...HEAD
+[0.17.12]: https://github.com/yeasy/mdpress/compare/v0.17.11...v0.17.12
 [0.17.11]: https://github.com/yeasy/mdpress/compare/v0.17.10...v0.17.11
 [0.17.10]: https://github.com/yeasy/mdpress/compare/v0.17.9...v0.17.10
 [0.17.9]: https://github.com/yeasy/mdpress/compare/v0.17.8...v0.17.9
