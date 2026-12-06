@@ -21,8 +21,9 @@ def checks():
     text = WORKFLOW.read_text().replace("\\\n", " ")
     for line in text.splitlines():
         line = line.strip()
-        # Checks that build every source need no list of their own.
-        if not line.startswith("swiftc ") or '/desktop/macos/"*.swift' in line:
+        # Checks that build every source, or link against the app built that way,
+        # need no list of their own.
+        if not line.startswith("swiftc ") or '/desktop/macos/"*.swift' in line or "MDPressCore" in line:
             continue
         files = []
         for match in re.finditer(r'"\$GITHUB_WORKSPACE/([^"]+)"(\{[^}]+\}\.swift)?', line):

@@ -13,9 +13,16 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch makes an older preview moot.
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.commit || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # Build, package and verify the universal app that people download.
   preview:
-    runs-on: macos-26-intel
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - name: Check out the preview revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,39 +44,10 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "short_sha=${commit:0:12}" >> "$GITHUB_OUTPUT"
 
-      - name: Check the sources each check lists
-        timeout-minutes: 5
-        run: python3 scripts/check-macos-test-sources.py
-
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
-
-      - name: Verify side-by-side reader panes
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderTabContextMenu,ReaderDocumentDock,ReaderSplitPosition,ReaderToolbar}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/"{ReaderTabContextMenuTests,ReaderDocumentDockTests,ReaderSplitPositionTests,ReaderSplitWorkflows}.swift \
-            -o "$RUNNER_TEMP/reader-split-workflows"
-          "$RUNNER_TEMP/reader-split-workflows"
-
-      - name: Verify external source changes
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/ReaderSourceMonitorTests.swift" -o "$RUNNER_TEMP/reader-source-monitor"
-          "$RUNNER_TEMP/reader-source-monitor"
-
-      - name: Verify startup preferences
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderStartup}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/ReaderStartupBehaviorTests.swift" -o "$RUNNER_TEMP/reader-startup-behavior"
-          "$RUNNER_TEMP/reader-startup-behavior"
 
       - name: Build and verify the preview
         env:
@@ -108,21 +86,100 @@ jobs:
           test -s "$verified/Reader/preface.html"
           python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
 
-          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
-            "$GITHUB_WORKSPACE/tests/macos/AuthorWorkflows.swift" -o "$RUNNER_TEMP/author-workflows"
-          "$RUNNER_TEMP/author-workflows" "$engine"
+      - name: Upload the preview ZIP and SHA-256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdPress-macOS-preview-${{ steps.source.outputs.short_sha }}
+          path: ${{ runner.temp }}/mdpress-preview/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
 
+  # Run the desktop checks at the same time, against an engine built for this runner.
+  checks:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out the preview revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+
+      - name: Identify the source
+        id: source
+        env:
+          REQUESTED_COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          if [[ "$commit" != "$REQUESTED_COMMIT" ]]; then
+            echo "::error::Enter the full commit SHA shown on GitHub."
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${commit:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+
+      - name: Build the engine for the checks
+        run: go build -o "$RUNNER_TEMP/mdpress" .
+
+      - name: Verify side-by-side reader panes
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderTabContextMenu,ReaderDocumentDock,ReaderSplitPosition,ReaderToolbar}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/"{ReaderTabContextMenuTests,ReaderDocumentDockTests,ReaderSplitPositionTests,ReaderSplitWorkflows}.swift \
+            -o "$RUNNER_TEMP/reader-split-workflows"
+          "$RUNNER_TEMP/reader-split-workflows"
+
+      - name: Verify external source changes
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderSourceMonitorTests.swift" -o "$RUNNER_TEMP/reader-source-monitor"
+          "$RUNNER_TEMP/reader-source-monitor"
+
+      - name: Verify startup preferences
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderStartup}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderStartupBehaviorTests.swift" -o "$RUNNER_TEMP/reader-startup-behavior"
+          "$RUNNER_TEMP/reader-startup-behavior"
+
+      - name: Verify the author, knowledge, publishing, notes and EPUB workflows
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/mdpress"
+          # Compile the app once for every workflow check, then link each one against it.
+          core="$RUNNER_TEMP/core"
+          mkdir "$core"
+          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS -enable-testing -module-name MDPressCore \
+            -emit-module -emit-module-path "$core/MDPressCore.swiftmodule" -emit-library -static \
+            "$GITHUB_WORKSPACE/desktop/macos/"*.swift -o "$core/libMDPressCore.a"
+          for check in Author KnowledgeReview PagesPublishing NotesOrganizer EPUBReader; do
+            echo "::group::$check workflows"
+            swiftc -parse-as-library -I "$core" -L "$core" -lMDPressCore \
+              -Xfrontend -testable-import-module -Xfrontend MDPressCore \
+              "$GITHUB_WORKSPACE/tests/macos/${check}Workflows.swift" -o "$RUNNER_TEMP/$check-workflows"
+            "$RUNNER_TEMP/$check-workflows" "$engine"
+            echo "::endgroup::"
+          done
+
+      - name: Verify the reading, AI and update workflows
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,MarkdownOutline}.swift \
             "$GITHUB_WORKSPACE/tests/macos/MarkdownOutlineWorkflows.swift" -o "$RUNNER_TEMP/markdown-outline-workflows"
           "$RUNNER_TEMP/markdown-outline-workflows"
-
-          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
-            "$GITHUB_WORKSPACE/tests/macos/KnowledgeReviewWorkflows.swift" -o "$RUNNER_TEMP/knowledge-review-workflows"
-          "$RUNNER_TEMP/knowledge-review-workflows" "$engine"
-
-          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
-            "$GITHUB_WORKSPACE/tests/macos/PagesPublishingWorkflows.swift" -o "$RUNNER_TEMP/pages-publishing-workflows"
-          "$RUNNER_TEMP/pages-publishing-workflows" "$engine"
 
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AIKeychain,InterfaceLanguage,MarkdownPolishSelection,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AIProviderWorkflows.swift" -o "$RUNNER_TEMP/ai-provider-workflows"
@@ -131,10 +188,6 @@ jobs:
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,InterfaceLanguage}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ChatGPTWorkflows.swift" -o "$RUNNER_TEMP/chatgpt-workflows"
           "$RUNNER_TEMP/chatgpt-workflows"
-
-          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
-            "$GITHUB_WORKSPACE/tests/macos/NotesOrganizerWorkflows.swift" -o "$RUNNER_TEMP/notes-organizer-workflows"
-          "$RUNNER_TEMP/notes-organizer-workflows"
 
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AIKeychain,InterfaceLanguage,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization,FolderProject,NotesOrganizer,NotesOrganizerFiles}.swift \
             "$GITHUB_WORKSPACE/tests/macos/OpenRouterWorkflows.swift" -o "$RUNNER_TEMP/openrouter-workflows"
@@ -157,10 +210,6 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/ReaderInlineEditWorkflows.swift" -o "$RUNNER_TEMP/reader-inline-workflows"
           "$RUNNER_TEMP/reader-inline-workflows"
 
-          swiftc -parse-as-library -D MDPRESS_WORKFLOW_TESTS "$GITHUB_WORKSPACE/desktop/macos/"*.swift \
-            "$GITHUB_WORKSPACE/tests/macos/EPUBReaderWorkflows.swift" -o "$RUNNER_TEMP/epub-reader-workflows"
-          "$RUNNER_TEMP/epub-reader-workflows" "$engine"
-
       - name: Verify native reader tabs
         timeout-minutes: 2
         run: |
@@ -176,12 +225,3 @@ jobs:
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderShortcutHints}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReaderShortcutHintsTests.swift" -o "$RUNNER_TEMP/reader-shortcut-hints"
           "$RUNNER_TEMP/reader-shortcut-hints"
-
-      - name: Upload the preview ZIP and SHA-256
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mdPress-macOS-preview-${{ steps.source.outputs.short_sha }}
-          path: ${{ runner.temp }}/mdpress-preview/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30

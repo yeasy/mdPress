@@ -67,20 +67,35 @@ arches=(arm64 amd64)
 if [[ "${MDPRESS_NATIVE_BUILD:-}" == 1 ]]; then
   arches=("$(go env GOARCH)")
 fi
-for go_arch in "${arches[@]}"; do
+# Build each architecture at the same time: the slices share nothing until lipo.
+build_arch() (
+  set -euo pipefail
+  go_arch="$1"
   swift_arch="$go_arch"
   [[ "$go_arch" != amd64 ]] || swift_arch=x86_64
-  (
-    cd "$root"
-    CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
-      go build -trimpath -ldflags='-s -w' -o "$stage/engine-$go_arch" .
-    CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
-      go build -trimpath -ldflags='-s -w' -o "$stage/share-$go_arch" ./cmd/mdpress-share-server
-  )
+  cd "$root"
+  CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
+    go build -trimpath -ldflags='-s -w' -o "$stage/engine-$go_arch" .
+  CGO_ENABLED=0 GOOS=darwin GOARCH="$go_arch" \
+    go build -trimpath -ldflags='-s -w' -o "$stage/share-$go_arch" ./cmd/mdpress-share-server
   xcrun --sdk "${SDKROOT:-macosx}" swiftc -parse-as-library -O \
     -target "$swift_arch-apple-macosx$minimum_macos" "$desktop/"*.swift \
     -o "$stage/launcher-$go_arch"
+)
+builds=()
+for go_arch in "${arches[@]}"; do
+  build_arch "$go_arch" >"$stage/build-$go_arch.log" 2>&1 &
+  builds+=("$!")
 done
+failed=()
+for index in "${!arches[@]}"; do
+  wait "${builds[$index]}" || failed+=("${arches[$index]}")
+  cat "$stage/build-${arches[$index]}.log"
+done
+if [[ ${#failed[@]} -gt 0 ]]; then
+  printf 'The %s build failed. Its output is above.\n' "${failed[*]}" >&2
+  exit 1
+fi
 if [[ ${#arches[@]} == 1 ]]; then
   mv "$stage/engine-${arches[0]}" "$contents/Helpers/mdpress"
   mv "$stage/share-${arches[0]}" "$share_executable"
