@@ -104,6 +104,8 @@ struct SectionRelationsWorkflows {
                     "A link from inside the chapter is not a reference from elsewhere")
         try require(elapsed < .seconds(2), "The graph of a small book builds at once, took \(elapsed)")
         try await verifyPanel(site: site, numbering: numbering, layout: layout)
+        try await verifyBackgroundPreparation(site: site, numbering: numbering)
+        try verifyRefreshedLayout()
         print("Section relations workflows passed")
     }
 
@@ -152,6 +154,49 @@ struct SectionRelationsWorkflows {
         }
         relations.stop()
         try require(relations.state == .loading, "Closing the panel lets go of the graph")
+    }
+
+    /// Knowledge prepared in the background is there the moment the panel
+    /// opens, and closing the panel keeps it for next time.
+    @MainActor
+    private static func verifyBackgroundPreparation(site: URL, numbering: BookSectionGraph.Section) async throws {
+        UserDefaults.standard.removeObject(forKey: BookKnowledgePreparation.preference)
+        try require(BookKnowledgePreparation.isEnabled, "Background preparation is on unless turned off")
+        let relations = SectionRelations()
+        relations.prepare(site)
+        try require(relations.state == .loading, "Preparing in the background doesn't touch a closed panel")
+        try await wait("the prepared graph") { relations.isPrepared(for: site) }
+        relations.follow(numbering.position, in: site)
+        guard case .ready(let found) = relations.state, found.section == numbering else {
+            throw Failure("A prepared book shows the section's relations at once: \(relations.state)")
+        }
+        relations.pause()
+        try require(relations.isPrepared(for: site), "Closing the panel keeps the prepared graph")
+        relations.follow(numbering.position, in: site)
+        guard case .ready = relations.state else { throw Failure("Reopening the panel shows the relations at once") }
+        relations.stop()
+        try require(!relations.isPrepared(for: site), "Closing the book lets go of the graph")
+
+        let assistant = BookAssistant(bookID: UUID())
+        let started = ContinuousClock.now
+        await assistant.prepareIndex(for: site)
+        try require(ContinuousClock.now - started < .seconds(2), "The assistant's passages are read ahead quickly")
+    }
+
+    /// A rebuilt book refreshes the Graph in place: nodes stay where the
+    /// reader last saw them and a new concept lands beside its neighbour.
+    private static func verifyRefreshedLayout() throws {
+        let ids = (0..<24).map { "c\($0)" }
+        let edges = (1..<24).map { BookKnowledgeMap.Edge(source: "c\($0 / 3)", target: "c\($0)", kind: .reference, strength: 1, sources: []) }
+        let before = KnowledgeLayout.positions(ids: ids, edges: edges, center: nil)
+        let added = BookKnowledgeMap.Edge(source: "c5", target: "new", kind: .reference, strength: 1, sources: [])
+        let after = KnowledgeLayout.positions(ids: ids + ["new"], edges: edges + [added], center: nil, seed: before)
+        let moved = ids.map { hypot(after[$0]!.x - before[$0]!.x, after[$0]!.y - before[$0]!.y) }.max() ?? 0
+        try require(moved < 0.08, "Known nodes barely move when the map refreshes, moved \(moved)")
+        let gap = hypot(after["new"]!.x - after["c5"]!.x, after["new"]!.y - after["c5"]!.y)
+        try require(gap < 0.3, "A new concept appears beside its neighbour, \(gap) away")
+        let fresh = KnowledgeLayout.positions(ids: ids + ["new"], edges: edges + [added], center: nil)
+        try require(fresh.count == ids.count + 1, "A first layout places every node")
     }
 
     @MainActor

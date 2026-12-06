@@ -1049,6 +1049,7 @@ struct ReaderSettings: View {
     @AppStorage(ReaderStartupBehavior.preference) private var startupBehavior: ReaderStartupBehavior = .current()
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
+    @AppStorage(BookKnowledgePreparation.preference) private var preparesBookKnowledge = true
 
     init(updates: DesktopUpdates) {
         self.updates = updates
@@ -1166,6 +1167,15 @@ struct ReaderSettings: View {
                     Text(level.formatted(.percent.precision(.fractionLength(0)))).tag(level)
                 }
             }
+        }
+        Section(words("Book Knowledge", "知识整理")) {
+            Toggle(words("Prepare book knowledge in the background", "在后台整理本书的知识"),
+                   isOn: $preparesBookKnowledge)
+            Text(words("While you read, mdPress quietly works out how the book’s sections link, name and echo each other, so Section Relations, the Graph and the Book Assistant open ready. It runs on this Mac at low priority, eases off in Low Power Mode, and sends nothing anywhere.",
+                       "阅读时，mdPress 会在后台悄悄梳理各节之间的链接、提及与相近内容，让本节关系、图谱和本书助手打开即用。整理只在这台 Mac 上低优先级进行，低电量模式下会放缓，不会发送任何内容。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

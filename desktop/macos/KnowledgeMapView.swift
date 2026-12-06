@@ -649,6 +649,9 @@ private struct KnowledgeNetwork: View {
         @Published var scale: CGFloat = 1
         @Published var offset = CGSize.zero
         @Published var nodeMovement: NodeMovement?
+        /// The node the layout was centred on, so a refreshed map of the
+        /// same view can start from where its nodes already are.
+        var layoutCenter: String??
         var grabOffset: CGSize?
         var settling: Task<Void, Never>?
     }
@@ -763,14 +766,24 @@ private struct KnowledgeNetwork: View {
         .task(id: layoutID) {
             let ids = nodes.map(\.id)
             let center = local ? focus : nil
+            // When the book is rebuilt the map refreshes in place: nodes keep
+            // their places, new ones settle beside their neighbours, and the
+            // reader's zoom and pan stay put.
+            let kept = viewport.layoutCenter == .some(center) ? viewport.layout : [:]
+            let refreshing = !ids.isEmpty && ids.filter { kept[$0] != nil }.count * 2 >= ids.count
+            let seed = refreshing ? kept : [:]
             let worker = Task.detached(priority: .userInitiated) {
-                Self.positions(ids: ids, edges: edges, center: center)
+                KnowledgeLayout.positions(ids: ids, edges: edges, center: center, seed: seed)
             }
             let positions = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             if !Task.isCancelled {
                 viewport.layout = positions
-                clearHover()
-                fit()
+                viewport.layoutCenter = .some(center)
+                if viewport.hovered.map({ positions[$0] == nil }) ?? false { clearHover() }
+                if !refreshing {
+                    clearHover()
+                    fit()
+                }
             }
         }
         .onDisappear {
@@ -975,8 +988,15 @@ private struct KnowledgeNetwork: View {
         let relationships = edges.filter { $0.kind.ontologyPredicate != nil || $0.kind.semanticPredicate != nil }.map(\.id)
         return (local ? [focus ?? ""] : []) + nodes.map(\.id) + relationships
     }
+}
 
-    private nonisolated static func positions(ids: [String], edges: [BookKnowledgeMap.Edge], center: String?) -> [String: CGPoint] {
+/// Where the Graph puts its nodes.
+enum KnowledgeLayout {
+    /// Lays the nodes out with a force simulation. With a `seed` from the
+    /// previous layout it only settles what changed: known nodes start where
+    /// they were and new ones next to the neighbours they already have.
+    static func positions(ids: [String], edges: [BookKnowledgeMap.Edge], center: String?,
+                                 seed: [String: CGPoint] = [:]) -> [String: CGPoint] {
         guard ids.count > 1 else { return Dictionary(uniqueKeysWithValues: ids.map { ($0, CGPoint(x: 0.5, y: 0.5)) }) }
         let indices = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
         let origin = center.flatMap { indices[$0] }
@@ -994,10 +1014,28 @@ private struct KnowledgeNetwork: View {
             let radius = 0.42 * sqrt(CGFloat(index + 1) / CGFloat(ids.count))
             return CGPoint(x: cos(angle) * radius, y: sin(angle) * radius)
         }
+        let seeded = ids.map { seed[$0].map { CGPoint(x: $0.x - 0.5, y: $0.y - 0.5) } }
+        if seeded.contains(where: { $0 != nil }) {
+            for index in ids.indices { if let known = seeded[index] { points[index] = known } }
+            for index in ids.indices where seeded[index] == nil {
+                let neighbours = springs.compactMap { first, second, _ -> CGPoint? in
+                    if first == index { return seeded[second] }
+                    if second == index { return seeded[first] }
+                    return nil
+                }
+                guard !neighbours.isEmpty else { continue }
+                let angle = CGFloat(index) * 2.399963
+                points[index] = CGPoint(x: neighbours.map(\.x).reduce(0, +) / CGFloat(neighbours.count) + cos(angle) * 0.04,
+                                        y: neighbours.map(\.y).reduce(0, +) / CGFloat(neighbours.count) + sin(angle) * 0.04)
+            }
+        }
+        let settling = seeded.contains { $0 != nil }
+        let iterations = settling ? 32 : 88
+        let warmth: CGFloat = settling ? 0.3 : 1
         let repel = 0.00075 * min(1, 64 / CGFloat(ids.count))
-        for iteration in 0..<88 {
+        for iteration in 0..<iterations {
             if Task.isCancelled { return [:] }
-            let cooling = CGFloat(88 - iteration) / 88
+            let cooling = warmth * CGFloat(iterations - iteration) / CGFloat(iterations)
             var change = points.map { CGPoint(x: -$0.x * 0.035, y: -$0.y * 0.035) }
             for first in points.indices {
                 for second in (first + 1)..<points.count {

@@ -95,6 +95,20 @@ final class BookAssistant: ObservableObject {
         bookTitle = title
     }
 
+    /// Reads a book's passages ahead of the first question, at low priority,
+    /// so that asking doesn't wait for it.
+    func prepareIndex(for directory: URL) async {
+        let file = directory.appendingPathComponent("search-index.json")
+        let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        if let cached = indexes[directory], cached.date == date { return }
+        let worker = Task.detached(priority: .utility) { try? BookPassageIndex.build(in: directory) }
+        let index = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        guard let index, !Task.isCancelled else { return }
+        // Earlier builds of the book are gone once it is rebuilt.
+        indexes = indexes.filter { FileManager.default.fileExists(atPath: $0.key.path) }
+        indexes[directory] = (date, index)
+    }
+
     /// Forgets the conversation and the book, as when the book closes.
     func reset() {
         stop()

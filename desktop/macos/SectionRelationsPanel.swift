@@ -1,8 +1,28 @@
 import SwiftUI
 
-/// Keeps the Section Relations panel in step with the reader: it builds the
-/// book's section graph once per built book, off the main thread, and finds
-/// the relations of whichever section the reader is in.
+/// Whether, and how gently, the app prepares a book's knowledge (its section
+/// graph, the assistant's passages, the Graph's concepts) in the background.
+enum BookKnowledgePreparation {
+    static let preference = "prepareBookKnowledge"
+    /// How long the reader gets to settle before each step starts.
+    static let settleDelay: Duration = .milliseconds(1200)
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: preference) as? Bool ?? true
+    }
+
+    /// Whether the Mac has room for the steps beyond the section graph:
+    /// not in Low Power Mode and not running hot.
+    static var canDoMoreWork: Bool {
+        let info = ProcessInfo.processInfo
+        return !info.isLowPowerModeEnabled && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+}
+
+/// Keeps the Section Relations panel in step with the reader. The book's
+/// section graph is built once per built book, off the main thread, and can
+/// be prepared in the background before the panel opens; finding one
+/// section's relations in it takes a few milliseconds.
 @MainActor
 final class SectionRelations: ObservableObject {
     enum State: Equatable {
@@ -13,71 +33,86 @@ final class SectionRelations: ObservableObject {
     }
 
     @Published private(set) var state: State = .loading
-    private var directory: URL?
+    private(set) var directory: URL?
     private var graph: BookSectionGraph?
+    private var failure: String?
     private var position: ReadingPosition?
+    private var isFollowing = false
     private var buildTask: Task<Void, Never>?
-    private var relationsTask: Task<Void, Never>?
 
-    /// Follows the reader to `position` in the book built at `directory`.
-    func follow(_ position: ReadingPosition?, in directory: URL) {
-        self.position = position
-        if directory != self.directory {
-            self.directory = directory
-            build(directory)
-            return
-        }
-        if let graph { find(in: graph) }
+    /// Whether the graph for `directory` is built, or failed to build.
+    func isPrepared(for directory: URL) -> Bool {
+        self.directory == directory && (graph != nil || failure != nil)
     }
 
-    func stop() {
+    /// Builds the graph of the book at `directory` if it isn't built yet.
+    func prepare(_ directory: URL) {
+        guard directory != self.directory else { return }
+        self.directory = directory
+        failure = nil
         buildTask?.cancel()
-        relationsTask?.cancel()
-        buildTask = nil
-        relationsTask = nil
-        directory = nil
-        graph = nil
-        state = .loading
-    }
-
-    private func build(_ directory: URL) {
-        buildTask?.cancel()
-        relationsTask?.cancel()
-        // A rebuilt book keeps showing the last relations until the new ones
-        // are ready, so saving doesn't flash the panel empty.
-        if case .ready = state {} else { state = .loading }
+        // The last book's graph answers until the new one is ready, so a
+        // rebuild after a save doesn't flash the panel empty.
         buildTask = Task { [weak self] in
             let result = await Task.detached(priority: .utility) { () -> Result<BookSectionGraph, Error> in
                 Result { try BookSectionGraph.build(in: directory) }
             }.value
             guard let self, !Task.isCancelled, self.directory == directory else { return }
+            buildTask = nil
             switch result {
             case .success(let graph):
                 self.graph = graph
-                find(in: graph)
             case .failure(let error):
                 graph = nil
-                state = .unavailable((error as? CocoaError)?.code == .fileReadTooLarge
+                failure = (error as? CocoaError)?.code == .fileReadTooLarge
                     ? words("This book is too large to map its sections.", "这本书太大，无法分析各节之间的关系。")
-                    : words("This book’s sections couldn’t be read.", "无法读取这本书的章节。"))
+                    : words("This book’s sections couldn’t be read.", "无法读取这本书的章节。")
             }
+            if isFollowing { show() }
         }
     }
 
-    private func find(in graph: BookSectionGraph) {
+    /// Follows the reader to `position` in the book built at `directory`.
+    func follow(_ position: ReadingPosition?, in directory: URL) {
+        self.position = position
+        isFollowing = true
+        prepare(directory)
+        show()
+    }
+
+    /// Stops following the reader; the graph stays ready for next time.
+    func pause() {
+        isFollowing = false
+    }
+
+    /// Lets go of the book, as when it closes.
+    func stop() {
+        buildTask?.cancel()
+        buildTask = nil
+        directory = nil
+        graph = nil
+        failure = nil
+        position = nil
+        isFollowing = false
+        state = .loading
+    }
+
+    private func show() {
+        if let failure, graph == nil {
+            state = .unavailable(failure)
+            return
+        }
+        guard let graph else {
+            if case .ready = state {} else { state = .loading }
+            return
+        }
         guard let position, let section = graph.section(for: position) else {
-            relationsTask?.cancel()
             state = .outsideBook
             return
         }
-        if case .ready(let current) = state, current.section == section, graph.revision == shownRevision { return }
-        relationsTask?.cancel()
-        relationsTask = Task { [weak self] in
-            let relations = await Task.detached(priority: .userInitiated) { graph.relations(for: section) }.value
-            guard let self, !Task.isCancelled, self.graph?.revision == graph.revision else { return }
-            shownRevision = graph.revision
-            state = .ready(relations)
-        }
+        if case .ready(let current) = state, current.section == section, shownRevision == graph.revision { return }
+        shownRevision = graph.revision
+        state = .ready(graph.relations(for: section))
     }
 
     private var shownRevision: UUID?

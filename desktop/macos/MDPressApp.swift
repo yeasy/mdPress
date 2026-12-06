@@ -350,7 +350,9 @@ private final class Workspace: ObservableObject {
     @Published private(set) var epub: EPUBBook?
     @Published private(set) var standaloneRevision = 0
     @Published private var activeHTMLSource: URL?
-    @Published private(set) var preview: URL?
+    @Published private(set) var preview: URL? {
+        didSet { if preview != oldValue { scheduleKnowledgePreparation() } }
+    }
     @Published private(set) var folder: FolderSession?
     private(set) var projectSidebarState = FolderProjectView.SidebarState()
     @Published private(set) var showsFileDocument = false
@@ -802,7 +804,7 @@ private final class Workspace: ObservableObject {
     func notesOrganizerClosed() {
         if notesChangedProjectFiles, let folder {
             folder.start { _ in }
-            if showsKnowledgeMap { retryKnowledgeMap() }
+            if showsKnowledgeMap { retryKnowledgeMap(keepingShownMap: true) }
             else { resetKnowledgeMap() }
         }
         notesChangedProjectFiles = false
@@ -1196,7 +1198,34 @@ private final class Workspace: ObservableObject {
     private func hideSectionRelations() {
         guard showsSectionRelations else { return }
         showsSectionRelations = false
-        sectionRelations.stop()
+        sectionRelations.pause()
+    }
+
+    private var knowledgePreparation: Task<Void, Never>?
+
+    /// Prepares the book's knowledge in the background once the reader has
+    /// settled, so Section Relations, the Graph and the Book Assistant open
+    /// ready: the section graph first, then, unless the Mac is saving power
+    /// or running hot, the assistant's passages and the Graph's concepts.
+    /// A rebuild after a save starts it again; the old results answer until
+    /// the new ones are ready.
+    private func scheduleKnowledgePreparation() {
+        knowledgePreparation?.cancel()
+        knowledgePreparation = nil
+        guard BookKnowledgePreparation.isEnabled, let directory = preview else { return }
+        knowledgePreparation = Task { [weak self] in
+            try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
+            guard let self, !Task.isCancelled, preview == directory else { return }
+            sectionRelations.prepare(directory)
+            try? await Task.sleep(for: BookKnowledgePreparation.settleDelay)
+            guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.canDoMoreWork else { return }
+            await bookAssistant.prepareIndex(for: directory)
+            guard !Task.isCancelled, preview == directory, BookKnowledgePreparation.canDoMoreWork else { return }
+            // A project's Graph needs the engine; a built book's is read here.
+            if folder == nil, knowledgeMapTask == nil, !showsKnowledgeMap, case .loading = knowledgeMapState {
+                prepareKnowledgeMap(in: directory)
+            }
+        }
     }
 
     /// Opens a section the Section Relations panel lists. Return to Reading
@@ -1391,7 +1420,7 @@ private final class Workspace: ObservableObject {
             let path = try ReaderProjectNotes.capture(note, in: project)
             folder.start { [weak self, weak folder] snapshot in
                 guard let self, let folder, self.folder === folder, snapshot.item(at: path) != nil else { return }
-                if showsKnowledgeMap { retryKnowledgeMap() }
+                if showsKnowledgeMap { retryKnowledgeMap(keepingShownMap: true) }
                 else { resetKnowledgeMap() }
             }
             let directory = (path as NSString).deletingLastPathComponent
@@ -1465,10 +1494,14 @@ private final class Workspace: ObservableObject {
     }
 
     func retryKnowledgeMap() {
+        retryKnowledgeMap(keepingShownMap: false)
+    }
+
+    private func retryKnowledgeMap(keepingShownMap: Bool) {
         if let folder {
-            prepareProjectKnowledgeMap(folder)
+            prepareProjectKnowledgeMap(folder, keepingShownMap: keepingShownMap)
         } else if let preview {
-            prepareKnowledgeMap(in: preview)
+            prepareKnowledgeMap(in: preview, keepingShownMap: keepingShownMap)
         }
     }
 
@@ -2373,6 +2406,7 @@ private final class Workspace: ObservableObject {
         showsReaderNotes = false
         showsBookAssistant = false
         hideSectionRelations()
+        sectionRelations.stop()
         bookAssistant.reset()
         openReaderNoteStore = nil
     }
@@ -2387,21 +2421,24 @@ private final class Workspace: ObservableObject {
             if let preview { removePreview(preview) }
             preview = nil
         }
-        resetKnowledgeMap()
-        if showsKnowledgeMap { retryKnowledgeMap() }
+        resetKnowledgeMap(keepingShownMap: true)
+        if showsKnowledgeMap { retryKnowledgeMap(keepingShownMap: true) }
     }
 
-    private func resetKnowledgeMap() {
+    /// Forgets the Graph's map. After an edit, an open Graph keeps showing
+    /// the last map until the new one is ready rather than going blank.
+    private func resetKnowledgeMap(keepingShownMap: Bool = false) {
         graphSemanticAnalysis.reset()
         knowledgeMapTask?.cancel()
         knowledgeMapEngine?.cancel()
         knowledgeMapTask = nil
         knowledgeMapEngine = nil
+        if keepingShownMap, showsKnowledgeMap, case .ready = knowledgeMapState { return }
         knowledgeMapState = .loading
     }
 
-    private func prepareProjectKnowledgeMap(_ folder: FolderSession) {
-        resetKnowledgeMap()
+    private func prepareProjectKnowledgeMap(_ folder: FolderSession, keepingShownMap: Bool = false) {
+        resetKnowledgeMap(keepingShownMap: keepingShownMap)
         let engine = DesktopExport(executable: Self.engineURL)
         knowledgeMapEngine = engine
         knowledgeMapTask = Task { [weak self, weak folder] in
@@ -2418,8 +2455,8 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    private func prepareKnowledgeMap(in directory: URL) {
-        resetKnowledgeMap()
+    private func prepareKnowledgeMap(in directory: URL, keepingShownMap: Bool = false) {
+        resetKnowledgeMap(keepingShownMap: keepingShownMap)
         let worker = Task.detached(priority: .utility) { try BookKnowledgeMap.build(in: directory) }
         knowledgeMapTask = Task { [weak self] in
             let result = await withTaskCancellationHandler {
