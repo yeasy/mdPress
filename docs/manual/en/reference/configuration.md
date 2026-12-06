@@ -36,7 +36,11 @@ written to. Use it before assuming a setting did not take effect.
 | `cover.background` | string | Background color when no cover image is used. Light backgrounds (including `white` and named/`rgb()` colors) automatically get dark cover text. |
 | `favicon` | string | Site icon for the `site` format: a project-relative image path or an absolute URL. Empty keeps mdPress's built-in book emoji. |
 | `logo` | string | Image shown above the title in the site sidebar: a project-relative image path or an absolute URL. Empty shows no logo. |
-| `copyright` | string | Short notice rendered in each site page's footer, e.g. `© 2026 Acme Inc.`. Empty renders no notice. |
+| `copyright` | string | Short notice rendered in each site page's footer, e.g. `© 2026 Acme Inc.`. Empty renders no notice. Also the EPUB's rights statement (`dc:rights`). |
+| `publisher` | string | EPUB publisher (`dc:publisher`). |
+| `isbn` | string | EPUB identifier when it is a valid ISBN-10 or ISBN-13; hyphens and spaces are ignored. |
+| `date` | string | EPUB publication date (`dc:date`), ideally `YYYY` or `YYYY-MM-DD`. |
+| `subjects` | list of strings | EPUB subjects (`dc:subject`), e.g. `[Programming, Go]`. |
 
 When neither `cover.image` nor `cover.background` is set, the default cover follows the theme: deep navy for `technical`, deep warm brown for `elegant`, and light with dark ink for `minimal`.
 

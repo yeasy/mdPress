@@ -673,6 +673,11 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		IncludeCover:    bc.Config.Output.Cover,
 		CoverImagePath:  coverImagePath,
 		CoverBackground: bc.Config.Book.Cover.Background,
+		Publisher:       bc.Config.Book.Publisher,
+		ISBN:            bc.Config.Book.ISBN,
+		Date:            bc.Config.Book.Date,
+		Rights:          bc.Config.Book.Copyright,
+		Subjects:        bc.Config.Book.Subjects,
 	})
 	// Use the book root as the image-containment base so chapters can reference
 	// shared assets above their own directory (e.g. ../images/pic.png).

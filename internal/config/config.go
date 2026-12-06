@@ -169,6 +169,14 @@ type BookMeta struct {
 	// Copyright is a short notice rendered in each page's footer, e.g.
 	// "© 2026 Acme Inc.". Empty renders no notice.
 	Copyright string `yaml:"copyright"`
+	// Publishing metadata, written into the EPUB package so reading systems
+	// and library catalogs can index the book. Copyright doubles as the
+	// EPUB's rights statement.
+	Publisher string `yaml:"publisher"`
+	ISBN      string `yaml:"isbn"`
+	// Date is the publication date, ideally ISO 8601 (YYYY or YYYY-MM-DD).
+	Date     string   `yaml:"date"`
+	Subjects []string `yaml:"subjects"`
 }
 
 // CoverMeta stores cover configuration.

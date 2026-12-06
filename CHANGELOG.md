@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - `mdpress serve` runs the `before_serve` and `after_serve` plugin hooks, before it accepts requests and when it stops. They were defined but never run.
+- EPUB publishing metadata in `book.yaml`: `book.publisher`, `book.isbn`, `book.date` and `book.subjects`, with `book.copyright` as the rights statement. Reading systems and library catalogs index them; the EPUB writer supported them, but nothing filled them in.
 
 ### Changed
 

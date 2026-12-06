@@ -35,7 +35,11 @@
 | `cover.background` | string | 未使用封面图像时的背景颜色。浅色背景（包括 `white` 以及颜色名/`rgb()` 形式）会自动使用深色封面文字。 |
 | `favicon` | string | `site` 格式的站点图标：项目相对的图片路径或绝对 URL。留空则使用 mdPress 内置的书本 emoji。 |
 | `logo` | string | 站点侧边栏标题上方显示的图片：项目相对的图片路径或绝对 URL。留空则不显示 logo。 |
-| `copyright` | string | 渲染在每个站点页面页脚的简短声明，例如 `© 2026 Acme Inc.`。留空则不渲染。 |
+| `copyright` | string | 渲染在每个站点页面页脚的简短声明，例如 `© 2026 Acme Inc.`。留空则不渲染。同时作为 EPUB 的版权声明（`dc:rights`）。 |
+| `publisher` | string | EPUB 出版者（`dc:publisher`）。 |
+| `isbn` | string | 有效的 ISBN-10 或 ISBN-13 时作为 EPUB 标识符；连字符和空格会被忽略。 |
+| `date` | string | EPUB 出版日期（`dc:date`），建议 `YYYY` 或 `YYYY-MM-DD`。 |
+| `subjects` | 字符串列表 | EPUB 主题（`dc:subject`），例如 `[编程, Go]`。 |
 
 当 `cover.image` 和 `cover.background` 均未设置时，默认封面跟随主题：`technical` 为深海军蓝，`elegant` 为深暖棕色，`minimal` 为浅色配深色文字。
 
