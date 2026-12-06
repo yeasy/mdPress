@@ -569,7 +569,7 @@ func loadImportPage(ctx context.Context, source string, client *http.Client) (*i
 			return nil, err
 		}
 		local = absolute
-		base = &url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}
+		base = &url.URL{Scheme: "file", Path: fileURLPath(absolute)}
 	}
 	reader, err := charset.NewReader(bytes.NewReader(data), contentType)
 	if err != nil {
@@ -731,7 +731,7 @@ func (a *importAssets) pageImage(page *importedPage, source string) string {
 		if page.local == "" {
 			return ""
 		}
-		file := filepath.FromSlash(target.Path)
+		file := pathFromFileURL(target.Path)
 		return a.add("file:"+file, "", func() ([]byte, string, error) {
 			info, err := os.Stat(file)
 			if err != nil {
@@ -745,6 +745,24 @@ func (a *importAssets) pageImage(page *importedPage, source string) string {
 		})
 	}
 	return ""
+}
+
+// fileURLPath is the path of a file URL for a local file: "/C:/book/page.html"
+// on Windows, so relative addresses resolve against it as they do elsewhere.
+func fileURLPath(file string) string {
+	path := filepath.ToSlash(file)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return path
+}
+
+// pathFromFileURL is the local file a file URL's path names.
+func pathFromFileURL(path string) string {
+	if strings.HasPrefix(path, "/") && filepath.VolumeName(path[1:]) != "" {
+		path = path[1:]
+	}
+	return filepath.FromSlash(path)
 }
 
 func decodeDataImage(source string) ([]byte, string, bool) {

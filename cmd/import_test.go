@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,6 +191,19 @@ func TestImportLocalHTMLCopiesImages(t *testing.T) {
 	chapter := readImported(t, filepath.Join(result.Output, "01-saved-page.md"))
 	if result.Images != 1 || !strings.Contains(chapter, "![local](images/") || strings.Contains(chapter, "source:") {
 		t.Fatalf("result = %+v, chapter:\n%s", result, chapter)
+	}
+}
+
+func TestFileURLPathRoundTrip(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "saved.html")
+	base := &url.URL{Scheme: "file", Path: fileURLPath(file)}
+	image, err := base.Parse("images/pic.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(filepath.Dir(file), "images", "pic.png")
+	if got := pathFromFileURL(image.Path); got != want {
+		t.Fatalf("pathFromFileURL(%q) = %q, want %q", image.Path, got, want)
 	}
 }
 
