@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Glossary term links work when a site built on a Mac or Windows PC is published to a case-sensitive host such as GitHub Pages, for books whose SUMMARY.md lists GLOSSARY.md. The generated glossary used to share a file with the book's own glossary page there, and the links pointed at a name the host couldn't find.
 - After a save or a change from another editor, the macOS reader fades in at your place instead of showing a blank page and then the top of the chapter.
 
 ## [0.17.11] - 2026-12-06

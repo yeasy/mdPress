@@ -70,6 +70,26 @@ func TestResolveSiteGlossaryPageRepointsTermLinks(t *testing.T) {
 	}
 }
 
+// TestResolveSiteGlossaryPageAvoidsACaseOnlyClash keeps the generated
+// glossary off glossary.html when the book has its own GLOSSARY.html: on a
+// Mac's disk the two are one file, so built there the term links pointed at
+// a page that a case-sensitive web host would not find.
+func TestResolveSiteGlossaryPageAvoidsACaseOnlyClash(t *testing.T) {
+	chapters := []renderer.ChapterHTML{
+		{Title: "One", ID: "one", Content: `<p><a href="#glossary-api">API</a></p>`},
+		{Title: "Glossary", ID: "glossary-chapter", Content: `<p>Terms</p>`},
+		{Title: glossaryChapterTitle, ID: glossaryChapterID, Content: `<dt id="glossary-api">API</dt>`},
+	}
+	pages := []string{"one.html", "GLOSSARY.html", "ch_002.html"}
+	got, gotPages := resolveSiteGlossaryPage(chapters, []string{"one.md", "GLOSSARY.md", ""}, pages)
+	if gotPages[2] != "ch_002.html" {
+		t.Errorf("generated glossary page = %q, want it kept off a name GLOSSARY.html shares", gotPages[2])
+	}
+	if want := `href="ch_002.html#glossary-api"`; !strings.Contains(got[0].Content, want) {
+		t.Errorf("term link should point at %s, got %q", want, got[0].Content)
+	}
+}
+
 // TestBuildSiteChapterTreeSetsSourcePath covers the "Edit this page" links:
 // SourcePath was never populated, so site.go reverse-derived the source from
 // the sanitized page filename and any chapter path with a space in it shipped

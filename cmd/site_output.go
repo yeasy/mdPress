@@ -304,7 +304,8 @@ func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, page
 	taken := make(map[string]bool, len(pageFilenames))
 	for i, ch := range chapters {
 		if i < len(pageFilenames) {
-			taken[pageFilenames[i]] = true
+			// Compared without case: on macOS and Windows disks GLOSSARY.html is glossary.html.
+			taken[strings.ToLower(pageFilenames[i])] = true
 		}
 		if i < len(chapterFiles) && chapterFiles[i] == "" && ch.ID == glossaryChapterID {
 			glossaryIdx = i
@@ -315,7 +316,7 @@ func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, page
 	}
 
 	pages := slices.Clone(pageFilenames)
-	if !taken[siteGlossaryPageName] {
+	if !taken[strings.ToLower(siteGlossaryPageName)] {
 		pages[glossaryIdx] = siteGlossaryPageName
 	}
 
