@@ -26,6 +26,9 @@ final class BookWikiKeeper: ObservableObject {
     @Published private(set) var currentPages: [String: BookWiki.ChapterPage] = [:]
     /// The book's chapters in reading order.
     @Published private(set) var chapters: [BookWiki.Chapter] = []
+    /// Whether the book's pages are being read, as when its passages are indexed first.
+    @Published private(set) var isPreparing = false
+    private var preparations = 0
     /// The chapters the reader last asked for, so trying again after a
     /// failure sends no more than they agreed to.
     private(set) var requested: Set<String> = []
@@ -44,6 +47,15 @@ final class BookWikiKeeper: ObservableObject {
     }
 
     var isWriting: Bool { task != nil }
+
+    /// Marks the pages as being read until `body` finishes.
+    func preparing(_ body: () async -> Void) async {
+        preparations += 1
+        isPreparing = true
+        await body()
+        preparations -= 1
+        isPreparing = preparations > 0
+    }
 
     /// Reads the pages of the book whose folder is `root`, as built at
     /// `directory` and read into `index`.

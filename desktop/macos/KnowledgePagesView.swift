@@ -82,7 +82,9 @@ struct KnowledgePagesView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
         }
         .onAppear { settle(contents) }
-        .onChange(of: wiki.currentPages.keys.sorted()) { _ in settle(contents) }
+        .onChange(of: wiki.chapters.map(\.chapter) + wiki.concepts.map(\.id) + wiki.currentPages.keys.sorted()) { _ in
+            settle(contents)
+        }
     }
 
     /// Keeps a page shown: the one chosen while it is still there, else the first.

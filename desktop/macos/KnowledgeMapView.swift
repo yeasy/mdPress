@@ -32,6 +32,8 @@ struct KnowledgeMapView: View {
     @State private var page: KnowledgePageID?
     /// A concept to focus once the Graph shows, asked for from a knowledge page.
     @State private var graphFocus: String?
+    /// The Graph's search, filter and focus, kept while another view shows.
+    @State private var graphSelection: KnowledgeMapExplorer.Selection?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private final class Presentation: ObservableObject {
@@ -85,7 +87,7 @@ struct KnowledgeMapView: View {
                 Spacer()
                 let modes = availableModes
                 if modes.count > 1 {
-                    Picker(words("View", "视图"), selection: $mode) {
+                    Picker(words("View", "视图"), selection: Binding(get: { shownMode }, set: { mode = $0 })) {
                         Label(words("Graph", "关系图"), systemImage: "point.3.connected.trianglepath.dotted").tag(Mode.graph)
                         if modes.contains(.matrix) {
                             Label(words("Matrix", "矩阵"), systemImage: "square.grid.3x3").tag(Mode.matrix)
@@ -180,7 +182,13 @@ struct KnowledgeMapView: View {
         return modes
     }
 
-    private var shownMode: Mode { availableModes.contains(mode) ? mode : .graph }
+    private var shownMode: Mode {
+        let modes = availableModes
+        if modes.contains(mode) { return mode }
+        // Pages chosen last time are still being read: wait for them rather than show the Graph and then switch.
+        if mode == .pages, wiki.isPreparing { return .pages }
+        return .graph
+    }
 
     /// The Graph's concepts by their names and aliases, as knowledge pages name them.
     private var graphConcepts: [String: String] {
@@ -248,7 +256,10 @@ struct KnowledgeMapView: View {
 
     @ViewBuilder
     private var content: some View {
-        if shownMode == .pages {
+        if shownMode == .pages, !availableModes.contains(.pages) {
+            ProgressView(words("Reading the knowledge pages…", "正在读取知识页…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if shownMode == .pages {
             KnowledgePagesView(wiki: wiki, model: model, selection: $page, tint: accent.tint(in: colorScheme),
                                graphNode: { concept in graphConcepts[concept.id] }, showInGraph: showInGraph,
                                open: openMatch, writePages: writePages)
@@ -263,6 +274,8 @@ struct KnowledgeMapView: View {
         case .loading:
             ProgressView(words("Mapping documents and concepts…", "正在整理文稿与概念…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // A map built from scratch, as for another book, starts with nothing chosen.
+                .onAppear { graphSelection = nil }
         case .ready(let map) where !map.concepts.isEmpty && shownMode == .matrix:
             ConceptMatrixHost(map: review?.map ?? map, tint: accent.tint(in: colorScheme), passages: passages, open: openPassage)
         case .ready(let map) where !map.concepts.isEmpty:
@@ -271,7 +284,8 @@ struct KnowledgeMapView: View {
                                  merge: { presentation.merge = $0 }, separate: semanticAnalysis.separate,
                                  conceptPages: Dictionary(wiki.concepts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                                  openStatement: { statement in if let match = wiki.match(for: statement) { openMatch(match) } },
-                                 openPage: { openPage(.concept($0)) }, focus: $graphFocus)
+                                 openPage: { openPage(.concept($0)) }, focus: $graphFocus, selection: graphSelection,
+                                 keep: { graphSelection = $0 })
         case .ready:
             VStack(alignment: .center, spacing: 8) {
                 Text(words("No Markdown documents found", "未找到 Markdown 文稿"))
@@ -303,8 +317,8 @@ struct KnowledgeMapView: View {
 }
 
 private struct KnowledgeMapExplorer: View {
-    private enum Scope { case overview, local }
-    private enum Filter: CaseIterable {
+    fileprivate enum Scope { case overview, local }
+    fileprivate enum Filter: CaseIterable {
         case concepts, semantic, documents, all
 
         var title: String {
@@ -334,7 +348,8 @@ private struct KnowledgeMapExplorer: View {
     /// A node to focus, asked for from elsewhere; cleared once focused.
     @Binding var focusRequest: String?
 
-    private final class Selection: ObservableObject {
+    /// What the reader chose in the Graph, kept while they look at another view.
+    fileprivate final class Selection: ObservableObject {
         @Published var query = ""
         @Published var scope = Scope.overview
         @Published var filter: Filter
@@ -345,12 +360,13 @@ private struct KnowledgeMapExplorer: View {
     }
 
     @StateObject private var selection: Selection
+    private let keep: (Selection) -> Void
 
     init(map: BookKnowledgeMap, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void,
          review: @escaping (KnowledgeRelationship) -> Void, merge: @escaping (BookKnowledgeMap.Concept) -> Void,
          separate: @escaping (String) -> Void, conceptPages: [String: BookWiki.ConceptPage] = [:],
          openStatement: @escaping (BookWiki.Statement) -> Void = { _ in }, openPage: @escaping (String) -> Void = { _ in },
-         focus: Binding<String?> = .constant(nil)) {
+         focus: Binding<String?> = .constant(nil), selection: Selection? = nil, keep: @escaping (Selection) -> Void = { _ in }) {
         self.map = map
         self.tint = tint
         self.openSource = openSource
@@ -361,8 +377,9 @@ private struct KnowledgeMapExplorer: View {
         self.openStatement = openStatement
         self.openPage = openPage
         _focusRequest = focus
+        self.keep = keep
         let defaultFilter: Filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
-        _selection = StateObject(wrappedValue: Selection(filter: defaultFilter))
+        _selection = StateObject(wrappedValue: selection ?? Selection(filter: defaultFilter))
     }
 
     private var hasSemanticRelations: Bool { map.edges.contains { $0.kind.semanticPredicate != nil } }
@@ -436,7 +453,10 @@ private struct KnowledgeMapExplorer: View {
         .onChange(of: map.concepts.map(\.id)) { ids in
             if let focus = selection.focus, !ids.contains(focus) { select(nil) }
         }
-        .onAppear(perform: focusRequested)
+        .onAppear {
+            keep(selection)
+            focusRequested()
+        }
         .onChange(of: focusRequest) { _ in focusRequested() }
     }
 

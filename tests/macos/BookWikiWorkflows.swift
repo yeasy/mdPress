@@ -204,6 +204,9 @@ struct BookWikiWorkflows {
         try require(titled.chapters.map(\.id) == ["pdf.html"] && titled.chapters[0].page == nil,
                     "A chapter with no page yet is found by its title")
         try require(keeper.opening(of: "pdf.html")?.passage.chapter == "pdf.html", "A page can open its chapter")
+        var seen = false
+        await keeper.preparing { seen = keeper.isPreparing }
+        try require(seen && !keeper.isPreparing, "The Graph knows while the pages are being read, and when that ends")
         try require(keeper.match(for: pdf.summary[0])?.passage.chapter == "pdf.html", "A sentence opens the passage it cites")
         try await snapshotPages(keeper: keeper, page: .chapter("pdf.html"), name: "pages-chapter")
         try await snapshotPages(keeper: keeper, page: .concept(BookWiki.folded("Figure caption")), name: "pages-concept")

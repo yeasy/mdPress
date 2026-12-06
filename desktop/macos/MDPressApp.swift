@@ -1218,9 +1218,11 @@ private final class Workspace: ObservableObject {
     /// they were written.
     private func readKnowledgePages(for directory: URL) async {
         guard let root = folder?.root ?? manuscript else { return }
-        await bookAssistant.prepareIndex(for: directory)
-        guard preview == directory, let index = bookAssistant.preparedIndex(for: directory) else { return }
-        await bookWiki.attach(root: root, directory: directory, index: index)
+        await bookWiki.preparing {
+            await bookAssistant.prepareIndex(for: directory)
+            guard preview == directory, let index = bookAssistant.preparedIndex(for: directory) else { return }
+            await bookWiki.attach(root: root, directory: directory, index: index)
+        }
     }
 
     /// Has the AI model chosen in Settings write knowledge pages for these chapters.
@@ -1541,7 +1543,7 @@ private final class Workspace: ObservableObject {
             NSApp.keyWindow?.makeFirstResponder(nil)
             hasOpenedKnowledgeMap = true
             showsKnowledgeMap = true
-            if let preview { await readKnowledgePages(for: preview) }
+            if let preview { Task { await readKnowledgePages(for: preview) } }
         }
     }
 
