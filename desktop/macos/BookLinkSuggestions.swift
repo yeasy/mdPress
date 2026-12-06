@@ -26,6 +26,9 @@ enum BookLinkSuggestions {
 
         var id: String { "\(source)\u{0}\(range.location)" }
         var markdown: String { "[\(text)](\(destination))" }
+        var edit: MarkdownEdits.Edit {
+            MarkdownEdits.Edit(source: source, range: range, text: text, replacement: markdown, revision: revision)
+        }
     }
 
     /// A place the book can be linked to, by the name it goes by.
@@ -43,11 +46,14 @@ enum BookLinkSuggestions {
 
     /// The links a book could add. `read` returns a Markdown file's text by
     /// its project path, or nil when it can't be changed here.
-    static func find(in graph: BookSectionGraph, site: URL, read: (String) -> String?) throws -> [Suggestion] {
+    static func find(in graph: BookSectionGraph, site: URL, read: (String) -> String?,
+                     keep: (Suggestion) -> Bool = { _ in true }) throws -> [Suggestion] {
         let sources = try sourcePaths(of: graph, in: site)
         let chapterTitles = Dictionary(graph.sections.map { ($0.chapter, $0.chapterTitle) }, uniquingKeysWith: { first, _ in first })
         let targets = graph.mentionTargets.compactMap { target -> Target? in
-            guard let file = sources[target.section.chapter] else { return nil }
+            // The engine links a glossary's terms wherever they are used.
+            guard let file = sources[target.section.chapter],
+                  (file as NSString).lastPathComponent.lowercased() != "glossary.md" else { return nil }
             return Target(key: target.key, title: target.title, section: target.section, file: file)
         }
         var found: [Suggestion] = []
@@ -55,13 +61,13 @@ enum BookLinkSuggestions {
         for chapter in graph.sections.map(\.chapter) {
             try Task.checkCancellation()
             guard let file = sources[chapter], seenFiles.insert(file).inserted, let text = read(file) else { continue }
-            found += suggestions(in: text, file: file, chapterTitle: chapterTitles[chapter] ?? chapter, targets: targets)
+            found += suggestions(in: text, file: file, chapterTitle: chapterTitles[chapter] ?? chapter, targets: targets, keep: keep)
         }
         return found
     }
 
     static func suggestions(in text: String, file: String, chapterTitle: String,
-                            targets: [Target]) -> [Suggestion] {
+                            targets: [Target], keep: (Suggestion) -> Bool = { _ in true }) -> [Suggestion] {
         let source = text as NSString
         let prose = proseRanges(in: text)
         guard !prose.isEmpty else { return [] }
@@ -77,15 +83,17 @@ enum BookLinkSuggestions {
             linkedTargets.insert(target.section.id)
             let (excerpt, excerptRange) = excerpt(around: range, in: source)
             let fragment = target.section.anchor.map { "#\($0)" } ?? ""
-            found.append(Suggestion(source: file, chapterTitle: chapterTitle, range: range, text: source.substring(with: range),
-                                    target: target.section, destination: destination(from: file, to: target.file) + fragment,
-                                    excerpt: excerpt, excerptRange: excerptRange, revision: revision))
+            let suggestion = Suggestion(source: file, chapterTitle: chapterTitle, range: range, text: source.substring(with: range),
+                                        target: target.section, destination: destination(from: file, to: target.file) + fragment,
+                                        excerpt: excerpt, excerptRange: excerptRange, revision: revision)
+            // Only the ones wanted count toward the limit.
+            if keep(suggestion) { found.append(suggestion) }
         }
         return found.sorted { $0.range.location < $1.range.location }
     }
 
     /// The Markdown file each built chapter comes from.
-    private static func sourcePaths(of graph: BookSectionGraph, in site: URL) throws -> [String: String] {
+    static func sourcePaths(of graph: BookSectionGraph, in site: URL) throws -> [String: String] {
         var paths: [String: String] = [:]
         for chapter in Set(graph.sections.map(\.chapter)) {
             try Task.checkCancellation()
@@ -338,7 +346,7 @@ enum BookLinkSuggestions {
         return path.contains(where: { $0 == " " || $0 == "(" || $0 == ")" }) ? "<\(path)>" : path
     }
 
-    private static func excerpt(around range: NSRange, in source: NSString) -> (String, NSRange) {
+    static func excerpt(around range: NSRange, in source: NSString) -> (String, NSRange) {
         let line = source.lineRange(for: range)
         let start = max(line.location, range.location - 70)
         let end = min(NSMaxRange(line), NSMaxRange(range) + 90)
@@ -370,76 +378,17 @@ enum BookLinkSuggestions {
 
     // MARK: - Writing
 
-    /// A file the links were written to, and its text before and after, to undo them.
-    struct Written: Sendable {
-        let source: String
-        let url: URL
-        let before: String
-        let after: String
-        let revision: ReaderSourceMonitor.Revision?
-        let count: Int
-    }
-
-    struct Outcome: Sendable {
-        var written: [Written] = []
-        /// Links not added because their file changed since they were found, or couldn't be written.
-        var skipped = 0
-        var added: Int { written.reduce(0) { $0 + $1.count } }
-    }
+    typealias Written = MarkdownEdits.Written
+    typealias Outcome = MarkdownEdits.Outcome
 
     /// Adds the links, file by file. A file that changed since the links
     /// were found is left alone.
     static func apply(_ suggestions: [Suggestion], resolve: (String) -> URL?) -> Outcome {
-        var outcome = Outcome()
-        let byFile = Dictionary(grouping: suggestions, by: \.source)
-        for source in byFile.keys.sorted() {
-            let links = byFile[source] ?? []
-            guard let url = resolve(source), var draft = try? MarkdownDraft(contentsOf: url),
-                  links.allSatisfy({ $0.revision == digest(draft.text) }) else {
-                outcome.skipped += links.count
-                continue
-            }
-            let before = draft.text
-            let text = NSMutableString(string: before)
-            var count = 0
-            var end = Int.max
-            for link in links.sorted(by: { $0.range.location > $1.range.location }) where NSMaxRange(link.range) <= end {
-                guard NSMaxRange(link.range) <= text.length, text.substring(with: link.range) == link.text else { continue }
-                text.replaceCharacters(in: link.range, with: link.markdown)
-                end = link.range.location
-                count += 1
-            }
-            outcome.skipped += links.count - count
-            guard count > 0 else { continue }
-            draft.text = text as String
-            do {
-                let revision = try draft.save(to: url)
-                outcome.written.append(Written(source: source, url: url, before: before, after: draft.text,
-                                               revision: revision, count: count))
-            } catch {
-                outcome.skipped += count
-            }
-        }
-        return outcome
+        MarkdownEdits.apply(suggestions.map(\.edit), resolve: resolve)
     }
 
     /// Takes the links out again, from each file still as they left it.
     static func undo(_ written: [Written]) -> (restored: [Written], kept: Int) {
-        var restored: [Written] = []
-        var kept = 0
-        for file in written {
-            guard var draft = try? MarkdownDraft(contentsOf: file.url), draft.text == file.after else {
-                kept += file.count
-                continue
-            }
-            draft.text = file.before
-            if let revision = try? draft.save(to: file.url) {
-                restored.append(Written(source: file.source, url: file.url, before: file.after, after: file.before,
-                                        revision: revision, count: file.count))
-            } else {
-                kept += file.count
-            }
-        }
-        return (restored, kept)
+        MarkdownEdits.undo(written)
     }
 }

@@ -97,6 +97,16 @@ private struct BookmarkFeedback {
     let isError: Bool
     /// Something to do about it, such as Undo, offered while the message shows.
     var action: (title: String, perform: () -> Void)? = nil
+    /// Work under way: shown until the work ends.
+    var stays = false
+}
+
+/// What a whole-book check found, for the reader to review.
+struct BookCheckSet: Identifiable {
+    let id = UUID()
+    let report: BookCheck.Report
+    /// The fixes chosen when the review was left, kept for a return to it.
+    var chosen: Set<String>? = nil
 }
 
 /// Links found for the reader to review before any file changes.
@@ -415,6 +425,7 @@ private final class Workspace: ObservableObject {
     @Published private(set) var showsBookAssistant = false
     @Published private(set) var showsSectionRelations = false
     @Published var linkSuggestions: LinkSuggestionSet?
+    @Published var bookCheck: BookCheckSet?
     @Published private(set) var isFindingLinks = false
     let sectionRelations = SectionRelations()
     let bookWiki = BookWikiKeeper()
@@ -1556,9 +1567,10 @@ private final class Workspace: ObservableObject {
     func suggestLinks() {
         guard canSuggestLinks, let folder, let directory = preview else { return }
         isFindingLinks = true
+        let working = showWorking(words("Looking for links…", "正在查找链接…"))
         Task { [weak self] in
             guard let self else { return }
-            defer { isFindingLinks = false }
+            defer { isFindingLinks = false; endWorking(working) }
             _ = await folder.flushAutosave()
             guard let snapshot = folder.snapshot else { return }
             let result = await Task.detached(priority: .userInitiated) {
@@ -1590,37 +1602,101 @@ private final class Workspace: ObservableObject {
     /// Writes the accepted links into the Markdown, with a moment to undo them.
     func addLinks(_ chosen: [BookLinkSuggestions.Suggestion]) {
         linkSuggestions = nil
+        applyEdits(chosen.map(\.edit), undone: words("Removed the links", "已撤销链接")) { count in
+            count == 1 ? words("Added 1 link", "已添加 1 个链接") : words("Added \(count) links", "已添加 \(count) 个链接")
+        }
+    }
+
+    /// Looks over the whole book for names spelled more than one way, sections
+    /// named before they're explained, and glossary terms no chapter uses.
+    func checkBook() {
+        guard canSuggestLinks, let folder, let directory = preview else { return }
+        isFindingLinks = true
+        let working = showWorking(words("Checking the book…", "正在检查全书…"))
+        Task { [weak self] in
+            guard let self else { return }
+            defer { isFindingLinks = false; endWorking(working) }
+            _ = await folder.flushAutosave()
+            guard let snapshot = folder.snapshot else { return }
+            let result = await Task.detached(priority: .userInitiated) {
+                try BookCheck.run(on: try BookSectionGraph.build(in: directory), site: directory) { path in
+                    guard snapshot.item(at: path)?.kind == .markdown, let url = snapshot.fileURL(for: path) else { return nil }
+                    return try? MarkdownDraft(contentsOf: url).text
+                }
+            }.result
+            guard self.folder === folder, preview == directory else { return }
+            switch result {
+            case .success(var report):
+                // A file with changes not yet saved is checked once they are.
+                let busy = Set((report.spellings.flatMap { $0.occurrences.map(\.source) } + report.namedEarly.map(\.source))
+                    .filter { self.isInUse($0, in: folder) })
+                report.namedEarly.removeAll { busy.contains($0.source) }
+                report.spellings = report.spellings.compactMap { spelling in
+                    let occurrences = spelling.occurrences.filter { !busy.contains($0.source) }
+                    return occurrences.isEmpty ? nil : BookCheck.Spelling(preferred: spelling.preferred, preferredCount: spelling.preferredCount,
+                                                                          variants: spelling.variants, occurrences: occurrences)
+                }
+                report.filesInUse = busy.count
+                bookCheck = BookCheckSet(report: report)
+            case .failure:
+                showBookmarkFeedback(words("Couldn’t check this book.", "无法检查这本书。"), isError: true)
+            }
+        }
+    }
+
+    func fixBook(_ edits: [MarkdownEdits.Edit]) {
+        bookCheck = nil
+        applyEdits(edits, undone: words("Undid the changes", "已撤销修改")) { count in
+            count == 1 ? words("Made 1 change", "已修改 1 处") : words("Made \(count) changes", "已修改 \(count) 处")
+        }
+    }
+
+    /// Shows a glossary term the check found unused, with a way back to the check.
+    func openGlossaryTerm(_ term: BookCheck.UnusedTerm, chosen: Set<String>) {
+        guard let found = bookCheck else { return }
+        bookCheck = nil
+        openIndexedChapter(ReadingPosition(chapter: term.chapter, anchor: term.anchor, offset: term.anchor == nil ? 0 : 1,
+                                           chapterTitle: nil, sectionTitle: term.term))
+        showBookmarkFeedback(words("“\(term.term)” in the glossary", "术语表中的「\(term.term)」"), action: (words("Back to Check", "返回检查"), { [weak self] in
+            guard let self, self.canSuggestLinks else { return }
+            self.dismissBookmarkFeedback()
+            self.bookCheck = BookCheckSet(report: found.report, chosen: chosen)
+        }))
+    }
+
+    /// Writes accepted changes into the Markdown, with a moment to undo them.
+    private func applyEdits(_ chosen: [MarkdownEdits.Edit], undone: String, done: (Int) -> String) {
         guard let folder, let snapshot = folder.snapshot, !chosen.isEmpty else { return }
         let allowed = chosen.filter { !isInUse($0.source, in: folder) }
-        let outcome = BookLinkSuggestions.apply(allowed) { snapshot.fileURL(for: $0) }
+        let outcome = MarkdownEdits.apply(allowed) { snapshot.fileURL(for: $0) }
         linksSaved(outcome.written, in: folder)
         let skipped = outcome.skipped + chosen.count - allowed.count
         guard outcome.added > 0 else {
-            showBookmarkFeedback(words("No links were added: the files changed since. Try again.",
-                                       "未添加链接：相关文件已有改动，请重试。"), isError: true)
+            showBookmarkFeedback(words("Nothing was changed: the files changed since. Try again.",
+                                       "未作修改：相关文件已有改动，请重试。"), isError: true)
             return
         }
-        let added = outcome.added == 1 ? words("Added 1 link", "已添加 1 个链接") : words("Added \(outcome.added) links", "已添加 \(outcome.added) 个链接")
-        let message = skipped == 0 ? added
-            : added + words(" · \(skipped) skipped because their files changed", " · \(skipped) 个因文件已改动而跳过")
-        showBookmarkFeedback(message, action: (words("Undo", "撤销"), { [weak self] in self?.undoLinks(outcome.written) }))
+        let message = skipped == 0 ? done(outcome.added)
+            : done(outcome.added) + words(" · \(skipped) skipped because their files changed", " · \(skipped) 处因文件已改动而跳过")
+        showBookmarkFeedback(message, action: (words("Undo", "撤销"), { [weak self] in self?.undoEdits(outcome.written, undone: undone) }))
     }
 
-    private func undoLinks(_ written: [BookLinkSuggestions.Written]) {
+    private func undoEdits(_ written: [MarkdownEdits.Written], undone: String) {
         dismissBookmarkFeedback()
         guard let folder else { return }
-        // A file being edited again keeps its links; the edit wins.
+        // A file being edited again keeps the changes; the edit wins.
         let free = written.filter { !isInUse($0.source, in: folder) }
-        var (restored, kept) = BookLinkSuggestions.undo(free)
+        var (restored, kept) = MarkdownEdits.undo(free)
         kept += written.filter { isInUse($0.source, in: folder) }.reduce(0) { $0 + $1.count }
         linksSaved(restored, in: folder)
-        showBookmarkFeedback(kept == 0 ? words("Removed the links", "已撤销链接")
-                             : words("\(kept) links were kept because their files changed since", "\(kept) 个链接所在文件已有改动，未撤销"),
+        showBookmarkFeedback(kept == 0 ? undone
+                             : kept == 1 ? words("1 change was kept because its file changed since", "1 处所在文件已有改动，未撤销")
+                             : words("\(kept) changes were kept because their files changed since", "\(kept) 处所在文件已有改动，未撤销"),
                              isError: kept > 0)
     }
 
-    /// Tells the project, the reader and other windows about files the links changed.
-    private func linksSaved(_ files: [BookLinkSuggestions.Written], in folder: FolderSession) {
+    /// Tells the project, the reader and other windows about files the changes touched.
+    private func linksSaved(_ files: [MarkdownEdits.Written], in folder: FolderSession) {
         guard !files.isEmpty, self.folder === folder else { return }
         // As for a save in the editor: this window and the others reload the file.
         for file in files {
@@ -1776,16 +1852,33 @@ private final class Workspace: ObservableObject {
         showBookmarkFeedback(words("Saved automatically", "已自动保存"))
     }
 
-    private func showBookmarkFeedback(_ message: String, isError: Bool = false,
+    /// Says work is under way if it takes long enough to notice, and stays
+    /// until `endWorking` takes it down.
+    private func showWorking(_ message: String) -> Task<Void, Never> {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            // A message with something to do, such as Undo, or an error isn't covered.
+            guard !Task.isCancelled, let self, self.bookmarkFeedback?.action == nil,
+                  self.bookmarkFeedback?.isError != true else { return }
+            self.showBookmarkFeedback(message, stays: true)
+        }
+    }
+
+    private func endWorking(_ working: Task<Void, Never>) {
+        working.cancel()
+        if bookmarkFeedback?.stays == true { dismissBookmarkFeedback() }
+    }
+
+    private func showBookmarkFeedback(_ message: String, isError: Bool = false, stays: Bool = false,
                                       action: (title: String, perform: () -> Void)? = nil) {
         dismissBookmarkFeedback()
-        bookmarkFeedback = BookmarkFeedback(message: message, isError: isError, action: action)
+        bookmarkFeedback = BookmarkFeedback(message: message, isError: isError, action: action, stays: stays)
         if let window = NSApp.keyWindow {
             NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
                 .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
             ])
         }
-        guard !isError else { return }
+        guard !isError, !stays else { return }
         // A message with something to do stays long enough to do it.
         let seconds: UInt64 = action == nil ? 2_500_000_000 : 8_000_000_000
         bookmarkFeedbackTimer = Task { [weak self] in
@@ -3722,6 +3815,11 @@ private struct WorkspaceView: View {
         ), onDismiss: workspace.publishToolClosed) { tool in
             publishPanel(tool)
         }
+        .sheet(item: $workspace.bookCheck) { found in
+            BookCheckReview(report: found.report, chosen: found.chosen, fix: workspace.fixBook, openTerm: workspace.openGlossaryTerm) {
+                workspace.bookCheck = nil
+            }
+        }
         .sheet(item: $workspace.linkSuggestions) { found in
             LinkSuggestionsReview(suggestions: found.suggestions, add: workspace.addLinks) { workspace.linkSuggestions = nil }
         }
@@ -3835,7 +3933,9 @@ private struct WorkspaceView: View {
     private var documentPane: some View {
         ZStack {
             projectContent
-                .overlay(alignment: .bottom) { bookmarkFeedbackView }
+                .overlay(alignment: .bottom) {
+                    bookmarkFeedbackView.animation(.easeOut(duration: 0.18), value: workspace.bookmarkFeedback?.message)
+                }
                 .workspaceTab(selected: !workspace.showsKnowledgeMap)
             if workspace.hasOpenedKnowledgeMap {
                 AIModelReader(assistant: workspace.bookAssistant) { model in
@@ -3978,7 +4078,15 @@ private struct WorkspaceView: View {
     private var bookmarkFeedbackView: some View {
         if let feedback = workspace.bookmarkFeedback {
             HStack(spacing: 8) {
-                Label(feedback.message, systemImage: feedback.isError ? "exclamationmark.circle" : "checkmark")
+                if feedback.stays {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(feedback.message)
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
+                    Label(feedback.message, systemImage: feedback.isError ? "exclamationmark.circle" : "checkmark")
+                }
                 if let action = feedback.action {
                     Button(action: action.perform) { Text(action.title).font(.callout.weight(.semibold)) }
                         .buttonStyle(.borderless)
@@ -3995,6 +4103,7 @@ private struct WorkspaceView: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)) }
             .padding(14)
+            .transition(.opacity)
             .allowsHitTesting(feedback.isError || feedback.action != nil)
         }
     }
@@ -4585,6 +4694,9 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canUseReader != true)
 
             Button(words("Suggest Links…", "建议添加链接…"), action: workspace.suggestLinks)
+                .disabled(menuState?.canSuggestLinks != true)
+
+            Button(words("Check Book…", "检查全书…"), action: workspace.checkBook)
                 .disabled(menuState?.canSuggestLinks != true)
 
             Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :
