@@ -117,10 +117,11 @@ actor ChatGPTSessions {
         try await perform(accountID: accountID) { client, token in try await client.models(token: token) }
     }
 
-    func generate(accountID: String, model: String, instructions: String, input: String, maxOutputTokens: Int) async throws -> String {
+    func generate(accountID: String, model: String, instructions: String, input: String, maxOutputTokens: Int,
+                  onPartial: (@Sendable (String) -> Void)? = nil) async throws -> String {
         try await perform(accountID: accountID) { client, token in
             try await client.generate(token: token, model: model, instructions: instructions,
-                                      input: input, maxOutputTokens: maxOutputTokens)
+                                      input: input, maxOutputTokens: maxOutputTokens, onPartial: onPartial)
         }
     }
 

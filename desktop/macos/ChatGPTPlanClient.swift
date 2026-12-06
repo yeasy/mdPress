@@ -186,7 +186,8 @@ struct ChatGPTPlanClient: Sendable {
         }
     }
 
-    func generate(token: String, model: String, instructions: String, input: String, maxOutputTokens: Int) async throws -> String {
+    func generate(token: String, model: String, instructions: String, input: String, maxOutputTokens: Int,
+                  onPartial: (@Sendable (String) -> Void)? = nil) async throws -> String {
         guard !input.isEmpty, input.utf8.count + instructions.utf8.count <= 256 * 1024,
               (1...16_384).contains(maxOutputTokens) else { throw ChatGPTPlanIssue.inputSize }
         var request = Self.authorized("responses", token: token)
@@ -205,8 +206,13 @@ struct ChatGPTPlanClient: Sendable {
         // This route omits max_output_tokens. Bound accumulated client output instead.
         var decoder = ChatGPTResponseStream(outputLimit: max(8 * 1024, maxOutputTokens * 16),
                                             requestID: response.value(forHTTPHeaderField: "x-request-id"))
+        var shown = 0
         for try await byte in bytes {
             if let text = try decoder.append(byte) { return text }
+            if let onPartial, decoder.text.utf8.count != shown {
+                shown = decoder.text.utf8.count
+                onPartial(decoder.text)
+            }
         }
         try Task.checkCancellation()
         throw ChatGPTPlanIssue.incomplete
@@ -314,6 +320,8 @@ struct ChatGPTResponseStream {
     private var received = 0
     private var output = ""
     private var outputBytes = 0
+    /// The answer so far.
+    var text: String { output }
     private var line = Data()
     private var event = Data()
 

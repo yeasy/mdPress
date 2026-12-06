@@ -42,6 +42,8 @@ final class BookAssistant: ObservableObject {
         var sources: [Source] = []
         /// The numbers of the sources the answer cites, in order of first use.
         var cited: [Int] = []
+        /// Whether the reader stopped the answer partway, keeping what was written.
+        var wasStopped = false
 
         var citedSources: [Source] { cited.compactMap { number in sources.first { $0.number == number } } }
         var isFinished: Bool { state != .searching && state != .answering }
@@ -164,7 +166,17 @@ final class BookAssistant: ObservableObject {
         self.task = nil
         activeTurn = nil
         isBusy = false
-        if let last = turns.last, !last.isFinished {
+        guard let last = turns.last, !last.isFinished else { return }
+        if last.state == .answering, !last.answer.isEmpty {
+            // What was written so far stays, as the reader may have stopped once it answered enough.
+            let (answer, cited) = Self.citations(in: last.answer, count: last.sources.count)
+            update(last.id) {
+                $0.answer = answer
+                $0.cited = cited
+                $0.wasStopped = true
+                $0.state = .answered
+            }
+        } else {
             turns.removeLast()
             if case .chapter = last.scope {} else if draft.isEmpty { draft = last.question }
         }
@@ -217,7 +229,9 @@ final class BookAssistant: ObservableObject {
             }
             AppLog.info(.ai, "Book assistant asked with \(sources.count) passages from \(books.count) book(s)\(rewritten ? ", search terms rewritten" : "")")
             let input = Self.input(question: question, scope: scope, bookTitle: bookTitle, history: history, sources: sources)
-            let reply = try await configuration.generateText(instructions: Self.instructions, input: input, maxOutputTokens: 2048)
+            let stream = StreamedText { [weak self] text in self?.showPartial(text, of: id) }
+            let reply = try await configuration.generateText(instructions: Self.instructions, input: input, maxOutputTokens: 2048,
+                                                             onPartial: stream.receive)
             try Task.checkCancellation()
             let (answer, cited) = Self.citations(in: reply, count: sources.count)
             update(id) {
@@ -231,6 +245,31 @@ final class BookAssistant: ObservableObject {
             guard !Task.isCancelled else { return }
             update(id) { $0.state = .failed(Self.message(for: error)) }
         }
+    }
+
+    /// Shows the answer written so far, while it is still being written.
+    private func showPartial(_ text: String, of id: UUID) {
+        update(id) { turn in
+            guard turn.state == .answering else { return }
+            turn.answer = Self.citations(in: Self.withoutOpenMarkup(text), count: turn.sources.count).0
+        }
+    }
+
+    /// Text without a citation still being written at its end, such as "[1".
+    static func withoutOpenCitation(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[\[【][\d\s,，、;；]*$"#, with: "", options: .regularExpression)
+    }
+
+    /// Text still being written, without markup that has not closed yet, so
+    /// "**" or "`" never shows as it is before its words turn bold or code.
+    static func withoutOpenMarkup(_ text: String) -> String {
+        var text = withoutOpenCitation(text)
+        // Half of a marker, such as the first "*" of "**".
+        while text.last == "*" || text.last == "`" { text.removeLast() }
+        for marker in ["**", "`"] where text.components(separatedBy: marker).count.isMultiple(of: 2) {
+            if let open = text.range(of: marker, options: .backwards) { text.removeSubrange(open) }
+        }
+        return text
     }
 
     private func update(_ id: UUID, _ change: (inout Turn) -> Void) {
@@ -427,6 +466,44 @@ final class BookAssistant: ObservableObject {
     }
 }
 
+/// Gathers an answer as it streams in and shows it a few times a second,
+/// so a fast stream doesn't redraw the answer for every word.
+private final class StreamedText: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest = ""
+    private var scheduled = false
+    private let show: @MainActor (String) -> Void
+
+    init(show: @escaping @MainActor (String) -> Void) {
+        self.show = show
+    }
+
+    @Sendable func receive(_ text: String) {
+        lock.lock()
+        latest = text
+        let schedule = !scheduled
+        scheduled = true
+        lock.unlock()
+        guard schedule else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            self.show(self.take())
+        }
+    }
+
+    private func take() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        scheduled = false
+        return latest
+    }
+}
+
+private extension AnyTransition {
+    /// New content fades in where the old leaves at once, so the two never overlap.
+    static let appearing = AnyTransition.asymmetric(insertion: .opacity, removal: .identity)
+}
+
 /// The Book Assistant panel beside the reader.
 struct BookAssistantPanel: View {
     @ObservedObject var assistant: BookAssistant
@@ -447,9 +524,9 @@ struct BookAssistantPanel: View {
             Divider()
             Group {
                 if assistant.turns.isEmpty {
-                    introduction.transition(.opacity)
+                    introduction.transition(.appearing)
                 } else {
-                    conversation.transition(.opacity)
+                    conversation.transition(.appearing)
                 }
             }
             .animation(.easeOut(duration: 0.18), value: assistant.turns.isEmpty)
@@ -681,22 +758,22 @@ private struct BookAssistantTurnView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             switch turn.state {
-            case .searching:
-                progress(searchingText)
-                    .transition(.opacity)
-            case .answering:
-                progress(words("Reading \(turn.sources.count) passages…", "正在阅读 \(turn.sources.count) 段原文…"))
-                    .transition(.opacity)
-            case .answered:
+            case .searching,
+                 .answering where turn.answer.isEmpty:
+                // One row whose words change, rather than two that cross.
+                progress(progressText)
+                    .transition(.appearing)
+            case .answering, .answered:
+                // One view while the answer streams in and once it's done, so it doesn't flicker.
                 answer
-                    .transition(.opacity)
+                    .transition(.appearing)
             case .notFound:
                 Label(words("No passages in this book seem to match. Try other words.", "书中似乎没有相关段落，请换个说法试试。"),
                       systemImage: "magnifyingglass")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
+                    .transition(.appearing)
             case .failed(let message):
                 VStack(alignment: .leading, spacing: 8) {
                     Label(message, systemImage: "exclamationmark.triangle")
@@ -708,13 +785,16 @@ private struct BookAssistantTurnView: View {
                             .controlSize(.small)
                     }
                 }
-                .transition(.opacity)
+                .transition(.appearing)
             }
         }
         .animation(.easeOut(duration: 0.22), value: turn.state)
     }
 
-    private var searchingText: String {
+    private var progressText: String {
+        if turn.state == .answering {
+            return words("Reading \(turn.sources.count) passages…", "正在阅读 \(turn.sources.count) 段原文…")
+        }
         if case .openBooks(let titles) = turn.scope {
             return words("Searching \(titles.count) books…", "正在检索 \(titles.count) 本书…")
         }
@@ -724,7 +804,11 @@ private struct BookAssistantTurnView: View {
     private func progress(_ text: String) -> some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text(text).font(.callout).foregroundStyle(.secondary)
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                // The words change at once; blending one phrase into the next reads as a smudge.
+                .transaction { $0.animation = nil }
         }
         .accessibilityElement(children: .combine)
     }
@@ -739,6 +823,25 @@ private struct BookAssistantTurnView: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .lineSpacing(2)
+        if turn.state == .answering {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel(words("Writing the answer", "正在撰写回答"))
+                .transition(.appearing)
+        } else {
+            finishedDetails
+                .transition(.appearing)
+        }
+    }
+
+    /// The sources and actions, once the answer is complete.
+    @ViewBuilder
+    private var finishedDetails: some View {
+        if turn.wasStopped {
+            Text(words("Stopped", "已停止"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
         let cited = turn.citedSources
         if !cited.isEmpty {
             VStack(alignment: .leading, spacing: 6) {

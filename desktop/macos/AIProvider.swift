@@ -160,14 +160,17 @@ struct AIConnection: Sendable {
         return id
     }
 
+    /// The model's answer. With `onPartial`, the answer streams in, and
+    /// `onPartial` receives the text so far each time it grows.
     func generateText(model: String, instructions: String, input: String, maxOutputTokens: Int = 4096,
-                      using configuration: URLSessionConfiguration = .ephemeral) async throws -> String {
+                      using configuration: URLSessionConfiguration = .ephemeral,
+                      onPartial: (@Sendable (String) -> Void)? = nil) async throws -> String {
         let baseURL = try generationBaseURL()
         let model = try Self.modelIdentifier(model, for: provider)
         guard !input.isEmpty, input.utf8.count + instructions.utf8.count <= 256 * 1024,
               (1...16_384).contains(maxOutputTokens) else { throw AIConnectionError.inputSize }
-        let url: URL
-        let body: [String: Any]
+        var url: URL
+        var body: [String: Any]
         switch provider {
         case .openAI:
             url = baseURL.appendingPathComponent("responses", isDirectory: false)
@@ -188,17 +191,86 @@ struct AIConnection: Sendable {
             body = ["model": model, "max_tokens": maxOutputTokens, "stream": false,
                     "messages": [["role": "system", "content": instructions], ["role": "user", "content": input]]]
         }
+        if onPartial != nil {
+            body["stream"] = true
+            if provider == .gemini {
+                var components = URLComponents(url: url.deletingLastPathComponent()
+                    .appendingPathComponent("\(model):streamGenerateContent", isDirectory: false),
+                                               resolvingAgainstBaseURL: false)
+                let items = components?.queryItems ?? []
+                components?.queryItems = items + [URLQueryItem(name: "alt", value: "sse")]
+                guard let streaming = components?.url else { throw AIConnectionError.address }
+                url = streaming
+                body["stream"] = nil
+            }
+        }
         var request = try authorizedRequest(to: url, timeout: 60)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        if let onPartial {
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            return try await streamText(request, using: configuration, onPartial: onPartial)
+        }
         let response = try await send(request, using: configuration, generation: true)
         return try generatedText(from: response)
     }
 
+    private func streamText(_ request: URLRequest, using configuration: URLSessionConfiguration,
+                            onPartial: @escaping @Sendable (String) -> Void) async throws -> String {
+        try await withResponse(to: request, using: configuration, generation: true, streaming: true) { bytes, response in
+            guard response.mimeType == "text/event-stream" else {
+                // A server that doesn't stream sends the whole answer at once.
+                let text = try generatedText(from: try await Self.read(bytes, response: response, generation: true))
+                onPartial(text)
+                return text
+            }
+            var events = ServerSentEvents()
+            var decoder = AIStreamDecoder(provider: provider)
+            var received = 0
+            for try await byte in bytes {
+                received += 1
+                guard received <= 4 * 1024 * 1024 else { throw AIConnectionError.generationResponseSize }
+                guard let payload = events.append(byte) else { continue }
+                if try decoder.handle(payload) { onPartial(try checked(decoder.text, partial: true)) }
+                if decoder.isComplete { break }
+            }
+            if !decoder.isComplete, let payload = events.finish(), try decoder.handle(payload) {
+                onPartial(try checked(decoder.text, partial: true))
+            }
+            try Task.checkCancellation()
+            return try checked(try decoder.finished())
+        }
+    }
+
     private func send(_ request: URLRequest, using configuration: URLSessionConfiguration, generation: Bool) async throws -> Data {
+        try await withResponse(to: request, using: configuration, generation: generation, streaming: false) { bytes, response in
+            try await Self.read(bytes, response: response, generation: generation)
+        }
+    }
+
+    private static func read(_ bytes: URLSession.AsyncBytes, response: URLResponse, generation: Bool) async throws -> Data {
+        let limit = 2 * 1024 * 1024
+        let sizeError: AIConnectionError = generation ? .generationResponseSize : .responseSize
+        guard response.expectedContentLength <= Int64(limit) else { throw sizeError }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw sizeError }
+            data.append(byte)
+            if data.count.isMultiple(of: 16_384) { try Task.checkCancellation() }
+        }
+        try Task.checkCancellation()
+        return data
+    }
+
+    /// Sends a request and reads its successful response, mapping failures
+    /// to errors a reader can act on.
+    private func withResponse<T>(to request: URLRequest, using configuration: URLSessionConfiguration, generation: Bool,
+                                 streaming: Bool,
+                                 read: (URLSession.AsyncBytes, HTTPURLResponse) async throws -> T) async throws -> T {
         configuration.timeoutIntervalForRequest = request.timeoutInterval
-        configuration.timeoutIntervalForResource = generation ? 90 : 20
+        // A streamed answer arrives bit by bit, so only a stall times it out.
+        configuration.timeoutIntervalForResource = streaming ? 300 : generation ? 90 : 20
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
@@ -221,18 +293,7 @@ struct AIConnection: Sendable {
             case 429: throw AIConnectionError.rateLimit
             default: throw AIConnectionError.status(http.statusCode)
             }
-
-            let limit = 2 * 1024 * 1024
-            let sizeError: AIConnectionError = generation ? .generationResponseSize : .responseSize
-            guard response.expectedContentLength <= Int64(limit) else { throw sizeError }
-            var data = Data()
-            for try await byte in bytes {
-                guard data.count < limit else { throw sizeError }
-                data.append(byte)
-                if data.count.isMultiple(of: 16_384) { try Task.checkCancellation() }
-            }
-            try Task.checkCancellation()
-            return data
+            return try await read(bytes, http)
         } catch let error as AIConnectionError {
             throw error
         } catch {
@@ -303,7 +364,13 @@ struct AIConnection: Sendable {
                   choice.finish_reason == "stop" else { throw AIConnectionError.generationResponse }
             text = choice.message.content
         }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        return try checked(text)
+    }
+
+    /// Refuses an empty answer, or one that repeats the key, as a server
+    /// reflecting the request would.
+    private func checked(_ text: String, partial: Bool = false) throws -> String {
+        guard partial || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               trimmedKey.isEmpty || (trimmedKey.count < 8 ? text != trimmedKey : !text.contains(trimmedKey)) else {
             throw AIConnectionError.generationResponse
         }

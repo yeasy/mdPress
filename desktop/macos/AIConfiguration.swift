@@ -81,15 +81,18 @@ struct AIConfiguration: Sendable {
         }
     }
 
+    /// The model's answer. With `onPartial`, the answer streams in, and
+    /// `onPartial` receives the text so far each time it grows.
     func generateText(instructions: String, input: String, maxOutputTokens: Int = 4096,
                       using configuration: URLSessionConfiguration = .ephemeral,
-                      readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) }) async throws -> String {
+                      readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) },
+                      onPartial: (@Sendable (String) -> Void)? = nil) async throws -> String {
         // Sizes and timing only: the request and the answer stay out of the log.
         let started = Date()
         AppLog.detail(.ai, "Request to \(providerTitle), model \(model), \(input.count) characters")
         do {
             let text = try await sendText(instructions: instructions, input: input, maxOutputTokens: maxOutputTokens,
-                                          using: configuration, readAPIKey: readAPIKey)
+                                          using: configuration, readAPIKey: readAPIKey, onPartial: onPartial)
             AppLog.info(.ai, "\(providerTitle) answered in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(text.count) characters")
             return text
         } catch is CancellationError {
@@ -103,12 +106,13 @@ struct AIConfiguration: Sendable {
 
     private func sendText(instructions: String, input: String, maxOutputTokens: Int,
                           using configuration: URLSessionConfiguration,
-                          readAPIKey: @Sendable (AIProvider, URL) throws -> String?) async throws -> String {
+                          readAPIKey: @Sendable (AIProvider, URL) throws -> String?,
+                          onPartial: (@Sendable (String) -> Void)?) async throws -> String {
         try Task.checkCancellation()
         if let chatGPTAccountID {
             return try await ChatGPTSessions.shared.generate(accountID: chatGPTAccountID, model: model,
                                                              instructions: instructions, input: input,
-                                                             maxOutputTokens: maxOutputTokens)
+                                                             maxOutputTokens: maxOutputTokens, onPartial: onPartial)
         }
         let connection: AIConnection
         if let openRouterRoute {
@@ -120,6 +124,7 @@ struct AIConfiguration: Sendable {
             connection = AIConnection(provider: provider, address: baseURL.absoluteString, apiKey: key)
         }
         return try await connection.generateText(model: model, instructions: instructions, input: input,
-                                                 maxOutputTokens: maxOutputTokens, using: configuration)
+                                                 maxOutputTokens: maxOutputTokens, using: configuration,
+                                                 onPartial: onPartial)
     }
 }
