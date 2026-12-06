@@ -526,11 +526,24 @@ final class AISettingsWatcher: ObservableObject {
         // Most changes are the reader's place being saved; only AI settings count.
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
-            .sink { [weak self] _ in self?.check() }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
             .store(in: &subscriptions)
-        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
-            .sink { [weak self] _ in self?.revision += 1 }
+        // Coming back from the Settings window, where accounts are signed in. Switching
+        // between other windows needs no look, and a look reads the account's keychain item.
+        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let window = note.object as? NSWindow, Self.isSettings(window) else { return }
+                    self?.revision += 1
+                }
+            }
             .store(in: &subscriptions)
+    }
+
+    private static func isSettings(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue.localizedCaseInsensitiveContains("settings") == true
+            || window.title == words("Settings", "设置") || window.title.localizedCaseInsensitiveContains("settings")
     }
 
     private func check() {
