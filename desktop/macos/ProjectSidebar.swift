@@ -164,11 +164,12 @@ private struct BookContentsView: View {
     private func chapterRow(_ chapter: SidebarChapter, depth: Int) -> some View {
         let isExpanded = expansion.groups.contains(chapter.id)
         let selected = chapter.position.map { $0.chapter == selectedChapter && $0.anchor == nil } ?? false
+        let toggle = {
+            if expansion.groups.remove(chapter.id) == nil { expansion.groups.insert(chapter.id) }
+        }
         return HStack(spacing: 0) {
             if !chapter.children.isEmpty {
-                Button {
-                    if expansion.groups.remove(chapter.id) == nil { expansion.groups.insert(chapter.id) }
-                } label: {
+                Button(action: toggle) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 8, weight: .semibold))
                         .frame(width: 18, height: 24)
@@ -186,6 +187,15 @@ private struct BookContentsView: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(selected ? .isSelected : [])
+            } else if !chapter.children.isEmpty {
+                // A group label (a part, or a folder of chapters) folds and
+                // unfolds from its whole row, like a Finder sidebar section.
+                Button(action: toggle) {
+                    groupTitle(chapter.title, count: chapter.children.count)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(isExpanded ? words("Expanded", "已展开") : words("Collapsed", "已收起"))
             } else {
                 chapterTitle(chapter.title, selected: false)
                     .foregroundStyle(.secondary)
@@ -198,6 +208,24 @@ private struct BookContentsView: View {
         .background {
             if selected { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.11)) }
         }
+    }
+
+    private func groupTitle(_ title: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            // Labels such as "2024 (3 篇)" already carry their count.
+            if !title.contains(String(count)) {
+                Text(count, format: .number)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func chapterTitle(_ title: String, selected: Bool) -> some View {

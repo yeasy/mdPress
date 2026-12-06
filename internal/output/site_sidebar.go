@@ -3,6 +3,7 @@ package output
 import (
 	"fmt"
 	"html/template"
+	"path"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/i18n"
@@ -44,22 +45,68 @@ type readerContentsEntry struct {
 	Children []readerContentsEntry `json:"children,omitempty"`
 }
 
+// readerContentsEntries builds the desktop sidebar's contents. Chapters
+// under a group label (a SUMMARY.md heading or book.yaml `section:`) become
+// that group's children, so the sidebar can fold a long book group by group.
+// A book without labels whose chapters sit in folders is grouped by folder.
 func readerContentsEntries(chapters []SiteChapter, depth int) []readerContentsEntry {
 	entries := make([]readerContentsEntry, 0, len(chapters))
 	if depth >= maxSidebarChapterDepth {
 		return entries
 	}
+	byFolder := depth == 0 && groupsByFolder(chapters)
+	group := -1
+	previousFolder := ""
 	for _, ch := range chapters {
-		if ch.Section != "" {
-			entries = append(entries, readerContentsEntry{Title: ch.Section})
+		label := ch.Section
+		if byFolder {
+			folder := chapterFolder(ch)
+			if folder == "." {
+				group = -1
+			} else if folder != previousFolder {
+				label = folder
+			}
+			previousFolder = folder
 		}
-		entries = append(entries, readerContentsEntry{
+		if label != "" {
+			entries = append(entries, readerContentsEntry{Title: label})
+			group = len(entries) - 1
+		}
+		entry := readerContentsEntry{
 			Title:    ch.Title,
 			Chapter:  ch.Filename,
 			Children: readerContentsEntries(ch.Children, depth+1),
-		})
+		}
+		if group >= 0 {
+			entries[group].Children = append(entries[group].Children, entry)
+		} else {
+			entries = append(entries, entry)
+		}
 	}
 	return entries
+}
+
+// groupsByFolder reports whether a book's top-level chapters carry no group
+// labels and come from more than one folder below the book root.
+func groupsByFolder(chapters []SiteChapter) bool {
+	folders := map[string]bool{}
+	for _, ch := range chapters {
+		if ch.Section != "" {
+			return false
+		}
+		if folder := chapterFolder(ch); folder != "." {
+			folders[folder] = true
+		}
+	}
+	return len(folders) > 1
+}
+
+func chapterFolder(ch SiteChapter) string {
+	source := ch.SourcePath
+	if source == "" {
+		source = ch.Filename
+	}
+	return path.Dir(strings.ReplaceAll(source, `\`, "/"))
 }
 
 // renderSidebarItems recursively renders sidebar chapter navigation items as HTML.

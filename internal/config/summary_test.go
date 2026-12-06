@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -429,5 +430,63 @@ func TestSummaryTitleIsNotASectionLabel(t *testing.T) {
 				t.Errorf("%s: chapter %d section = %q, want %q", tc.name, i, chapters[i].Section, want)
 			}
 		}
+	}
+}
+
+// TestParseSummaryIconAndFolderEntries pins that an entry written with an
+// icon before its link counts, and that a link to a folder opens the
+// folder's README, index or only Markdown file.
+func TestParseSummaryIconAndFolderEntries(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"2026/01 post/Post title.md": "# Post",
+		"2026/01 post/image.png":     "png",
+		"2026/02 guide/README.md":    "# Guide",
+		"2026/02 guide/notes.md":     "# Notes",
+		"2026/03 empty/a.md":         "# A",
+		"2026/03 empty/b.md":         "# B",
+		"2026/04_Named/Named.md":     "# Named",
+		"2026/04_Named/Named_en.md":  "# Named (en)",
+		"plain.md":                   "# Plain",
+	} {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	summary := filepath.Join(dir, "SUMMARY.md")
+	content := "# Summary\n\n## 2026\n\n" +
+		"- 📁 [Post](2026/01%20post/)\n" +
+		"- 📁 [Guide](<2026/02 guide>)\n" +
+		"- [Two files](2026/03%20empty/)\n" +
+		"- 📁 [Named](2026/04_Named/)\n" +
+		"- ✅ [Plain](plain.md)\n" +
+		"- See [the guide](plain.md) first\n"
+	if err := os.WriteFile(summary, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := ParseSummary(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ch := range chapters {
+		got = append(got, ch.Title+"="+ch.File)
+	}
+	want := []string{
+		"Post=2026/01 post/Post title.md",
+		"Guide=2026/02 guide/README.md",
+		"Two files=2026/03 empty/",
+		"Named=2026/04_Named/Named.md",
+		"Plain=plain.md",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("chapters = %q, want %q", got, want)
+	}
+	if chapters[0].Section != "2026" {
+		t.Errorf("first chapter section = %q, want 2026", chapters[0].Section)
 	}
 }

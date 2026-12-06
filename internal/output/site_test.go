@@ -87,15 +87,16 @@ func TestReaderContentsManifest(t *testing.T) {
 		"subtitle": "A guide",
 		"author": "Author",
 		"chapters": [
-			{"title": "Basics"},
-			{
-				"title": "1. Getting started", "chapter": "part1/index.html",
-				"children": [
-					{"title": "1.1 Setup & tools", "chapter": "part1/setup.html"},
-					{"title": "1.2 First steps", "chapter": "part1/first.html"}
-				]
-			},
-			{"title": "2. Going further", "chapter": "further.html"}
+			{"title": "Basics", "children": [
+				{
+					"title": "1. Getting started", "chapter": "part1/index.html",
+					"children": [
+						{"title": "1.1 Setup & tools", "chapter": "part1/setup.html"},
+						{"title": "1.2 First steps", "chapter": "part1/first.html"}
+					]
+				},
+				{"title": "2. Going further", "chapter": "further.html"}
+			]}
 		]
 	}`
 	for _, tc := range []struct {
@@ -138,6 +139,39 @@ func TestReaderContentsManifest(t *testing.T) {
 				t.Errorf("reader contents = %s\nwant %s", data, expected)
 			}
 		})
+	}
+}
+
+// TestReaderContentsGroupsByFolder pins that a book with no group labels
+// whose chapters live in folders folds by folder in the desktop sidebar,
+// while chapters at the book root stay at the top level.
+func TestReaderContentsGroupsByFolder(t *testing.T) {
+	chapters := []SiteChapter{
+		{Title: "Intro", Filename: "intro.html", SourcePath: "intro.md"},
+		{Title: "A", Filename: "2023/a.html", SourcePath: "2023/a.md"},
+		{Title: "B", Filename: "2023/b.html", SourcePath: "2023/b.md"},
+		{Title: "C", Filename: "2024/c.html", SourcePath: "2024/c.md"},
+		{Title: "Outro", Filename: "outro.html", SourcePath: "outro.md"},
+	}
+	got, err := json.Marshal(readerContentsEntries(chapters, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"title":"Intro","chapter":"intro.html"},` +
+		`{"title":"2023","children":[{"title":"A","chapter":"2023/a.html"},{"title":"B","chapter":"2023/b.html"}]},` +
+		`{"title":"2024","children":[{"title":"C","chapter":"2024/c.html"}]},` +
+		`{"title":"Outro","chapter":"outro.html"}]`
+	if string(got) != want {
+		t.Errorf("reader contents = %s\nwant %s", got, want)
+	}
+
+	// One folder is not worth a group.
+	single := []SiteChapter{
+		{Title: "A", Filename: "docs/a.html", SourcePath: "docs/a.md"},
+		{Title: "B", Filename: "docs/b.html", SourcePath: "docs/b.md"},
+	}
+	if entries := readerContentsEntries(single, 0); len(entries) != 2 || len(entries[0].Children) != 0 {
+		t.Errorf("single-folder book grouped: %+v", entries)
 	}
 }
 

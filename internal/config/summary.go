@@ -18,8 +18,11 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // uriSchemePattern recognizes a link to a web page or other resource rather
@@ -64,6 +67,7 @@ func ParseSummary(path string) ([]ChapterDef, error) {
 	if err != nil {
 		return nil, err
 	}
+	resolveFolderChapters(filepath.Dir(path), chapters)
 
 	// Detect silent truncation from LimitReader: if we consumed exactly the
 	// limit, the file may have grown between Stat and Open (TOCTOU).
@@ -202,6 +206,7 @@ func parseSummaryItem(line string) (title, dest string, ok bool) {
 	if !ok {
 		return "", "", false
 	}
+	rest = cutLeadingIcon(rest)
 	text, rest, ok := cutLinkText(rest)
 	if !ok || strings.TrimSpace(text) == "" {
 		return "", "", false
@@ -234,6 +239,97 @@ func cutListMarker(line string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimLeft(line[i:], " \t"), true
+}
+
+// cutLeadingIcon drops an icon written before an entry's link, as in
+// "- 📁 [Post](2026/post/)". Only symbols and the joiners and variation
+// selectors that build emoji are dropped, so a prose line that merely
+// contains a link still does not count as an entry.
+func cutLeadingIcon(s string) string {
+	i := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsSymbol(r) && r != '\u200d' && !unicode.Is(unicode.Variation_Selector, r) {
+			break
+		}
+		i += size
+	}
+	if i == 0 {
+		return s
+	}
+	rest := strings.TrimLeft(s[i:], " \t")
+	if !strings.HasPrefix(rest, "[") {
+		return s
+	}
+	return rest
+}
+
+// resolveFolderChapters points an entry that links to a folder at the
+// chapter inside it: the folder's README.md or index.md, the Markdown file
+// named like the folder (less a leading number), or its only Markdown file. A folder with none of these is left for the build to
+// report. dir is the directory SUMMARY.md links are relative to.
+func resolveFolderChapters(dir string, chapters []ChapterDef) {
+	for i := range chapters {
+		if file := folderChapter(dir, chapters[i].File); file != "" {
+			chapters[i].File = file
+		}
+		resolveFolderChapters(dir, chapters[i].Sections)
+	}
+}
+
+func folderChapter(dir, file string) string {
+	if file == "" || strings.HasSuffix(strings.ToLower(file), ".md") || strings.HasSuffix(strings.ToLower(file), ".markdown") {
+		return ""
+	}
+	folder := filepath.Join(dir, filepath.FromSlash(file))
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		return ""
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return ""
+	}
+	var markdown []string
+	for _, entry := range entries {
+		name := entry.Name()
+		lower := strings.ToLower(name)
+		if entry.IsDir() || strings.HasPrefix(name, ".") ||
+			(!strings.HasSuffix(lower, ".md") && !strings.HasSuffix(lower, ".markdown")) {
+			continue
+		}
+		markdown = append(markdown, name)
+	}
+	pick := ""
+	for _, preferred := range []string{"readme.md", "index.md"} {
+		for _, name := range markdown {
+			if strings.ToLower(name) == preferred {
+				pick = name
+				break
+			}
+		}
+		if pick != "" {
+			break
+		}
+	}
+	if pick == "" {
+		// A folder holding a post and its translation names the post after
+		// itself: "07_Title/Title.md" beside "07_Title/Title_en.md".
+		folderName := strings.TrimLeft(filepath.Base(folder), "0123456789")
+		folderName = strings.TrimLeft(folderName, "_-. ")
+		for _, name := range markdown {
+			if strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), folderName) {
+				pick = name
+				break
+			}
+		}
+	}
+	if pick == "" && len(markdown) == 1 {
+		pick = markdown[0]
+	}
+	if pick == "" {
+		return ""
+	}
+	return path.Join(strings.TrimSuffix(filepath.ToSlash(file), "/"), pick)
 }
 
 // cutLinkText parses "[text]" at the start of s, allowing balanced brackets
