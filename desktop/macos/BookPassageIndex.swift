@@ -12,8 +12,11 @@ import NaturalLanguage
 struct BookPassageIndex: Sendable {
     /// One of several books searched together.
     struct Book: Hashable, Sendable {
+        /// The tab the book is open in.
         let id: UUID
         let title: String
+        /// The book's own file or folder, as the tab may open another book later.
+        var identity: String? = nil
     }
 
     struct Passage: Identifiable, Hashable, Sendable {
@@ -82,8 +85,12 @@ struct BookPassageIndex: Sendable {
         self.postings = postings
         self.lengths = lengths
         averageLength = lengths.isEmpty ? 1 : Double(lengths.reduce(0, +)) / Double(lengths.count)
+        // Enough text to tell the language; counting UTF-16 units keeps this quick on large books.
         var sample = ""
-        for passage in passages where sample.count < 20_000 { sample += passage.text + "\n" }
+        for passage in passages {
+            sample += passage.text + "\n"
+            if sample.utf16.count >= 20_000 { break }
+        }
         language = TextLanguage.dominant(in: sample)
         languages = language.map { [$0] } ?? []
     }
@@ -200,6 +207,8 @@ struct BookPassageIndex: Sendable {
         let i: Int?
         let h: String?
         let o: Int?
+        /// Where the heading's title ends; absent when the build could not find it in the page.
+        let e: Int?
     }
 
     /// Splits each page at its headings, and long sections at sentences.
@@ -207,7 +216,8 @@ struct BookPassageIndex: Sendable {
     private static func passages(from entries: [Entry]) throws -> [Passage] {
         var headings: [Int: [(start: Int, title: String, anchor: String)]] = [:]
         for entry in entries {
-            guard let page = entry.i, let anchor = entry.h, !anchor.isEmpty else { continue }
+            // A heading the build could not place would otherwise claim the start of its page.
+            guard let page = entry.i, let anchor = entry.h, !anchor.isEmpty, entry.e != nil else { continue }
             headings[page, default: []].append((entry.o ?? 0, entry.t, anchor))
         }
         var passages: [Passage] = []

@@ -2628,7 +2628,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                   let identity = other.documentIdentity?.standardizedFileURL.path, seen.insert(identity).inserted,
                   FileManager.default.fileExists(atPath: directory.appendingPathComponent("search-index.json").path)
             else { return nil }
-            return .init(id: other.id, title: other.localShareBookTitle, directory: directory)
+            return .init(id: other.id, title: other.localShareBookTitle, directory: directory, identity: identity)
         }
         .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
@@ -2636,6 +2636,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     /// Shows the tab with this book, or the split view it is in, and opens the passage there.
     private func revealPassage(_ match: BookPassageIndex.Match, inBook id: UUID) -> Bool {
         guard let book = scenes[id]?.workspace, book.canUseReader,
+              // The tab may have opened another book since the question was asked.
+              match.passage.book?.identity.map({ $0 == book.documentIdentity?.standardizedFileURL.path }) ?? true,
               let window = splitOwner(containing: id).flatMap({ scenes[$0.id]?.window }) ?? scenes[id]?.window
         else { return false }
         activate(window)

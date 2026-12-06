@@ -20,6 +20,8 @@ final class BookAssistant: ObservableObject {
         let id: UUID
         let title: String
         let directory: URL
+        /// The book's own file or folder, so a passage opens only in the book it came from.
+        var identity: String? = nil
     }
 
     struct Source: Identifiable, Sendable {
@@ -42,8 +44,13 @@ final class BookAssistant: ObservableObject {
         var sources: [Source] = []
         /// The numbers of the sources the answer cites, in order of first use.
         var cited: [Int] = []
-        /// Whether the reader stopped the answer partway, keeping what was written.
-        var wasStopped = false
+        /// The answer as the model wrote it so far, before tidying it for display.
+        var written = ""
+        /// Why the answer ended before it was finished, such as the reader
+        /// stopping it, when what was written so far is kept.
+        var endedEarly: String?
+        /// Whether the answer ended early from an error, so asking again may help.
+        var canRetry = false
 
         var citedSources: [Source] { cited.compactMap { number in sources.first { $0.number == number } } }
         var isFinished: Bool { state != .searching && state != .answering }
@@ -115,7 +122,7 @@ final class BookAssistant: ObservableObject {
         }
     }
 
-    func ask(_ text: String, scope: Scope = .book) {
+    func ask(_ text: String, scope: Scope = .book, replacing earlier: UUID? = nil) {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !isBusy, let directory else { return }
         refreshConfiguration()
@@ -139,10 +146,12 @@ final class BookAssistant: ObservableObject {
             } else {
                 scope = .book
             }
-            draft = ""
+            if earlier == nil { draft = "" }
         case .chapter:
             break
         }
+        // A question asked again takes its earlier answer's place, now that it can start.
+        if let earlier { turns.removeAll { $0.id == earlier } }
         // Earlier answers give a follow-up its meaning, such as "and the second one?".
         let history = turns.filter { $0.state == .answered }.suffix(3).map { (question: $0.question, answer: $0.answer) }
         let turn = Turn(question: question, scope: scope, state: .searching)
@@ -167,25 +176,31 @@ final class BookAssistant: ObservableObject {
         activeTurn = nil
         isBusy = false
         guard let last = turns.last, !last.isFinished else { return }
-        if last.state == .answering, !last.answer.isEmpty {
+        if last.state == .answering, !last.written.isEmpty {
             // What was written so far stays, as the reader may have stopped once it answered enough.
-            let (answer, cited) = Self.citations(in: last.answer, count: last.sources.count)
-            update(last.id) {
-                $0.answer = answer
-                $0.cited = cited
-                $0.wasStopped = true
-                $0.state = .answered
-            }
+            keepPartial(last.id, because: words("Stopped", "已停止"), canRetry: false)
         } else {
             turns.removeLast()
             if case .chapter = last.scope {} else if draft.isEmpty { draft = last.question }
         }
     }
 
+    /// Asks a question again in place of its answer, leaving what the reader is typing alone.
     func retry(_ turn: Turn) {
         guard !isBusy, turns.last?.id == turn.id else { return }
-        turns.removeLast()
-        ask(turn.question, scope: turn.scope)
+        ask(turn.question, scope: turn.scope, replacing: turn.id)
+    }
+
+    /// Keeps what was written of an answer that ended early, and why it ended.
+    private func keepPartial(_ id: UUID, because reason: String, canRetry: Bool) {
+        update(id) {
+            let (answer, cited) = Self.citations(in: Self.withoutOpenCitation($0.written), count: $0.sources.count)
+            $0.answer = answer
+            $0.cited = cited
+            $0.endedEarly = reason
+            $0.canRetry = canRetry
+            $0.state = .answered
+        }
     }
 
     private func answer(_ id: UUID, question: String, scope: Scope, history: [(question: String, answer: String)],
@@ -243,7 +258,13 @@ final class BookAssistant: ObservableObject {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            update(id) { $0.state = .failed(Self.message(for: error)) }
+            let message = Self.message(for: error)
+            if let turn = turns.first(where: { $0.id == id }), turn.state == .answering, !turn.written.isEmpty {
+                // The reader has been reading this answer; keep it, and say it stopped short.
+                keepPartial(id, because: message, canRetry: true)
+            } else {
+                update(id) { $0.state = .failed(message) }
+            }
         }
     }
 
@@ -251,6 +272,7 @@ final class BookAssistant: ObservableObject {
     private func showPartial(_ text: String, of id: UUID) {
         update(id) { turn in
             guard turn.state == .answering else { return }
+            turn.written = text
             turn.answer = Self.citations(in: Self.withoutOpenMarkup(text), count: turn.sources.count).0
         }
     }
@@ -262,14 +284,37 @@ final class BookAssistant: ObservableObject {
 
     /// Text still being written, without markup that has not closed yet, so
     /// "**" or "`" never shows as it is before its words turn bold or code.
+    /// Marks inside code, and "**" that opens no word, such as "2 ** 8", stay.
     static func withoutOpenMarkup(_ text: String) -> String {
-        var text = withoutOpenCitation(text)
-        // Half of a marker, such as the first "*" of "**".
-        while text.last == "*" || text.last == "`" { text.removeLast() }
-        for marker in ["**", "`"] where text.components(separatedBy: marker).count.isMultiple(of: 2) {
-            if let open = text.range(of: marker, options: .backwards) { text.removeSubrange(open) }
+        var characters = Array(withoutOpenCitation(text))
+        var marks: [Int] = []
+        var codeStart: Int?
+        var index = 0
+        while index < characters.count {
+            if characters[index] == "`" {
+                codeStart = codeStart == nil ? index : nil
+            } else if codeStart == nil, characters[index] == "*", index + 1 < characters.count, characters[index + 1] == "*" {
+                marks.append(index)
+                index += 2
+                continue
+            }
+            index += 1
         }
-        return text
+        // Remove from the end, so the places found above stay right.
+        if let codeStart {
+            characters.remove(at: codeStart)
+        } else if characters.last == "*", marks.last.map({ $0 + 2 }) != characters.count {
+            // Half of a "**" that opens or closes bold.
+            let before = characters.dropLast().last
+            if marks.count % 2 == 1 || before == nil || before!.isWhitespace { characters.removeLast() }
+        }
+        if marks.count % 2 == 1, let open = marks.last {
+            let after = open + 2
+            if after >= characters.count || !characters[after].isWhitespace {
+                characters.removeSubrange(open..<open + 2)
+            }
+        }
+        return String(characters)
     }
 
     private func update(_ id: UUID, _ change: (inout Turn) -> Void) {
@@ -294,8 +339,8 @@ final class BookAssistant: ObservableObject {
                 index = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 indexes[book.directory] = (date, index)
             }
-            parts.append((BookPassageIndex.Book(id: book.id, title: book.title), index))
-            key.append("\(book.id)|\(book.title)|\(book.directory.path)|\(date.timeIntervalSince1970)")
+            parts.append((BookPassageIndex.Book(id: book.id, title: book.title, identity: book.identity), index))
+            key.append("\(book.id)|\(book.title)|\(book.identity ?? "")|\(book.directory.path)|\(date.timeIntervalSince1970)")
         }
         // Books no longer searched needn't stay in memory.
         let used = Set(books.map(\.directory))
@@ -837,10 +882,17 @@ private struct BookAssistantTurnView: View {
     /// The sources and actions, once the answer is complete.
     @ViewBuilder
     private var finishedDetails: some View {
-        if turn.wasStopped {
-            Text(words("Stopped", "已停止"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        if let reason = turn.endedEarly {
+            HStack(spacing: 8) {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if turn.canRetry, isLast {
+                    Button(words("Try Again", "重试"), action: retry)
+                        .controlSize(.small)
+                }
+            }
         }
         let cited = turn.citedSources
         if !cited.isEmpty {

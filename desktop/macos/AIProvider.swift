@@ -269,8 +269,9 @@ struct AIConnection: Sendable {
                                  streaming: Bool,
                                  read: (URLSession.AsyncBytes, HTTPURLResponse) async throws -> T) async throws -> T {
         configuration.timeoutIntervalForRequest = request.timeoutInterval
-        // A streamed answer arrives bit by bit, so only a stall times it out.
-        configuration.timeoutIntervalForResource = streaming ? 300 : generation ? 90 : 20
+        // A streamed answer arrives bit by bit, and a slow local model can take many
+        // minutes, so a stall times it out; the long limit only ends a stream that never does.
+        configuration.timeoutIntervalForResource = streaming ? 3600 : generation ? 90 : 20
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
