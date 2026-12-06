@@ -1241,10 +1241,10 @@ private final class Workspace: ObservableObject {
 
     private var knowledgePreparation: Task<Void, Never>?
 
-    /// Whether the knowledge pages must follow a rebuild at once: a panel
-    /// shows them, or pages are being written from the book's text.
+    /// Whether the knowledge pages must follow a rebuild at once: a panel or
+    /// the Graph shows them, or pages are being written from the book's text.
     private var needsCurrentKnowledgePages: Bool {
-        showsSectionRelations || showsBookAssistant || bookWiki.isWriting
+        showsSectionRelations || showsBookAssistant || showsKnowledgeMap || bookWiki.isWriting
     }
 
     /// Prepares the book's knowledge in the background once the reader has
@@ -1541,6 +1541,7 @@ private final class Workspace: ObservableObject {
             NSApp.keyWindow?.makeFirstResponder(nil)
             hasOpenedKnowledgeMap = true
             showsKnowledgeMap = true
+            if let preview { await readKnowledgePages(for: preview) }
         }
     }
 
@@ -1588,15 +1589,21 @@ private final class Workspace: ObservableObject {
     /// Opens a passage the Graph's matrix lists, leaving the Graph for the reader.
     func openMatrixPassage(_ passage: BookPassageIndex.Passage) {
         guard let index = preview.flatMap(bookAssistant.preparedIndex(for:)) else { return }
+        openGraphPassage(index.match(for: passage))
+    }
+
+    /// Opens a passage the Graph's matrix or a knowledge page points at, leaving the Graph for the reader.
+    func openGraphPassage(_ match: BookPassageIndex.Match) {
+        let passage = match.passage
+        // The reader sits behind the Graph; come back to it to open the sentence itself.
+        if showsKnowledgeMap, !showsFileDocument, preview != nil, !previewNeedsRefresh { showsKnowledgeMap = false }
         guard canUseBookmarks, !previewNeedsRefresh else {
             // The reader isn't ready for a passage; open its section instead.
-            openKnowledgeMapSource(BookKnowledgeMap.Source(id: "\(passage.id)", chapter: passage.chapter,
-                                                           chapterTitle: passage.chapterTitle, anchor: passage.anchor,
-                                                           heading: passage.heading, excerpt: String(passage.text.prefix(280))))
+            openIndexedChapter(ReadingPosition(chapter: passage.chapter, anchor: passage.anchor, offset: passage.anchor == nil ? 0 : 1,
+                                               chapterTitle: passage.chapterTitle, sectionTitle: passage.heading))
             return
         }
-        if showsKnowledgeMap, !showsFileDocument { showsKnowledgeMap = false }
-        openBookPassage(index.match(for: passage))
+        openBookPassage(match)
     }
 
     func returnToPreviousReadingPosition() {
@@ -3714,13 +3721,17 @@ private struct WorkspaceView: View {
                 .overlay(alignment: .bottom) { bookmarkFeedbackView }
                 .workspaceTab(selected: !workspace.showsKnowledgeMap)
             if workspace.hasOpenedKnowledgeMap {
-                KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
-                                 openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
-                                 semanticAnalysis: workspace.graphSemanticAnalysis,
-                                 currentDocument: workspace.knowledgeMapCurrentDocument,
-                                 passages: workspace.knowledgeMapPassageSource,
-                                 openPassage: workspace.openMatrixPassage)
-                    .workspaceTab(selected: workspace.showsKnowledgeMap)
+                AIModelReader(assistant: workspace.bookAssistant) { model in
+                    KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
+                                     openSource: workspace.openKnowledgeMapSource, retry: workspace.retryKnowledgeMap,
+                                     semanticAnalysis: workspace.graphSemanticAnalysis,
+                                     currentDocument: workspace.knowledgeMapCurrentDocument,
+                                     passages: workspace.knowledgeMapPassageSource,
+                                     openPassage: workspace.openMatrixPassage,
+                                     wiki: workspace.bookWiki, model: model, writePages: workspace.writeKnowledgePages,
+                                     openMatch: workspace.openGraphPassage)
+                }
+                .workspaceTab(selected: workspace.showsKnowledgeMap)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -133,7 +133,11 @@ struct SectionRelationsPanel: View {
     let openHighlight: (ReaderNote) -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmsPages = false
+
+    private var currentChapter: String? {
+        guard case .ready(let found) = relations.state else { return nil }
+        return found.section.chapter
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -152,7 +156,9 @@ struct SectionRelationsPanel: View {
             Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if model != nil, wiki.chapterCount > 0 { pagesBar }
+            if model != nil, wiki.chapterCount > 0 {
+                KnowledgePagesStatus(wiki: wiki, model: model, current: currentChapter, writePages: writePages)
+            }
         }
         .frame(width: 280)
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -284,12 +290,7 @@ struct SectionRelationsPanel: View {
     private func aiHeader(_ title: String, help: String) -> some View {
         HStack(spacing: 5) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text("AI")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 4)
-                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.orange.opacity(0.6), style: StrokeStyle(lineWidth: 0.5, dash: [2, 1.5])))
-                .accessibilityLabel(words("Written by AI", "由 AI 写成"))
+            KnowledgeAIBadge()
             Spacer()
         }
         .padding(.horizontal, 8)
@@ -301,120 +302,6 @@ struct SectionRelationsPanel: View {
 
     private func openCitation(of statement: BookWiki.Statement) {
         if let match = statement.citations.lazy.compactMap(wiki.match(for:)).first { openPassage(match) }
-    }
-
-    /// A quiet line at the foot of the panel: what the pages need, or how far
-    /// writing them has got.
-    @ViewBuilder
-    private var pagesBar: some View {
-        let label: String? = {
-            if wiki.pending.isEmpty { return nil }
-            if wiki.wiki.isEmpty { return words("Write Knowledge Pages…", "写知识页…") }
-            let count = wiki.pending.count
-            if wiki.pending.allSatisfy({ wiki.wiki.hasPage(for: $0.chapter) }) {
-                return count == 1 ? words("1 chapter changed · Update…", "1 章有改动 · 更新…")
-                    : words("\(count) chapters changed · Update…", "\(count) 章有改动 · 更新…")
-            }
-            return count == 1 ? words("1 chapter left · Continue…", "还有 1 章 · 继续…")
-                : words("\(count) chapters left · Continue…", "还有 \(count) 章 · 继续…")
-        }()
-        if wiki.progress != nil || wiki.problem != nil || label != nil {
-            VStack(spacing: 0) {
-                Divider()
-                Group {
-                    if let progress = wiki.progress {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(words("Writing knowledge pages · \(progress.done + 1) of \(progress.total)",
-                                           "正在写知识页 · 第 \(progress.done + 1) 章，共 \(progress.total) 章"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                                Spacer()
-                                Button(words("Stop", "停止"), action: wiki.stop)
-                                    .buttonStyle(.borderless)
-                                    .font(.caption)
-                            }
-                            ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
-                                .controlSize(.small)
-                                .accessibilityLabel(words("Writing knowledge pages", "正在写知识页"))
-                        }
-                    } else if let problem = wiki.problem {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(problem).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                            if !wiki.unfinished.isEmpty {
-                                Button(words("Try Again", "重试")) { writePages(wiki.unfinished) }
-                                    .buttonStyle(.borderless)
-                                    .font(.caption)
-                            }
-                            Button { wiki.dismissProblem() } label: { Image(systemName: "xmark") }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
-                                .accessibilityLabel(words("Dismiss", "关闭"))
-                        }
-                    } else if let label {
-                        Button { confirmsPages = true } label: {
-                            Label(label, systemImage: "sparkles").font(.caption)
-                        }
-                        .buttonStyle(.borderless)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help(words("Have AI write a summary of each chapter and notes on its concepts, citing the book.",
-                                    "让 AI 为每章写摘要和概念笔记，并注明出处。"))
-                        .popover(isPresented: $confirmsPages, arrowEdge: .top) { confirmation }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-            }
-            .transition(.opacity)
-        }
-    }
-
-    private var confirmation: some View {
-        let all = wiki.pending
-        let current: BookWiki.Chapter? = {
-            guard case .ready(let found) = relations.state else { return nil }
-            return all.first { $0.chapter == found.section.chapter }
-        }()
-        func tokens(_ chapters: [BookWiki.Chapter]) -> String {
-            wiki.estimatedTokens(for: chapters).formatted(.number.notation(.compactName))
-        }
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(words("Write Knowledge Pages", "写知识页")).font(.headline)
-            Text(words("\(model ?? "") reads the text of the chapters and writes a short summary of each, with notes on the concepts it explains. Every sentence cites the passage it comes from. The pages stay on this Mac, outside the book, and the book isn’t changed.",
-                       "\(model ?? "") 会阅读这些章节的正文，为每章写一段摘要和概念笔记，每句话都注明出处。知识页只保存在这台 Mac 上、书的文件夹之外，不会改动书本身。"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 6) {
-                if let current, all.count > 1 {
-                    Button {
-                        confirmsPages = false
-                        writePages([current])
-                    } label: {
-                        Text(words("This Chapter · about \(tokens([current])) tokens", "仅本章 · 约 \(tokens([current])) token"))
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                Button {
-                    confirmsPages = false
-                    writePages(all)
-                } label: {
-                    Text(all.count == 1 ? words("Write · about \(tokens(all)) tokens", "开始 · 约 \(tokens(all)) token")
-                         : words("All \(all.count) Chapters · about \(tokens(all)) tokens",
-                                 "全部 \(all.count) 章 · 约 \(tokens(all)) token"))
-                        .frame(maxWidth: .infinity)
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-            .controlSize(.large)
-            Text(words("You can stop at any time; finished chapters are kept.", "可以随时停止，已写好的章节会保留。"))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(16)
-        .frame(width: 300)
     }
 
     private func message(_ text: String) -> some View {

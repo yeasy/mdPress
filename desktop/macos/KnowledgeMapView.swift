@@ -19,9 +19,20 @@ struct KnowledgeMapView: View {
     /// there is no single book to count in, as in a project.
     var passages: (() async -> BookPassageIndex?)? = nil
     var openPassage: (BookPassageIndex.Passage) -> Void = { _ in }
+    /// The book's AI-written knowledge pages.
+    @ObservedObject var wiki: BookWikiKeeper
+    /// The AI model that writes knowledge pages, if one is set up.
+    var model: String? = nil
+    var writePages: ([BookWiki.Chapter]) -> Void = { _ in }
+    /// Opens a passage a knowledge page cites, leaving the Graph for the reader.
+    var openMatch: (BookPassageIndex.Match) -> Void = { _ in }
 
-    private enum Mode: String { case graph, matrix }
+    private enum Mode: String { case graph, matrix, pages }
     @AppStorage("knowledgeMapMode") private var mode: Mode = .graph
+    @State private var page: KnowledgePageID?
+    /// A concept to focus once the Graph shows, asked for from a knowledge page.
+    @State private var graphFocus: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private final class Presentation: ObservableObject {
         @Published var preview: KnowledgeSemanticPreview.Context?
@@ -72,15 +83,24 @@ struct KnowledgeMapView: View {
                     }
                 }
                 Spacer()
-                if passages != nil, baseMap.map({ !$0.concepts.isEmpty }) == true {
+                let modes = availableModes
+                if modes.count > 1 {
                     Picker(words("View", "视图"), selection: $mode) {
                         Label(words("Graph", "关系图"), systemImage: "point.3.connected.trianglepath.dotted").tag(Mode.graph)
-                        Label(words("Matrix", "矩阵"), systemImage: "square.grid.3x3").tag(Mode.matrix)
+                        if modes.contains(.matrix) {
+                            Label(words("Matrix", "矩阵"), systemImage: "square.grid.3x3").tag(Mode.matrix)
+                        }
+                        if modes.contains(.pages) {
+                            Label(words("Pages", "知识页"), systemImage: "text.book.closed").tag(Mode.pages)
+                        }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .help(words("Show concepts as a graph, or against the chapters", "以关系图显示概念，或按章节列出"))
+                    .help(modes.contains(.pages)
+                          ? words("Show concepts as a graph or against the chapters, or read the knowledge pages",
+                                  "以关系图或按章节显示概念，或阅读知识页")
+                          : words("Show concepts as a graph, or against the chapters", "以关系图显示概念，或按章节列出"))
                 }
                 if let review, !review.entries.isEmpty {
                     let count = review.entries.count { $0.status == .suggested || $0.status == .needsReview }
@@ -105,7 +125,12 @@ struct KnowledgeMapView: View {
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
             Divider()
-            content
+            ZStack {
+                content
+                    .id(shownMode)
+                    .transition(.opacity)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: shownMode)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -145,6 +170,37 @@ struct KnowledgeMapView: View {
     private var baseMap: BookKnowledgeMap? {
         if case .ready(let map) = state { return map }
         return nil
+    }
+
+    private var availableModes: [Mode] {
+        var modes: [Mode] = [.graph]
+        if passages != nil, baseMap.map({ !$0.concepts.isEmpty }) == true { modes.append(.matrix) }
+        // Pages to read, or a model to write them.
+        if wiki.chapterCount > 0, !wiki.currentPages.isEmpty || model != nil { modes.append(.pages) }
+        return modes
+    }
+
+    private var shownMode: Mode { availableModes.contains(mode) ? mode : .graph }
+
+    /// The Graph's concepts by their names and aliases, as knowledge pages name them.
+    private var graphConcepts: [String: String] {
+        var concepts: [String: String] = [:]
+        for node in (review?.map ?? baseMap)?.concepts ?? [] where node.kind == .concept {
+            for name in [node.title] + node.aliases where concepts[BookWiki.folded(name)] == nil {
+                concepts[BookWiki.folded(name)] = node.id
+            }
+        }
+        return concepts
+    }
+
+    private func openPage(_ id: KnowledgePageID) {
+        page = id
+        mode = .pages
+    }
+
+    private func showInGraph(_ node: String) {
+        graphFocus = node
+        mode = .graph
     }
 
     private var review: KnowledgeReviewSnapshot? {
@@ -192,16 +248,30 @@ struct KnowledgeMapView: View {
 
     @ViewBuilder
     private var content: some View {
+        if shownMode == .pages {
+            KnowledgePagesView(wiki: wiki, model: model, selection: $page, tint: accent.tint(in: colorScheme),
+                               graphNode: { concept in graphConcepts[concept.id] }, showInGraph: showInGraph,
+                               open: openMatch, writePages: writePages)
+        } else {
+            mapContent
+        }
+    }
+
+    @ViewBuilder
+    private var mapContent: some View {
         switch state {
         case .loading:
             ProgressView(words("Mapping documents and concepts…", "正在整理文稿与概念…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .ready(let map) where !map.concepts.isEmpty && mode == .matrix && passages != nil:
+        case .ready(let map) where !map.concepts.isEmpty && shownMode == .matrix:
             ConceptMatrixHost(map: review?.map ?? map, tint: accent.tint(in: colorScheme), passages: passages, open: openPassage)
         case .ready(let map) where !map.concepts.isEmpty:
             KnowledgeMapExplorer(map: review?.map ?? map, tint: accent.tint(in: colorScheme),
                                  openSource: openSource, review: { showReview($0) },
-                                 merge: { presentation.merge = $0 }, separate: semanticAnalysis.separate)
+                                 merge: { presentation.merge = $0 }, separate: semanticAnalysis.separate,
+                                 conceptPages: Dictionary(wiki.concepts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                                 openStatement: { statement in if let match = wiki.match(for: statement) { openMatch(match) } },
+                                 openPage: { openPage(.concept($0)) }, focus: $graphFocus)
         case .ready:
             VStack(alignment: .center, spacing: 8) {
                 Text(words("No Markdown documents found", "未找到 Markdown 文稿"))
@@ -257,6 +327,12 @@ private struct KnowledgeMapExplorer: View {
     let review: (KnowledgeRelationship) -> Void
     let merge: (BookKnowledgeMap.Concept) -> Void
     let separate: (String) -> Void
+    /// The AI knowledge pages of concepts, by folded name.
+    let conceptPages: [String: BookWiki.ConceptPage]
+    let openStatement: (BookWiki.Statement) -> Void
+    let openPage: (String) -> Void
+    /// A node to focus, asked for from elsewhere; cleared once focused.
+    @Binding var focusRequest: String?
 
     private final class Selection: ObservableObject {
         @Published var query = ""
@@ -272,13 +348,19 @@ private struct KnowledgeMapExplorer: View {
 
     init(map: BookKnowledgeMap, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void,
          review: @escaping (KnowledgeRelationship) -> Void, merge: @escaping (BookKnowledgeMap.Concept) -> Void,
-         separate: @escaping (String) -> Void) {
+         separate: @escaping (String) -> Void, conceptPages: [String: BookWiki.ConceptPage] = [:],
+         openStatement: @escaping (BookWiki.Statement) -> Void = { _ in }, openPage: @escaping (String) -> Void = { _ in },
+         focus: Binding<String?> = .constant(nil)) {
         self.map = map
         self.tint = tint
         self.openSource = openSource
         self.review = review
         self.merge = merge
         self.separate = separate
+        self.conceptPages = conceptPages
+        self.openStatement = openStatement
+        self.openPage = openPage
+        _focusRequest = focus
         let defaultFilter: Filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
         _selection = StateObject(wrappedValue: Selection(filter: defaultFilter))
     }
@@ -354,6 +436,19 @@ private struct KnowledgeMapExplorer: View {
         .onChange(of: map.concepts.map(\.id)) { ids in
             if let focus = selection.focus, !ids.contains(focus) { select(nil) }
         }
+        .onAppear(perform: focusRequested)
+        .onChange(of: focusRequest) { _ in focusRequested() }
+    }
+
+    private func focusRequested() {
+        guard let id = focusRequest else { return }
+        focusRequest = nil
+        if nodesByID[id] != nil { select(id) }
+    }
+
+    /// The knowledge page of a concept, by its name or an alias.
+    private func conceptPage(for node: BookKnowledgeMap.Concept) -> BookWiki.ConceptPage? {
+        ([node.title] + node.aliases).lazy.compactMap { conceptPages[BookWiki.folded($0)] }.first
     }
 
     private func visibleConnections(for node: String) -> [BookKnowledgeMap.Edge] {
@@ -534,6 +629,9 @@ private struct KnowledgeMapExplorer: View {
                 Divider()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
+                        if node.kind == .concept, let page = conceptPage(for: node) {
+                            knowledgePage(page)
+                        }
                         if node.kind == .concept {
                             detailTitle(words("Sources", "原文出处"))
                             ForEach(node.sources) { source in
@@ -582,6 +680,36 @@ private struct KnowledgeMapExplorer: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// What the AI-written pages say about a concept, chapter by chapter.
+    private func knowledgePage(_ page: BookWiki.ConceptPage) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                detailTitle(words("Knowledge Page", "知识页"))
+                KnowledgeAIBadge()
+            }
+            .accessibilityElement(children: .combine)
+            ForEach(Array(page.entries.prefix(3).enumerated()), id: \.offset) { _, entry in
+                Button { openStatement(entry.note) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.chapterTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(entry.note.text).font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(7)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(KnowledgeStatementStyle())
+                .help(words("Go to the passage this comes from", "前往这句话的出处"))
+            }
+            Button(page.entries.count > 3 ? words("Open Knowledge Page (\(page.entries.count) chapters)", "打开知识页（\(page.entries.count) 章）")
+                   : words("Open Knowledge Page", "打开知识页")) { openPage(page.id) }
+                .buttonStyle(.link)
+                .font(.caption)
+                .padding(.horizontal, 7)
+        }
+        .padding(.bottom, 6)
     }
 
     private func detailTitle(_ title: String) -> some View {

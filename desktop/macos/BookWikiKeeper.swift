@@ -22,13 +22,16 @@ final class BookWikiKeeper: ObservableObject {
     @Published private(set) var progress: Progress?
     @Published private(set) var problem: String?
     @Published private(set) var concepts: [BookWiki.ConceptPage] = []
+    /// The pages that match their chapter's text as it is now, by chapter.
+    @Published private(set) var currentPages: [String: BookWiki.ChapterPage] = [:]
+    /// The book's chapters in reading order.
+    @Published private(set) var chapters: [BookWiki.Chapter] = []
     /// The chapters the reader last asked for, so trying again after a
     /// failure sends no more than they agreed to.
     private(set) var requested: Set<String> = []
 
     private(set) var directory: URL?
     private var root: URL?
-    private var chapters: [BookWiki.Chapter] = []
     private var resolver: BookWiki.Resolver?
     private var index: BookPassageIndex?
     private var guide: BookWiki.Guide?
@@ -64,17 +67,24 @@ final class BookWikiKeeper: ObservableObject {
     }
 
     /// The page for a chapter, unless its text has changed since it was written.
-    func page(for chapter: String) -> BookWiki.ChapterPage? {
-        guard let page = wiki.chapters[chapter], chapters.contains(where: { $0.chapter == chapter && $0.fingerprint == page.fingerprint })
-        else { return nil }
-        return page
-    }
+    func page(for chapter: String) -> BookWiki.ChapterPage? { currentPages[chapter] }
 
     func chapter(_ chapter: String) -> BookWiki.Chapter? { chapters.first { $0.chapter == chapter } }
 
     /// The current passage a citation points at, to open in the reader.
     func match(for citation: BookWiki.Citation) -> BookPassageIndex.Match? {
         guard let index, let passage = resolver?.passage(for: citation) else { return nil }
+        return index.match(for: passage)
+    }
+
+    /// The first passage a statement cites that can still be found.
+    func match(for statement: BookWiki.Statement) -> BookPassageIndex.Match? {
+        statement.citations.lazy.compactMap(match(for:)).first
+    }
+
+    /// Where a chapter begins, to open it in the reader.
+    func opening(of chapter: String) -> BookPassageIndex.Match? {
+        guard let index, let passage = self.chapter(chapter)?.passages.first else { return nil }
         return index.match(for: passage)
     }
 
@@ -172,7 +182,9 @@ final class BookWikiKeeper: ObservableObject {
         self.wiki = wiki
         guide = BookWiki.Guide(wiki: wiki)
         // Concepts from out-of-date pages could name what the chapter no longer says.
-        concepts = wiki.current(in: chapters).concepts(order: chapters.map(\.chapter))
+        let current = wiki.current(in: chapters)
+        currentPages = current.chapters
+        concepts = current.concepts(order: chapters.map(\.chapter))
         pending = wiki.pending(in: chapters)
         chapterCount = chapters.count
     }

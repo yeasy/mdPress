@@ -190,6 +190,24 @@ struct BookWikiWorkflows {
         try await snapshot(keeper: keeper, site: site, name: "wiki")
         stopping.dismissProblem()
         try await snapshot(keeper: stopping, site: rebuilt, name: "wiki-pending")
+
+        // The pages can be browsed by chapter and by concept, and searched.
+        let all = KnowledgePagesContents(chapters: keeper.chapters, pages: keeper.currentPages, concepts: keeper.concepts, query: "")
+        try require(all.chapters.map(\.id) == ["refs.html", "figures.html", "pdf.html"] && all.first == .chapter("refs.html"),
+                    "Pages open on the first chapter, listed in reading order: \(all.chapters.map(\.id))")
+        let printing = KnowledgePagesContents(chapters: keeper.chapters, pages: keeper.currentPages, concepts: keeper.concepts,
+                                              query: "page number")
+        try require(printing.chapters.map(\.id) == ["pdf.html"] && printing.concepts.map(\.name) == ["Page number"],
+                    "A search finds the pages that say it: \(printing.chapters.map(\.id)) \(printing.concepts.map(\.name))")
+        let titled = KnowledgePagesContents(chapters: stopping.chapters, pages: stopping.currentPages, concepts: stopping.concepts,
+                                            query: "PDF")
+        try require(titled.chapters.map(\.id) == ["pdf.html"] && titled.chapters[0].page == nil,
+                    "A chapter with no page yet is found by its title")
+        try require(keeper.opening(of: "pdf.html")?.passage.chapter == "pdf.html", "A page can open its chapter")
+        try require(keeper.match(for: pdf.summary[0])?.passage.chapter == "pdf.html", "A sentence opens the passage it cites")
+        try await snapshotPages(keeper: keeper, page: .chapter("pdf.html"), name: "pages-chapter")
+        try await snapshotPages(keeper: keeper, page: .concept(BookWiki.folded("Figure caption")), name: "pages-concept")
+        try await snapshotPages(keeper: stopping, page: .chapter("pdf.html"), name: "pages-missing")
         print("Book wiki workflows passed")
     }
 
@@ -209,6 +227,29 @@ struct BookWikiWorkflows {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(300))
             host.layoutSubtreeIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw Failure("No bitmap") }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            if let folder = ProcessInfo.processInfo.environment["MDPRESS_SNAPSHOT_DIR"],
+               let png = bitmap.representation(using: .png, properties: [:]) {
+                try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(appearance.rawValue).png"))
+            }
+        }
+    }
+
+    @MainActor
+    private static func snapshotPages(keeper: BookWikiKeeper, page: KnowledgePageID, name: String) async throws {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            var selection: KnowledgePageID? = page
+            let view = KnowledgePagesView(wiki: keeper, model: "Stand-in · model",
+                                          selection: Binding(get: { selection }, set: { selection = $0 }), tint: .accentColor,
+                                          graphNode: { _ in "concept" }, showInGraph: { _ in }, open: { _ in }, writePages: { _ in })
+            let host = NSHostingView(rootView: view.frame(width: 860, height: 520))
+            host.appearance = NSAppearance(named: appearance)
+            host.frame = NSRect(x: 0, y: 0, width: 860, height: 520)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            host.layoutSubtreeIfNeeded()
+            try require(selection == page, "The page asked for stays shown")
             guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw Failure("No bitmap") }
             host.cacheDisplay(in: host.bounds, to: bitmap)
             if let folder = ProcessInfo.processInfo.environment["MDPRESS_SNAPSHOT_DIR"],
