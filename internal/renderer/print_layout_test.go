@@ -135,3 +135,30 @@ func TestPrintTableCellsDoNotChopWords(t *testing.T) {
 		}
 	}
 }
+
+// TestPrintDiagramsFitOnePage: build-time Mermaid and PlantUML diagrams are
+// inline <svg>, not <img>, so the image height cap did not reach them. A tall
+// flowchart kept its natural height and was sliced across two pages, often
+// leaving only its last box on the second. Diagrams get the same cap as
+// images and are kept whole.
+func TestPrintDiagramsFitOnePage(t *testing.T) {
+	r, err := NewHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatalf("NewHTMLRenderer failed: %v", err)
+	}
+	css := r.buildPrintCSS()
+	imgCap := imagePrintCapMM(t, css)
+
+	for _, class := range []string{"mermaid-diagram", "plantuml-diagram"} {
+		svgRule := regexp.MustCompile(`(?s)[^{}]*\.` + class + ` svg[^{}]*\{([^}]*)\}`).FindStringSubmatch(css)
+		if svgRule == nil {
+			t.Errorf(".%s svg has no print height cap", class)
+		} else if m := regexp.MustCompile(`max-height:\s*([0-9.]+)mm`).FindStringSubmatch(svgRule[1]); m == nil || m[1] != imgCap {
+			t.Errorf(".%s svg print cap = %v, want %smm like images", class, m, imgCap)
+		}
+		boxRule := regexp.MustCompile(`(?s)[^{}]*\.` + class + `[,\s][^{}]*\{([^}]*)\}`).FindStringSubmatch(css)
+		if boxRule == nil || !strings.Contains(boxRule[1], "break-inside: avoid") {
+			t.Errorf(".%s is not kept on one page", class)
+		}
+	}
+}

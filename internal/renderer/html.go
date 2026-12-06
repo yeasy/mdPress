@@ -280,14 +280,24 @@ func (r *HTMLRenderer) buildPrintCSS() string {
 		margins.Left,
 		firstPageMargin)
 
+	// Build-time diagrams are inline <svg>, which the img rule does not reach:
+	// a tall flowchart was sliced across pages. Cap them the same way and keep
+	// them whole; the viewBox scales the drawing to the capped box.
+	capMM := printableImageHeightMM(pageSize, margins)
 	fmt.Fprintf(&css, `
 @media print {
   img {
     max-height: %.0fmm;
     object-fit: contain;
   }
+  .mermaid-diagram, .plantuml-diagram {
+    break-inside: avoid;
+  }
+  .mermaid-diagram svg, .plantuml-diagram svg {
+    max-height: %.0fmm;
+  }
 }
-`, printableImageHeightMM(pageSize, margins))
+`, capMM, capMM)
 
 	return css.String()
 }
