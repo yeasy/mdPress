@@ -401,6 +401,11 @@ func (g *Generator) checkTypstAvailable(ctx context.Context) error {
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, path, "--version")
 	if err := cmd.Run(); err != nil {
+		// A build canceled while the check runs kills it too; that is the
+		// cancellation, not a broken typst.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return fmt.Errorf("typst command found at %s but failed to run: %w", path, err)
 	}
 	return nil

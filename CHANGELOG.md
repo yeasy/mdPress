@@ -12,6 +12,10 @@ All notable changes to this project will be documented in this file. The format 
 - A file changed outside mdPress replaces the open version by itself when you have no unsaved changes, in the editor and while reading. If you have unsaved changes, mdPress asks whether to **Keep My Changes** or **Use the Version on Disk**, and you can compare the two first.
 - A chapter renamed or moved outside mdPress stays open under its new name, in the editor and while reading, instead of reporting a changed file or returning to the cover.
 
+### Fixed
+
+- Canceling a Typst build while mdPress checks the `typst` command now reports the cancellation, instead of "typst command found but failed to run: signal: killed".
+
 ## [0.17.14] - 2026-12-06
 
 ### Added
