@@ -37,6 +37,10 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "short_sha=${commit:0:12}" >> "$GITHUB_OUTPUT"
 
+      - name: Check the sources each check lists
+        timeout-minutes: 5
+        run: python3 scripts/check-macos-test-sources.py
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
