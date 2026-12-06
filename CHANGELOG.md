@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Site page titles tell same-named pages apart: a page whose title another page shares (every chapter's "本章小结") now carries its chapter's title, as in "本章小结 - 第一章：… - 发布工程指南", so browser tabs, history and link previews say which chapter it belongs to.
 - A PDF's contents no longer give chapter numbers to pages that are not chapters. The book's own root README (its title page, including a translated `README_en.md`), appendices, an epilogue, references, a change log, a contributing page and acknowledgments used to be numbered like chapters: a book that names its chapters "第一章" to "第十四章" printed "第一章 <book title>" above its real chapter one and "第十五章 附录" at the end, and a book whose chapters carry no numbers counted its change log and contributing page as chapters two and three, so every real chapter was off by three.
 
 ## [0.17.12] - 2026-12-06
