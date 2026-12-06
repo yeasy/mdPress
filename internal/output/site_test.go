@@ -173,6 +173,16 @@ func TestReaderContentsGroupsByFolder(t *testing.T) {
 	if entries := readerContentsEntries(single, 0); len(entries) != 2 || len(entries[0].Children) != 0 {
 		t.Errorf("single-folder book grouped: %+v", entries)
 	}
+
+	// A nested list keeps the shape its author gave it.
+	nested := []SiteChapter{
+		{Title: "Part 1", Filename: "part1/index.html", SourcePath: "part1/README.md",
+			Children: []SiteChapter{{Title: "1.1", Filename: "part1/a.html", SourcePath: "part1/a.md"}}},
+		{Title: "Part 2", Filename: "part2/index.html", SourcePath: "part2/README.md"},
+	}
+	if entries := readerContentsEntries(nested, 0); len(entries) != 2 || entries[0].Chapter != "part1/index.html" {
+		t.Errorf("nested book regrouped by folder: %+v", entries)
+	}
 }
 
 // TestSiteAccessibilityStringsAreLocalized pins that the accessibility layer —

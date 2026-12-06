@@ -12,6 +12,10 @@ struct FolderProjectView: View {
     let canCreateMarkdown: Bool
     var moveFile: ((FolderProjectItem) -> Void)? = nil
     var showsProjectName = true
+    /// Shows the menu of the books open in this window's tabs.
+    var switchBook: (() -> Void)? = nil
+    /// Keeps a file open in a tab of its own rather than the preview tab.
+    var keepFile: ((FolderProjectItem) -> Void)? = nil
 
     @ObservedObject var state: SidebarState
 
@@ -49,18 +53,36 @@ struct FolderProjectView: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            Text(projectName)
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(projectName)
-                .accessibilityAddTraits(.isHeader)
+            if let switchBook {
+                Button(action: switchBook) {
+                    HStack(spacing: 4) {
+                        projectTitle
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(words("Switch Book", "切换书本"))
+            } else {
+                projectTitle
+            }
             Spacer(minLength: 0)
             fileActions
         }
         .padding(.leading, 14)
         .padding(.trailing, 9)
         .padding(.top, 9)
+    }
+
+    private var projectTitle: some View {
+        Text(projectName)
+            .font(.callout.weight(.semibold))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(projectName)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var fileActions: some View {
@@ -245,10 +267,17 @@ struct FolderProjectView: View {
             .foregroundStyle(.primary)
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { keepFile?(item) })
         .help(item.relativePath)
         .accessibilityAddTraits(active ? .isSelected : [])
         .id(item.id)
         .contextMenu {
+            if let keepFile {
+                Button(words("Open in New Tab", "在新标签中打开")) {
+                    keepFile(item)
+                    openFile(item, match?.hit)
+                }
+            }
             if item.kind == .markdown, let moveFile {
                 Button(words("Move or Rename…", "移动或重命名…")) { moveFile(item) }
             }

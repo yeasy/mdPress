@@ -6,6 +6,19 @@ struct BookContents: Sendable {
     let author: String?
     let chapters: [SidebarChapter]
 
+    /// The title the contents give a chapter, if they list it.
+    func title(ofChapter chapter: String) -> String? {
+        if chapter == "index.html" { return title.isEmpty ? nil : title }
+        func find(_ chapters: [SidebarChapter]) -> String? {
+            for item in chapters {
+                if item.position?.chapter == chapter { return item.title }
+                if let title = find(item.children) { return title }
+            }
+            return nil
+        }
+        return find(chapters)
+    }
+
     static func load(from directory: URL) -> Self? {
         let limit = 32 * 1024 * 1024
         let url = directory.appendingPathComponent("reader-contents.json")

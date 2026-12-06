@@ -31,6 +31,10 @@ struct ProjectSidebar: View {
     let bookSubtitle: String?
     let bookAuthor: String?
     let openChapter: (ReadingPosition) -> Void
+    /// Shows the menu of the books open in this window's tabs.
+    var switchBook: (() -> Void)? = nil
+    /// Keeps a chapter open in a tab of its own rather than the preview tab.
+    var keepChapter: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,18 +74,34 @@ struct ProjectSidebar: View {
 
     private func bookHeader(_ title: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Button {
-                openChapter(ReadingPosition(chapter: "index.html", chapterTitle: title))
-            } label: {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(3)
+            if let switchBook {
+                Button(action: switchBook) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(3)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(words("Switch Book", "切换书本"))
+            } else {
+                Button {
+                    openChapter(ReadingPosition(chapter: "index.html", chapterTitle: title))
+                } label: {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(3)
+                }
+                .buttonStyle(.plain)
+                .help(words("Open the start of the book", "打开图书首页"))
+                .accessibilityHint(words("Opens the start of the book", "打开图书首页"))
+                .disabled(isLoadingContents)
             }
-            .buttonStyle(.plain)
-            .help(words("Open the start of the book", "打开图书首页"))
-            .accessibilityHint(words("Opens the start of the book", "打开图书首页"))
-            .disabled(isLoadingContents)
             if let bookSubtitle { Text(bookSubtitle).font(.subheadline).lineLimit(2) }
             if let bookAuthor { Text(bookAuthor).font(.caption).lineLimit(2) }
         }
@@ -103,7 +123,7 @@ struct ProjectSidebar: View {
                 .foregroundStyle(.secondary)
                 .padding(14)
         } else {
-            BookContentsView(chapters: contents, selectedChapter: selectedChapter, open: openChapter)
+            BookContentsView(chapters: contents, selectedChapter: selectedChapter, open: openChapter, keep: keepChapter)
         }
     }
 }
@@ -112,6 +132,7 @@ private struct BookContentsView: View {
     let chapters: [SidebarChapter]
     let selectedChapter: String?
     let open: (ReadingPosition) -> Void
+    let keep: ((String) -> Void)?
     @StateObject private var expansion = Expansion()
 
     private final class Expansion: ObservableObject {
@@ -186,6 +207,15 @@ private struct BookContentsView: View {
                     chapterTitle(chapter.title, selected: selected)
                         .contentShape(Rectangle())
                 }
+                .simultaneousGesture(TapGesture(count: 2).onEnded { keep?(position.chapter) })
+                .contextMenu {
+                    if let keep {
+                        Button(words("Open in New Tab", "在新标签中打开")) {
+                            keep(position.chapter)
+                            open(position)
+                        }
+                    }
+                }
                 .accessibilityAddTraits(selected ? .isSelected : [])
             } else if !chapter.children.isEmpty {
                 // A group label (a part, or a folder of chapters) folds and
@@ -218,7 +248,7 @@ private struct BookContentsView: View {
                 .lineLimit(2)
             Spacer(minLength: 4)
             // Labels such as "2024 (3 篇)" already carry their count.
-            if !title.contains(String(count)) {
+            if title.range(of: "(^|[^0-9A-Za-z])\(count)([^0-9A-Za-z]|$)", options: .regularExpression) == nil {
                 Text(count, format: .number)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.tertiary)

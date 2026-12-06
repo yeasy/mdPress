@@ -9,6 +9,16 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - Drag folders and files from Finder into any macOS reader window to open them, anywhere in the window. The window shows where a drop will land. A drop opens in a new tab, or in an empty tab. A file from a project that is already open opens in that project. Hold ⌥ to replace the current tab's document. Files mdPress can't read are refused while you drag. Dropping onto a page used to do nothing.
+- Open several documents of a book at once in the macOS reader: each gets a tab above the page, as in a code editor. A single click in the sidebar shows a document in a preview tab that the next click reuses; double-clicking, editing, or **Open in New Tab** keeps it. Close, reorder, and reopen tabs (⇧⌘T), and move between them with ⌥⌘→ and ⌥⌘←. Turn off **Single Click Opens a Preview Tab** from a tab's menu to give every document its own tab.
+
+### Changed
+
+- Switch between the books open in a macOS window from the book's name at the top of the sidebar, or **Open Books** in the toolbar, instead of the row of window tabs, which took a full row and stretched every book across it. **Show Tab Bar** in the same menu brings the row back.
+- The macOS sidebar folds a book's parts: chapters under a SUMMARY.md heading sit inside it, and a flat book whose chapters live in folders is grouped by folder.
+
+### Fixed
+
+- SUMMARY.md entries written with an icon before the link (`- 📁 [Post](2026/post/)`) or linking to a folder were left out of the book without a warning. A folder entry now opens the folder's README, index, the Markdown file named like the folder, or its only Markdown file.
 
 ## [0.17.13] - 2026-12-06
 

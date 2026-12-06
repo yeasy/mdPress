@@ -1,0 +1,359 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// One document of a book open in its own tab above the reader: a chapter of
+/// the built book, a project file, or both when the file is a chapter.
+struct ReaderPage: Identifiable, Equatable {
+    /// The project file when there is one, otherwise the book chapter.
+    let id: String
+    var title: String
+    var source: String?
+    var position: ReadingPosition?
+    /// Set while the page is edited, so browsing never replaces it.
+    var keepsOpen = false
+    fileprivate(set) var isPreview = false
+
+    init(id: String, title: String, source: String? = nil, position: ReadingPosition? = nil, keepsOpen: Bool = false) {
+        self.id = id
+        self.title = title
+        self.source = source
+        self.position = position
+        self.keepsOpen = keepsOpen
+    }
+
+    fileprivate func matches(_ key: String) -> Bool { id == key || source == key || position?.chapter == key }
+}
+
+/// The documents a book has open, as in an editor: a single click shows a
+/// document in the preview tab, which the next single click reuses; editing
+/// it or double-clicking keeps it open in a tab of its own.
+@MainActor
+final class ReaderPageTabs: ObservableObject {
+    /// Whether a single click opens a preview tab (the default) rather than
+    /// a tab of its own.
+    static let previewPreference = "reader.opensPreviewTabs"
+    private static let limit = 24
+
+    @Published private(set) var pages: [ReaderPage] = []
+    @Published private(set) var activeID: String?
+    private var project: URL?
+    private var closed: [ReaderPage] = []
+    private var pendingKeep: String?
+
+    static var opensPreviewTabs: Bool {
+        UserDefaults.standard.object(forKey: previewPreference) as? Bool ?? true
+    }
+
+    var canReopenClosed: Bool { !closed.isEmpty }
+
+    /// Records the document the book now shows.
+    func show(_ page: ReaderPage, in project: URL?) {
+        if project != self.project {
+            self.project = project
+            pages = []
+            closed = []
+            pendingKeep = nil
+        }
+        let preview = Self.opensPreviewTabs
+        var keep = page.keepsOpen || !preview
+        var replacesPreview = !keep
+        if let pendingKeep, page.matches(pendingKeep) {
+            // A double click opens the document in the preview tab's place
+            // and keeps it there, as the preview tab would have become.
+            keep = true
+            replacesPreview = true
+            self.pendingKeep = nil
+        }
+        if let index = pages.firstIndex(where: { $0.id == page.id }) {
+            pages[index].title = page.title
+            pages[index].source = page.source ?? pages[index].source
+            pages[index].position = page.position ?? pages[index].position
+            if keep { pages[index].isPreview = false }
+        } else {
+            var page = page
+            page.isPreview = !keep
+            if replacesPreview, let index = pages.firstIndex(where: \.isPreview) {
+                pages[index] = page
+            } else if let active = activeID, let index = pages.firstIndex(where: { $0.id == active }) {
+                pages.insert(page, at: index + 1)
+            } else {
+                pages.append(page)
+            }
+            trim()
+        }
+        activeID = page.id
+    }
+
+    /// Keeps a document open, or the one opening for this file or chapter.
+    func keep(_ key: String) {
+        if let index = pages.firstIndex(where: { $0.matches(key) }) {
+            pages[index].isPreview = false
+        } else {
+            pendingKeep = key
+        }
+    }
+
+    /// Closes a tab and returns the page to show instead when it was the
+    /// one on screen. The last tab stays: the reader always shows something.
+    func close(_ id: String) -> ReaderPage? {
+        guard pages.count > 1, let index = pages.firstIndex(where: { $0.id == id }) else { return nil }
+        let page = pages.remove(at: index)
+        remember(page)
+        guard page.id == activeID else { return nil }
+        return pages[min(index, pages.count - 1)]
+    }
+
+    /// Closes every tab but this one and returns it when it is not the one on screen.
+    func closeOthers(than id: String) -> ReaderPage? {
+        guard let page = pages.first(where: { $0.id == id }) else { return nil }
+        for other in pages where other.id != id { remember(other) }
+        pages = [page]
+        return page.id == activeID ? nil : page
+    }
+
+    func closeTabs(after id: String) -> ReaderPage? {
+        guard let index = pages.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = pages[(index + 1)...]
+        removed.forEach(remember)
+        let activeClosed = removed.contains { $0.id == activeID }
+        pages.removeSubrange((index + 1)...)
+        return activeClosed ? pages[index] : nil
+    }
+
+    func reopenClosed() -> ReaderPage? {
+        guard var page = closed.popLast() else { return nil }
+        page.isPreview = false
+        pendingKeep = page.id
+        return page
+    }
+
+    func move(_ id: String, before target: String) {
+        guard id != target, let from = pages.firstIndex(where: { $0.id == id }) else { return }
+        let page = pages.remove(at: from)
+        let to = pages.firstIndex(where: { $0.id == target }) ?? pages.count
+        pages.insert(page, at: to)
+    }
+
+    func neighbor(of id: String?, offset: Int) -> ReaderPage? {
+        guard pages.count > 1, let id, let index = pages.firstIndex(where: { $0.id == id }) else { return nil }
+        return pages[(index + offset + pages.count) % pages.count]
+    }
+
+    private func remember(_ page: ReaderPage) {
+        closed.removeAll { $0.id == page.id }
+        closed.append(page)
+        if closed.count > Self.limit { closed.removeFirst() }
+    }
+
+    private func trim() {
+        while pages.count > Self.limit, let index = pages.firstIndex(where: { $0.id != activeID }) {
+            remember(pages.remove(at: index))
+        }
+    }
+}
+
+/// The tabs of the documents a book has open, above the reader.
+struct ReaderPageTabBar: View {
+    @ObservedObject var tabs: ReaderPageTabs
+    let open: (ReaderPage) -> Void
+    @AppStorage(ReaderPageTabs.previewPreference) private var opensPreviewTabs = true
+    @State private var hovered: String?
+
+    static let height: CGFloat = 32
+
+    var body: some View {
+        if !tabs.pages.isEmpty { bar }
+    }
+
+    private var bar: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(tabs.pages) { page in
+                        tab(page)
+                            .id(page.id)
+                        Divider().frame(height: 16)
+                    }
+                }
+                .frame(height: Self.height)
+            }
+            .onChange(of: tabs.activeID) { id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
+        }
+        .frame(height: Self.height)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(words("Open Documents", "打开的文档"))
+    }
+
+    private func tab(_ page: ReaderPage) -> some View {
+        let active = page.id == tabs.activeID
+        let showsClose = tabs.pages.count > 1 && (active || hovered == page.id)
+        return HStack(spacing: 4) {
+            Text(page.title)
+                .font(.callout.weight(active ? .medium : .regular))
+                .italic(page.isPreview)
+                .foregroundStyle(active ? .primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button {
+                if let next = tabs.close(page.id) { open(next) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .opacity(showsClose ? 1 : 0)
+            .disabled(!showsClose)
+            .help(words("Close Tab", "关闭标签"))
+            .accessibilityLabel(words("Close \(page.title)", "关闭\(page.title)"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(minWidth: 96, maxWidth: 220, maxHeight: .infinity)
+        .background {
+            if active {
+                Rectangle().fill(Color(nsColor: .textBackgroundColor))
+                    .overlay(alignment: .top) { Rectangle().fill(.tint).frame(height: 2) }
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hovered = page.id } else if hovered == page.id { hovered = nil }
+        }
+        // The double click must not hold back the single click that switches tabs.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { tabs.keep(page.id) })
+        .onTapGesture { if !active { open(page) } }
+        .onDrag { NSItemProvider(object: page.id as NSString) }
+        .onDrop(of: [.plainText], delegate: TabDrop(tabs: tabs, target: page.id))
+        .help(page.source ?? page.title)
+        .contextMenu { menu(for: page) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: words("Close", "关闭")) { if let next = tabs.close(page.id) { open(next) } }
+    }
+
+    @ViewBuilder
+    private func menu(for page: ReaderPage) -> some View {
+        if page.isPreview {
+            Button(words("Keep Open", "保持打开")) { tabs.keep(page.id) }
+        }
+        Button(words("Close Tab", "关闭标签")) { if let next = tabs.close(page.id) { open(next) } }
+            .disabled(tabs.pages.count < 2)
+        Button(words("Close Other Tabs", "关闭其他标签")) { if let next = tabs.closeOthers(than: page.id) { open(next) } }
+            .disabled(tabs.pages.count < 2)
+        Button(words("Close Tabs to the Right", "关闭右侧标签")) { if let next = tabs.closeTabs(after: page.id) { open(next) } }
+            .disabled(tabs.pages.last?.id == page.id)
+        Divider()
+        Toggle(words("Single Click Opens a Preview Tab", "单击以预览标签打开"), isOn: $opensPreviewTabs)
+    }
+
+    private struct TabDrop: DropDelegate {
+        let tabs: ReaderPageTabs
+        let target: String
+
+        func performDrop(info: DropInfo) -> Bool {
+            guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+            _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                guard let id = object as? String else { return }
+                Task { @MainActor in withAnimation(.easeOut(duration: 0.15)) { tabs.move(id, before: target) } }
+            }
+            return true
+        }
+    }
+}
+
+/// Switches between the books open in a window's tabs from a menu, so the
+/// window needs no row of tabs of its own.
+@MainActor
+enum ReaderBookSwitcher {
+    /// Whether the native row of window tabs shows. Off by default: the
+    /// sidebar and toolbar menus switch books instead.
+    static let tabBarPreference = "reader.showsBookTabBar"
+
+    static var showsTabBar: Bool { UserDefaults.standard.bool(forKey: tabBarPreference) }
+
+    /// The tab actions for this window — new tab, duplicate, open side by
+    /// side — that the native tab row's menu offers.
+    static var tabItems: ((NSWindow) -> [NSMenuItem])?
+
+    /// Shows or hides the native tab row to match the preference. AppKit
+    /// keeps the row on screen whenever a window holds two tabs or more, and
+    /// stretches every tab across it; the row is the window's bottom title
+    /// bar accessory, which collapses when hidden and stays collapsed as
+    /// tabs come and go. mdPress adds no accessory of its own there.
+    static func applyTabBarPreference(to windows: [NSWindow]) {
+        let hidden = !showsTabBar
+        for window in windows {
+            for accessory in window.titlebarAccessoryViewControllers
+            where accessory.layoutAttribute == .bottom && accessory.isHidden != hidden {
+                accessory.isHidden = hidden
+            }
+        }
+    }
+
+    /// Whether this window shows the native tab row.
+    static func showsTabBar(in window: NSWindow) -> Bool {
+        guard (window.tabbedWindows?.count ?? 0) > 1 else { return false }
+        return window.titlebarAccessoryViewControllers.contains { $0.layoutAttribute == .bottom && !$0.isHidden }
+    }
+
+    /// The menu of the books open beside this window, at the mouse.
+    static func showMenu(extra: [NSMenuItem] = [], openOther: (() -> Void)?) {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow, let view = window.contentView else { return }
+        let menu = NSMenu()
+        let books = window.tabbedWindows ?? [window]
+        for book in books {
+            let tabTitle = book.tab.title ?? ""
+            let title = tabTitle.isEmpty ? book.title : tabTitle
+            let item = action(title.isEmpty ? words("Untitled", "未命名") : title) {
+                book.tabGroup?.selectedWindow = book
+                book.makeKeyAndOrderFront(nil)
+            }
+            item.state = book === window ? .on : .off
+            menu.addItem(item)
+        }
+        if !extra.isEmpty {
+            menu.addItem(.separator())
+            extra.forEach(menu.addItem)
+        }
+        menu.addItem(.separator())
+        if let openOther { menu.addItem(action(words("Open…", "打开…"), run: openOther)) }
+        tabItems?(window).forEach(menu.addItem)
+        if books.count > 1 {
+            menu.addItem(action(words("Show All Tabs", "显示所有标签页")) { window.toggleTabOverview(nil) })
+        }
+        let bar = action(words("Show Tab Bar", "显示标签栏")) {
+            UserDefaults.standard.set(!showsTabBar, forKey: tabBarPreference)
+            applyTabBarPreference(to: window.tabbedWindows ?? [window])
+        }
+        bar.state = showsTabBar ? .on : .off
+        menu.addItem(bar)
+        let point = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    static func action(_ title: String, run: @escaping () -> Void) -> NSMenuItem {
+        let handler = Handler(run)
+        let item = NSMenuItem(title: title, action: #selector(Handler.runAction), keyEquivalent: "")
+        item.target = handler
+        item.representedObject = handler
+        return item
+    }
+
+    private final class Handler: NSObject {
+        let run: () -> Void
+
+        init(_ run: @escaping () -> Void) { self.run = run }
+
+        @objc func runAction() { run() }
+    }
+}

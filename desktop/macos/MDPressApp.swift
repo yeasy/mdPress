@@ -220,7 +220,10 @@ private final class Workspace: ObservableObject {
     let split = ReaderSplitPresentation()
     let fileDrop = ReaderFileDropState()
     weak var documentDock: ReaderDocumentDock?
+    let pageTabs = ReaderPageTabs()
     @Published var showsWindowTabs = false
+    /// How many books the window's tabs hold, this one included.
+    @Published var windowTabCount = 1
     @Published private(set) var untitledMarkdown: UntitledMarkdown?
     @Published private var isSavingUntitledMarkdown = false
     private weak var window: NSWindow?
@@ -2393,6 +2396,44 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    /// The document this book shows, for its tab above the reader.
+    var currentPage: ReaderPage? {
+        guard !showsKnowledgeMap, !isUsingSample, untitledMarkdown == nil else { return nil }
+        if showsFileDocument {
+            guard let folder, let item = folder.selected, item.kind != .folder else { return nil }
+            let path = item.relativePath
+            let position = bookChapters[path]
+            let title = position.flatMap { bookContents?.title(ofChapter: $0.chapter) } ?? item.name
+            let edited = folder.isChapterDirty(path) || folder.showsMarkdownSource
+            return ReaderPage(id: path, title: title, source: path, position: position, keepsOpen: edited)
+        }
+        guard preview != nil, let chapter = readingChapter else { return nil }
+        let source = readingSource ?? bookSources[chapter]
+        let title = bookContents?.title(ofChapter: chapter)
+            ?? source.map { ($0 as NSString).lastPathComponent } ?? chapter
+        let position = bookChapters[source ?? ""] ?? ReadingPosition(chapter: chapter, chapterTitle: title)
+        return ReaderPage(id: source ?? chapter, title: title, source: source, position: position,
+                          keepsOpen: readerActions.inlineEditStatus.isActive)
+    }
+
+    /// Shows a document from its tab above the reader.
+    func openPage(_ page: ReaderPage) {
+        guard canSwitchProjectViews else { return }
+        if let source = page.source, let item = folder?.snapshot?.item(at: source) {
+            openProjectFile(item)
+        } else if let position = page.position {
+            openSidebarChapter(position)
+        }
+    }
+
+    func showAdjacentPage(_ offset: Int) {
+        if let page = pageTabs.neighbor(of: pageTabs.activeID, offset: offset) { openPage(page) }
+    }
+
+    func reopenClosedPage() {
+        if let page = pageTabs.reopenClosed() { openPage(page) }
+    }
+
     func editReadingText(_ target: ReaderEditTarget) {
         guard canUseReader, canToggleMarkdownMode, !isUsingSample, let folder,
               let item = folder.snapshot?.item(at: target.source), item.kind == .markdown else { return }
@@ -2963,6 +3004,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             openDraft: { [weak self] window in self?.newTab(from: window, opensDraft: true) ?? false },
             makeItems: { [weak self] window, tab in self?.tabMenuItems(in: window, for: tab) ?? [] }
         )
+        // The book switcher offers what the tab row's menu does while that row is hidden.
+        ReaderBookSwitcher.tabItems = { [weak self] window in self?.tabMenuItems(in: window, for: window) ?? [] }
         splitFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             self?.focusSplitPane(for: event)
             return event
@@ -3003,9 +3046,14 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncTabVisibility() {
+        // Books switch from the sidebar or toolbar menu unless the native
+        // tab row was asked for.
+        ReaderBookSwitcher.applyTabBarPreference(to: scenes.values.compactMap(\.window))
         for scene in scenes.values {
             guard let workspace = scene.workspace, let window = scene.window else { continue }
-            let visible = (window.tabbedWindows?.count ?? 0) > 1
+            let count = max(1, window.tabbedWindows?.count ?? 1)
+            if workspace.windowTabCount != count { workspace.windowTabCount = count }
+            let visible = ReaderBookSwitcher.showsTabBar(in: window)
             if workspace.showsWindowTabs != visible { workspace.showsWindowTabs = visible }
         }
     }
@@ -3723,7 +3771,8 @@ private struct ReaderWindowLayout<Document: View>: View {
                               isLoadingContents: workspace.isLoadingBookContents || workspace.folder?.isOpeningBook == true,
                               contentsIssue: workspace.folder?.issue,
                               bookTitle: contents?.title, bookSubtitle: contents?.subtitle, bookAuthor: contents?.author,
-                              openChapter: workspace.openSidebarChapter)
+                              openChapter: workspace.openSidebarChapter, switchBook: switchBook,
+                              keepChapter: { [pageTabs = workspace.pageTabs] in pageTabs.keep($0) })
     }
 
     private func projectFilesSidebar(_ folder: FolderSession) -> FolderProjectView {
@@ -3733,7 +3782,25 @@ private struct ReaderWindowLayout<Document: View>: View {
                           openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
                           canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
                           moveFile: moveProjectFile, showsProjectName: workspace.bookContents == nil,
+                          switchBook: switchBook,
+                          keepFile: { [pageTabs = workspace.pageTabs] in pageTabs.keep($0.relativePath) },
                           state: workspace.projectSidebarState)
+    }
+
+    /// The menu of the books open in this window's tabs, which stand in for
+    /// the native tab row.
+    private func switchBook() {
+        var extra: [NSMenuItem] = []
+        if workspace.hasBookView, workspace.bookContents != nil {
+            let title = workspace.bookContents?.title ?? ""
+            extra.append(ReaderBookSwitcher.action(words("Go to Book Start", "回到图书首页")) { [weak workspace] in
+                workspace?.openSidebarChapter(ReadingPosition(chapter: "index.html", chapterTitle: title))
+            })
+        }
+        let current: Workspace = workspace
+        var openOther: (() -> Void)?
+        if current.canChooseBook { openOther = { [weak current] in current?.chooseManuscript() } }
+        ReaderBookSwitcher.showMenu(extra: extra, openOther: openOther)
     }
 
     private var moveProjectFile: ((FolderProjectItem) -> Void)? {
@@ -3806,6 +3873,12 @@ private struct ReaderWindowLayout<Document: View>: View {
             buttons.append(.init(id: .exitSplit, title: words("Exit Split View", "退出并排"),
                                  symbol: "rectangle.split.2x1", action: exitSplit))
         }
+        // Without the native tab row or a project sidebar, the toolbar is
+        // where the other open books are.
+        if workspace.windowTabCount > 1, !workspace.showsWindowTabs, !workspace.projectSidebarVisible {
+            buttons.insert(.init(id: .books, title: words("Open Books", "已打开的书"), symbol: "books.vertical",
+                                 help: words("Switch Book", "切换书本"), action: switchBook), at: 0)
+        }
         return ReaderToolbar(controls: buttons, showsTitle: !workspace.showsWindowTabs &&
                              (workspace.untitledMarkdown != nil || workspace.standalone != nil || workspace.epub != nil))
     }
@@ -3820,10 +3893,16 @@ private struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
+                ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage)
+            }
             if let change = workspace.externalSourceChange {
                 sourceChangeBanner(change)
             }
             documentPane
+                .onChange(of: workspace.currentPage) { page in
+                    if let page { workspace.pageTabs.show(page, in: workspace.manuscript) }
+                }
             if let tool = workspace.publishReturn {
                 Divider()
                 Button(words("Return to \(tool.title)", "返回\(tool.title)")) { workspace.showPublishTool(tool) }
@@ -4743,6 +4822,18 @@ private struct ReaderCommands: Commands {
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
                 .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)
+
+            Button(words("Next Document Tab", "下一个文档标签")) { workspace.showAdjacentPage(1) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .disabled(menuState?.canToggleSidebar != true)
+
+            Button(words("Previous Document Tab", "上一个文档标签")) { workspace.showAdjacentPage(-1) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .disabled(menuState?.canToggleSidebar != true)
+
+            Button(words("Reopen Closed Document Tab", "重新打开关闭的文档标签"), action: workspace.reopenClosedPage)
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(menuState?.canToggleSidebar != true)
 
             Button(words("Add Bookmark", "添加书签")) { workspace.addBookmark() }
                 .keyboardShortcut("d")

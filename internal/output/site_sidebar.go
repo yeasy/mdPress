@@ -48,7 +48,7 @@ type readerContentsEntry struct {
 // readerContentsEntries builds the desktop sidebar's contents. Chapters
 // under a group label (a SUMMARY.md heading or book.yaml `section:`) become
 // that group's children, so the sidebar can fold a long book group by group.
-// A book without labels whose chapters sit in folders is grouped by folder.
+// A flat book without labels whose chapters sit in folders is grouped by folder.
 func readerContentsEntries(chapters []SiteChapter, depth int) []readerContentsEntry {
 	entries := make([]readerContentsEntry, 0, len(chapters))
 	if depth >= maxSidebarChapterDepth {
@@ -86,12 +86,13 @@ func readerContentsEntries(chapters []SiteChapter, depth int) []readerContentsEn
 	return entries
 }
 
-// groupsByFolder reports whether a book's top-level chapters carry no group
-// labels and come from more than one folder below the book root.
+// groupsByFolder reports whether a book's top-level chapters form a flat,
+// unlabeled list drawn from more than one folder below the book root.
 func groupsByFolder(chapters []SiteChapter) bool {
 	folders := map[string]bool{}
 	for _, ch := range chapters {
-		if ch.Section != "" {
+		// A labeled or nested list already has the shape its author gave it.
+		if ch.Section != "" || len(ch.Children) > 0 {
 			return false
 		}
 		if folder := chapterFolder(ch); folder != "." {
