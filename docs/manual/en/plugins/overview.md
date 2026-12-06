@@ -48,15 +48,17 @@ stderr is only surfaced when a plugin exits non-zero. On a successful run it is 
 | Phase | When It Runs | Can Change Content |
 | --- | --- | --- |
 | `before_build` | Once, after config load, before chapter processing. | no |
-| `after_parse` | Once per chapter, after it is rendered to HTML. Also the only hook `mdpress serve` dispatches. | **yes** |
-| `before_render` | Once, before final HTML assembly. Payload is the cover HTML. | no |
-| `after_render` | Once, after the HTML document is assembled. Payload is the TOC HTML. | no |
-| `after_build` | Once, after all output files are written. | no |
-| `before_serve` | Declared in the protocol but **never dispatched**. | — |
-| `after_serve` | Declared in the protocol but **never dispatched**. | — |
+| `after_parse` | Once per chapter, after it is rendered to HTML. Also runs on every `mdpress serve` rebuild. | **yes** |
+| `before_render` | Once, before any output document is assembled. Payload is the cover HTML (empty without a cover). | **yes** — the cover of every format |
+| `after_render` | Once per `html` / `pdf` output, after that document is assembled. Payload is the complete HTML document. | **yes** — what is written or printed |
+| `after_build` | Once per format, after every output is written. Carries `output_format` and `output_path`. | no |
+| `before_serve` | Once in `mdpress serve`, after the initial build and before requests are served. | no |
+| `after_serve` | Once when `mdpress serve` stops, Ctrl-C included. | no |
+
+`mdpress serve` dispatches `after_parse`, `before_serve` and `after_serve`; `before_render`, `after_render` and `after_build` only fire during `mdpress build`.
 
 ## Hook Data
 
-Each request carries the phase, the content payload, the chapter index and source file (`after_parse` only), and the plugin's own `config` block. `output_path`, `output_format` and `metadata` are part of the wire format but are always empty today.
+Each request carries the phase, the content payload, the chapter index and source file (`after_parse` only), the output format (`after_render` and `after_build`), the output path (`after_build` only), and the plugin's own `config` block. `metadata` is part of the wire format but is always empty today.
 
-A plugin that returns non-empty `content` replaces the payload — but only in `after_parse`; every other phase discards it. Returning `stop: true` skips the later plugins for that phase. Returning a non-empty `error` produces a build warning and never fails the build.
+A plugin that returns non-empty `content` replaces the payload in `after_parse`, `before_render` and `after_render`; every other phase discards it. Returning `stop: true` skips the later plugins for that phase. Returning a non-empty `error` produces a build warning and never fails the build; the phase then keeps its original content.

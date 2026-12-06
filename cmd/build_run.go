@@ -244,18 +244,21 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 
 	// Shared metadata map for inter-plugin and inter-phase communication.
 	pluginMeta := make(map[string]any)
-	hook := func(phase plugin.Phase, content string) {
-		runPluginHook(orchestrator.PluginManager, &plugin.HookContext{
-			Context:  ctx,
-			Config:   cfg,
-			Phase:    phase,
-			Content:  content,
-			Metadata: pluginMeta,
-		}, logger)
+	// hook runs one phase and returns the content the plugins leave. Format
+	// builders run in parallel and call it from after_render, so calls are
+	// serialized: plugins and the shared metadata see one phase at a time.
+	var hookMu sync.Mutex
+	hook := func(hookCtx plugin.HookContext) string {
+		hookMu.Lock()
+		defer hookMu.Unlock()
+		hookCtx.Context = ctx
+		hookCtx.Config = cfg
+		hookCtx.Metadata = pluginMeta
+		return runPluginHook(orchestrator.PluginManager, &hookCtx, logger)
 	}
 
 	// Invoke the BeforeBuild hook so plugins can do pre-build setup work.
-	hook(plugin.PhaseBeforeBuild, "")
+	hook(plugin.HookContext{Phase: plugin.PhaseBeforeBuild})
 
 	progress.Start(fmt.Sprintf("Parsing chapters (%d top-level)", len(cfg.Chapters)))
 	book, err := assembleBookWith(ctx, orchestrator, shared)
@@ -287,9 +290,9 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 
 	progress.Start("Assembling HTML")
 
-	// Invoke the BeforeRender hook before the final HTML document is assembled.
-	// The cover HTML is passed as the content payload so plugins can inspect it.
-	hook(plugin.PhaseBeforeRender, coverHTML)
+	// before_render receives the cover page before any document is
+	// assembled, and what it returns is the cover every format uses.
+	coverHTML = hook(plugin.HookContext{Phase: plugin.PhaseBeforeRender, Content: coverHTML})
 
 	// The PDF and the standalone HTML are single documents: cross-chapter
 	// links point inside the document. The standalone HTML embeds its local
@@ -321,10 +324,6 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		pdfParts = singleDocParts(chapters)
 	}
 
-	// Invoke the AfterRender hook after HTML assembly is complete.
-	// The TOC HTML is passed as the content payload.
-	hook(plugin.PhaseAfterRender, tocHTML)
-
 	progress.Done()
 
 	if err := buildCanceled(ctx); err != nil {
@@ -350,13 +349,27 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		ReadingPreview:  buildReadingPreview,
 		Logger:          logger,
 		PDFBrowser:      shared.PDFBrowser,
+		// after_render receives each single-document format (html, pdf) as
+		// the complete HTML document, and what it returns is written or
+		// printed.
+		AfterRender: func(format, document string) string {
+			return hook(plugin.HookContext{Phase: plugin.PhaseAfterRender, Content: document, OutputFormat: format})
+		},
 	}
 	if err := writeBuildOutputs(ctx, buildCtx, baseOutput, formats, progress, logger); err != nil {
 		return err
 	}
 
-	// Invoke the AfterBuild hook after all output formats have been written.
-	hook(plugin.PhaseAfterBuild, "")
+	// after_build runs once for each format written, with its path: the file,
+	// or for the site its directory.
+	outputs := predictedOutputLinks(baseOutput, siteDir, formats)
+	for _, format := range formats {
+		path := outputs[format]
+		if format == "site" {
+			path = filepath.Dir(path)
+		}
+		hook(plugin.HookContext{Phase: plugin.PhaseAfterBuild, OutputPath: path, OutputFormat: format})
+	}
 
 	progress.Done()
 	progress.Finish()
@@ -662,17 +675,25 @@ func containsAnyNonPDFFormat(formats []string) bool {
 	return false
 }
 
-// runPluginHook dispatches a hook to the plugin manager.
-// Errors are logged as warnings; they never abort the build.
-func runPluginHook(mgr *plugin.Manager, hookCtx *plugin.HookContext, logger *slog.Logger) {
+// runPluginHook dispatches a hook to the plugin manager and returns the
+// content the plugins leave. Errors are logged as warnings and never abort
+// the build; a phase that fails keeps its original content, since a plugin
+// before the failing one may have left it half-transformed.
+func runPluginHook(mgr *plugin.Manager, hookCtx *plugin.HookContext, logger *slog.Logger) string {
+	if hookCtx == nil {
+		return ""
+	}
+	original := hookCtx.Content
 	if mgr == nil {
-		return
+		return original
 	}
 	if err := mgr.RunHook(hookCtx); err != nil {
 		logger.Warn("plugin hook failed",
 			slog.String("phase", string(hookCtx.Phase)),
 			slog.Any("error", err))
+		return original
 	}
+	return hookCtx.Content
 }
 
 func resolveRequestedBuildOutput(requested string) (string, error) {

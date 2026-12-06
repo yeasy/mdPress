@@ -1,8 +1,7 @@
 # 生命周期钩子详解
 
-协议里有七个阶段名。**其中五个会在 `mdpress build` 期间触发，一个会在
-`mdpress serve` 期间触发，还有两个虽有定义但从不派发。** 而真正能改变输出的，只
-有一个阶段。
+协议里有七个阶段名。**其中五个会在 `mdpress build` 期间触发，三个会在
+`mdpress serve` 期间触发。** 能改变输出的阶段有三个。
 
 本页写清楚每个阶段到底给你什么，免得靠试错去发现答案。线上格式见
 [插件 API 参考](./api.md)。
@@ -13,19 +12,24 @@
 | --- | --- | --- | --- | --- |
 | `before_build` | 一次 | 否 | 空 | 否 |
 | `after_parse` | 每章一次 | 每次重建、每章一次 | 该章渲染后的 HTML | **是** |
-| `before_render` | 一次 | 否 | 封面 HTML | 否 |
-| `after_render` | 一次 | 否 | 目录 HTML | 否 |
-| `after_build` | 一次 | 否 | 空 | 否 |
-| `before_serve` | 从不 | 从不 | — | — |
-| `after_serve` | 从不 | 从不 | — | — |
+| `before_render` | 一次 | 否 | 封面页 HTML（没有封面时为空） | **是**——成为所有格式的封面 |
+| `after_render` | 每个 `html` / `pdf` 输出一次 | 否 | 该格式的完整 HTML 文档 | **是**——写出或打印的就是它 |
+| `after_build` | 每个写出的格式一次 | 否 | 空 | 否 |
+| `before_serve` | 否 | 一次，开始响应请求之前 | 空 | 否 |
+| `after_serve` | 否 | 一次，服务器停止时 | 空 | 否 |
 
-动手之前有两条结论值得先记住：
+动手之前有三条结论值得先记住：
 
-1. **`after_parse` 是唯一能修改书籍内容的阶段。** 在其他任何阶段，你在 `content`
-   里返回的值会被读取然后丢弃。想改变读者看到的东西，就在 `after_parse` 里改。
-2. **`before_serve` 和 `after_serve` 从不运行。** 这两个名字在协议里有定义，
-   `--mdpress-hooks` 也接受它们，但没有任何代码路径会派发。只订阅这两个阶段的插
-   件会被正常加载，在 `mdpress doctor` 里显示为有效，然后永远不会被执行。
+1. **能修改书籍内容的阶段有三个：`after_parse`、`before_render` 和
+   `after_render`。** `after_parse` 改某一章，`before_render` 改封面，
+   `after_render` 改最终的 HTML 或 PDF 文档。在其他任何阶段，你在 `content` 里返
+   回的值会被读取然后丢弃。
+2. **`after_render` 只看得到单文档格式。** 它只为 `html` 和 `pdf` 触发：site、
+   EPUB 和 Typst 输出从不经过它。要让所有格式都看到的改动，放在 `after_parse` 里
+   做（封面则放在 `before_render`）。
+3. **`serve` 派发的阶段更少。** 每次重建派发 `after_parse`，另外 `before_serve`
+   和 `after_serve` 各派发一次。`before_render`、`after_render`、`after_build` 在
+   `serve` 中从不触发。
 
 其余阶段作为*副作用*钩子仍然有用：进程确实会跑起来，所以它可以写文件、调用 API
 或者大声报错。它只是没法把内容交回来。
@@ -43,34 +47,50 @@ mdpress build
   │    └─ [after_parse]  每章一次     content: 章节 HTML  → 可替换
   │
   ├─ 生成封面 + 目录
-  ├─ [before_render]                content: 封面 HTML
-  ├─ 组装单页 HTML
-  ├─ [after_render]                 content: 目录 HTML
+  ├─ [before_render]                content: 封面 HTML  → 可替换
   │
-  ├─ 写出所有请求的格式（html、pdf、epub、site、typst…）
+  ├─ 并行写出所有请求的格式
+  │    ├─ html：组装 ─ [after_render]  content: 完整 HTML → 可替换 ─ 写出
+  │    ├─ pdf： 组装 ─ [after_render]  content: 完整 HTML → 可替换 ─ 打印
+  │    └─ epub、site、typst：照常写出，不经过 after_render
   │
-  └─ [after_build]                  content: ""
+  └─ [after_build]  每种格式一次      content: ""  带 output_format、output_path
 ```
 
-注意 `before_render` / `after_render` / `after_build` 是**每次构建触发一次**，而
-不是每种输出格式一次——`--format html,pdf,epub` 也只会各派发一次，而且从请求里
-根本看不出这次请求了哪些格式。
+`before_render` 是**每次构建触发一次**，不管请求了多少种格式：封面只有一份，所有
+格式共用。`after_render` 和 `after_build` 则是**每种格式一次**——`--format
+html,pdf,epub` 会派发两次 `after_render`（`output_format` 先 `html` 后 `pdf`，也
+可能反过来）和三次 `after_build`。如果没有请求 `html` 或 `pdf` 输出，
+`after_render` 根本不会触发。
+
+各格式是并行构建的，但钩子调用不是：mdPress 同一时刻只发出一个调用，所以插件不会
+和自己同时运行。不要依赖 `html` 与 `pdf` 两次调用的先后顺序。
 
 ## 预览时序
 
 ```
 mdpress serve
   │
-  ├─ 加载 book.yaml、主题、插件      ← 插件在这里被探测（也就是被执行！）
-  ├─ 首次渲染
+  ├─ 加载 book.yaml、主题
+  ├─ 首次构建站点                    ← 插件在这里被探测（也就是被执行！）
+  │    └─ [after_parse]  每章一次
+  ├─ 加载 serve 用的插件集合          ← 再探测一次；一直保留到 serve 退出
+  ├─ [before_serve]                 content: ""
+  ├─ 开始响应请求
+  │
+  ├─ 每次文件变更                    ← 每次重建都会重新加载插件
   │    └─ [after_parse]  每章一次
   │
-  └─ 每次文件变更
-       └─ [after_parse]  每章一次
+  └─ 服务器停止（包括 Ctrl-C）
+       └─ [after_serve]             content: ""
 ```
 
-`mdpress serve` 只会重新跑章节流水线，所以 `after_parse` 是它唯一派发的钩子。在
-`after_build` 里干活的插件会表现为"开发模式下不生效"——原因就在这里。
+`mdpress serve` 重建时只会重新跑章节流水线，所以 `after_parse` 是重建唯一派发的
+钩子。在 `before_render`、`after_render` 或 `after_build` 里干活的插件会表现为
+"开发模式下不生效"——原因就在这里。
+
+`before_serve` 和 `after_serve` 发给的是 `serve` 在首次构建之后加载一次的插件集合，
+信任规则与构建相同：远程项目的插件只有传了 `--allow-plugins` 才会运行。
 
 ## `before_build`
 
@@ -161,46 +181,84 @@ json.dump({"content": banner + req.get("content", "")}, sys.stdout)
 
 ## `before_render`
 
-一次性触发，发生在所有章节解析完成之后、单页 HTML 文档组装之前。
+一次性触发，发生在所有章节解析完成、封面和目录生成之后，任何输出文档组装之前。
 
-请求：`content` 是**封面 HTML**——既不是某一章，也不是整篇文档。
-`chapter_file`、`output_path` 和 `output_format` 都为空。
+请求：`content` 是**封面页 HTML**——既不是某一章，也不是整篇文档。书没有封面时
+（`output.cover: false`）它为空。`chapter_file`、`output_path` 和
+`output_format` 都为空。
 
-封面只是作为一个代表性负载供你查看。返回改过的封面没有任何效果，组装时用的仍是
-mdPress 自己生成的封面。
+返回非空的 `content`，它就会**成为封面**，用于所有带封面的格式——html、pdf、
+epub、site、typst 拿到的都是同一份替换后的封面。返回 `""`（或省略该键）则保留
+mdPress 生成的封面。
 
-适合：必须在全部内容就绪之后、输出文件写出之前发生的副作用。
+适合：在封面上盖构建日期、版本号或"草稿"横幅，换上一张手工制作的封面页。
 
 ## `after_render`
 
-一次性触发，发生在单页 HTML 文档组装完成之后、各输出格式写出之前。
+每个单文档格式触发一次——只有 `html` 和 `pdf`——发生在该格式的完整 HTML 文档组装
+完成之后、写出或交给 Chrome 打印之前。
 
-请求：`content` 是**目录 HTML**。和 `before_render` 一样，它只供查看，返回值会被
-丢弃。
+请求：`content` 是该格式的**完整 HTML 文档**，`output_format` 说明是哪一种
+（`html` 或 `pdf`）。`chapter_file` 和 `output_path` 为空。
 
-适合：提取文档大纲、检查每一章是否都进了目录。
+返回非空的 `content`，写出（`html`）或打印（`pdf`）的就是它。什么都不返回则文档保
+持原样。
+
+适合：注入 SEO 或 `<meta>` 标签、加水印、插入统计代码。
+
+```python
+#!/usr/bin/env python3
+"""seo-meta —— 给单页 HTML 加上 meta description。"""
+import html
+import json
+import sys
+
+if len(sys.argv) > 1:
+    if sys.argv[1] == "--mdpress-info":
+        json.dump({"version": "1.0.0",
+                   "description": "Adds a meta description to the HTML output."}, sys.stdout)
+        sys.exit(0)
+    if sys.argv[1] == "--mdpress-hooks":
+        json.dump(["after_render"], sys.stdout)
+        sys.exit(0)
+
+req = json.load(sys.stdin)
+
+if req.get("output_format") != "html":         # PDF 保持不动
+    json.dump({}, sys.stdout)
+    sys.exit(0)
+
+desc = html.escape(req.get("config", {}).get("description", ""), quote=True)
+tag = f'<meta name="description" content="{desc}">\n'
+json.dump({"content": req["content"].replace("</head>", tag + "</head>", 1)}, sys.stdout)
+```
+
+文档就是整本书，所以请求可能很大；常规的输出上限和 30 秒超时照样适用（见
+[钩子调用](./api.md#钩子调用)）。site、EPUB 和 Typst 输出从不进入这个阶段。
 
 ## `after_build`
 
-一次性触发，发生在所有请求的格式都已写入磁盘之后。
+所有请求的格式都写入磁盘之后触发——**每种格式一次**。只要有一种格式失败，构建就会
+失败，`after_build` 也不会触发。
 
-请求：`content`、`chapter_file`、`output_path`、`output_format` 全部为空。
-**这个阶段不会告诉你输出去了哪里。** 插件需要路径的话，要么自己读 `book.yaml` 的
-`output.filename`，要么通过自己的 `config:` 块传进来：
+请求：`output_format` 是格式名（`pdf`、`html`、`epub`、`site` 或 `typst`），
+`output_path` 是写出的位置：就是那个文件本身，`site` 则是站点目录。Typst 写出的
+是 `<name>-typst.pdf`，所以请判断 `output_format`，不要看扩展名。`content` 和
+`chapter_file` 为空，返回的 `content` 会被忽略。
+
+适合：上传产物、发送通知、在输出旁边生成报告。
 
 ```yaml
 plugins:
   - name: publish
     path: ./plugins/publish
     config:
-      artifact: dist/book.pdf
+      drop_dir: /srv/books
 ```
-
-适合：上传产物、发送通知、在一个你本来就知道的路径旁生成报告。
 
 ```python
 #!/usr/bin/env python3
-"""notify —— 构建结束后把产物复制到某处。"""
+"""notify —— 构建结束后把 PDF 复制到某处。"""
 import json
 import shutil
 import sys
@@ -208,45 +266,62 @@ import sys
 if len(sys.argv) > 1:
     if sys.argv[1] == "--mdpress-info":
         json.dump({"version": "1.0.0",
-                   "description": "Copies the built artifact to a drop directory."}, sys.stdout)
+                   "description": "Copies the built PDF to a drop directory."}, sys.stdout)
         sys.exit(0)
     if sys.argv[1] == "--mdpress-hooks":
         json.dump(["after_build"], sys.stdout)
         sys.exit(0)
 
 req = json.load(sys.stdin)
-cfg = req.get("config", {})
+
+if req.get("output_format") != "pdf":           # 每种格式各调用一次
+    json.dump({}, sys.stdout)
+    sys.exit(0)
 
 try:
-    shutil.copy(cfg["artifact"], cfg["drop_dir"])
+    shutil.copy(req["output_path"], req["config"]["drop_dir"])
 except Exception as exc:                       # 会显示为一条构建警告
     json.dump({"error": f"publish failed: {exc}"}, sys.stdout)
 else:
     json.dump({}, sys.stdout)
 ```
 
-## `before_serve` 与 `after_serve`
+## `before_serve`
 
-协议中有定义，`--mdpress-hooks` 也接受，但**从不派发**。今天的 `mdpress serve`
-没有任何地方会调用它们。
+在 `mdpress serve` 中触发一次，发生在首次构建站点之后、服务器开始响应请求之前。
+`content` 为空，返回的 `content` 会被忽略。
 
-这里专门列出来，是为了让你不必花一个下午去调试一个本来就不会运行的插件。确实需要
-响应 serve 的话，用 `after_parse`——它在首次渲染和每次重建时都会触发；但要记得它
-是每章触发一次，"每次重建只做一次"的工作得自己加个判断。
+适合：预热缓存、启动辅助进程、打印一条提示。失败只是一条警告，服务器照常启动。
+
+## `after_serve`
+
+`mdpress serve` 停止时触发一次——按 Ctrl-C 停止也算。这个阶段最多有一分钟时间收
+尾，插件不会被让服务器停下的同一个中断一并杀掉。`content` 为空，返回的 `content`
+会被忽略。
+
+适合：停掉 `before_serve` 启动的东西、清理临时文件。
+
+这两个 serve 阶段在重建时都不会触发。需要响应每次重建的话，用 `after_parse`——它
+在首次渲染和每次重建时都会触发；但要记得它是每章触发一次，"每次重建只做一次"的工
+作得自己加个判断。
 
 ## 如何选择阶段
 
 | 你想…… | 用 |
 | --- | --- |
-| 改变读者看到的内容 | `after_parse` |
+| 改变读者看到的内容（所有格式） | `after_parse` |
 | 校验内容并给出警告 | `after_parse` |
 | 在干活之前检查前置条件 | `before_build` |
-| 查看封面或目录 | `before_render` / `after_render` |
+| 修改封面或在封面上盖章 | `before_render` |
+| 给 HTML / PDF 加 meta 标签、水印或统计代码 | `after_render` |
 | 构建完成后发布、通知或归档 | `after_build` |
+| 在 `mdpress serve` 前后做准备与收尾 | `before_serve` / `after_serve` |
 | 响应实时预览的重建 | `after_parse` |
 
 只订阅你真正会用的阶段。`--mdpress-hooks` 调用失败的插件会被订阅到全部七个阶段，
-意味着每章一次进程启动、外加每次构建多出四次，全是白跑。
+意味着每章一次进程启动，外加 `before_build`、`before_render`、每个 `html` /
+`pdf` 输出一次 `after_render`、每种格式一次 `after_build`——一次 `html,pdf` 构建
+就多出六次——以及每次 `mdpress serve` 启动和停止时各一次，全是白跑。
 
 请求与响应的精确 schema 见[插件 API 参考](./api.md)，完整演练见
 [编写插件](./building-a-plugin.md)。

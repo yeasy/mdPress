@@ -125,11 +125,11 @@ stderr 的上限是 10 MB。超出上限的输出不会被使用，钩子会以 
 | 字段 | 类型 | 取值 |
 | --- | --- | --- |
 | `phase` | string | 阶段名，例如 `after_parse`。 |
-| `content` | string | 该阶段的负载——见[生命周期钩子](./lifecycle-hooks.md)。`before_build` 和 `after_build` 中为空。 |
+| `content` | string | 该阶段的负载——见[生命周期钩子](./lifecycle-hooks.md)。`after_parse` 中是章节 HTML，`before_render` 中是封面 HTML，`after_render` 中是完整文档；其余阶段为空。 |
 | `chapter_index` | number | 从 0 开始的章节序号。只在 `after_parse` 有意义，其他阶段一律是 `0`。 |
 | `chapter_file` | string | 章节源文件路径。只在 `after_parse` 设置。 |
-| `output_path` | string | **目前始终为空。** 没有任何调用点填充它。 |
-| `output_format` | string | **目前始终为空。** 没有任何调用点填充它。 |
+| `output_path` | string | 仅在 `after_build` 中设置：写出的文件，`site` 则是站点目录。其余阶段为空。 |
+| `output_format` | string | 在 `after_render`（`html` 或 `pdf`）和 `after_build`（`pdf`、`html`、`epub`、`site` 或 `typst`）中设置。其余阶段为空。 |
 | `config` | object | `book.yaml` 里的 `config:` 映射，或 `{}`。 |
 | `metadata` | object | **目前始终为空。** 响应里没有任何写回它的途径。 |
 
@@ -148,7 +148,7 @@ stderr 的上限是 10 MB。超出上限的输出不会被使用，钩子会以 
 
 | 字段 | 类型 | 效果 |
 | --- | --- | --- |
-| `content` | string | 替换负载——**但仅在 `after_parse` 生效**。空字符串或省略该键表示"保持内容不变"。 |
+| `content` | string | 替换负载——**但仅在 `after_parse`、`before_render` 和 `after_render` 生效**，其余阶段会忽略。空字符串或省略该键表示"保持内容不变"。 |
 | `stop` | bool | 跳过该阶段中后续的插件。 |
 | `error` | string | 非空表示插件失败，见[失败处理](#失败处理)。 |
 
@@ -199,7 +199,9 @@ elif sys.argv[1:] == ["--mdpress-persistent"]:
 | stdout 超出上限 | `WARN … plugin output exceeded 10 MB and was discarded` |
 | 超时（30 秒） | 进程被杀掉，并按上面的方式报告失败。 |
 
-失败调用返回的内容会被丢弃；构建继续使用原内容，并继续执行其余插件。
+一次失败会结束该阶段的插件链：在失败插件之后声明的插件不会为这个阶段运行，该阶段
+保留它开始时的内容——链上更早的插件已经做出的修改也一并丢弃，所以改到一半的结果
+不会进入输出。之后构建继续进入下一个阶段。
 
 **成功调用的 stderr 会被丢弃。** 它只在进程非零退出时才被展示，所以 stderr 是崩
 溃报告通道，不是日志通道。想要可见的运行日志，插件应该自己写文件。

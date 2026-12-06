@@ -143,24 +143,7 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 		}
 	}
 
-	// Load plugins declared in book.yaml.  A loading error produces a warning
-	// but does not abort the build.
-	//
-	// Plugins execute at load time (probe), so refuse to run plugins declared
-	// by a remote project unless the user explicitly opts in with
-	// --allow-plugins. Desktop exports opt out for local books too.
-	var pluginMgr *plugin.Manager
-	switch {
-	case noBuildPlugins || buildReadingPreview:
-		pluginMgr = plugin.NewManager()
-	case buildSourceIsRemote && !allowPlugins && cfg != nil && len(cfg.Plugins) > 0:
-		logger.Warn(fmt.Sprintf("Refusing to run %d plugin(s) from a remote project; pass --allow-plugins to trust and execute them.", len(cfg.Plugins)))
-		pluginMgr = plugin.NewManager()
-	default:
-		pluginMgr = plugin.MustLoadPlugins(cfg, func(msg string) {
-			logger.Warn(msg)
-		})
-	}
+	pluginMgr := loadBookPlugins(cfg, logger)
 
 	return &buildOrchestrator{
 		Config:        cfg,
@@ -170,6 +153,26 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 		Logger:        logger,
 		PluginManager: pluginMgr,
 	}, nil
+}
+
+// loadBookPlugins loads the plugins declared in book.yaml. A loading error
+// produces a warning but does not abort the build.
+//
+// Plugins execute at load time (probe), so refuse to run plugins declared
+// by a remote project unless the user explicitly opts in with
+// --allow-plugins. Desktop exports opt out for local books too.
+func loadBookPlugins(cfg *config.BookConfig, logger *slog.Logger) *plugin.Manager {
+	switch {
+	case noBuildPlugins || buildReadingPreview:
+		return plugin.NewManager()
+	case buildSourceIsRemote && !allowPlugins && cfg != nil && len(cfg.Plugins) > 0:
+		logger.Warn(fmt.Sprintf("Refusing to run %d plugin(s) from a remote project; pass --allow-plugins to trust and execute them.", len(cfg.Plugins)))
+		return plugin.NewManager()
+	default:
+		return plugin.MustLoadPlugins(cfg, func(msg string) {
+			logger.Warn(msg)
+		})
+	}
 }
 
 // ProcessChapters runs the ChapterPipeline and returns results.

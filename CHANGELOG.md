@@ -6,11 +6,16 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- `mdpress serve` runs the `before_serve` and `after_serve` plugin hooks, before it accepts requests and when it stops. They were defined but never run.
+
 ### Changed
 
 - The macOS reader keeps an open book up to date with its folder. Rename or move a chapter in Finder, or edit SUMMARY.md or book.yaml in another editor, and the contents and pages update by themselves. The contents used to keep the old names until you reopened the book.
 - A file changed outside mdPress replaces the open version by itself when you have no unsaved changes, in the editor and while reading. If you have unsaved changes, mdPress asks whether to **Keep My Changes** or **Use the Version on Disk**, and you can compare the two first.
 - A chapter renamed or moved outside mdPress stays open under its new name, in the editor and while reading, instead of reporting a changed file or returning to the cover.
+- Plugin hooks get what their names promise. `before_render` receives the cover and its result becomes the cover; `after_render` runs once for each html and pdf output with the complete document, and its result is what is written or printed; `after_build` runs once per written format with `output_format` and `output_path`. `before_render` and `after_render` used to receive the cover and the table of contents and discard what plugins returned, and `after_build` was told nothing about the output.
 
 ### Fixed
 

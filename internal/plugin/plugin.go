@@ -29,20 +29,24 @@ const (
 	// Plugins can modify the rendered HTML (e.g. inject custom elements, check links).
 	PhaseAfterParse Phase = "after_parse"
 
-	// PhaseBeforeRender fires before the per-format HTML assembly step.
-	// Plugins can modify cover, TOC, or per-chapter HTML before the final document
-	// is assembled.
+	// PhaseBeforeRender fires once, before any output document is assembled.
+	// Content is the cover page HTML (empty when the book has no cover); the
+	// returned Content becomes the cover every format uses.
 	PhaseBeforeRender Phase = "before_render"
 
-	// PhaseAfterRender fires after the HTML document has been fully assembled.
-	// Plugins can post-process the complete HTML (e.g. inject SEO tags, watermarks).
+	// PhaseAfterRender fires once for each single-document format (html, pdf)
+	// with the complete HTML document as Content and the format in
+	// OutputFormat. The returned Content is what is written or printed (e.g.
+	// injected SEO tags or a watermark). The site, EPUB and Typst outputs are
+	// not single HTML documents and do not run it.
 	PhaseAfterRender Phase = "after_render"
 
-	// PhaseAfterBuild fires after all output formats have been written to disk.
-	// Plugins can run post-build tasks such as CDN uploads or build notifications.
+	// PhaseAfterBuild fires after every output format has been written, once
+	// per format, with OutputFormat and OutputPath set (the file, or for the
+	// site its directory). Plugins can run post-build tasks such as uploads.
 	PhaseAfterBuild Phase = "after_build"
 
-	// PhaseBeforeServe fires before the local preview server starts listening.
+	// PhaseBeforeServe fires before `mdpress serve` starts accepting requests.
 	// Plugins can run pre-serve checks or warm caches.
 	PhaseBeforeServe Phase = "before_serve"
 
@@ -64,10 +68,10 @@ type HookContext struct {
 	// Phase is the lifecycle phase that triggered this invocation.
 	Phase Phase
 
-	// Content is the text being processed.
-	// In AfterParse it holds the chapter HTML; in BeforeRender / AfterRender it
-	// holds the cover HTML (as a representative payload).
-	// A plugin that returns a non-empty Content replaces this value.
+	// Content is the text being processed: the chapter HTML in AfterParse,
+	// the cover HTML in BeforeRender, and the complete document in
+	// AfterRender. A plugin that returns a non-empty Content replaces it.
+	// Other phases send it empty.
 	Content string
 
 	// ChapterIndex is the zero-based index of the chapter being processed.
@@ -78,10 +82,10 @@ type HookContext struct {
 	// ChapterFile is the source file path of the chapter (AfterParse only).
 	ChapterFile string
 
-	// OutputPath is the path of the generated output file (AfterBuild only).
+	// OutputPath is the path of the generated output (AfterBuild only).
 	OutputPath string
 
-	// OutputFormat is the output format name (AfterBuild only).
+	// OutputFormat is the output format name (AfterRender and AfterBuild).
 	OutputFormat string
 
 	// Metadata is a shared key-value map for passing data between phases or

@@ -134,11 +134,11 @@ All eight keys are always present. What they actually carry:
 | Field | Type | Value |
 | --- | --- | --- |
 | `phase` | string | The phase name, e.g. `after_parse`. |
-| `content` | string | The payload for this phase — see [Lifecycle Hooks](./lifecycle-hooks.md). Empty in `before_build` and `after_build`. |
+| `content` | string | The payload for this phase — see [Lifecycle Hooks](./lifecycle-hooks.md). The chapter HTML in `after_parse`, the cover HTML in `before_render`, the complete document in `after_render`; empty everywhere else. |
 | `chapter_index` | number | Zero-based chapter index. Only meaningful in `after_parse`; `0` everywhere else. |
 | `chapter_file` | string | Chapter source path. Only set in `after_parse`. |
-| `output_path` | string | **Always empty today.** No call site fills it in. |
-| `output_format` | string | **Always empty today.** No call site fills it in. |
+| `output_path` | string | Only set in `after_build`: the file that was written, or for `site` the site directory. Empty everywhere else. |
+| `output_format` | string | Set in `after_render` (`html` or `pdf`) and `after_build` (`pdf`, `html`, `epub`, `site` or `typst`). Empty everywhere else. |
 | `config` | object | The `config:` mapping from `book.yaml`, or `{}`. |
 | `metadata` | object | **Always empty today.** The response has no way to write to it. |
 
@@ -157,7 +157,7 @@ request. A plugin that needs project metadata has to read `book.yaml` itself.
 
 | Field | Type | Effect |
 | --- | --- | --- |
-| `content` | string | Replaces the payload — **but only in `after_parse`**. An empty string, or an omitted key, means "leave the content alone". |
+| `content` | string | Replaces the payload — **but only in `after_parse`, `before_render` and `after_render`**; other phases ignore it. An empty string, or an omitted key, means "leave the content alone". |
 | `stop` | bool | Skip the remaining plugins for this phase. |
 | `error` | string | Non-empty means the plugin failed; see [Failure Handling](#failure-handling). |
 
@@ -214,8 +214,11 @@ changes the exit code.
 | stdout over the cap | `WARN … plugin output exceeded 10 MB and was discarded` |
 | Timeout (30 s) | The process is killed and the failure is reported as above. |
 
-Content from a failed invocation is discarded; the build continues with the
-original content and with the remaining plugins.
+A failure ends that phase's chain: plugins declared after the failing one do
+not run for it, and the phase keeps the content it started with — even what an
+earlier plugin in the same chain had already changed is discarded, so a
+half-applied chain never reaches the output. The build then carries on with the
+next phase.
 
 **stderr from a successful invocation is discarded.** It is only surfaced when
 the process exits non-zero, so stderr is a crash-report channel, not a logging

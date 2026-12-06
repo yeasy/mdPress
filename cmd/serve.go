@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/server"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -287,8 +289,28 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		}
 	}
 
+	// before_serve and after_serve bracket the server's life. Each rebuild
+	// loads and releases plugins of its own, so these two phases use a set
+	// loaded once, under the same trust rules as a build.
+	servePlugins := loadBookPlugins(cfg, logger)
+	defer func() {
+		if err := servePlugins.CleanupAll(); err != nil {
+			logger.Warn("plugin cleanup failed", slog.Any("error", err))
+		}
+	}()
+	serveHook := func(ctx context.Context, phase plugin.Phase) {
+		runPluginHook(servePlugins, &plugin.HookContext{Context: ctx, Config: cfg, Phase: phase, Metadata: map[string]any{}}, logger)
+	}
+	serveHook(ctx, plugin.PhaseBeforeServe)
+
 	listenerOwned = false
-	return srv.StartWithListener(ctx, ln)
+	err = srv.StartWithListener(ctx, ln)
+	// The server usually stops because ctx was canceled (Ctrl-C), which
+	// would kill an after_serve plugin before it ran.
+	afterCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	serveHook(afterCtx, plugin.PhaseAfterServe)
+	return err
 }
 
 // cleanupServeLeftovers removes the mdpress-serve-*.tmp staging directories

@@ -50,7 +50,8 @@ var pluginHooksQueryFn = queryPluginHooks
 type ExternalPluginRequest struct {
 	// Phase is the name of the current hook phase.
 	Phase string `json:"phase"`
-	// Content is the text being processed (Markdown or HTML, depending on phase).
+	// Content is the HTML being processed: the chapter in after_parse, the
+	// cover in before_render, the complete document in after_render.
 	Content string `json:"content"`
 	// ChapterIndex is the zero-based chapter index (-1 for non-chapter contexts).
 	ChapterIndex int `json:"chapter_index"`
@@ -58,7 +59,7 @@ type ExternalPluginRequest struct {
 	ChapterFile string `json:"chapter_file"`
 	// OutputPath is the output file path (valid in AfterBuild phase only).
 	OutputPath string `json:"output_path"`
-	// OutputFormat is the output format name (valid in AfterBuild phase only).
+	// OutputFormat is the output format name (after_render and after_build).
 	OutputFormat string `json:"output_format"`
 	// Config holds the plugin-specific settings from book.yaml plugins[n].config.
 	Config map[string]any `json:"config"`

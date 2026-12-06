@@ -229,9 +229,12 @@ exits non-zero; on a successful run it is discarded.
 
 Check three things in order:
 
-1. **The phase.** `after_parse` is the only phase whose returned `content` is
-   used. Anything returned from `before_build`, `before_render`, `after_render`
-   or `after_build` is discarded. See [Lifecycle Hooks](./lifecycle-hooks.md).
+1. **The phase.** Only `after_parse`, `before_render` and `after_render` use
+   the returned `content`. Anything returned from `before_build`,
+   `after_build`, `before_serve` or `after_serve` is discarded, and
+   `after_render` only covers the `html` and `pdf` outputs — a change made
+   there never shows up in the site or EPUB. Under `mdpress serve` only
+   `after_parse` runs on a rebuild. See [Lifecycle Hooks](./lifecycle-hooks.md).
 2. **The field name.** The response key is `content`. `modified_content`,
    `output`, `body` and so on are ignored, and an ignored response reads as
    "no change".
@@ -254,8 +257,10 @@ declared after it for that phase.
 
 ### My plugin needs to know the output path
 
-It cannot. `output_path` and `output_format` are present in the request but are
-always empty. Pass what you need through your own `config:` block instead.
+Subscribe to `after_build`. It fires once per format written, with
+`output_format` naming the format and `output_path` pointing at the file (for
+`site`, the site directory). In every other phase `output_path` is empty, and
+`output_format` is only set in `after_build` and `after_render`.
 
 ## Distributing A Plugin
 

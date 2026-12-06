@@ -68,6 +68,9 @@ type buildContext struct {
 	// PDFBrowser, when set, is a running Chrome shared by every PDF of the
 	// build (see startSharedPDFBrowser). Nil starts one per PDF.
 	PDFBrowser *pdf.Browser
+	// AfterRender, when set, runs the after_render plugin phase on a
+	// single-document format's complete HTML and returns what to write.
+	AfterRender func(format, document string) string
 }
 
 // formatBuilder generates output in a specific format.
@@ -130,6 +133,7 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	if err != nil {
 		return fmt.Errorf("failed to assemble HTML: %w", err)
 	}
+	fullHTML = bc.afterRender(b.Name(), fullHTML)
 	// Chrome's PrintToPDF does not trigger lazy loading for off-screen images,
 	// so strip loading="lazy" to ensure all images render in the PDF.
 	fullHTML = strings.ReplaceAll(fullHTML, " loading=\"lazy\"", "")
@@ -402,6 +406,14 @@ func stripUnexpandedTokens(s string) string {
 	})
 }
 
+// afterRender lets plugins see and replace a single-document format's HTML.
+func (bc *buildContext) afterRender(format, document string) string {
+	if bc.AfterRender == nil {
+		return document
+	}
+	return bc.AfterRender(format, document)
+}
+
 // ---- HTML ----
 
 // htmlBuilder generates a self-contained single-page HTML document.
@@ -417,6 +429,7 @@ func (b *htmlBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	if err != nil {
 		return fmt.Errorf("failed to generate standalone HTML: %w", err)
 	}
+	standaloneHTML = bc.afterRender(b.Name(), standaloneHTML)
 	if err := utils.EnsureDir(filepath.Dir(outputPath)); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}

@@ -220,9 +220,11 @@ with open("/tmp/reading-time.log", "a") as fh:
 
 按顺序检查三件事：
 
-1. **阶段。** `after_parse` 是唯一会采用返回 `content` 的阶段。从
-   `before_build`、`before_render`、`after_render`、`after_build` 返回的内容都会
-   被丢弃。见[生命周期钩子](./lifecycle-hooks.md)。
+1. **阶段。** 只有 `after_parse`、`before_render` 和 `after_render` 会采用返回
+   的 `content`。从 `before_build`、`after_build`、`before_serve`、`after_serve`
+   返回的内容都会被丢弃；而 `after_render` 只覆盖 `html` 和 `pdf` 输出——在那里
+   做的改动不会出现在 site 或 EPUB 里。在 `mdpress serve` 下，重建时只运行
+   `after_parse`。见[生命周期钩子](./lifecycle-hooks.md)。
 2. **字段名。** 响应的键叫 `content`。`modified_content`、`output`、`body` 之类都
    会被忽略，而被忽略的响应会被读作"没有变化"。
 3. **多余的 stdout。** 响应必须是 stdout 上*唯一*的东西。一句多余的 `print()` 就
@@ -242,8 +244,9 @@ WARN plugin loading failed (continuing without plugins): failed to load
 
 ### 我的插件需要知道输出路径
 
-拿不到。`output_path` 和 `output_format` 虽然在请求里，但始终为空。需要什么就通过
-自己的 `config:` 块传进来。
+订阅 `after_build`。它每写出一种格式触发一次，`output_format` 是格式名，
+`output_path` 指向写出的文件（`site` 则是站点目录）。其余阶段 `output_path` 都为
+空，`output_format` 也只在 `after_build` 和 `after_render` 中设置。
 
 ## 分发插件
 
