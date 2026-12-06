@@ -41,7 +41,7 @@ struct ReaderSelectionMenu: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if let selection = state.selection, !presenting, menu.dismissed != selection,
+            if let selection = state.selection, !presenting, menu.dismissed?.isSamePassage(as: selection) != true,
                geometry.frame(in: .local).intersects(selection.rect) {
                 bar(for: selection)
                     .fixedSize()

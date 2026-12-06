@@ -214,6 +214,9 @@ struct PublishMovePreview: Decodable {
 final class DesktopExport {
     private let executable: URL
     private var activeProcess: Process?
+    /// The process already asked to stop. The engine cleans up after the
+    /// first request; a second one makes it exit at once, leaving its work behind.
+    private weak var stoppingProcess: Process?
 
     init(executable: URL) {
         self.executable = executable
@@ -506,9 +509,9 @@ final class DesktopExport {
     }
 
     func cancel() {
-        if let activeProcess, activeProcess.isRunning {
-            activeProcess.terminate()
-        }
+        guard let activeProcess, activeProcess.isRunning, stoppingProcess !== activeProcess else { return }
+        stoppingProcess = activeProcess
+        activeProcess.terminate()
     }
 
     private func run(_ arguments: [String], in folder: URL, readerLanguage: String? = nil,

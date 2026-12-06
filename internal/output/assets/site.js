@@ -41,7 +41,7 @@
       }
       try {
         window.mermaid.initialize({ startOnLoad: false, theme: getMermaidTheme(), securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif' } });
-        if (window.mermaid.run) { window.mermaid.run({ nodes: nodes }); }
+        if (window.mermaid.run) { Promise.resolve(window.mermaid.run({ nodes: nodes })).catch(function (e) { console.warn('[mdpress] Mermaid re-render failed', e); }); }
         else if (window.mermaid.init) { window.mermaid.init(undefined, nodes); }
       } catch (e) { console.warn('[mdpress] Mermaid re-render failed', e); }
     }
@@ -714,7 +714,8 @@
         }
         window.mermaid.initialize({ startOnLoad: true, theme: getMermaidTheme(), securityLevel: 'strict', themeVariables: { fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif' } });
         if (window.mermaid.run) {
-          window.mermaid.run({ nodes: nodes });
+          // A diagram that fails to parse rejects asynchronously, past the try below.
+          Promise.resolve(window.mermaid.run({ nodes: nodes })).catch(function (e) { console.warn('[mdpress] Mermaid render failed', e); });
         } else if (window.mermaid.init) {
           window.mermaid.init(undefined, nodes);
         }

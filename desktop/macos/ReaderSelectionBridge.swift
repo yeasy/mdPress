@@ -16,6 +16,11 @@ struct ReaderTextSelection: Equatable {
 
     static let characterLimit = 4000
 
+    /// Whether this is the same passage, wherever scrolling has moved it.
+    func isSamePassage(as other: ReaderTextSelection) -> Bool {
+        text == other.text && context == other.context && section == other.section
+    }
+
     /// A single word or short term, which the menu offers to look up.
     var isWord: Bool {
         guard !text.isEmpty, !text.contains(where: \.isWhitespace), text.contains(where: \.isLetter) else { return false }
@@ -151,8 +156,9 @@ enum ReaderSelectionAction: Equatable {
     case lookUp
 }
 
-/// Reports script errors in the reader page to the app's log. Only the error
-/// message and where it was raised are sent, never the page's text.
+/// Reports script errors in the reader page to the app's log. Only the kind of
+/// error and where it was raised are sent: an error's message can quote the
+/// page, such as a diagram's source when it fails to parse.
 @MainActor
 enum ReaderDiagnosticsBridge {
     static let messageName = "mdpressDiagnostics"
@@ -160,22 +166,26 @@ enum ReaderDiagnosticsBridge {
     static let script = WKUserScript(source: #"""
         (() => {
             let sent = 0;
+            const name = error => {
+                const text = String(error?.name ?? typeof error);
+                return /^[A-Za-z]{1,40}$/.test(text) ? text : "Error";
+            };
             const post = (kind, message, source, line) => {
                 if (++sent > 20) return;
                 window.webkit.messageHandlers.mdpressDiagnostics.postMessage({
-                    kind, message: String(message ?? "").slice(0, 300),
+                    kind, message,
                     source: String(source ?? "").split(/[?#]/)[0].split("/").pop().slice(0, 80), line: line ?? 0
                 });
             };
             window.addEventListener("error", event => {
                 if (event.target instanceof Element) {
-                    post("resource", "Could not load a " + event.target.localName, event.target.src || event.target.href, 0);
+                    post("resource", "Could not load a " + name({ name: event.target.localName }), event.target.src || event.target.href, 0);
                 } else {
-                    post("script", event.message, event.filename, event.lineno);
+                    post("script", name(event.error), event.filename, event.lineno);
                 }
             }, true);
             window.addEventListener("unhandledrejection", event => {
-                post("promise", event.reason?.message ?? event.reason, "", 0);
+                post("promise", name(event.reason), "", 0);
             });
         })()
         """#, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: ReaderPositionBridge.world)
@@ -183,7 +193,9 @@ enum ReaderDiagnosticsBridge {
     static func record(_ body: Any) {
         guard let data = body as? [String: Any] else { return }
         let kind = data["kind"] as? String ?? "script"
-        let message = (data["message"] as? String ?? "").replacingOccurrences(of: "\n", with: " ")
+        // Only a short name such as "TypeError" is expected; anything else could be page text.
+        let sent = data["message"] as? String ?? ""
+        let message = sent.count <= 60 && sent.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " ") }) ? sent : "Error"
         let source = data["source"] as? String ?? ""
         let line = data["line"] as? Int ?? 0
         let place = source.isEmpty ? "" : " (\(source)\(line > 0 ? ":\(line)" : ""))"

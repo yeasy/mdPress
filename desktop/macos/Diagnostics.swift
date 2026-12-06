@@ -87,7 +87,9 @@ enum Redaction {
     private static let home = FileManager.default.homeDirectoryForCurrentUser.path
     private static let secrets = try! NSRegularExpression(
         pattern: #"(?i)\b(sk-[a-z0-9_-]{12,}|sk-ant-[a-z0-9_-]{12,}|AIza[0-9a-z_-]{20,}|gh[pousr]_[a-z0-9]{20,}|bearer\s+[a-z0-9._~+/=-]{12,})"#)
-    private static let addresses = try! NSRegularExpression(pattern: #"(https?://[^/\s"'<>]+)[^\s"'<>]*"#)
+    /// A web address, its sign-in name and password, and its site.
+    private static let addresses = try! NSRegularExpression(
+        pattern: #"(?i)(https?://)(?:[^/?#\s"'<>@]*@)?([^/?#\s"'<>@]+)[^\s"'<>]*"#)
 
     static func apply(_ text: String) -> String {
         var text = text.replacingOccurrences(of: home, with: "~")
@@ -95,7 +97,7 @@ enum Redaction {
         text = secrets.stringByReplacingMatches(in: text, range: all, withTemplate: "[redacted]")
         // Keep the site, which helps with a failed download, but not the page.
         let rest = NSRange(text.startIndex..., in: text)
-        return addresses.stringByReplacingMatches(in: text, range: rest, withTemplate: "$1/…")
+        return addresses.stringByReplacingMatches(in: text, range: rest, withTemplate: "$1$2/…")
     }
 }
 

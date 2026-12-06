@@ -38,8 +38,8 @@ struct MarkdownImportView: View {
         @Published var task: Task<Void, Never>?
         private var exporter: DesktopExport?
 
-        static let fileTypes: Set = ["pdf", "epub", "html", "htm", "xhtml"]
-        static let maximumFiles = 200
+        nonisolated static let fileTypes: Set = ["pdf", "epub", "html", "htm", "xhtml"]
+        nonisolated static let maximumFiles = 200
 
         init(current: URL?) {
             files = current.map { [$0] } ?? []
@@ -47,19 +47,50 @@ struct MarkdownImportView: View {
         }
 
         /// Adds files and the supported documents inside folders, skipping
-        /// ones already listed.
+        /// ones already listed. Folders are searched off the main thread, so
+        /// dropping a large one never stalls the window.
         func add(_ urls: [URL]) {
-            var found: [URL] = []
-            for url in urls {
-                if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                    found += Self.documents(in: url)
-                    if urls.count == 1 { folder = url }
-                } else if Self.fileTypes.contains(url.pathExtension.lowercased()) {
-                    found.append(url)
+            let previous = scanning
+            let generation = clearings
+            scans += 1
+            status = words("Finding documents…", "正在查找文档…")
+            scanning = Task { [weak self] in
+                await previous?.value
+                let found = await Task.detached(priority: .userInitiated) {
+                    Self.documents(in: urls, limit: Self.maximumFiles + 1)
+                }.value
+                guard let self else { return }
+                self.scans -= 1
+                if self.scans == 0 {
+                    self.scanning = nil
+                    self.status = nil
                 }
+                // Files chosen before the list was cleared are not wanted any more.
+                if generation == self.clearings { self.append(found, from: urls) }
             }
-            let listed = Set(files.map(\.standardizedFileURL))
-            files += found.filter { !listed.contains($0.standardizedFileURL) }
+        }
+
+        /// The last task searching folders for documents, while any is.
+        @Published private(set) var scanning: Task<Void, Never>?
+        private var scans = 0
+        private var clearings = 0
+
+        func clear() {
+            clearings += 1
+            files = []
+            folder = nil
+            issue = nil
+        }
+
+        private func append(_ found: [URL], from urls: [URL]) {
+            if urls.count == 1, (try? urls[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                folder = urls[0]
+            }
+            // A folder and a file inside it can both be chosen; list each document once.
+            var listed = Set(files.map(\.standardizedFileURL))
+            for url in found where listed.insert(url.standardizedFileURL).inserted {
+                files.append(url)
+            }
             if files.count > Self.maximumFiles {
                 files = Array(files.prefix(Self.maximumFiles))
                 issue = words("Import up to \(Self.maximumFiles) documents at a time; the rest were left out.",
@@ -70,10 +101,23 @@ struct MarkdownImportView: View {
             result = nil
         }
 
+        /// The supported documents among files and inside folders, at most limit of them.
+        nonisolated static func documents(in urls: [URL], limit: Int) -> [URL] {
+            var found: [URL] = []
+            for url in urls where found.count < limit {
+                if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                    found += documents(in: url, limit: limit - found.count)
+                } else if fileTypes.contains(url.pathExtension.lowercased()) {
+                    found.append(url)
+                }
+            }
+            return found
+        }
+
         /// The supported documents in a folder and its subfolders, sorted by
         /// path the way Finder sorts names. A saved web page's "_files"
         /// folder holds its images, not documents.
-        static func documents(in folder: URL) -> [URL] {
+        nonisolated static func documents(in folder: URL, limit: Int) -> [URL] {
             guard let walker = FileManager.default.enumerator(
                 at: folder, includingPropertiesForKeys: [.isDirectoryKey],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
@@ -85,6 +129,7 @@ struct MarkdownImportView: View {
                     }
                 } else if fileTypes.contains(url.pathExtension.lowercased()) {
                     found.append(url)
+                    if found.count >= limit { break }
                 }
             }
             let base = folder.standardizedFileURL.path
@@ -109,7 +154,7 @@ struct MarkdownImportView: View {
         }
 
         var canImport: Bool {
-            task == nil && (mode == .web ? !webAddresses.isEmpty && invalidLines == 0 : !files.isEmpty)
+            task == nil && scanning == nil && (mode == .web ? !webAddresses.isEmpty && invalidLines == 0 : !files.isEmpty)
         }
 
         var suggestedName: String {
@@ -228,7 +273,8 @@ struct MarkdownImportView: View {
             let name = file.lastPathComponent
             let show: @Sendable (String) -> String = { text in label.map { "\(name) (\($0)): \(text)" } ?? text }
             status = show(words("Reading the PDF…", "正在读取 PDF…"))
-            return try await Task.detached(priority: .userInitiated) {
+            // A detached task does not inherit cancellation, so pass it on.
+            let reading = Task.detached(priority: .userInitiated) {
                 try PDFMarkdownImport.read(file) { progress in
                     let text: String
                     switch progress {
@@ -240,7 +286,12 @@ struct MarkdownImportView: View {
                     }
                     Task { @MainActor in self.status = show(text) }
                 }
-            }.value
+            }
+            return try await withTaskCancellationHandler {
+                try await reading.value
+            } onCancel: {
+                reading.cancel()
+            }
         }
 
         enum ImportIssue: LocalizedError {
@@ -418,11 +469,7 @@ struct MarkdownImportView: View {
                 }
                 Spacer()
                 if !model.files.isEmpty {
-                    Button(words("Clear", "清除")) {
-                        model.files = []
-                        model.folder = nil
-                        model.issue = nil
-                    }
+                    Button(words("Clear", "清除"), action: model.clear)
                     .disabled(model.task != nil)
                 }
                 Button(model.files.isEmpty ? words("Choose…", "选择…") : words("Add…", "添加…"), action: chooseFiles)
