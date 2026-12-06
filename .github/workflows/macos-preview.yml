@@ -120,7 +120,7 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/PagesPublishingWorkflows.swift" -o "$RUNNER_TEMP/pages-publishing-workflows"
           "$RUNNER_TEMP/pages-publishing-workflows" "$engine"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIConfiguration,AIKeychain,InterfaceLanguage,MarkdownPolishSelection,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AIKeychain,InterfaceLanguage,MarkdownPolishSelection,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AIProviderWorkflows.swift" -o "$RUNNER_TEMP/ai-provider-workflows"
           "$RUNNER_TEMP/ai-provider-workflows"
 
@@ -132,7 +132,7 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/NotesOrganizerWorkflows.swift" -o "$RUNNER_TEMP/notes-organizer-workflows"
           "$RUNNER_TEMP/notes-organizer-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIConfiguration,AIKeychain,InterfaceLanguage,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization,FolderProject,NotesOrganizer,NotesOrganizerFiles}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AIKeychain,InterfaceLanguage,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization,FolderProject,NotesOrganizer,NotesOrganizerFiles}.swift \
             "$GITHUB_WORKSPACE/tests/macos/OpenRouterWorkflows.swift" -o "$RUNNER_TEMP/openrouter-workflows"
           "$RUNNER_TEMP/openrouter-workflows"
 
