@@ -5,7 +5,7 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 ## Open a manuscript
 
 - For a first look, choose **Create from Sample…** and pick a folder for the editable copy. If you opened the sample with **Try Sample Book**, click its text to bring up **Create Editable Copy…**.
-- For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. You can also drag the folder onto the app or open a single Markdown file from Finder.
+- For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. You can also drag a folder or a file from Finder onto the app icon or into any window. A drop opens in a new tab, or in the empty tab. A file from a project that is already open opens in that project. Hold ⌥ while dropping to replace the current tab’s document.
 - To start writing in a new project, choose **New Blank Manuscript…** (⌘N).
 - To turn web pages, PDFs, or EPUBs into a manuscript, choose **File → Import as Markdown…** (⇧⌘I). Enter web addresses, one chapter per line, or choose files or a folder, or drop them on the sheet. If an EPUB, PDF, or HTML page is open, it is already chosen. Several documents become one book in the listed order, which you can change by dragging; a document with several chapters becomes a part. mdPress saves the chapters and images in a new folder and opens it, ready to edit and export. A PDF is rebuilt from its layout, and pages without a text layer, such as scans, are read with text recognition on your Mac. Images, tables, and formulas in a PDF are not converted, so compare the result with the original. See [`mdpress import`](../reference/cli-commands.md#import) for the same import on the command line.
 

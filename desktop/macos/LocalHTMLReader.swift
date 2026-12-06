@@ -79,7 +79,7 @@ struct LocalHTMLReader: NSViewRepresentable {
         configuration.setURLSchemeHandler(Resources(document: document), forURLScheme: LocalHTMLDocument.scheme)
         configuration.userContentController.addUserScript(Navigation.scrollScript)
         configuration.userContentController.add(context.coordinator, contentWorld: Navigation.world, name: "position")
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = FileDropWebView(frame: .zero, configuration: configuration)
         view.allowsBackForwardNavigationGestures = true
         context.coordinator.connect(to: view)
         return view

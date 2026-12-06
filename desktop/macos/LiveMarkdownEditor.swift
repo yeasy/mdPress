@@ -74,7 +74,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, name: Self.handler)
         configuration.setURLSchemeHandler(context.coordinator, forURLScheme: "mdpress-image")
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = FileDropWebView(frame: .zero, configuration: configuration)
+        view.passesOtherFiles = true
         view.navigationDelegate = context.coordinator
         view.underPageBackgroundColor = .textBackgroundColor
         context.coordinator.attach(view)

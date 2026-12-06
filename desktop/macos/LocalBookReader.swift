@@ -251,7 +251,7 @@ struct LocalBookReader: NSViewRepresentable {
                                                 name: ReaderPositionBridge.messageName)
         configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
                                                 name: ReaderSelectionBridge.messageName)
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = FileDropWebView(frame: .zero, configuration: configuration)
         actions.webView = view
         actions.navigation = context.coordinator
         view.navigationDelegate = context.coordinator

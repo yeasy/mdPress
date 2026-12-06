@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Drag folders and files from Finder into any macOS reader window to open them, anywhere in the window. The window shows where a drop will land. A drop opens in a new tab, or in an empty tab. A file from a project that is already open opens in that project. Hold ⌥ to replace the current tab's document. Files mdPress can't read are refused while you drag. Dropping onto a page used to do nothing.
+
 ## [0.17.13] - 2026-12-06
 
 ### Added

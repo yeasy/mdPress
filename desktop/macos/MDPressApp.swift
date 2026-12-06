@@ -218,6 +218,7 @@ private final class ReaderSplitPresentation: ObservableObject {
 private final class Workspace: ObservableObject {
     let id = UUID()
     let split = ReaderSplitPresentation()
+    let fileDrop = ReaderFileDropState()
     weak var documentDock: ReaderDocumentDock?
     @Published var showsWindowTabs = false
     @Published private(set) var untitledMarkdown: UntitledMarkdown?
@@ -932,6 +933,25 @@ private final class Workspace: ObservableObject {
     private func routeOpen(_ selection: ReaderSelection, editing: Bool = false, inNewWindow: Bool = false) {
         if let openInTab { openInTab(selection, editing, inNewWindow) }
         else { openSelection(selection, editing: editing) }
+    }
+
+    /// Opens a file from the project this tab shows, as if chosen in its sidebar.
+    func openContainedFile(_ url: URL) -> Bool {
+        guard !isUsingSample, canSwitchProjectViews, let snapshot = folder?.snapshot else { return false }
+        let path = snapshot.relativePath(of: url) ?? snapshot.relativePath(of: url.resolvingSymlinksInPath())
+        guard let path, let item = snapshot.item(at: path), item.kind != .folder else { return false }
+        openProjectFile(item)
+        return true
+    }
+
+    func reportUnopenedDrop(_ names: [String]) {
+        guard let first = names.first else { return }
+        let message = names.count == 1
+            ? words("mdPress can’t open “\(first)”. Drop Markdown, PDF, EPUB, HTML, or text files, or a folder.",
+                    "mdPress 无法打开“\(first)”。可以拖入 Markdown、PDF、EPUB、HTML、文本文件或文件夹。")
+            : words("mdPress can’t open \(names.count) of the dropped items. Drop Markdown, PDF, EPUB, HTML, or text files, or a folder.",
+                    "有 \(names.count) 项无法打开。可以拖入 Markdown、PDF、EPUB、HTML、文本文件或文件夹。")
+        showBookmarkFeedback(message, isError: true)
     }
 
     func reloadManuscript() {
@@ -3200,8 +3220,55 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleOpenDocuments(_:reply:)),
                                                       forEventClass: AEEventClass(kCoreEventClass),
                                                       andEventID: AEEventID(kAEOpenDocuments))
+        ReaderFileDrop.setTargeted = { [weak self] window, targeted in
+            self?.scenes.values.first(where: { $0.window === window })?.workspace?.fileDrop.isTargeted = targeted
+        }
+        ReaderFileDrop.open = { [weak self] urls, window, replacing in
+            guard let self, let owner = scenes.values.first(where: { $0.window === window })?.workspace else { return }
+            openDroppedFiles(urls, on: owner, replacing: replacing)
+        }
         finishedLaunching = true
         chooseInitialDocument()
+    }
+
+    /// Opens items dropped on a window: a file from a project already open
+    /// shows in that project's tab, anything else opens in a new tab, or in
+    /// this one when the tab is empty or ⌥ is held.
+    func openDroppedFiles(_ urls: [URL], on owner: Workspace, replacing replacesTab: Bool) {
+        guard !urls.isEmpty, !confirmingQuit, !confirmedQuit else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let target = owner.split.activeRight ?? owner
+        var replacing = replacesTab && !target.isEmpty
+        var unopened: [String] = []
+        for url in urls {
+            if !replacing, openInContainingProject(url, preferring: target) { continue }
+            guard let selection = ReaderSelection(url) else {
+                unopened.append(url.lastPathComponent)
+                continue
+            }
+            if replacing {
+                replacing = false
+                target.openInCurrentTab(selection)
+            } else {
+                open(selection, editing: false, inNewWindow: false, from: owner)
+            }
+        }
+        target.reportUnopenedDrop(unopened)
+    }
+
+    private func openInContainingProject(_ url: URL, preferring target: Workspace) -> Bool {
+        if target.openContainedFile(url) { return true }
+        for scene in scenes.values {
+            guard let window = scene.window, let owner = scene.workspace else { continue }
+            for workspace in [owner, owner.split.right].compactMap({ $0 }) where workspace !== target {
+                if workspace.openContainedFile(url) {
+                    activate(window)
+                    if owner.split.right === workspace { owner.split.rightIsActive = true }
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     @objc private func handleOpenDocuments(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
@@ -3610,6 +3677,10 @@ private struct ReaderWorkspaceWindow: View {
                                 .tint(tint), onDock: { [weak owner] dock in owner?.documentDock = dock }))
             DesktopUpdateBanner(updates: updates)
         }
+        .overlay { ReaderFileDropOverlay(state: owner.fileDrop, hasDocument: !(split.activeRight ?? owner).isEmpty) }
+        .onDrop(of: [.fileURL], delegate: ReaderFileDropDelegate(state: owner.fileDrop) { urls, replacing in
+            lifecycle.openDroppedFiles(urls, on: owner, replacing: replacing)
+        })
         .frame(minWidth: 680, minHeight: 480)
         .background(WorkspaceWindowCloseGuard(needsCloseCheck: owner.documentIdentity != nil ||
                                               owner.isApplyingProjectChanges || owner.hasActiveMarkdownEditor || split.right != nil,

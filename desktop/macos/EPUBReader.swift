@@ -262,7 +262,7 @@ private struct EPUBReaderPage: NSViewRepresentable {
         controller.add(book.networkRules)
         controller.addUserScript(Navigation.positionScript)
         controller.add(context.coordinator, contentWorld: Navigation.world, name: Navigation.positionMessage)
-        let view = WKWebView(frame: .zero, configuration: settings)
+        let view = FileDropWebView(frame: .zero, configuration: settings)
         view.navigationDelegate = context.coordinator
         context.coordinator.start(in: view)
         return view
