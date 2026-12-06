@@ -55,9 +55,11 @@ struct ReaderSplitPosition {
         guard !pending.isEmpty else { return true }
 
         // A borrowed SwiftUI host can remount its representable in the new
-        // window. Wait for the replacement page to finish loading.
+        // window. Wait for the replacement page to finish loading: a fresh
+        // WebKit process on a busy Mac can take a few seconds. Each anchor
+        // restores as soon as its page is ready, so a fast load waits no longer.
         let clock = ContinuousClock()
-        let deadline = clock.now + .milliseconds(1_400)
+        let deadline = clock.now + .seconds(4)
         repeat {
             do { try await Task.sleep(for: .milliseconds(30)) } catch { return false }
             let readers = Self.readerViews(in: view)
