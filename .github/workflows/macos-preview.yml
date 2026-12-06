@@ -4,6 +4,15 @@ run-name: macOS preview for ${{ inputs.commit || github.sha }}
 on:
   push:
     branches: [main]
+  # A change to the desktop app is checked before it merges, not after.
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'tests/macos/**'
+      - 'scripts/build-macos-app.sh'
+      - 'scripts/package-macos-preview.sh'
+      - '.github/workflows/macos-preview.yml'
   workflow_dispatch:
     inputs:
       commit:
@@ -233,3 +242,34 @@ jobs:
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,ReaderShortcutHints}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReaderShortcutHintsTests.swift" -o "$RUNNER_TEMP/reader-shortcut-hints"
           "$RUNNER_TEMP/reader-shortcut-hints"
+
+  # The Live Preview editor ships as a committed bundle: check that it is what
+  # its sources build, then run its WebKit and IME smoke test.
+  live-preview:
+    runs-on: macos-26
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop/macos/live-preview
+    steps:
+      - name: Check out the preview revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+
+      - name: Check the committed bundle matches its sources
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node build.mjs
+          if ! git diff --exit-code -- .; then
+            echo "::error::editor.bundle.js or THIRD-PARTY-NOTICES.txt is stale: run 'npm run build' in desktop/macos/live-preview and commit the result."
+            exit 1
+          fi
+
+      - name: Run the Live Preview smoke test
+        run: |
+          set -euo pipefail
+          npx playwright install webkit
+          node smoke.mjs
