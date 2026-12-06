@@ -35,9 +35,16 @@ const searchProbeJS = `(async function() {
   var status = document.getElementById('search-status');
   var results = document.getElementById('search-results');
   window.openSearch();
+  var before = status.textContent;
   input.value = %s;
   input.dispatchEvent(new Event('input', { bubbles: true }));
+  // Let the debounced search run, then give a slow machine more time while
+  // the panel still shows what it showed before the query.
   await new Promise(function(r) { setTimeout(r, 600); });
+  for (var waited = 0; waited < 5000 && status.textContent === before &&
+       !results.querySelector('.search-result-title'); waited += 50) {
+    await new Promise(function(r) { setTimeout(r, 50); });
+  }
   return JSON.stringify({
     status: status.textContent,
     titles: Array.prototype.map.call(results.querySelectorAll('.search-result-title'), function(e) { return e.textContent; }),
