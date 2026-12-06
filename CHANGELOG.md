@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.14] - 2026-12-06
+
 ### Added
 
 - Drag folders and files from Finder into any macOS reader window to open them, anywhere in the window. The window shows where a drop will land. A drop opens in a new tab, or in an empty tab. A file from a project that is already open opens in that project. Hold ⌥ to replace the current tab's document. Files mdPress can't read are refused while you drag. Dropping onto a page used to do nothing.
@@ -19,6 +21,9 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - SUMMARY.md entries written with an icon before the link (`- 📁 [Post](2026/post/)`) or linking to a folder were left out of the book without a warning. A folder entry now opens the folder's README, index, the Markdown file named like the folder, or its only Markdown file.
+- EPUBs with formulas such as `\overset` or `\mathrel{…}` pass epubcheck. KaTeX writes these as MathML token elements that wrap other elements, which the MathML schema forbids, and epubcheck reported an RSC-005 error for each one.
+
+---
 
 ## [0.17.13] - 2026-12-06
 
@@ -1707,7 +1712,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.13...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.14...HEAD
+[0.17.14]: https://github.com/yeasy/mdpress/compare/v0.17.13...v0.17.14
 [0.17.13]: https://github.com/yeasy/mdpress/compare/v0.17.11...v0.17.13
 [0.17.11]: https://github.com/yeasy/mdpress/compare/v0.17.10...v0.17.11
 [0.17.10]: https://github.com/yeasy/mdpress/compare/v0.17.9...v0.17.10

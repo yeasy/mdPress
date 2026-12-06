@@ -74,6 +74,7 @@ v0.17.9 ████████████████████████
 v0.17.10 █████████████████████████████████████████ released (2026-12-04)
 v0.17.11 █████████████████████████████████████████ released (2026-12-06)
 v0.17.13 █████████████████████████████████████████ released (2026-12-06)
+v0.17.14 █████████████████████████████████████████ released (2026-12-06)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1317,6 +1318,10 @@ Ask questions about the books you are reading and click a cited passage to open 
 ## v0.17.13 — Book knowledge on Mac
 
 See what each section connects to, have AI write knowledge pages that cite their passages, and read a book's concepts as a graph, a matrix, or pages. Add the links a book is missing and check it like an editor. A PDF's contents no longer number a book's title page, appendices, epilogue, change log or contributing page as chapters, and site page titles tell same-named pages apart.
+
+## v0.17.14 — Document tabs and folder entries
+
+Open several of a book's documents in tabs, switch books from the sidebar, and drop files and folders on a reader window to open them. The sidebar folds a book by part or folder, and SUMMARY.md entries that carry an icon or link to a folder are no longer left out of the book. EPUBs with KaTeX formulas such as `\overset` pass epubcheck.
 
 ## v0.17.6 — Mac window closing
 
