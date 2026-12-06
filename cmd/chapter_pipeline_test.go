@@ -1324,15 +1324,15 @@ func TestPrintedTOCUsesChapterStructureEvenWhenSourceHasNoH1(t *testing.T) {
 	// A source H2 and the chapter containing it can share the same raw ID.
 	// Preserving the owner and kind lets the PDF renderer resolve both anchors.
 	want := []toc.HeadingInfo{
-		{Level: 1, Text: "Parent", ID: "start", Section: "Part One", Chapter: true, SourceChapter: "start"},
+		{Level: 1, Text: "Parent", ID: "start", Section: "Part One", Chapter: true, SourceChapter: "start", SourceFile: "parent.md"},
 		{Level: 2, Text: "Details", ID: "details", Subheading: true, SourceChapter: "start"},
-		{Level: 2, Text: "Child", ID: "first-section", SourceChapter: "first-section"},
+		{Level: 2, Text: "Child", ID: "first-section", SourceChapter: "first-section", SourceFile: "nested.md"},
 		{Level: 3, Text: "First Section", ID: "first-section", Subheading: true, SourceChapter: "first-section"},
 		{Level: 7, Text: "Deep Detail", ID: "deep-detail", Subheading: true, SourceChapter: "first-section"},
 		{Level: 3, Text: "Another Heading", ID: "another-heading", Subheading: true, SourceChapter: "first-section"},
-		{Level: 1, Text: "End", ID: "chapter-3", Chapter: true, SourceChapter: "chapter-3"},
-		{Level: 1, Text: "Source Title", ID: "source-title", Chapter: true, SourceChapter: "source-title"},
-		{Level: 1, Text: "Finale", ID: "chapter-5", Chapter: true, SourceChapter: "chapter-5"},
+		{Level: 1, Text: "End", ID: "chapter-3", Chapter: true, SourceChapter: "chapter-3", SourceFile: "end.md"},
+		{Level: 1, Text: "Source Title", ID: "source-title", Chapter: true, SourceChapter: "source-title", SourceFile: "source-title.md"},
+		{Level: 1, Text: "Finale", ID: "chapter-5", Chapter: true, SourceChapter: "chapter-5", SourceFile: "finale.md"},
 	}
 	if !slices.Equal(result.AllHeadings, want) {
 		t.Fatalf("TOC headings = %+v, want %+v", result.AllHeadings, want)
@@ -1371,6 +1371,49 @@ func TestNumberTOCChaptersKeepsAuthoredPrefixes(t *testing.T) {
 		}
 		if numbered[i].Text != headings[i].Text || headings[i].Number != 0 {
 			t.Errorf("chapter numbering modified the original heading or title: %+v vs %+v", numbered[i], headings[i])
+		}
+	}
+}
+
+// A GitBook-style book opens with its root README, titled after the book, and
+// numbers its own chapters; appendices, an epilogue, a change log and a
+// contributing page sit around them. None of those is a chapter: numbering
+// them printed "第一章 <book title>" above the real chapter one and
+// "第十五章 附录" at the end of the contents.
+func TestNumberTOCChaptersSkipsTitlePagesAndBackMatter(t *testing.T) {
+	headings := []toc.HeadingInfo{
+		{Level: 1, Text: "区块链技术指南", Chapter: true, SourceFile: "README.md"},
+		{Level: 1, Text: "OpenClaw: Beginner to Expert", Chapter: true, SourceFile: "README_en.md"},
+		{Level: 1, Text: "Version History", Chapter: true, SourceFile: "revision.md"},
+		{Level: 1, Text: "如何贡献", Chapter: true, SourceFile: "CONTRIBUTING.md"},
+		{Level: 1, Text: "区块链的诞生", Chapter: true, SourceFile: "01_history/README.md"},
+		{Level: 2, Text: "A section", SourceFile: "01_history/1.1.md"},
+		{Level: 1, Text: "核心技术概览", Chapter: true, SourceFile: "02_overview/README.md"},
+		{Level: 1, Text: "结语：从工具到伙伴", Chapter: true, SourceFile: "epilogue.md"},
+		{Level: 1, Text: "附录", Chapter: true, SourceFile: "appendix/README.md"},
+		{Level: 1, Text: "附录 A：术语表", Chapter: true, SourceFile: "appendix/a.md"},
+		{Level: 1, Text: "Appendix B: Tools", Chapter: true, SourceFile: "appendix/b.md"},
+		{Level: 1, Text: "References", Chapter: true, SourceFile: "references.md"},
+		{Level: 1, Text: "Appendicitis in fiction", Chapter: true, SourceFile: "03_story/README.md"},
+	}
+	numbered := numberTOCChapters(headings)
+	want := []int{0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 3}
+	for i := range numbered {
+		if numbered[i].Number != want[i] {
+			t.Errorf("%q number = %d, want %d", numbered[i].Text, numbered[i].Number, want[i])
+		}
+	}
+
+	// A book that numbers its own chapters keeps its numbers, and the
+	// appendix after chapter 14 is not chapter 15.
+	authored := numberTOCChapters([]toc.HeadingInfo{
+		{Level: 1, Text: "发布工程指南", Chapter: true, SourceFile: "README.md"},
+		{Level: 1, Text: "第十四章：发布平台", Chapter: true, SourceFile: "14_platform/README.md"},
+		{Level: 1, Text: "附录", Chapter: true, SourceFile: "appendix/README.md"},
+	})
+	for _, h := range authored {
+		if h.Number != 0 {
+			t.Errorf("%q number = %d, want 0", h.Text, h.Number)
 		}
 	}
 }

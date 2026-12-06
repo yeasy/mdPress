@@ -854,11 +854,35 @@ func warnTOCSettingsIgnored(cfg *config.BookConfig, formats []string, logger *sl
 // addition to the numeric chapter titles recognized by extractTitleSequence.
 var writtenChapterNumber = regexp.MustCompile(`^\s*(?i:chapter)\s+(?:(?i:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)|[IVXLCDM]+)\b`)
 
+// Pages that sit around the chapters rather than among them. They never take a
+// chapter number: "第十五章 附录" after a book's fourteen chapters, or a change
+// log counted as chapter two, misnumbers every chapter a reader looks up.
+var (
+	appendixTitle       = regexp.MustCompile(`^\s*(?:附录|(?i:appendix|appendices)\b)`)
+	backMatterTitle     = regexp.MustCompile(`^\s*(?:结语|后记|尾声|(?i:epilogue|afterword)\b)`)
+	nonChapterPageTitle = regexp.MustCompile(`^\s*(?:修订记录|版本历史|更新日志|参与贡献|如何贡献|贡献指南|致谢|参考文献|索引|(?i:version history|revision history|change ?log|contributing|how to contribute|acknowledg(?:e)?ments|references|bibliography|index))\s*$`)
+	rootReadmeFile      = regexp.MustCompile(`^(?i:readme)(?:[._-][A-Za-z-]+)?\.md$`)
+)
+
+// isNonChapterPage reports whether a top-level entry is the book's title page
+// or its front or back matter rather than a chapter.
+func isNonChapterPage(heading toc.HeadingInfo) bool {
+	if rootReadmeFile.MatchString(strings.TrimPrefix(heading.SourceFile, "./")) {
+		return true // the book's own root README (README.md, README_en.md)
+	}
+	return appendixTitle.MatchString(heading.Text) ||
+		backMatterTitle.MatchString(heading.Text) ||
+		nonChapterPageTitle.MatchString(heading.Text)
+}
+
 func numberTOCChapters(headings []toc.HeadingInfo) []toc.HeadingInfo {
 	numbered := slices.Clone(headings)
 	next := 1
 	for i, heading := range numbered {
 		if !heading.Chapter {
+			continue
+		}
+		if isNonChapterPage(heading) {
 			continue
 		}
 		// Recognize leading front matter without advancing the chapter counter.

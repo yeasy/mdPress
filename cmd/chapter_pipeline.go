@@ -531,6 +531,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			Section:       chDef.Section,
 			Chapter:       flatChapter.Depth == 0,
 			SourceChapter: chapterID,
+			SourceFile:    filepath.ToSlash(chDef.File),
 		})
 		bodyHeadings := headings
 		if len(bodyHeadings) > 0 {

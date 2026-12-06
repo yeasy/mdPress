@@ -27,7 +27,11 @@ type HeadingInfo struct {
 	Ungrouped bool
 	// The print renderer uses the owning chapter to resolve colliding heading IDs.
 	SourceChapter string
-	Subheading    bool
+	// SourceFile is the chapter's Markdown file relative to the book root, as
+	// SUMMARY.md lists it. Chapter numbering uses it to tell the book's own
+	// root README, its title page, from a chapter.
+	SourceFile string
+	Subheading bool
 }
 
 // TOCEntry represents one node in the TOC tree.
