@@ -73,7 +73,6 @@ v0.17.8 ████████████████████████
 v0.17.9 ██████████████████████████████████████████ released (2026-12-03)
 v0.17.10 █████████████████████████████████████████ released (2026-12-04)
 v0.17.11 █████████████████████████████████████████ released (2026-12-06)
-v0.17.12 █████████████████████████████████████████ released (2026-12-06)
 v0.17.13 █████████████████████████████████████████ released (2026-12-06)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
@@ -1315,13 +1314,9 @@ Double-click empty space in the tab bar to start writing a Markdown draft. Hold 
 
 Ask questions about the books you are reading and click a cited passage to open it. Import web pages, PDFs, EPUBs, and HTML pages as an editable Markdown book.
 
-## v0.17.13 — Printed contents number only chapters
+## v0.17.13 — Book knowledge on Mac
 
-A PDF's contents no longer number a book's title page, appendices, epilogue, change log or contributing page as chapters, and site page titles tell same-named pages apart.
-
-## v0.17.12 — Book knowledge on Mac
-
-See what each section connects to, have AI write knowledge pages that cite their passages, and read a book's concepts as a graph, a matrix, or pages. Add the links a book is missing and check it like an editor.
+See what each section connects to, have AI write knowledge pages that cite their passages, and read a book's concepts as a graph, a matrix, or pages. Add the links a book is missing and check it like an editor. A PDF's contents no longer number a book's title page, appendices, epilogue, change log or contributing page as chapters, and site page titles tell same-named pages apart.
 
 ## v0.17.6 — Mac window closing
 

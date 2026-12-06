@@ -8,15 +8,6 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [0.17.13] - 2026-12-06
 
-### Fixed
-
-- Site page titles tell same-named pages apart: a page whose title another page shares (every chapter's "本章小结") now carries its chapter's title, as in "本章小结 - 第一章：… - 发布工程指南", so browser tabs, history and link previews say which chapter it belongs to.
-- A PDF's contents no longer give chapter numbers to pages that are not chapters. The book's own root README (its title page, including a translated `README_en.md`), appendices, an epilogue, references, a change log, a contributing page and acknowledgments used to be numbered like chapters: a book that names its chapters "第一章" to "第十四章" printed "第一章 <book title>" above its real chapter one and "第十五章 附录" at the end, and a book whose chapters carry no numbers counted its change log and contributing page as chapters two and three, so every real chapter was off by three.
-
----
-
-## [0.17.12] - 2026-12-06
-
 ### Added
 
 - See what the section you are reading connects to in the macOS reader's **Section Relations** panel (⌥⌘R): the places that link to it, the places it links to, chapters it names without a link, sections in other chapters that cover the same ground, and your highlights in the chapter. It follows you as you read, and it is worked out on your Mac without AI.
@@ -33,6 +24,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Site page titles tell same-named pages apart: a page whose title another page shares (every chapter's "本章小结") now carries its chapter's title, as in "本章小结 - 第一章：… - 发布工程指南", so browser tabs, history and link previews say which chapter it belongs to.
+- A PDF's contents no longer give chapter numbers to pages that are not chapters. The book's own root README (its title page, including a translated `README_en.md`), appendices, an epilogue, references, a change log, a contributing page and acknowledgments used to be numbered like chapters: a book that names its chapters "第一章" to "第十四章" printed "第一章 <book title>" above its real chapter one and "第十五章 附录" at the end, and a book whose chapters carry no numbers counted its change log and contributing page as chapters two and three, so every real chapter was off by three.
 - Glossary term links work when a site built on a Mac or Windows PC is published to a case-sensitive host such as GitHub Pages, for books whose SUMMARY.md lists GLOSSARY.md. The generated glossary used to share a file with the book's own glossary page there, and the links pointed at a name the host couldn't find.
 - After a save or a change from another editor, the macOS reader fades in at your place instead of showing a blank page and then the top of the chapter.
 
@@ -1701,8 +1694,7 @@ Large hardening release from a full project audit: correctness bugs across the M
 ---
 
 [Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.13...HEAD
-[0.17.13]: https://github.com/yeasy/mdpress/compare/v0.17.12...v0.17.13
-[0.17.12]: https://github.com/yeasy/mdpress/compare/v0.17.11...v0.17.12
+[0.17.13]: https://github.com/yeasy/mdpress/compare/v0.17.11...v0.17.13
 [0.17.11]: https://github.com/yeasy/mdpress/compare/v0.17.10...v0.17.11
 [0.17.10]: https://github.com/yeasy/mdpress/compare/v0.17.9...v0.17.10
 [0.17.9]: https://github.com/yeasy/mdpress/compare/v0.17.8...v0.17.9
