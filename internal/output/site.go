@@ -50,6 +50,9 @@ type SiteChapter struct {
 	Depth    int
 	Headings []SiteNavHeading
 	Children []SiteChapter
+	// Glossary marks the book's generated glossary page, whose file name
+	// may not be glossary.html when the book has a page of that name.
+	Glossary bool
 }
 
 // SiteNavHeading stores an in-chapter navigation tree.
@@ -713,11 +716,13 @@ type searchEntry struct {
 	Links    []readerBodyLink `json:"l,omitempty"`
 	Tags     []string         `json:"g,omitempty"`
 	// Heading records only.
-	Page         *int   `json:"i,omitempty"`
-	Fragment     string `json:"h,omitempty"`
-	Start        int    `json:"o,omitempty"`
-	End          int    `json:"e,omitempty"`
-	GlossaryTerm bool   `json:"d,omitempty"`
+	Page     *int   `json:"i,omitempty"`
+	Fragment string `json:"h,omitempty"`
+	Start    int    `json:"o,omitempty"`
+	End      int    `json:"e,omitempty"`
+	// On a heading record, the heading defines a glossary term; on a page
+	// record, the page is the book's generated glossary.
+	GlossaryTerm bool `json:"d,omitempty"`
 }
 
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
@@ -727,7 +732,8 @@ func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path str
 	if utf8.RuneCountInString(plainText) > maxSearchTextLength {
 		plainText = string([]rune(plainText)[:maxSearchTextLength])
 	}
-	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Text: plainText, Path: path, Links: links})
+	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Text: plainText, Path: path, Links: links,
+		GlossaryTerm: page.Glossary})
 	return append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
 }
 

@@ -273,11 +273,13 @@ func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterH
 		if i < len(pageFilenames) {
 			filename = pageFilenames[i]
 		}
-		tree = append(tree, toSiteChapter(siteChapterData{
+		page := toSiteChapter(siteChapterData{
 			index:    i,
 			html:     ch,
 			filename: filename,
-		}, config.ChapterDef{}, nil))
+		}, config.ChapterDef{}, nil)
+		page.Glossary = ch.ID == glossaryChapterID
+		tree = append(tree, page)
 	}
 
 	return tree

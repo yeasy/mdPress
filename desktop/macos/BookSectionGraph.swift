@@ -258,6 +258,8 @@ struct BookSectionGraph: Sendable {
         let h: String?
         let o: Int?
         let e: Int?
+        /// On a page record, marks the book's generated glossary.
+        let d: Bool?
     }
 
     private struct IndexLink: Decodable {
@@ -285,7 +287,8 @@ struct BookSectionGraph: Sendable {
         }
         for (number, entry) in entries.enumerated() {
             if number.isMultiple(of: 128) { try Task.checkCancellation() }
-            guard let chapter = entry.f, !chapter.isEmpty, chapter != "glossary.html" else { continue }
+            // The generated glossary lists terms; it has no sections of its own to relate.
+            guard let chapter = entry.f, !chapter.isEmpty, entry.d != true, chapter != "glossary.html" else { continue }
             let text = (entry.x ?? "") as NSString
             let headings = (headingsByPage[number] ?? []).compactMap { heading -> (Int, Entry)? in
                 let start = heading.o ?? 0

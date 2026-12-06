@@ -324,7 +324,7 @@ struct BookKnowledgeMap: Sendable {
             var remainingPages = 0
             for (number, entry) in index.enumerated() {
                 if number.isMultiple(of: 256) { try Task.checkCancellation() }
-                if let file = entry.f, !file.isEmpty, (projectFiles || file != "glossary.html") { remainingPages += 1 }
+                if let file = entry.f, !file.isEmpty, projectFiles || !Self.isGeneratedGlossary(entry) { remainingPages += 1 }
                 if let page = entry.i, index.indices.contains(page), entry.h?.isEmpty == false {
                     headingsByPage[page, default: []].append(entry)
                 }
@@ -335,7 +335,7 @@ struct BookKnowledgeMap: Sendable {
                 try Task.checkCancellation()
                 let page = Source(id: "\(chapter)#title", chapter: chapter, chapterTitle: entry.t,
                                   anchor: nil, heading: nil, excerpt: entry.t)
-                if !projectFiles && chapter == "glossary.html" {
+                if !projectFiles && Self.isGeneratedGlossary(entry) {
                     addGlossary(page)
                     continue
                 }
@@ -412,6 +412,12 @@ struct BookKnowledgeMap: Sendable {
                     passages.append(source)
                 }
             }
+        }
+
+        /// The book's generated glossary page, which the build marks; older
+        /// builds always named it glossary.html.
+        private static func isGeneratedGlossary(_ entry: IndexEntry) -> Bool {
+            entry.d == true || entry.f == "glossary.html"
         }
 
         private func addGlossary(_ page: Source) {
