@@ -11,6 +11,29 @@ struct DesktopUpdateWorkflows {
         try await verifyChecks()
         try await verifyInstallationAndRestart()
         try await verifyHomebrewUpgrade()
+        try verifyReleaseZIPCopy()
+    }
+
+    // A copy installed from the release ZIP used to have no update check at
+    // all; it now checks like a Homebrew copy and is pointed at the download.
+    @MainActor
+    private static func verifyReleaseZIPCopy() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func bundle(named name: String, version: String) throws -> Bundle {
+            let contents = root.appendingPathComponent(name).appendingPathComponent("Contents", isDirectory: true)
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let plist: [String: Any] = ["CFBundleIdentifier": "test.\(UUID().uuidString)", "CFBundleShortVersionString": version]
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            return Bundle(url: root.appendingPathComponent(name))!
+        }
+        let release = DesktopUpdates(bundle: try bundle(named: "mdPress.app", version: "0.17.14"))
+        precondition(release.installedVersion?.description == "0.17.14" && !release.installsWithHomebrew && !release.canInstallUpdates,
+                     "A release ZIP copy should check for updates without offering a Homebrew install")
+        let development = DesktopUpdates(bundle: try bundle(named: "Dev.app", version: "0.17.14-dev"))
+        precondition(development.installedVersion == nil,
+                     "A development build should not check for updates")
     }
 
     private static func verifyVersions() throws {

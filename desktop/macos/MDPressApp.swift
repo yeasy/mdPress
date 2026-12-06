@@ -4606,6 +4606,16 @@ private struct DesktopUpdateBanner: View {
                         Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))
                             .fontWeight(.semibold)
                         Button(words("Update and Restart", "更新并重启"), action: install)
+                    } else if !updates.installsWithHomebrew {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))
+                                .fontWeight(.semibold)
+                            Text(words("Download the new Mac ZIP and replace this copy of mdPress with it.",
+                                       "下载新的 Mac ZIP，用它替换当前的 mdPress。"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button(words("Download…", "下载…")) { NSWorkspace.shared.open(DesktopUpdates.releasesURL) }
                     } else {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(words("mdPress \(version) is available", "mdPress \(version) 已发布"))

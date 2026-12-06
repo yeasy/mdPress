@@ -45,6 +45,11 @@ cp "$desktop/ReadingShare-Info.plist" "$share_bundle/Contents/Info.plist"
 install -m 755 "$desktop/mdpress-desktop" "$contents/Resources/mdpress-desktop"
 cp "$desktop/Info.plist" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$short_version" "$contents/Info.plist"
+# The build number must rise with every release: macOS and Homebrew compare it
+# to decide which copy of the app is newer.
+plutil -replace CFBundleVersion -string "$short_version" "$contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$short_version" "$share_bundle/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$short_version" "$share_bundle/Contents/Info.plist"
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")"
 cp "$root/LICENSE" "$root"/internal/pdf/fonts/OFL-*.txt "$contents/Resources/Licenses/"
 mkdir "$contents/Resources/LivePreview"

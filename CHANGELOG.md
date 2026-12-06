@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file. The format 
 
 - `mdpress serve` runs the `before_serve` and `after_serve` plugin hooks, before it accepts requests and when it stops. They were defined but never run.
 - EPUB publishing metadata in `book.yaml`: `book.publisher`, `book.isbn`, `book.date` and `book.subjects`, with `book.copyright` as the rights statement. Reading systems and library catalogs index them; the EPUB writer supported them, but nothing filled them in.
+- A Mac app installed from the release ZIP checks for updates too, and offers **Download…** for a new version. Only Homebrew installations used to check.
 
 ### Changed
 
@@ -24,6 +25,7 @@ All notable changes to this project will be documented in this file. The format 
 - Zero-config discovery strips inline HTML from a README's first heading, so a heading like `# mdPress <img src="logo.png">` names the book "mdPress" instead of carrying the logo markup into the title and cover.
 - `mdpress doctor` reports the Go version once, as the toolchain the binary was built with. It used to print it twice and judge it against a minimum the user can't change.
 - Theme copies keep a configured `style.font_size` that uses CSS units. The unused theme header and footer templates were removed.
+- The Mac app's build number (`CFBundleVersion`) is the release version instead of a constant 1, and macOS lists mdPress as an editor for Markdown files rather than a viewer.
 
 ### Security
 

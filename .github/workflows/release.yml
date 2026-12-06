@@ -84,6 +84,7 @@ jobs:
             lipo "$executable" -verify_arch x86_64
           done
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "${version%%-*}"
           "$engine" version --json | jq -e --arg version "$version" '.version == $version'
           python3 tests/macos/reading_share_package.py "$app"
 

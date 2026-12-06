@@ -91,7 +91,12 @@ final class DesktopUpdates: ObservableObject {
     private static let checkInterval: TimeInterval = 24 * 60 * 60
     private static let logger = Logger(subsystem: "io.github.yeasy.mdpress.desktop", category: "Updates")
 
+    static let releasesURL = URL(string: "https://github.com/yeasy/mdpress/releases/latest")!
+
     let installedVersion: DesktopUpdateVersion?
+    /// False for a copy installed from the release ZIP: it learns of updates
+    /// the same way, but is updated by downloading the new release.
+    let installsWithHomebrew: Bool
     var canInstallUpdates: Bool { installUpdate != nil }
     @Published private(set) var notice: Notice?
     @Published private(set) var isRestarting = false
@@ -114,18 +119,29 @@ final class DesktopUpdates: ObservableObject {
     private var request: Task<Void, Never>?
 
     convenience init(bundle: Bundle) {
-        let installation = HomebrewDesktopInstallation(bundle: bundle)
-        self.init(installedVersion: installation?.installedVersion, installUpdate: installation.flatMap { installation in
-            guard installation.canUpgrade else { return nil }
-            return { minimum in try await installation.upgrade(toAtLeast: minimum) }
-        })
+        guard let installation = HomebrewDesktopInstallation(bundle: bundle) else {
+            // A copy from the release ZIP checks for updates too. A build
+            // whose version is not a release (x.y.z) is a development copy
+            // and does not.
+            self.init(installedVersion: Self.releaseVersion(of: bundle), installsWithHomebrew: false)
+            return
+        }
+        self.init(installedVersion: installation.installedVersion, installUpdate: installation.canUpgrade
+            ? { minimum in try await installation.upgrade(toAtLeast: minimum) } : nil)
     }
 
-    init(installedVersion: DesktopUpdateVersion?, defaults: UserDefaults = .standard,
+    static func releaseVersion(of bundle: Bundle) -> DesktopUpdateVersion? {
+        guard bundle.bundleURL.pathExtension == "app",
+              let value = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
+        return DesktopUpdateVersion(value)
+    }
+
+    init(installedVersion: DesktopUpdateVersion?, installsWithHomebrew: Bool = true, defaults: UserDefaults = .standard,
          now: @escaping () -> Date = Date.init,
          installUpdate: ((DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update)? = nil,
          fetchVersion: @escaping () async throws -> DesktopUpdateVersion = { try await HomebrewDesktopUpdate.check() }) {
         self.installedVersion = installedVersion
+        self.installsWithHomebrew = installsWithHomebrew
         self.defaults = defaults
         self.now = now
         self.installUpdate = installUpdate
