@@ -204,13 +204,54 @@ func maybeEnforceParsedChapterCacheBudget(written int64) {
 	}
 }
 
+// parsedChapterCacheSweepInterval is how often the cache is walked for stale
+// and over-budget entries, and parsedChapterCacheSweepStamp is the file whose
+// modification time records the last walk.
+//
+// The walk visits every entry, and the cache legitimately holds tens of
+// thousands of them. Walking it on every run cost a rebuild 230 ms of its
+// 290 ms, and the desktop app runs the engine on every save, so a book reread
+// slower the longer the writer had used it. Neither the two-week age limit nor
+// the size budget needs checking more often than this.
+const (
+	parsedChapterCacheSweepInterval = 10 * time.Minute
+	parsedChapterCacheSweepStamp    = ".last-sweep"
+)
+
+// claimParsedChapterCacheSweep reports whether this run should walk the cache,
+// and if so marks the walk as done so that concurrent and following runs skip
+// it until the interval has passed.
+func claimParsedChapterCacheSweep(root string, interval time.Duration, now time.Time) bool {
+	stamp := filepath.Join(root, parsedChapterCacheSweepStamp)
+	if info, err := os.Stat(stamp); err == nil {
+		if last := info.ModTime(); last.Before(now) && now.Sub(last) < interval {
+			return false
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err := os.Chtimes(stamp, now, now); err != nil {
+		if utils.EnsureDir(root) != nil {
+			return true
+		}
+		if f, createErr := os.Create(stamp); createErr == nil {
+			_ = f.Close()
+		}
+	}
+	return true
+}
+
 // sweepParsedChapterCacheOnce prunes the cache at most once per process, on
-// first use, so long-lived `mdpress serve` sessions do not rescan every build.
+// first use, so long-lived `mdpress serve` sessions do not rescan every build,
+// and at most once per sweep interval across processes.
 var sweepParsedChapterCacheOnce = sync.OnceFunc(func() {
 	if utils.CacheDisabled() {
 		return
 	}
 	root := parsedChaptersCacheDir()
+	if !claimParsedChapterCacheSweep(root, parsedChapterCacheSweepInterval, time.Now()) {
+		return
+	}
 	if removed := sweepParsedChapterCache(root, parsedChapterCacheMaxAge, time.Now()); removed > 0 {
 		slog.Debug("pruned stale parsed chapter cache entries", "count", removed)
 	}

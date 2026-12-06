@@ -170,3 +170,41 @@ func TestFormatCacheSize(t *testing.T) {
 		}
 	}
 }
+
+// TestParsedChapterCacheSweepIsThrottled keeps the full walk of the cache off
+// most runs: the desktop app runs the engine on every save, and walking tens
+// of thousands of entries each time cost a rebuild most of its time.
+func TestParsedChapterCacheSweepIsThrottled(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "parsed-chapters")
+	now := time.Now()
+
+	if !claimParsedChapterCacheSweep(root, time.Hour, now) {
+		t.Fatal("the first run should sweep, even before the cache exists")
+	}
+	if claimParsedChapterCacheSweep(root, time.Hour, now.Add(time.Minute)) {
+		t.Error("a run soon after a sweep should skip it")
+	}
+	if !claimParsedChapterCacheSweep(root, time.Hour, now.Add(2*time.Hour)) {
+		t.Error("a run after the interval should sweep again")
+	}
+	if claimParsedChapterCacheSweep(root, time.Hour, now.Add(2*time.Hour+time.Minute)) {
+		t.Error("the later sweep should restart the interval")
+	}
+
+	// A stamp from the future (a clock set back) must not stop sweeps forever.
+	if !claimParsedChapterCacheSweep(root, time.Hour, now) {
+		t.Error("a stamp later than now should not suppress the sweep")
+	}
+
+	// The stamp sits beside the shards and must survive the sweep itself.
+	writeCacheEntry(t, root, "ab", "ab111.json", 30*24*time.Hour)
+	if removed := sweepParsedChapterCache(root, parsedChapterCacheMaxAge, now); removed != 1 {
+		t.Errorf("sweep removed %d entries, want 1", removed)
+	}
+	if removed := enforceParsedChapterCacheBudget(root, 0); removed != 0 {
+		t.Errorf("the budget evicted %d entries from an empty cache", removed)
+	}
+	if _, err := os.Stat(filepath.Join(root, parsedChapterCacheSweepStamp)); err != nil {
+		t.Errorf("the sweep stamp should remain: %v", err)
+	}
+}

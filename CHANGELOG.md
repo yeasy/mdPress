@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Books rebuild faster, which the macOS reader does after every save. A book's rebuild no longer slows down as mdpress's cache grows, which had cost up to a quarter of a second, and pages are written in parallel: a 300-chapter book rebuilds in about 0.3 seconds instead of 0.7.
+
+### Fixed
+
+- After a save or a change from another editor, the macOS reader fades in at your place instead of showing a blank page and then the top of the chapter.
+
 ## [0.17.11] - 2026-12-06
 
 ### Added
