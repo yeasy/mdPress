@@ -165,7 +165,8 @@ struct ConceptMatrixView: View {
                 let highlighted = hovered?.column == column
                 let text = Text("\(column + 1)")
                     .font(.system(size: 9, weight: highlighted ? .bold : .regular).monospacedDigit())
-                    .foregroundStyle(highlighted ? tint : .secondary)
+                    // foregroundStyle only keeps a Text a Text from macOS 14; Canvas draws Text.
+                    .foregroundColor(highlighted ? tint : .secondary)
                 context.draw(text, at: CGPoint(x: x, y: size.height / 2))
             }
         }
