@@ -386,12 +386,13 @@ func HeadingRange(content *html.Node) (int, int) {
 	return lowest, highest
 }
 
-// HeadingIDs returns the IDs of the headings in content.
+// HeadingIDs returns the IDs of the headings in content that Markdown can keep.
 func HeadingIDs(content *html.Node) map[string]bool {
 	ids := map[string]bool{}
 	walk(content, func(n *html.Node) bool {
 		if n.Type == html.ElementNode && len(n.Data) == 2 && n.Data[0] == 'h' && n.Data[1] >= '1' && n.Data[1] <= '6' {
-			if id := attr(n, "id"); id != "" {
+			// Only an ID that Markdown can write as {#id} can be linked to.
+			if id := attr(n, "id"); validAttributeID(id) {
 				ids[id] = true
 			}
 		}

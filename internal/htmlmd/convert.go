@@ -742,6 +742,12 @@ func resolve(base *url.URL, reference string) string {
 }
 
 // linkDestination writes a destination that cannot end the link early.
+// LinkDestination writes a link or image destination so Markdown reads it
+// whole, even when it holds spaces or parentheses.
+func LinkDestination(destination string) string {
+	return linkDestination(destination)
+}
+
 func linkDestination(destination string) string {
 	if strings.ContainsAny(destination, " ()<>\n") {
 		return "<" + strings.NewReplacer("<", "%3C", ">", "%3E", "\n", "%0A").Replace(destination) + ">"
@@ -815,7 +821,8 @@ func escapeText(text string) string {
 				b.WriteString(`\_`)
 			}
 		case '{':
-			if strings.HasPrefix(text[i+size:], "{") {
+			// Both braces of "{{": escaping only the first would still leave "{{" for template variables.
+			if strings.HasPrefix(text[i+size:], "{") || strings.HasSuffix(text[:i], "{") {
 				b.WriteString(`\{`)
 			} else {
 				b.WriteRune(r)
@@ -862,9 +869,27 @@ func entityAt(text string) bool {
 func paragraph(text string) string {
 	lines := strings.Split(text, "\n")
 	out := lines[:0]
+	// Display math sits between "$$" lines; its TeX is kept as written, as
+	// escaping a line that starts with "-" would change the formula.
+	inMath := false
 	for _, line := range lines {
+		if inMath {
+			if strings.TrimSpace(line) == "$$" {
+				inMath = false
+				out = append(out, "$$")
+			} else if strings.TrimSpace(line) != "" {
+				// A blank line would end the math block early.
+				out = append(out, line)
+			}
+			continue
+		}
 		line = strings.TrimSpace(strings.Join(strings.FieldsFunc(line, func(r rune) bool { return r == ' ' }), " "))
 		if line == "" && (len(out) == 0 || out[len(out)-1] == "") {
+			continue
+		}
+		if line == "$$" {
+			inMath = true
+			out = append(out, line)
 			continue
 		}
 		out = append(out, escapeLineStart(line))

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/net/html"
@@ -222,7 +224,7 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 			return nil, err
 		}
 	}
-	if err := os.Rename(staging, final); err != nil {
+	if err := placeImportedBook(staging, final); err != nil {
 		return nil, fmt.Errorf("could not create %s: %w", final, err)
 	}
 	succeeded = true
@@ -245,6 +247,32 @@ func importSourceKind(source string) string {
 	return ""
 }
 
+// placeImportedBook moves the finished book from its staging folder to final.
+// An empty folder already there is kept and filled, as it may be the current
+// folder, which cannot be replaced on Windows and should not be elsewhere.
+func placeImportedBook(staging, final string) error {
+	entries, err := os.ReadDir(final)
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.Rename(staging, final)
+	}
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return errors.New("the folder is no longer empty")
+	}
+	staged, err := os.ReadDir(staging)
+	if err != nil {
+		return err
+	}
+	for _, entry := range staged {
+		if err := os.Rename(filepath.Join(staging, entry.Name()), filepath.Join(final, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return os.Remove(staging)
+}
+
 // prepareImportOutput creates a hidden staging folder beside the
 // destination, so a failed import leaves nothing behind.
 func prepareImportOutput(output string) (staging, final string, err error) {
@@ -255,11 +283,9 @@ func prepareImportOutput(output string) (staging, final string, err error) {
 			return "", "", err
 		}
 		if entries, readErr := os.ReadDir(final); readErr == nil {
+			// An empty folder stays as it is until the book moves into it.
 			if len(entries) > 0 {
 				return "", "", fmt.Errorf("%s already exists and is not empty. Choose a new folder", output)
-			}
-			if err := os.Remove(final); err != nil {
-				return "", "", err
 			}
 		} else if _, statErr := os.Lstat(final); statErr == nil {
 			return "", "", fmt.Errorf("%s already exists. Choose a new folder", output)
@@ -328,7 +354,10 @@ func slugify(text string, limit int) string {
 
 // importedPage is a parsed web page or HTML file awaiting conversion.
 type importedPage struct {
-	source   string
+	source string
+	// address is where the page came from, and base is what its links are
+	// relative to, which a <base href> can change.
+	address  *url.URL
 	base     *url.URL
 	local    string
 	meta     htmlmd.Metadata
@@ -336,6 +365,16 @@ type importedPage struct {
 	chapter  string
 	targeted map[string]bool
 	headings map[string]bool
+}
+
+// resolve is where a link on the page points. A link to "#section" means
+// this page, even when a <base href> points elsewhere, as it does on many
+// sites built as single-page apps.
+func (p *importedPage) resolve(href string) (*url.URL, error) {
+	if strings.HasPrefix(href, "#") {
+		return p.address.Parse(href)
+	}
+	return p.base.Parse(href)
 }
 
 // importCollection imports several sources into one book, in the order
@@ -411,7 +450,7 @@ func importPages(ctx context.Context, sources []string, assets *importAssets, op
 			return nil, err
 		}
 		pages = append(pages, page)
-		byAddress[pageKey(page.base)] = page
+		byAddress[pageKey(page.address)] = page
 	}
 	width := max(2, len(strconv.Itoa(len(pages))))
 	for index, page := range pages {
@@ -424,7 +463,7 @@ func importPages(ctx context.Context, sources []string, assets *importAssets, op
 	// Collect the heading IDs that links point to before writing any page.
 	for _, page := range pages {
 		for _, href := range htmlmdLinks(page.content) {
-			target, err := page.base.Parse(href)
+			target, err := page.resolve(href)
 			if err != nil || target.Fragment == "" {
 				continue
 			}
@@ -445,7 +484,7 @@ func importPages(ctx context.Context, sources []string, assets *importAssets, op
 			HeadingIDs:   page.targeted,
 			HeadingShift: shift,
 			Link: func(href string) string {
-				target, err := page.base.Parse(href)
+				target, err := page.resolve(href)
 				if err != nil {
 					return ""
 				}
@@ -475,7 +514,7 @@ func importPages(ctx context.Context, sources []string, assets *importAssets, op
 		})
 		title := page.meta.Title
 		if title == "" {
-			title = strings.TrimSuffix(path.Base(page.base.Path), path.Ext(page.base.Path))
+			title = strings.TrimSuffix(path.Base(page.address.Path), path.Ext(page.address.Path))
 		}
 		front := map[string]string{"title": title}
 		if page.local == "" {
@@ -571,14 +610,11 @@ func loadImportPage(ctx context.Context, source string, client *http.Client) (*i
 		local = absolute
 		base = &url.URL{Scheme: "file", Path: fileURLPath(absolute)}
 	}
-	reader, err := charset.NewReader(bytes.NewReader(data), contentType)
-	if err != nil {
-		reader = bytes.NewReader(data)
-	}
-	doc, err := html.Parse(reader)
+	doc, err := html.Parse(htmlText(data, contentType))
 	if err != nil {
 		return nil, fmt.Errorf("could not read %s: %w", source, err)
 	}
+	address := base
 	// A <base href> changes how the page's own links resolve.
 	if href := findBaseHref(doc); href != "" {
 		if resolved, err := base.Parse(href); err == nil && (resolved.Scheme == base.Scheme || local == "") {
@@ -591,7 +627,7 @@ func loadImportPage(ctx context.Context, source string, client *http.Client) (*i
 	if meta.Title == "" {
 		meta.Title = htmlmd.FirstHeading(content)
 	}
-	return &importedPage{source: source, base: base, local: local, meta: meta, content: content,
+	return &importedPage{source: source, address: address, base: base, local: local, meta: meta, content: content,
 		targeted: map[string]bool{}, headings: htmlmd.HeadingIDs(content)}, nil
 }
 
@@ -660,7 +696,9 @@ type importAssets struct {
 	names    map[string]bool
 	warnings []string
 	total    int64
-	mu       sync.Mutex
+	// atLimit records that the image limit was reached, so it is reported once.
+	atLimit bool
+	mu      sync.Mutex
 }
 
 type importImage struct {
@@ -683,12 +721,24 @@ func (a *importAssets) warn(format string, values ...any) {
 	}
 }
 
+// addNow is add for an image that must be read now, such as from an archive
+// that closes before images load. It reads the image only when it is new
+// and within the limit, so an image used many times is read once.
+func (a *importAssets) addNow(key, fallback string, read func() ([]byte, string, error)) string {
+	if a.byKey[key] != nil || len(a.pending) >= maxImportImages {
+		return a.add(key, fallback, nil)
+	}
+	data, kind, err := read()
+	return a.add(key, fallback, func() ([]byte, string, error) { return data, kind, err })
+}
+
 func (a *importAssets) add(key, fallback string, load func() ([]byte, string, error)) string {
 	if image := a.byKey[key]; image != nil {
 		return image.placeholder
 	}
 	if len(a.pending) >= maxImportImages {
-		if len(a.pending) == maxImportImages {
+		if !a.atLimit {
+			a.atLimit = true
 			a.warn("Only the first %d images were saved; later images link to the original", maxImportImages)
 		}
 		return fallback
@@ -745,6 +795,22 @@ func (a *importAssets) pageImage(page *importedPage, source string) string {
 		})
 	}
 	return ""
+}
+
+// htmlText reads a page in its character encoding. Without a byte order mark
+// or a charset from the server, the charset package looks only at the first
+// kilobyte and otherwise guesses Windows-1252, which garbles a UTF-8 page whose
+// first non-ASCII letter comes later, such as an EPUB chapter that declares its
+// encoding only in its XML declaration. Text that is valid UTF-8 is read as UTF-8.
+func htmlText(data []byte, contentType string) io.Reader {
+	if _, _, certain := charset.DetermineEncoding(data, contentType); !certain && utf8.Valid(data) {
+		return bytes.NewReader(data)
+	}
+	reader, err := charset.NewReader(bytes.NewReader(data), contentType)
+	if err != nil {
+		return bytes.NewReader(data)
+	}
+	return reader
 }
 
 // fileURLPath is the path of a file URL for a local file: "/C:/book/page.html"
@@ -844,22 +910,21 @@ func (a *importAssets) finish(book *importedBook) (int, error) {
 		return 0, err
 	}
 	saved := 0
+	results := make(map[string]string, len(a.pending))
 	pairs := make([]string, 0, len(a.pending)*2)
 	for _, image := range a.pending {
 		if strings.HasPrefix(image.result, "images/") {
 			saved++
 		}
+		results[image.placeholder] = image.result
 		pairs = append(pairs, image.placeholder, image.result)
 	}
 	replacer := strings.NewReplacer(pairs...)
 	for i := range book.chapters {
 		chapter := &book.chapters[i]
-		chapter.markdown = replacer.Replace(chapter.markdown)
 		// Images in nested chapter folders are referenced from their folder.
-		if depth := strings.Count(chapter.file, "/"); depth > 0 {
-			chapter.markdown = strings.ReplaceAll(chapter.markdown, "](images/", "]("+strings.Repeat("../", depth)+"images/")
-		}
-		chapter.markdown = removeEmptyImages(chapter.markdown)
+		prefix := strings.Repeat("../", strings.Count(chapter.file, "/"))
+		chapter.markdown = placeImages(chapter.markdown, results, prefix)
 	}
 	if book.cover != "" {
 		book.cover = replacer.Replace(book.cover)
@@ -870,28 +935,39 @@ func (a *importAssets) finish(book *importedBook) (int, error) {
 	return saved, nil
 }
 
-// removeEmptyImages drops images whose source could not be saved or
-// linked, and links that held only such an image.
-func removeEmptyImages(markdown string) string {
-	markdown = dropEmptyImages(markdown)
-	return emptyLink.ReplaceAllString(markdown, "$1")
-}
+// An image whose source is a placeholder, and a link that holds only such an image.
+const placeholderImagePattern = `!\[(?:[^\]\\\n]|\\.)*\]\((mdpress-import-image-\d+-placeholder)\)`
 
-var emptyLink = regexp.MustCompile(`(^|[^!\\])\[\]\((?:<[^>\n]*>|[^)\s]*)(?: "(?:[^"\\]|\\.)*")?\)`)
+var (
+	placeholderImage       = regexp.MustCompile(placeholderImagePattern)
+	placeholderLinkedImage = regexp.MustCompile(`\[` + placeholderImagePattern + `\]\((?:<[^>\n]*>|[^)\s]*)(?: "(?:[^"\\]|\\.)*")?\)`)
+)
 
-func dropEmptyImages(markdown string) string {
-	for {
-		start := strings.Index(markdown, "]()")
-		if start < 0 {
-			return markdown
-		}
-		open := strings.LastIndex(markdown[:start], "![")
-		if open < 0 || strings.Contains(markdown[open:start], "\n") {
-			markdown = markdown[:start] + "](#)" + markdown[start+3:]
-			continue
-		}
-		markdown = markdown[:open] + markdown[start+3:]
+// placeImages points each image placeholder in a chapter at what its image
+// became, relative to the chapter's folder, and drops an image that could not
+// be saved or linked, with a link that held only that image. Only the
+// placeholders are touched, so code that looks like Markdown stays as written.
+func placeImages(markdown string, results map[string]string, prefix string) string {
+	if !strings.Contains(markdown, "mdpress-import-image-") {
+		return markdown
 	}
+	markdown = placeholderLinkedImage.ReplaceAllStringFunc(markdown, func(match string) string {
+		if results[placeholderLinkedImage.FindStringSubmatch(match)[1]] == "" {
+			return ""
+		}
+		return match
+	})
+	return placeholderImage.ReplaceAllStringFunc(markdown, func(match string) string {
+		placeholder := placeholderImage.FindStringSubmatch(match)[1]
+		result := results[placeholder]
+		if result == "" {
+			return ""
+		}
+		if strings.HasPrefix(result, "images/") {
+			result = prefix + result
+		}
+		return strings.TrimSuffix(match, "("+placeholder+")") + "(" + htmlmd.LinkDestination(result) + ")"
+	})
 }
 
 func (a *importAssets) save(image *importImage) {
@@ -973,7 +1049,8 @@ func writeImportedBook(root string, book *importedBook, now time.Time) error {
 				if index > 0 {
 					summary.WriteString("\n")
 				}
-				fmt.Fprintf(&summary, "## %s\n\n", escapeHeading(part))
+				// SUMMARY.md reads a part's label as plain text, so it is written unescaped.
+				fmt.Fprintf(&summary, "## %s\n\n", strings.Join(strings.Fields(part), " "))
 			} else if index > 0 {
 				summary.WriteString("\n---\n\n")
 			}

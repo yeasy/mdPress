@@ -156,3 +156,35 @@ func TestArticlePrefersSemanticElement(t *testing.T) {
 		t.Fatalf("article = %q", got)
 	}
 }
+
+func TestConvertLeavesNoTemplateVariable(t *testing.T) {
+	got := convertString(t, `<p>Write {{ book.title }} or {{{x}}} to insert it.</p>`, Options{})
+	if strings.Contains(got, "{{") {
+		t.Fatalf("a template variable survived: %q", got)
+	}
+	if !strings.Contains(got, `\{\{ book.title }}`) {
+		t.Fatalf("the braces were not kept as text: %q", got)
+	}
+}
+
+func TestConvertKeepsDisplayMathInParagraph(t *testing.T) {
+	source := `<p>Before <span class="katex-display"><annotation encoding="application/x-tex">a
+- c
+
++ d</annotation></span> after.</p>`
+	got := convertString(t, source, Options{})
+	if !strings.Contains(got, "$$\na\n- c\n+ d\n$$") {
+		t.Fatalf("the formula changed:\n%s", got)
+	}
+}
+
+func TestHeadingIDsListOnlyWritableIDs(t *testing.T) {
+	doc, err := html.Parse(strings.NewReader(`<h2 id="Early_life_(1879)">A</h2><h2 id="career">B</h2>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := HeadingIDs(doc)
+	if ids["Early_life_(1879)"] || !ids["career"] {
+		t.Fatalf("HeadingIDs = %v", ids)
+	}
+}

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"fmt"
 	"path"
@@ -10,7 +9,6 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/charset"
 
 	"github.com/yeasy/mdpress/internal/htmlmd"
 )
@@ -66,11 +64,7 @@ func importEPUB(ctx context.Context, source string, assets *importAssets, cover 
 		if err != nil {
 			return nil, fmt.Errorf("could not read chapter %s: %w", entry.Path, err)
 		}
-		reader, err := charset.NewReader(bytes.NewReader(data), "application/xhtml+xml")
-		if err != nil {
-			reader = bytes.NewReader(data)
-		}
-		doc, err := html.Parse(reader)
+		doc, err := html.Parse(htmlText(data, "application/xhtml+xml"))
 		if err != nil {
 			return nil, fmt.Errorf("could not read chapter %s: %w", entry.Path, err)
 		}
@@ -120,7 +114,7 @@ func importEPUB(ctx context.Context, source string, assets *importAssets, cover 
 
 	book := &importedBook{title: described.Title, author: described.Author, language: described.Language}
 	if cover && described.Cover != "" {
-		book.cover = assets.add("epub:"+source+"\x00"+described.Cover, "", epubImage(members, described, described.Cover))
+		book.cover = assets.addNow("epub:"+source+"\x00"+described.Cover, "", epubImage(members, described, described.Cover))
 	}
 	for _, c := range chapters {
 		lowest, _ := htmlmd.HeadingRange(c.body)
@@ -162,7 +156,7 @@ func importEPUB(ctx context.Context, source string, assets *importAssets, cover 
 				if member == nil {
 					return ""
 				}
-				return assets.add("epub:"+source+"\x00"+target, "", epubImage(members, described, target))
+				return assets.addNow("epub:"+source+"\x00"+target, "", epubImage(members, described, target))
 			},
 		})
 		markdown = strings.TrimSpace(markdown)
@@ -175,12 +169,13 @@ func importEPUB(ctx context.Context, source string, assets *importAssets, cover 
 	return book, nil
 }
 
-// epubImage reads an image now, while the archive is open. Images load
-// after every chapter is converted, when it has been closed.
+// epubImage reads an image from the archive. It is passed to addNow, as
+// images load after every chapter is converted, when the archive has closed.
 func epubImage(members map[string]*zip.File, book *desktopEPUB, name string) func() ([]byte, string, error) {
-	data, err := readEPUBMember(members[name], maxImportImage)
-	kind := book.Resources[name]
-	return func() ([]byte, string, error) { return data, kind, err }
+	return func() ([]byte, string, error) {
+		data, err := readEPUBMember(members[name], maxImportImage)
+		return data, book.Resources[name], err
+	}
 }
 
 func epubBody(doc *html.Node) *html.Node {

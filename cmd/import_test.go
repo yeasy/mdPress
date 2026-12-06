@@ -341,3 +341,87 @@ func TestImportIgnoresPartsOfWebPages(t *testing.T) {
 		t.Fatalf("SUMMARY.md = %q", summary)
 	}
 }
+
+func TestImportLocalHTMLReadsLateUTF8(t *testing.T) {
+	dir := t.TempDir()
+	// The first non-ASCII letters come after the kilobyte the charset package reads.
+	page := "<html><head><title>Late</title></head><body><p>" + strings.Repeat("plain text ", 200) +
+		"</p><p>“Quotes”, café, and 中文 come later in this page.</p></body></html>"
+	if err := os.WriteFile(filepath.Join(dir, "late.html"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runImport(context.Background(), []string{filepath.Join(dir, "late.html")}, importOptions{output: filepath.Join(dir, "book")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapter := readImported(t, filepath.Join(result.Output, "01-late.md"))
+	if !strings.Contains(chapter, "“Quotes”, café, and 中文") {
+		t.Fatalf("text was garbled:\n%s", chapter)
+	}
+}
+
+func TestPlaceImagesTouchesOnlyPlaceholders(t *testing.T) {
+	markdown := "```cpp\nauto f = [](){ return 1; };\n```\n\nInline `[](){}` stays.\n\n" +
+		"[![gone](mdpress-import-image-0-placeholder)](https://example.com/big)\n\n" +
+		"![kept](mdpress-import-image-1-placeholder) and ![remote](mdpress-import-image-2-placeholder)"
+	got := placeImages(markdown, map[string]string{
+		"mdpress-import-image-0-placeholder": "",
+		"mdpress-import-image-1-placeholder": "images/a.png",
+		"mdpress-import-image-2-placeholder": "https://example.com/a (1).png",
+	}, "../")
+	for _, want := range []string{"auto f = [](){ return 1; };", "Inline `[](){}` stays.", "![kept](../images/a.png)",
+		"![remote](<https://example.com/a (1).png>)"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "gone") || strings.Contains(got, "example.com/big") || strings.Contains(got, "placeholder") {
+		t.Fatalf("the unsaved image or its link stayed:\n%s", got)
+	}
+}
+
+func TestImportKeepsSamePageLinksUnderBaseHref(t *testing.T) {
+	dir := t.TempDir()
+	page := `<html><head><title>Guide</title><base href="/"></head><body>
+<p>Jump to <a href="#setup">the setup section</a> to begin with enough text here.</p>
+<h2 id="setup">Setup</h2><p>Install the tool and run it; this paragraph is long enough to keep.</p></body></html>`
+	if err := os.WriteFile(filepath.Join(dir, "guide.html"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runImport(context.Background(), []string{filepath.Join(dir, "guide.html")}, importOptions{output: filepath.Join(dir, "book")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapter := readImported(t, filepath.Join(result.Output, "01-guide.md"))
+	if !strings.Contains(chapter, "[the setup section](#setup)") || !strings.Contains(chapter, "{#setup}") {
+		t.Fatalf("the same-page link was lost:\n%s", chapter)
+	}
+}
+
+func TestImportFillsAnEmptyOutputFolder(t *testing.T) {
+	dir := t.TempDir()
+	output := filepath.Join(dir, "book")
+	if err := os.Mkdir(output, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runImport(context.Background(), []string{filepath.Join(dir, "missing.html")}, importOptions{output: output}); err == nil {
+		t.Fatal("importing a missing file succeeded")
+	}
+	if info, err := os.Stat(output); err != nil || !info.IsDir() {
+		t.Fatal("a failed import removed the empty output folder")
+	}
+	page := `<html><head><title>Kept</title></head><body><p>Text that is long enough to keep as a chapter.</p></body></html>`
+	if err := os.WriteFile(filepath.Join(dir, "kept.html"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runImport(context.Background(), []string{filepath.Join(dir, "kept.html")}, importOptions{output: output})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Output != output {
+		t.Fatalf("output = %s, want %s", result.Output, output)
+	}
+	if _, err := os.Stat(filepath.Join(output, "01-kept.md")); err != nil {
+		t.Fatal("the book was not placed in the empty folder")
+	}
+}
