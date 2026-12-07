@@ -750,6 +750,7 @@ struct MarkdownSourceEditor: NSViewRepresentable {
     let onCompositionChange: (Bool) -> Void
     let onCaret: ((Int) -> Void)?
     let polish: (() -> Void)?
+    @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(revision: revision, actions: actions, outlineActions: outline?.actions, onChange: onChange,
@@ -804,6 +805,7 @@ struct MarkdownSourceEditor: NSViewRepresentable {
         if let editor = view.documentView as? NSTextView {
             context.coordinator.replaceDocument(text, revision: revision, in: editor, scroll: view)
             context.coordinator.reveal(search, in: editor)
+            LineNumberRuler.show(showsLineNumbers, for: editor, in: view)
         }
     }
 
@@ -861,6 +863,7 @@ struct MarkdownSourceEditor: NSViewRepresentable {
             let origin = scroll.contentView.constrainBoundsRect(visible).origin
             scroll.contentView.scroll(to: origin)
             scroll.reflectScrolledClipView(scroll.contentView)
+            (scroll.verticalRulerView as? LineNumberRuler)?.textChanged()
             editor.delegate = self
             DispatchQueue.main.async { [weak self, weak editor] in
                 guard let self, self.revision == revision, let editor else { return }
@@ -881,6 +884,7 @@ struct MarkdownSourceEditor: NSViewRepresentable {
             guard let editor = notification.object as? NSTextView else { return }
             onCompositionChange(editor.hasMarkedText())
             actions.updateSelection(in: editor)
+            editor.enclosingScrollView?.verticalRulerView?.needsDisplay = true
             if !editor.hasMarkedText() { onCaret?(editor.selectedRange().location) }
         }
 

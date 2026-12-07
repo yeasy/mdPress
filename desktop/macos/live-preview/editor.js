@@ -3,7 +3,7 @@ import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
-import { Direction, EditorView, keymap } from "@codemirror/view";
+import { Direction, EditorView, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
@@ -18,7 +18,9 @@ let outlineEnabled = false;
 let outlineVersion = 0;
 let outline;
 let linkHint = "";
+let showsLineNumbers = false;
 const mode = new Compartment();
+const gutter = new Compartment();
 const searchPhrases = {
   Find: "查找", Replace: "替换为", next: "下一处", previous: "上一处", all: "全选",
   "match case": "区分大小写", regexp: "正则表达式", "by word": "全词匹配",
@@ -254,6 +256,14 @@ function modeExtension() {
   return sourceMode ? EditorView.editorAttributes.of({ class: "md-source" }) : livePresentation;
 }
 
+// Line numbers belong to the Markdown source, where they match the file;
+// live preview folds syntax away, so its lines no longer count the same.
+function gutterExtension() {
+  return sourceMode && showsLineNumbers
+    ? [lineNumbers(), highlightActiveLineGutter(), EditorView.editorAttributes.of({ class: "md-lines" })]
+    : [];
+}
+
 function validRange(range, length) {
   return range && Number.isInteger(range.location) && Number.isInteger(range.length) &&
     range.location >= 0 && range.length >= 0 && range.location + range.length <= length;
@@ -278,9 +288,18 @@ function setSourceMode(enabled) {
   const next = Boolean(enabled);
   if (next !== sourceMode) {
     sourceMode = next;
-    editor.dispatch({ effects: mode.reconfigure(modeExtension()) });
+    editor.dispatch({ effects: [mode.reconfigure(modeExtension()), gutter.reconfigure(gutterExtension())] });
   }
   return true;
+}
+
+function setLineNumbers(enabled) {
+  const next = Boolean(enabled);
+  if (next !== showsLineNumbers) {
+    showsLineNumbers = next;
+    editor?.dispatch({ effects: gutter.reconfigure(gutterExtension()) });
+  }
+  return Boolean(editor);
 }
 
 function replaceSelection(selection, suggestion) {
@@ -312,6 +331,7 @@ function open(text, options = {}) {
   listeners = new AbortController();
   const { signal } = listeners;
   sourceMode = Boolean(options.sourceMode);
+  showsLineNumbers = Boolean(options.lineNumbers);
   linkHint = options.linkHint ?? "";
   if (options.language) document.documentElement.lang = options.language;
   setAppearance(options.appearance, options.accent);
@@ -325,6 +345,7 @@ function open(text, options = {}) {
         EditorState.phrases.of(options.language === "zh-Hans" ? searchPhrases : {}),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         mode.of(modeExtension()),
+        gutter.of(gutterExtension()),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({
           "aria-label": options.label || "Markdown",
@@ -454,6 +475,6 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
 }
 
 window.__mdpressCreatePassageEditor = createPassageEditor;
-window.mdpressEditor = { open, focus, setSourceMode, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find,
+window.mdpressEditor = { open, focus, setSourceMode, setLineNumbers, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find,
   captureViewport, restoreViewport };
 post({ type: "ready" });

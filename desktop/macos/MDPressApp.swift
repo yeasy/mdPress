@@ -4775,6 +4775,7 @@ private struct ReaderCommands: Commands {
     @FocusedValue(\.readerMenuState) private var menuState
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
+    @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     private var findTitle: String {
@@ -4956,6 +4957,9 @@ private struct ReaderCommands: Commands {
             }
                 .keyboardShortcut(ReaderShortcut.markdownMode.key)
                 .disabled(menuState?.canToggleMarkdownMode != true)
+
+            Toggle(words("Show Line Numbers", "显示行号"), isOn: $showsLineNumbers)
+                .keyboardShortcut("l", modifiers: [.command, .option])
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
                 .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)

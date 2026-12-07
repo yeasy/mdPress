@@ -4,6 +4,8 @@ import Darwin
 
 struct MarkdownDraft: Codable, Sendable {
     static let autosavePreference = "markdownAutosave"
+    /// Whether the Markdown source shows line numbers. Off by default.
+    static let lineNumbersPreference = "markdownLineNumbers"
 
     enum Issue: Error {
         case unsupportedEncoding, tooLarge, changedOnDisk, invalidLocation

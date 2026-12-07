@@ -1048,6 +1048,7 @@ struct ReaderSettings: View {
     private var typography = ReaderTypographyPreferences()
     @AppStorage(ReaderStartupBehavior.preference) private var startupBehavior: ReaderStartupBehavior = .current()
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
+    @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
     @AppStorage(BookKnowledgePreparation.preference) private var preparesBookKnowledge = true
 
@@ -1116,6 +1117,7 @@ struct ReaderSettings: View {
                            "停笔片刻后保存到原文件。按 ⌘S 可立即保存。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                Toggle(words("Show Line Numbers in Markdown Source", "在 Markdown 源码中显示行号"), isOn: $showsLineNumbers)
             }
             if updates.installedVersion != nil {
                 Section(words("Updates", "更新")) {

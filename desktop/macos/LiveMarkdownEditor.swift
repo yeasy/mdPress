@@ -62,6 +62,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
+    @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
     var typography = ReaderTypographyPreferences()
     @Environment(\.colorScheme) private var colorScheme
 
@@ -123,6 +124,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var pendingFocus = false
         private var pendingFind: NSTextFinder.Action?
         private var appliedMode: Bool?
+        private var appliedLineNumbers: Bool?
         private var appliedAppearance: Appearance?
         private var appliedTypography: ReaderTypography?
         private var appliedSearch: UUID?
@@ -455,7 +457,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             started = true
             let appearance = options.editorAppearance
             var arguments: [String: Any] = [
-                "sourceMode": options.sourceMode, "appearance": appearance.scheme, "accent": appearance.accent,
+                "sourceMode": options.sourceMode, "lineNumbers": options.showsLineNumbers,
+                "appearance": appearance.scheme, "accent": appearance.accent,
                 "outline": options.outlineDocumentID != nil,
                 "label": words("Markdown editor", "Markdown 编辑器"),
                 "language": words("en", "zh-Hans"),
@@ -465,6 +468,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             if let initialScroll = options.initialScroll { arguments["scrollFraction"] = initialScroll }
             if let initialCaret = options.initialCaret { arguments["caret"] = initialCaret }
             appliedMode = options.sourceMode
+            appliedLineNumbers = options.showsLineNumbers
             appliedAppearance = appearance
             appliedSearch = options.search?.id
             view.callAsyncJavaScript("""
@@ -498,6 +502,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             if options.sourceMode != appliedMode {
                 appliedMode = options.sourceMode
                 perform("window.mdpressEditor.setSourceMode(sourceMode)", arguments: ["sourceMode": options.sourceMode])
+            }
+            if options.showsLineNumbers != appliedLineNumbers {
+                appliedLineNumbers = options.showsLineNumbers
+                perform("window.mdpressEditor.setLineNumbers(enabled)", arguments: ["enabled": options.showsLineNumbers])
             }
             let appearance = options.editorAppearance
             if appearance != appliedAppearance {

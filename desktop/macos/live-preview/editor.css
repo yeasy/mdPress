@@ -59,6 +59,18 @@ body {
 .cm-editor .cm-searchMatch { background-color: color-mix(in srgb, var(--accent) 18%, transparent); }
 .cm-editor .cm-searchMatch-selected { background-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .md-source .cm-content { font-family: var(--mono); font-size: 14px; }
+/* Keep the numbers beside the centered text column rather than at the window's edge. */
+.md-lines .cm-gutters {
+  margin-inline-start: auto;
+  border: 0;
+  background: var(--paper);
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+  font: 12px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.md-lines .cm-content { margin-inline-start: 0; }
+.md-lines .cm-lineNumbers .cm-gutterElement { min-width: 2.5em; padding: 0 1em 0 .5em; }
+.md-lines .cm-activeLineGutter { background: transparent; color: var(--ink); }
 .md-heading { font-weight: 650; letter-spacing: -.023em; }
 .md-h1 { font-size: 1.86em; line-height: 1.3; }
 .md-h2 { font-size: 1.48em; line-height: 1.45; }
