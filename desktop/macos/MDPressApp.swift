@@ -481,6 +481,8 @@ private final class Workspace: ObservableObject {
     @Published private var readingChapter: String?
     private var bookChapters: [String: ReadingPosition] = [:]
     private var bookSources: [String: String] = [:]
+    /// A chapter renamed from the sidebar: its old page and its new source.
+    private var renamedChapter: (chapter: String, source: String)?
     private var previewNeedsRefresh = false
     private var previewRevision = 0
     private var bookContentsNeedsRefresh = false
@@ -855,6 +857,19 @@ private final class Workspace: ObservableObject {
         }
         notesChangedProjectFiles = false
         openPendingProjectFile()
+    }
+
+    /// Renames a chapter from the Contents sidebar, then reopens the book on
+    /// the renamed chapter if it was the one being read.
+    func renameChapter(_ position: ReadingPosition, to title: String) {
+        guard canOrganizeProject, canChooseBook, let manuscript, let source = bookSources[position.chapter],
+              confirmLeavingEditor() else { return }
+        perform(words("Renaming…", "正在重命名…")) {
+            let result = try await DesktopExport(executable: Self.engineURL)
+                .renameChapter(project: manuscript, file: source, title: title)
+            self.renamedChapter = (position.chapter, result.file)
+            try await self.loadManuscript(manuscript)
+        }
     }
 
     func requestFileMove(_ item: FolderProjectItem) {
@@ -2688,6 +2703,13 @@ private final class Workspace: ObservableObject {
                                                                chapterTitle: entry.t, sectionTitle: nil)
                     }
                 }
+                if let renamed = renamedChapter {
+                    renamedChapter = nil
+                    if readingPosition == nil || readingPosition?.chapter == renamed.chapter,
+                       let position = bookChapters[renamed.source] {
+                        readingPosition = position
+                    }
+                }
                 // The chapter being read was renamed or moved outside mdPress:
                 // stay with it under its new name instead of the cover.
                 if let position = readingPosition, position.chapter != "index.html", bookSources[position.chapter] == nil,
@@ -3872,7 +3894,8 @@ private struct ReaderWindowLayout<Document: View>: View {
                               contentsIssue: workspace.folder?.issue,
                               bookTitle: contents?.title, bookSubtitle: contents?.subtitle, bookAuthor: contents?.author,
                               openChapter: workspace.openSidebarChapter, switchBook: switchBook,
-                              keepChapter: { [pageTabs = workspace.pageTabs] in pageTabs.keep($0) })
+                              keepChapter: { [pageTabs = workspace.pageTabs] in pageTabs.keep($0) },
+                              renameChapter: renameChapter)
     }
 
     private func projectFilesSidebar(_ folder: FolderSession) -> FolderProjectView {
@@ -3906,6 +3929,11 @@ private struct ReaderWindowLayout<Document: View>: View {
     private var createProjectFolder: (() -> Void)? {
         guard workspace.canOrganizeProject else { return nil }
         return workspace.createProjectFolder
+    }
+
+    private var renameChapter: ((ReadingPosition, String) -> Void)? {
+        guard workspace.canOrganizeProject else { return nil }
+        return workspace.renameChapter
     }
 
     private var moveProjectFile: ((FolderProjectItem) -> Void)? {
@@ -3999,7 +4027,8 @@ private struct WorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
-                ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage)
+                ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage,
+                                 newFile: workspace.createProjectMarkdown)
                 if let page = workspace.currentPage {
                     ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
                                   back: workspace.goBackInPages, forward: workspace.goForwardInPages)

@@ -185,6 +185,12 @@ struct PublishMoveRequest: Encodable {
     var digest: String? = nil
 }
 
+struct ChapterRename: Decodable {
+    /// Where the chapter's source is after the rename, relative to the project.
+    let file: String
+    let title: String
+}
+
 struct PublishMovePreview: Decodable {
     struct Reference: Decodable {
         let file: String
@@ -377,6 +383,14 @@ final class DesktopExport {
 
     func undoManuscriptMove(project: URL, payload: Data) async throws {
         _ = try await publishingCommand("undo-move", project: project, rawRequest: payload)
+    }
+
+    /// Retitles a chapter in SUMMARY.md, renaming a file or folder named
+    /// after the old title along with the links to it.
+    func renameChapter(project: URL, file: String, title: String) async throws -> ChapterRename {
+        let result = try await publishingCommand("rename-chapter", project: project,
+                                                 request: ["file": file, "title": title])
+        return try JSONDecoder().decode(ChapterRename.self, from: result)
     }
 
     fileprivate func publishingCommand(_ operation: String, project: URL, request: (any Encodable)? = nil,

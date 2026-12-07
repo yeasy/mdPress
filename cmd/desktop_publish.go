@@ -17,7 +17,7 @@ import (
 )
 
 var desktopPublishCmd = &cobra.Command{
-	Use:    "desktop-publish <folder> <check|preflight|preview-attachments|apply-attachments|preview-add|apply-add|preview-move|apply-move|undo-move>",
+	Use:    "desktop-publish <folder> <check|preflight|preview-attachments|apply-attachments|preview-add|apply-add|preview-move|apply-move|undo-move|rename-chapter>",
 	Hidden: true,
 	Args:   cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -141,6 +141,16 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 			return err
 		}
 		return encoder.Encode(undo)
+	case "rename-chapter":
+		var rename chapterRenameRequest
+		if err := decodeDesktopPublishRequest(input, &rename); err != nil {
+			return err
+		}
+		result, err := renameChapter(ctx, proj.Dir, cfg, outlinePath, rename)
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(result)
 	default:
 		return errors.New("choose a desktop publishing operation")
 	}

@@ -39,6 +39,8 @@ struct ProjectSidebar: View {
     @State private var contentsCollapse = 0
 
     private var showsFiles: Bool { files != nil && (!showContents || mode == .files) }
+    /// Retitles a chapter, renaming a file or folder named after it.
+    var renameChapter: ((ReadingPosition, String) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -205,7 +207,7 @@ struct ProjectSidebar: View {
                 .padding(14)
         } else {
             BookContentsView(chapters: contents, selectedChapter: selectedChapter, open: openChapter, keep: keepChapter,
-                             collapse: contentsCollapse)
+                             rename: renameChapter, collapse: contentsCollapse)
         }
     }
 }
@@ -215,8 +217,12 @@ private struct BookContentsView: View {
     let selectedChapter: String?
     let open: (ReadingPosition) -> Void
     let keep: ((String) -> Void)?
+    let rename: ((ReadingPosition, String) -> Void)?
     var collapse = 0
     @StateObject private var expansion = Expansion()
+    @State private var renaming: String?
+    @State private var draftTitle = ""
+    @FocusState private var titleFocused: Bool
 
     private final class Expansion: ObservableObject {
         @Published var groups: Set<String> = []
@@ -286,7 +292,9 @@ private struct BookContentsView: View {
             } else {
                 Spacer().frame(width: 18)
             }
-            if let position = chapter.position {
+            if let position = chapter.position, renaming == chapter.id {
+                titleField(chapter, position: position)
+            } else if let position = chapter.position {
                 Button { open(position) } label: {
                     chapterTitle(chapter.title, selected: selected)
                         .contentShape(Rectangle())
@@ -298,6 +306,9 @@ private struct BookContentsView: View {
                             keep(position.chapter)
                             open(position)
                         }
+                    }
+                    if rename != nil {
+                        Button(words("Rename", "重命名")) { beginRenaming(chapter) }
                     }
                 }
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -323,6 +334,35 @@ private struct BookContentsView: View {
         .background {
             if selected { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.11)) }
         }
+    }
+
+    private func beginRenaming(_ chapter: SidebarChapter) {
+        draftTitle = chapter.title
+        renaming = chapter.id
+        Task { @MainActor in titleFocused = true }
+    }
+
+    /// The row's title as a field, as in Finder: Return renames, Escape
+    /// cancels, and clicking elsewhere keeps the new title.
+    private func titleField(_ chapter: SidebarChapter, position: ReadingPosition) -> some View {
+        TextField(words("Title", "标题"), text: $draftTitle)
+            .textFieldStyle(.roundedBorder)
+            .font(.callout)
+            .focused($titleFocused)
+            .onSubmit { finishRenaming(chapter, position: position) }
+            .onExitCommand { renaming = nil }
+            .onChange(of: titleFocused) { focused in
+                if !focused, renaming == chapter.id { finishRenaming(chapter, position: position) }
+            }
+            .padding(.vertical, 2)
+            .accessibilityLabel(words("Rename \(chapter.title)", "重命名\(chapter.title)"))
+    }
+
+    private func finishRenaming(_ chapter: SidebarChapter, position: ReadingPosition) {
+        guard renaming == chapter.id else { return }
+        renaming = nil
+        let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty, title != chapter.title { rename?(position, title) }
     }
 
     private func groupTitle(_ title: String, count: Int) -> some View {

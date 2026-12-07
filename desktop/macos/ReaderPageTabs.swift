@@ -157,6 +157,8 @@ final class ReaderPageTabs: ObservableObject {
 struct ReaderPageTabBar: View {
     @ObservedObject var tabs: ReaderPageTabs
     let open: (ReaderPage) -> Void
+    /// Starts a new file, from a double click on the bar's empty space.
+    var newFile: (() -> Void)? = nil
     @AppStorage(ReaderPageTabs.previewPreference) private var opensPreviewTabs = true
     @State private var hovered: String?
 
@@ -167,20 +169,26 @@ struct ReaderPageTabBar: View {
     }
 
     private var bar: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(tabs.pages) { page in
-                        tab(page)
-                            .id(page.id)
-                        Divider().frame(height: 16)
+        GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(tabs.pages) { page in
+                            tab(page)
+                                .id(page.id)
+                            Divider().frame(height: 16)
+                        }
+                        emptySpace
                     }
+                    // The empty space reaches the bar's end, where a double
+                    // click opens a new file as in other tabbed editors.
+                    .frame(minWidth: geometry.size.width, alignment: .leading)
+                    .frame(height: Self.height)
                 }
-                .frame(height: Self.height)
-            }
-            .onChange(of: tabs.activeID) { id in
-                guard let id else { return }
-                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                .onChange(of: tabs.activeID) { id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                }
             }
         }
         .frame(height: Self.height)
@@ -189,6 +197,24 @@ struct ReaderPageTabBar: View {
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words("Open Documents", "打开的文档"))
+    }
+
+    @ViewBuilder
+    private var emptySpace: some View {
+        if let newFile {
+            Color.clear
+                .frame(minWidth: 48, maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2, perform: newFile)
+                .contextMenu {
+                    Button(words("New Markdown File…", "新建 Markdown 文件…"), action: newFile)
+                }
+                .help(words("Double-click to create a Markdown file", "双击新建 Markdown 文件"))
+                .accessibilityElement()
+                .accessibilityLabel(words("New Markdown File", "新建 Markdown 文件"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { newFile() }
+        }
     }
 
     private func tab(_ page: ReaderPage) -> some View {
