@@ -1192,6 +1192,7 @@ private final class Workspace: ObservableObject {
                     refreshInlinePreview()
                 } else {
                     externalChanges[source]?.after = text
+                    reloadReadOnlyDocument(source)
                 }
             } else {
                 sourceText = text
@@ -1231,10 +1232,27 @@ private final class Workspace: ObservableObject {
             return
         }
         guard !showsFileDocument, let file = folder?.snapshot?.relativePath(of: url), inlineEdits?.token != nil else { return }
+        // An inline editor with nothing typed in it closes and shows the newer
+        // chapter; only a draft with unsaved changes asks which version to keep.
         Task { [weak self] in
             guard let self, observedSource?.standardizedFileURL == url else { return }
-            _ = await readerActions.inlineSourceDidChange(file, automaticallyReload: false)
+            _ = await readerActions.inlineSourceDidChange(file)
         }
+    }
+
+    /// A document mdPress only shows, never edits, has nothing to lose, so the
+    /// newer file replaces it without asking. Called once the change is known
+    /// to be real, so a file merely touched on disk is left alone.
+    private func reloadReadOnlyDocument(_ source: URL) {
+        guard observedSource?.standardizedFileURL == source, externalChanges[source]?.revision != nil else { return }
+        let readOnly = if standalone != nil || epub != nil {
+            true
+        } else if showsFileDocument, let kind = folder?.selected?.kind {
+            kind != .markdown
+        } else {
+            false
+        }
+        if readOnly { reloadChangedSource() }
     }
 
     func reloadChangedSource() {

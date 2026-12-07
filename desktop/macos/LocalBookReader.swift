@@ -689,7 +689,7 @@ struct LocalBookReader: NSViewRepresentable {
                     reportInline()
                 case .reload:
                     if change.automaticallyReload {
-                        _ = closeInline(keepingDraft: false)
+                        _ = closeInline(keepingDraft: false, reloading: true)
                     } else {
                         inlineReloadSource = change.source
                         reportInline()
