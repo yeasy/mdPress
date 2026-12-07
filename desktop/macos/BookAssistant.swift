@@ -694,6 +694,19 @@ struct BookAssistantPanel: View {
     @State private var showsHistory = false
     @State private var appeared = false
     @FocusState private var inputFocused: Bool
+    /// The width the reader chose by dragging the panel's edge, kept for every book.
+    @AppStorage("bookAssistantWidth") private var savedWidth = BookAssistantPanel.defaultWidth
+    /// The width while the edge is being dragged, and where the drag started.
+    @State private var dragWidth: (start: Double, current: Double)?
+    @State private var hoveringEdge = false
+
+    static let defaultWidth = 320.0
+    static let widthRange = 280.0...640.0
+
+    private var width: Double {
+        let width = dragWidth?.current ?? savedWidth
+        return min(max(width, Self.widthRange.lowerBound), Self.widthRange.upperBound)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -715,9 +728,10 @@ struct BookAssistantPanel: View {
         // The panel takes its place at once, so the page doesn't reflow
         // frame by frame, and its contents fade in.
         .opacity(appeared ? 1 : 0)
-        .frame(width: 320)
+        .frame(width: width)
         .frame(maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(alignment: .leading) { resizeEdge }
         .onAppear {
             assistant.attach(directory: directory, title: bookTitle)
             assistant.refreshConfiguration()
@@ -808,6 +822,48 @@ struct BookAssistantPanel: View {
             }
         }
         .padding(.top, 8)
+    }
+
+    /// The panel's leading edge, which drags to change its width; a double-click restores the usual width.
+    private var resizeEdge: some View {
+        Color.clear
+            .frame(width: 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                guard inside != hoveringEdge else { return }
+                hoveringEdge = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if hoveringEdge { NSCursor.pop() }
+                hoveringEdge = false
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragWidth?.start ?? width
+                        // The panel sits on the right, so dragging its edge left widens it.
+                        let proposed = start - Double(value.translation.width)
+                        dragWidth = (start, min(max(proposed, Self.widthRange.lowerBound), Self.widthRange.upperBound))
+                    }
+                    .onEnded { _ in
+                        if let current = dragWidth?.current { savedWidth = current }
+                        dragWidth = nil
+                    }
+            )
+            .simultaneousGesture(TapGesture(count: 2).onEnded { savedWidth = Self.defaultWidth })
+            .help(words("Drag to resize. Double-click to restore the usual width.", "拖动调整宽度，双击恢复默认宽度。"))
+            .accessibilityElement()
+            .accessibilityLabel(words("Book Assistant width", "读书助手宽度"))
+            .accessibilityValue("\(Int(width))")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: savedWidth = min(width + 40, Self.widthRange.upperBound)
+                case .decrement: savedWidth = max(width - 40, Self.widthRange.lowerBound)
+                @unknown default: break
+                }
+            }
     }
 
     private func suggestion(_ question: String, symbol: String) -> some View {

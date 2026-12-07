@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file. The format 
 
 - The Mac Book Assistant keeps its conversations for each book. Reopen the book and its latest conversations are listed under the suggestions; the clock button above the panel lists them all. Open one to read its answers, with their citation numbers still opening the passages, or to ask a follow-up; delete one or all of them from the list. Conversations stay on the Mac, outside the book.
 
+### Changed
+
+- The Mac Book Assistant panel can be made wider or narrower by dragging its left edge; the width is kept. Double-click the edge to restore the usual width.
+
 ## [0.17.17] - 2026-12-07
 
 ### Added
