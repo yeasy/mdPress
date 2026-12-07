@@ -21,6 +21,8 @@ struct AIConfiguration: Sendable {
     }
     var chatGPTUsageURL: URL? { usesChatGPTPlan ? ChatGPTPlanClient.usageURL : nil }
     var openRouterAccountID: UUID? { openRouterRoute?.sessionID }
+    /// Whether answers can draw on a web search run by the provider.
+    var searchesWeb: Bool { !usesChatGPTPlan && openRouterRoute == nil && AIConnection.searchesWeb(provider) }
 
     func sameGenerationRoute(as other: Self) -> Bool {
         guard provider == other.provider, baseURL == other.baseURL, model == other.model,
@@ -114,17 +116,42 @@ struct AIConfiguration: Sendable {
                                                              instructions: instructions, input: input,
                                                              maxOutputTokens: maxOutputTokens, onPartial: onPartial)
         }
-        let connection: AIConnection
-        if let openRouterRoute {
-            connection = try await openRouterRoute.account.connection(for: openRouterRoute.sessionID)
-        } else if let platformAccount {
-            connection = try await platformAccount.connection()
-        } else {
-            let key = try readAPIKey(provider, baseURL) ?? ""
-            connection = AIConnection(provider: provider, address: baseURL.absoluteString, apiKey: key)
-        }
+        let connection = try await connection(readAPIKey: readAPIKey)
         return try await connection.generateText(model: model, instructions: instructions, input: input,
                                                  maxOutputTokens: maxOutputTokens, using: configuration,
                                                  onPartial: onPartial)
+    }
+
+    /// The model's answer after a web search, with the pages it drew on.
+    func generateWebAnswer(instructions: String, input: String, maxOutputTokens: Int = 4096,
+                           using configuration: URLSessionConfiguration = .ephemeral,
+                           readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) })
+        async throws -> AIWebAnswer {
+        guard searchesWeb else { throw AIConnectionError.webSearch }
+        let started = Date()
+        AppLog.detail(.ai, "Web search request to \(providerTitle), model \(model), \(input.count) characters")
+        do {
+            try Task.checkCancellation()
+            let answer = try await connection(readAPIKey: readAPIKey)
+                .generateWebAnswer(model: model, instructions: instructions, input: input,
+                                   maxOutputTokens: maxOutputTokens, using: configuration)
+            AppLog.info(.ai, "\(providerTitle) answered from the web in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(answer.sources.count) sources")
+            return answer
+        } catch is CancellationError {
+            AppLog.detail(.ai, "Request canceled")
+            throw CancellationError()
+        } catch {
+            AppLog.error(.ai, "\(providerTitle) web search failed: \(String(describing: type(of: error))) \((error as NSError).code)")
+            throw error
+        }
+    }
+
+    private func connection(readAPIKey: @Sendable (AIProvider, URL) throws -> String?) async throws -> AIConnection {
+        if let openRouterRoute {
+            return try await openRouterRoute.account.connection(for: openRouterRoute.sessionID)
+        }
+        if let platformAccount { return try await platformAccount.connection() }
+        let key = try readAPIKey(provider, baseURL) ?? ""
+        return AIConnection(provider: provider, address: baseURL.absoluteString, apiKey: key)
     }
 }

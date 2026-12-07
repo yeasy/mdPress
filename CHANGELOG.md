@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. The format 
 
 - A Mac app installed from the release ZIP updates itself: **Update and Restart** downloads the new release from GitHub, checks it against the SHA-256 that both the release's `checksums.txt` and the Homebrew tap publish, swaps it in place of the running app and reopens it. Homebrew is not needed, and macOS does not ask to approve the new version. A copy that cannot replace itself, such as one in a folder your account cannot write or one opened straight from Downloads, still offers **Download…**.
 - In the Mac reader, typing over selected text (or pressing Delete) replaces it, as in an editor: the passage opens in place with the same text selected, and input methods compose as usual. A bold or italic span selected whole is replaced with its marks.
+- **Check the Facts** in the Mac reader: select a passage, choose **Ask**, then **Check the Facts**, and the AI model searches the web and replies with a verdict (supported, partly supported, not supported, or can't verify), what the sources say, and the sources as links. **Save as Note** keeps the sources with the answer. Web search runs at OpenAI (API key), Anthropic Claude or Google Gemini, which may bill each search; with other providers, or when the search fails, **Check Without the Web** checks against the model's own knowledge and says that it did.
 
 ### Changed
 

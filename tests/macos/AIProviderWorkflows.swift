@@ -76,11 +76,43 @@ struct AIProviderWorkflows {
         }
 
         try await verifyGeneration()
+        try await verifyWebAnswers()
         try await verifyProviderPresets()
         try await verifyClaudeConsole()
         try verifyConfiguration()
         try verifyGeminiAuthorization()
         verifyProtectedSelection()
+    }
+
+    private static func verifyWebAnswers() async throws {
+        let key = "test-key-mdpress"
+        let expected: [AIProvider: [String]] = [
+            .openAI: ["https://apa.example.test/switching", "https://study.example.test/2001"],
+            .anthropic: ["https://apa.example.test/switching", "https://study.example.test/2001", "https://extra.example.test/"],
+            .gemini: ["https://apa.example.test/switching"],
+        ]
+        for (provider, model) in [(AIProvider.openAI, "gpt-fixture"), (.anthropic, "claude-fixture"), (.gemini, "gemini-fixture")] {
+            precondition(AIConnection.searchesWeb(provider))
+            let answer = try await AIConnection(provider: provider, address: "", apiKey: key)
+                .generateWebAnswer(model: model, instructions: "Check facts.", input: "Fixture claim 40%",
+                                   maxOutputTokens: 256, using: fixtureSession())
+            precondition(answer.text == "Partly supported: 40% is a maximum.")
+            precondition(answer.sources.map(\.url.absoluteString) == expected[provider], "\(provider) sources")
+            precondition(answer.sources.first?.title == "APA · Switching costs")
+        }
+        for provider in [AIProvider.openRouter, .deepSeek, .custom] {
+            precondition(!AIConnection.searchesWeb(provider))
+            do {
+                _ = try await AIConnection(provider: provider, address: "https://models.example.test/gateway/", apiKey: key)
+                    .generateWebAnswer(model: "fixture-model", instructions: "Check facts.", input: "Fixture",
+                                       using: fixtureSession())
+                preconditionFailure("A provider without web search was asked to search")
+            } catch AIConnectionError.webSearch {}
+        }
+        precondition(AIWebSource(title: "", url: "https://untitled.example.test/page")?.title == "untitled.example.test")
+        for address in ["javascript:alert(1)", "file:///etc/hosts", "https://", "not a url"] {
+            precondition(AIWebSource(title: "Bad", url: address) == nil, address)
+        }
     }
 
     private static func verifyGeneration() async throws {
@@ -305,6 +337,10 @@ private final class ModelFixture: URLProtocol {
         precondition(url.query == nil && url.user == nil && url.password == nil)
         precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
         let body = try! JSONSerialization.jsonObject(with: requestBody()) as! [String: Any]
+        if let tools = body["tools"] as? [[String: Any]] {
+            searchWeb(tools: tools, body: body, bearer: bearer, key: key)
+            return
+        }
         let expected = "Fixture selection 42"
         switch url.host {
         case "api.openai.com":
@@ -348,6 +384,30 @@ private final class ModelFixture: URLProtocol {
             reply(#"{"choices":[{"finish_reason":"length","message":{"content":"A partial reply"}}]}"#)
         default:
             preconditionFailure("Unexpected generation host")
+        }
+    }
+
+    /// Replies as each provider does after a web search: the same answer, with
+    /// sources in the provider's own shape, a duplicate, a non-web address and one carrying the key.
+    private func searchWeb(tools: [[String: Any]], body: [String: Any], bearer: String?, key: String) {
+        let url = request.url!
+        let leaked = "https://leak.example.test/?k=\(key)"
+        switch url.host {
+        case "api.openai.com":
+            precondition(url.path == "/v1/responses" && bearer == "Bearer \(key)")
+            precondition(tools.first?["type"] as? String == "web_search" && body["input"] as? String == "Fixture claim 40%")
+            reply(#"{"status":"completed","output":[{"type":"web_search_call","status":"completed"},{"type":"message","content":[{"type":"output_text","text":"Partly supported: 40% is a maximum.","annotations":[{"type":"url_citation","url":"https://apa.example.test/switching","title":"APA · Switching costs"},{"type":"url_citation","url":"https://apa.example.test/switching","title":"Again"},{"type":"url_citation","url":"ftp://files.example.test/x","title":"FTP"},{"type":"url_citation","url":"https://study.example.test/2001","title":"Rubinstein 2001"},{"type":"url_citation","url":"\#(leaked)","title":"Leak"}]}]}]}"#)
+        case "api.anthropic.com":
+            precondition(url.path == "/v1/messages" && bearer == "Bearer \(key)")
+            precondition(tools.first?["type"] as? String == "web_search_20250305" && tools.first?["name"] as? String == "web_search")
+            reply(#"{"stop_reason":"end_turn","content":[{"type":"server_tool_use","id":"s1","name":"web_search","input":{"query":"task switching 40%"}},{"type":"web_search_tool_result","tool_use_id":"s1","content":[{"type":"web_search_result","url":"https://extra.example.test/","title":"Extra"},{"type":"web_search_result","url":"https://apa.example.test/switching","title":"APA · Switching costs"}]},{"type":"text","text":"Partly supported: "},{"type":"text","text":"40% is a maximum.","citations":[{"type":"web_search_result_location","url":"https://apa.example.test/switching","title":"APA · Switching costs","cited_text":"up to 40%"},{"type":"web_search_result_location","url":"https://study.example.test/2001","title":"Rubinstein 2001","cited_text":"complex tasks"},{"type":"web_search_result_location","url":"\#(leaked)","title":"Leak"}]}]}"#)
+        case "generativelanguage.googleapis.com":
+            precondition(url.path == "/v1beta/models/gemini-fixture:generateContent")
+            checkGoogleCredentials(bearer: bearer, key: key)
+            precondition(tools.first?["google_search"] is [String: Any])
+            reply(#"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"unused"},{"text":"Partly supported: 40% is a maximum."}]},"groundingMetadata":{"webSearchQueries":["task switching 40%"],"groundingChunks":[{"web":{"uri":"https://apa.example.test/switching","title":"APA · Switching costs"}},{"web":{"uri":"https://apa.example.test/switching","title":"Again"}},{"retrievedContext":{"uri":"gs://bucket/file"}}]}}]}"#)
+        default:
+            preconditionFailure("Unexpected web search host")
         }
     }
 

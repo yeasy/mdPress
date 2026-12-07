@@ -219,6 +219,105 @@ struct AIConnection: Sendable {
         return try generatedText(from: response)
     }
 
+    /// Whether the provider's own API can search the web while it answers.
+    static func searchesWeb(_ provider: AIProvider) -> Bool {
+        provider == .openAI || provider == .anthropic || provider == .gemini
+    }
+
+    /// The model's answer after it searched the web, with the pages it drew on.
+    /// The search runs at the provider, which may bill it apart from the tokens.
+    func generateWebAnswer(model: String, instructions: String, input: String, maxOutputTokens: Int = 4096,
+                           using configuration: URLSessionConfiguration = .ephemeral) async throws -> AIWebAnswer {
+        guard Self.searchesWeb(provider) else { throw AIConnectionError.webSearch }
+        let baseURL = try generationBaseURL()
+        let model = try Self.modelIdentifier(model, for: provider)
+        guard !input.isEmpty, input.utf8.count + instructions.utf8.count <= 256 * 1024,
+              (1...16_384).contains(maxOutputTokens) else { throw AIConnectionError.inputSize }
+        let url: URL
+        let body: [String: Any]
+        switch provider {
+        case .openAI:
+            url = baseURL.appendingPathComponent("responses", isDirectory: false)
+            body = ["model": model, "instructions": instructions, "input": input,
+                    "max_output_tokens": maxOutputTokens, "store": false, "tools": [["type": "web_search"]]]
+        case .anthropic:
+            url = baseURL.appendingPathComponent("messages", isDirectory: false)
+            body = ["model": model, "system": instructions, "max_tokens": maxOutputTokens,
+                    "messages": [["role": "user", "content": input]],
+                    "tools": [["type": "web_search_20250305", "name": "web_search", "max_uses": 5]]]
+        default:
+            url = baseURL.appendingPathComponent("models", isDirectory: true)
+                .appendingPathComponent("\(model):generateContent", isDirectory: false)
+            body = ["systemInstruction": ["parts": [["text": instructions]]],
+                    "contents": [["role": "user", "parts": [["text": input]]]],
+                    "generationConfig": ["maxOutputTokens": maxOutputTokens],
+                    "tools": [["google_search": [String: Any]()]]]
+        }
+        // Searching and reading pages takes far longer than writing an answer.
+        var request = try authorizedRequest(to: url, timeout: 180)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let response = try await send(request, using: configuration, generation: true, resourceTimeout: 300)
+        return try webAnswer(from: response)
+    }
+
+    /// Reads the answer and its sources; the providers shape both differently.
+    private func webAnswer(from data: Data) throws -> AIWebAnswer {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AIConnectionError.generationResponse
+        }
+        var text = ""
+        var cited: [AIWebSource?] = []
+        var found: [AIWebSource?] = []
+        switch provider {
+        case .openAI:
+            guard json["status"] as? String == "completed" else { throw AIConnectionError.generationResponse }
+            for item in json["output"] as? [[String: Any]] ?? [] where item["type"] as? String == "message" {
+                for part in item["content"] as? [[String: Any]] ?? [] where part["type"] as? String == "output_text" {
+                    text += part["text"] as? String ?? ""
+                    for note in part["annotations"] as? [[String: Any]] ?? [] where note["type"] as? String == "url_citation" {
+                        cited.append(AIWebSource(title: note["title"], url: note["url"]))
+                    }
+                }
+            }
+        case .anthropic:
+            guard json["stop_reason"] as? String == "end_turn" else { throw AIConnectionError.generationResponse }
+            for block in json["content"] as? [[String: Any]] ?? [] {
+                switch block["type"] as? String {
+                case "text":
+                    text += block["text"] as? String ?? ""
+                    for citation in block["citations"] as? [[String: Any]] ?? [] {
+                        cited.append(AIWebSource(title: citation["title"], url: citation["url"]))
+                    }
+                case "web_search_tool_result":
+                    for result in block["content"] as? [[String: Any]] ?? [] {
+                        found.append(AIWebSource(title: result["title"], url: result["url"]))
+                    }
+                default: break
+                }
+            }
+        default:
+            guard let candidate = (json["candidates"] as? [[String: Any]])?.first,
+                  candidate["finishReason"] as? String == "STOP" else { throw AIConnectionError.generationResponse }
+            let content = candidate["content"] as? [String: Any]
+            for part in content?["parts"] as? [[String: Any]] ?? [] where part["thought"] as? Bool != true {
+                text += part["text"] as? String ?? ""
+            }
+            let grounding = candidate["groundingMetadata"] as? [String: Any]
+            for chunk in grounding?["groundingChunks"] as? [[String: Any]] ?? [] {
+                let web = chunk["web"] as? [String: Any]
+                cited.append(AIWebSource(title: web?["title"], url: web?["uri"]))
+            }
+        }
+        var seen = Set<URL>()
+        let key = trimmedKey
+        let sources = (cited + found).compactMap { $0 }.filter { source in
+            (key.isEmpty || !source.url.absoluteString.contains(key)) && seen.insert(source.url).inserted
+        }
+        return AIWebAnswer(text: try checked(text), sources: Array(sources.prefix(8)))
+    }
+
     private func streamText(_ request: URLRequest, using configuration: URLSessionConfiguration,
                             onPartial: @escaping @Sendable (String) -> Void) async throws -> String {
         try await withResponse(to: request, using: configuration, generation: true, streaming: true) { bytes, response in
@@ -246,8 +345,10 @@ struct AIConnection: Sendable {
         }
     }
 
-    private func send(_ request: URLRequest, using configuration: URLSessionConfiguration, generation: Bool) async throws -> Data {
-        try await withResponse(to: request, using: configuration, generation: generation, streaming: false) { bytes, response in
+    private func send(_ request: URLRequest, using configuration: URLSessionConfiguration, generation: Bool,
+                      resourceTimeout: TimeInterval? = nil) async throws -> Data {
+        try await withResponse(to: request, using: configuration, generation: generation, streaming: false,
+                               resourceTimeout: resourceTimeout) { bytes, response in
             try await Self.read(bytes, response: response, generation: generation)
         }
     }
@@ -269,12 +370,12 @@ struct AIConnection: Sendable {
     /// Sends a request and reads its successful response, mapping failures
     /// to errors a reader can act on.
     private func withResponse<T>(to request: URLRequest, using configuration: URLSessionConfiguration, generation: Bool,
-                                 streaming: Bool,
+                                 streaming: Bool, resourceTimeout: TimeInterval? = nil,
                                  read: (URLSession.AsyncBytes, HTTPURLResponse) async throws -> T) async throws -> T {
         configuration.timeoutIntervalForRequest = request.timeoutInterval
         // A streamed answer arrives bit by bit, and a slow local model can take many
         // minutes, so a stall times it out; the long limit only ends a stream that never does.
-        configuration.timeoutIntervalForResource = streaming ? 3600 : generation ? 90 : 20
+        configuration.timeoutIntervalForResource = resourceTimeout ?? (streaming ? 3600 : generation ? 90 : 20)
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
@@ -505,12 +606,34 @@ final class AIRequestDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
+/// A web page an answer drew on.
+struct AIWebSource: Hashable, Sendable {
+    let title: String
+    let url: URL
+
+    /// A source from a provider's reply: only web addresses, titled by their host when untitled.
+    init?(title: Any?, url: Any?) {
+        guard let address = url as? String, address.utf8.count <= 4_096, let url = URL(string: address),
+              url.scheme == "https" || url.scheme == "http", let host = url.host, !host.isEmpty else { return nil }
+        let title = (title as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.title = String((title.isEmpty ? host : title).prefix(200))
+        self.url = url
+    }
+}
+
+/// An answer written after a web search, and the pages it used.
+struct AIWebAnswer: Sendable {
+    let text: String
+    let sources: [AIWebSource]
+}
+
 enum AIConnectionError: LocalizedError {
     case address, insecureKey, missingKey, invalidKey
     case redirect, authentication, modelsEndpoint, rateLimit, status(Int)
     case openRouterAccountAuthentication, openRouterCredits
     case response, responseSize, timeout, transportSecurity, network
     case insecureContent, model, inputSize, generationEndpoint, generationResponse, generationResponseSize
+    case webSearch
 
     var errorDescription: String? {
         switch self {
@@ -531,6 +654,9 @@ enum AIConnectionError: LocalizedError {
         case .generationResponse:
             words("The service returned no complete text. Try again or choose a different text model.",
                   "服务未返回完整文本。请重试或选择其他文本模型。")
+        case .webSearch:
+            words("This AI provider can’t search the web from mdPress. Use OpenAI, Claude or Gemini to check against web sources.",
+                  "此 AI 服务商无法在 mdPress 中联网搜索。如需对照网络来源查证，请使用 OpenAI、Claude 或 Gemini。")
         case .generationResponseSize:
             words("The AI response exceeded the size limit.", "AI 返回的内容超出了大小限制。")
         case .missingKey:
