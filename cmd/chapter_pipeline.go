@@ -67,7 +67,6 @@ type chapterPipelineResult struct {
 type chapterPipeline struct {
 	Config   *config.BookConfig
 	Theme    *theme.Theme
-	Parser   *markdown.Parser
 	Glossary *glossary.Glossary
 	Logger   *slog.Logger
 	// PluginManager is invoked at the AfterParse hook, allowing plugins to
@@ -82,14 +81,13 @@ type chapterPipeline struct {
 }
 
 // NewChapterPipeline creates a new chapter pipeline with the given configuration.
-func newChapterPipeline(cfg *config.BookConfig, thm *theme.Theme, parser *markdown.Parser, gloss *glossary.Glossary, logger *slog.Logger, mgr *plugin.Manager) *chapterPipeline {
+func newChapterPipeline(cfg *config.BookConfig, thm *theme.Theme, gloss *glossary.Glossary, logger *slog.Logger, mgr *plugin.Manager) *chapterPipeline {
 	if mgr == nil {
 		mgr = plugin.NewManager()
 	}
 	return &chapterPipeline{
 		Config:        cfg,
 		Theme:         thm,
-		Parser:        parser,
 		Glossary:      gloss,
 		Logger:        logger,
 		PluginManager: mgr,

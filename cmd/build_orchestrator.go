@@ -11,7 +11,6 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/glossary"
-	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/theme"
 )
@@ -48,7 +47,6 @@ var buildSourceIsRemote bool
 type buildOrchestrator struct {
 	Config *config.BookConfig
 	Theme  *theme.Theme
-	Parser *markdown.Parser
 	Gloss  *glossary.Glossary
 	Logger *slog.Logger
 	// PluginManager manages loaded plugins and dispatches hook calls throughout the
@@ -146,9 +144,6 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 
 	restrictRemoteRawHTML(cfg, logger)
 
-	// Initialize the Markdown parser.
-	parser := markdown.NewParser(markdownParserOptions(cfg, thm.CodeTheme)...)
-
 	// Load the glossary when configured.
 	var gloss *glossary.Glossary
 	if cfg.GlossaryFile != "" {
@@ -163,7 +158,6 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 	return &buildOrchestrator{
 		Config:        cfg,
 		Theme:         thm,
-		Parser:        parser,
 		Gloss:         gloss,
 		Logger:        logger,
 		PluginManager: pluginMgr,
@@ -218,7 +212,7 @@ func (o *buildOrchestrator) ProcessChaptersWithOptions(ctx context.Context, opti
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	pipeline := newChapterPipeline(o.Config, o.Theme, o.Parser, o.Gloss, o.Logger, o.PluginManager)
+	pipeline := newChapterPipeline(o.Config, o.Theme, o.Gloss, o.Logger, o.PluginManager)
 	return pipeline.ProcessWithOptions(ctx, options)
 }
 

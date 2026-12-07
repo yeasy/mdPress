@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Fixed
 
 - Typing in the macOS Markdown editor no longer re-evaluates the whole window on every key: only the first edit and an undo back to the saved text update the tabs, toolbar and menus, and the word count follows the text by itself. The open knowledge map, sidebar and reader used to redraw with each character.
+- The macOS export sheet stops the previous check when you change format or scope, instead of letting a full build for the old selection run to the end.
 - Closing a macOS tab after answering its save prompt closes that tab even if the project was rescanned while the prompt was open. It could remove the wrong tab, or crash.
 
 ## [0.17.15] - 2026-12-07

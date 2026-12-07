@@ -123,7 +123,13 @@ struct ExportPreflight: Decodable {
 
     @MainActor
     static func check(engine: DesktopExport, project: URL, file: String?, pdf: Bool) async throws -> Self {
-        let result = try await engine.publishingCommand("preflight", project: project, request: Request(file: file, pdf: pdf))
+        // The sheet restarts the check whenever its selection changes, so a superseded
+        // check stops its engine instead of running a full build nobody will read.
+        let result = try await withTaskCancellationHandler {
+            try await engine.publishingCommand("preflight", project: project, request: Request(file: file, pdf: pdf))
+        } onCancel: {
+            Task { @MainActor in engine.cancel() }
+        }
         return try JSONDecoder().decode(Self.self, from: result)
     }
 }

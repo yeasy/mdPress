@@ -625,9 +625,6 @@ func TestNewBuildOrchestrator_MinimalConfig(t *testing.T) {
 	if orch.Theme == nil {
 		t.Error("orchestrator theme is nil")
 	}
-	if orch.Parser == nil {
-		t.Error("orchestrator parser is nil")
-	}
 	if orch.Logger == nil {
 		t.Error("orchestrator logger is nil")
 	}

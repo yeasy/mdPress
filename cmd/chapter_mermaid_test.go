@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
-	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/mermaid"
 )
 
@@ -80,7 +79,7 @@ func mermaidBook(t *testing.T, tag, third string) *chapterPipeline {
 	}
 	cfg.SetBaseDir(dir)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return newChapterPipeline(cfg, nil, markdown.NewParser(), nil, logger, nil)
+	return newChapterPipeline(cfg, nil, nil, logger, nil)
 }
 
 func mermaidIssuesOf(issues []projectIssue) []projectIssue {

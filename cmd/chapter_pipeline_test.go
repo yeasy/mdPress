@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
-	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/internal/toc"
 )
@@ -52,7 +51,6 @@ Some subsection text.
 	cfg.SetBaseDir(tmpDir)
 
 	// Create parser and theme
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -63,7 +61,7 @@ Some subsection text.
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Create and run pipeline
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	if err != nil {
@@ -133,7 +131,6 @@ func TestChapterPipelineNoChapters(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -141,7 +138,7 @@ func TestChapterPipelineNoChapters(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	// Should return an error about no chapters processed
@@ -186,7 +183,6 @@ Just some regular paragraph text.
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -194,7 +190,7 @@ Just some regular paragraph text.
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	if err != nil {
@@ -243,7 +239,6 @@ This is the second chapter.
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -251,7 +246,7 @@ This is the second chapter.
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	_, err = pipeline.Process(context.Background())
 
 	// Should fail because one chapter file is missing.
@@ -292,7 +287,6 @@ This chapter mentions a term that should be glossarized.
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -301,7 +295,7 @@ This chapter mentions a term that should be glossarized.
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Run pipeline with nil glossary (most tests will use nil)
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	if err != nil {
@@ -371,7 +365,6 @@ func TestChapterPipelineMultipleChapters(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -379,7 +372,7 @@ func TestChapterPipelineMultipleChapters(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	if err != nil {
@@ -444,7 +437,6 @@ Final section.
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -452,7 +444,7 @@ Final section.
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	if err != nil {
@@ -516,7 +508,6 @@ Details here.
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -524,7 +515,7 @@ Details here.
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	if err != nil {
@@ -564,7 +555,6 @@ func TestChapterPipelineCrossReferences(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -572,7 +562,7 @@ func TestChapterPipelineCrossReferences(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 	if err != nil {
 		t.Fatalf("pipeline process failed: %v", err)
@@ -627,7 +617,6 @@ func TestChapterPipelineCrossReferenceLanguage(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -635,7 +624,7 @@ func TestChapterPipelineCrossReferenceLanguage(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 	if err != nil {
 		t.Fatalf("pipeline process failed: %v", err)
@@ -689,7 +678,6 @@ Section content.
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -697,7 +685,7 @@ Section content.
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 
 	if err != nil {
@@ -740,7 +728,6 @@ func TestChapterPipelineCanceledContext(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -748,7 +735,7 @@ func TestChapterPipelineCanceledContext(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -814,7 +801,6 @@ func TestParallelChapterParsingProducesSameResults(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -823,14 +809,14 @@ func TestParallelChapterParsingProducesSameResults(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Run sequential parsing
-	seqPipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	seqPipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	seqResult, err := seqPipeline.ProcessWithOptions(context.Background(), chapterPipelineOptions{MaxConcurrency: 1})
 	if err != nil {
 		t.Fatalf("Sequential pipeline failed: %v", err)
 	}
 
 	// Run parallel parsing with max concurrency
-	parPipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	parPipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	parResult, err := parPipeline.ProcessWithOptions(context.Background(), chapterPipelineOptions{MaxConcurrency: 4})
 	if err != nil {
 		t.Fatalf("Parallel pipeline failed: %v", err)
@@ -912,7 +898,6 @@ func TestParallelChapterParsingErrorHandling(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -920,7 +905,7 @@ func TestParallelChapterParsingErrorHandling(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	_, err = pipeline.ProcessWithOptions(context.Background(), chapterPipelineOptions{MaxConcurrency: 4})
 
 	// The missing chapter should now cause the pipeline to fail.
@@ -962,7 +947,6 @@ func TestParallelChapterParsingWithDifferentConcurrency(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	parser := markdown.NewParser()
 	themeManager := theme.NewThemeManager()
 	thm, err := themeManager.Get("technical")
 	if err != nil {
@@ -974,7 +958,7 @@ func TestParallelChapterParsingWithDifferentConcurrency(t *testing.T) {
 	concurrencyLevels := []int{0, 1, 2, 4, 8, 16} // 0 = default, negative = sequential
 
 	for _, conc := range concurrencyLevels {
-		pipeline := newChapterPipeline(cfg, thm, parser, nil, logger, nil)
+		pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 		result, err := pipeline.ProcessWithOptions(context.Background(), chapterPipelineOptions{MaxConcurrency: conc})
 
 		if err != nil {
@@ -1251,7 +1235,7 @@ func TestChapterPipelineTOCHeadingsMatchTheRenderedPages(t *testing.T) {
 		t.Fatalf("failed to get theme: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	pipeline := newChapterPipeline(cfg, thm, markdown.NewParser(), nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 
 	result, err := pipeline.Process(context.Background())
 	if err != nil {
@@ -1315,7 +1299,7 @@ func TestPrintedTOCUsesChapterStructureEvenWhenSourceHasNoH1(t *testing.T) {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.DiscardHandler)
-	pipeline := newChapterPipeline(cfg, thm, markdown.NewParser(), nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -1471,7 +1455,7 @@ func TestChapterPipelineLoneCRLineEndings(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, markdown.NewParser(), nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 	if err != nil {
 		t.Fatalf("Pipeline process failed: %v", err)
@@ -1528,7 +1512,7 @@ func TestChapterPipelineCrossReferenceScopedToChapter(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	pipeline := newChapterPipeline(cfg, thm, markdown.NewParser(), nil, logger, nil)
+	pipeline := newChapterPipeline(cfg, thm, nil, logger, nil)
 	result, err := pipeline.Process(context.Background())
 	if err != nil {
 		t.Fatalf("pipeline process failed: %v", err)

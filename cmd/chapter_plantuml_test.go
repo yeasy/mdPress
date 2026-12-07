@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/yeasy/mdpress/internal/config"
-	"github.com/yeasy/mdpress/internal/markdown"
 )
 
 // installFakePlantUML puts a shell-script plantuml first on PATH (keeping the
@@ -66,7 +65,7 @@ func plantUMLBook(t *testing.T) *chapterPipeline {
 	}
 	cfg.SetBaseDir(dir)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return newChapterPipeline(cfg, nil, markdown.NewParser(), nil, logger, nil)
+	return newChapterPipeline(cfg, nil, nil, logger, nil)
 }
 
 func plantUMLIssuesOf(issues []projectIssue) []projectIssue {

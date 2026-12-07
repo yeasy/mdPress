@@ -42,10 +42,6 @@ func TestNewBuildOrchestrator_BasicInitialization(t *testing.T) {
 		t.Error("Theme should be initialized")
 	}
 
-	if orchestrator.Parser == nil {
-		t.Error("Parser should be initialized")
-	}
-
 	if orchestrator.Logger != logger {
 		t.Error("Logger should match the provided logger")
 	}
@@ -81,9 +77,6 @@ func TestNewBuildOrchestrator_WithCodeThemeFromConfig(t *testing.T) {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
 
-	if orchestrator.Parser == nil {
-		t.Error("Parser should be initialized")
-	}
 	if orchestrator.Theme.CodeTheme != "monokai" {
 		t.Errorf("style.code_theme should override the theme's own: got %q, want %q",
 			orchestrator.Theme.CodeTheme, "monokai")
@@ -595,13 +588,8 @@ func TestBuildOrchestrator_ParserFields(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
-	if err != nil {
+	if _, err := newBuildOrchestrator(cfg, logger); err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
-	}
-
-	if orchestrator.Parser == nil {
-		t.Fatal("Parser should not be nil")
 	}
 }
 
@@ -1015,7 +1003,9 @@ func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
 		if err != nil {
 			t.Fatalf("newBuildOrchestrator failed: %v", err)
 		}
-		html, _, err := orch.Parser.Parse([]byte("<script>alert(1)</script>\n\ntext\n"))
+		// Chapters are parsed with the options the orchestrated config implies.
+		parser := markdown.NewParser(markdownParserOptions(orch.Config, orch.Theme.CodeTheme)...)
+		html, _, err := parser.Parse([]byte("<script>alert(1)</script>\n\ntext\n"))
 		if err != nil {
 			t.Fatalf("Parse failed: %v", err)
 		}

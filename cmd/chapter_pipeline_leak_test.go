@@ -45,7 +45,7 @@ func TestParseChaptersParallelDoesNotLeakProducer(t *testing.T) {
 		flat = append(flat, flattenedChapter{Def: config.ChapterDef{Title: name, File: name}})
 	}
 
-	pipeline := newChapterPipeline(cfg, nil, nil, nil, slog.New(panicOnChapterHandler{}), nil)
+	pipeline := newChapterPipeline(cfg, nil, nil, slog.New(panicOnChapterHandler{}), nil)
 	_, err := pipeline.parseChaptersParallel(context.Background(), flat, fileRefChapterImageOptions(), 2)
 	if err == nil || !strings.Contains(err.Error(), "worker panic") {
 		t.Fatalf("parseChaptersParallel() error = %v, want the worker panic", err)
