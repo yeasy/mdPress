@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 @main
@@ -100,6 +101,7 @@ struct AuthorWorkflows {
         try verifyMarkdownEditing(in: root)
         try await verifyChapterRecovery(in: root, executable: executable)
         try await verifyMarkdownAutosave(in: root, executable: executable)
+        try await verifyTypingPublishesDirtyChangesOnly(in: root, executable: executable)
         try await verifySameSourceChanges(in: root, executable: executable)
         try await verifyInlineRecoveryHandoff(in: root, executable: executable)
     }
@@ -144,6 +146,38 @@ struct AuthorWorkflows {
         let savedSecond = try String(contentsOf: second, encoding: .utf8)
         precondition(savedFirst == "First draft" && savedSecond == "Second draft")
         reopened.close()
+    }
+
+    /// The whole window observes the folder session, so typed text must not
+    /// republish it: only the first edit and an undo back to the saved text
+    /// change what most views show. The word count follows `edits` instead.
+    @MainActor
+    private static func verifyTypingPublishesDirtyChangesOnly(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Typing")
+        let storage = root.appendingPathComponent("Typing recovery")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try "Saved".write(to: project.appendingPathComponent("chapter.md"), atomically: true, encoding: .utf8)
+        let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage,
+                                    autosaveEnabled: false) { _ in }
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        precondition(session.openFile(session.snapshot!.item(at: "chapter.md")!))
+        try await waitForDraft(session, "Saved")
+
+        var published = 0
+        var edits = 0
+        let folderChanges = session.objectWillChange.sink { published += 1 }
+        let editChanges = session.edits.objectWillChange.sink { edits += 1 }
+        defer { folderChanges.cancel(); editChanges.cancel() }
+        let typed = (1...40).map { "Saved" + String(repeating: "x", count: $0) }
+        for text in typed { session.updateLiveMarkdown(text) }
+        precondition(published == 1, "typing republished the folder session \(published) times")
+        precondition(edits == typed.count && session.markdownDraft?.text == typed.last && session.hasActiveChanges)
+        session.updateMarkdown("Saved")
+        precondition(published == 2 && !session.hasActiveChanges, "undoing to the saved text must publish once")
+        session.updateMarkdown("Saved!")
+        precondition(published == 3 && session.isChapterDirty("chapter.md"))
+        precondition(session.saveMarkdown() && published > 3 && !session.hasActiveChanges)
+        session.close()
     }
 
     @MainActor

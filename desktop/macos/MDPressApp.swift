@@ -4046,7 +4046,7 @@ private struct WorkspaceView: View {
                 }
             if let folder = workspace.folder, let source = workspace.currentPage?.source,
                folder.snapshot?.item(at: source)?.kind == .markdown {
-                ReaderStatusBar(folder: folder, source: source,
+                ReaderStatusBar(folder: folder, edits: folder.edits, source: source,
                                 isEditing: workspace.canToggleMarkdownMode ? workspace.showsMarkdownSource : nil,
                                 toggleEditing: workspace.toggleMarkdownMode, openFile: workspace.openProjectPath)
             }

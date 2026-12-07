@@ -50,7 +50,23 @@ final class FolderSession: ObservableObject {
     /// The open file is gone from disk: moved, renamed or deleted outside mdPress.
     @Published private(set) var diskVersionMissing = false
     @Published private(set) var searchRequest: FolderSearchRequest?
-    @Published private(set) var markdownDraft: MarkdownDraft?
+    /// The open Markdown file as edited. Not @Published: typing changes it many
+    /// times a second, and the whole window observes this session through
+    /// Workspace, so every keystroke re-evaluated every view in it. Assigning a
+    /// draft publishes; typed text goes through `applyTypedText`, which
+    /// publishes only when the draft turns dirty or clean and otherwise counts
+    /// the edit in `edits` for the views that show the live text.
+    private(set) var markdownDraft: MarkdownDraft? {
+        get { draftStorage }
+        set {
+            objectWillChange.send()
+            draftStorage = newValue
+            edits.count &+= 1
+        }
+    }
+    private var draftStorage: MarkdownDraft?
+    /// Changes with every edit to the open draft, typed or not.
+    let edits = MarkdownDraftEdits()
     @Published private(set) var openChapters: [FolderProjectItem] = []
     @Published private(set) var showsMarkdownSource = false
     @Published private(set) var usesNativeMarkdownEditor = false
@@ -313,13 +329,25 @@ final class FolderSession: ObservableObject {
     }
 
     func updateMarkdown(_ text: String) {
-        markdownDraft?.text = text
+        applyTypedText { $0.text = text }
         editorChanged()
     }
 
     func updateLiveMarkdown(_ text: String) {
-        markdownDraft?.updateFromLivePreview(text)
+        applyTypedText { $0.updateFromLivePreview(text) }
         editorChanged()
+    }
+
+    /// Takes text from the editor, which already shows it: views that only
+    /// need to know whether there are unsaved changes hear about the first
+    /// edit and about an undo back to the saved text, not about each key.
+    private func applyTypedText(_ edit: (inout MarkdownDraft) -> Void) {
+        guard var draft = draftStorage else { return }
+        let wasDirty = draft.isDirty
+        edit(&draft)
+        if draft.isDirty != wasDirty { objectWillChange.send() }
+        draftStorage = draft
+        edits.count &+= 1
     }
 
     func setMarkdownComposition(_ composing: Bool) {
@@ -1211,4 +1239,11 @@ final class FolderSession: ObservableObject {
         try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
     }
 
+}
+
+/// Counts the edits to a session's open Markdown draft, for the views that
+/// show its live text (the word count) without observing the whole session.
+@MainActor
+final class MarkdownDraftEdits: ObservableObject {
+    @Published fileprivate(set) var count = 0
 }

@@ -4,6 +4,9 @@ import SwiftUI
 /// fields, whether it is being read or edited, and its length.
 struct ReaderStatusBar: View {
     @ObservedObject var folder: FolderSession
+    /// The folder's draft edits: typing does not republish the folder, so the
+    /// word count follows the draft through these.
+    @ObservedObject var edits: MarkdownDraftEdits
     let source: String
     /// Whether the document shows as Markdown source; nil when it can't switch.
     let isEditing: Bool?
