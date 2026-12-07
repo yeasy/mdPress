@@ -41,7 +41,10 @@ enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .gemini: "gemini-3.5-flash-lite"
         case .deepSeek: "deepseek-flash"
         case .zhipu: "glm-5.4"
-        case .openRouter, .siliconFlow, .ollama, .lmStudio, .custom: ""
+        // Free routing: an OpenRouter key works at once and never spends credits unasked.
+        case .openRouter: "openrouter/free"
+        // These catalogs differ per account or per Mac; the settings pick from the listed models.
+        case .siliconFlow, .ollama, .lmStudio, .custom: ""
         }
     }
 
@@ -385,7 +388,10 @@ struct AIConnection: Sendable {
             guard let listing = try? decoder.decode(GeminiModelList.self, from: data) else {
                 throw AIConnectionError.response
             }
-            models = listing.models.map { model in
+            // Only models that write text; the listing also holds embedding and media models.
+            models = listing.models.filter {
+                $0.supportedGenerationMethods?.contains("generateContent") ?? true
+            }.map { model in
                 model.name.hasPrefix("models/") ? String(model.name.dropFirst("models/".count)) : model.name
             }
         } else if openRouterUserCatalog {
@@ -444,7 +450,10 @@ struct AIConnection: Sendable {
     }
 
     private struct GeminiModelList: Decodable {
-        struct Model: Decodable { let name: String }
+        struct Model: Decodable {
+            let name: String
+            let supportedGenerationMethods: [String]?
+        }
         let models: [Model]
     }
 

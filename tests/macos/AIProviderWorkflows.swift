@@ -123,6 +123,9 @@ struct AIProviderWorkflows {
             preconditionFailure("Allowed passage selection without a required API key")
         } catch AIConnectionError.missingKey {}
         try automatic.validateStoredCredentials { _, _ in "test-key" }
+        defaults.set(AIProvider.openRouter.rawValue, forKey: "aiProvider")
+        let openRouter = try AIConfiguration.configured(defaults: defaults)
+        precondition(openRouter.model == "openrouter/free")
         defaults.set(AIProvider.custom.rawValue, forKey: "aiProvider")
         defaults.set(" http://localhost:11434/v1/ ", forKey: "aiCustomBaseURL")
         defaults.set(" test-model:4b ", forKey: AIProvider.custom.modelPreference)
@@ -262,7 +265,7 @@ private final class ModelFixture: URLProtocol {
         case "generativelanguage.googleapis.com":
             precondition(url.path == "/v1beta/models")
             checkGoogleCredentials(bearer: bearer, key: key)
-            reply(#"{"models":[{"name":"models/gemini-fixture"}]}"#)
+            reply(#"{"models":[{"name":"models/gemini-fixture"},{"name":"models/embedding-fixture","supportedGenerationMethods":["embedContent"]}]}"#)
         case "openrouter.ai", "api.deepseek.com", "api.siliconflow.cn", "localhost":
             let path = presetPath(url)
             precondition(bearer == (url.host == "localhost" ? nil : "Bearer \(key)"))

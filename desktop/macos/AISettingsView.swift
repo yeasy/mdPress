@@ -18,9 +18,14 @@ struct AISettingsView: View {
         @Published var feedback: Feedback?
         @Published var testTask: Task<Void, Never>?
         @Published var models: [String] = []
-        @Published var modelQuery = ""
-        @Published var showsModels = false
+        @Published var modelsLoading: UUID?
+        @Published var modelsNote: String?
+        var modelsTask: Task<Void, Never>?
     }
+
+    /// Model lists already fetched in this run, by provider and address, so reopening
+    /// settings or switching back to a provider shows its models at once.
+    private static var listedModels: [String: [String]] = [:]
 
     private struct Feedback {
         let message: String
@@ -43,7 +48,10 @@ struct AISettingsView: View {
         Group {
             providerSection
             authenticationSection
-            if usesAPIKey { connectionSection }
+            if usesAPIKey {
+                modelSection
+                connectionSection
+            }
         }
     }
 
@@ -77,11 +85,11 @@ struct AISettingsView: View {
                         .textSelection(.enabled)
                 }
             }
-            if !usesChatGPTPlan && !usesOpenRouterBrowser { AIModelField(provider: provider).id(provider) }
         }
         .onAppear { state.customAddress = savedAddress }
         .onDisappear {
             cancelTest()
+            cancelModels()
             _ = saveAddress()
             state.keyDraft = ""
             state.feedback = nil
@@ -101,6 +109,8 @@ struct AISettingsView: View {
             } catch {
                 showError(error)
             }
+            // Local servers need no key; a custom address lists its models once a key is saved.
+            if state.hasSavedKey || provider == .ollama || provider == .lmStudio { loadModels() }
         }
     }
 
@@ -147,6 +157,14 @@ struct AISettingsView: View {
         }
     }
 
+    private var modelSection: some View {
+        Section(words("Model", "模型")) {
+            AIModelPicker(provider: provider, models: state.models, loading: state.modelsLoading != nil,
+                          note: state.modelsNote)
+                .id(provider)
+        }
+    }
+
     private var connectionSection: some View {
         Section(words("Connection", "连接")) {
             HStack(spacing: 10) {
@@ -172,20 +190,6 @@ struct AISettingsView: View {
                     .foregroundStyle(feedback.isError ? Color.primary : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !state.models.isEmpty && provider != .zhipu {
-                Button(words("Choose Model…", "选择模型…")) {
-                    state.modelQuery = ""
-                    state.showsModels = true
-                }
-                .popover(isPresented: $state.showsModels) { modelList }
-            }
-        }
-    }
-
-    private var modelList: some View {
-        AIModelList(models: state.models, query: $state.modelQuery) { name in
-            UserDefaults.standard.set(name, forKey: provider.modelPreference)
-            state.showsModels = false
         }
     }
 
@@ -242,8 +246,8 @@ struct AISettingsView: View {
 
     private func resetCredentials() {
         cancelTest()
+        cancelModels()
         state.models = []
-        state.showsModels = false
         state.hasSavedKey = false
         state.keyDraft = ""
         state.feedback = nil
@@ -259,6 +263,8 @@ struct AISettingsView: View {
             state.hasSavedKey = true
             state.keyDraft = ""
             state.feedback = Feedback(message: words("API key saved to Keychain.", "API 密钥已存入钥匙串。"), isError: false)
+            Self.listedModels[Self.route(provider, baseURL)] = nil
+            loadModels()
         } catch {
             showError(error)
         }
@@ -270,6 +276,11 @@ struct AISettingsView: View {
         do {
             try AIKeychain.remove(for: provider, baseURL: baseURL)
             state.hasSavedKey = false
+            Self.listedModels[Self.route(provider, baseURL)] = nil
+            if provider.requiresAPIKey || provider == .custom {
+                cancelModels()
+                state.models = []
+            }
             state.feedback = Feedback(message: words("Saved API key removed.", "已移除保存的 API 密钥。"), isError: false)
         } catch {
             showError(error)
@@ -293,7 +304,11 @@ struct AISettingsView: View {
             do {
                 let models = try await check.test(model: model?.isEmpty == false ? model : nil)
                 guard !Task.isCancelled else { return }
-                state.models = models.sorted()
+                if provider != .zhipu {
+                    cancelModels()
+                    Self.listedModels[Self.route(provider, baseURL)] = models.sorted()
+                    showModels(models.sorted())
+                }
                 let count = models.count
                 let message = count == 1 ? words("Connected. Found 1 model.", "连接成功，找到 1 个模型。")
                     : words("Connected. Found \(count) models.", "连接成功，找到 \(count) 个模型。")
@@ -304,6 +319,65 @@ struct AISettingsView: View {
             }
             state.testTask = nil
         }
+    }
+
+    /// Fetches the provider's models for the picker, quietly: a failure leaves a note
+    /// beside the picker, which still offers the default and a typed ID.
+    private func loadModels() {
+        // Zhipu has no model listing; its connection test sends a short request instead.
+        guard provider != .zhipu, let baseURL else { return }
+        let route = Self.route(provider, baseURL)
+        if let listed = Self.listedModels[route] {
+            showModels(listed)
+            return
+        }
+        let key: String
+        do {
+            key = try AIKeychain.key(for: provider, baseURL: baseURL) ?? ""
+        } catch {
+            state.modelsNote = error.localizedDescription
+            return
+        }
+        let check = connection(apiKey: key)
+        cancelModels()
+        let load = UUID()
+        state.modelsLoading = load
+        state.modelsNote = nil
+        state.modelsTask = Task {
+            defer { if state.modelsLoading == load { state.modelsLoading = nil } }
+            do {
+                let models = try await check.test().sorted()
+                guard !Task.isCancelled else { return }
+                Self.listedModels[route] = models
+                showModels(models)
+            } catch {
+                guard !Task.isCancelled else { return }
+                state.modelsNote = words("Couldn’t list models: \(error.localizedDescription)",
+                                         "无法获取模型列表：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func showModels(_ models: [String]) {
+        state.models = models
+        state.modelsNote = nil
+        // A model on this Mac costs nothing to try: start with the first one rather than ask.
+        let preference = provider.modelPreference
+        let chosen = UserDefaults.standard.string(forKey: preference)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if (provider == .ollama || provider == .lmStudio) && chosen.isEmpty,
+           let first = AIModelPicker.textModels(models).first {
+            UserDefaults.standard.set(first, forKey: preference)
+        }
+    }
+
+    private func cancelModels() {
+        state.modelsTask?.cancel()
+        state.modelsTask = nil
+        state.modelsLoading = nil
+    }
+
+    private static func route(_ provider: AIProvider, _ baseURL: URL) -> String {
+        "\(provider.rawValue) \(baseURL.absoluteString)"
     }
 
     private func cancelTest() {
@@ -319,46 +393,144 @@ struct AISettingsView: View {
 struct AIModelList: View {
     let models: [String]
     @Binding var query: String
+    /// The provider's recommended model, offered first as "Default"; empty when there is none.
+    var defaultModel = ""
+    /// The stored choice, marked in the list; empty means the default.
+    var selection: String?
+    /// Validates an ID typed in the search field so it can be used as is; nil offers no such row.
+    var customModel: ((String) -> String?)?
     let select: (String) -> Void
 
     var body: some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matching = models.filter { term.isEmpty || $0.localizedStandardContains(term) }
+        let showsDefault = !defaultModel.isEmpty && (term.isEmpty || defaultModel.localizedStandardContains(term))
+        let typed = term.isEmpty || models.contains(term) || term == defaultModel ? nil : customModel?(term)
         VStack(spacing: 8) {
-            TextField(words("Find a model", "搜索模型"), text: $query)
+            TextField(customModel == nil ? words("Find a model", "搜索模型") : words("Find or enter a model ID", "搜索或输入模型 ID"),
+                      text: $query)
                 .textFieldStyle(.roundedBorder)
-            if matching.isEmpty {
-                Text(words("No matching models", "没有匹配的模型"))
+                .onSubmit {
+                    if let typed { select(typed) } else if matching.count == 1 { select(matching[0]) }
+                }
+            if matching.isEmpty && !showsDefault && typed == nil {
+                Text(models.isEmpty && customModel != nil ? words("Enter a model ID", "请输入模型 ID")
+                     : words("No matching models", "没有匹配的模型"))
                     .foregroundStyle(.secondary)
                     .frame(maxHeight: .infinity)
             } else {
-                List(matching, id: \.self) { name in
-                    Button { select(name) } label: {
-                        Text(name).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                List {
+                    if showsDefault {
+                        row(words("Default (Recommended)", "默认（推荐）"), detail: defaultModel, chosen: selection == "") {
+                            select("")
+                        }
                     }
-                    .buttonStyle(.plain)
+                    if let typed {
+                        row(words("Use “\(typed)”", "使用“\(typed)”"), chosen: false) { select(typed) }
+                    }
+                    ForEach(matching, id: \.self) { name in
+                        row(name, chosen: selection == name) { select(name) }
+                    }
                 }
             }
         }
         .padding(12)
         .frame(width: 325, height: 280)
     }
+
+    private func row(_ title: String, detail: String? = nil, chosen: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").opacity(chosen ? 1 : 0).accessibilityHidden(true)
+                Text(title).lineLimit(1).truncationMode(.middle)
+                if let detail {
+                    Text(detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
 }
 
-private struct AIModelField: View {
+/// The text model for a provider: its default unless the writer picks one, from the
+/// listed models or by typing an ID. An empty stored value follows the default, so a
+/// newer default in a later release reaches writers who never chose.
+struct AIModelPicker: View {
+    let provider: AIProvider
+    let models: [String]
+    var loading = false
+    var note: String?
     @AppStorage private var model: String
-    private let defaultModel: String
+    @State private var showsList = false
+    @State private var query = ""
 
-    init(provider: AIProvider) {
+    init(provider: AIProvider, models: [String], loading: Bool = false, note: String? = nil) {
+        self.provider = provider
+        self.models = models
+        self.loading = loading
+        self.note = note
         _model = AppStorage(wrappedValue: "", provider.modelPreference)
-        defaultModel = provider.defaultModel
+    }
+
+    private var chosen: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var title: String {
+        if !chosen.isEmpty { return chosen }
+        return provider.defaultModel.isEmpty ? words("Choose a model", "请选择模型")
+            : words("Default · \(provider.defaultModel)", "默认 · \(provider.defaultModel)")
     }
 
     var body: some View {
-        TextField(words("Text Model ID", "文本模型 ID"), text: $model,
-                  prompt: Text(defaultModel.isEmpty ? words("Enter a model ID", "输入模型 ID") : defaultModel))
+        LabeledContent(words("Text Model", "文本模型")) {
+            HStack(spacing: 8) {
+                if loading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(words("Loading models", "正在获取模型列表"))
+                }
+                Button {
+                    query = ""
+                    showsList = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(title).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+                    }
+                }
+                .help(chosen.isEmpty ? provider.defaultModel : chosen)
+                .popover(isPresented: $showsList, arrowEdge: .bottom) {
+                    AIModelList(models: Self.textModels(models), query: $query, defaultModel: provider.defaultModel,
+                                selection: chosen, customModel: { try? AIConnection.modelIdentifier($0, for: provider) }) { name in
+                        model = name
+                        showsList = false
+                    }
+                }
+            }
+        }
+        if let note {
+            Text(note)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if chosen.isEmpty && provider.defaultModel.isEmpty && !loading && models.isEmpty {
+            Text(words("Choose a model or enter its ID.", "请选择模型，或输入模型 ID。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Hides models that do not write text, such as embedding, speech and image models.
+    /// A hidden model still works when its ID is typed.
+    static func textModels(_ models: [String]) -> [String] {
+        let others = ["embed", "rerank", "moderation", "whisper", "transcribe", "tts", "speech", "audio",
+                      "realtime", "dall-e", "image", "imagen", "veo", "sora"]
+        return models.filter { name in
+            let lowered = name.lowercased()
+            return !others.contains { lowered.contains($0) }
+        }
     }
 }
 

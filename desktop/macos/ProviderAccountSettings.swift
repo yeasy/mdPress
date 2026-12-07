@@ -8,7 +8,6 @@ struct ProviderAccountSettings<KeyControls: View>: View {
     @ViewBuilder let apiKeyControls: () -> KeyControls
 
     @AppStorage private var usesAccount: Bool
-    @AppStorage private var model: String
     @StateObject private var state = Inputs()
 
     private final class Inputs: ObservableObject {
@@ -25,7 +24,6 @@ struct ProviderAccountSettings<KeyControls: View>: View {
         self.provider = provider
         self.apiKeyControls = apiKeyControls
         _usesAccount = AppStorage(wrappedValue: false, ProviderAccountConnection.preference(for: provider))
-        _model = AppStorage(wrappedValue: "", provider.modelPreference)
     }
 
     var body: some View {
@@ -58,13 +56,7 @@ struct ProviderAccountSettings<KeyControls: View>: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            if !state.models.isEmpty {
-                Menu(words("Choose a model", "选择模型")) {
-                    ForEach(state.models.prefix(200), id: \.self) { name in
-                        Button(name) { model = name }
-                    }
-                }
-            }
+            AIModelPicker(provider: provider, models: state.models)
             HStack {
                 Button(words("Disconnect", "断开连接")) { disconnect(account) }
                 Spacer()
