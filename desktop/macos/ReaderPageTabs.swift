@@ -219,7 +219,7 @@ struct ReaderPageTabBar: View {
 
     private func tab(_ page: ReaderPage) -> some View {
         let active = page.id == tabs.activeID
-        let showsClose = tabs.pages.count > 1 && (active || hovered == page.id)
+        let showsClose = active || hovered == page.id
         return HStack(spacing: 4) {
             Text(page.title)
                 .font(.callout.weight(active ? .medium : .regular))
@@ -228,7 +228,7 @@ struct ReaderPageTabBar: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Button {
-                if let next = tabs.close(page.id) { open(next) }
+                close(page)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .semibold))
@@ -264,7 +264,17 @@ struct ReaderPageTabBar: View {
         .contextMenu { menu(for: page) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: words("Close", "关闭")) { if let next = tabs.close(page.id) { open(next) } }
+        .accessibilityAction(named: words("Close", "关闭")) { close(page) }
+    }
+
+    /// Closes a tab. The last one takes its document with it, as ⌘W does,
+    /// so the window's own check for unsaved changes still asks first.
+    private func close(_ page: ReaderPage) {
+        if tabs.pages.count > 1 {
+            if let next = tabs.close(page.id) { open(next) }
+        } else {
+            (NSApp.keyWindow ?? NSApp.mainWindow)?.performClose(nil)
+        }
     }
 
     @ViewBuilder
@@ -272,8 +282,7 @@ struct ReaderPageTabBar: View {
         if page.isPreview {
             Button(words("Keep Open", "保持打开")) { tabs.keep(page.id) }
         }
-        Button(words("Close Tab", "关闭标签")) { if let next = tabs.close(page.id) { open(next) } }
-            .disabled(tabs.pages.count < 2)
+        Button(words("Close Tab", "关闭标签")) { close(page) }
         Button(words("Close Other Tabs", "关闭其他标签")) { if let next = tabs.closeOthers(than: page.id) { open(next) } }
             .disabled(tabs.pages.count < 2)
         Button(words("Close Tabs to the Right", "关闭右侧标签")) { if let next = tabs.closeTabs(after: page.id) { open(next) } }
