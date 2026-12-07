@@ -61,7 +61,56 @@ func StripNonTextElements(s string) string {
 // StripHTMLTags removes all HTML tags from s, returning plain text. The
 // content of <style> and <script> elements is removed with them.
 func StripHTMLTags(s string) string {
-	return HTMLTagPattern.ReplaceAllString(StripNonTextElements(s), "")
+	return ReplaceHTMLTags(StripNonTextElements(s), "")
+}
+
+// ReplaceHTMLTags replaces every tag HTMLTagPattern matches with repl. It
+// scans the text once instead of running the pattern, which was a large
+// part of building a book's pages and search index.
+func ReplaceHTMLTags(s, repl string) string {
+	next := strings.IndexByte(s, '<')
+	if next < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for next >= 0 {
+		start := last + next
+		if end, ok := htmlTagEnd(s, start+1); ok {
+			b.WriteString(s[last:start])
+			b.WriteString(repl)
+			last = end
+		} else {
+			// Not a tag: keep the '<' and look further on.
+			b.WriteString(s[last : start+1])
+			last = start + 1
+		}
+		next = strings.IndexByte(s[last:], '<')
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// htmlTagEnd finds the '>' closing a tag whose name starts at i, skipping
+// quoted attribute values, which may hold '>'. A quote left open means the
+// '<' does not start a tag.
+func htmlTagEnd(s string, i int) (int, bool) {
+	for i < len(s) {
+		switch s[i] {
+		case '>':
+			return i + 1, true
+		case '"', '\'':
+			closing := strings.IndexByte(s[i+1:], s[i])
+			if closing < 0 {
+				return 0, false
+			}
+			i += closing + 2
+		default:
+			i++
+		}
+	}
+	return 0, false
 }
 
 const (

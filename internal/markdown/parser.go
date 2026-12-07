@@ -71,6 +71,13 @@ func NewParser(opts ...ParserOption) *Parser {
 
 // initGoldmark initializes the goldmark parser and all extensions.
 func (p *Parser) initGoldmark() {
+	highlight := []highlighting.Option{
+		highlighting.WithStyle(resolveCodeTheme(p.codeTheme)),
+		highlighting.WithFormatOptions(
+			chromahtml.WithClasses(true),
+		),
+		highlighting.WithCodeBlockOptions(codeBlockLangOptions),
+	}
 	exts := []goldmark.Extender{
 		// GFM extensions.
 		extension.NewTable(),
@@ -88,13 +95,7 @@ func (p *Parser) initGoldmark() {
 		// <pre>, which chromaCSS had to strip back out to keep the rules
 		// matching; 2.27 made that class opt-in, so both sides now agree on a
 		// bare ".chroma" without the workaround doing anything.
-		highlighting.NewHighlighting(
-			highlighting.WithStyle(resolveCodeTheme(p.codeTheme)),
-			highlighting.WithFormatOptions(
-				chromahtml.WithClasses(true),
-			),
-			highlighting.WithCodeBlockOptions(codeBlockLangOptions),
-		),
+		highlighting.NewHighlighting(highlight...),
 	}
 
 	if p.wikiLinks {
@@ -120,7 +121,10 @@ func (p *Parser) initGoldmark() {
 				util.Prioritized(newHeadingIDTransformer(), 100),
 			),
 		),
-		goldmark.WithRendererOptions(p.rendererOptions()...),
+		goldmark.WithRendererOptions(append(p.rendererOptions(),
+			// Ahead of goldmark-highlighting (200), to skip its lexer lookup
+			// for languages Chroma doesn't know.
+			renderer.WithNodeRenderers(util.Prioritized(newFencedCodeRenderer(highlight...), 150)))...),
 	)
 }
 

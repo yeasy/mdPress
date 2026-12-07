@@ -736,7 +736,7 @@ type searchEntry struct {
 }
 
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
-	plainText := htmlTagPattern.ReplaceAllString(utils.StripNonTextElements(body), " ")
+	plainText := utils.ReplaceHTMLTags(utils.StripNonTextElements(body), " ")
 	plainText = html.UnescapeString(plainText)
 	plainText = strings.Join(strings.Fields(plainText), " ")
 	if utf8.RuneCountInString(plainText) > maxSearchTextLength {
