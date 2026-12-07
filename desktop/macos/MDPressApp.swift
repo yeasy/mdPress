@@ -1924,7 +1924,9 @@ private final class Workspace: ObservableObject {
             }
         }
         walk(bookContents?.chapters ?? [])
-        return ReaderNotesMap(title: manuscriptName, notes: readerNotes, chapterOrder: order)
+        // The book's own title, as its home page shows it, rather than the folder's name.
+        let title = bookContents?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ReaderNotesMap(title: title.isEmpty ? manuscriptName : title, notes: readerNotes, chapterOrder: order)
     }
 
     /// Opens a note from the Graph's notes map, leaving the Graph for the reader.

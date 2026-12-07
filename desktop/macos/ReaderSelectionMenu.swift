@@ -294,17 +294,15 @@ struct PassageQuestionView: View {
                 .overlay(alignment: .leading) { Rectangle().fill(.tertiary).frame(width: 3) }
                 .help(selection.text)
             if model.answer == nil && model.task == nil {
-                HStack(spacing: 6) {
-                    ForEach(quickQuestions, id: \.self) { prompt in
-                        Button(prompt) { model.send(prompt, about: selection) }
-                            .controlSize(.small)
+                // Longer labels, as in English, put Check the Facts on its own line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        quickButtons
+                        checkButton
                     }
-                    if !selection.isWord {
-                        Button { model.send(Self.checkPrompt, about: selection, mode: .check(web: true)) } label: {
-                            Label(Self.checkPrompt, systemImage: "checkmark.seal")
-                        }
-                        .controlSize(.small)
-                        .help(checkHelp)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) { quickButtons }
+                        checkButton
                     }
                 }
             }
@@ -409,6 +407,24 @@ struct PassageQuestionView: View {
         guard !selection.isWord, model.configuration?.searchesWeb == true else { return sent }
         return sent + words(" To check facts, it also searches the web, which the provider may bill per search.",
                             "查证时它还会联网搜索，服务商可能按搜索次数另行计费。")
+    }
+
+    private var quickButtons: some View {
+        ForEach(quickQuestions, id: \.self) { prompt in
+            Button(prompt) { model.send(prompt, about: selection) }
+                .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private var checkButton: some View {
+        if !selection.isWord {
+            Button { model.send(Self.checkPrompt, about: selection, mode: .check(web: true)) } label: {
+                Label(Self.checkPrompt, systemImage: "checkmark.seal")
+            }
+            .controlSize(.small)
+            .help(checkHelp)
+        }
     }
 
     private var checkHelp: String {
