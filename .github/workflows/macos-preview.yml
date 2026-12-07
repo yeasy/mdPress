@@ -223,7 +223,7 @@ jobs:
             -o "$RUNNER_TEMP/desktop-update-workflows"
           "$RUNNER_TEMP/desktop-update-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,ReaderAppearance,ReaderBookmarks,ReaderNoteBridge,ReaderNotes,ReaderPositionBridge,ReadingHistory}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderAuxiliaryReader,FolderPDFSearch,FolderProject,InterfaceLanguage,ReaderAppearance,ReaderBookmarks,ReaderNoteBridge,ReaderNotes,ReaderNotesMap,ReaderPositionBridge,ReadingHistory}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ReadingWorkflows.swift" -o "$RUNNER_TEMP/reading-workflows"
           "$RUNNER_TEMP/reading-workflows"
 

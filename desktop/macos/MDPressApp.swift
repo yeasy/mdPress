@@ -1913,6 +1913,31 @@ private final class Workspace: ObservableObject {
         openBookPassage(match)
     }
 
+    /// The reading notes as a mind map, chapters in the book's order.
+    var readerNotesMap: ReaderNotesMap? {
+        guard !readerNotes.isEmpty else { return nil }
+        var order: [String] = []
+        func walk(_ chapters: [SidebarChapter]) {
+            for chapter in chapters {
+                if let position = chapter.position { order.append(position.chapter) }
+                walk(chapter.children)
+            }
+        }
+        walk(bookContents?.chapters ?? [])
+        return ReaderNotesMap(title: manuscriptName, notes: readerNotes, chapterOrder: order)
+    }
+
+    /// Opens a note from the Graph's notes map, leaving the Graph for the reader.
+    func openGraphNote(_ note: ReaderNote) {
+        if showsKnowledgeMap, !showsFileDocument, preview != nil, !previewNeedsRefresh { showsKnowledgeMap = false }
+        guard canUseBookmarks, !previewNeedsRefresh else {
+            // The reader isn't ready for the passage; open its section instead.
+            openIndexedChapter(note.target.position)
+            return
+        }
+        openReaderNote(note)
+    }
+
     func returnToPreviousReadingPosition() {
         guard let previousReadingPosition else { return }
         jump(to: previousReadingPosition, returning: true,
@@ -4402,7 +4427,8 @@ private struct WorkspaceView: View {
                                      passages: workspace.knowledgeMapPassageSource,
                                      openPassage: workspace.openMatrixPassage,
                                      wiki: workspace.bookWiki, model: model, writePages: workspace.writeKnowledgePages,
-                                     openMatch: workspace.openGraphPassage)
+                                     openMatch: workspace.openGraphPassage, notes: workspace.readerNotesMap,
+                                     openNote: workspace.openGraphNote)
                 }
                 .workspaceTab(selected: workspace.showsKnowledgeMap)
             }

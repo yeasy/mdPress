@@ -10,11 +10,43 @@ struct ReadingWorkflows {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         try verifyNotes(in: root)
+        verifyNotesMap()
         try verifyProjectNotes(in: root)
         try verifySharedHistory(in: root)
         verifyEditCaret()
         try await verifyPDFSearch()
         try await verifyPassageBridge()
+    }
+
+    static func verifyNotesMap() {
+        func note(_ chapter: String, _ title: String, section: String?, paragraph: Int, start: Int,
+                  quote: String, body: String = "") -> ReaderNote {
+            ReaderNote(target: ReaderNoteTarget(position: ReadingPosition(chapter: chapter, chapterTitle: title, sectionTitle: section),
+                                                source: nil, quote: quote, before: "", after: "", paragraph: paragraph, start: start),
+                       body: body)
+        }
+        let notes = [
+            note("b.html", "Second", section: "Later", paragraph: 9, start: 0, quote: "late"),
+            note("a.html", "First", section: "Opening", paragraph: 4, start: 2, quote: "second <in> \"A\" & B", body: "why\nnow"),
+            note("z.html", "Unlisted", section: nil, paragraph: 1, start: 0, quote: "loose"),
+            note("a.html", "First", section: "First", paragraph: 1, start: 0, quote: "intro"),
+            note("a.html", "First", section: "Opening", paragraph: 4, start: 0, quote: "first"),
+            note("b.html", "Second", section: "Early", paragraph: 2, start: 0, quote: "early\u{1}"),
+        ]
+        let map = ReaderNotesMap(title: "Book & Co", notes: notes, chapterOrder: ["a.html", "b.html"])
+        precondition(map.count == 6)
+        precondition(map.chapters.map(\.title) == ["First", "Second", "Unlisted"])
+        // A section named like its chapter is the chapter's opening, before any heading.
+        precondition(map.chapters[0].sections.map(\.title) == [nil, "Opening"])
+        precondition(map.chapters[0].sections[1].notes.map(\.target.quote) == ["first", "second <in> \"A\" & B"])
+        precondition(map.chapters[1].sections.map(\.title) == ["Early", "Later"])
+        let opml = map.opml
+        precondition(opml.contains("<title>Book &amp; Co</title>"))
+        precondition(opml.contains("<outline text=\"second &lt;in&gt; &quot;A&quot; &amp; B\">"))
+        precondition(opml.contains("<outline text=\"why now\"/>"))
+        precondition(opml.contains("<outline text=\"early\"/>"))
+        let xml = try! XMLDocument(data: Data(opml.utf8))
+        precondition(try! xml.nodes(forXPath: "//outline").count == 14) // book, 3 chapters, 3 headings, 6 notes, 1 note body
     }
 
     @MainActor

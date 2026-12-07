@@ -26,8 +26,12 @@ struct KnowledgeMapView: View {
     var writePages: ([BookWiki.Chapter]) -> Void = { _ in }
     /// Opens a passage a knowledge page cites, leaving the Graph for the reader.
     var openMatch: (BookPassageIndex.Match) -> Void = { _ in }
+    /// The book's highlights and notes, shown as a mind map.
+    var notes: ReaderNotesMap? = nil
+    /// Opens a note's passage, leaving the Graph for the reader.
+    var openNote: (ReaderNote) -> Void = { _ in }
 
-    private enum Mode: String { case graph, matrix, pages }
+    private enum Mode: String { case graph, matrix, pages, notes }
     @AppStorage("knowledgeMapMode") private var mode: Mode = .graph
     @State private var page: KnowledgePageID?
     /// A concept to focus once the Graph shows, asked for from a knowledge page.
@@ -95,11 +99,17 @@ struct KnowledgeMapView: View {
                         if modes.contains(.pages) {
                             Label(words("Pages", "知识页"), systemImage: "text.book.closed").tag(Mode.pages)
                         }
+                        if modes.contains(.notes) {
+                            Label(words("Notes", "笔记脑图"), systemImage: "highlighter").tag(Mode.notes)
+                        }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .help(modes.contains(.pages)
+                    .help(modes.contains(.notes)
+                          ? words("Show concepts as a graph or against the chapters, read the knowledge pages, or see your highlights and notes as a mind map",
+                                  "以关系图或按章节显示概念、阅读知识页，或以脑图查看高亮与旁注")
+                          : modes.contains(.pages)
                           ? words("Show concepts as a graph or against the chapters, or read the knowledge pages",
                                   "以关系图或按章节显示概念，或阅读知识页")
                           : words("Show concepts as a graph, or against the chapters", "以关系图显示概念，或按章节列出"))
@@ -179,6 +189,7 @@ struct KnowledgeMapView: View {
         if passages != nil, baseMap.map({ !$0.concepts.isEmpty }) == true { modes.append(.matrix) }
         // Pages to read, or a model to write them.
         if wiki.chapterCount > 0, !wiki.currentPages.isEmpty || model != nil { modes.append(.pages) }
+        if notes.map({ $0.count > 0 }) == true { modes.append(.notes) }
         return modes
     }
 
@@ -256,7 +267,9 @@ struct KnowledgeMapView: View {
 
     @ViewBuilder
     private var content: some View {
-        if shownMode == .pages, !availableModes.contains(.pages) {
+        if shownMode == .notes, let notes {
+            ReaderNotesMapView(map: notes, tint: accent.tint(in: colorScheme), open: openNote)
+        } else if shownMode == .pages, !availableModes.contains(.pages) {
             ProgressView(words("Reading the knowledge pages…", "正在读取知识页…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if shownMode == .pages {
