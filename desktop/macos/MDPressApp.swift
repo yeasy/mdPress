@@ -1163,6 +1163,7 @@ private final class Workspace: ObservableObject {
         if showsSectionRelations { sectionRelations.follow(position, in: directory) }
         if let activeBookID { history.savePosition(position, for: activeBookID) }
         if readingChapter != position.chapter { readingChapter = position.chapter }
+        suggestUnderstandingCheck(at: position)
         let source = bookSources[position.chapter]
         if readingSource != source { readingSource = source }
     }
@@ -1466,6 +1467,7 @@ private final class Workspace: ObservableObject {
     /// Opens a passage the Book Assistant cited, scrolled to its sentence,
     /// or to its section when the sentence can't be found on the page.
     func openBookPassage(_ match: BookPassageIndex.Match) {
+        returnsToGraph = false
         if let book = match.passage.book, book.id != id {
             if revealInOtherBook?(book.id, match) != true {
                 showBookmarkFeedback(words("Couldn’t open this passage in “\(book.title)”. Check that the book is still open.",
@@ -1580,6 +1582,7 @@ private final class Workspace: ObservableObject {
     }
 
     func openReaderNote(_ note: ReaderNote) {
+        returnsToGraph = false
         guard canUseBookmarks, let directory = preview else { return }
         dismissBookmarkFeedback()
         bookmarkInProgress = true
@@ -1871,6 +1874,31 @@ private final class Workspace: ObservableObject {
         retryKnowledgeMap(keepingShownMap: false)
     }
 
+    /// The chapters whose end has offered questions since the book opened.
+    private var suggestedChecks: Set<String> = []
+
+    /// At the end of a chapter, offers its questions once, in a message
+    /// that goes away by itself. Nothing is sent until the reader asks.
+    private func suggestUnderstandingCheck(at position: ReadingPosition) {
+        guard UnderstandingCheckSuggestion.isEnabled, (position.fraction ?? 0) >= 0.97, canShowKnowledgeMap,
+              !showsKnowledgeMap, bookmarkFeedback == nil, !bookmarkInProgress,
+              !suggestedChecks.contains(position.chapter) else { return }
+        let chapter = bookWiki.chapter(position.chapter)
+        // Questions already answered need no reminder.
+        if let chapter, bookQuiz.quiz(for: chapter)?.isFinished == true { return }
+        if chapter.flatMap(bookQuiz.quiz(for:)) == nil {
+            bookAssistant.refreshConfiguration()
+            guard bookAssistant.configuration != nil else { return }
+        }
+        suggestedChecks.insert(position.chapter)
+        let title = chapter?.title ?? position.chapterTitle ?? ""
+        showBookmarkFeedback(title.isEmpty ? words("End of the chapter", "本章读完了") : words("End of “\(title)”", "读完「\(title)」"),
+                             action: (words("Check Your Understanding", "理解自检"), { [weak self] in
+            self?.dismissBookmarkFeedback()
+            self?.checkUnderstanding(of: position.chapter)
+        }))
+    }
+
     /// Opens the Graph on the questions that check the reader's understanding of a chapter.
     func checkUnderstanding(of chapter: String) {
         requestedKnowledgePage = .quiz(chapter)
@@ -1898,7 +1926,9 @@ private final class Workspace: ObservableObject {
         }
         let position = ReadingPosition(chapter: source.chapter, anchor: source.anchor, offset: source.anchor == nil ? 0 : 1,
                                        chapterTitle: source.chapterTitle, sectionTitle: source.heading)
+        let leavesGraph = showsKnowledgeMap && !showsFileDocument && preview != nil && !previewNeedsRefresh
         openIndexedChapter(position)
+        if leavesGraph { offerReturnToGraph() }
     }
 
     /// Where the Graph's matrix reads the book's passages; a project has no single book to count in.
@@ -1924,7 +1954,8 @@ private final class Workspace: ObservableObject {
     func openGraphPassage(_ match: BookPassageIndex.Match) {
         let passage = match.passage
         // The reader sits behind the Graph; come back to it to open the sentence itself.
-        if showsKnowledgeMap, !showsFileDocument, preview != nil, !previewNeedsRefresh { showsKnowledgeMap = false }
+        let leavesGraph = showsKnowledgeMap && !showsFileDocument && preview != nil && !previewNeedsRefresh
+        if leavesGraph { showsKnowledgeMap = false }
         guard canUseBookmarks, !previewNeedsRefresh else {
             // The reader isn't ready for a passage; open its section instead.
             openIndexedChapter(ReadingPosition(chapter: passage.chapter, anchor: passage.anchor, offset: passage.anchor == nil ? 0 : 1,
@@ -1932,6 +1963,26 @@ private final class Workspace: ObservableObject {
             return
         }
         openBookPassage(match)
+        if leavesGraph { offerReturnToGraph() }
+    }
+
+    /// Whether Back returns to the Graph, as after reading a passage a
+    /// knowledge page or a question opened.
+    private var returnsToGraph = false
+
+    /// Lets the reader go back to the Graph they read a passage from, with
+    /// Back or the button in the message, where they left it.
+    private func offerReturnToGraph() {
+        returnsToGraph = true
+        showBookmarkFeedback(words("Opened from the Graph", "从图谱打开"), action: (words("Back to Graph", "返回图谱"), { [weak self] in
+            self?.returnToGraph()
+        }))
+    }
+
+    private func returnToGraph() {
+        returnsToGraph = false
+        dismissBookmarkFeedback()
+        if !showsKnowledgeMap { showKnowledgeMap() }
     }
 
     /// The reading notes as a mind map, chapters in the book's order.
@@ -1952,13 +2003,15 @@ private final class Workspace: ObservableObject {
 
     /// Opens a note from the Graph's notes map, leaving the Graph for the reader.
     func openGraphNote(_ note: ReaderNote) {
-        if showsKnowledgeMap, !showsFileDocument, preview != nil, !previewNeedsRefresh { showsKnowledgeMap = false }
+        let leavesGraph = showsKnowledgeMap && !showsFileDocument && preview != nil && !previewNeedsRefresh
+        if leavesGraph { showsKnowledgeMap = false }
         guard canUseBookmarks, !previewNeedsRefresh else {
             // The reader isn't ready for the passage; open its section instead.
             openIndexedChapter(note.target.position)
             return
         }
         openReaderNote(note)
+        if leavesGraph { offerReturnToGraph() }
     }
 
     func returnToPreviousReadingPosition() {
@@ -1968,6 +2021,7 @@ private final class Workspace: ObservableObject {
     }
 
     private func jump(to position: ReadingPosition, returning: Bool = false, failure: String) {
+        returnsToGraph = false
         guard canUseBookmarks, let directory = preview else { return }
         dismissBookmarkFeedback()
         bookmarkInProgress = true
@@ -2534,6 +2588,7 @@ private final class Workspace: ObservableObject {
     }
 
     func openSidebarChapter(_ position: ReadingPosition) {
+        returnsToGraph = false
         guard canSwitchProjectViews else { return }
         leaveProjectHome()
         openIndexedChapter(position)
@@ -2617,6 +2672,7 @@ private final class Workspace: ObservableObject {
 
     /// Shows a document from its tab above the reader.
     func openPage(_ page: ReaderPage) {
+        returnsToGraph = false
         guard canSwitchProjectViews else { return }
         if let source = page.source, let item = folder?.snapshot?.item(at: source) {
             openProjectFile(item)
@@ -2628,7 +2684,13 @@ private final class Workspace: ObservableObject {
     /// Back returns from a jump inside the book first, such as a Section
     /// Relations link, then steps back through the pages opened before.
     func goBack() {
-        if canUseBookmarks && previousReadingPosition != nil { returnToPreviousReadingPosition() } else { goBackInPages() }
+        if returnsToGraph, !showsKnowledgeMap, canShowKnowledgeMap {
+            returnToGraph()
+        } else if canUseBookmarks && previousReadingPosition != nil {
+            returnToPreviousReadingPosition()
+        } else {
+            goBackInPages()
+        }
     }
 
     func goBackInPages() {
@@ -2999,6 +3061,8 @@ private final class Workspace: ObservableObject {
         projectSidebarState = FolderProjectView.SidebarState()
         hasOpenedKnowledgeMap = false
         showsKnowledgeMap = false
+        returnsToGraph = false
+        suggestedChecks = []
         showsFileDocument = false
         projectSidebarVisible = false
         projectSidebarMode = .contents

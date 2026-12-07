@@ -7,12 +7,17 @@ struct BookQuizView: View {
     @ObservedObject var quiz: BookQuizKeeper
     @ObservedObject var wiki: BookWikiKeeper
     let chapter: BookWiki.Chapter
-    let page: BookWiki.ChapterPage
+    /// The chapter's knowledge page; nil until it is written, as making questions does first.
+    let page: BookWiki.ChapterPage?
     /// The AI model chosen in Settings, if one is set up.
     let model: String?
     let tint: Color
+    /// Whether 1 to 4 can answer a choice question: not while typing elsewhere, as in the search field.
+    var numberKeys = true
     let back: () -> Void
     let open: (BookPassageIndex.Match) -> Void
+    /// The written answer being typed, so ⌘↩ checks it and digits type into it.
+    @FocusState private var editing: UUID?
 
     var body: some View {
         ScrollView {
@@ -57,14 +62,19 @@ struct BookQuizView: View {
 
     // MARK: - Before any questions
 
-    private var passages: [BookPassageIndex.Passage] { wiki.passages(citedBy: page) }
-
     @ViewBuilder
     private var start: some View {
         VStack(alignment: .leading, spacing: 12) {
             if quiz.isOutdated(chapter) {
                 Text(words("This chapter has changed since its questions were made.", "这一章在出题之后有过改动。"))
                     .foregroundStyle(.secondary)
+            }
+            if page == nil {
+                Text(words("This chapter has no knowledge page yet. Making questions writes it first: a short summary and notes on the chapter’s concepts, each citing the passage it comes from.",
+                           "这一章还没有知识页。出题前会先写知识页：本章摘要和概念笔记，每句都注明出处。"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(words("\(ChapterQuiz.Request.choiceCount + ChapterQuiz.Request.writtenCount) questions on the chapter’s main ideas, made from the passages its knowledge page cites. Choices are checked at once; answers in your own words are checked against the book. Every question opens the passages that answer it.",
                        "根据本章知识页引用的原文，就本章要点出 \(ChapterQuiz.Request.choiceCount + ChapterQuiz.Request.writtenCount) 道题。选择题当场判分；用自己的话作答的题目，会对照原文批改。每道题都能打开答案所在的原文。"))
@@ -76,7 +86,7 @@ struct BookQuizView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                makeButton(words("Make Questions", "出题"))
+                makeButton(page == nil ? words("Write Page and Make Questions", "写知识页并出题") : words("Make Questions", "出题"))
             }
         }
     }
@@ -86,18 +96,19 @@ struct BookQuizView: View {
         if quiz.making == chapter.chapter {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(words("Making questions…", "正在出题…")).foregroundStyle(.secondary)
+                Text(quiz.writingPage == chapter.chapter ? words("Writing the knowledge page…", "正在写知识页…")
+                     : words("Making questions…", "正在出题…"))
+                    .foregroundStyle(.secondary)
             }
             .font(.callout)
         } else {
-            let passages = passages
-            let tokens = ChapterQuiz.Request(chapter: chapter, passages: passages).estimatedTokens
-            Button { quiz.make(chapter, from: passages) } label: {
+            let tokens = quiz.estimatedTokens(for: chapter, with: wiki)
+            Button { quiz.make(chapter, with: wiki) } label: {
                 Label(words("\(title) · about \(tokens.formatted(.number.notation(.compactName))) tokens",
                             "\(title) · 约 \(tokens.formatted(.number.notation(.compactName))) token"),
                       systemImage: "sparkles")
             }
-            .disabled(quiz.making != nil || passages.isEmpty || model == nil)
+            .disabled(quiz.making != nil || model == nil || (page == nil && wiki.isWriting))
             .help(model.map { words("\($0) reads the passages and writes the questions. They stay on this Mac.",
                                     "由 \($0) 阅读原文并出题。题目只保存在这台 Mac 上。") } ?? "")
         }
@@ -116,9 +127,12 @@ struct BookQuizView: View {
                     .lineLimit(1)
             }
             .padding(.top, -14)
+            // Number keys answer the first choice question still open.
+            let nextChoice = current.questions.first { $0.kind == .choice && current.answer(to: $0) == nil }?.id
             ForEach(Array(current.questions.enumerated()), id: \.element.id) { number, question in
                 QuestionCard(number: number + 1, question: question, answer: current.answer(to: question),
                              checking: quiz.checking.contains(question.id), canCheck: model != nil, tint: tint,
+                             takesNumberKeys: numberKeys && editing == nil && question.id == nextChoice, editing: $editing,
                              choose: { quiz.choose($0, for: question, in: chapter.chapter) },
                              check: { quiz.check($0, for: question, in: chapter.chapter,
                                                  passages: wiki.passages(for: question.citations)) },
@@ -171,6 +185,8 @@ private struct QuestionCard: View {
     let checking: Bool
     let canCheck: Bool
     let tint: Color
+    let takesNumberKeys: Bool
+    let editing: FocusState<UUID?>.Binding
     let choose: (Int) -> Void
     let check: (String) -> Void
     let again: () -> Void
@@ -217,6 +233,14 @@ private struct QuestionCard: View {
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
+                        if numberKey(index) != nil {
+                            Text("\(index + 1)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 5)
+                                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.tertiary.opacity(0.6)))
+                                .accessibilityHidden(true)
+                        }
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
@@ -226,10 +250,16 @@ private struct QuestionCard: View {
                 }
                 .buttonStyle(KnowledgeStatementStyle())
                 .disabled(answer != nil)
+                .keyboardShortcut(numberKey(index))
                 .accessibilityLabel(option)
                 .accessibilityValue(state.label)
             }
         }
+    }
+
+    private func numberKey(_ index: Int) -> KeyboardShortcut? {
+        guard takesNumberKeys, answer == nil, index < 9 else { return nil }
+        return KeyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [])
     }
 
     private struct OptionState {
@@ -263,6 +293,7 @@ private struct QuestionCard: View {
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.15)))
                     .disabled(checking)
+                    .focused(editing, equals: question.id)
                     .accessibilityLabel(words("Your answer", "你的回答"))
                 HStack(spacing: 10) {
                     if checking {
@@ -273,8 +304,9 @@ private struct QuestionCard: View {
                     } else {
                         Button(words("Check Answer", "批改")) { check(draft) }
                             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !canCheck)
-                            .help(canCheck ? words("The AI model checks your answer against the passages that answer the question.",
-                                                   "AI 模型会对照答案所在的原文批改。")
+                            .keyboardShortcut(editing.wrappedValue == question.id ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                            .help(canCheck ? words("The AI model checks your answer against the passages that answer the question (⌘↩).",
+                                                   "AI 模型会对照答案所在的原文批改（⌘↩）。")
                                   : words("Choose an AI model in Settings to check answers.", "在设置中选择 AI 模型后即可批改。"))
                     }
                 }

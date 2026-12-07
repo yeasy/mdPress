@@ -54,7 +54,7 @@ struct KnowledgePagesContents {
     func contains(_ id: KnowledgePageID) -> Bool {
         switch id {
         case .chapter(let chapter): chapters.contains { $0.id == chapter }
-        case .quiz(let chapter): chapters.contains { $0.id == chapter && $0.page != nil }
+        case .quiz(let chapter): chapters.contains { $0.id == chapter }
         case .concept(let concept): concepts.contains { $0.id == concept }
         }
     }
@@ -76,6 +76,7 @@ struct KnowledgePagesView: View {
     let open: (BookPassageIndex.Match) -> Void
     let writePages: ([BookWiki.Chapter]) -> Void
     @State private var query = ""
+    @FocusState private var searching: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -117,6 +118,7 @@ struct KnowledgePagesView: View {
                     .accessibilityHidden(true)
                 TextField(words("Find in pages", "搜索知识页"), text: $query)
                     .textFieldStyle(.plain)
+                    .focused($searching)
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -224,9 +226,9 @@ struct KnowledgePagesView: View {
                 emptyState
             }
         case .quiz(let chapter):
-            if let quiz, let page = wiki.page(for: chapter), let found = wiki.chapter(chapter) {
-                BookQuizView(quiz: quiz, wiki: wiki, chapter: found, page: page, model: model, tint: tint,
-                             back: { selection = .chapter(chapter) }, open: open)
+            if let quiz, let found = wiki.chapter(chapter) {
+                BookQuizView(quiz: quiz, wiki: wiki, chapter: found, page: wiki.page(for: chapter), model: model, tint: tint,
+                             numberKeys: !searching, back: { selection = .chapter(chapter) }, open: open)
             } else if let found = wiki.chapter(chapter) {
                 missingPage(found)
             } else {
@@ -331,9 +333,14 @@ struct KnowledgePagesView: View {
                                  title: changed ? words("Update This Page…", "更新本页…") : words("Write This Page…", "写本页…"),
                                  writePages: writePages)
             }
-            if let opening = wiki.opening(of: chapter.chapter) {
-                Button(words("Read This Chapter", "阅读本章")) { open(opening) }
-                    .buttonStyle(.link)
+            HStack(spacing: 16) {
+                if let opening = wiki.opening(of: chapter.chapter) {
+                    Button(words("Read This Chapter", "阅读本章")) { open(opening) }
+                        .buttonStyle(.link)
+                }
+                if let quiz, wiki.progress == nil {
+                    QuizLink(quiz: quiz, chapter: chapter, model: model) { selection = .quiz(chapter.chapter) }
+                }
             }
         }
     }

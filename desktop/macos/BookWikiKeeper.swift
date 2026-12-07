@@ -135,9 +135,14 @@ final class BookWikiKeeper: ObservableObject {
         chapters.reduce(0) { $0 + BookWiki.Request($1).estimatedTokens }
     }
 
-    /// Writes the chapters' pages in order, one request per chapter part.
-    func write(_ chapters: [BookWiki.Chapter], bookTitle: String, model: String, generate: @escaping Generate) {
-        guard task == nil, let root, !chapters.isEmpty else { return }
+    /// Writes the chapters' pages in order, one request per chapter part,
+    /// then tells `finished` whether every chapter has a current page.
+    func write(_ chapters: [BookWiki.Chapter], bookTitle: String, model: String, generate: @escaping Generate,
+               finished: (@MainActor (Bool) -> Void)? = nil) {
+        guard task == nil, let root, !chapters.isEmpty else {
+            finished?(false)
+            return
+        }
         problem = nil
         requested = Set(chapters.map(\.chapter))
         progress = Progress(done: 0, total: chapters.count, title: chapters[0].title)
@@ -150,6 +155,7 @@ final class BookWikiKeeper: ObservableObject {
                     self.task = nil
                     self.progress = nil
                 }
+                finished?(self.map { keeper in chapters.allSatisfy { keeper.page(for: $0.chapter) != nil } } ?? false)
             }
             for (done, asked) in chapters.enumerated() {
                 guard let self, !Task.isCancelled, self.root == root else { return }

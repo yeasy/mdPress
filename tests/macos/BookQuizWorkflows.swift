@@ -183,6 +183,45 @@ struct BookQuizWorkflows {
         try require(reopened.quiz(for: changed) == nil && reopened.isOutdated(changed),
                     "Questions made from text the chapter no longer has aren't shown")
 
+        // A chapter with no knowledge page gets one written first, then its questions, in one step.
+        let fresh = root.appendingPathComponent("Fresh", isDirectory: true)
+        let bare = BookWikiKeeper(store: BookWikiStore(folder: fresh))
+        await bare.attach(root: book, directory: site, index: index)
+        let oneStep = BookQuizKeeper(store: BookWikiStore(folder: fresh))
+        let steps = Requests()
+        var failsPage = false
+        oneStep.model = {
+            BookQuizKeeper.Model(name: "Stand-in", bookTitle: "Questions") { instructions, input, _ in
+                await steps.add(instructions == BookWiki.Request.instructions ? "page" : "quiz")
+                if instructions == BookWiki.Request.instructions {
+                    if await MainActor.run(body: { failsPage }) { return "Sorry." }
+                    return #"{"summary":[{"text":"Cross references point at numbered places.","passages":[1]},{"text":"Captions are numbered by chapter.","passages":[2]}],"concepts":[]}"#
+                }
+                return reply
+            }
+        }
+        await oneStep.attach(root: book)
+        guard let bareRefs = bare.chapter("refs.html") else { throw Failure("No chapter") }
+        try require(bare.page(for: "refs.html") == nil, "The chapter starts with no knowledge page")
+        try require(oneStep.estimatedTokens(for: bareRefs, with: bare)
+                    > ChapterQuiz.Request(chapter: bareRefs, passages: cited).estimatedTokens,
+                    "The estimate counts writing the page too")
+        try await snapshot(quiz: oneStep, wiki: bare, chapter: bareRefs, name: "quiz-no-page")
+        oneStep.make(bareRefs, with: bare)
+        try require(oneStep.writingPage == "refs.html" && oneStep.making == "refs.html", "Writing the page shows first")
+        try await wait("the page and the questions") { oneStep.making == nil && oneStep.quiz(for: bareRefs) != nil }
+        let order = await steps.inputs
+        try require(bare.page(for: "refs.html") != nil && order == ["page", "quiz"],
+                    "The page is written, then the questions are made from it: \(order)")
+
+        // A page that can't be written makes no questions and says why.
+        failsPage = true
+        guard let barePDF = bare.chapter("pdf.html") else { throw Failure("No chapter") }
+        oneStep.make(barePDF, with: bare)
+        try await wait("the failed page") { oneStep.making == nil }
+        try require(oneStep.quiz(for: barePDF) == nil && oneStep.problem(in: "pdf.html") != nil,
+                    "A failed page leaves no questions and a reason: \(String(describing: oneStep.problem))")
+
         // The Pages view opens a chapter's questions, which stay shown.
         let all = KnowledgePagesContents(chapters: wiki.chapters, pages: wiki.currentPages, concepts: wiki.concepts, query: "")
         try require(all.contains(.quiz("refs.html")) && KnowledgePageID.quiz("refs.html").chapter == "refs.html",

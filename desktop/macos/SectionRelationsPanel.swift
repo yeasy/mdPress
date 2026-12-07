@@ -195,14 +195,12 @@ struct SectionRelationsPanel: View {
                         knowledge(page, current: found.section)
                             .transition(.opacity)
                         if let checkUnderstanding {
-                            Button { checkUnderstanding(page.chapter) } label: {
-                                Label(words("Check Your Understanding", "理解自检"), systemImage: "checklist").font(.caption)
-                            }
-                            .buttonStyle(.borderless)
-                            .padding(.horizontal, 8)
-                            .padding(.top, -8)
-                            .help(words("Answer a few questions on this chapter’s main ideas", "回答几道关于本章要点的题目"))
+                            checkUnderstandingButton { checkUnderstanding(page.chapter) }
+                                .padding(.top, -8)
                         }
+                    } else if let checkUnderstanding, model != nil {
+                        // Making questions writes the chapter's page first.
+                        checkUnderstandingButton { checkUnderstanding(found.section.chapter) }
                     }
                     let chapterHighlights = highlights.filter { $0.target.position.chapter == found.section.chapter }
                     if found.isEmpty && chapterHighlights.isEmpty {
@@ -305,6 +303,15 @@ struct SectionRelationsPanel: View {
                 }
             }
         }
+    }
+
+    private func checkUnderstandingButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(words("Check Your Understanding", "理解自检"), systemImage: "checklist").font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 8)
+        .help(words("Answer a few questions on this chapter’s main ideas", "回答几道关于本章要点的题目"))
     }
 
     private struct ConceptRow: Identifiable {

@@ -1063,6 +1063,7 @@ struct ReaderSettings: View {
     @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
     @AppStorage(BookKnowledgePreparation.preference) private var preparesBookKnowledge = true
+    @AppStorage(UnderstandingCheckSuggestion.preference) private var suggestsUnderstandingCheck = true
 
     init(updates: DesktopUpdates) {
         self.updates = updates
@@ -1187,6 +1188,13 @@ struct ReaderSettings: View {
                    isOn: $preparesBookKnowledge)
             Text(words("While you read, mdPress quietly works out how the book’s sections link, name and echo each other, so Section Relations, the Graph and the Book Assistant open ready. It runs on this Mac at low priority, eases off in Low Power Mode, and sends nothing anywhere.",
                        "阅读时，mdPress 会在后台悄悄梳理各节之间的链接、提及与相近内容，让本节关系、图谱和本书助手打开即用。整理只在这台 Mac 上低优先级进行，低电量模式下会放缓，不会发送任何内容。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle(words("Offer to check your understanding at the end of a chapter", "读完一章时提示理解自检"),
+                   isOn: $suggestsUnderstandingCheck)
+            Text(words("A short message offers the chapter’s questions once, when you reach its end. Nothing is sent to the AI model until you choose to make questions.",
+                       "读到章末时，会出现一条简短提示，每章只提示一次。在你选择出题之前，不会向 AI 模型发送任何内容。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

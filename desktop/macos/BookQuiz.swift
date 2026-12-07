@@ -264,6 +264,15 @@ struct ChapterQuiz: Codable, Equatable, Sendable {
     }
 }
 
+/// Whether reaching the end of a chapter offers its questions.
+enum UnderstandingCheckSuggestion {
+    static let preference = "suggestsUnderstandingCheck"
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: preference) as? Bool ?? true
+    }
+}
+
 /// Reading what the model sent back.
 enum BookQuizReply {
     enum Issue: LocalizedError {
@@ -305,6 +314,8 @@ final class BookQuizKeeper: ObservableObject {
     @Published private(set) var quizzes = BookQuizzes()
     /// The chapter whose questions are being made.
     @Published private(set) var making: String?
+    /// The chapter whose knowledge page is being written first, to make questions from.
+    @Published private(set) var writingPage: String?
     /// The written answers being checked, by question.
     @Published private(set) var checking: Set<UUID> = []
     /// What went wrong last, and in which chapter.
@@ -337,6 +348,7 @@ final class BookQuizKeeper: ObservableObject {
         tasks = [:]
         root = nil
         making = nil
+        writingPage = nil
         checking = []
         problem = nil
         quizzes = BookQuizzes()
@@ -355,6 +367,36 @@ final class BookQuizKeeper: ObservableObject {
     func problem(in chapter: String) -> String? { problem?.chapter == chapter ? problem?.message : nil }
 
     func dismissProblem() { problem = nil }
+
+    /// Makes a chapter's questions, writing its knowledge page first when it has none.
+    func make(_ chapter: BookWiki.Chapter, with wiki: BookWikiKeeper) {
+        if let page = wiki.page(for: chapter.chapter) {
+            make(chapter, from: wiki.passages(citedBy: page))
+            return
+        }
+        guard making == nil, !wiki.isWriting, root != nil, let model = model() else { return }
+        problem = nil
+        making = chapter.chapter
+        writingPage = chapter.chapter
+        wiki.write([chapter], bookTitle: model.bookTitle, model: model.name, generate: model.generate) { [weak self, weak wiki] done in
+            guard let self, self.writingPage == chapter.chapter else { return }
+            self.writingPage = nil
+            self.making = nil
+            guard done, let wiki, let current = wiki.chapter(chapter.chapter), let page = wiki.page(for: current.chapter) else {
+                if let message = wiki?.problem { self.problem = (chapter.chapter, message) }
+                return
+            }
+            self.make(current, from: wiki.passages(citedBy: page))
+        }
+    }
+
+    /// About how many tokens making a chapter's questions uses, with writing its knowledge page if it has none.
+    func estimatedTokens(for chapter: BookWiki.Chapter, with wiki: BookWikiKeeper) -> Int {
+        if let page = wiki.page(for: chapter.chapter) {
+            return ChapterQuiz.Request(chapter: chapter, passages: wiki.passages(citedBy: page)).estimatedTokens
+        }
+        return wiki.estimatedTokens(for: [chapter]) + ChapterQuiz.Request(chapter: chapter, passages: chapter.passages).estimatedTokens
+    }
 
     /// Makes new questions for a chapter from the passages its knowledge page cites.
     func make(_ chapter: BookWiki.Chapter, from passages: [BookPassageIndex.Passage]) {
