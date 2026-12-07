@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- In the Mac reader, clicking the blank area after a line of the paragraph you are editing puts the caret at the end of that line, as in any editor, instead of saving and closing the inline editor. Clicking a page margin still finishes the edit.
 - The macOS update notice says it is updating mdPress, without naming Homebrew, and a failed Homebrew update says to quit mdPress before running the command shown.
 
 ## [0.17.16] - 2026-12-07

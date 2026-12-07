@@ -57,51 +57,13 @@ enum ReaderInlineEditBridge {
                 post({ inlineEvent: { token: field.token, action, value: field.value() } });
             }
 
-            function besideVisualLine(line, x, y) {
-                const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-                const range = document.createRange();
-                let left = Infinity;
-                let right = -Infinity;
-                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-                    const start = node.length - node.data.trimStart().length;
-                    const end = node.data.trimEnd().length;
-                    if (start >= end) continue;
-                    range.setStart(node, start);
-                    range.setEnd(node, end);
-                    for (const rect of range.getClientRects()) {
-                        if (rect.width <= 0 || y < rect.top || y > rect.bottom) continue;
-                        left = Math.min(left, rect.left);
-                        right = Math.max(right, rect.right);
-                    }
-                }
-                return left <= right && (x < left || x > right);
-            }
-
-            // Where a press lands is judged before the editor handles it:
-            // placing the caret can reveal Markdown syntax and reflow the
-            // line, so by the click the text under the pointer has moved.
-            let press;
-            function notePress(event) {
-                press = undefined;
-                const line = editor && event.target.closest?.(".cm-line");
-                if (!line || !editor.text.contains(line)) return;
-                press = { x: event.clientX, y: event.clientY, beside: besideVisualLine(line, event.clientX, event.clientY) };
-            }
-
             function finishAtBlankSpace(event) {
-                const pressed = press;
-                press = undefined;
                 if (!editor || !settings.autosave || editor.failed || !event.isTrusted || event.defaultPrevented ||
                     event.button !== 0 || event.detail !== 1 || event.metaKey || event.ctrlKey || event.shiftKey ||
                     event.altKey || window.getSelection()?.isCollapsed === false) return;
-                if (pressed) {
-                    if (pressed.beside && Math.abs(pressed.x - event.clientX) <= 4 && Math.abs(pressed.y - event.clientY) <= 4) {
-                        send("done");
-                    }
-                    return;
-                }
-                const line = event.target.closest?.(".cm-line");
-                if (line && editor.text.contains(line)) return;
+                // Blank space beside a line of the edited text places the caret
+                // there, as in any editor; only the page margins finish.
+                if (editor.wrapper.contains(event.target)) return;
                 const page = editor.block.closest("#main-content");
                 if (!page || (event.target !== page && event.target !== page.parentElement)) return;
                 const { left, right } = page.getBoundingClientRect();
@@ -466,7 +428,6 @@ enum ReaderInlineEditBridge {
             };
             window.addEventListener("scroll", handleViewportChange, { passive: true });
             window.addEventListener("resize", handleViewportChange);
-            document.addEventListener("pointerdown", notePress, true);
             document.addEventListener("click", finishAtBlankSpace);
             document.addEventListener("keydown", event => {
                 if (event.key === "Escape" && notice) dismissNotice();

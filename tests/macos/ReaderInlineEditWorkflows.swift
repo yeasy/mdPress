@@ -262,7 +262,8 @@ struct ReaderInlineEditWorkflows {
             const commandEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
             if (field.dispatchEvent(commandEnter)) return "Command-Return did not finish editing";
             field.dispatchEvent(new CompositionEvent("compositionstart"));
-            const composingEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
+            // An input method marks its own keys as part of the composition.
+            const composingEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true, isComposing: true});
             if (!field.dispatchEvent(composingEnter) || !window.__mdpressInlineSnapshot().composing) return "IME interrupted";
             const editingTop = following.getBoundingClientRect().top;
             window.__mdpressInlineUpdate("edit-2", "Conflict", true, false);
@@ -391,8 +392,7 @@ struct ReaderInlineEditWorkflows {
 
         let activeTail = try await view.callAsyncJavaScript(#"""
             if (!window.__mdpressOpenInline(token, "短结尾。")) return null;
-            document.execCommand("insertText", false, "已修改");
-            document.getSelection().collapseToEnd();
+            document.getSelection().collapseToStart();
             const line = document.querySelector(".cm-line");
             const text = document.createRange();
             text.selectNodeContents(line);
@@ -402,9 +402,14 @@ struct ReaderInlineEditWorkflows {
         guard let tail = activeTail as? [Double], tail.count == 2 else { fatalError("Missing active short line fixture") }
         let count = inlineMessages.finished.count
         click(x: tail[0], y: tail[1])
-        for _ in 0..<20 where inlineMessages.finished.count == count { try await Task.sleep(for: .milliseconds(25)) }
-        require(inlineMessages.finished.count == count + 1 && inlineMessages.finished.last == token
-                && inlineMessages.lastValue?.contains("已修改") == true, "blank after the visible line must save the active edit")
+        try await Task.sleep(for: .milliseconds(120))
+        let typed = try await view.callAsyncJavaScript(#"""
+            document.execCommand("insertText", false, "已修改");
+            await new Promise(resolve => setTimeout(resolve, 50));
+            return window.__mdpressInlineSnapshot()?.value ?? null;
+            """#, arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(inlineMessages.finished.count == count && typed as? String == "短结尾。已修改",
+                "blank after the visible line must keep editing with the caret at the line end")
     }
 
     @MainActor
