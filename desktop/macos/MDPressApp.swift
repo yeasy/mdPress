@@ -4717,10 +4717,10 @@ private struct DesktopUpdateBanner: View {
                     }
                 case .installing:
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text(words("Updating mdPress through Homebrew…", "正在通过 Homebrew 更新 mdPress…"))
+                    Text(words("Updating mdPress…", "正在更新 mdPress…"))
                 case .installFailed:
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(words("Homebrew couldn’t update mdPress.", "Homebrew 未能更新 mdPress。"))
+                        Text(words("Couldn’t update mdPress. Quit mdPress, then run this command in Terminal:", "未能更新 mdPress。请退出 mdPress，然后在终端运行这条命令："))
                         DesktopUpdateCommandRow()
                     }
                     Button(words("Retry", "重试"), action: install)
