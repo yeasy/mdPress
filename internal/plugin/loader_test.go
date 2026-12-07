@@ -643,3 +643,21 @@ func TestLoadPlugins_RejectsSymlinkToOutsideProgram(t *testing.T) {
 		t.Fatalf("LoadPlugins error = %v, want an outside-project refusal", err)
 	}
 }
+
+// TestResolvePluginPath pins the shared containment rules, including that a
+// project directory that cannot be resolved refuses the plugin.
+func TestResolvePluginPath(t *testing.T) {
+	project := t.TempDir()
+	if got, err := ResolvePluginPath(project, "plugins/tool"); err != nil || got != filepath.Join(project, "plugins", "tool") {
+		t.Errorf("relative plugin: %q, %v", got, err)
+	}
+	abs := filepath.Join(t.TempDir(), "tool")
+	for _, p := range []string{abs, "../tool", "plugins/../../tool"} {
+		if _, err := ResolvePluginPath(project, p); err == nil {
+			t.Errorf("ResolvePluginPath(%q) = nil error, want a refusal", p)
+		}
+	}
+	if _, err := ResolvePluginPath(filepath.Join(project, "missing"), "tool"); err == nil || !strings.Contains(err.Error(), "cannot resolve project directory") {
+		t.Errorf("missing project directory: %v, want a fail-closed refusal", err)
+	}
+}

@@ -214,6 +214,19 @@ func TestServerRejectsUnsafeURLs(t *testing.T) {
 	}
 }
 
+// TestRefuseLoopbackServer pins that an untrusted book.yaml cannot point the
+// renderer at a service on this machine, while a trusted build still can.
+func TestRefuseLoopbackServer(t *testing.T) {
+	for _, server := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+		if r := New(Options{Server: server, RefuseLoopbackServer: true}); r.Available() || !strings.Contains(r.Reason(), "plantuml.server") {
+			t.Errorf("%s refused: available=%v reason=%q", server, r.Available(), r.Reason())
+		}
+		if r := New(Options{Server: server}); r.Backend() != BackendServer {
+			t.Errorf("%s trusted: backend=%v reason=%q", server, r.Backend(), r.Reason())
+		}
+	}
+}
+
 func TestServerErrorKeepsCodeBlock(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

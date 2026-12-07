@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // yamlWithAnchors exercises the YAML features a node walk has to resolve
@@ -97,5 +98,58 @@ func BenchmarkDecodeConfig(b *testing.B) {
 		if _, _, err := decodeConfig(data); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestLoadRejectsCyclicAliases pins that an alias pointing back into its own
+// anchor fails fast instead of recursing forever (it used to hang Load, or
+// overflow the stack through ChapterDef's decoder).
+func TestLoadRejectsCyclicAliases(t *testing.T) {
+	cases := map[string]string{
+		"unknown key":   "book:\n  title: x\nchapters:\n  - one.md\nextra: &a\n  b: *a\n",
+		"chapter list":  "book:\n  title: x\nchapters: &c\n  - title: a\n    file: one.md\n    sections: *c\n",
+		"self merge":    "book:\n  title: x\nchapters:\n  - one.md\nextra: &a\n  <<: *a\n  k: 1\n",
+		"nested anchor": "book:\n  title: x\nchapters:\n  - one.md\nextra: &a\n  b:\n    - c: [*a]\n",
+	}
+	for name, doc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "book.yaml")
+			if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "one.md"), []byte("# One\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := Load(path)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "refers to itself") {
+					t.Fatalf("Load() error = %v, want an alias cycle error", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Load() did not return within a second on a cyclic alias")
+			}
+		})
+	}
+}
+
+// TestLoadAllowsSharedAnchors pins that reusing an anchor (no cycle) still loads.
+func TestLoadAllowsSharedAnchors(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "book.yaml")
+	doc := "book:\n  title: x\nchapters:\n  - one.md\nextra: &a {k: 1}\nmore: {x: *a, y: *a}\n"
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "one.md"), []byte("# One\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatalf("Load() error = %v", err)
 	}
 }

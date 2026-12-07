@@ -75,6 +75,11 @@ func customThemePath(cfg *config.BookConfig) string {
 	if name == "" {
 		name = defaultThemeName
 	}
+	// A theme name is a single file name under themes/; "../x" must not walk
+	// out of it (Validate rejects such names, this keeps the lookup honest).
+	if strings.ContainsAny(name, `/\`) {
+		return ""
+	}
 	for _, ext := range []string{".yaml", ".yml"} {
 		override := cfg.ResolvePath(filepath.Join("themes", name+ext))
 		if info, err := os.Stat(override); err == nil && info.Mode().IsRegular() {
@@ -88,6 +93,14 @@ func customThemePath(cfg *config.BookConfig) string {
 // It loads the theme (custom theme file, or built-in with fallback), creates
 // the parser, and loads the glossary.
 func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOrchestrator, error) {
+	// A remote project's book.yaml must not name files outside the clone:
+	// the custom CSS, cover image and theme file below are read from disk
+	// and published.
+	if buildSourceIsRemote && cfg != nil {
+		if err := cfg.ValidateRemoteSource(); err != nil {
+			return nil, fmt.Errorf("remote project configuration: %w", err)
+		}
+	}
 	// Initialize the theme. A project-local custom theme (explicit
 	// style.theme YAML path or themes/<name>.yaml override) takes
 	// precedence over the built-ins; a custom theme that fails to load or

@@ -44,9 +44,18 @@ func collectSetKeys(doc *yaml.Node) map[string]bool {
 	return keys
 }
 
+// maxSetKeys bounds how many paths collectSetKeys records. A real book.yaml
+// has a few dozen; the cap only matters for a document that fans a few
+// anchors out into exponentially many paths (a "billion laughs" alias bomb)
+// under a key the decoder never looks at.
+const maxSetKeys = 1 << 16
+
 // walkSetKeys adds one mapping level to out and recurses into nested mappings.
 func walkSetKeys(node *yaml.Node, prefix string, out map[string]bool) {
 	forEachMappingPair(node, func(key string, value *yaml.Node) {
+		if len(out) >= maxSetKeys {
+			return
+		}
 		path := prefix + key
 		out[path] = true
 		walkSetKeys(value, path+".", out)

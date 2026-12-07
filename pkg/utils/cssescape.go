@@ -88,26 +88,112 @@ func decodeCSSEscapes(s string) string {
 	return b.String()
 }
 
-// stripCSSComments removes /* ... */ comments; an unterminated one runs to the
-// end, as it does for the browser.
+// stripCSSComments removes /* ... */ comments the way the browser's tokenizer
+// finds them: "/*" inside a quoted string or an unquoted url(...) is text, not
+// a comment. Treating `content:"/*"` as a comment start used to hide the rest
+// of a stylesheet from the checks while the browser still applied it. An
+// unterminated comment runs to the end, as it does for the browser.
 func stripCSSComments(s string) string {
 	if !strings.Contains(s, "/*") {
 		return s
 	}
 	var b strings.Builder
-	for {
-		i := strings.Index(s, "/*")
-		if i < 0 {
-			b.WriteString(s)
-			return b.String()
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '/' && i+1 < len(s) && s[i+1] == '*':
+			end := strings.Index(s[i+2:], "*/")
+			if end < 0 {
+				return b.String()
+			}
+			i += 2 + end + 2
+		case c == '"' || c == '\'':
+			j := cssStringEnd(s, i)
+			b.WriteString(s[i:j])
+			i = j
+		case c == '\\':
+			// An escaped "/" or quote is an ordinary character.
+			j := min(i+2, len(s))
+			b.WriteString(s[i:j])
+			i = j
+		case (c == 'u' || c == 'U') && len(s)-i >= 4 && strings.EqualFold(s[i:i+4], "url("):
+			j := cssURLTokenEnd(s, i+4)
+			b.WriteString(s[i:j])
+			i = j
+		default:
+			b.WriteByte(c)
+			i++
 		}
-		b.WriteString(s[:i])
-		end := strings.Index(s[i+2:], "*/")
-		if end < 0 {
-			return b.String()
-		}
-		s = s[i+2+end+2:]
 	}
+	return b.String()
+}
+
+// cssStringEnd returns the index just past the string that starts with the
+// quote at s[i]. Like the browser, an escaped quote does not end it and an
+// unescaped newline does (a "bad string").
+func cssStringEnd(s string, i int) int {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case q:
+			return j + 1
+		case '\\':
+			j++
+		case '\n', '\r', '\f':
+			return j
+		}
+	}
+	return len(s)
+}
+
+// cssURLTokenEnd returns the index just past an unquoted url( ... ) whose
+// argument starts at s[start]; everything up to the ")" is part of the URL,
+// "/*" included. A quoted argument is an ordinary function call, so start is
+// returned and the caller reads the string itself.
+func cssURLTokenEnd(s string, start int) int {
+	k := start
+	for k < len(s) && (s[k] == ' ' || s[k] == '\t' || s[k] == '\n' || s[k] == '\r' || s[k] == '\f') {
+		k++
+	}
+	if k < len(s) && (s[k] == '"' || s[k] == '\'') {
+		return start
+	}
+	for ; k < len(s); k++ {
+		switch s[k] {
+		case '\\':
+			k++
+		case ')':
+			return k + 1
+		}
+	}
+	return len(s)
+}
+
+// cssQuotedStrings returns the quoted strings in s, quotes included, as the
+// tokenizer reads them: an escaped quote does not end a string and quotes
+// inside comments are not strings.
+func cssQuotedStrings(s string) []string {
+	var out []string
+	for i := 0; i < len(s); {
+		switch c := s[i]; {
+		case c == '/' && i+1 < len(s) && s[i+1] == '*':
+			end := strings.Index(s[i+2:], "*/")
+			if end < 0 {
+				return out
+			}
+			i += 2 + end + 2
+		case c == '"' || c == '\'':
+			j := cssStringEnd(s, i)
+			out = append(out, s[i:j])
+			i = j
+		case c == '\\':
+			i += 2
+		default:
+			i++
+		}
+	}
+	return out
 }
 
 // unescapeCSSLetters rewrites each escape that stands for an ASCII letter as
@@ -144,9 +230,6 @@ var cssResourceFunctionPattern = regexp.MustCompile(`(?i)(?:-webkit-)?image-set\
 // cssSchemePattern matches a URL that names a scheme ("https:", "ftp:").
 var cssSchemePattern = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 
-// cssQuotedPattern finds the quoted strings inside a function's arguments.
-var cssQuotedPattern = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-
 // externalCSSReference reports whether a url() argument or quoted image-set()
 // string, with escapes decoded, points outside the document: at another host
 // ("//host/x") or at any scheme other than data:.
@@ -160,14 +243,23 @@ func externalCSSReference(ref string) bool {
 }
 
 // cssCallEnd returns the index just past the ")" that closes the function
-// whose arguments start at s[start], skipping quoted strings and nested calls,
-// or len(s) when it is never closed.
+// whose arguments start at s[start], skipping comments, quoted strings and
+// nested calls, or len(s) when it is never closed. A ")" inside a comment
+// ("image-set(/*)*/ ...") does not close the call for the browser either.
 func cssCallEnd(s string, start int) int {
 	depth := 1
 	for i := start; i < len(s); i++ {
 		switch c := s[i]; c {
 		case '\\':
 			i++
+		case '/':
+			if i+1 < len(s) && s[i+1] == '*' {
+				end := strings.Index(s[i+2:], "*/")
+				if end < 0 {
+					return len(s)
+				}
+				i += 2 + end + 1
+			}
 		case '"', '\'':
 			for i++; i < len(s) && s[i] != c; i++ {
 				if s[i] == '\\' {
@@ -203,9 +295,9 @@ func blockExternalCSSResources(css string) string {
 		args := css[loc[1]:max(loc[1], end-1)]
 		external := false
 		if strings.EqualFold(css[loc[0]:loc[1]], "url(") {
-			external = externalCSSReference(args)
+			external = externalCSSReference(stripCSSComments(args))
 		} else {
-			for _, q := range cssQuotedPattern.FindAllString(args, -1) {
+			for _, q := range cssQuotedStrings(args) {
 				if externalCSSReference(q) {
 					external = true
 					break
@@ -227,7 +319,8 @@ func blockExternalCSSResources(css string) string {
 }
 
 // normalizeCSS prepares a CSS value for the SVG sanitizer's substring checks:
-// comments removed, escapes decoded, then normalizeURLish.
+// comments removed, escapes decoded, then normalizeURLish. Escaped letters are
+// decoded first so stripCSSComments recognizes "\75 rl(" as url(.
 func normalizeCSS(s string) string {
-	return normalizeURLish(decodeCSSEscapes(stripCSSComments(s)))
+	return normalizeURLish(decodeCSSEscapes(stripCSSComments(unescapeCSSLetters(s))))
 }

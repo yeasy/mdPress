@@ -627,27 +627,12 @@ func (c *BookConfig) Validate() error {
 		}
 	}
 
-	// Validate that custom_css does not escape the project directory.
-	if c.Style.CustomCSS != "" {
-		if _, err := utils.SafeJoin(c.baseDir, c.Style.CustomCSS); err != nil {
-			errs = append(errs, fmt.Errorf("custom_css: %w", err))
-		}
-	}
-
-	// Validate that cover image does not escape the project directory.
-	if c.Book.Cover.Image != "" {
-		if _, err := utils.SafeJoin(c.baseDir, c.Book.Cover.Image); err != nil {
-			errs = append(errs, fmt.Errorf("cover.image: %w", err))
-		}
-	}
-
-	// Branding images are copied into the published site, so a project-relative
-	// path must stay inside the project. Absolute URLs are left to the browser.
-	for _, ref := range []struct{ key, value string }{
-		{"book.favicon", c.Book.Favicon},
-		{"book.logo", c.Book.Logo},
-	} {
-		if ref.value == "" || utils.IsExternalAssetRef(ref.value) {
+	// Files named in book.yaml must stay inside the project. An absolute path
+	// is a local user's own choice and is left alone here, as are a theme or
+	// plantuml.jar shared from a sibling folder ("../shared/theme.yaml");
+	// ValidateRemoteSource holds a remote project to all of them.
+	for _, ref := range c.projectFileRefs() {
+		if isAbsoluteRef(ref.value) || ref.key == "style.theme" || ref.key == "plantuml.jar" {
 			continue
 		}
 		if _, err := utils.SafeJoin(c.baseDir, ref.value); err != nil {
@@ -779,6 +764,63 @@ func (c *BookConfig) ResolvePath(p string) string {
 		return p
 	}
 	return filepath.Join(c.baseDir, p)
+}
+
+// projectFileRef is a book.yaml setting that names a file in the project.
+type projectFileRef struct{ key, value string }
+
+// projectFileRefs lists the settings that name a project file and are set.
+// Branding images given as URLs (or site-root paths) are not files here.
+func (c *BookConfig) projectFileRefs() []projectFileRef {
+	var refs []projectFileRef
+	add := func(key, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			refs = append(refs, projectFileRef{key, value})
+		}
+	}
+	add("style.custom_css", c.Style.CustomCSS)
+	add("book.cover.image", c.Book.Cover.Image)
+	if isThemeFileRef(c.Style.Theme) {
+		add("style.theme", c.Style.Theme)
+	}
+	add("plantuml.jar", c.PlantUML.Jar)
+	for _, ref := range []projectFileRef{{"book.favicon", c.Book.Favicon}, {"book.logo", c.Book.Logo}} {
+		if !utils.IsExternalAssetRef(ref.value) {
+			add(ref.key, ref.value)
+		}
+	}
+	return refs
+}
+
+// isAbsoluteRef reports whether p is absolute, carries a volume name, or is
+// rooted (\foo on Windows), i.e. anything ResolvePath would not anchor to the
+// project.
+func isAbsoluteRef(p string) bool {
+	return filepath.IsAbs(p) || filepath.VolumeName(p) != "" || (p != "" && os.IsPathSeparator(p[0]))
+}
+
+// ValidateRemoteSource checks a configuration that came from a remote
+// repository, whose book.yaml is as untrusted as its Markdown. Validate lets
+// an absolute custom_css or cover image through for a local user who chose
+// it; from a remote project it would copy a file of this machine (say
+// /etc/passwd) into the output, so every file setting must name a file
+// inside the project. plantuml.jar is left to the caller, which ignores it
+// for a remote project unless plugins are trusted.
+func (c *BookConfig) ValidateRemoteSource() error {
+	var errs []error
+	for _, ref := range c.projectFileRefs() {
+		if ref.key == "plantuml.jar" {
+			continue
+		}
+		if isAbsoluteRef(ref.value) {
+			errs = append(errs, fmt.Errorf("%s: absolute path %q is not allowed in a remote project", ref.key, ref.value))
+			continue
+		}
+		if _, err := utils.SafeJoin(c.baseDir, ref.value); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", ref.key, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // isThemeFileRef reports whether the theme value is a YAML file reference

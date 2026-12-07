@@ -566,9 +566,18 @@ func checkPlugins(targetDir string, cfg *config.BookConfig, report *doctorReport
 			continue
 		}
 
-		pluginPath := pluginCfg.Path
-		if !filepath.IsAbs(pluginPath) {
-			pluginPath = filepath.Join(targetDir, pluginPath)
+		// Apply the build's own rules before touching the file: probing runs
+		// it, and doctor must not run what the build would refuse to load.
+		baseDir := cfg.BaseDir()
+		if baseDir == "" {
+			baseDir = targetDir
+		}
+		pluginPath, pathErr := plugin.ResolvePluginPath(baseDir, pluginCfg.Path)
+		if pathErr != nil {
+			allValid = false
+			utils.Warning("Plugin %q: %v", pluginCfg.Name, pathErr)
+			report.Warnings = append(report.Warnings, fmt.Sprintf("Plugin %q: %v", pluginCfg.Name, pathErr))
+			continue
 		}
 
 		// Check if the executable exists

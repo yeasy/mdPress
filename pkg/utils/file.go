@@ -461,6 +461,10 @@ func ExtractTitle(r io.Reader) string {
 // SafeJoin joins a base directory with an untrusted relative path and verifies
 // the result stays within the base directory. It returns an error if the
 // resolved path escapes the base via ".." or absolute-path tricks.
+//
+// An absolute untrusted path is anchored at baseDir, the way a site-root link
+// works: "/img/a.png" becomes baseDir/img/a.png. A caller that goes on to open
+// the original absolute path instead must refuse it itself.
 func SafeJoin(baseDir, untrusted string) (string, error) {
 	// Clean and resolve the base directory (including symlinks).
 	absBase, err := filepath.Abs(baseDir)

@@ -4,15 +4,57 @@
 // each parsing the bytes again.
 package config
 
-import "gopkg.in/yaml.v3"
+import (
+	"fmt"
 
-// parseYAMLDocument parses data into a node tree.
+	"gopkg.in/yaml.v3"
+)
+
+// parseYAMLDocument parses data into a node tree. A document whose aliases
+// form a cycle is rejected here: every walker below (and ChapterDef's own
+// UnmarshalYAML, which starts a fresh decoder that forgets yaml.v3's alias
+// bookkeeping) would otherwise recurse forever on it.
 func parseYAMLDocument(data []byte) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
+	if err := checkYAMLAliasCycles(&doc); err != nil {
+		return nil, err
+	}
 	return &doc, nil
+}
+
+// checkYAMLAliasCycles reports an alias that refers to a node containing it,
+// such as `extra: &a {b: *a}`. Each node is explored once, so a document that
+// reuses an anchor many times is still checked in linear time.
+func checkYAMLAliasCycles(root *yaml.Node) error {
+	onPath := make(map[*yaml.Node]bool)
+	done := make(map[*yaml.Node]bool)
+	var visit func(n *yaml.Node) error
+	visit = func(n *yaml.Node) error {
+		if n == nil || done[n] {
+			return nil
+		}
+		if onPath[n] {
+			return fmt.Errorf("line %d: anchor %q refers to itself through an alias", n.Line, n.Anchor)
+		}
+		onPath[n] = true
+		if n.Kind == yaml.AliasNode {
+			if err := visit(n.Alias); err != nil {
+				return err
+			}
+		}
+		for _, child := range n.Content {
+			if err := visit(child); err != nil {
+				return err
+			}
+		}
+		delete(onPath, n)
+		done[n] = true
+		return nil
+	}
+	return visit(root)
 }
 
 // resolveYAMLNode unwraps document nodes and follows aliases to the node that

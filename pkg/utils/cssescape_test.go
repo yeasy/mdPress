@@ -65,3 +65,44 @@ func TestSanitizeSVGBlocksEscapedLoads(t *testing.T) {
 		}
 	}
 }
+
+// TestCSSCommentsCannotHideLoads pins that a "/*" the browser reads as text
+// (inside a string or an unquoted url) or a ")" inside a real comment cannot
+// make the sanitizers skip a later external load.
+func TestCSSCommentsCannotHideLoads(t *testing.T) {
+	for _, css := range []string{
+		`a{background:image-set(/*)*/"https://evil.test/x" 1x)}`,
+		`a{background:src(/*)*/"https://evil.test/x")}`,
+		`a{background:image-set(/*"*/ "https://evil.test/x" 1x)}`,
+		`a{background:image-set("a\"b" "https://evil.test/x" 1x)}`,
+		`a{background:url(/*x*/ "https://evil.test/x")}`,
+	} {
+		if out := SanitizeCSS(css); strings.Contains(out, "https://evil.test") {
+			t.Errorf("SanitizeCSS(%q) = %q, still loads evil.test", css, out)
+		}
+	}
+
+	for _, style := range []string{
+		`.a{content:"/*"} body{background:url(https://evil.test/x)}`,
+		`.a{content:'/*'} body{background:url(https://evil.test/x)} /* */`,
+		`.a{background:url(/*)} .b{background:url(https://evil.test/x)} /* */`,
+		`.a{content:"\"/*"} body{background:url(https://evil.test/x)}`,
+		`.a{background:\75 rl(/*)} .b{background:url(https://evil.test/x)} /* */`,
+	} {
+		if svgCSSSafe(style) {
+			t.Errorf("svgCSSSafe(%q) = true, want the external url seen", style)
+		}
+	}
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{content:"/*"} body{background:url(https://evil.test/x)}</style></svg>`
+	if out, err := SanitizeSVG(svg); err != nil || strings.Contains(out, "evil.test") {
+		t.Errorf("SanitizeSVG kept the external url: %q, %v", out, err)
+	}
+
+	// Real comments are still stripped before the checks.
+	if !svgCSSSafe(`.a{fill:red /* url(https://evil.test/x) */}`) {
+		t.Error("a url inside a real comment should not make the style unsafe")
+	}
+	if got := stripCSSComments(`a{content:"/*"}/* gone */b{}`); got != `a{content:"/*"}b{}` {
+		t.Errorf("stripCSSComments = %q", got)
+	}
+}

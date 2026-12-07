@@ -1035,3 +1035,29 @@ func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
 		})
 	}
 }
+
+// TestNewBuildOrchestratorRefusesRemoteAbsolutePaths pins that a remote
+// book.yaml naming a host file (style.custom_css: /etc/passwd) fails the
+// build instead of publishing that file, while a local build keeps it.
+func TestNewBuildOrchestratorRefusesRemoteAbsolutePaths(t *testing.T) {
+	prevRemote := buildSourceIsRemote
+	defer func() { buildSourceIsRemote = prevRemote }()
+
+	hostFile := filepath.Join(t.TempDir(), "host.css")
+	if err := os.WriteFile(hostFile, []byte("body{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.SetBaseDir(t.TempDir())
+	cfg.Style.CustomCSS = hostFile
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	buildSourceIsRemote = true
+	if _, err := newBuildOrchestrator(cfg, logger); err == nil || !strings.Contains(err.Error(), "style.custom_css") {
+		t.Fatalf("remote: newBuildOrchestrator() error = %v, want a custom_css refusal", err)
+	}
+	buildSourceIsRemote = false
+	if _, err := newBuildOrchestrator(cfg, logger); err != nil {
+		t.Fatalf("local: newBuildOrchestrator() error = %v", err)
+	}
+}

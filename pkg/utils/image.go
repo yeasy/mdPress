@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -176,26 +177,53 @@ func resolveNonPrivateAddr(ctx context.Context, addr string) (string, error) {
 }
 
 // checkIPNotPrivate returns an error wrapping ErrSSRFBlocked when ipStr is a
-// loopback, private, link-local, unspecified or "this network" address.
+// loopback, private, link-local, unspecified, "this network", carrier-grade
+// NAT or NAT64-wrapped private address. An address that does not parse is
+// refused too: the resolver can return forms (a zone, "fe80::1%en0") that
+// net.ParseIP rejects, and "cannot tell" must not mean "public".
 func checkIPNotPrivate(ipStr string) error {
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return nil
+	addr, err := netip.ParseAddr(ipStr)
+	if err != nil {
+		return fmt.Errorf("unrecognized address %q is not allowed: %w", ipStr, ErrSSRFBlocked)
 	}
-	// Check IPv4-mapped IPv6 addresses (e.g., ::ffff:10.0.0.1).
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-		return fmt.Errorf("private/internal address %s is not allowed: %w", ipStr, ErrSSRFBlocked)
-	}
-	// Block "this network" (0.0.0.0/8) — on Linux, addresses like 0.0.0.1
-	// can reach localhost services, bypassing the loopback check above.
-	if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
-		return fmt.Errorf("'this network' address %s is not allowed: %w", ipStr, ErrSSRFBlocked)
+	if reason := blockedAddrReason(addr.WithZone("").Unmap()); reason != "" {
+		return fmt.Errorf("%s address %s is not allowed: %w", reason, ipStr, ErrSSRFBlocked)
 	}
 	return nil
+}
+
+var (
+	// cgnatPrefix is shared address space (RFC 6598); cloud metadata services
+	// live there too (100.100.100.200 on Alibaba Cloud).
+	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+	// nat64Prefix is the well-known NAT64 prefix (RFC 6052): 64:ff9b::a.b.c.d
+	// reaches a.b.c.d through the translator.
+	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+	// nat64LocalPrefix is the local-use NAT64 prefix (RFC 8215); it only ever
+	// leads into the operator's own network.
+	nat64LocalPrefix = netip.MustParsePrefix("64:ff9b:1::/48")
+)
+
+// blockedAddrReason says why addr may not be fetched, or "" when it may.
+func blockedAddrReason(addr netip.Addr) string {
+	switch {
+	case addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() || addr.IsUnspecified():
+		return "private/internal"
+	// "This network" (0.0.0.0/8): on Linux, 0.0.0.1 can reach localhost.
+	case addr.Is4() && addr.As4()[0] == 0:
+		return "'this network'"
+	case cgnatPrefix.Contains(addr):
+		return "shared (CGNAT)"
+	case nat64LocalPrefix.Contains(addr):
+		return "local NAT64"
+	case nat64Prefix.Contains(addr):
+		b := addr.As16()
+		if blockedAddrReason(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})) != "" {
+			return "NAT64-mapped private"
+		}
+	}
+	return ""
 }
 
 // canonicalHostPort returns u's host:port with the scheme's default port
@@ -403,6 +431,11 @@ var imgWidthPattern = regexp.MustCompile(`width=["'](\d+)["']`)
 // which are inaccessible when the SVG is isolated inside <img src="data:...">.
 // Returns "" if the file is not an SVG or contains no CJK text.
 func tryInlineCJKSVG(path string, originalImgTag string) string {
+	// Only an .svg or an extensionless file is worth sniffing; reading every
+	// PNG and JPEG in full just to rule it out is wasted I/O.
+	if ext := strings.ToLower(filepath.Ext(path)); ext != ".svg" && ext != "" {
+		return ""
+	}
 	// Check file size before reading to prevent OOM on large files.
 	const maxInlineSVGSize = 2 * 1024 * 1024 // 2 MB
 	fi, err := os.Stat(path)

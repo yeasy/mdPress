@@ -94,6 +94,11 @@ type Options struct {
 	// CacheDir is where rendered diagrams are kept between builds. Empty
 	// disables the disk cache.
 	CacheDir string
+	// RefuseLoopbackServer rejects a Server on this machine. A loopback server
+	// is exempt from the SSRF checks so a trusted local build can use the
+	// PlantUML Docker image; an untrusted book.yaml must not reach local
+	// services that way.
+	RefuseLoopbackServer bool
 }
 
 // Renderer converts PlantUML blocks to SVG. It is safe for concurrent use.
@@ -153,7 +158,7 @@ func New(opts Options) *Renderer {
 func detect(opts Options) *Renderer {
 	r := &Renderer{cacheDir: opts.CacheDir}
 	if server := strings.TrimSpace(opts.Server); server != "" {
-		if err := r.configureServer(server); err != nil {
+		if err := r.configureServer(server, opts.RefuseLoopbackServer); err != nil {
 			return &Renderer{reason: fmt.Sprintf("plantuml.server %q cannot be used: %v", server, err)}
 		}
 		return r
@@ -165,7 +170,7 @@ func detect(opts Options) *Renderer {
 }
 
 // configureServer sets up the server backend after validating the URL.
-func (r *Renderer) configureServer(server string) error {
+func (r *Renderer) configureServer(server string, refuseLoopback bool) error {
 	u, err := url.Parse(strings.TrimSuffix(server, "/"))
 	if err != nil {
 		return fmt.Errorf("malformed URL: %w", err)
@@ -177,6 +182,9 @@ func (r *Renderer) configureServer(server string) error {
 		return errors.New("URL has no host")
 	}
 	client := &http.Client{Timeout: plantumlHTTPTimeout}
+	if refuseLoopback && isLoopbackHost(u.Hostname()) {
+		return errors.New("a server on this machine is only used for a local project")
+	}
 	if isLoopbackHost(u.Hostname()) {
 		// A server on this machine (e.g. the plantuml/plantuml-server Docker
 		// image) is the private way to use a server; allow it, but never

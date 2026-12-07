@@ -997,3 +997,37 @@ func TestScanFileForPlantUML(t *testing.T) {
 		}
 	})
 }
+
+// TestCheckPluginsDoesNotProbeOutsideProject pins that doctor applies the
+// build's plugin path rules before probing (running) anything: an absolute
+// path or one that climbs out of the project is reported, never executed.
+func TestCheckPluginsDoesNotProbeOutsideProject(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture plugin is a POSIX shell script")
+	}
+	defer suppressOutput(t)()
+
+	outside := t.TempDir()
+	marker := filepath.Join(outside, "ran")
+	tool := filepath.Join(outside, "tool")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(outside, "book")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{tool, "../tool"} {
+		cfg := config.DefaultConfig()
+		cfg.SetBaseDir(project)
+		cfg.Plugins = []config.PluginConfig{{Name: "pwn", Path: path}}
+		report := &doctorReport{}
+		checkPlugins(project, cfg, report)
+		if report.PluginsValid {
+			t.Errorf("%s: PluginsValid = true, want the path refused", path)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatalf("%s: doctor ran a plugin outside the project", path)
+		}
+	}
+}

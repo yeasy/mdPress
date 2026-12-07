@@ -57,3 +57,24 @@ func TestParseImageURLRejectsNonHTTP(t *testing.T) {
 		t.Error("unparsable URL should be rejected")
 	}
 }
+
+// TestCheckIPNotPrivateFailsClosed pins the address classes the SSRF guard
+// refuses, and that an address it cannot parse is refused rather than allowed.
+func TestCheckIPNotPrivateFailsClosed(t *testing.T) {
+	for _, ip := range []string{
+		"not-an-ip", "", "fe80::1%en0", "::1%lo0",
+		"100.64.0.1", "100.100.100.200", "100.127.255.254",
+		"64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe",
+		"64:ff9b:1::1", "::ffff:100.100.100.200",
+		"127.0.0.1", "10.0.0.1", "169.254.169.254", "::", "0.0.0.1",
+	} {
+		if err := checkIPNotPrivate(ip); !errors.Is(err, ErrSSRFBlocked) {
+			t.Errorf("checkIPNotPrivate(%q) = %v, want ErrSSRFBlocked", ip, err)
+		}
+	}
+	for _, ip := range []string{"203.0.113.7", "100.63.255.255", "100.128.0.1", "64:ff9b::cb00:7107", "2001:db8::1"} {
+		if err := checkIPNotPrivate(ip); err != nil {
+			t.Errorf("checkIPNotPrivate(%q) = %v, want nil", ip, err)
+		}
+	}
+}

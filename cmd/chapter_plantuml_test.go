@@ -229,3 +229,39 @@ func TestValidatePlantUMLWarning(t *testing.T) {
 		}
 	}
 }
+
+// TestPlantUMLOptionsIgnoreUntrustedJar pins that a remote book.yaml (without
+// --allow-plugins) or the reading preview cannot make mdpress run its own
+// plantuml.jar or reach a PlantUML server on this machine.
+func TestPlantUMLOptionsIgnoreUntrustedJar(t *testing.T) {
+	prevRemote, prevAllow, prevPreview := buildSourceIsRemote, allowPlugins, buildReadingPreview
+	defer func() { buildSourceIsRemote, allowPlugins, buildReadingPreview = prevRemote, prevAllow, prevPreview }()
+
+	cfg := config.DefaultConfig()
+	cfg.SetBaseDir(t.TempDir())
+	cfg.PlantUML.Jar = "tools/plantuml.jar"
+	cfg.PlantUML.Server = "http://localhost:8080"
+
+	cases := []struct {
+		name                        string
+		remote, allow, preview      bool
+		wantJar, wantRefuseLoopback bool
+	}{
+		{"local", false, false, false, true, false},
+		{"remote", true, false, false, false, true},
+		{"remote with --allow-plugins", true, true, false, true, false},
+		{"desktop reading preview of a local book", false, false, true, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buildSourceIsRemote, allowPlugins, buildReadingPreview = tc.remote, tc.allow, tc.preview
+			opts := plantUMLOptions(cfg)
+			if got := opts.Jar != ""; got != tc.wantJar {
+				t.Errorf("Jar = %q, want set=%v", opts.Jar, tc.wantJar)
+			}
+			if opts.RefuseLoopbackServer != tc.wantRefuseLoopback {
+				t.Errorf("RefuseLoopbackServer = %v, want %v", opts.RefuseLoopbackServer, tc.wantRefuseLoopback)
+			}
+		})
+	}
+}

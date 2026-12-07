@@ -50,6 +50,11 @@ var upgradeHTTPClient = &http.Client{
 		if len(via) >= utils.MaxHTTPRedirects {
 			return errors.New("too many redirects")
 		}
+		// A downgrade to http would let anyone on the path swap the binary
+		// (or the checksums that vouch for it).
+		if req.URL.Scheme != "https" {
+			return fmt.Errorf("redirect to non-https URL: %s", req.URL.Redacted())
+		}
 		host := req.URL.Hostname()
 		if !strings.HasSuffix(host, ".github.com") &&
 			!strings.HasSuffix(host, ".githubusercontent.com") &&
@@ -67,6 +72,12 @@ const (
 	// binaryVerifyTimeout is the timeout for verifying the new binary after upgrade.
 	binaryVerifyTimeout = 10 * time.Second
 )
+
+// maxTarStreamSize caps how much a release .tar.gz may decompress to: the
+// binary plus room for the README, license and tar headers beside it. A gzip
+// bomb would otherwise be inflated in full while looking for mdpress. A
+// variable so tests can lower it.
+var maxTarStreamSize int64 = maxBinarySize + 64<<20
 
 var upgradeCheckOnly bool
 
@@ -943,9 +954,16 @@ func extractBinaryFromTarGz(data []byte) ([]byte, error) {
 	}
 	defer gzr.Close() //nolint:errcheck
 
-	tr := tar.NewReader(gzr)
+	stream := &io.LimitedReader{R: gzr, N: maxTarStreamSize + 1}
+	tooLarge := func() error {
+		return fmt.Errorf("archive decompresses to more than %d bytes", maxTarStreamSize)
+	}
+	tr := tar.NewReader(stream)
 	for {
 		header, err := tr.Next()
+		if stream.N <= 0 {
+			return nil, tooLarge()
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -962,6 +980,9 @@ func extractBinaryFromTarGz(data []byte) ([]byte, error) {
 		}
 		if isExpectedBinaryEntry(header.Name) {
 			data, err := io.ReadAll(io.LimitReader(tr, maxBinarySize+1))
+			if stream.N <= 0 {
+				return nil, tooLarge()
+			}
 			if err != nil {
 				return nil, fmt.Errorf("failed to read tar entry: %w", err)
 			}

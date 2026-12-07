@@ -148,3 +148,77 @@ func TestValidationErrorsNil(t *testing.T) {
 		t.Fatalf("expected nil for a nil error, got %v", got)
 	}
 }
+
+// TestValidateKeepsProjectFilesInside pins that relative file settings may not
+// climb out of the project, while an absolute path stays a local user's choice.
+func TestValidateKeepsProjectFilesInside(t *testing.T) {
+	base := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "x.css")
+	newCfg := func() *BookConfig {
+		cfg := DefaultConfig()
+		cfg.Book.Title = "T"
+		cfg.Chapters = []ChapterDef{{Title: "One", File: "one.md"}}
+		cfg.SetBaseDir(base)
+		return cfg
+	}
+	if err := os.WriteFile(filepath.Join(base, "one.md"), []byte("# One\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for key, set := range map[string]func(*BookConfig){
+		"custom_css":  func(c *BookConfig) { c.Style.CustomCSS = "../x.css" },
+		"cover.image": func(c *BookConfig) { c.Book.Cover.Image = "../cover.png" },
+	} {
+		cfg := newCfg()
+		set(cfg)
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "escapes") {
+			t.Errorf("%s: Validate() = %v, want an escape error", key, err)
+		}
+	}
+
+	cfg := newCfg()
+	cfg.Style.CustomCSS = outside
+	cfg.Book.Cover.Image = outside
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("absolute paths are a local user's choice; Validate() = %v", err)
+	}
+
+	// A theme or jar shared by several local books lives beside them.
+	cfg = newCfg()
+	cfg.Style.Theme = "../shared/theme.yaml"
+	cfg.PlantUML.Jar = "../tools/plantuml.jar"
+	if err := cfg.Validate(); err != nil && strings.Contains(err.Error(), "escapes") {
+		t.Errorf("a sibling theme or jar is a local user's choice; Validate() = %v", err)
+	}
+}
+
+// TestValidateRemoteSourceRefusesAbsolutePaths pins that a remote book.yaml
+// cannot pull a file of this machine into the output.
+func TestValidateRemoteSourceRefusesAbsolutePaths(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "secret")
+	for key, set := range map[string]func(*BookConfig){
+		"style.custom_css": func(c *BookConfig) { c.Style.CustomCSS = abs },
+		"book.cover.image": func(c *BookConfig) { c.Book.Cover.Image = abs },
+		"style.theme":      func(c *BookConfig) { c.Style.Theme = abs + ".yaml" },
+		"book.logo":        func(c *BookConfig) { c.Book.Logo = "../logo.png" },
+		"style.theme ..":   func(c *BookConfig) { c.Style.Theme = "../../etc/theme.yaml" },
+	} {
+		cfg := DefaultConfig()
+		cfg.SetBaseDir(t.TempDir())
+		set(cfg)
+		err := cfg.ValidateRemoteSource()
+		if err == nil || !strings.Contains(err.Error(), strings.Fields(key)[0]) {
+			t.Errorf("%s: ValidateRemoteSource() = %v, want an error naming it", key, err)
+		}
+	}
+
+	cfg := DefaultConfig()
+	cfg.SetBaseDir(t.TempDir())
+	cfg.Style.CustomCSS = "styles/book.css"
+	cfg.Book.Cover.Image = "cover.png"
+	cfg.Book.Logo = "/logo.png" // site-root path, left to the deployment
+	cfg.PlantUML.Jar = "/usr/share/plantuml/plantuml.jar"
+	if err := cfg.ValidateRemoteSource(); err != nil {
+		t.Errorf("ValidateRemoteSource() = %v, want nil", err)
+	}
+}

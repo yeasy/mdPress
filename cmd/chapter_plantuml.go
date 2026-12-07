@@ -19,9 +19,34 @@ import (
 // plantUMLCacheSubdir holds rendered diagrams under the mdpress cache root.
 const plantUMLCacheSubdir = "plantuml"
 
+// plantUMLJarWarning keeps the "plantuml.jar ignored" notice to one line per
+// process, however many builds a serve session runs.
+var plantUMLJarWarning sync.Once
+
+// plantUMLConfigUntrusted reports whether book.yaml may not choose what PlantUML
+// runs or reaches on this machine: a remote project whose plugins are not
+// trusted, since plantuml.jar is code it could ship. A local project, the
+// desktop's included, is the user's own and keeps its jar.
+func plantUMLConfigUntrusted() bool {
+	return buildSourceIsRemote && !allowPlugins
+}
+
 // plantUMLOptions maps book.yaml's plantuml section onto renderer options.
 func plantUMLOptions(cfg *config.BookConfig) plantuml.Options {
 	opts := plantuml.Options{Server: cfg.PlantUML.Server, Jar: cfg.PlantUMLJarPath()}
+	if plantUMLConfigUntrusted() {
+		// `java -jar` on a jar the project chose is arbitrary code execution;
+		// fall back to PLANTUML_JAR or plantuml on PATH, which the user chose.
+		if opts.Jar != "" {
+			plantUMLJarWarning.Do(func() {
+				slog.Warn("Ignoring plantuml.jar from book.yaml: it would run code the project chose. "+
+					"Using PLANTUML_JAR or plantuml on PATH instead (pass --allow-plugins to trust a remote project).",
+					slog.String("jar", cfg.PlantUML.Jar))
+			})
+			opts.Jar = ""
+		}
+		opts.RefuseLoopbackServer = true
+	}
 	if !utils.CacheDisabled() {
 		opts.CacheDir = filepath.Join(utils.CacheRootDir(), plantUMLCacheSubdir)
 	}

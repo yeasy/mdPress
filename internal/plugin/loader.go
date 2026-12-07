@@ -5,10 +5,11 @@ package plugin
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // LoadPlugins reads the plugin declarations from cfg.Plugins, creates an
@@ -30,37 +31,9 @@ func LoadPlugins(cfg *config.BookConfig) (*Manager, error) {
 			return nil, fmt.Errorf("plugin %q is missing the required 'path' field", pc.Name)
 		}
 
-		// Reject absolute plugin paths — they bypass containment checks and
-		// could execute arbitrary binaries when opening an untrusted project.
-		if filepath.IsAbs(pc.Path) {
-			return nil, fmt.Errorf("plugin %q: absolute paths are not allowed; use a path relative to the project directory", pc.Name)
-		}
-
-		// Resolve the path relative to the directory that contains book.yaml.
-		resolvedPath := cfg.ResolvePath(pc.Path)
-
-		// Reject relative plugin paths that resolve outside the project directory.
-		// Resolve symlinks to prevent symlink-based escapes.
-		absPlugin, absErr := filepath.Abs(resolvedPath)
-		if absErr == nil {
-			// Resolve the plugin itself, so a link inside the project that
-			// points at /bin/sh is judged by where it leads. When the file does
-			// not exist yet, resolve its parent directory and re-append the
-			// name. Either way macOS /var -> /private/var is handled.
-			if evaled, err := filepath.EvalSymlinks(absPlugin); err == nil {
-				absPlugin = evaled
-			} else if evaled, err := filepath.EvalSymlinks(filepath.Dir(absPlugin)); err == nil {
-				absPlugin = filepath.Join(evaled, filepath.Base(absPlugin))
-			}
-			absBaseDir, baseErr := filepath.Abs(cfg.ResolvePath("."))
-			if baseErr == nil {
-				if evaled, err := filepath.EvalSymlinks(absBaseDir); err == nil {
-					absBaseDir = evaled
-				}
-				if !strings.HasPrefix(absPlugin, absBaseDir+string(filepath.Separator)) && absPlugin != absBaseDir {
-					return nil, fmt.Errorf("plugin %q path resolves outside project directory: %s", pc.Name, resolvedPath)
-				}
-			}
+		resolvedPath, err := ResolvePluginPath(cfg.BaseDir(), pc.Path)
+		if err != nil {
+			return nil, fmt.Errorf("plugin %q: %w", pc.Name, err)
 		}
 
 		ep, err := NewExternalPlugin(pc.Name, resolvedPath, pc.Config)
@@ -76,6 +49,32 @@ func LoadPlugins(cfg *config.BookConfig) (*Manager, error) {
 	}
 
 	return mgr, nil
+}
+
+// ResolvePluginPath resolves a plugin path from book.yaml against the project
+// directory baseDir. Loading a plugin runs it, so the path must be relative and
+// must stay inside the project once symlinks are followed: an untrusted project
+// must not point at /bin/sh or ../../tool. It fails closed — a base directory
+// that cannot be resolved refuses every plugin. build and doctor share it so
+// doctor never probes (runs) a program the build would refuse.
+func ResolvePluginPath(baseDir, path string) (string, error) {
+	if filepath.IsAbs(path) || filepath.VolumeName(path) != "" || (path != "" && os.IsPathSeparator(path[0])) {
+		return "", errors.New("absolute paths are not allowed; use a path relative to the project directory")
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve project directory: %w", err)
+	}
+	if absBase, err = filepath.EvalSymlinks(absBase); err != nil {
+		return "", fmt.Errorf("cannot resolve project directory: %w", err)
+	}
+	// SafeJoin follows symlinks on the plugin (or its nearest existing
+	// ancestor), so a link inside the project that leads to /bin/sh is judged
+	// by where it leads.
+	if _, err := utils.SafeJoin(absBase, path); err != nil {
+		return "", fmt.Errorf("path resolves outside project directory: %s", path)
+	}
+	return filepath.Join(baseDir, path), nil
 }
 
 // MustLoadPlugins is like LoadPlugins but never fails the build.  Any loading

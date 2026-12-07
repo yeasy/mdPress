@@ -1621,3 +1621,44 @@ func TestUpgradeFlagsDefined(t *testing.T) {
 		}
 	}
 }
+
+// TestExtractBinaryFromTarGz_CapsDecompression pins that a release archive
+// cannot inflate past maxTarStreamSize, whether the bulk sits in the binary
+// itself or in an entry skipped on the way to it.
+func TestExtractBinaryFromTarGz_CapsDecompression(t *testing.T) {
+	prev := maxTarStreamSize
+	maxTarStreamSize = 64 << 10
+	defer func() { maxTarStreamSize = prev }()
+
+	big := make([]byte, 1<<20)
+	for _, name := range []string{"mdpress", "README.md"} {
+		archive := mustCreateTarGzArchive(t, map[string][]byte{name: big})
+		_, err := extractBinaryFromTarGz(archive)
+		if err == nil || !strings.Contains(err.Error(), "decompresses to more than") {
+			t.Errorf("%s: extractBinaryFromTarGz error = %v, want the decompression cap", name, err)
+		}
+	}
+
+	archive := mustCreateTarGzArchive(t, map[string][]byte{"mdpress": []byte("small")})
+	if data, err := extractBinaryFromTarGz(archive); err != nil || string(data) != "small" {
+		t.Errorf("small archive: %q, %v", data, err)
+	}
+}
+
+// TestUpgradeRedirectRequiresHTTPS pins that a redirect cannot downgrade the
+// download to plain http, even on a GitHub host.
+func TestUpgradeRedirectRequiresHTTPS(t *testing.T) {
+	for raw, wantErr := range map[string]bool{
+		"http://github.com/yeasy/mdpress/releases/download/v1/x.tar.gz":           true,
+		"https://objects.githubusercontent.com/github-production-release-asset/x": false,
+		"https://evil.example/x": true,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := upgradeHTTPClient.CheckRedirect(req, nil); (err != nil) != wantErr {
+			t.Errorf("CheckRedirect(%s) = %v, want error=%v", raw, err, wantErr)
+		}
+	}
+}
