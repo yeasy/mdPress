@@ -118,7 +118,6 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
 #pagebreak()
 
 // Body content
-__MDPRESS_CONTENT_PLACEHOLDER__
 `
 
 // sanitizeTypstText escapes user-supplied metadata (title, author, ...) for the
@@ -190,11 +189,6 @@ func sanitizeDimension(s, fallback string) string {
 	return fallback
 }
 
-// contentPlaceholder is used instead of a Go template action for Content
-// to prevent user-supplied Typst content containing "{{ }}" from being
-// interpreted as template directives (which could panic or inject code).
-const contentPlaceholder = "__MDPRESS_CONTENT_PLACEHOLDER__"
-
 // renderTypstDocument renders the template with the provided data.
 func renderTypstDocument(data TypstTemplateData) (string, error) {
 	// Built from the raw values: the markup escaping below is for body text
@@ -232,9 +226,10 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 	}
 	data.Leading = typstLeading(data.LineHeight)
 
-	// Save content before template execution — it is injected via string
-	// replacement afterwards to avoid text/template interpreting any
-	// "{{ }}" sequences in the Markdown-converted Typst body.
+	// The body is appended after the rendered preamble, which the template
+	// ends with. It used to replace a placeholder line, and a book whose
+	// title spelled that placeholder had its body spliced into the title's
+	// string literal in the document line instead, where it ran as code.
 	content := data.Content
 	data.Content = "" // not used by template
 
@@ -248,9 +243,7 @@ func renderTypstDocument(data TypstTemplateData) (string, error) {
 		return "", fmt.Errorf("failed to render Typst template: %w", err)
 	}
 
-	// Inject the body content safely outside the template engine.
-	result := strings.Replace(buf.String(), contentPlaceholder, content, 1)
-	return result, nil
+	return buf.String() + content + "\n", nil
 }
 
 // typstCapHeight approximates the height, in em, of the line box Typst

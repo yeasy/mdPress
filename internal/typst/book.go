@@ -203,7 +203,9 @@ func (ch *bookChapter) assignHeadingLabels(p *markdown.Parser, raw []byte, warn 
 		return
 	}
 	var ids []string
-	if _, infos, err := p.Parse(raw); err == nil && len(infos) == len(hs) {
+	// Headings runs the same parse and id assignment as Parse without
+	// rendering HTML, highlighting code or post-processing the result.
+	if infos := p.Headings(raw); len(infos) == len(hs) {
 		ids = make([]string, len(infos))
 		for i, info := range infos {
 			ids[i] = info.ID

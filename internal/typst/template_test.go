@@ -601,3 +601,23 @@ func TestRenderTypstDocumentLeadingFromLineHeight(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderTypstDocument_BodyNotSplicedIntoMetadata guards against a title
+// that spells an internal marker pulling the body into the document line,
+// where a quote in the body would end the string and run the rest as code.
+func TestRenderTypstDocument_BodyNotSplicedIntoMetadata(t *testing.T) {
+	out, err := renderTypstDocument(TypstTemplateData{
+		Title:   "__MDPRESS_CONTENT_PLACEHOLDER__",
+		Content: "BODY-MARKER",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstLine, _, _ := strings.Cut(out, "\n")
+	if strings.Contains(firstLine, "BODY-MARKER") {
+		t.Fatalf("body landed in the document line: %q", firstLine)
+	}
+	if !strings.HasSuffix(out, "BODY-MARKER\n") {
+		t.Fatalf("body should end the document, got tail %q", out[max(0, len(out)-40):])
+	}
+}
