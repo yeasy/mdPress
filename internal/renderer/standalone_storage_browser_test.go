@@ -52,9 +52,13 @@ func TestStandaloneSidebarScrollSurvivesReload(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`localStorage.getItem('mdpress-sidebar-scroll-current') === '300'`),
 		chromedp.Reload(),
 		chromedp.WaitReady(chromedp.CSS("#left-sidebar")),
-		// Under a loaded test run the restore can land a frame after ready.
-		chromedp.Poll[chromedp.Void](`document.getElementById('left-sidebar').scrollTop >= 250`,
+		// The scroll spy marks the first chapter active once the page has
+		// laid out; that used to scroll its link into view, undoing the
+		// restore a moment later. Read the position after it has run and
+		// any smooth scroll it started has had time to finish.
+		chromedp.Poll[chromedp.Void](`document.querySelector('#sidebar-nav .toc-link.active') !== null`,
 			chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(800*time.Millisecond),
 		evalInto(`document.getElementById('left-sidebar').scrollTop`, &restored),
 		chromedp.EmulateViewport(0, 0),
 	); err != nil {

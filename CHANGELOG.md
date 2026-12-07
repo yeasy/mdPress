@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file. The format 
 - In the Mac reader, typing over selected text (or pressing Delete) replaces it, as in an editor: the passage opens in place with the same text selected, and input methods compose as usual. A bold or italic span selected whole is replaced with its marks.
 - The Mac reader's document tabs are as wide as their titles and drawn as rounded tabs: the open one sits raised on the bar, the others show a soft fill under the pointer, with faint separators between them.
 - Books render about a fifth faster, which shortens the wait for a page to refresh after an inline edit in the Mac reader: fences in a language with no highlighter (such as `mermaid`) no longer make Chroma search every lexer's filename patterns per block, and page descriptions and the search index strip tags with a single scan instead of a regular expression. Output is unchanged.
+- A portable HTML book reopened or reloaded keeps its contents sidebar where the reader left it; the first pass of the scroll spy used to scroll it back to the first chapter's link.
 - The macOS update notice says it is updating mdPress, without naming Homebrew, and a failed Homebrew update says to quit mdPress before running the command shown.
 
 ## [0.17.16] - 2026-12-07

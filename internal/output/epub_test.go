@@ -2250,7 +2250,8 @@ func TestGenerateFailureKeepsPreviousEpub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o644 {
+	// Windows has no Unix permission bits; it reports 0666 for any writable file.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
 		t.Errorf("rebuilt EPUB mode = %v, want 0644", info.Mode().Perm())
 	}
 }

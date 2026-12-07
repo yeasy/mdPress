@@ -58,6 +58,9 @@
   var sidebarOverlay = document.getElementById('sidebar-overlay');
   var sidebarHidden = false;
   var SIDEBAR_SCROLL_PREFIX = 'mdpress-sidebar-scroll-';
+  // Set when the sidebar is put back where the reader left it, so the scroll
+  // spy's first pass after load doesn't scroll it away to the active link.
+  var sidebarScrollRestored = false;
 
   function isMobile() { return window.innerWidth <= 768; }
 
@@ -96,6 +99,7 @@
       var scrollPos = localStorage.getItem(SIDEBAR_SCROLL_PREFIX + 'current');
       if (scrollPos !== null) {
         leftSidebar.scrollTop = parseInt(scrollPos, 10) || 0;
+        sidebarScrollRestored = true;
       }
     } catch(e) {}
   }
@@ -311,8 +315,13 @@
         group = parent ? parent.closest('.toc-group') : null;
       }
 
-      // Ensure active link is visible in sidebar
-      activeLink.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      // Ensure active link is visible in sidebar, except on the first pass
+      // after a restored position, which is the reader's own choice.
+      if (sidebarScrollRestored) {
+        sidebarScrollRestored = false;
+      } else {
+        activeLink.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     }
   }
 
