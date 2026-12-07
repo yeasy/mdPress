@@ -89,6 +89,8 @@ var cssMozBindingPattern = regexp.MustCompile(`(?i)-moz-binding\s*:`)
 // font declarations (e.g. src: local("...") or src: url("fonts/my.woff"))
 // while still preventing data exfiltration via external URLs.
 func SanitizeCSS(css string) string {
+	// "@\69 mport" and "\75 rl(" are @import and url( to the browser.
+	css = unescapeCSSLetters(css)
 	css = styleClosePattern.ReplaceAllString(css, `<\/style`)
 	css = cssImportPattern.ReplaceAllString(css, "/* blocked import */")
 	css = cssExpressionPattern.ReplaceAllString(css, "/* blocked expression */(")
@@ -96,5 +98,8 @@ func SanitizeCSS(css string) string {
 	css = cssJSURLPattern.ReplaceAllString(css, "/* blocked uri scheme */(")
 	css = cssBehaviorPattern.ReplaceAllString(css, "${1}/* blocked behavior */")
 	css = cssMozBindingPattern.ReplaceAllString(css, "/* blocked moz-binding */")
+	// url() with other escapes in its address ("http:\2f\2f host"), and
+	// image-set()/src(), which take the address as a plain string.
+	css = blockExternalCSSResources(css)
 	return css
 }

@@ -48,6 +48,8 @@ var svgAttrNamePattern = regexp.MustCompile(`^[A-Za-z_][-A-Za-z0-9_.]*(:[A-Za-z_
 var svgCSSDangerPatterns = []string{
 	"@import", "javascript:", "vbscript:", "expression(", "-moz-binding",
 	"behavior:", "data:text/html",
+	// These take a URL as a plain string, so the url() rule below never sees it.
+	"image-set(", "src(",
 }
 
 // SanitizeSVG returns the first <svg> element of markup with everything that
@@ -163,11 +165,11 @@ func svgAttrAllowed(element string, a html.Attribute) bool {
 	if key == "href" {
 		return svgHrefAllowed(element, a.Val)
 	}
-	norm := normalizeURLish(a.Val)
-	if key == "style" || strings.Contains(norm, "url(") {
-		return svgCSSSafe(a.Val) && svgCSSURLsSafe(norm)
+	// Presentation attributes are CSS too, escapes included: "\75 rl(" is url(.
+	if css := normalizeCSS(a.Val); key == "style" || strings.Contains(css, "url(") {
+		return svgCSSSafe(a.Val)
 	}
-	return !hasScriptScheme(norm)
+	return !hasScriptScheme(normalizeURLish(a.Val))
 }
 
 // svgHrefAllowed applies per-element rules to href / xlink:href.
@@ -183,7 +185,9 @@ func svgHrefAllowed(element, val string) bool {
 		if strings.HasPrefix(v, "data:") {
 			return strings.HasPrefix(v, "data:image/")
 		}
-		return !hasScriptScheme(v)
+		// A relative path stays with the book; anything naming a host or a
+		// scheme would make the reader's browser fetch a third-party URL.
+		return !strings.HasPrefix(v, "//") && !cssSchemePattern.MatchString(v)
 	default:
 		// <use>, <textPath>, gradients, patterns, filters and <feImage> may only
 		// reference fragments inside this document; an external <use> can pull
@@ -208,7 +212,7 @@ func svgCSSURLsSafe(norm string) bool {
 }
 
 func svgCSSSafe(css string) bool {
-	norm := normalizeURLish(css)
+	norm := normalizeCSS(css)
 	for _, p := range svgCSSDangerPatterns {
 		if strings.Contains(norm, p) {
 			return false
@@ -224,8 +228,8 @@ func hasScriptScheme(norm string) bool {
 
 // normalizeURLish lower-cases s and removes whitespace, control characters and
 // backslashes, defeating "java\tscript:" style obfuscation for the substring
-// checks above. (CSS hex escapes are not decoded; url() is therefore held to
-// fragment-only references, which an escape cannot satisfy.)
+// checks above. CSS values go through normalizeCSS, which decodes escapes
+// first.
 func normalizeURLish(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))

@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. The format 
 - `mdpress build` and `serve` render a remote source (for example `github.com/owner/repo`) with raw HTML off, whatever its own `book.yaml` says, so its `<script>` or `<iframe>` no longer runs in the PDF renderer or the preview. Pass `--allow-html` to render it when you trust the repository.
 - A remote book's PDF is printed in a tab that can reach nothing but the document's own local server and the pinned Mermaid script. Its images, frames and scripts could make Chrome request loopback, intranet or cloud-metadata addresses during the build and print the answers into the PDF.
 - The Mermaid render tab blocks every network request, as intended. Its block list only matched each host's root path.
+- A book's custom CSS and its SVG images, including Mermaid and PlantUML diagrams, can no longer load from other hosts by writing `@import` or `url(` with CSS escapes (`@\69 mport`, `\75 rl(`) or comments, or through `image-set()` or `src()`. An SVG `<image>` shows only embedded or relative pictures.
 
 ### Changed
 
