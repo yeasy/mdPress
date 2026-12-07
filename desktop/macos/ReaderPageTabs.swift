@@ -182,8 +182,21 @@ struct ReaderPageTabBar: View {
     var closeLast: (() -> Void)? = nil
     @AppStorage(ReaderPageTabs.previewPreference) private var opensPreviewTabs = true
     @State private var hovered: String?
+    @State private var hoveredClose: String?
+    @Environment(\.colorScheme) private var colorScheme
 
-    static let height: CGFloat = 32
+    static let height: CGFloat = 34
+    private static let tabHeight: CGFloat = 26
+    private static let titleFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize,
+                                                     weight: .medium)
+
+    /// A tab is as wide as its title, up to a limit, so short titles don't
+    /// float in empty space. Measured at the active weight, so switching tabs
+    /// doesn't make them jump.
+    private static func titleWidth(_ title: String) -> CGFloat {
+        let width = (title as NSString).size(withAttributes: [.font: titleFont]).width
+        return min(max(ceil(width) + 2, 24), 200)
+    }
 
     var body: some View {
         if !tabs.pages.isEmpty { bar }
@@ -193,14 +206,15 @@ struct ReaderPageTabBar: View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(tabs.pages) { page in
+                    HStack(spacing: 1) {
+                        ForEach(Array(tabs.pages.enumerated()), id: \.element.id) { index, page in
+                            if index > 0 { separator(between: tabs.pages[index - 1].id, and: page.id) }
                             tab(page)
                                 .id(page.id)
-                            Divider().frame(height: 16)
                         }
                         emptySpace
                     }
+                    .padding(.leading, 6)
                     // The empty space reaches the bar's end, where a double
                     // click opens an untitled draft as in other tabbed editors.
                     .frame(minWidth: geometry.size.width, alignment: .leading)
@@ -218,6 +232,15 @@ struct ReaderPageTabBar: View {
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words("Open Documents", "打开的文档"))
+    }
+
+    /// A faint line between two resting tabs; it gives way beside the open
+    /// tab and the one under the pointer, whose own fill sets them apart.
+    private func separator(between left: String, and right: String) -> some View {
+        let hidden = [left, right].contains { $0 == tabs.activeID || $0 == hovered }
+        return Rectangle()
+            .fill(Color.primary.opacity(hidden ? 0 : 0.12))
+            .frame(width: 1, height: 14)
     }
 
     @ViewBuilder
@@ -241,6 +264,7 @@ struct ReaderPageTabBar: View {
     private func tab(_ page: ReaderPage) -> some View {
         let active = page.id == tabs.activeID
         let showsClose = (tabs.pages.count > 1 || closeLast != nil) && (active || hovered == page.id)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return HStack(spacing: 4) {
             Text(page.title)
                 .font(.callout.weight(active ? .medium : .regular))
@@ -248,34 +272,45 @@ struct ReaderPageTabBar: View {
                 .foregroundStyle(active ? .primary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .frame(width: Self.titleWidth(page.title), alignment: .leading)
             Button {
                 close(page)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 8, weight: .bold))
                     .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+                    .background(Circle().fill(Color.primary.opacity(hoveredClose == page.id ? 0.1 : 0)))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .opacity(showsClose ? 1 : 0)
             .disabled(!showsClose)
+            .onHover { inside in
+                if inside { hoveredClose = page.id } else if hoveredClose == page.id { hoveredClose = nil }
+            }
             .help(words("Close Tab", "关闭标签"))
             .accessibilityLabel(words("Close \(page.title)", "关闭\(page.title)"))
         }
         .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(minWidth: 96, maxWidth: 220, maxHeight: .infinity)
+        .padding(.trailing, 5)
+        .frame(height: Self.tabHeight)
         .background {
+            // The open document sits raised on the bar; the others show a
+            // soft fill under the pointer.
             if active {
-                Rectangle().fill(Color(nsColor: .textBackgroundColor))
-                    .overlay(alignment: .top) { Rectangle().fill(.tint).frame(height: 2) }
+                shape.fill(colorScheme == .dark ? Color.white.opacity(0.11) : Color(nsColor: .controlBackgroundColor))
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 1.5, y: 0.5)
+                    .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.08), lineWidth: 0.5))
+            } else if hovered == page.id {
+                shape.fill(Color.primary.opacity(0.06))
             }
         }
-        .contentShape(Rectangle())
+        .contentShape(shape)
         .onHover { inside in
             if inside { hovered = page.id } else if hovered == page.id { hovered = nil }
         }
+        .animation(.easeOut(duration: 0.12), value: hovered)
         // The double click must not hold back the single click that switches tabs.
         .simultaneousGesture(TapGesture(count: 2).onEnded { tabs.keep(page.id) })
         .onTapGesture { if !active { open(page) } }
