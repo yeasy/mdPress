@@ -12,6 +12,14 @@ All notable changes to this project will be documented in this file. The format 
 - A remote book's PDF is printed in a tab that can reach nothing but the document's own local server and the pinned Mermaid script. Its images, frames and scripts could make Chrome request loopback, intranet or cloud-metadata addresses during the build and print the answers into the PDF.
 - The Mermaid render tab blocks every network request, as intended. Its block list only matched each host's root path.
 
+### Changed
+
+- The macOS knowledge map shows at most the 300 most-linked documents in its overview, like the 64-concept limit for concepts; the count above the graph says how many are left out, and search still finds them all. A large project used to draw every document and slow the window down.
+
+### Fixed
+
+- Closing a macOS tab after answering its save prompt closes that tab even if the project was rescanned while the prompt was open. It could remove the wrong tab, or crash.
+
 ## [0.17.15] - 2026-12-07
 
 ### Added

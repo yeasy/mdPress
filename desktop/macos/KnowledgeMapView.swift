@@ -403,6 +403,8 @@ private struct KnowledgeMapExplorer: View {
         selection.focus.flatMap { nodesByID[$0] }
     }
 
+    static let documentNodeLimit = 300
+
     private var graphNodes: [BookKnowledgeMap.Concept] {
         let visible = visibleNodes
         if selection.scope == .local, let focus = selection.focus {
@@ -419,7 +421,10 @@ private struct KnowledgeMapExplorer: View {
         let byDegree = visible.map { node in
             (node: node, links: map.connections(for: node.id).filter { $0.kind == .reference }.count)
         }
-        let limit = selection.filter == .documents ? visible.count : 64
+        // Documents get a higher cap than concepts, but still a cap: a large
+        // project mounted thousands of node buttons, and its layout repels
+        // every pair of nodes. The "N of M nodes" count shows what was left out.
+        let limit = selection.filter == .documents ? Self.documentNodeLimit : 64
         let overview = byDegree.enumerated().sorted { left, right in
             left.element.links == right.element.links ? left.offset < right.offset : left.element.links > right.element.links
         }.prefix(limit).map { $0.element.node }

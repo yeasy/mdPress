@@ -743,12 +743,15 @@ final class FolderSession: ObservableObject {
             guard await synchronizeActiveEditor() else { reportUnsynchronizedEditor(); return }
             _ = saveAutomatically()
         }
-        guard !isComposingMarkdown, let index = openChapters.firstIndex(where: { $0.id == chapter.id }) else { return }
+        guard !isComposingMarkdown, openChapters.contains(where: { $0.id == chapter.id }) else { return }
         let active = selected?.id == chapter.id
         guard resolveClosingChapter(chapter, active: active) else { return }
         pausedAutosaveFiles.remove(chapter.id)
         parkedDrafts[chapter.id] = nil
-        openChapters.remove(at: index)
+        // Looked up only now: the save alert runs a nested event loop, and a
+        // rescan finishing under it can reorder or shorten openChapters.
+        let index = openChapters.firstIndex(where: { $0.id == chapter.id }) ?? openChapters.count
+        if index < openChapters.count { openChapters.remove(at: index) }
         saveOpenChapters()
         guard active else { return }
         fileTask?.cancel()
