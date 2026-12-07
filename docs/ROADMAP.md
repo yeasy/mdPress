@@ -75,6 +75,7 @@ v0.17.10 ███████████████████████�
 v0.17.11 █████████████████████████████████████████ released (2026-12-06)
 v0.17.13 █████████████████████████████████████████ released (2026-12-06)
 v0.17.14 █████████████████████████████████████████ released (2026-12-06)
+v0.17.15 █████████████████████████████████████████ released (2026-12-07)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1404,6 +1405,10 @@ See what each section connects to, have AI write knowledge pages that cite their
 ## v0.17.14 — Document tabs and folder entries
 
 Open several of a book's documents in tabs, switch books from the sidebar, and drop files and folders on a reader window to open them. The sidebar folds a book by part or folder, and SUMMARY.md entries that carry an icon or link to a folder are no longer left out of the book. EPUBs with KaTeX formulas such as `\overset` pass epubcheck.
+
+## v0.17.15 — Reader chrome and printing
+
+The Mac reader gains a path bar with back and forward, a status bar with word counts and backlinks, a properties card for front matter, optional line numbers in the Markdown source, and printing. Rename a chapter from Contents and its file follows. EPUBs carry publisher, ISBN and rights from book.yaml, plugin hooks receive their real payloads, and the Typst PDF takes its margins from the theme.
 
 ## v1.0.0 - Stable Release
 

@@ -6,15 +6,22 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.15] - 2026-12-07
+
 ### Added
 
 - `mdpress serve` runs the `before_serve` and `after_serve` plugin hooks, before it accepts requests and when it stops. They were defined but never run.
 - EPUB publishing metadata in `book.yaml`: `book.publisher`, `book.isbn`, `book.date` and `book.subjects`, with `book.copyright` as the rights statement. Reading systems and library catalogs index them; the EPUB writer supported them, but nothing filled them in.
 - A Mac app installed from the release ZIP checks for updates too, and offers **Download…** for a new version. Only Homebrew installations used to check.
 - Print from the Mac app with **File → Print…** (⌘P), and set paper and orientation with **Page Setup…** (⇧⌘P). Book pages and HTML or EPUB chapters print without the sidebar and toolbars, PDFs print their pages, and Markdown and plain text print as text laid out for the paper, including from the Markdown editor.
+- The macOS reader has a path bar above the page, with **Back** and **Forward** (⌃⌘← and ⌃⌘→) through the documents you have read, and a status bar below it with the document's word and character counts, its properties, and the notes that link to it. A page's front matter shows as a read-only **Properties** card under its title.
+- Show line numbers in the Markdown source with **View → Show Line Numbers** (⌥⌘L) or **Show Line Numbers in Markdown Source** in Settings. They are off by default.
+- Rename a chapter from the macOS **Contents** sidebar. Its title changes in SUMMARY.md, and a file or folder named after the old title (`Title.md`, `07_Title/`) is renamed with it, along with the links that point to it.
+- Double-click the empty space of the macOS tab bar to create a Markdown file.
 
 ### Changed
 
+- The macOS sidebar switches between **Contents** and **Files** with icons at its top, next to the actions for the list shown: new file, new folder, sort, collapse all and reveal in Finder. The book switcher and settings sit at its bottom, and nested items show indent guides.
 - The macOS reader keeps an open book up to date with its folder. Rename or move a chapter in Finder, or edit SUMMARY.md or book.yaml in another editor, and the contents and pages update by themselves. The contents used to keep the old names until you reopened the book.
 - A file changed outside mdPress replaces the open version by itself when you have no unsaved changes, in the editor and while reading. If you have unsaved changes, mdPress asks whether to **Keep My Changes** or **Use the Version on Disk**, and you can compare the two first.
 - A chapter renamed or moved outside mdPress stays open under its new name, in the editor and while reading, instead of reporting a changed file or returning to the cover.
@@ -34,6 +41,8 @@ All notable changes to this project will be documented in this file. The format 
 
 - `mdpress import` refuses redirects and images that lead to private, loopback or link-local addresses, such as a cloud metadata service. Hosts you name on the command line are still fetched, so importing from your own network keeps working.
 - A plugin whose path is a symbolic link inside the project is checked by where the link leads, so a link to a program outside the project is refused.
+
+---
 
 ## [0.17.14] - 2026-12-06
 
@@ -1741,7 +1750,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.14...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.15...HEAD
+[0.17.15]: https://github.com/yeasy/mdpress/compare/v0.17.14...v0.17.15
 [0.17.14]: https://github.com/yeasy/mdpress/compare/v0.17.13...v0.17.14
 [0.17.13]: https://github.com/yeasy/mdpress/compare/v0.17.11...v0.17.13
 [0.17.11]: https://github.com/yeasy/mdpress/compare/v0.17.10...v0.17.11
