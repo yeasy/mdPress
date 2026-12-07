@@ -158,7 +158,9 @@ func SetDocumentInfo(data []byte, meta DocumentMetadata, ts time.Time) ([]byte, 
 		return data, errors.New("pdf metadata: trailer has no /Size")
 	}
 
-	out := make([]byte, len(data))
+	// Room for the appended object, xref section and trailer, so the appends
+	// below do not copy the whole PDF again.
+	out := make([]byte, len(data), len(data)+len(newDict)+512)
 	copy(out, data)
 	copy(out[objStart:], emptied)
 	for i := objStart + len(emptied); i < objEnd; i++ {

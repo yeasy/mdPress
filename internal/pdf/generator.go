@@ -1220,29 +1220,32 @@ func (g *Generator) printOnce(browserCtx context.Context, pageURL string) ([]byt
 			return nil, fmt.Errorf("font-face loading wait: %w", err)
 		}
 
-		// Log font loading diagnostics for CJK debugging. Non-fatal.
-		res, err = cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
-			Expression: `(function() {` +
-				`var diag = {` +
-				`  fontsLoaded: document.fonts.size,` +
-				`  cjkAvailable: document.fonts.check('16px "CJK-Embedded"'),` +
-				`  hasChinese: /[\u4e00-\u9fff]/.test(document.body.innerText.substring(0,1000)),` +
-				`  bodyFont: getComputedStyle(document.body).fontFamily.substring(0,150),` +
-				`  codeFont: document.querySelector('code') ? getComputedStyle(document.querySelector('code')).fontFamily.substring(0,150) : 'no-code-element'` +
-				`};` +
-				// Check all loaded font faces for CJK-related entries
-				`var cjkFonts = [];` +
-				`document.fonts.forEach(function(f) {` +
-				`  if (f.family.indexOf('CJK') >= 0 || f.status !== 'unloaded') {` +
-				`    cjkFonts.push(f.family + ':' + f.status);` +
-				`  }` +
-				`});` +
-				`diag.fontFaces = cjkFonts.join(', ');` +
-				`return JSON.stringify(diag);` +
-				`})()`,
-		})
-		if err == nil && res.Result != nil && res.Result.Value != nil {
-			slog.Debug("PDF font diagnostics", slog.String("info", string(res.Result.Value)))
+		// Log font loading diagnostics for CJK debugging. Non-fatal, and only
+		// worth a round trip (innerText forces layout) when debug is on.
+		if slog.Default().Enabled(ctx, slog.LevelDebug) {
+			res, err := cdp.Call(ctx, t, runtime.Evaluate, runtime.EvaluateParams{
+				Expression: `(function() {` +
+					`var diag = {` +
+					`  fontsLoaded: document.fonts.size,` +
+					`  cjkAvailable: document.fonts.check('16px "CJK-Embedded"'),` +
+					`  hasChinese: /[\u4e00-\u9fff]/.test(document.body.innerText.substring(0,1000)),` +
+					`  bodyFont: getComputedStyle(document.body).fontFamily.substring(0,150),` +
+					`  codeFont: document.querySelector('code') ? getComputedStyle(document.querySelector('code')).fontFamily.substring(0,150) : 'no-code-element'` +
+					`};` +
+					// Check all loaded font faces for CJK-related entries
+					`var cjkFonts = [];` +
+					`document.fonts.forEach(function(f) {` +
+					`  if (f.family.indexOf('CJK') >= 0 || f.status !== 'unloaded') {` +
+					`    cjkFonts.push(f.family + ':' + f.status);` +
+					`  }` +
+					`});` +
+					`diag.fontFaces = cjkFonts.join(', ');` +
+					`return JSON.stringify(diag);` +
+					`})()`,
+			})
+			if err == nil && res.Result != nil && res.Result.Value != nil {
+				slog.Debug("PDF font diagnostics", slog.String("info", string(res.Result.Value)))
+			}
 		}
 
 		// Force a full compositor paint pass before generating the PDF.
