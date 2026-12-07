@@ -276,6 +276,42 @@ final class FolderSession: ObservableObject {
         }
     }
 
+    /// Asks for a name and creates a folder next to the open file, or at the
+    /// project's top level, then reports its path once the sidebar lists it.
+    func createFolder(onCreate: @escaping (String) -> Void) {
+        guard snapshot != nil, !isOpeningBook else { return }
+        let parent = selected.map { ($0.relativePath as NSString).deletingLastPathComponent } ?? ""
+        let alert = NSAlert()
+        alert.messageText = words("New Folder", "新建文件夹")
+        alert.informativeText = parent.isEmpty ? words("In the project folder", "位于项目文件夹")
+            : words("In \(parent)", "位于 \(parent)")
+        let field = NSTextField(string: words("Untitled Folder", "未命名文件夹"))
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: words("Create", "创建"))
+        alert.addButton(withTitle: words("Cancel", "取消"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn, !isOpeningBook else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":") else {
+            issue = words("Enter a folder name without “/” or “:”, not starting with a period.",
+                          "请输入不含“/”或“:”、且不以句点开头的文件夹名称。")
+            return
+        }
+        let path = parent.isEmpty ? name : "\(parent)/\(name)"
+        do {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(path, isDirectory: true),
+                                                    withIntermediateDirectories: false)
+            issue = nil
+            start { _ in onCreate(path) }
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            issue = words("A file or folder already has that name. Choose another name.", "已有同名文件或文件夹，请使用其他名称。")
+        } catch {
+            issue = words("Couldn’t create the folder. Check the folder’s write permissions and try again.",
+                          "无法创建文件夹。请检查写入权限后重试。")
+        }
+    }
+
     func updateMarkdown(_ text: String) {
         markdownDraft?.text = text
         editorChanged()

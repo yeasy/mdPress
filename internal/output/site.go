@@ -354,6 +354,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			canonical = g.canonicalURL("")
 		}
 		sidebarHTML := g.buildSidebar(g.Chapters, page.Filename)
+		startsWithTitle := contentStartsWithTitle(pageContent, page.Title)
+		if g.ReadingPreview {
+			pageContent = withReaderProperties(pageContent, readerPropertiesHTML(page.Markdown, ui.Properties), startsWithTitle)
+		}
 		data := pageData{
 			SiteTitle:        g.Meta.Title,
 			BookVersion:      g.Meta.Version,
@@ -387,7 +391,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			CanonicalURL:     canonical,
 			TotalPages:       len(flatPages),
 			CurrentPage:      i + 1,
-			ShowTitle:        !contentStartsWithTitle(pageContent, page.Title),
+			ShowTitle:        !startsWithTitle,
 		}
 		g.applyBranding(&data, branding, page.Filename)
 
@@ -431,6 +435,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			nextLink = flatPages[1].Filename
 			nextTitle = flatPages[1].Title
 		}
+		firstStartsWithTitle := contentStartsWithTitle(firstContent, firstPage.Title)
+		firstDescription := firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent)))
+		if g.ReadingPreview {
+			firstContent = withReaderProperties(firstContent, readerPropertiesHTML(firstPage.Markdown, ui.Properties), firstStartsWithTitle)
+		}
 		idxSitemapLink := ""
 		if hasSitemap {
 			idxSitemapLink = "sitemap.xml"
@@ -448,7 +457,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
 			ReaderSource:     readerSourcePath(firstPage.SourcePath),
-			Description:      firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent))),
+			Description:      firstDescription,
 			Breadcrumbs:      nil,
 			Content:          firstContent,
 			Backlinks:        backlinks.render(firstPage.Filename, "index.html", uiLanguage),
@@ -469,7 +478,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			CanonicalURL: g.canonicalURL(""),
 			TotalPages:   len(flatPages),
 			CurrentPage:  1,
-			ShowTitle:    !contentStartsWithTitle(firstContent, firstPage.Title),
+			ShowTitle:    !firstStartsWithTitle,
 		}
 		g.applyBranding(&idxData, branding, "index.html")
 		var buf strings.Builder

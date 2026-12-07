@@ -13,6 +13,7 @@ type UI struct {
 	// Shared by the site and the single-file HTML.
 	SkipToContent    string
 	OnThisPage       string
+	Properties       string // the desktop reader's front matter card
 	Search           string
 	SearchResultsOne string
 	SearchResults    string // "%d" is the count
@@ -81,6 +82,7 @@ var uiStrings = map[string]UI{
 	"en": { // English
 		SkipToContent:           "Skip to content",
 		OnThisPage:              "On this page",
+		Properties:              "Properties",
 		Search:                  "Search",
 		SearchResultsOne:        "1 result",
 		SearchResults:           "%d results",
@@ -138,6 +140,7 @@ var uiStrings = map[string]UI{
 	"zh": { // Chinese (Simplified)
 		SkipToContent:           "跳到正文",
 		OnThisPage:              "本页目录",
+		Properties:              "属性",
 		Search:                  "搜索",
 		SearchResultsOne:        "1 个结果",
 		SearchResults:           "%d 个结果",
@@ -195,6 +198,7 @@ var uiStrings = map[string]UI{
 	"ja": { // Japanese
 		SkipToContent:           "本文へスキップ",
 		OnThisPage:              "このページの目次",
+		Properties:              "プロパティ",
 		Search:                  "検索",
 		SearchResultsOne:        "1 件の結果",
 		SearchResults:           "%d 件の結果",
@@ -252,6 +256,7 @@ var uiStrings = map[string]UI{
 	"ko": { // Korean
 		SkipToContent:           "본문으로 건너뛰기",
 		OnThisPage:              "이 페이지 목차",
+		Properties:              "속성",
 		Search:                  "검색",
 		SearchResultsOne:        "결과 1개",
 		SearchResults:           "결과 %d개",
@@ -309,6 +314,7 @@ var uiStrings = map[string]UI{
 	"fr": { // French
 		SkipToContent:           "Aller au contenu",
 		OnThisPage:              "Sur cette page",
+		Properties:              "Propriétés",
 		Search:                  "Rechercher",
 		SearchResultsOne:        "1 résultat",
 		SearchResults:           "%d résultats",

@@ -306,6 +306,14 @@ struct FolderProjectIndex: Sendable {
         return Self(indexedFileCount: indexedFileCount, isPartial: isPartial, entries: entries)
     }
 
+    /// The indexed text of each Markdown file, for backlinks and page statistics.
+    var markdownTexts: [(path: String, text: String)] {
+        entries.compactMap { entry in
+            guard entry.item.kind == .markdown, let text = entry.contents else { return nil }
+            return (entry.item.relativePath, text)
+        }
+    }
+
     func search(_ query: String, textOnly: Bool = false) -> [FolderProjectSearchMatch] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }

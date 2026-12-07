@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum ProjectSidebarMode: Hashable {
@@ -35,27 +36,15 @@ struct ProjectSidebar: View {
     var switchBook: (() -> Void)? = nil
     /// Keeps a chapter open in a tab of its own rather than the preview tab.
     var keepChapter: ((String) -> Void)? = nil
+    @State private var contentsCollapse = 0
+
+    private var showsFiles: Bool { files != nil && (!showContents || mode == .files) }
 
     var body: some View {
         VStack(spacing: 0) {
-            if showContents, files != nil {
-                Picker(words("Sidebar", "侧栏"), selection: $mode) {
-                    Text(words("Contents", "目录")).tag(ProjectSidebarMode.contents)
-                    Text(words("Project Files", "项目文件")).tag(ProjectSidebarMode.files)
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .tint(.primary)
-                .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                Divider()
-            }
-            if let bookTitle {
+            topRow
+            if let bookTitle, !showsFiles {
                 bookHeader(bookTitle)
-                Divider()
             }
             ZStack(alignment: .topLeading) {
                 if showContents {
@@ -66,49 +55,141 @@ struct ProjectSidebar: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let name = bookTitle ?? files?.projectName {
+                footer(name)
+            }
         }
-        .frame(minWidth: 180, idealWidth: 228, maxWidth: 286)
+        .frame(minWidth: 200, idealWidth: 236, maxWidth: 300)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    /// Switches between the book's contents and its files, with the buttons
+    /// that act on the one showing.
+    private var topRow: some View {
+        HStack(spacing: 2) {
+            if showContents, files != nil {
+                tab(.contents, title: words("Contents", "目录"), symbol: "list.bullet.indent")
+                tab(.files, title: words("Project Files", "项目文件"), symbol: "folder")
+            }
+            Spacer(minLength: 4)
+            if showsFiles, let files {
+                files.actions
+            } else if showContents {
+                Button { contentsCollapse += 1 } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.system(size: 12))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(words("Collapse All", "全部收起"))
+                .accessibilityLabel(words("Collapse All", "全部收起"))
+                .disabled(contents.isEmpty)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 34)
+    }
+
+    private func tab(_ tab: ProjectSidebarMode, title: String, symbol: String) -> some View {
+        let selected = mode == tab
+        return Button { mode = tab } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .frame(width: 30, height: 24)
+                .background(.primary.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(selected ? .primary : .secondary)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func bookHeader(_ title: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            if let switchBook {
-                Button(action: switchBook) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(title)
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .lineLimit(3)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(words("Switch Book", "切换书本"))
-            } else {
-                Button {
-                    openChapter(ReadingPosition(chapter: "index.html", chapterTitle: title))
-                } label: {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(3)
-                }
-                .buttonStyle(.plain)
-                .help(words("Open the start of the book", "打开图书首页"))
-                .accessibilityHint(words("Opens the start of the book", "打开图书首页"))
-                .disabled(isLoadingContents)
+            Button {
+                openChapter(ReadingPosition(chapter: "index.html", chapterTitle: title))
+            } label: {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
             }
+            .buttonStyle(.plain)
+            .help(words("Open the start of the book", "打开图书首页"))
+            .accessibilityHint(words("Opens the start of the book", "打开图书首页"))
+            .disabled(isLoadingContents)
             if let bookSubtitle { Text(bookSubtitle).font(.subheadline).lineLimit(2) }
             if let bookAuthor { Text(bookAuthor).font(.caption).lineLimit(2) }
         }
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 15)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+
+    /// The book or folder this window shows, and the menu of the others open
+    /// in its tabs, kept at the bottom as a library switcher.
+    private func footer(_ name: String) -> some View {
+        HStack(spacing: 4) {
+            if let switchBook {
+                Button(action: switchBook) {
+                    footerLabel(name, switches: true)
+                }
+                .buttonStyle(.plain)
+                .help(words("Switch Book", "切换书本"))
+            } else {
+                footerLabel(name, switches: false)
+            }
+            Spacer(minLength: 4)
+            Button(action: Self.openSettings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 13))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help(words("Settings", "设置"))
+            .accessibilityLabel(words("Settings", "设置"))
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 7)
+        .frame(height: 38)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func footerLabel(_ name: String, switches: Bool) -> some View {
+        HStack(spacing: 6) {
+            if switches {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Text(name)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .help(name)
+    }
+
+    private static func openSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        if #available(macOS 14, *) {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        } else {
+            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        }
     }
 
     @ViewBuilder
@@ -123,7 +204,8 @@ struct ProjectSidebar: View {
                 .foregroundStyle(.secondary)
                 .padding(14)
         } else {
-            BookContentsView(chapters: contents, selectedChapter: selectedChapter, open: openChapter, keep: keepChapter)
+            BookContentsView(chapters: contents, selectedChapter: selectedChapter, open: openChapter, keep: keepChapter,
+                             collapse: contentsCollapse)
         }
     }
 }
@@ -133,6 +215,7 @@ private struct BookContentsView: View {
     let selectedChapter: String?
     let open: (ReadingPosition) -> Void
     let keep: ((String) -> Void)?
+    var collapse = 0
     @StateObject private var expansion = Expansion()
 
     private final class Expansion: ObservableObject {
@@ -161,6 +244,7 @@ private struct BookContentsView: View {
                 await Task.yield()
                 if !Task.isCancelled { proxy.scrollTo(active) }
             }
+            .onChange(of: collapse) { _ in expansion.groups = [] }
             .focusSection()
             .accessibilityLabel(words("Contents", "目录"))
         }
@@ -235,6 +319,7 @@ private struct BookContentsView: View {
         .buttonStyle(.plain)
         .padding(.leading, CGFloat(min(depth, 8)) * 13)
         .padding(.trailing, 6)
+        .background(alignment: .leading) { IndentGuides(depth: min(depth, 8), origin: 9) }
         .background {
             if selected { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.11)) }
         }

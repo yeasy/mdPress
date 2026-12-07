@@ -10,10 +10,8 @@ struct FolderProjectView: View {
     let openFile: (FolderProjectItem, FolderSearchHit?) -> Void
     let createMarkdown: () -> Void
     let canCreateMarkdown: Bool
+    var createFolder: (() -> Void)? = nil
     var moveFile: ((FolderProjectItem) -> Void)? = nil
-    var showsProjectName = true
-    /// Shows the menu of the books open in this window's tabs.
-    var switchBook: (() -> Void)? = nil
     /// Keeps a file open in a tab of its own rather than the preview tab.
     var keepFile: ((FolderProjectItem) -> Void)? = nil
 
@@ -21,14 +19,11 @@ struct FolderProjectView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showsProjectName { header }
             if let snapshot {
-                HStack(spacing: 3) {
-                    searchField
-                    if !showsProjectName { fileActions }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                searchField
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
+                    .padding(.bottom, 7)
                 if let issue {
                     status(words("Folder notice", "文件夹提示"), detail: issue, icon: "exclamationmark.circle")
                 }
@@ -51,61 +46,11 @@ struct FolderProjectView: View {
         .task(id: searchKey) { await search() }
     }
 
-    private var header: some View {
-        HStack(spacing: 5) {
-            if let switchBook {
-                Button(action: switchBook) {
-                    HStack(spacing: 4) {
-                        projectTitle
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(words("Switch Book", "切换书本"))
-            } else {
-                projectTitle
-            }
-            Spacer(minLength: 0)
-            fileActions
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 9)
-        .padding(.top, 9)
-    }
-
-    private var projectTitle: some View {
-        Text(projectName)
-            .font(.callout.weight(.semibold))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help(projectName)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var fileActions: some View {
-        HStack(spacing: 3) {
-            Button { state.reveal(selectedFile) } label: {
-                Label(words("Reveal Current File", "定位当前文件"), systemImage: "scope")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .help(words("Reveal Current File", "定位当前文件"))
-            .disabled(selectedItem == nil)
-            Button(action: createMarkdown) {
-                Label(words("New Markdown File…", "新建 Markdown 文件…"), systemImage: "plus")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .help(words("New Markdown File…", "新建 Markdown 文件…"))
-            .disabled(!canCreateMarkdown)
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
+    /// The buttons that act on the project's files, for the sidebar's top row.
+    var actions: FolderProjectActions {
+        FolderProjectActions(state: state, canCreateMarkdown: canCreateMarkdown, createMarkdown: createMarkdown,
+                             createFolder: snapshot == nil ? nil : createFolder,
+                             selectedFile: selectedItem == nil ? nil : selectedFile)
     }
 
     private var searchField: some View {
@@ -387,6 +332,10 @@ struct FolderProjectView: View {
     final class SidebarState: ObservableObject {
         @Published fileprivate var query = ""
         @Published fileprivate var expanded: Set<String> = []
+        @Published fileprivate var sortOrder = SortOrder(rawValue: UserDefaults.standard.string(forKey: SortOrder.preference) ?? "")
+            ?? .ascending {
+            didSet { UserDefaults.standard.set(sortOrder.rawValue, forKey: SortOrder.preference) }
+        }
         @Published fileprivate var results: (key: SearchKey, items: [FolderProjectSearchMatch])?
         @Published fileprivate var pendingReveal: String?
 
@@ -407,6 +356,21 @@ struct FolderProjectView: View {
             if expanded.remove(path) == nil { expanded.insert(path) }
         }
 
+        /// Opens a folder and the folders that hold it.
+        func expand(folder path: String) {
+            var opened = expanded
+            var parent = ""
+            for part in path.split(separator: "/") {
+                parent += parent.isEmpty ? String(part) : "/\(part)"
+                opened.insert(parent)
+            }
+            if opened != expanded { expanded = opened }
+        }
+
+        func collapseAll() {
+            if !expanded.isEmpty { expanded = [] }
+        }
+
         fileprivate func visibleRows(in items: [FolderProjectItem], depth: Int = 0) -> [VisibleFolderRow] {
             var rows: [VisibleFolderRow] = []
             appendRows(items, depth: depth, to: &rows)
@@ -414,7 +378,7 @@ struct FolderProjectView: View {
         }
 
         private func appendRows(_ items: [FolderProjectItem], depth: Int, to rows: inout [VisibleFolderRow]) {
-            for item in items {
+            for item in sortOrder.sorted(items) {
                 rows.append(VisibleFolderRow(item: item, depth: depth))
                 if expanded.contains(item.relativePath), let children = item.children {
                     appendRows(children, depth: depth + 1, to: &rows)
@@ -431,6 +395,7 @@ struct FolderProjectView: View {
 
     private struct FileRowLayout: ViewModifier {
         let depth: Int
+        @State private var hovering = false
 
         func body(content: Content) -> some View {
             content
@@ -440,6 +405,106 @@ struct FolderProjectView: View {
                 .padding(.horizontal, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
+                .background(alignment: .leading) { IndentGuides(depth: min(depth, 8), origin: 7 + 4.5) }
+                .background {
+                    if hovering { RoundedRectangle(cornerRadius: 6).fill(.primary.opacity(0.045)) }
+                }
+                .onHover { hovering = $0 }
         }
+    }
+}
+
+/// Thin lines under a nested row, one for each folder or part that holds it,
+/// lined up with that folder's disclosure arrow so the nesting reads at a
+/// glance.
+struct IndentGuides: View {
+    let depth: Int
+    /// Where the first line sits: the middle of a top-level arrow.
+    let origin: CGFloat
+    var step: CGFloat = 13
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(0..<depth, id: \.self) { level in
+                Rectangle()
+                    .fill(.primary.opacity(0.1))
+                    .frame(width: 1)
+                    .offset(x: origin + CGFloat(level) * step)
+            }
+        }
+        .frame(maxHeight: .infinity)
+        // Bridge the gap between rows so the lines run unbroken.
+        .padding(.vertical, -0.5)
+        .accessibilityHidden(true)
+    }
+}
+
+extension FolderProjectView {
+    enum SortOrder: String, Hashable {
+        case ascending, descending
+        static let preference = "projectFiles.sortOrder"
+
+        /// Folders stay ahead of files; Z to A reverses the names within each.
+        func sorted(_ items: [FolderProjectItem]) -> [FolderProjectItem] {
+            guard self == .descending else { return items }
+            return items.sorted { a, b in
+                if (a.kind == .folder) != (b.kind == .folder) { return a.kind == .folder }
+                return a.name.localizedStandardCompare(b.name) == .orderedDescending
+            }
+        }
+    }
+}
+
+/// The buttons that act on a project's files.
+struct FolderProjectActions: View {
+    @ObservedObject var state: FolderProjectView.SidebarState
+    let canCreateMarkdown: Bool
+    let createMarkdown: () -> Void
+    let createFolder: (() -> Void)?
+    let selectedFile: String?
+
+    var body: some View {
+        HStack(spacing: 1) {
+            actionButton(words("New Markdown File…", "新建 Markdown 文件…"), symbol: "square.and.pencil",
+                         enabled: canCreateMarkdown, action: createMarkdown)
+            if let createFolder {
+                actionButton(words("New Folder…", "新建文件夹…"), symbol: "folder.badge.plus",
+                             enabled: true, action: createFolder)
+            }
+            Menu {
+                Picker(words("Sort Files", "文件排序"), selection: $state.sortOrder) {
+                    Text(words("Name (A to Z)", "名称（A 到 Z）")).tag(FolderProjectView.SortOrder.ascending)
+                    Text(words("Name (Z to A)", "名称（Z 到 A）")).tag(FolderProjectView.SortOrder.descending)
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 12))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .tint(.secondary)
+            .frame(width: 24, height: 24)
+            .help(words("Sort Files", "文件排序"))
+            .accessibilityLabel(words("Sort Files", "文件排序"))
+            actionButton(words("Collapse All Folders", "收起全部文件夹"), symbol: "arrow.down.right.and.arrow.up.left",
+                         enabled: !state.expanded.isEmpty, action: state.collapseAll)
+            actionButton(words("Reveal Current File", "定位当前文件"), symbol: "scope",
+                         enabled: selectedFile != nil) { state.reveal(selectedFile) }
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private func actionButton(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!enabled)
+        .help(title)
+        .accessibilityLabel(title)
     }
 }

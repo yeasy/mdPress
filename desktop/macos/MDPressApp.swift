@@ -221,6 +221,7 @@ private final class Workspace: ObservableObject {
     let fileDrop = ReaderFileDropState()
     weak var documentDock: ReaderDocumentDock?
     let pageTabs = ReaderPageTabs()
+    let pageHistory = ReaderPageHistory()
     @Published var showsWindowTabs = false
     /// How many books the window's tabs hold, this one included.
     @Published var windowTabCount = 1
@@ -2449,6 +2450,43 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    func goBackInPages() {
+        guard canSwitchProjectViews, let page = pageHistory.back() else { return }
+        openPage(page)
+    }
+
+    func goForwardInPages() {
+        guard canSwitchProjectViews, let page = pageHistory.forward() else { return }
+        openPage(page)
+    }
+
+    /// Where the document is, for the path above it: its folders in Project
+    /// Files, or the chapters that hold it in the book's contents.
+    func pagePath(for page: ReaderPage) -> [ReaderPathSegment] {
+        ReaderPathSegment.trail(source: page.source, title: page.title, chapters: bookContents?.chapters ?? [],
+                                chapter: page.position?.chapter ?? selectedBookChapter,
+                                prefersFiles: showsFileDocument || projectSidebarMode == .files,
+                                openChapter: { [weak self] in self?.openSidebarChapter($0) },
+                                revealFolder: { [weak self] in self?.revealProjectFolder($0) })
+    }
+
+    func revealProjectFolder(_ path: String) {
+        guard canToggleProjectSidebar else { return }
+        selectProjectSidebar(.files)
+        projectSidebarState.expand(folder: path)
+    }
+
+    /// Opens a project file by its path, as a backlink names it.
+    func openProjectPath(_ path: String) {
+        guard let item = folder?.snapshot?.item(at: path) else { return }
+        openProjectFile(item)
+    }
+
+    func createProjectFolder() {
+        guard canSwitchProjectViews, let folder else { return }
+        folder.createFolder { [weak self] path in self?.revealProjectFolder(path) }
+    }
+
     func showAdjacentPage(_ offset: Int) {
         if let page = pageTabs.neighbor(of: pageTabs.activeID, offset: offset) { openPage(page) }
     }
@@ -3843,8 +3881,8 @@ private struct ReaderWindowLayout<Document: View>: View {
                           selectedFile: workspace.showsFileDocument ? folder.selected?.relativePath : workspace.readingSource,
                           openFile: workspace.openProjectFile, createMarkdown: workspace.createProjectMarkdown,
                           canCreateMarkdown: folder.snapshot != nil && !folder.isOpeningBook,
-                          moveFile: moveProjectFile, showsProjectName: workspace.bookContents == nil,
-                          switchBook: switchBook,
+                          createFolder: createProjectFolder,
+                          moveFile: moveProjectFile,
                           keepFile: { [pageTabs = workspace.pageTabs] in pageTabs.keep($0.relativePath) },
                           state: workspace.projectSidebarState)
     }
@@ -3863,6 +3901,11 @@ private struct ReaderWindowLayout<Document: View>: View {
         var openOther: (() -> Void)?
         if current.canChooseBook { openOther = { [weak current] in current?.chooseManuscript() } }
         ReaderBookSwitcher.showMenu(extra: extra, openOther: openOther)
+    }
+
+    private var createProjectFolder: (() -> Void)? {
+        guard workspace.canOrganizeProject else { return nil }
+        return workspace.createProjectFolder
     }
 
     private var moveProjectFile: ((FolderProjectItem) -> Void)? {
@@ -3957,14 +4000,27 @@ private struct WorkspaceView: View {
         VStack(spacing: 0) {
             if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
                 ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage)
+                if let page = workspace.currentPage {
+                    ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
+                                  back: workspace.goBackInPages, forward: workspace.goForwardInPages)
+                }
             }
             if let change = workspace.externalSourceChange {
                 sourceChangeBanner(change)
             }
             documentPane
                 .onChange(of: workspace.currentPage) { page in
-                    if let page { workspace.pageTabs.show(page, in: workspace.manuscript) }
+                    if let page {
+                        workspace.pageTabs.show(page, in: workspace.manuscript)
+                        workspace.pageHistory.record(page, in: workspace.manuscript)
+                    }
                 }
+            if let folder = workspace.folder, let source = workspace.currentPage?.source,
+               folder.snapshot?.item(at: source)?.kind == .markdown {
+                ReaderStatusBar(folder: folder, source: source,
+                                isEditing: workspace.canToggleMarkdownMode ? workspace.showsMarkdownSource : nil,
+                                toggleEditing: workspace.toggleMarkdownMode, openFile: workspace.openProjectPath)
+            }
             if let tool = workspace.publishReturn {
                 Divider()
                 Button(words("Return to \(tool.title)", "返回\(tool.title)")) { workspace.showPublishTool(tool) }
@@ -4903,6 +4959,14 @@ private struct ReaderCommands: Commands {
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
                 .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)
+
+            Button(words("Back", "后退"), action: workspace.goBackInPages)
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
+                .disabled(menuState?.canToggleSidebar != true)
+
+            Button(words("Forward", "前进"), action: workspace.goForwardInPages)
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
+                .disabled(menuState?.canToggleSidebar != true)
 
             Button(words("Next Document Tab", "下一个文档标签")) { workspace.showAdjacentPage(1) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])

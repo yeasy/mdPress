@@ -137,3 +137,100 @@ func parseFrontMatter(mapping *yaml.Node) FrontMatter {
 	}
 	return fm
 }
+
+// Property is one front matter field as the desktop reader shows it.
+type Property struct {
+	Key    string
+	Values []string
+	// List marks a YAML sequence, shown as separate chips.
+	List bool
+	// Date marks a field whose value is a calendar date or a timestamp.
+	Date bool
+}
+
+// maxProperties and maxPropertyRunes keep a pathological block from
+// turning the card into the page.
+const (
+	maxProperties    = 32
+	maxPropertyRunes = 600
+)
+
+// ReadProperties returns a document's front matter fields in the order the
+// author wrote them, for display. Unlike StripLeadingMetadata it keeps every
+// key, since a reader wants to see what the author recorded, not only what
+// mdpress uses. The title is left out: the page already shows it as its
+// heading. Values that are not text (nested mappings, aliases) are skipped.
+func ReadProperties(source []byte) []Property {
+	source = bytes.TrimPrefix(source, utf8BOM)
+	_, block, found := splitFrontMatter(source)
+	if !found {
+		return nil
+	}
+	mapping, ok := frontMatterMapping(block)
+	if !ok || mapping == nil {
+		return nil
+	}
+	var properties []Property
+	for i := 0; i+1 < len(mapping.Content) && len(properties) < maxProperties; i += 2 {
+		key, value := mapping.Content[i], mapping.Content[i+1]
+		name := strings.TrimSpace(key.Value)
+		if key.Kind != yaml.ScalarNode || name == "" || strings.EqualFold(name, "title") {
+			continue
+		}
+		property := Property{Key: name}
+		switch value.Kind {
+		case yaml.ScalarNode:
+			text := propertyText(value.Value)
+			if text == "" || value.Tag == "!!null" {
+				continue
+			}
+			property.Values = []string{text}
+			property.Date = isDateProperty(name, value)
+		case yaml.SequenceNode:
+			property.List = true
+			isTags := strings.EqualFold(name, "tags")
+			for _, item := range value.Content {
+				if item.Kind != yaml.ScalarNode {
+					continue
+				}
+				text := propertyText(item.Value)
+				if isTags {
+					text = strings.TrimPrefix(text, "#")
+				}
+				if text != "" {
+					property.Values = append(property.Values, text)
+				}
+			}
+			if len(property.Values) == 0 {
+				continue
+			}
+		default:
+			continue
+		}
+		properties = append(properties, property)
+	}
+	return properties
+}
+
+func propertyText(value string) string {
+	text := strings.Join(strings.Fields(value), " ")
+	if runes := []rune(text); len(runes) > maxPropertyRunes {
+		text = string(runes[:maxPropertyRunes]) + "…"
+	}
+	return text
+}
+
+// isDateProperty reports whether a scalar is a date: YAML says so (an
+// unquoted 2026-12-06), or a date-named key holds a value shaped like one.
+func isDateProperty(key string, value *yaml.Node) bool {
+	if value.Tag == "!!timestamp" {
+		return true
+	}
+	switch strings.ToLower(key) {
+	case "date", "created", "updated", "modified", "published", "lastmod":
+	default:
+		return false
+	}
+	text := strings.TrimSpace(value.Value)
+	return len(text) >= 8 && text[0] >= '0' && text[0] <= '9' && strings.ContainsAny(text, "-/.")
+}

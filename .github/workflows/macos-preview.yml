@@ -162,6 +162,14 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/ProjectTreeMonitorTests.swift" -o "$RUNNER_TEMP/project-tree-monitor"
           "$RUNNER_TEMP/project-tree-monitor"
 
+      - name: Verify document statistics and backlinks
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{FolderProject,MarkdownDraft,ReaderSourceMonitor,ReaderPageStats}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/ReaderPageStatsTests.swift" -o "$RUNNER_TEMP/reader-page-stats"
+          "$RUNNER_TEMP/reader-page-stats"
+
       - name: Verify startup preferences
         timeout-minutes: 2
         run: |

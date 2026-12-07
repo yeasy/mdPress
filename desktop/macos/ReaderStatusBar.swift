@@ -1,0 +1,136 @@
+import SwiftUI
+
+/// The bar under a document: the files that link to it, its front matter
+/// fields, whether it is being read or edited, and its length.
+struct ReaderStatusBar: View {
+    @ObservedObject var folder: FolderSession
+    let source: String
+    /// Whether the document shows as Markdown source; nil when it can't switch.
+    let isEditing: Bool?
+    let toggleEditing: () -> Void
+    let openFile: (String) -> Void
+    @State private var stats = ReaderPageStats()
+    @State private var showsBacklinks = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Spacer(minLength: 0)
+            backlinks
+            if stats.properties > 0 {
+                Text(count(stats.properties, words("property", "个属性"), words("properties", "个属性")))
+            }
+            if let isEditing {
+                Button(action: toggleEditing) {
+                    Image(systemName: isEditing ? "pencil" : "book")
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help(isEditing ? words("Editing Markdown source. Click to read.", "正在编辑 Markdown 源码，点按切换为阅读")
+                      : words("Reading. Click to edit the Markdown source.", "正在阅读，点按编辑 Markdown 源码"))
+                .accessibilityLabel(isEditing ? words("Show Reading View", "切换为阅读") : words("Edit Markdown", "编辑 Markdown"))
+            }
+            Text(count(stats.words, words("word", "字"), words("words", "字")))
+            Text(count(stats.characters, words("character", "字符"), words("characters", "字符")))
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .frame(height: 24)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .task(id: key) { await measure() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(words("Document status", "文档状态"))
+    }
+
+    @ViewBuilder
+    private var backlinks: some View {
+        let label = count(stats.backlinks.count, words("backlink", "个反向链接"), words("backlinks", "个反向链接"))
+        if stats.backlinks.isEmpty {
+            Text(label)
+        } else {
+            Button(label) { showsBacklinks.toggle() }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(words("Show the files that link here", "查看链接到此文档的文件"))
+                .popover(isPresented: $showsBacklinks, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(words("Linked from", "被以下文件引用"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 4)
+                        ForEach(stats.backlinks, id: \.self) { path in
+                            Button {
+                                showsBacklinks = false
+                                openFile(path)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(((path as NSString).lastPathComponent as NSString).deletingPathExtension)
+                                        .lineLimit(1)
+                                    if path.contains("/") {
+                                        Text((path as NSString).deletingLastPathComponent)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(10)
+                    .frame(minWidth: 220, maxWidth: 340)
+                }
+        }
+    }
+
+    private func count(_ value: Int, _ one: String, _ many: String) -> String {
+        let number = value.formatted(.number)
+        return InterfaceLanguage.usesChinese ? "\(number) \(many)" : "\(number) \(value == 1 ? one : many)"
+    }
+
+    private struct Key: Equatable {
+        let source: String
+        let index: UUID?
+        let draft: String?
+    }
+
+    private var key: Key {
+        let draft = folder.selected?.relativePath == source ? folder.markdownDraft?.text : nil
+        return Key(source: source, index: folder.index?.id, draft: draft)
+    }
+
+    private func measure() async {
+        let key = key
+        // Typing changes the text many times a second; count once it settles.
+        if key.draft != nil {
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+        }
+        let snapshot = folder.snapshot
+        let texts = folder.index?.markdownTexts
+        let file = snapshot?.fileURL(for: key.source)
+        let worker = Task.detached(priority: .utility) { () -> ReaderPageStats in
+            var stats = ReaderPageStats()
+            let text = key.draft ?? texts?.first(where: { $0.path == key.source })?.text
+                ?? file.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            if let text {
+                (stats.words, stats.characters, stats.properties) = ReaderPageStats.measure(text)
+            }
+            if let texts, let snapshot, !Task.isCancelled {
+                stats.backlinks = ReaderPageStats.backlinks(to: key.source, in: texts, snapshot: snapshot)
+            }
+            return stats
+        }
+        let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        guard !Task.isCancelled, key == self.key else { return }
+        if stats != result { stats = result }
+    }
+}

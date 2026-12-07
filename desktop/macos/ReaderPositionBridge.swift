@@ -165,7 +165,7 @@ enum ReaderPositionBridge {
                     event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
                     window.getSelection()?.isCollapsed === false) return;
                 const target = event.target;
-                if (target.closest?.("a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .build-meta")) return;
+                if (target.closest?.("a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta")) return;
                 const block = target.closest?.(editBlocks);
                 const article = block?.closest("#main-content");
                 const source = article?.querySelector(":scope > [data-reader-source]")?.dataset.readerSource;
