@@ -360,7 +360,7 @@ func hasLanguageSubdirs(dir string) bool {
 }
 
 func reportDoctorMarkdownLinks(cfg *config.BookConfig, report *doctorReport) {
-	unresolved, err := findUnresolvedMarkdownLinks(cfg)
+	unresolved, err := findUnresolvedMarkdownLinks(cfg, nil)
 	if err != nil {
 		utils.Error("Markdown chapter link analysis failed: %v", err)
 		if report != nil {

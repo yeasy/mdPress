@@ -591,7 +591,15 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 
 	// Check for unresolved markdown links. A failed check is reported, not
 	// swallowed: silently skipping it disabled the warning for the whole book.
-	unresolvedLinks, unresolvedErr := findUnresolvedMarkdownLinks(p.Config)
+	// The chapters were read and expanded moments ago; check their links in
+	// that text rather than reading every file from disk again.
+	sources := make(map[string][]byte, len(parsedChapters))
+	for _, parsed := range parsedChapters {
+		if parsed.err == nil {
+			sources[linkrewrite.NormalizePath(parsed.chDef.File)] = []byte(parsed.expandedContent)
+		}
+	}
+	unresolvedLinks, unresolvedErr := findUnresolvedMarkdownLinks(p.Config, sources)
 	if unresolvedErr != nil {
 		p.Logger.Warn("could not check Markdown links", slog.Any("error", unresolvedErr))
 	}

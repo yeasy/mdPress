@@ -403,6 +403,27 @@ func TestValidateResolvesReferenceLinksAtTheirUse(t *testing.T) {
 	}
 }
 
+// TestFindUnresolvedMarkdownLinksUsesGivenSources checks that chapter text the
+// pipeline already holds is used instead of the file: only intro.md exists on
+// disk, so guide.md can only be checked from the text passed in.
+func TestFindUnresolvedMarkdownLinksUsesGivenSources(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "intro.md"), []byte("# Intro\n\n[guide](guide.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.BookConfig{Chapters: []config.ChapterDef{{File: "intro.md"}, {File: "guide.md"}}}
+	cfg.SetBaseDir(dir)
+	unresolved, err := findUnresolvedMarkdownLinks(cfg, map[string][]byte{
+		"guide.md": []byte("# Guide\n\n[gone](gone.md) and [intro](intro.md)\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unresolved) != 1 || unresolved[0].Source != "guide.md" || unresolved[0].Target != "gone.md" {
+		t.Errorf("want only guide.md -> gone.md, got %+v", unresolved)
+	}
+}
+
 // ========== validateChapterSequence Tests ==========
 
 func TestValidateChapterSequence(t *testing.T) {

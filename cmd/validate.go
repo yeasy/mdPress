@@ -567,8 +567,12 @@ type deadAnchorLink struct {
 // findUnresolvedMarkdownLinks reports only the link-target half of the check.
 // Callers that have not parsed the chapters' headings (build, doctor) cannot
 // judge anchors, so passing no anchor map suppresses that half entirely.
-func findUnresolvedMarkdownLinks(cfg *config.BookConfig) ([]unresolvedMarkdownLink, error) {
-	unresolved, _, err := findMarkdownLinkIssues(cfg, nil)
+//
+// sources, when given, maps a normalized chapter path to the chapter's text as
+// readChapterSource returns it; those chapters are not read again. The build
+// pipeline passes what it has just parsed.
+func findUnresolvedMarkdownLinks(cfg *config.BookConfig, sources map[string][]byte) ([]unresolvedMarkdownLink, error) {
+	unresolved, _, err := findMarkdownLinkIssuesIn(cfg, nil, sources)
 	return unresolved, err
 }
 
@@ -581,6 +585,12 @@ func findUnresolvedMarkdownLinks(cfg *config.BookConfig) ([]unresolvedMarkdownLi
 // validation could not parse them) are skipped rather than reported, so one
 // unreadable file cannot manufacture a wall of dead-anchor warnings.
 func findMarkdownLinkIssues(cfg *config.BookConfig, anchorsByChapter map[string]map[string]struct{}) ([]unresolvedMarkdownLink, []deadAnchorLink, error) {
+	return findMarkdownLinkIssuesIn(cfg, anchorsByChapter, nil)
+}
+
+// findMarkdownLinkIssuesIn is findMarkdownLinkIssues with chapter text that
+// has already been read (see findUnresolvedMarkdownLinks).
+func findMarkdownLinkIssuesIn(cfg *config.BookConfig, anchorsByChapter map[string]map[string]struct{}, sources map[string][]byte) ([]unresolvedMarkdownLink, []deadAnchorLink, error) {
 	flatChapters := config.FlattenChapters(cfg.Chapters)
 	if len(flatChapters) == 0 {
 		return nil, nil, nil
@@ -594,6 +604,11 @@ func findMarkdownLinkIssues(cfg *config.BookConfig, anchorsByChapter map[string]
 	for _, ch := range flatChapters {
 		key := linkrewrite.NormalizePath(ch.File)
 		if _, done := scans[key]; done {
+			continue
+		}
+		if source, ok := sources[key]; ok {
+			scans[key] = parser.markdownRefsIn(source)
+			order = append(order, ch)
 			continue
 		}
 		refs, err := parser.scanMarkdownRefs(cfg.ResolvePath(ch.File))
@@ -687,7 +702,12 @@ func (p *chapterParser) scanMarkdownRefs(filePath string) (markdownRefs, error) 
 	if err != nil {
 		return markdownRefs{}, fmt.Errorf("failed to read markdown link file: %w", err)
 	}
+	return p.markdownRefsIn(source), nil
+}
 
+// markdownRefsIn collects the intra-book links and hand-written HTML anchors
+// of chapter text as readChapterSource returns it.
+func (p *chapterParser) markdownRefsIn(source []byte) markdownRefs {
 	links, anchors := p.parser.SourceReferences(source)
 	refs := markdownRefs{AnchorIDs: anchors}
 	for _, link := range links {
@@ -697,7 +717,7 @@ func (p *chapterParser) scanMarkdownRefs(filePath string) (markdownRefs, error) 
 		}
 	}
 	slices.SortStableFunc(refs.Links, func(a, b markdownLinkRef) int { return a.Line - b.Line })
-	return refs, nil
+	return refs
 }
 
 // parseMarkdownLinkRef splits a link destination into the chapter path and the
