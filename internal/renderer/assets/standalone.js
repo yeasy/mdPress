@@ -19,7 +19,10 @@
   };
 
   var themeLabels = { light: __ui.themeLight, dark: __ui.themeDark, system: __ui.themeSystem };
-  var currentTheme = localStorage.getItem(THEME_KEY) || 'system';
+  // Storage can be blocked (privacy settings, sandboxed frames); reading it
+  // must not stop the rest of the page script.
+  var currentTheme = 'system';
+  try { currentTheme = localStorage.getItem(THEME_KEY) || 'system'; } catch(e) {}
 
   function applyTheme(t) {
     currentTheme = t;
@@ -80,10 +83,11 @@
     }
   }
 
+  // #left-sidebar is the element that scrolls; #sidebar-nav inside it never
+  // does, so its scrollTop is always 0.
   function saveSidebarScroll() {
     try {
-      var scrollPos = leftSidebar.querySelector('#sidebar-nav').scrollTop;
-      localStorage.setItem(SIDEBAR_SCROLL_PREFIX + 'current', scrollPos);
+      localStorage.setItem(SIDEBAR_SCROLL_PREFIX + 'current', leftSidebar.scrollTop);
     } catch(e) {}
   }
 
@@ -91,7 +95,7 @@
     try {
       var scrollPos = localStorage.getItem(SIDEBAR_SCROLL_PREFIX + 'current');
       if (scrollPos !== null) {
-        leftSidebar.querySelector('#sidebar-nav').scrollTop = parseInt(scrollPos, 10);
+        leftSidebar.scrollTop = parseInt(scrollPos, 10) || 0;
       }
     } catch(e) {}
   }
@@ -110,9 +114,14 @@
     }
   });
 
-  // Save sidebar scroll position periodically and on unload
-  setInterval(saveSidebarScroll, 1000);
-  window.addEventListener('beforeunload', saveSidebarScroll);
+  // Save the sidebar scroll position once scrolling settles and when the page
+  // is left, instead of polling storage every second.
+  var sidebarScrollTimer = null;
+  leftSidebar.addEventListener('scroll', function() {
+    clearTimeout(sidebarScrollTimer);
+    sidebarScrollTimer = setTimeout(saveSidebarScroll, 200);
+  }, { passive: true });
+  window.addEventListener('pagehide', saveSidebarScroll);
 
   // Restore sidebar scroll on page load
   restoreSidebarScroll();

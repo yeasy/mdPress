@@ -217,7 +217,13 @@ func (c *converter) list(n *html.Node) string {
 			if skipped[child.DataAtom] {
 				continue
 			}
-			blocks = c.blocks(&html.Node{Type: html.ElementNode, FirstChild: child, LastChild: child})
+			// Convert just this child: a borrowed wrapper would let blocks()
+			// follow NextSibling into the rest of the list.
+			if isBlock(child) {
+				blocks = c.block(child)
+			} else if text := paragraph(c.inlineNodes([]*html.Node{child}, false)); text != "" {
+				blocks = []string{text}
+			}
 		}
 		items = append(items, item{blocks: blocks})
 	}

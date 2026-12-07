@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -70,11 +71,12 @@ func (s *stderrTail) String() string {
 
 // persistentProcess is a running persistent plugin.
 type persistentProcess struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
-	stderr *stderrTail
-	exited chan struct{} // closed once Wait has returned
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	stdout    *bufio.Reader
+	stdoutEnd *os.File // read end of the stdout pipe, closed by stop
+	stderr    *stderrTail
+	exited    chan struct{} // closed once Wait has returned
 }
 
 func startPersistentProcess(execPath string) (*persistentProcess, error) {
@@ -85,22 +87,34 @@ func startPersistentProcess(execPath string) (*persistentProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Not cmd.StdoutPipe: Wait, which runs from the start, closes that pipe
+	// as soon as the process exits, so a plugin that writes its reply and
+	// exits at once would have the reply thrown away unread. With our own
+	// pipe the reply stays readable until stop closes it.
+	stdout, stdoutWrite, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
+	cmd.Stdout = stdoutWrite
 	stderr := &stderrTail{}
 	cmd.Stderr = stderr
 	cmd.WaitDelay = pluginOutputDrainDelay
 	if err := cmd.Start(); err != nil {
+		_ = stdout.Close()
+		_ = stdoutWrite.Close()
 		return nil, fmt.Errorf("failed to start persistent plugin: %w", err)
 	}
+	// The child has its own copy; holding ours would keep reads from ever
+	// seeing EOF.
+	_ = stdoutWrite.Close()
 	proc := &persistentProcess{
-		cmd:    cmd,
-		stdin:  stdin,
-		stdout: bufio.NewReaderSize(stdout, 64*1024),
-		stderr: stderr,
-		exited: make(chan struct{}),
+		cmd:       cmd,
+		stdin:     stdin,
+		stdout:    bufio.NewReaderSize(stdout, 64*1024),
+		stdoutEnd: stdout,
+		stderr:    stderr,
+		exited:    make(chan struct{}),
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -113,6 +127,7 @@ func startPersistentProcess(execPath string) (*persistentProcess, error) {
 // when graceful, immediately otherwise.
 func (proc *persistentProcess) stop(graceful bool) {
 	_ = proc.stdin.Close()
+	defer proc.stdoutEnd.Close() //nolint:errcheck
 	if graceful {
 		select {
 		case <-proc.exited:

@@ -194,12 +194,15 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 		return fmt.Errorf("failed to create EPUB output directory: %w", err)
 	}
 
-	f, err := os.Create(outputPath)
+	// Write to a temp file beside the target and rename it into place at the
+	// end, so a failed build leaves the previous .epub intact instead of
+	// truncating or deleting it.
+	f, err := os.CreateTemp(filepath.Dir(outputPath), ".mdpress-tmp-*.epub")
 	if err != nil {
 		return fmt.Errorf("failed to create EPUB file: %w", err)
 	}
-	// Safety-net cleanup: on error paths, close the file and remove the
-	// partial output so the caller never sees a truncated/corrupt .epub.
+	tmpPath := f.Name()
+	// Safety-net cleanup: on error paths, close and remove the temp file.
 	success := false
 	fileClosed := false
 	defer func() {
@@ -207,8 +210,8 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 			if !fileClosed {
 				f.Close() //nolint:errcheck
 			}
-			if removeErr := os.Remove(outputPath); removeErr != nil {
-				slog.Warn("Failed to remove partial EPUB", slog.String("path", outputPath), slog.Any("error", removeErr))
+			if removeErr := os.Remove(tmpPath); removeErr != nil && !os.IsNotExist(removeErr) {
+				slog.Warn("Failed to remove partial EPUB", slog.String("path", tmpPath), slog.Any("error", removeErr))
 			}
 		}
 	}()
@@ -336,6 +339,13 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 	fileClosed = true // prevent double-close in deferred cleanup
 	if closeErr != nil {
 		return fmt.Errorf("failed to close epub file: %w", closeErr)
+	}
+	// os.CreateTemp makes the file 0600; give it the mode os.Create would.
+	if err := os.Chmod(tmpPath, 0o644); err != nil { //nolint:gosec // G302: a published book is meant to be readable
+		return fmt.Errorf("failed to set EPUB file mode: %w", err)
+	}
+	if err := os.Rename(tmpPath, outputPath); err != nil {
+		return fmt.Errorf("failed to move EPUB into place: %w", err)
 	}
 
 	success = true
@@ -1664,6 +1674,11 @@ func (c *epubAssetCollector) assetForSource(src string, sourceDir string, contai
 	if c.failedRemote[src] {
 		return nil, false, nil
 	}
+	// Check the cache before building: building reads the file or downloads
+	// the image, which a repeated reference does not need.
+	if existing, ok := c.cache[imageAssetKey(src, sourceDir)]; ok {
+		return existing, false, nil
+	}
 	key, asset, err := buildImageAssetFromSource(c.ctx, src, sourceDir, containBase, remoteTempDir, c.nextIndex)
 	if err != nil {
 		return nil, false, err
@@ -1680,6 +1695,37 @@ func (c *epubAssetCollector) assetForSource(src string, sourceDir string, contai
 	c.cache[key] = asset
 	c.nextIndex++
 	return asset, true, nil
+}
+
+// imageAssetKey returns the cache key buildImageAssetFromSource would return
+// for src, without reading or downloading anything. It is "" when src never
+// yields an asset.
+func imageAssetKey(src, sourceDir string) string {
+	switch {
+	case strings.HasPrefix(src, "data:"):
+		return "data:" + src
+	case utils.IsRemoteURL(src):
+		return "remote:" + src
+	case filepath.IsAbs(src):
+		return ""
+	case sourceDir != "" && src != "" && !strings.HasPrefix(src, "#"):
+		return "file:" + localImagePath(src, sourceDir)
+	}
+	return ""
+}
+
+// localImagePath resolves a local image src against the chapter's directory.
+func localImagePath(src, sourceDir string) string {
+	// goldmark percent-encodes image destinations, so a screenshot named
+	// "my pic.png" arrives as "my%20pic.png". Resolving that literally
+	// misses a file that is sitting right there, and the image is then left
+	// out of the package while the build reports success. A stray "%" that
+	// is not a valid escape keeps the value as written.
+	decoded := src
+	if unescaped, err := url.PathUnescape(src); err == nil {
+		decoded = unescaped
+	}
+	return filepath.Clean(filepath.Join(sourceDir, filepath.FromSlash(decoded)))
 }
 
 func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
@@ -1711,20 +1757,11 @@ func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string
 		return "", nil, nil
 	}
 	if sourceDir != "" && src != "" && !strings.HasPrefix(src, "#") {
-		// goldmark percent-encodes image destinations, so a screenshot named
-		// "my pic.png" arrives as "my%20pic.png". Resolving that literally
-		// misses a file that is sitting right there, and the image is then left
-		// out of the package while the build reports success. A stray "%" that
-		// is not a valid escape keeps the value as written.
-		decoded := src
-		if unescaped, err := url.PathUnescape(src); err == nil {
-			decoded = unescaped
-		}
 		// Resolve the image relative to the chapter's own directory, but use
 		// the book root (containBase) as the containment boundary so that a
 		// shared image referenced above the chapter directory (e.g.
 		// ../images/pic.png from a chapter in docs/) is still packaged.
-		resolved := filepath.Clean(filepath.Join(sourceDir, filepath.FromSlash(decoded)))
+		resolved := localImagePath(src, sourceDir)
 		// Fall back to the chapter directory when no wider containment base is
 		// available (preserves the previous, stricter behavior).
 		base := containBase

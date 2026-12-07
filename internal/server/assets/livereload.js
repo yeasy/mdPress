@@ -140,6 +140,64 @@
     }
   }
 
+  function fullReload(text) {
+    rememberServeFlash('success', text);
+    location.reload();
+  }
+
+  // Swap in the stylesheets the rebuilt page links to.  The site stylesheet
+  // is named by a hash of its contents and every rebuild writes a fresh
+  // output directory, so the old href is gone: re-requesting it would 404
+  // and leave the page unstyled.  Read the new hrefs from the current page,
+  // add them beside the old links and drop the old ones once they load, so
+  // nothing flashes; anything unexpected falls back to a full reload.
+  function refreshStylesheets() {
+    var old = Array.prototype.slice.call(document.querySelectorAll('link[rel="stylesheet"]'));
+    fetch(location.href, { cache: 'no-store' }).then(function(resp) {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.text();
+    }).then(function(html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var hrefs = [];
+      doc.querySelectorAll('link[rel="stylesheet"]').forEach(function(link) {
+        var href = link.getAttribute('href');
+        if (href) hrefs.push(new URL(href, location.href).href);
+      });
+      if (!hrefs.length) throw new Error('no stylesheets in the rebuilt page');
+      var stamp = Date.now();
+      var anchor = old.length ? old[old.length - 1] : null;
+      var pending = hrefs.length;
+      var failed = false;
+      hrefs.forEach(function(href) {
+        var url = new URL(href);
+        // An unchanged name still needs a fresh fetch.
+        url.searchParams.set('t', String(stamp));
+        var link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = url.href;
+        link.onload = link.onerror = function(ev) {
+          if (ev.type === 'error') failed = true;
+          if (--pending) return;
+          if (failed) {
+            fullReload('Styles updated');
+            return;
+          }
+          old.forEach(function(el) { el.remove(); });
+          setServeStatus('success', 'Styles updated', '', false);
+        };
+        if (anchor && anchor.parentNode) {
+          anchor.parentNode.insertBefore(link, anchor.nextSibling);
+          anchor = link;
+        } else {
+          document.head.appendChild(link);
+        }
+      });
+    }).catch(function(err) {
+      console.warn('[mdpress] Stylesheet refresh failed, reloading:', err);
+      fullReload('Styles updated');
+    });
+  }
+
   // Tracks whether this tab has ever had a live connection.  A *re*-connect
   // means the server went away and came back — typically the user restarted
   // "mdpress serve" — so whatever this tab is showing predates the new
@@ -174,17 +232,7 @@
         } else if (msg.type === 'reload') {
           doReload();
         } else if (msg.type === 'css-update') {
-          setServeStatus('success', 'Styles updated', '', false);
-          // Reload all stylesheets without page flash.
-          var links = document.querySelectorAll('link[rel="stylesheet"]');
-          links.forEach(function(link) {
-            var href = link.getAttribute('href');
-            if (href) {
-              link.setAttribute('href', href.split('?')[0] + '?t=' + Date.now());
-            }
-          });
-          // Also reload inline styles from server
-          console.log('[mdpress] CSS updated without page reload');
+          refreshStylesheets();
         } else if (msg.type === 'build-error') {
           console.error('[mdpress] Build error:', msg.error);
           setServeStatus('error', 'Build failed', msg.error, true);

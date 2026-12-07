@@ -34,6 +34,8 @@ func TestConvertBlocks(t *testing.T) {
 three.</p>`, "## Hello *world*\n\nOne two three."},
 		{"emphasis keeps outer spaces", `<p>a<strong> bold </strong>b</p>`, "a **bold** b"},
 		{"nested list", `<ul><li>one<ul><li>inner</li></ul></li><li>two</li></ul>`, "- one\n  - inner\n- two"},
+		{"stray block before items", `<ul><p>x</p><li>a</li><li>b</li></ul>`, "- x\n- a\n- b"},
+		{"stray block between items", `<ul><li>a</li><div>x</div><li>b</li><li>c</li></ul>`, "- a\n- x\n- b\n- c"},
 		{"ordered start", `<ol start="3"><li>c</li><li>d</li></ol>`, "3. c\n4. d"},
 		{"loose list", `<ul><li><p>a</p><p>b</p></li><li><p>c</p></li></ul>`, "- a\n\n  b\n\n- c"},
 		{"task list", `<ul><li><input type="checkbox" checked> done</li><li><input type="checkbox"> todo</li></ul>`, "- [x] done\n- [ ] todo"},

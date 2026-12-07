@@ -530,7 +530,7 @@ func TestSiteEscapeAndMobileSidebarStateTrap(t *testing.T) {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await new Promise(function(r) { setTimeout(r, 150); });
       var ls = null;
-      try { ls = localStorage.getItem('mdpress-sidebar-collapsed'); } catch (e) {}
+      try { ls = localStorage.getItem('mdpress-sidebar-collapsed:/'); } catch (e) {}
       return JSON.stringify({
         collapsed: document.body.classList.contains('sidebar-collapsed'),
         persisted: ls
@@ -559,7 +559,7 @@ func TestSiteEscapeAndMobileSidebarStateTrap(t *testing.T) {
 
 	// Mobile: with the trap state pre-seeded, opening the drawer must clear it.
 	const mobileProbe = `(async function() {
-      try { localStorage.setItem('mdpress-sidebar-collapsed', '1'); } catch (e) {}
+      try { localStorage.setItem('mdpress-sidebar-collapsed:/', '1'); } catch (e) {}
       document.body.classList.add('sidebar-collapsed');
       document.querySelector('.sidebar-toggle').click();
       await new Promise(function(r) { setTimeout(r, 350); });

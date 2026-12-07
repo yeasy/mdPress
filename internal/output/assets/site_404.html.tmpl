@@ -31,7 +31,7 @@ html[data-theme="dark"] .notfound-site { color: #9399b2; }
 <script>
 /* Same theme bootstrap as the content pages, so a reader who picked dark mode
    does not get a white flash on the one page they did not ask for. */
-(function(){var t=localStorage.getItem('mdpress-theme');if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
+(function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
 </script>
 </head>
 <body>

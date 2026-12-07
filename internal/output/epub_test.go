@@ -2209,3 +2209,95 @@ func TestEpubNavKeepsSummaryPartHeadings(t *testing.T) {
 		}
 	}
 }
+
+// A failed build must leave the previous .epub in place: it used to be
+// truncated on open and deleted on the error path.
+func TestGenerateFailureKeepsPreviousEpub(t *testing.T) {
+	dir := t.TempDir()
+	outputPath := filepath.Join(dir, "book.epub")
+	if err := os.WriteFile(outputPath, []byte("previous build"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gen := NewEpubGenerator(EpubMeta{Title: "Test"})
+	gen.AddChapter(EpubChapter{Title: "Bad", Filename: "../escape.xhtml", HTML: "<p>x</p>"})
+	if err := gen.Generate(outputPath); err == nil {
+		t.Fatal("Generate() should reject a chapter filename outside OEBPS")
+	}
+	got, err := os.ReadFile(outputPath)
+	if err != nil || string(got) != "previous build" {
+		t.Fatalf("previous EPUB = %q, %v; want it untouched", got, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("temp file left behind: %v", entries)
+	}
+
+	// A good build then replaces it with a readable archive.
+	gen = NewEpubGenerator(EpubMeta{Title: "Test"})
+	gen.AddChapter(EpubChapter{Title: "Good", Filename: "ch1.xhtml", HTML: "<p>x</p>"})
+	if err := gen.Generate(outputPath); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.OpenReader(outputPath)
+	if err != nil {
+		t.Fatalf("rebuilt EPUB is not a ZIP: %v", err)
+	}
+	reader.Close() //nolint:errcheck
+	info, err := os.Stat(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Errorf("rebuilt EPUB mode = %v, want 0644", info.Mode().Perm())
+	}
+}
+
+// The collector checks its cache with imageAssetKey before building an asset,
+// so the key has to match the one the build would have produced.
+func TestImageAssetKeyMatchesBuiltKey(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "img"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "img", "my pic.png"), crossDepthProbePNG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{
+		"img/my%20pic.png",
+		"./img/../img/my pic.png",
+		"data:image/png;base64,iVBORw0KGgo=",
+	} {
+		key, asset, err := buildImageAssetFromSource(t.Context(), src, dir, dir, "", 0)
+		if err != nil || asset == nil {
+			t.Fatalf("%s: build gave %v, %v", src, asset, err)
+		}
+		if got := imageAssetKey(src, dir); got != key {
+			t.Errorf("%s: imageAssetKey = %q, build key = %q", src, got, key)
+		}
+	}
+}
+
+// A repeated image reuses the first asset rather than being built again.
+func TestAssetForSourceReusesCachedAsset(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pic.png")
+	if err := os.WriteFile(path, crossDepthProbePNG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &epubAssetCollector{ctx: t.Context(), cache: map[string]*epubAsset{}, failedRemote: map[string]bool{}}
+	first, created, err := c.assetForSource("pic.png", dir, dir, "")
+	if err != nil || first == nil || !created {
+		t.Fatalf("first reference: %v, %v, %v", first, created, err)
+	}
+	// With the file gone, only the cache can answer.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	again, created, err := c.assetForSource("./pic.png", dir, dir, "")
+	if err != nil || again != first || created {
+		t.Fatalf("repeat reference: %v, %v, %v; want the cached asset", again, created, err)
+	}
+}

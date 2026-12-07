@@ -227,3 +227,52 @@ func TestStderrTailKeepsMostRecent(t *testing.T) {
 		t.Fatalf("tail len=%d suffix ok=%v", len(got), strings.HasSuffix(got, "latest"))
 	}
 }
+
+// A plugin that writes its reply and exits at once must still be heard. With
+// cmd.StdoutPipe, the background Wait closed the pipe when the process exited
+// and the unread reply was lost ("read |0: file already closed").
+func TestPersistentReplyReadableAfterExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixtures are POSIX shell scripts")
+	}
+	path := filepath.Join(t.TempDir(), "plugin.sh")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\necho '{\"content\":\"bye\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proc, err := startPersistentProcess(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.stop(false)
+	select {
+	case <-proc.exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("plugin did not exit")
+	}
+	line, err := readLimitedLine(proc.stdout, 1024)
+	if err != nil || string(line) != `{"content":"bye"}` {
+		t.Fatalf("reply after exit = %q, %v", line, err)
+	}
+}
+
+// The same through a hook: answer one request, then exit.
+func TestPersistentPluginAnswersThenExits(t *testing.T) {
+	ep := newScriptPlugin(t, `#!/bin/sh
+case "$1" in
+--mdpress-info) echo '{"persistent":true}'; exit 0;;
+--mdpress-hooks) echo '["after_parse"]'; exit 0;;
+esac
+read -r line
+echo '{"content":"once"}'
+`)
+	for i := 0; i < 20; i++ {
+		res, err := runHook(t, ep)
+		if err != nil || res.Content != "once" {
+			t.Fatalf("call %d: %v %+v", i, err, res)
+		}
+		// The process is gone; start the next call from a fresh one.
+		if err := ep.Cleanup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

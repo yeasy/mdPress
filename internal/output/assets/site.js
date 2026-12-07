@@ -118,8 +118,6 @@
   var pageCacheOrder = [];
   var pageCacheLimit = 50;
   var pendingNavigation = null;
-  var internalNavStateKey = 'mdpress-site-nav';
-  var scrollStoreKey = 'mdpress-site-scroll';
   var __page = window.__mdpressPage || (readingShare ? shareUI.dataset : {});
   var currentFile = __page.activeFile || '';
   /* index.html re-serves the first chapter, so sidebar highlighting has to
@@ -155,13 +153,25 @@
     }
   })();
 
+  /* Reader state is kept per book: two books on one origin (GitHub Pages
+     project sites, /en/ and /zh/ trees) must not share recent pages, scroll
+     positions or sidebar layout. The theme stays origin-wide on purpose. */
+  function siteStorageKey(name) {
+    return siteRoot ? name + ':' + siteRoot.pathname : name;
+  }
+  var internalNavStateKey = siteStorageKey('mdpress-site-nav');
+  var scrollStoreKey = siteStorageKey('mdpress-site-scroll');
+
+  /* Search results and the index URL come from data files, so only page-like
+     URLs are let through: never javascript:, data: or the like. */
   function resolveSiteHref(file) {
-    if (!siteRoot) return file;
     try {
-      return new URL(file, siteRoot).toString();
-    } catch (e) {
-      return file;
-    }
+      var url = new URL(file, siteRoot || window.location.href);
+      if (/^(https?|file):$/.test(url.protocol) || url.protocol === window.location.protocol) {
+        return url.toString();
+      }
+    } catch (e) {}
+    return '#';
   }
 
   /* The static sidebar and header links are emitted relative to this page.
@@ -980,6 +990,8 @@
         if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
         if (window.__wrapTables) window.__wrapTables(mainContent);
         if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
+        // The old headings are detached now; scroll-spy must watch the new ones.
+        refreshPageContext();
         buildPageTOC();
         setupHeadingObserver();
         updateActiveNavigation();
@@ -1109,7 +1121,7 @@
 
   // Sidebar toggle management
   var sidebarClose = document.querySelector('.sidebar-close');
-  var sidebarCollapsedKey = 'mdpress-sidebar-collapsed';
+  var sidebarCollapsedKey = siteStorageKey('mdpress-sidebar-collapsed');
 
   if (!readingPreview) {
     try {
@@ -1219,7 +1231,7 @@
     var handle = document.getElementById('sidebar-resize-handle');
     var mainEl = document.querySelector('.main');
     if (readingPreview || !handle || !sidebar || !mainEl) return;
-    var sidebarWidthKey = 'mdpress-sidebar-width';
+    var sidebarWidthKey = siteStorageKey('mdpress-sidebar-width');
     var minW = 200, maxW = Math.floor(window.innerWidth * 0.5);
 
     // Restore saved width
@@ -1271,8 +1283,8 @@
     var modalInput = document.getElementById('search-input');
     var resultsBox = document.getElementById('search-results');
     var searchStatus = document.getElementById('search-status');
-    var recentPagesKey = 'mdpress-recent-pages';
-    var searchJumpKey = 'mdpress-search-jump';
+    var recentPagesKey = siteStorageKey('mdpress-recent-pages');
+    var searchJumpKey = siteStorageKey('mdpress-search-jump');
     var searchIndexRequest = null;
     var activeIdx = -1;
     var debounceTimer = null;
