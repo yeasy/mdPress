@@ -363,7 +363,8 @@ async function testPassageClicks(browser) {
   assert.match(await line(), /\[金丝雀策略\]\(/);
   assert.match(await caret(), /\(\.\.\/1$/);
   await pressAt("分水岭");
-  assert.doesNotMatch(await line(), /\[金丝雀策略\]|\*\*/);
+  assert.doesNotMatch(await line(), /\[金丝雀策略\]/);
+  assert.match(await line(), /\*\*发布工程师/);
   assert.match(await caret(), /分$/);
   await page.close();
   console.log("WebKit passage click checks passed.");

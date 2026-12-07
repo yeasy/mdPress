@@ -300,7 +300,7 @@ enum ReaderInlineEditBridge {
                 tools.setAttribute("aria-label", settings.label);
                 const status = document.createElement("span");
                 status.setAttribute("role", "status");
-                const field = { token, block, rendered, wrapper, tools, status, composing: false, needsReview: false };
+                const field = { token, block, rendered, wrapper, tools, status, original: value, composing: false, needsReview: false };
                 field.fallback = control(settings.open, () => send("transfer", field));
                 field.fallback.hidden = true;
                 field.done = control("", () => send("done", field));
@@ -338,6 +338,7 @@ enum ReaderInlineEditBridge {
                     field.text = live.element;
                     field.value = live.value;
                     field.liveComposing = live.composing;
+                    field.settle = live.settle;
                     field.destroy = live.destroy;
                 } else {
                     const text = document.createElement("textarea");
@@ -399,7 +400,8 @@ enum ReaderInlineEditBridge {
                 token: editor.token, value: editor.value(), composing: isComposing(editor)
             } : null;
 
-            window.__mdpressInlineUpdate = (token, message, failed, close, conflict = false, canOverwrite = false, reload = false) => {
+            window.__mdpressInlineUpdate = (token, message, failed, close, conflict = false, canOverwrite = false, reload = false,
+                                            saved = false) => {
                 if (editor?.token !== token) return false;
                 if (!close) {
                     editor.status.textContent = message;
@@ -418,10 +420,16 @@ enum ReaderInlineEditBridge {
                 const next = nextChoice?.token === token ? nextChoice : undefined;
                 nextChoice = undefined;
                 const y = window.scrollY;
-                field.destroy?.();
-                field.wrapper.replaceWith(field.rendered);
-                field.block.classList.remove("mdpress-inline-hidden");
                 field.tools.remove();
+                // A saved change keeps its words on screen until the page is
+                // rendered again; the old rendering would flash the old text.
+                if (saved && field.settle && field.value() !== field.original) {
+                    field.settle();
+                } else {
+                    field.destroy?.();
+                    field.wrapper.replaceWith(field.rendered);
+                    field.block.classList.remove("mdpress-inline-hidden");
+                }
                 if (window.scrollY !== y) window.scrollTo({ top: y, behavior: "instant" });
                 next?.open();
                 return true;

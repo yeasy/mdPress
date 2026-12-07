@@ -906,9 +906,11 @@ struct LocalBookReader: NSViewRepresentable {
 
         private func closeInline(keepingDraft: Bool, reloading: Bool = false) -> Bool {
             guard let inlineEdits, let token = inlineEdits.token else { return true }
+            // The file then holds what the editor shows, and the page will be rendered from it.
+            let saved = !keepingDraft && !reloading && !inlineEdits.hasPending
             do {
                 try inlineEdits.close(keepingDraft: keepingDraft, reloading: reloading)
-                updateInlinePage(token: token, message: "", issue: false, close: true)
+                updateInlinePage(token: token, message: "", issue: false, close: true, saved: saved)
                 clearInline()
                 return true
             } catch {
@@ -955,10 +957,11 @@ struct LocalBookReader: NSViewRepresentable {
         }
 
         private func updateInlinePage(token: String, message: String, issue: Bool, close: Bool,
-                                      conflict: Bool = false, canOverwrite: Bool = false, reload: Bool = false) {
-            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineUpdate?.(token, message, issue, close, conflict, canOverwrite, reload)",
+                                      conflict: Bool = false, canOverwrite: Bool = false, reload: Bool = false,
+                                      saved: Bool = false) {
+            actions?.webView?.callAsyncJavaScript("window.__mdpressInlineUpdate?.(token, message, issue, close, conflict, canOverwrite, reload, saved)",
                                                 arguments: ["token": token, "message": message, "issue": issue, "close": close,
-                                                            "conflict": conflict, "canOverwrite": canOverwrite, "reload": reload],
+                                                            "conflict": conflict, "canOverwrite": canOverwrite, "reload": reload, "saved": saved],
                                                 in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
         }
 

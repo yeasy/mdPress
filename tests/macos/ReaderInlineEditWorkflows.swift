@@ -410,6 +410,14 @@ struct ReaderInlineEditWorkflows {
             """#, arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
         require(inlineMessages.finished.count == count && typed as? String == "短结尾。已修改",
                 "blank after the visible line must keep editing with the caret at the line end")
+        let settled = try await view.callAsyncJavaScript(#"""
+            const block = document.querySelector("li span");
+            if (!window.__mdpressInlineUpdate(token, "", false, true, false, false, false, true)) return "not closed";
+            if (window.__mdpressInlineSnapshot() !== null) return "still editing";
+            if (block.querySelector("[contenteditable=true]")) return "still editable";
+            return block.textContent;
+            """#, arguments: ["token": token], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(settled as? String == "短结尾。已修改", "a saved edit must keep its words until the page renders again: \(String(describing: settled))")
     }
 
     @MainActor

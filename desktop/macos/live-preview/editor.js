@@ -226,7 +226,8 @@ function pressesMainButton(event) {
 // page, so any sign that the button is up ends the press, and so does typing.
 function watchPointerRelease(release, signal) {
   const end = () => queueMicrotask(release);
-  for (const name of ["pointerup", "mouseup", "pointercancel", "click", "keydown"]) {
+  // A drag of selected text ends in a drop, and WebKit sends no mouseup after it.
+  for (const name of ["pointerup", "mouseup", "pointercancel", "click", "keydown", "drop", "dragend"]) {
     window.addEventListener(name, end, { capture: true, signal });
   }
   window.addEventListener("pointermove", event => { if (event.buttons === 0) end(); }, { signal });
@@ -458,6 +459,7 @@ function open(text, options = {}) {
 }
 
 function createPassageEditor(parent, markdownSource, { caret, label, compactSoftBreaks, onChange, onKeyDown }) {
+  const editable = new Compartment();
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
@@ -467,6 +469,7 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
         history(),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         passagePresentation(compactSoftBreaks),
+        editable.of([]),
         drawSelection(),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({
@@ -514,6 +517,17 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),
+    // Shows the text as read, with every mark folded, until the saved page
+    // replaces it; putting the old rendering back would show the old words.
+    settle: () => {
+      pointer.abort();
+      view.contentDOM.blur();
+      view.dispatch({
+        selection: { anchor: view.state.selection.main.head },
+        effects: [editable.reconfigure(EditorView.editable.of(false)),
+          interaction.of({ focused: false, dragging: false, composing: false })],
+      });
+    },
     destroy: () => {
       pointer.abort();
       view.destroy();

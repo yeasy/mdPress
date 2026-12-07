@@ -320,6 +320,8 @@ function presentation(state) {
   const isActive = (from, to) => lines.some(line => from <= line.to && to > line.from);
   const inPassage = state.facet(passage);
   const atCaret = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from < to && range.to >= from);
+  // Links keep their long targets folded until the caret is inside them;
+  // short marks such as ** open for the whole line the caret is on.
   const activeInline = inPassage ? atCaret : isActive;
   const softBreaks = state.field(originalBreaks, false) ?? [];
   const decorations = [];
@@ -403,7 +405,7 @@ function presentation(state) {
       if (/^(?:ATXHeading[1-6]|SetextHeading[12])$/.test(name)) {
         const level = name.at(-1);
         decorations.push(Decoration.line({ class: "md-heading md-h" + level }).range(doc.lineAt(from).from));
-        if (!activeInline(from, to)) {
+        if (!isActive(from, to)) {
           const marks = node.getChildren("HeaderMark");
           const line = doc.lineAt(from);
           const closing = marks.length > 1 ? marks.at(-1).from : line.to;
@@ -428,7 +430,7 @@ function presentation(state) {
 
       if (inlineStyles[name]) {
         mark(from, to, inlineStyles[name]);
-        if (!activeInline(from, to)) {
+        if (!isActive(from, to)) {
           if (node.firstChild) hide(node.firstChild.from, node.firstChild.to);
           if (node.lastChild) hide(node.lastChild.from, node.lastChild.to);
         }
