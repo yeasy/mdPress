@@ -2519,6 +2519,23 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    /// Closes the document tab on screen, as ⌘W closes a tab in an editor.
+    /// Returns false when there is none, so the window closes instead.
+    func closeActivePage() -> Bool {
+        guard !showsProjectHome, !isUsingSample, untitledMarkdown == nil,
+              let id = pageTabs.activeID, pageTabs.pages.contains(where: { $0.id == id }) else { return false }
+        // A book still opening keeps its tab, and its window.
+        guard canSwitchProjectViews else { return true }
+        if pageTabs.pages.count > 1 {
+            if let next = pageTabs.close(id) { openPage(next) }
+        } else if canCloseLastPage {
+            closeLastPage()
+        } else {
+            return false
+        }
+        return true
+    }
+
     /// Anything that opens a document brings it back in place of the home page.
     private func leaveProjectHome() {
         if showsProjectHome { showsProjectHome = false }
@@ -5026,6 +5043,11 @@ private struct ReaderCommands: Commands {
 
             Button(words("New Markdown Draft", "新建 Markdown 草稿"), action: lifecycle.newMarkdownDraft)
                 .disabled(menuState?.canChooseBook != true)
+
+            Button(words("Close Document Tab", "关闭文档标签")) {
+                if menuState == nil || !workspace.closeActivePage() { NSApp.keyWindow?.performClose(nil) }
+            }
+            .keyboardShortcut("w")
 
             Button(words("Duplicate Tab", "复制标签页")) { lifecycle.duplicateTab(for: workspace) }
                 .disabled(menuState?.canDuplicate != true)

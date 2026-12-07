@@ -40,7 +40,7 @@ struct ProjectHomeView: View {
                             }
                         }
                         if readableChapters.count > Self.chapterLimit, let showContents {
-                            Button(words("All \(readableChapters.count) Chapters", "全部 \(readableChapters.count) 章"),
+                            Button(words("Show All \(readableChapters.count)", "全部 \(readableChapters.count) 项"),
                                    action: showContents)
                                 .buttonStyle(.link)
                                 .padding(.leading, 10)
@@ -61,7 +61,23 @@ struct ProjectHomeView: View {
         .accessibilityLabel(title)
     }
 
-    private var readableChapters: [SidebarChapter] { chapters.filter { $0.position != nil } }
+    /// The book's top-level entries. A part has no page of its own, so it
+    /// opens at its first chapter.
+    private var readableChapters: [SidebarChapter] {
+        chapters.compactMap { entry in
+            guard let position = entry.position ?? Self.firstPosition(in: entry.children) else { return nil }
+            var entry = entry
+            entry.position = position
+            return entry
+        }
+    }
+
+    private static func firstPosition(in chapters: [SidebarChapter]) -> ReadingPosition? {
+        for chapter in chapters {
+            if let position = chapter.position ?? firstPosition(in: chapter.children) { return position }
+        }
+        return nil
+    }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {

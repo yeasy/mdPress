@@ -108,6 +108,7 @@ async function testWebKit() {
     await testOutline(page);
     await testLayout(browser);
     await testSplitViewport(browser);
+    await testPassageClicks(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
@@ -310,6 +311,62 @@ async function testSplitViewport(browser) {
   assert.equal(await right.evaluate(() => mdpressEditor.snapshot().caret), 4);
   await left.close();
   await right.close();
+}
+
+// The reading page's inline editor reveals syntax at the caret. A click that
+// reveals or hides it must leave the caret where it was pressed, even when
+// the pointer drifts before the button comes up.
+async function testPassageClicks(browser) {
+  const page = await browser.newPage({ viewport: { width: 640, height: 400 } });
+  await page.goto(target);
+  const text = "与站点可靠性工程师（SRE）合作设计 [金丝雀策略](../12_deploy/12.4_canary.md)、无中断滚动与回滚机制。这里有一条分水岭：**发布工程师交付的产品是流程与工具**。";
+  await page.evaluate(text => {
+    const parent = document.createElement("div");
+    parent.style.cssText = "width:420px;font:17px/1.75 -apple-system";
+    document.body.replaceChildren(parent);
+    window.passage = window.__mdpressCreatePassageEditor(parent, text, { caret: 2, label: "Passage", compactSoftBreaks: true,
+      onChange() {}, onKeyDown() { return false; } });
+    window.passage.focus();
+  }, text);
+  const line = () => page.locator(".cm-line").first().innerText();
+  const caret = () => page.evaluate(() => {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".cm-content"));
+    range.setEnd(selection.focusNode, selection.focusOffset);
+    return range.toString();
+  });
+  const pressAt = async word => {
+    const point = await page.evaluate(word => {
+      const walker = document.createTreeWalker(document.querySelector(".cm-line"), NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const index = node.data.indexOf(word);
+        if (index < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, index + 1);
+        range.setEnd(node, index + 2);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 4, y: rect.top + rect.height / 2 };
+      }
+      return null;
+    }, word);
+    assert.ok(point, word);
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x + 2, point.y + 1);
+    await page.mouse.up();
+  };
+  await pressAt("金丝");
+  assert.match(await line(), /\[金丝雀策略\]\(\.\.\/12_deploy\/12\.4_canary\.md\)/);
+  assert.match(await caret(), /\[金$/);
+  await pressAt("12_deploy");
+  assert.match(await line(), /\[金丝雀策略\]\(/);
+  assert.match(await caret(), /\(\.\.\/1$/);
+  await pressAt("分水岭");
+  assert.doesNotMatch(await line(), /\[金丝雀策略\]|\*\*/);
+  assert.match(await caret(), /分$/);
+  await page.close();
+  console.log("WebKit passage click checks passed.");
 }
 
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

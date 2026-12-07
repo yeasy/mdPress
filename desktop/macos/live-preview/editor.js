@@ -216,6 +216,23 @@ function setAppearance(appearance, accent) {
   root.style.setProperty("--accent-dark", dark);
 }
 
+// A press that reports no button held, as a synthesized click can, has no
+// release to wait for.
+function pressesMainButton(event) {
+  return event.button === 0 && (event.buttons & 1) === 1;
+}
+
+// WebKit can drop a mouseup, for one when the button comes up outside the
+// page, so any sign that the button is up ends the press, and so does typing.
+function watchPointerRelease(release, signal) {
+  const end = () => queueMicrotask(release);
+  for (const name of ["pointerup", "mouseup", "pointercancel", "click", "keydown"]) {
+    window.addEventListener(name, end, { capture: true, signal });
+  }
+  window.addEventListener("pointermove", event => { if (event.buttons === 0) end(); }, { signal });
+  window.addEventListener("blur", end, { signal });
+}
+
 function setInteraction(view, value) {
   if (editor !== view) return;
   view.dispatch({ effects: interaction.of(value) });
@@ -249,8 +266,8 @@ const events = [
     },
   }),
   EditorView.domEventObservers({
-    pointerdown(_event, view) {
-      setInteraction(view, { dragging: true });
+    pointerdown(event, view) {
+      if (pressesMainButton(event)) setInteraction(view, { dragging: true });
     },
     compositionstart(_event, view) {
       queueMicrotask(() => setInteraction(view, { composing: true }));
@@ -405,16 +422,11 @@ function open(text, options = {}) {
   editor = view;
 
   view.dom.addEventListener("mdpress-link", event => followLink(event.detail), { signal });
-  const endPointer = () => {
-    queueMicrotask(() => {
-      if (editor === view && view.state.field(interactionState).dragging) {
-        setInteraction(view, { dragging: false });
-      }
-    });
-  };
-  window.addEventListener("mouseup", endPointer, { signal });
-  window.addEventListener("pointercancel", endPointer, { signal });
-  window.addEventListener("blur", endPointer, { signal });
+  watchPointerRelease(() => {
+    if (editor === view && view.state.field(interactionState).dragging) {
+      setInteraction(view, { dragging: false });
+    }
+  }, signal);
   view.scrollDOM.addEventListener("scroll", () => {
     clearTimeout(renderTimer);
     renderTimer = setTimeout(() => {
@@ -466,6 +478,11 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
         }),
         EditorView.focusChangeEffect.of((_state, focused) => interaction.of({ focused })),
         EditorView.domEventObservers({
+          // Hold the syntax as it is while the button is down: revealing it
+          // mid-click reflows the line, and the caret would follow the text.
+          pointerdown(event, view) {
+            if (pressesMainButton(event)) view.dispatch({ effects: interaction.of({ dragging: true }) });
+          },
           compositionstart(_event, view) {
             queueMicrotask(() => {
               if (view.dom.isConnected) view.dispatch({ effects: interaction.of({ composing: true }) });
@@ -486,12 +503,21 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
     }),
     parent,
   });
+  const pointer = new AbortController();
+  watchPointerRelease(() => {
+    if (view.dom.isConnected && view.state.field(interactionState).dragging) {
+      view.dispatch({ effects: interaction.of({ dragging: false }) });
+    }
+  }, pointer.signal);
   return {
     element: view.contentDOM,
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),
-    destroy: () => view.destroy(),
+    destroy: () => {
+      pointer.abort();
+      view.destroy();
+    },
   };
 }
 
