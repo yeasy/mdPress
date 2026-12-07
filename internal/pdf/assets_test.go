@@ -58,7 +58,7 @@ func TestFontServerServesAssetsUnderRoot(t *testing.T) {
 		}
 	}
 
-	srv, err := newFontServer("<html></html>", "", root, false)
+	srv, err := newFontServer("<html></html>", "", root, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestFontServerServesAssetsUnderRoot(t *testing.T) {
 }
 
 func TestFontServerWithoutAssetRootServesNoAssets(t *testing.T) {
-	srv, err := newFontServer("<html></html>", "", "", false)
+	srv, err := newFontServer("<html></html>", "", "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

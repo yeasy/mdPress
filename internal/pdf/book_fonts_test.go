@@ -10,7 +10,7 @@ import (
 
 func TestFontServerWithBookFonts(t *testing.T) {
 	enabled := NewGenerator(WithBookFonts())
-	srv, err := newFontServer("<html></html>", "", "", enabled.bookFonts)
+	srv, err := newFontServer("<html></html>", "", "", enabled.bookFonts, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestFontServerWithBookFonts(t *testing.T) {
 	}
 
 	disabled := NewGenerator()
-	unconfigured, err := newFontServer("<html></html>", "", "", disabled.bookFonts)
+	unconfigured, err := newFontServer("<html></html>", "", "", disabled.bookFonts, "")
 	if err != nil {
 		t.Fatal(err)
 	}

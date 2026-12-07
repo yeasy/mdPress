@@ -179,6 +179,11 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	if bookFonts {
 		marginOpts = append(marginOpts, pdf.WithBookFonts())
 	}
+	// A remote book is not the user's: its HTML must not reach loopback,
+	// intranet or cloud-metadata URLs from the print tab.
+	if buildSourceIsRemote {
+		marginOpts = append(marginOpts, pdf.WithNetworkIsolation())
+	}
 	if headerTmpl != "" {
 		marginOpts = append(marginOpts, pdf.WithHeaderTemplate(headerTmpl))
 	}

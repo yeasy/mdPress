@@ -431,6 +431,7 @@ func TestBuildCommand_FlagRegistration(t *testing.T) {
 		"output",
 		"summary",
 		"allow-plugins",
+		"allow-html",
 	}
 
 	for _, f := range flags {

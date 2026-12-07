@@ -130,6 +130,10 @@ markdown:
   allow_html: false
 ```
 
+远程来源（例如 `mdpress build github.com/owner/repo`）同样不是你写的，因此 `build` 和 `serve`
+渲染它时一律关闭 `allow_html`，不论它自己的 `book.yaml` 怎么设置。信任该仓库时，传入
+`--allow-html` 即可渲染其中的原始 HTML。
+
 ## `plantuml`
 
 控制 ```plantuml 代码块如何在构建时渲染成 SVG（见[Markdown 扩展](../guide/markdown-extensions.md#plantuml-图表)）。

@@ -107,6 +107,7 @@ func init() {
 	serveCmd.Flags().StringVar(&buildBranch, "branch", "", "Git branch name (GitHub sources only)")
 	serveCmd.Flags().StringVar(&buildSubDir, "subdir", "", "Subdirectory inside the source")
 	serveCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project's book.yaml (arbitrary code; local sources always run plugins)")
+	serveCmd.Flags().BoolVar(&allowRemoteHTML, "allow-html", false, "Render raw HTML from a remote project's Markdown (local sources always render it unless book.yaml turns it off)")
 }
 
 func executeServe(ctx context.Context, inputSource string, opts serveOptions) error {

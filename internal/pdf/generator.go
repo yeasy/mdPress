@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -353,6 +354,10 @@ type Generator struct {
 
 	bookFonts bool // Serve the bundled typefaces (see WithBookFonts).
 
+	// isolateNetwork confines the print tab to the document's own origin
+	// (see WithNetworkIsolation).
+	isolateNetwork bool
+
 	// disableTOCPageCache turns off remembering TOC page numbers between
 	// builds (see toc_cache.go).
 	disableTOCPageCache bool
@@ -666,7 +671,9 @@ type fontServer struct {
 // the given HTML content at "/", the CJK font file at "/cjk-font" and, when
 // assetRoot is set, the images, fonts and stylesheets under it at
 // AssetURLPrefix. With bookFonts enabled, it serves the bundled typefaces too.
-func newFontServer(htmlContent, fontPath, assetRoot string, bookFonts bool) (*fontServer, error) {
+//
+// csp, when set, is sent as the document's Content-Security-Policy.
+func newFontServer(htmlContent, fontPath, assetRoot string, bookFonts bool, csp string) (*fontServer, error) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("failed to start font server: %w", err)
@@ -682,6 +689,9 @@ func newFontServer(htmlContent, fontPath, assetRoot string, bookFonts bool) (*fo
 		// The document is rewritten between print passes, so Chrome must not
 		// reuse the copy it already has.
 		w.Header().Set("Cache-Control", "no-store")
+		if csp != "" {
+			w.Header().Set("Content-Security-Policy", csp)
+		}
 		w.Write([]byte(fs.document())) //nolint:errcheck
 	})
 	if fontPath != "" {
@@ -785,8 +795,17 @@ func (g *Generator) Generate(ctx context.Context, htmlContent string, outputPath
 	// Start a local HTTP server to serve HTML + CJK font.  Chrome loads the
 	// page from http://localhost which lets it fetch the font via standard
 	// HTTP — avoiding file:// and data: URI embedding issues on macOS.
-	srv, err := newFontServer(htmlContent, cjkResult.fontPath, g.assetRoot, g.bookFonts)
+	csp := ""
+	if g.isolateNetwork {
+		csp = isolatedDocumentCSP
+	}
+	srv, err := newFontServer(htmlContent, cjkResult.fontPath, g.assetRoot, g.bookFonts, csp)
 	if err != nil {
+		// A file:// document cannot carry the policy, and the CLI fallback
+		// cannot block the network: an isolated book is not printed that way.
+		if g.isolateNetwork {
+			return fmt.Errorf("start the PDF document server: %w", err)
+		}
 		// Fall back to file-based approach if HTTP server fails.
 		slog.Warn("Failed to start font server, falling back to file:// approach",
 			slog.Any("error", err))
@@ -906,8 +925,9 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 		// the fallback for paths containing spaces or non-ASCII characters.
 		//
 		// Not with a shared browser: a second Chrome cannot use the profile
-		// directory the shared one holds open.
-		if u, parseErr := url.Parse(src.url); parseErr == nil && u.Scheme == "file" && !sess.shared {
+		// directory the shared one holds open. Nor for an isolated book: the
+		// CLI cannot block the network.
+		if u, parseErr := url.Parse(src.url); parseErr == nil && u.Scheme == "file" && !sess.shared && !g.isolateNetwork {
 			if fallbackErr := generatePDFViaChromeCLI(ctx, sess.chromePath, sess.runtimeDirs, u.Path, outputPath); fallbackErr == nil {
 				g.stampMetadataFile(outputPath)
 				return nil
@@ -1083,6 +1103,74 @@ func (g *Generator) timeoutError(ctx context.Context, stage string) error {
 	return &printTimeoutError{stage: stage, limit: g.timeout}
 }
 
+// WithNetworkIsolation lets the print tab load nothing but the document, what
+// the local server hands out with it, and the pinned Mermaid script: every
+// other http, https, ws, ftp and file request is blocked, and the document is
+// served with isolatedDocumentCSP so no frame can open another origin. It is
+// meant for books from a source the user does not control. Without it, an
+// <img>, <iframe> or script in such a book would make Chrome fetch loopback,
+// intranet or cloud-metadata URLs during the build and could print what they
+// return into the PDF. Remote Markdown images are downloaded and inlined
+// before printing, so isolation costs them nothing.
+func WithNetworkIsolation() GeneratorOption {
+	return func(g *Generator) { g.isolateNetwork = true }
+}
+
+// isolationPatterns returns the Network.setBlockedURLs patterns that confine a
+// tab to pageURL's origin. Chrome applies the first pattern a request matches,
+// so the allowance for the document's own origin comes first. A document
+// loaded from a file keeps file:// access, which its rewritten assets need.
+func isolationPatterns(pageURL string) []*network.BlockPattern {
+	var patterns []*network.BlockPattern
+	schemes := []string{"http", "https", "ws", "wss", "ftp", "file"}
+	if u, err := url.Parse(pageURL); err == nil {
+		switch u.Scheme {
+		case "http", "https":
+			patterns = append(patterns, &network.BlockPattern{URLPattern: u.Scheme + "://" + u.Host + "/*", Block: false})
+			patterns = append(patterns, &network.BlockPattern{URLPattern: utils.MermaidCDNURL, Block: false})
+		case "file":
+			schemes = schemes[:len(schemes)-1]
+		}
+	}
+	for _, scheme := range schemes {
+		patterns = append(patterns, &network.BlockPattern{URLPattern: blockAllPattern(scheme), Block: true})
+	}
+	return patterns
+}
+
+// isolatedDocumentCSP is the Content-Security-Policy an isolated document is
+// served with. Being a response header, nothing in the book can loosen it. It
+// covers what Network.setBlockedURLs does not: a frame on another site runs in
+// its own process, outside the print tab's blocking, so frames are refused
+// outright. The pinned Mermaid script is the one outside resource a PDF may
+// load (for diagrams not drawn at build time), and it is integrity-checked.
+var isolatedDocumentCSP = "default-src 'self' data: blob:; " +
+	"script-src 'self' 'unsafe-inline' " + utils.MermaidCDNURL + "; " +
+	"style-src 'self' 'unsafe-inline' data:; " +
+	"connect-src 'self'; frame-src 'none'; child-src 'none'; object-src 'none'; " +
+	"base-uri 'none'; form-action 'none'"
+
+// blockAllPattern matches every URL of scheme. It has to spell out the port
+// and path: in URLPattern constructor syntax a bare "http://*" leaves the path
+// at its default and only matches "/" on each host.
+func blockAllPattern(scheme string) string {
+	if scheme == "file" {
+		return "file://*/*"
+	}
+	return scheme + "://*:*/*"
+}
+
+// isolateTab applies isolationPatterns to the tab before it navigates.
+func isolateTab(ctx context.Context, t *chromedp.Target, pageURL string) error {
+	if _, err := cdp.Call(ctx, t, network.Enable, network.EnableParams{}); err != nil {
+		return fmt.Errorf("enable network domain: %w", err)
+	}
+	if _, err := cdp.Call(ctx, t, network.SetBlockedURLs, network.SetBlockedURLsParams{URLPatterns: isolationPatterns(pageURL)}); err != nil {
+		return fmt.Errorf("isolate print tab: %w", err)
+	}
+	return nil
+}
+
 // printOnce navigates to pageURL in an existing browser context and prints it.
 // The configured timeout applies to each print pass, not to the browser
 // session, so enabling the table-of-contents page-number pass does not make a
@@ -1094,6 +1182,11 @@ func (g *Generator) printOnce(browserCtx context.Context, pageURL string) ([]byt
 	mmToInch := func(mm float64) float64 { return mm / 25.4 }
 
 	pdfBuf, err := chromedp.Run(ctx, chromedp.Action[[]byte](func(ctx context.Context, t *chromedp.Target) ([]byte, error) {
+		if g.isolateNetwork {
+			if err := isolateTab(ctx, t, pageURL); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := chromedp.Steps(
 			chromedp.Navigate(pageURL),
 			chromedp.WaitReady("body"),

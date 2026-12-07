@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -990,5 +991,57 @@ func TestBuildOrchestrator_PluginManagerInitialized(t *testing.T) {
 
 	if orchestrator.PluginManager == nil {
 		t.Fatal("PluginManager should not be nil")
+	}
+}
+
+// TestNewBuildOrchestrator_RemoteRawHTMLGated verifies that a remote source
+// renders with raw HTML off — even when its own book.yaml turns it on — unless
+// --allow-html is set, while local sources keep their configured behavior.
+func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
+	on := true
+	newCfg := func() *config.BookConfig {
+		return &config.BookConfig{
+			Book:     config.BookMeta{Title: "Test Book"},
+			Style:    config.StyleConfig{Theme: "technical"},
+			Markdown: config.MarkdownConfig{AllowHTML: &on},
+		}
+	}
+	prevRemote, prevAllow := buildSourceIsRemote, allowRemoteHTML
+	defer func() { buildSourceIsRemote, allowRemoteHTML = prevRemote, prevAllow }()
+
+	render := func(t *testing.T, cfg *config.BookConfig) string {
+		t.Helper()
+		orch, err := newBuildOrchestrator(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatalf("newBuildOrchestrator failed: %v", err)
+		}
+		html, _, err := orch.Parser.Parse([]byte("<script>alert(1)</script>\n\ntext\n"))
+		if err != nil {
+			t.Fatalf("Parse failed: %v", err)
+		}
+		return html
+	}
+
+	cases := []struct {
+		name       string
+		remote     bool
+		allow      bool
+		wantScript bool
+	}{
+		{"remote without opt-in omits raw HTML", true, false, false},
+		{"remote with --allow-html renders it", true, true, true},
+		{"local source keeps book.yaml setting", false, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buildSourceIsRemote, allowRemoteHTML = tc.remote, tc.allow
+			cfg := newCfg()
+			if got := strings.Contains(render(t, cfg), "<script>"); got != tc.wantScript {
+				t.Errorf("rendered <script> = %v, want %v", got, tc.wantScript)
+			}
+			if cfg.AllowRawHTML() != tc.wantScript {
+				t.Errorf("cfg.AllowRawHTML() = %v, want %v", cfg.AllowRawHTML(), tc.wantScript)
+			}
+		})
 	}
 }

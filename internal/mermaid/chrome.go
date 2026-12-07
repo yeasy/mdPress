@@ -129,9 +129,12 @@ func (e *chromeEngine) setup(ctx context.Context) error {
 				return chromedp.Void{}, fmt.Errorf("enable network domain: %w", err)
 			}
 			blocked := []*network.BlockPattern{}
-			for _, scheme := range []string{"http", "https", "ws", "wss", "file", "ftp"} {
-				blocked = append(blocked, &network.BlockPattern{URLPattern: scheme + "://*", Block: true})
+			// URLPattern syntax: a bare "http://*" leaves the path at its
+			// default and only matches "/", so port and path are spelled out.
+			for _, scheme := range []string{"http", "https", "ws", "wss", "ftp"} {
+				blocked = append(blocked, &network.BlockPattern{URLPattern: scheme + "://*:*/*", Block: true})
 			}
+			blocked = append(blocked, &network.BlockPattern{URLPattern: "file://*/*", Block: true})
 			if _, err := cdp.Call(ctx, t, network.SetBlockedURLs, network.SetBlockedURLsParams{URLPatterns: blocked}); err != nil {
 				return chromedp.Void{}, fmt.Errorf("block network: %w", err)
 			}

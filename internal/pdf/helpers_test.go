@@ -96,7 +96,7 @@ func TestCJKFontSrcRelativeURL(t *testing.T) {
 
 // TestFontServer tests that the font server starts and serves content
 func TestFontServer(t *testing.T) {
-	srv, err := newFontServer("<html><body>test</body></html>", "", "", false)
+	srv, err := newFontServer("<html><body>test</body></html>", "", "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestFontServer(t *testing.T) {
 
 func TestFontServerServesHTML(t *testing.T) {
 	htmlContent := "<html><body>Hello World</body></html>"
-	srv, err := newFontServer(htmlContent, "", "", false)
+	srv, err := newFontServer(htmlContent, "", "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestFontServerServesFontMIME(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			srv, err := newFontServer("<html></html>", fontPath, "", false)
+			srv, err := newFontServer("<html></html>", fontPath, "", false, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -209,7 +209,7 @@ func TestFontServerServesFontMIME(t *testing.T) {
 }
 
 func TestFontServerCloseIdempotent(t *testing.T) {
-	srv, err := newFontServer("<html></html>", "", "", false)
+	srv, err := newFontServer("<html></html>", "", "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

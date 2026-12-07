@@ -90,6 +90,7 @@ func TestServeCommand_FlagRegistration(t *testing.T) {
 		{"branch", true},
 		{"subdir", true},
 		{"allow-plugins", true},
+		{"allow-html", true},
 		{"allowed-host", true},
 	}
 

@@ -35,6 +35,7 @@ mdpress build [source] [flags]
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
 - `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件。
+- `--allow-html` 渲染远程书稿 Markdown 中的原始 HTML。不加时，远程书稿的原始 HTML 会被省略。
 
 中断构建（Ctrl+C）会在下一个阶段边界停止，并以状态码 130 退出。已经完成的格式会被保留并列出；被中断的构建只写了一部分的文件会被删除。
 
@@ -58,6 +59,7 @@ mdpress serve [source] [flags]
 - `--branch` 选择 GitHub 源的分支；未指定源时会被拒绝。
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
 - `--allow-plugins` 执行远程项目 `book.yaml` 中声明的插件。
+- `--allow-html` 渲染远程项目 Markdown 中的原始 HTML。
 
 ### `init`
 

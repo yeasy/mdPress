@@ -146,7 +146,8 @@ func (c *BookConfig) PlantUMLJarPath() string {
 // repository as book.yaml — so this defaults to true and raw HTML passes
 // through unfiltered, including <script> and <iframe>. A project that renders
 // Markdown it did not write (community contributions, user submissions) should
-// set `markdown.allow_html: false`.
+// set `markdown.allow_html: false`. A remote source has it forced off by the
+// build and serve commands unless the user passes --allow-html.
 func (c *BookConfig) AllowRawHTML() bool {
 	return c.Markdown.AllowHTML == nil || *c.Markdown.AllowHTML
 }

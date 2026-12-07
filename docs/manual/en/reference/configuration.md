@@ -132,6 +132,10 @@ markdown:
   allow_html: false
 ```
 
+A remote source (for example `mdpress build github.com/owner/repo`) is not yours either, so
+`build` and `serve` render it with `allow_html` off whatever its `book.yaml` says. Pass
+`--allow-html` to render its raw HTML when you trust the repository.
+
 ## `plantuml`
 
 Controls how ```plantuml blocks are rendered to SVG at build time (see

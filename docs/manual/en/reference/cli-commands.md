@@ -35,6 +35,7 @@ Key flags:
 - `--plan` lists the resolved artifact paths and exits. For example, `mdpress build --format html,epub,site --output release/manual --plan` shows the filenames and site entry point before export.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins.
+- `--allow-html` renders raw HTML from a remote book's Markdown. Without it, a remote book's raw HTML is omitted.
 
 Interrupting a build (Ctrl+C) stops it at the next stage boundary and exits with status 130. Formats that had already finished are kept and listed; a file the interrupted build had only partly written is removed.
 
@@ -58,6 +59,7 @@ Key flags:
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `--allow-plugins` executes plugins declared by a remote project's `book.yaml`.
+- `--allow-html` renders raw HTML from a remote project's Markdown.
 
 ### `init`
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/glossary"
@@ -21,6 +22,18 @@ import (
 // or serving an untrusted remote repository would otherwise run arbitrary code
 // from that repository's book.yaml.  For local sources plugins always load.
 var allowPlugins bool
+
+// allowRemoteHTML opts in to rendering raw HTML from a remote project's
+// Markdown. It is the --allow-html flag on build and serve. Without it a
+// remote source renders with markdown.allow_html forced off, whatever its own
+// book.yaml says: the repository is not the user's, and its <script>,
+// <iframe> or <object> would otherwise run in the PDF renderer's Chrome and
+// in the preview server's pages.
+var allowRemoteHTML bool
+
+// remoteHTMLWarning keeps the "raw HTML not rendered" notice to one line per
+// process, since serve rebuilds the orchestrator on every change.
+var remoteHTMLWarning sync.Once
 
 // buildSourceIsRemote signals that the currently resolved build/serve source is
 // a remote (e.g. GitHub) repository rather than a local path.  It is set by the
@@ -131,6 +144,8 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 		thm.CodeTheme = cfg.Style.CodeTheme
 	}
 
+	restrictRemoteRawHTML(cfg, logger)
+
 	// Initialize the Markdown parser.
 	parser := markdown.NewParser(markdownParserOptions(cfg, thm.CodeTheme)...)
 
@@ -153,6 +168,20 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 		Logger:        logger,
 		PluginManager: pluginMgr,
 	}, nil
+}
+
+// restrictRemoteRawHTML turns raw HTML off for a remote source unless the
+// user passed --allow-html. It overrides the project's own book.yaml, which
+// is as untrusted as its Markdown.
+func restrictRemoteRawHTML(cfg *config.BookConfig, logger *slog.Logger) {
+	if !buildSourceIsRemote || allowRemoteHTML || cfg == nil || !cfg.AllowRawHTML() {
+		return
+	}
+	off := false
+	cfg.Markdown.AllowHTML = &off
+	remoteHTMLWarning.Do(func() {
+		logger.Warn("Raw HTML in a remote project's Markdown is not rendered; pass --allow-html to trust it.")
+	})
 }
 
 // loadBookPlugins loads the plugins declared in book.yaml. A loading error
