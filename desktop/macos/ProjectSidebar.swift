@@ -150,16 +150,7 @@ struct ProjectSidebar: View {
                 footerLabel(name, switches: false)
             }
             Spacer(minLength: 4)
-            Button(action: Self.openSettings) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .help(words("Settings", "设置"))
-            .accessibilityLabel(words("Settings", "设置"))
+            SettingsButton()
         }
         .padding(.leading, 10)
         .padding(.trailing, 7)
@@ -183,15 +174,6 @@ struct ProjectSidebar: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .help(name)
-    }
-
-    private static func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        if #available(macOS 14, *) {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        } else {
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-        }
     }
 
     @ViewBuilder
@@ -390,4 +372,46 @@ private struct BookContentsView: View {
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// Opens the app's Settings window. From macOS 14 the window opens only
+/// through SwiftUI's own action: the menu's action sent from code does nothing.
+private struct SettingsButton: View {
+    var body: some View {
+        if #available(macOS 14, *) {
+            Opener()
+        } else {
+            gear {
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+            }
+        }
+    }
+
+    @available(macOS 14, *)
+    private struct Opener: View {
+        @Environment(\.openSettings) private var openSettings
+
+        var body: some View {
+            SettingsButton.gear {
+                NSApp.activate(ignoringOtherApps: true)
+                openSettings()
+            }
+        }
+    }
+
+    fileprivate static func gear(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "gearshape")
+                .font(.system(size: 13))
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help(words("Settings", "设置"))
+        .accessibilityLabel(words("Settings", "设置"))
+    }
+
+    private func gear(_ action: @escaping () -> Void) -> some View { Self.gear(action) }
 }
