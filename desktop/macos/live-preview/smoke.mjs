@@ -41,14 +41,19 @@ async function testWebKit() {
     assert.equal(await page.locator(".md-math math").count(), 1);
     assert.equal(await page.evaluate(() => window.executed), undefined);
 
+    // A click elsewhere on the line leaves its marks folded; only the mark
+    // under the caret opens.
     await page.locator(".cm-line").filter({ hasText: "点这里" }).click({ position: { x: 28, y: 12 } });
-    await page.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("**粗体字**"));
+    await page.waitForFunction(() => document.activeElement?.matches(".cm-content"));
+    assert.ok(!(await page.locator(".cm-content").innerText()).includes("**粗体字**"));
     await page.keyboard.type("!");
     const first = await page.evaluate(() => mdpressEditor.snapshot().text);
     assert.notEqual(first, note);
     const edits = await page.evaluate(() => events.findLast(event => event.type === "change").edits);
     assert.equal(edits.reduceRight((text, { location, length, text: insert }) =>
       text.slice(0, location) + insert + text.slice(location + length), note), first);
+    await page.locator(".md-strong").filter({ hasText: "粗体字" }).click();
+    await page.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("**粗体字**"));
 
     await page.locator(".cm-line").filter({ hasText: "重复段落" }).last().click({ position: { x: 22, y: 12 } });
     await page.waitForFunction(() => !document.querySelector(".cm-content").innerText.includes("**粗体字**"));
@@ -363,9 +368,11 @@ async function testPassageClicks(browser) {
   assert.match(await line(), /\[金丝雀策略\]\(/);
   assert.match(await caret(), /\(\.\.\/1$/);
   await pressAt("分水岭");
-  assert.doesNotMatch(await line(), /\[金丝雀策略\]/);
-  assert.match(await line(), /\*\*发布工程师/);
+  assert.doesNotMatch(await line(), /\[金丝雀策略\]|\*\*/);
   assert.match(await caret(), /分$/);
+  await pressAt("交付");
+  assert.match(await line(), /\*\*发布工程师交付的产品是流程与工具\*\*/);
+  assert.match(await caret(), /交$/);
   await page.close();
   console.log("WebKit passage click checks passed.");
 }

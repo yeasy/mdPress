@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- In both the Mac editor and the reader's inline editor, `**`, `*`, `` ` ``, `~~`, links, images and inline math show their Markdown only where the caret is, instead of every mark on the line opening at once; in a long paragraph a click no longer makes the whole paragraph reflow. A caret right after a closing mark still shows it, so you can see which side of it you are typing on. Headings, list markers, tables and code blocks still open for the line or block the caret is in.
 - The Mac app has fewer, shorter keyboard shortcuts. ⌘[ and ⌘] go back and forward (Back first returns from a jump such as a Section Relations link), ⇧⌘[ and ⇧⌘] move between document tabs, and the Book Assistant is ⌘J. Rarely used commands — Import as Markdown, Translate and Ask About Selection, line numbers, and the Bookmarks, Section Relations and Graph panels — no longer have shortcuts; they stay in the menus and toolbar. The shortcut list in Settings showed Quick Open as ⌘P; it is ⇧⌘O.
 
 ## [0.17.17] - 2026-12-07

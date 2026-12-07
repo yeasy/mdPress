@@ -314,15 +314,37 @@ function selectionLines(state) {
   }));
 }
 
+// Inline syntax opens only where the caret is, so a click in a long paragraph
+// shows the one mark being edited instead of every mark in the paragraph.
+const caretSyntax = new Set([...Object.keys(inlineStyles), "Link", "URL", "Autolink", "WikiLink", "Image", "MarkdownMath"]);
+
+// The inline syntax the caret touches; the decorations are rebuilt only when
+// this or the caret's lines change, not on every caret step.
+function caretMarks(state) {
+  if (!state.field(interactionState).focused) return "";
+  const tree = syntaxTree(state);
+  const keys = [];
+  for (const range of state.selection.ranges) {
+    if (!range.empty) keys.push(range.from + "-" + range.to);
+    for (const [position, side] of [[range.from, -1], [range.to, 1]]) {
+      for (let node = tree.resolveInner(position, side); node; node = node.parent) {
+        if (caretSyntax.has(node.name)) keys.push(node.from + ":" + node.to);
+      }
+    }
+  }
+  return keys.join(",");
+}
+
 function presentation(state) {
   const { doc } = state;
   const lines = selectionLines(state);
   const isActive = (from, to) => lines.some(line => from <= line.to && to > line.from);
   const inPassage = state.facet(passage);
+  // Short marks such as ** open when the caret touches them, so a caret just
+  // past the closing mark still shows which side of it the next letter lands.
+  const atMark = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from <= to && range.to >= from);
+  // Links keep their long targets folded while the caret only follows them.
   const atCaret = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from < to && range.to >= from);
-  // Links keep their long targets folded until the caret is inside them;
-  // short marks such as ** open for the whole line the caret is on.
-  const activeInline = inPassage ? atCaret : isActive;
   const softBreaks = state.field(originalBreaks, false) ?? [];
   const decorations = [];
   const hide = (from, to) => {
@@ -392,11 +414,11 @@ function presentation(state) {
         return false;
       }
       if (name === "MarkdownMath") {
-        if (active) return false;
         const formula = mathText(doc, node);
         if (startsLine && endsLine && source(doc, node).startsWith("$$")) {
+          if (active) return false;
           block(from, to, new BlockWidget("formula", source(doc, node), { formula }, ""));
-        } else if (doc.lineAt(from).number === doc.lineAt(to).number) {
+        } else if (!atMark(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
           inline(from, to, new InlineWidget("math", formula, source(doc, node)));
         }
         return false;
@@ -430,7 +452,7 @@ function presentation(state) {
 
       if (inlineStyles[name]) {
         mark(from, to, inlineStyles[name]);
-        if (!isActive(from, to)) {
+        if (!atMark(from, to)) {
           if (node.firstChild) hide(node.firstChild.from, node.firstChild.to);
           if (node.lastChild) hide(node.lastChild.from, node.lastChild.to);
         }
@@ -444,7 +466,7 @@ function presentation(state) {
 
       if (name === "Image") {
         const alt = linkParts(doc, node, references);
-        if (alt && !inPassage && !active && doc.lineAt(from).number === doc.lineAt(to).number) {
+        if (alt && !inPassage && !atMark(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
           inline(from, to, new InlineWidget("image", alt.target, doc.sliceString(alt.from, alt.to) || "Image"));
           return false;
         }
@@ -455,7 +477,7 @@ function presentation(state) {
         const link = linkParts(doc, node, references);
         if (link && link.from < link.to) {
           mark(link.from, link.to, "md-link", { "data-link-target": link.target });
-          if (!activeInline(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
+          if (!atCaret(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
             hide(from, link.from);
             hide(link.to, to);
           }
@@ -468,7 +490,7 @@ function presentation(state) {
           decorations.push(Decoration.line({ class: "md-quote" }).range(doc.lineAt(from).from));
         }
         if (inPassage) {
-          if (!activeInline(from, to)) {
+          if (!atCaret(from, to)) {
             const space = /^[ \t]*/.exec(doc.sliceString(to, doc.lineAt(to).to))[0];
             hide(from, to + space.length);
           }
@@ -494,6 +516,7 @@ const liveDecorations = StateField.define({
     const visibleChange = previous !== current ||
       syntaxTree(transaction.startState) !== syntaxTree(transaction.state);
     const selectionChange = transaction.selection && current.focused && (transaction.state.facet(passage) ||
+      caretMarks(transaction.startState) !== caretMarks(transaction.state) ||
       JSON.stringify(selectionLines(transaction.startState)) !== JSON.stringify(selectionLines(transaction.state)));
     return transaction.docChanged || visibleChange || selectionChange ? presentation(transaction.state) : decorations;
   },
