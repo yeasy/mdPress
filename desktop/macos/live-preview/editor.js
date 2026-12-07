@@ -48,7 +48,17 @@ function selectedText(view) {
 }
 
 function composing(view) {
-  return view.compositionStarted || view.state.field(interactionState).composing;
+  if (view.compositionStarted) return true;
+  if (!view.state.field(interactionState).composing) return false;
+  // WebKit can end a composition without compositionend (focus moves, the
+  // input method is switched). Trust CodeMirror's own state rather than
+  // leave the editor refusing to save or move for good.
+  requestAnimationFrame(() => {
+    if (view.dom.isConnected && !view.compositionStarted && view.state.field(interactionState).composing) {
+      setInteraction(view, { composing: false });
+    }
+  });
+  return false;
 }
 
 function scrollFraction(view) {
@@ -479,6 +489,7 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
   return {
     element: view.contentDOM,
     value: () => view.state.doc.toString(),
+    composing: () => view.compositionStarted,
     focus: () => view.focus(),
     destroy: () => view.destroy(),
   };

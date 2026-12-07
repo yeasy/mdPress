@@ -33,8 +33,23 @@ enum ReaderInlineEditBridge {
                 return button;
             }
 
+            // A flag set on compositionstart can outlive the composition when
+            // WebKit never sends compositionend; the passage editor knows for
+            // certain, so ask it.
+            function isComposing(field) {
+                if (field?.liveComposing) field.composing = field.liveComposing();
+                return !!field?.composing;
+            }
+
             function send(action, field = editor) {
-                if (!field || field.composing) return;
+                if (!field) return;
+                // Cancel discards the draft, so a composition in progress
+                // cannot be lost by it and must never block it.
+                if (action !== "cancel" && isComposing(field)) {
+                    // Done or Save clicked mid-composition runs once it ends.
+                    if (action !== "input") field.deferred = action;
+                    return;
+                }
                 if (action === "done") {
                     if (field.finishing) return;
                     field.finishing = true;
@@ -239,7 +254,7 @@ enum ReaderInlineEditBridge {
             window.__mdpressInlineChoose = (clickedBlock, node, edit, offset, position) => {
                 if (!settings) return false;
                 if (editor) {
-                    if (!editor.composing) {
+                    if (!isComposing(editor)) {
                         nextChoice = { token: editor.token, open: () =>
                             window.__mdpressInlineChoose(clickedBlock, node, edit, offset, position) };
                         if (!editor.switching) {
@@ -323,7 +338,9 @@ enum ReaderInlineEditBridge {
                 const shouldFinish = focus => document.hasFocus() && editor === field && settings.autosave && !field.failed
                     && !wrapper.contains(focus) && !tools.contains(focus);
                 const keyDown = event => {
-                    if (event.isComposing || field.composing || event.keyCode === 229) return false;
+                    if (event.isComposing || event.keyCode === 229) return false;
+                    // A key outside any composition proves an earlier one ended.
+                    field.composing = false;
                     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") send("save", field);
                     else if (event.key === "Escape" && !field.needsReview) send("cancel", field);
                     else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") send("done", field);
@@ -342,6 +359,7 @@ enum ReaderInlineEditBridge {
                 if (live) {
                     field.text = live.element;
                     field.value = live.value;
+                    field.liveComposing = live.composing;
                     field.destroy = live.destroy;
                 } else {
                     const text = document.createElement("textarea");
@@ -379,9 +397,14 @@ enum ReaderInlineEditBridge {
                 });
                 text.addEventListener("compositionend", () => requestAnimationFrame(() => {
                     field.composing = false;
-                    if (editor === field) send(shouldFinish(document.activeElement) ? "done" : "input", field);
+                    const deferred = field.deferred;
+                    field.deferred = null;
+                    if (editor !== field) return;
+                    send(deferred ?? (shouldFinish(document.activeElement) ? "done" : "input"), field);
                 }));
                 text.addEventListener("blur", event => {
+                    // Leaving the field ends any composition in it.
+                    if (!field.liveComposing) field.composing = false;
                     if (event.relatedTarget) {
                         if (shouldFinish(event.relatedTarget)) send("done", field);
                     } else {
@@ -395,7 +418,7 @@ enum ReaderInlineEditBridge {
             };
 
             window.__mdpressInlineSnapshot = () => editor ? {
-                token: editor.token, value: editor.value(), composing: editor.composing
+                token: editor.token, value: editor.value(), composing: isComposing(editor)
             } : null;
 
             window.__mdpressInlineUpdate = (token, message, failed, close, conflict = false, canOverwrite = false, reload = false) => {
