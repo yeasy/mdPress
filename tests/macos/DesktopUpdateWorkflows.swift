@@ -161,7 +161,7 @@ struct DesktopUpdateWorkflows {
         var now = Date(timeIntervalSince1970: 1_000_000)
         let feed = UpdateFeed()
         func openApp() -> DesktopUpdates {
-            DesktopUpdates(installedVersion: installed, defaults: defaults, now: { now },
+            DesktopUpdates(installedVersion: installed, defaults: defaults, now: { now }, currentNoticeLifetime: .milliseconds(200),
                            fetchRelease: { .init(version: try await feed.fetch(), sha256: nil) })
         }
 
@@ -219,6 +219,7 @@ struct DesktopUpdateWorkflows {
         try await waitUntil { feed.requests == 6 }
         feed.finish(.success(installed))
         try await waitUntil { disabled.notice == .current }
+        try await waitUntil { disabled.notice == nil }
         precondition(notices == [.available(newer)], "A pending automatic check published after opt-out")
     }
 

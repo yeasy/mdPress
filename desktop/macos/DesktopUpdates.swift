@@ -168,6 +168,10 @@ final class DesktopUpdates: ObservableObject {
     /// The release the notice names; installing installs exactly this one.
     private var announced: HomebrewDesktopUpdate.Release?
     private var request: Task<Void, Never>?
+    /// How long “up to date” stays after a manual check: it confirms the
+    /// check and needs no answer, so it leaves on its own.
+    private let currentNoticeLifetime: Duration
+    private var currentNoticeExpiry: Task<Void, Never>?
 
     convenience init(bundle: Bundle) {
         guard let installation = HomebrewDesktopInstallation(bundle: bundle) else {
@@ -190,7 +194,7 @@ final class DesktopUpdates: ObservableObject {
     }
 
     init(installedVersion: DesktopUpdateVersion?, installsWithHomebrew: Bool = true, defaults: UserDefaults = .standard,
-         now: @escaping () -> Date = Date.init,
+         now: @escaping () -> Date = Date.init, currentNoticeLifetime: Duration = .seconds(4),
          installUpdate: ((HomebrewDesktopUpdate.Release) async throws -> InstalledDesktopUpdate)? = nil,
          fetchRelease: @escaping () async throws -> HomebrewDesktopUpdate.Release = { try await HomebrewDesktopUpdate.check() }) {
         self.installedVersion = installedVersion
@@ -199,6 +203,7 @@ final class DesktopUpdates: ObservableObject {
         self.now = now
         self.installUpdate = installUpdate
         self.fetchRelease = fetchRelease
+        self.currentNoticeLifetime = currentNoticeLifetime
         automaticallyChecks = defaults.object(forKey: Self.preference) as? Bool ?? true
     }
 
@@ -272,6 +277,15 @@ final class DesktopUpdates: ObservableObject {
         }
     }
 
+    private func expireCurrentNotice() {
+        currentNoticeExpiry?.cancel()
+        currentNoticeExpiry = Task { [weak self, currentNoticeLifetime] in
+            do { try await Task.sleep(for: currentNoticeLifetime) } catch { return }
+            guard let self, notice == .current else { return }
+            notice = nil
+        }
+    }
+
     private func startCheck(installedVersion: DesktopUpdateVersion, at date: Date) {
         // A manual check can show the result of an automatic request already in progress.
         guard request == nil else { return }
@@ -288,6 +302,7 @@ final class DesktopUpdates: ObservableObject {
                 }
             } else if manual {
                 notice = release == nil ? .unavailable : .current
+                if release != nil { expireCurrentNotice() }
             } else if release != nil, case .available = notice {
                 notice = nil
             }
