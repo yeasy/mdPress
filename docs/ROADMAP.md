@@ -76,6 +76,7 @@ v0.17.11 ███████████████████████�
 v0.17.13 █████████████████████████████████████████ released (2026-12-06)
 v0.17.14 █████████████████████████████████████████ released (2026-12-06)
 v0.17.15 █████████████████████████████████████████ released (2026-12-07)
+v0.17.16 █████████████████████████████████████████ released (2026-12-07)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1409,6 +1410,10 @@ Open several of a book's documents in tabs, switch books from the sidebar, and d
 ## v0.17.15 — Reader chrome and printing
 
 The Mac reader gains a path bar with back and forward, a status bar with word counts and backlinks, a properties card for front matter, optional line numbers in the Markdown source, and printing. Rename a chapter from Contents and its file follows. EPUBs carry publisher, ISBN and rights from book.yaml, plugin hooks receive their real payloads, and the Typst PDF takes its margins from the theme.
+
+## v0.17.16 — Safer remote books
+
+A book built from a GitHub source renders without its raw HTML unless you pass `--allow-html`, and its PDF is printed in a tab that cannot reach other hosts. Custom CSS and SVG images can no longer load from other hosts through CSS escapes, and log lines escape terminal control characters. Typing in the Mac editor no longer redraws the whole window, and closing a tab after its save prompt closes the right one.
 
 ## v1.0.0 - Stable Release
 

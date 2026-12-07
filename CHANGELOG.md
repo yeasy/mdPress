@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.17.16] - 2026-12-07
+
 ### Security
 
 - `mdpress build` and `serve` render a remote source (for example `github.com/owner/repo`) with raw HTML off, whatever its own `book.yaml` says, so its `<script>` or `<iframe>` no longer runs in the PDF renderer or the preview. Pass `--allow-html` to render it when you trust the repository.
@@ -23,6 +25,8 @@ All notable changes to this project will be documented in this file. The format 
 - Typing in the macOS Markdown editor no longer re-evaluates the whole window on every key: only the first edit and an undo back to the saved text update the tabs, toolbar and menus, and the word count follows the text by itself. The open knowledge map, sidebar and reader used to redraw with each character.
 - The macOS export sheet stops the previous check when you change format or scope, instead of letting a full build for the old selection run to the end.
 - Closing a macOS tab after answering its save prompt closes that tab even if the project was rescanned while the prompt was open. It could remove the wrong tab, or crash.
+
+---
 
 ## [0.17.15] - 2026-12-07
 
@@ -1768,7 +1772,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.15...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.16...HEAD
+[0.17.16]: https://github.com/yeasy/mdpress/compare/v0.17.15...v0.17.16
 [0.17.15]: https://github.com/yeasy/mdpress/compare/v0.17.14...v0.17.15
 [0.17.14]: https://github.com/yeasy/mdpress/compare/v0.17.13...v0.17.14
 [0.17.13]: https://github.com/yeasy/mdpress/compare/v0.17.11...v0.17.13
