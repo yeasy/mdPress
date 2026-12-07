@@ -55,6 +55,12 @@ final class ReaderActions: ObservableObject {
     let curtain = ReaderCurtain()
     fileprivate weak var navigation: LocalBookReader.Navigation?
     @Published fileprivate(set) var inlineEditStatus = ReaderInlineEditStatus()
+
+    /// Reported on every inline keystroke; publishing an equal status would
+    /// redraw the whole window for nothing.
+    fileprivate func report(_ status: ReaderInlineEditStatus) {
+        if inlineEditStatus != status { inlineEditStatus = status }
+    }
     /// The passage selected in the book. It changes as the page scrolls, so
     /// it publishes on its own object; this object changes only when a
     /// selection appears or goes away.
@@ -924,7 +930,7 @@ struct LocalBookReader: NSViewRepresentable {
             inlineValid = true
             pendingInlineDiskChange = nil
             inlineReloadSource = nil
-            actions?.inlineEditStatus = ReaderInlineEditStatus()
+            actions?.report(ReaderInlineEditStatus())
         }
 
         private func reportInline(issue: String? = nil) {
@@ -941,8 +947,8 @@ struct LocalBookReader: NSViewRepresentable {
                 nil
             }
             let issue = issue ?? diskIssue
-            actions?.inlineEditStatus = ReaderInlineEditStatus(isActive: true, hasPending: pending || !inlineValid,
-                                                              isComposing: inlineComposing, issue: issue)
+            actions?.report(ReaderInlineEditStatus(isActive: true, hasPending: pending || !inlineValid,
+                                                              isComposing: inlineComposing, issue: issue))
             let message = issue ?? (pending ? words("Unsaved", "未保存") : words("Saved", "已保存"))
             updateInlinePage(token: token, message: message, issue: issue != nil, close: false,
                              conflict: conflict, canOverwrite: inlineEdits.comparedDiskRevision != nil, reload: reload)
