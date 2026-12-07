@@ -6,11 +6,6 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-### Changed
-
-- In both the Mac editor and the reader's inline editor, `**`, `*`, `` ` ``, `~~`, links, images and inline math show their Markdown only where the caret is, instead of every mark on the line opening at once; in a long paragraph a click no longer makes the whole paragraph reflow. A caret right after a closing mark still shows it, so you can see which side of it you are typing on. Headings, list markers, tables and code blocks still open for the line or block the caret is in.
-- The Mac app has fewer, shorter keyboard shortcuts. ⌘[ and ⌘] go back and forward (Back first returns from a jump such as a Section Relations link), ⇧⌘[ and ⇧⌘] move between document tabs, and the Book Assistant is ⌘J. Rarely used commands — Import as Markdown, Translate and Ask About Selection, line numbers, and the Bookmarks, Section Relations and Graph panels — no longer have shortcuts; they stay in the menus and toolbar. The shortcut list in Settings showed Quick Open as ⌘P; it is ⇧⌘O.
-
 ## [0.17.17] - 2026-12-07
 
 ### Added
@@ -20,13 +15,15 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
-- In the Mac reader's inline editor, `**`, `*` and other short marks open for the whole line the caret is on, as in the full editor; link targets still open only where you click. Dragging text to a new place no longer leaves the marks shut until the mouse moves.
+- In both the Mac editor and the reader's inline editor, `**`, `*`, `` ` ``, `~~`, links, images and inline math show their Markdown only where the caret is, instead of every mark on the line opening at once; in a long paragraph a click no longer makes the whole paragraph reflow. A caret right after a closing mark still shows it, so you can see which side of it you are typing on. Headings, list markers, tables and code blocks still open for the line or block the caret is in.
+- The Mac app has fewer, shorter keyboard shortcuts. ⌘[ and ⌘] go back and forward (Back first returns from a jump such as a Section Relations link), ⇧⌘[ and ⇧⌘] move between document tabs, and the Book Assistant is ⌘J. Rarely used commands — Import as Markdown, Translate and Ask About Selection, line numbers, and the Bookmarks, Section Relations and Graph panels — no longer have shortcuts; they stay in the menus and toolbar. The shortcut list in Settings showed Quick Open as ⌘P; it is ⇧⌘O.
 - The Mac reader's document tabs are as wide as their titles and drawn as rounded tabs: the open one sits raised on the bar, the others show a soft fill under the pointer, with faint separators between them.
 - Books render about a fifth faster, which shortens the wait for a page to refresh after an inline edit in the Mac reader: fences in a language with no highlighter (such as `mermaid`) no longer make Chroma search every lexer's filename patterns per block, and page descriptions and the search index strip tags with a single scan instead of a regular expression. Output is unchanged.
 - The macOS update notice says it is updating mdPress, without naming Homebrew, and a failed Homebrew update says to quit mdPress before running the command shown.
 
 ### Fixed
 
+- Dragging text to a new place in the Mac reader's inline editor no longer leaves its Markdown marks shut until the mouse moves.
 - In the Mac reader, clicking the blank area after a line of the paragraph you are editing puts the caret at the end of that line, as in any editor, instead of saving and closing the inline editor. Clicking a page margin still finishes the edit.
 - Finishing an inline edit in the Mac reader keeps the new words on screen until the page is rendered again, instead of flashing the old paragraph first.
 - A portable HTML book reopened or reloaded keeps its contents sidebar where the reader left it; the first pass of the scroll spy used to scroll it back to the first chapter's link.
