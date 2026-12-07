@@ -819,6 +819,7 @@ private final class Workspace: ObservableObject {
     }
 
     private func openIndexedChapter(_ position: ReadingPosition) {
+        leaveProjectHome()
         let preview = self.preview
         guard preview != nil || hasBookView else { return }
         if showsKnowledgeMap, !showsFileDocument, preview != nil, !previewNeedsRefresh {
@@ -2485,6 +2486,7 @@ private final class Workspace: ObservableObject {
 
     func openSidebarChapter(_ position: ReadingPosition) {
         guard canSwitchProjectViews else { return }
+        leaveProjectHome()
         openIndexedChapter(position)
     }
 
@@ -2499,9 +2501,37 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    /// The book's own page, shown once its last document tab is closed.
+    @Published private(set) var showsProjectHome = false
+
+    var canCloseLastPage: Bool { folder != nil && !isUsingSample && untitledMarkdown == nil }
+
+    /// Closes the last document tab. The book stays open, with its home page
+    /// in place of the document, rather than the window going away.
+    func closeLastPage() {
+        guard canCloseLastPage, canSwitchProjectViews else { return }
+        Task { [weak self] in
+            guard let self, await readerActions.finishInlineEditing(), await saveCurrentPosition(),
+                  canCloseLastPage else { return }
+            showsKnowledgeMap = false
+            pageTabs.closeAll()
+            showsProjectHome = true
+        }
+    }
+
+    /// Anything that opens a document brings it back in place of the home page.
+    private func leaveProjectHome() {
+        if showsProjectHome { showsProjectHome = false }
+    }
+
+    /// Opens a document closed earlier, from the book's home page.
+    func reopenPage(_ page: ReaderPage) {
+        openPage(pageTabs.reopen(page))
+    }
+
     /// The document this book shows, for its tab above the reader.
     var currentPage: ReaderPage? {
-        guard !showsKnowledgeMap, !isUsingSample, untitledMarkdown == nil else { return nil }
+        guard !showsProjectHome, !showsKnowledgeMap, !isUsingSample, untitledMarkdown == nil else { return nil }
         if showsFileDocument {
             guard let folder, let item = folder.selected, item.kind != .folder else { return nil }
             let path = item.relativePath
@@ -2584,6 +2614,7 @@ private final class Workspace: ObservableObject {
                                    heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
                                    sourceMode: Bool? = nil, editTarget: ReaderEditTarget? = nil,
                                    refreshBookAfterOpen: Bool = false) {
+        leaveProjectHome()
         isChangingProjectView = true
         Task {
             defer { isChangingProjectView = false }
@@ -2620,6 +2651,7 @@ private final class Workspace: ObservableObject {
     private func openWorkspaceFile(_ item: FolderProjectItem, hit: FolderSearchHit? = nil, editing: Bool = false,
                                    sourceMode: Bool? = nil, refreshBookAfterOpen: Bool = false) {
         guard let folder else { return }
+        leaveProjectHome()
         if showsFileDocument {
             guard folder.openFile(item, hit: hit, editing: editing, sourceMode: sourceMode) else { return }
             cancelBookPreparation()
@@ -2636,6 +2668,7 @@ private final class Workspace: ObservableObject {
 
     func openProjectFile(_ item: FolderProjectItem, hit: FolderSearchHit? = nil) {
         guard canSwitchProjectViews else { return }
+        leaveProjectHome()
         if hit == nil, folder?.isChapterDirty(item.id) != true, let position = bookChapters[item.relativePath] {
             if projectView == .files, folder?.selected?.id == item.id { return }
             if !canUseReader || readingSource != item.relativePath {
@@ -2656,6 +2689,7 @@ private final class Workspace: ObservableObject {
 
     func showProjectBook() {
         guard canShowProjectBook else { return }
+        leaveProjectHome()
         if !showsFileDocument {
             showsKnowledgeMap = false
             return
@@ -2879,6 +2913,7 @@ private final class Workspace: ObservableObject {
     }
 
     private func clearWorkspace(keepLocalShare: Bool = false) {
+        showsProjectHome = false
         if !keepLocalShare { localBookShare.clear() }
         untitledMarkdown = nil
         cancelBookPreparation()
@@ -4125,7 +4160,8 @@ private struct WorkspaceView: View {
         VStack(spacing: 0) {
             if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
                 ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage,
-                                 newFile: { workspace.openDraftInTab?() })
+                                 newFile: { workspace.openDraftInTab?() },
+                                 closeLast: closeLastPage)
                 if let page = workspace.currentPage {
                     ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
                                   back: workspace.goBackInPages, forward: workspace.goForwardInPages)
@@ -4330,7 +4366,13 @@ private struct WorkspaceView: View {
                 .overlay(alignment: .bottom) {
                     bookmarkFeedbackView.animation(.easeOut(duration: 0.18), value: workspace.bookmarkFeedback?.message)
                 }
-                .workspaceTab(selected: !workspace.showsKnowledgeMap)
+                .workspaceTab(selected: !workspace.showsKnowledgeMap && !showsProjectHome)
+            // The document stays mounted under the home page, so reopening it
+            // returns to the same place without loading the book again.
+            if showsProjectHome {
+                projectHome
+                    .workspaceTab(selected: !workspace.showsKnowledgeMap)
+            }
             if workspace.hasOpenedKnowledgeMap {
                 AIModelReader(assistant: workspace.bookAssistant) { model in
                     KnowledgeMapView(bookTitle: workspace.manuscriptName, state: workspace.knowledgeMapState,
@@ -4346,6 +4388,32 @@ private struct WorkspaceView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var projectHome: some View {
+        let contents: BookContents? = workspace.bookContents
+        let bookTitle: String = contents?.title ?? ""
+        let title: String = bookTitle.isEmpty ? workspace.manuscriptName : bookTitle
+        let parts: [String] = [contents?.subtitle ?? "", contents?.author ?? ""].filter { !$0.isEmpty }
+        let workspace = self.workspace
+        let quickOpen: (() -> Void)? = workspace.canShowQuickOpen ? { workspace.showQuickOpen() } : nil
+        let showGraph: (() -> Void)? = workspace.canShowKnowledgeMap ? { workspace.showKnowledgeMap() } : nil
+        return ProjectHomeView(
+            title: title, byline: parts.isEmpty ? nil : parts.joined(separator: " · "),
+            recentlyClosed: workspace.pageTabs.recentlyClosed, chapters: contents?.chapters ?? [],
+            reopen: { workspace.reopenPage($0) }, openChapter: { workspace.openSidebarChapter($0) },
+            quickOpen: quickOpen, showGraph: showGraph,
+            showContents: { workspace.toggleBookContents() },
+            newDraft: workspace.openDraftInTab)
+    }
+
+    private var closeLastPage: (() -> Void)? {
+        let workspace = self.workspace
+        return workspace.canCloseLastPage ? { workspace.closeLastPage() } : nil
+    }
+
+    private var showsProjectHome: Bool {
+        workspace.showsProjectHome && workspace.untitledMarkdown == nil && workspace.folder != nil
     }
 
     @ViewBuilder

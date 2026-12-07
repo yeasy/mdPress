@@ -47,6 +47,9 @@ final class ReaderPageTabs: ObservableObject {
 
     var canReopenClosed: Bool { !closed.isEmpty }
 
+    /// The documents closed most recently, newest first.
+    var recentlyClosed: [ReaderPage] { Array(closed.reversed().prefix(5)) }
+
     /// Records the document the book now shows.
     func show(_ page: ReaderPage, in project: URL?) {
         if project != self.project {
@@ -104,6 +107,22 @@ final class ReaderPageTabs: ObservableObject {
         return pages[min(index, pages.count - 1)]
     }
 
+    /// Closes every tab, leaving the book open with no document on screen.
+    func closeAll() {
+        pages.forEach(remember)
+        pages = []
+        activeID = nil
+    }
+
+    /// Opens a document again from the list of closed ones, in a tab of its own.
+    func reopen(_ page: ReaderPage) -> ReaderPage {
+        closed.removeAll { $0.id == page.id }
+        var page = page
+        page.isPreview = false
+        pendingKeep = page.id
+        return page
+    }
+
     /// Closes every tab but this one and returns it when it is not the one on screen.
     func closeOthers(than id: String) -> ReaderPage? {
         guard let page = pages.first(where: { $0.id == id }) else { return nil }
@@ -159,6 +178,8 @@ struct ReaderPageTabBar: View {
     let open: (ReaderPage) -> Void
     /// Opens an untitled draft, from a double click on the bar’s empty space.
     var newFile: (() -> Void)? = nil
+    /// Closes the last tab, leaving the book open beside an empty page.
+    var closeLast: (() -> Void)? = nil
     @AppStorage(ReaderPageTabs.previewPreference) private var opensPreviewTabs = true
     @State private var hovered: String?
 
@@ -219,7 +240,7 @@ struct ReaderPageTabBar: View {
 
     private func tab(_ page: ReaderPage) -> some View {
         let active = page.id == tabs.activeID
-        let showsClose = active || hovered == page.id
+        let showsClose = (tabs.pages.count > 1 || closeLast != nil) && (active || hovered == page.id)
         return HStack(spacing: 4) {
             Text(page.title)
                 .font(.callout.weight(active ? .medium : .regular))
@@ -267,13 +288,13 @@ struct ReaderPageTabBar: View {
         .accessibilityAction(named: words("Close", "关闭")) { close(page) }
     }
 
-    /// Closes a tab. The last one takes its document with it, as ⌘W does,
-    /// so the window's own check for unsaved changes still asks first.
+    /// Closes a tab. The last one leaves the book open, as an editor leaves
+    /// its folder open, and the window stays.
     private func close(_ page: ReaderPage) {
         if tabs.pages.count > 1 {
             if let next = tabs.close(page.id) { open(next) }
         } else {
-            (NSApp.keyWindow ?? NSApp.mainWindow)?.performClose(nil)
+            closeLast?()
         }
     }
 
@@ -283,6 +304,7 @@ struct ReaderPageTabBar: View {
             Button(words("Keep Open", "保持打开")) { tabs.keep(page.id) }
         }
         Button(words("Close Tab", "关闭标签")) { close(page) }
+            .disabled(tabs.pages.count < 2 && closeLast == nil)
         Button(words("Close Other Tabs", "关闭其他标签")) { if let next = tabs.closeOthers(than: page.id) { open(next) } }
             .disabled(tabs.pages.count < 2)
         Button(words("Close Tabs to the Right", "关闭右侧标签")) { if let next = tabs.closeTabs(after: page.id) { open(next) } }
