@@ -4719,9 +4719,20 @@ private struct DesktopUpdateBanner: View {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                     Text(words("Updating mdPress…", "正在更新 mdPress…"))
                 case .installFailed:
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(words("Couldn’t update mdPress. Quit mdPress, then run this command in Terminal:", "未能更新 mdPress。请退出 mdPress，然后在终端运行这条命令："))
-                        DesktopUpdateCommandRow()
+                    if updates.installsWithHomebrew {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(words("Couldn’t update mdPress. Quit mdPress, then run this command in Terminal:", "未能更新 mdPress。请退出 mdPress，然后在终端运行这条命令："))
+                            DesktopUpdateCommandRow()
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(words("Couldn’t update mdPress.", "未能更新 mdPress。"))
+                            Text(words("Try again, or download the new Mac ZIP and replace this copy of mdPress with it.",
+                                       "请重试，或下载新的 Mac ZIP，用它替换当前的 mdPress。"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button(words("Download…", "下载…")) { NSWorkspace.shared.open(DesktopUpdates.releasesURL) }
                     }
                     Button(words("Retry", "重试"), action: install)
                 case .ready where updates.isRestarting, .restartFailed where updates.isRestarting:

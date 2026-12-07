@@ -8,7 +8,7 @@ brew install --cask yeasy/tap/mdpress-desktop
 
 Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal.
 
-Choose **mdPress → Check for Updates…**: a Homebrew installation offers **Update and Restart**, and a copy from the ZIP offers **Download…**. [Update instructions](../../docs/manual/en/getting-started/installation.md#update-the-desktop-app) · [更新说明](../../docs/manual/zh/getting-started/installation.md#更新桌面版)
+Choose **mdPress → Check for Updates…**: **Update and Restart** installs the new version, through Homebrew for a Homebrew installation and straight from the GitHub release for a copy from the ZIP. [Update instructions](../../docs/manual/en/getting-started/installation.md#update-the-desktop-app) · [更新说明](../../docs/manual/zh/getting-started/installation.md#更新桌面版)
 
 ## Open, edit, and export a book
 

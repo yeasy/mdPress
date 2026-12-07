@@ -12,10 +12,11 @@ struct DesktopUpdateWorkflows {
         try await verifyInstallationAndRestart()
         try await verifyHomebrewUpgrade()
         try verifyReleaseZIPCopy()
+        try await verifyReleaseUpgrade()
     }
 
-    // A copy installed from the release ZIP used to have no update check at
-    // all; it now checks like a Homebrew copy and is pointed at the download.
+    // A copy installed from the release ZIP checks like a Homebrew copy and,
+    // where it can write, installs the update itself.
     @MainActor
     private static func verifyReleaseZIPCopy() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -23,14 +24,15 @@ struct DesktopUpdateWorkflows {
         func bundle(named name: String, version: String) throws -> Bundle {
             let contents = root.appendingPathComponent(name).appendingPathComponent("Contents", isDirectory: true)
             try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-            let plist: [String: Any] = ["CFBundleIdentifier": "test.\(UUID().uuidString)", "CFBundleShortVersionString": version]
+            let plist: [String: Any] = ["CFBundleIdentifier": "test.\(UUID().uuidString)", "CFBundleShortVersionString": version,
+                                        "CFBundleExecutable": "MDPress"]
             try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
                 .write(to: contents.appendingPathComponent("Info.plist"))
             return Bundle(url: root.appendingPathComponent(name))!
         }
         let release = DesktopUpdates(bundle: try bundle(named: "mdPress.app", version: "0.17.14"))
-        precondition(release.installedVersion?.description == "0.17.14" && !release.installsWithHomebrew && !release.canInstallUpdates,
-                     "A release ZIP copy should check for updates without offering a Homebrew install")
+        precondition(release.installedVersion?.description == "0.17.14" && !release.installsWithHomebrew && release.canInstallUpdates,
+                     "A writable release ZIP copy should check for updates and install them itself")
         let development = DesktopUpdates(bundle: try bundle(named: "Dev.app", version: "0.17.14-dev"))
         precondition(development.installedVersion == nil,
                      "A development build should not check for updates")
@@ -41,6 +43,17 @@ struct DesktopUpdateWorkflows {
         let available = try HomebrewDesktopUpdate.parseCask(cask("0.10.0"))
         precondition(installed < available && available.description == "0.10.0")
 
+        let digest = String(repeating: "0123456789abcdef", count: 4)
+        let release = try HomebrewDesktopUpdate.parseRelease(cask("0.10.0", sha256: digest))
+        precondition(release == HomebrewDesktopUpdate.Release(version: available, sha256: digest))
+        for invalid in [cask("0.10.0"), cask("0.10.0", sha256: digest.uppercased()), cask("0.10.0", sha256: String(digest.dropLast())),
+                        cask("0.10.0", sha256: ":no_check")] {
+            do {
+                _ = try HomebrewDesktopUpdate.parseRelease(invalid)
+                preconditionFailure("A Cask without a usable SHA-256 was accepted for installing")
+            } catch {}
+        }
+
         for invalid in [cask("0.10.0-rc.1"), cask("../0.9.9"), Data("version :latest".utf8),
                         Data("<html>Not Found</html>".utf8)] {
             do {
@@ -50,10 +63,11 @@ struct DesktopUpdateWorkflows {
         }
     }
 
-    private static func cask(_ version: String) -> Data {
+    private static func cask(_ version: String, sha256: String? = nil) -> Data {
         Data("""
         cask "mdpress-desktop" do
           version "\(version)"
+          \(sha256.map { #"sha256 "\#($0)""# } ?? "")
           url "https://github.com/yeasy/mdPress/releases/download/v#{version}/mdPress-macOS-#{version}.zip"
         end
         """.utf8)
@@ -83,7 +97,7 @@ struct DesktopUpdateWorkflows {
         let upgrade = UpgradeFeed()
         let updates = DesktopUpdates(installedVersion: DesktopUpdateVersion("1.0.0"), defaults: defaults,
                                      installUpdate: upgrade.install, fetchVersion: { available })
-        let installed = HomebrewDesktopInstallation.Update(version: DesktopUpdateVersion("1.2.0")!,
+        let installed = InstalledDesktopUpdate(version: DesktopUpdateVersion("1.2.0")!,
                                                            bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"))
         var quits = 0
         var scheduled: [URL] = []
@@ -240,15 +254,15 @@ private final class UpdateFeed {
 @MainActor
 private final class UpgradeFeed {
     private(set) var requests: [DesktopUpdateVersion] = []
-    private var pending: CheckedContinuation<HomebrewDesktopInstallation.Update, Error>?
+    private var pending: CheckedContinuation<InstalledDesktopUpdate, Error>?
 
-    func install(_ version: DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update {
+    func install(_ version: DesktopUpdateVersion) async throws -> InstalledDesktopUpdate {
         precondition(pending == nil, "Installations overlapped")
         requests.append(version)
         return try await withCheckedThrowingContinuation { pending = $0 }
     }
 
-    func finish(_ result: Result<HomebrewDesktopInstallation.Update, Error>) {
+    func finish(_ result: Result<InstalledDesktopUpdate, Error>) {
         let request = pending!
         pending = nil
         request.resume(with: result)

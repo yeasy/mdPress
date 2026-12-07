@@ -2,10 +2,7 @@ import Foundation
 import OSLog
 
 struct HomebrewDesktopInstallation {
-    struct Update: Equatable {
-        let version: DesktopUpdateVersion
-        let bundleURL: URL
-    }
+    typealias Update = InstalledDesktopUpdate
 
     enum UpgradeError: Error {
         case couldNotStart
@@ -72,19 +69,10 @@ struct HomebrewDesktopInstallation {
         guard let update = Self.registeredCask(in: prefix), update.version > installedVersion, update.version >= minimum,
               update.bundleURL.path == runningBundleURL.path else { return nil }
 
-        // The Cask replaces the app at the same path. Bundle can still cache the old Info.plist.
-        let contents = update.bundleURL.appendingPathComponent("Contents", isDirectory: true)
-        guard let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
-              let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
-              info["CFBundleIdentifier"] as? String == bundleIdentifier,
-              let value = info["CFBundleShortVersionString"] as? String, DesktopUpdateVersion(value) == update.version,
-              let executableName = info["CFBundleExecutable"] as? String, !executableName.isEmpty,
-              !executableName.contains("/"), executableName != ".", executableName != ".." else { return nil }
-        let executables = contents.appendingPathComponent("MacOS", isDirectory: true)
-        let executable = executables.appendingPathComponent(executableName).resolvingSymlinksInPath()
-        guard executable.deletingLastPathComponent().path == executables.path,
-              FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
-
+        // The Cask replaces the app at the same path.
+        guard InstalledDesktopUpdate.isApp(at: update.bundleURL, identifier: bundleIdentifier, version: update.version) else {
+            return nil
+        }
         return update
     }
 

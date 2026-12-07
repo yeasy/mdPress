@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- A Mac app installed from the release ZIP updates itself: **Update and Restart** downloads the new release from GitHub, checks it against the SHA-256 that both the release's `checksums.txt` and the Homebrew tap publish, swaps it in place of the running app and reopens it. Homebrew is not needed, and macOS does not ask to approve the new version. A copy that cannot replace itself, such as one in a folder your account cannot write or one opened straight from Downloads, still offers **Download…**.
+
+### Changed
+
+- The macOS update notice says it is updating mdPress, without naming Homebrew, and a failed Homebrew update says to quit mdPress before running the command shown.
+
 ## [0.17.16] - 2026-12-07
 
 ### Security

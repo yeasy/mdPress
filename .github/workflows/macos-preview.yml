@@ -218,8 +218,8 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/OpenRouterWorkflows.swift" -o "$RUNNER_TEMP/openrouter-workflows"
           "$RUNNER_TEMP/openrouter-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopUpdates,HomebrewDesktopInstallation,DesktopUpdateRelaunch}.swift \
-            "$GITHUB_WORKSPACE/tests/macos/"{DesktopUpdateWorkflows,HomebrewDesktopUpgradeTests,DesktopUpdateRelaunchTests}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{DesktopUpdates,HomebrewDesktopInstallation,ReleaseDesktopInstallation,DesktopUpdateRelaunch}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/"{DesktopUpdateWorkflows,HomebrewDesktopUpgradeTests,ReleaseDesktopUpgradeTests,DesktopUpdateRelaunchTests}.swift \
             -o "$RUNNER_TEMP/desktop-update-workflows"
           "$RUNNER_TEMP/desktop-update-workflows"
 

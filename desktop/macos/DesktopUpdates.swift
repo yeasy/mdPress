@@ -24,15 +24,69 @@ struct DesktopUpdateVersion: Comparable, CustomStringConvertible {
     }
 }
 
+/// An update installed in place of the running app, ready to reopen.
+struct InstalledDesktopUpdate: Equatable {
+    let version: DesktopUpdateVersion
+    let bundleURL: URL
+
+    /// Whether the app at `bundleURL` is mdPress `version`, read from disk:
+    /// Bundle can cache the Info.plist of an app replaced at the same path.
+    static func isApp(at bundleURL: URL, identifier: String, version: DesktopUpdateVersion) -> Bool {
+        let contents = bundleURL.resolvingSymlinksInPath().appendingPathComponent("Contents", isDirectory: true)
+        guard let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
+              let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == identifier,
+              let value = info["CFBundleShortVersionString"] as? String, DesktopUpdateVersion(value) == version,
+              let executableName = info["CFBundleExecutable"] as? String, !executableName.isEmpty,
+              !executableName.contains("/"), executableName != ".", executableName != ".." else { return false }
+        let executables = contents.appendingPathComponent("MacOS", isDirectory: true)
+        let executable = executables.appendingPathComponent(executableName).resolvingSymlinksInPath()
+        return executable.deletingLastPathComponent().path == executables.path
+            && FileManager.default.isExecutableFile(atPath: executable.path)
+    }
+}
+
 enum HomebrewDesktopUpdate {
+    /// The newest stable desktop release, as the tap's Cask publishes it.
+    struct Release: Equatable {
+        let version: DesktopUpdateVersion
+        /// SHA-256 of the release ZIP, lowercase hex.
+        let sha256: String
+    }
+
     static let command = "brew update && brew upgrade --cask yeasy/tap/mdpress-desktop"
     private static let caskURL = URL(string: "https://raw.githubusercontent.com/yeasy/homebrew-tap/HEAD/Casks/mdpress-desktop.rb")!
 
     static func check(session: URLSession = .shared) async throws -> DesktopUpdateVersion {
+        try parseCask(await cask(session: session))
+    }
+
+    static func latestRelease(session: URLSession = .shared) async throws -> Release {
+        try parseRelease(await cask(session: session))
+    }
+
+    private static func cask(session: URLSession) async throws -> Data {
         let request = URLRequest(url: caskURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try parseCask(data)
+        return data
+    }
+
+    static func parseRelease(_ data: Data) throws -> Release {
+        let version = try parseCask(data)
+        let prefix = #"sha256 ""#
+        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            let declaration = line.trimmingCharacters(in: .whitespaces)
+            guard declaration.hasPrefix(prefix) else { continue }
+            let digest = String(declaration.dropFirst(prefix.count).dropLast())
+            guard declaration.last == "\"", isSHA256(digest) else { break }
+            return Release(version: version, sha256: digest)
+        }
+        throw URLError(.cannotParseResponse)
+    }
+
+    static func isSHA256(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     static func parseCask(_ data: Data) throws -> DesktopUpdateVersion {
@@ -73,11 +127,11 @@ final class DesktopUpdates: ObservableObject {
     enum Notice: Equatable {
         case checking, current, available(DesktopUpdateVersion), unavailable
         case installing, installFailed(DesktopUpdateVersion)
-        case ready(HomebrewDesktopInstallation.Update), restartFailed(HomebrewDesktopInstallation.Update)
+        case ready(InstalledDesktopUpdate), restartFailed(InstalledDesktopUpdate)
 
         var holdsInstallation: Bool { self == .installing || installedUpdate != nil }
 
-        var installedUpdate: HomebrewDesktopInstallation.Update? {
+        var installedUpdate: InstalledDesktopUpdate? {
             switch self {
             case let .ready(update), let .restartFailed(update): update
             default: nil
@@ -95,7 +149,7 @@ final class DesktopUpdates: ObservableObject {
 
     let installedVersion: DesktopUpdateVersion?
     /// False for a copy installed from the release ZIP: it learns of updates
-    /// the same way, but is updated by downloading the new release.
+    /// the same way, but installs the new release ZIP itself.
     let installsWithHomebrew: Bool
     var canInstallUpdates: Bool { installUpdate != nil }
     @Published private(set) var notice: Notice?
@@ -115,22 +169,24 @@ final class DesktopUpdates: ObservableObject {
     private let defaults: UserDefaults
     private let now: () -> Date
     private let fetchVersion: () async throws -> DesktopUpdateVersion
-    private let installUpdate: ((DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update)?
+    private let installUpdate: ((DesktopUpdateVersion) async throws -> InstalledDesktopUpdate)?
     private var request: Task<Void, Never>?
 
     convenience init(bundle: Bundle) {
         guard let installation = HomebrewDesktopInstallation(bundle: bundle) else {
-            // A copy from the release ZIP checks for updates too. A build
-            // whose version is not a release (x.y.z) is a development copy
-            // and does not.
-            self.init(installedVersion: Self.releaseVersion(of: bundle), installsWithHomebrew: false)
+            // A copy from the release ZIP checks for updates too, and replaces
+            // itself when it can write where it is installed. A build whose
+            // version is not a release (x.y.z) is a development copy and does not.
+            let release = ReleaseDesktopInstallation(bundle: bundle)
+            self.init(installedVersion: Self.releaseVersion(of: bundle), installsWithHomebrew: false,
+                      installUpdate: release.map { release in { minimum in try await release.upgrade(toAtLeast: minimum) } })
             return
         }
         self.init(installedVersion: installation.installedVersion, installUpdate: installation.canUpgrade
             ? { minimum in try await installation.upgrade(toAtLeast: minimum) } : nil)
     }
 
-    static func releaseVersion(of bundle: Bundle) -> DesktopUpdateVersion? {
+    nonisolated static func releaseVersion(of bundle: Bundle) -> DesktopUpdateVersion? {
         guard bundle.bundleURL.pathExtension == "app",
               let value = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
         return DesktopUpdateVersion(value)
@@ -138,7 +194,7 @@ final class DesktopUpdates: ObservableObject {
 
     init(installedVersion: DesktopUpdateVersion?, installsWithHomebrew: Bool = true, defaults: UserDefaults = .standard,
          now: @escaping () -> Date = Date.init,
-         installUpdate: ((DesktopUpdateVersion) async throws -> HomebrewDesktopInstallation.Update)? = nil,
+         installUpdate: ((DesktopUpdateVersion) async throws -> InstalledDesktopUpdate)? = nil,
          fetchVersion: @escaping () async throws -> DesktopUpdateVersion = { try await HomebrewDesktopUpdate.check() }) {
         self.installedVersion = installedVersion
         self.installsWithHomebrew = installsWithHomebrew
@@ -191,7 +247,7 @@ final class DesktopUpdates: ObservableObject {
                 self?.notice = .ready(update)
                 self?.restart(quit)
             } catch {
-                Self.logger.error("Homebrew update failed: \(error.localizedDescription, privacy: .private)")
+                Self.logger.error("Desktop update failed: \(error.localizedDescription, privacy: .private)")
                 self?.notice = .installFailed(version)
             }
         }
