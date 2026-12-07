@@ -458,14 +458,60 @@ function open(text, options = {}) {
   return true;
 }
 
-function createPassageEditor(parent, markdownSource, { caret, label, compactSoftBreaks, onChange, onKeyDown }) {
+// Finds text the reader selected in the page among the editor's visible
+// text, every mark folded, and returns its source range. Whitespace is
+// ignored: the page and the editor break lines differently.
+function visibleRange(view, text, near) {
+  const wanted = text.replace(/\s+/g, "");
+  if (!wanted) return null;
+  const places = [];
+  let visible = "";
+  const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (let index = 0; index < node.data.length; index++) {
+      if (/\s/.test(node.data[index])) continue;
+      places.push([node, index]);
+      visible += node.data[index];
+    }
+  }
+  let best = -1;
+  for (let index = visible.indexOf(wanted); index >= 0; index = visible.indexOf(wanted, index + 1)) {
+    if (best < 0 || Math.abs(index - near) < Math.abs(best - near)) best = index;
+  }
+  if (best < 0) return null;
+  const [first, start] = places[best];
+  const [last, end] = places[best + wanted.length - 1];
+  let from = view.posAtDOM(first, start);
+  let to = view.posAtDOM(last, end + 1);
+  // A styled span selected whole goes with its marks, so none is left behind.
+  for (let grown = true; grown;) {
+    grown = false;
+    syntaxTree(view.state).iterate({
+      from, to,
+      enter(node) {
+        if (!/^(?:Emphasis|StrongEmphasis|Strikethrough|InlineCode)$/.test(node.name)) return;
+        const open = node.node.firstChild;
+        const close = node.node.lastChild;
+        if (!open || !close || open === close || (node.from >= from && node.to <= to)) return;
+        if (open.to >= from && close.from <= to) {
+          from = Math.min(from, node.from);
+          to = Math.max(to, node.to);
+          grown = true;
+        }
+      },
+    });
+  }
+  return { anchor: from, head: to };
+}
+
+function createPassageEditor(parent, markdownSource, { caret, select, label, compactSoftBreaks, onChange, onKeyDown }) {
   const editable = new Compartment();
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
       selection: { anchor: caret },
       extensions: [
-        interactionState.init(() => ({ focused: true, dragging: false, composing: false })),
+        interactionState.init(() => ({ focused: !select, dragging: false, composing: false })),
         history(),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         passagePresentation(compactSoftBreaks),
@@ -506,6 +552,10 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
     }),
     parent,
   });
+  if (select) {
+    const range = visibleRange(view, select.text ?? "", select.near ?? 0);
+    view.dispatch({ ...(range && range.anchor < range.head ? { selection: range } : {}), effects: interaction.of({ focused: true }) });
+  }
   const pointer = new AbortController();
   watchPointerRelease(() => {
     if (view.dom.isConnected && view.state.field(interactionState).dragging) {

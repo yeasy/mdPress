@@ -649,7 +649,7 @@ struct LocalBookReader: NSViewRepresentable {
             if let data = body["inlineRequest"] as? [String: Any] {
                 guard !view.isLoading, let request = ReaderInlineEditRequest(data),
                       let fallback = (body["inlineFallback"] as? [String: Any]).flatMap(ReaderEditTarget.init) else { return }
-                beginInline(request, fallback: fallback, in: view)
+                beginInline(request, fallback: fallback, typing: data["typing"] as? Bool == true, in: view)
             } else if let data = body["inlineEvent"] as? [String: Any] {
                 guard !view.isLoading else { return }
                 handleInline(data)
@@ -738,7 +738,7 @@ struct LocalBookReader: NSViewRepresentable {
             return commitInline(automatic: inlineEdits.autosaveEnabled) && closeInline(keepingDraft: false)
         }
 
-        private func beginInline(_ request: ReaderInlineEditRequest, fallback: ReaderEditTarget, in view: WKWebView) {
+        private func beginInline(_ request: ReaderInlineEditRequest, fallback: ReaderEditTarget, typing: Bool, in view: WKWebView) {
             guard let inlineEdits, inlineEdits.token == nil else { return }
             do {
                 let value = try inlineEdits.begin(request)
@@ -750,8 +750,11 @@ struct LocalBookReader: NSViewRepresentable {
                                          arguments: ["token": request.token, "value": value, "caret": caret as Any? ?? NSNull()],
                                          in: nil, in: ReaderPositionBridge.world) { [weak self] result in
                     guard let self, inlineEdits.token == request.token else { return }
-                    if (try? result.get()) as? Bool == true { reportInline() }
-                    else { _ = closeInline(keepingDraft: false) }
+                    if (try? result.get()) as? Bool == true {
+                        reportInline()
+                        // The key typed over the selection now lands in the editor.
+                        if typing { (view as? FileDropWebView)?.replayLastKey() }
+                    } else { _ = closeInline(keepingDraft: false) }
                 }
             } catch {
                 view.callAsyncJavaScript("window.__mdpressInlineUnavailable?.(token, message)",

@@ -53,7 +53,23 @@ final class FileDropWebView: WKWebView {
     /// Lets the page receive files mdPress can't open, such as images
     /// dropped in the Markdown editor. Readers ignore them.
     var passesOtherFiles = false
+    /// The key last pressed in the page, which the reader hands to an inline
+    /// editor opened by it so that typing over a selection replaces it.
+    private(set) var lastKeyDown: NSEvent?
     private var dropSequence: Int?
+
+    override func keyDown(with event: NSEvent) {
+        lastKeyDown = event
+        super.keyDown(with: event)
+    }
+
+    /// Sends the last key again, once the page has moved focus to where it belongs.
+    func replayLastKey(within seconds: TimeInterval = 2) {
+        guard let event = lastKeyDown, ProcessInfo.processInfo.systemUptime - event.timestamp < seconds else { return }
+        lastKeyDown = nil
+        window?.makeFirstResponder(self)
+        keyDown(with: event)
+    }
     private var dropOperation: NSDragOperation?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

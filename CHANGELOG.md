@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file. The format 
 - In the Mac reader, clicking the blank area after a line of the paragraph you are editing puts the caret at the end of that line, as in any editor, instead of saving and closing the inline editor. Clicking a page margin still finishes the edit.
 - Finishing an inline edit in the Mac reader keeps the new words on screen until the page is rendered again, instead of flashing the old paragraph first.
 - In the Mac reader's inline editor, `**`, `*` and other short marks open for the whole line the caret is on, as in the full editor; link targets still open only where you click. Dragging text to a new place no longer leaves the marks shut until the mouse moves.
+- In the Mac reader, typing over selected text (or pressing Delete) replaces it, as in an editor: the passage opens in place with the same text selected, and input methods compose as usual. A bold or italic span selected whole is replaced with its marks.
 - The macOS update notice says it is updating mdPress, without naming Homebrew, and a failed Homebrew update says to quit mdPress before running the command shown.
 
 ## [0.17.16] - 2026-12-07

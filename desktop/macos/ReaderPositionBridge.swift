@@ -160,16 +160,49 @@ enum ReaderPositionBridge {
                 return true;
             }
 
+            const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta";
+
+            // The passage around a point in the text, for the editor to find
+            // in the Markdown source.
+            function editAt(block, node, offset) {
+                const article = block?.closest("#main-content");
+                const source = article?.querySelector(":scope > [data-reader-source]")?.dataset.readerSource;
+                if (!source || node?.nodeType !== Node.TEXT_NODE || !block.contains(node)) return null;
+                const start = Math.max(0, offset - 80);
+                const end = Math.min(node.length, offset + 80);
+                // Keep the snippet and adjacent context valid at UTF-16 boundaries.
+                const snippet = node.data.slice(start, end);
+                const text = snippet.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+                if (!text.trim()) return null;
+                const from = start + (snippet.startsWith(text) ? 0 : 1);
+                const range = document.createRange();
+                range.selectNodeContents(block);
+                range.setEnd(node, from);
+                const before = range.toString().slice(-64).replace(/^[\uDC00-\uDFFF]/, "");
+                range.selectNodeContents(block);
+                range.setStart(node, from + text.length);
+                const after = range.toString().slice(0, 64).replace(/[\uD800-\uDBFF]$/, "");
+                let heading;
+                for (const candidate of article.querySelectorAll(headings)) {
+                    if (candidate.contains(block) || (candidate.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+                        heading = candidate.id;
+                    } else {
+                        break;
+                    }
+                }
+                const position = capture();
+                if (!position) return null;
+                return { edit: { source, heading: heading ?? null, text, before, after, offset: offset - from }, position };
+            }
+
             function editAtClick(event) {
                 if (!editDelay || !event.isTrusted || event.defaultPrevented || event.button !== 0 || event.detail !== 1 ||
                     event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
                     window.getSelection()?.isCollapsed === false) return;
                 const target = event.target;
-                if (target.closest?.("a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta")) return;
+                if (target.closest?.(notEditable)) return;
                 const block = target.closest?.(editBlocks);
-                const article = block?.closest("#main-content");
-                const source = article?.querySelector(":scope > [data-reader-source]")?.dataset.readerSource;
-                if (!source) return;
+                if (!block?.closest("#main-content")) return;
 
                 const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
                 const node = caret?.startContainer;
@@ -188,40 +221,50 @@ enum ReaderPositionBridge {
                         rect.width > 0 && event.clientX >= rect.left && event.clientX <= rect.right &&
                         event.clientY >= rect.top && event.clientY <= rect.bottom);
                 })) return;
-                const start = Math.max(0, offset - 80);
-                const end = Math.min(node.length, offset + 80);
-                // Keep the snippet and adjacent context valid at UTF-16 boundaries.
-                const snippet = node.data.slice(start, end);
-                const text = snippet.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
-                if (!text.trim()) return;
-                const from = start + (snippet.startsWith(text) ? 0 : 1);
-                const range = caret.cloneRange();
-                range.selectNodeContents(block);
-                range.setEnd(node, from);
-                const before = range.toString().slice(-64).replace(/^[\uDC00-\uDFFF]/, "");
-                range.selectNodeContents(block);
-                range.setStart(node, from + text.length);
-                const after = range.toString().slice(0, 64).replace(/[\uD800-\uDBFF]$/, "");
-                let heading;
-                for (const candidate of article.querySelectorAll(headings)) {
-                    if (candidate.contains(block) || (candidate.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-                        heading = candidate.id;
-                    } else {
-                        break;
-                    }
-                }
-                const position = capture();
-                if (!position) return;
+                const request = editAt(block, node, offset);
+                if (!request) return;
                 // Recheck selection after the browser processes the click.
                 pendingEdit = setTimeout(() => {
                     if (window.getSelection()?.isCollapsed !== false) {
-                        const edit = { source, heading: heading ?? null, text, before, after, offset: offset - from };
-                        if (window.__mdpressInlineChoose?.(block, node, edit, offset, position)) return;
+                        if (window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position)) return;
                         window.webkit.messageHandlers.mdpressReadingPosition.postMessage({
-                            ...position, edit
+                            ...request.position, edit: request.edit
                         });
                     }
                 }, editDelay);
+            }
+
+            // Typing over text selected while reading replaces it, as in an
+            // editor: the passage opens in place with the same text selected,
+            // and mdPress hands it the key, so an input method composes as usual.
+            function typeOverSelection(event) {
+                const key = event.key;
+                if (!editDelay || !event.isTrusted || event.defaultPrevented || event.isComposing || event.metaKey ||
+                    event.ctrlKey || !(key === "Backspace" || key === "Delete" || ([...key].length === 1 && key.trim()))) return;
+                const selection = window.getSelection();
+                if (!selection?.rangeCount || selection.isCollapsed) return;
+                const range = selection.getRangeAt(0);
+                const element = node => node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+                const block = element(range.startContainer)?.closest(editBlocks);
+                if (!block || element(range.endContainer)?.closest(editBlocks) !== block ||
+                    element(range.commonAncestorContainer)?.closest(notEditable)) return;
+                let node = range.startContainer;
+                let offset = range.startOffset;
+                if (node.nodeType !== Node.TEXT_NODE) {
+                    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+                    for (node = walker.nextNode(); node && !range.intersectsNode(node); node = walker.nextNode()) {}
+                    offset = 0;
+                }
+                const request = editAt(block, node, offset);
+                const text = range.toString();
+                if (!request || !text.trim()) return;
+                const preceding = document.createRange();
+                preceding.selectNodeContents(block);
+                preceding.setEnd(range.startContainer, range.startOffset);
+                const replace = { text, near: preceding.toString().replace(/\s+/g, "").length };
+                if (!window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position, replace)) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
             }
 
             function scheduleReport() {
@@ -355,6 +398,7 @@ enum ReaderPositionBridge {
                 if (event.isTrusted) clearTimeout(pendingEdit);
             }, true);
             document.addEventListener("click", editAtClick);
+            window.addEventListener("keydown", typeOverSelection, true);
             window.addEventListener("pagehide", report);
             document.addEventListener("reader-page-change", scheduleReport);
             document.addEventListener("visibilitychange", () => {

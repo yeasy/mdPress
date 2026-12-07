@@ -418,6 +418,38 @@ struct ReaderInlineEditWorkflows {
             return block.textContent;
             """#, arguments: ["token": token], in: nil, contentWorld: ReaderPositionBridge.world)
         require(settled as? String == "短结尾。已修改", "a saved edit must keep its words until the page renders again: \(String(describing: settled))")
+
+        // Typing over text selected while reading opens the passage with the
+        // same Markdown selected, marks of a span selected whole included.
+        let selected = try await view.callAsyncJavaScript(#"""
+            const page = document.getElementById("main-content");
+            page.insertAdjacentHTML("beforeend", '<p data-mdpress-inline="typed">前文<strong>加粗部分</strong>后文。</p>');
+            const block = page.lastElementChild;
+            const range = document.createRange();
+            range.setStart(block.firstChild, 1);
+            range.setEnd(block.lastChild, 2);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            return getSelection().toString();
+            """#, arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(selected as? String == "文加粗部分后文", "select text across the bold span")
+        let requested = inlineMessages.requests.count
+        window.makeFirstResponder(view)
+        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                   context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)!
+        window.sendEvent(key)
+        for _ in 0..<40 where inlineMessages.requests.count == requested { try await Task.sleep(for: .milliseconds(25)) }
+        guard inlineMessages.requests.count == requested + 1, let typedToken = inlineMessages.requests.last else {
+            fatalError("Typing over a selection must open the passage")
+        }
+        let replaced = try await view.callAsyncJavaScript(#"""
+            if (!window.__mdpressOpenInline(token, "前文**加粗部分**后文。")) return "not opened";
+            document.execCommand("insertText", false, "改");
+            await new Promise(resolve => setTimeout(resolve, 50));
+            return window.__mdpressInlineSnapshot()?.value ?? null;
+            """#, arguments: ["token": typedToken], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(replaced as? String == "前改。", "typing must replace the selected Markdown: \(String(describing: replaced))")
     }
 
     @MainActor
