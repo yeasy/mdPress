@@ -36,7 +36,7 @@ final class BookAssistant: ObservableObject {
             case failed(String)
         }
 
-        let id = UUID()
+        var id = UUID()
         let question: String
         let scope: Scope
         var state: State
@@ -66,6 +66,10 @@ final class BookAssistant: ObservableObject {
     @Published private(set) var otherBooks: [OpenBook] = []
     /// Whether questions search every open book rather than this one.
     @Published var searchesOpenBooks = false
+    /// The book's earlier conversations, most recent first.
+    @Published private(set) var conversations: [BookAssistantHistory.Conversation] = []
+    /// The conversation shown, which follow-up questions add to.
+    @Published private(set) var conversationID = UUID()
     /// Lists the books open in other tabs.
     var listOpenBooks: (() -> [OpenBook])?
     /// The passages the book's knowledge pages point to for a question,
@@ -79,9 +83,13 @@ final class BookAssistant: ObservableObject {
     private var merged: (key: [String], value: BookPassageIndex)?
     private var task: Task<Void, Never>?
     private var activeTurn: UUID?
+    private let history: BookAssistantHistory
+    /// The book's own folder, which its conversations are kept for; nil for books opened without being remembered.
+    private var historyFolder: URL?
 
-    init(bookID: UUID) {
+    init(bookID: UUID, history: BookAssistantHistory = BookAssistantHistory()) {
         self.bookID = bookID
+        self.history = history
     }
 
     /// Whether the next question searches every open book.
@@ -116,6 +124,7 @@ final class BookAssistant: ObservableObject {
     func preparedIndex(for directory: URL) -> BookPassageIndex? { indexes[directory]?.value }
 
     /// Forgets the conversation and the book, as when the book closes.
+    /// Its saved conversations stay for when it opens again.
     func reset() {
         stop()
         turns = []
@@ -124,12 +133,101 @@ final class BookAssistant: ObservableObject {
         merged = nil
         directory = nil
         searchesOpenBooks = false
+        historyFolder = nil
+        conversations = []
+        conversationID = UUID()
     }
 
     func newConversation() {
         stop()
         turns = []
         draft = ""
+        conversationID = UUID()
+    }
+
+    /// Keeps conversations for the book in `folder`, and lists its earlier ones.
+    func keepConversations(for folder: URL?) {
+        historyFolder = folder
+        guard let folder else {
+            conversations = []
+            return
+        }
+        do {
+            conversations = try history.conversations(for: folder)
+        } catch {
+            conversations = []
+            AppLog.error(.ai, "Couldn’t read the Book Assistant’s conversations: \(String(describing: type(of: error)))")
+        }
+    }
+
+    /// Shows an earlier conversation, so questions can carry on from it.
+    func open(_ conversation: BookAssistantHistory.Conversation) {
+        guard conversation.id != conversationID || turns.isEmpty else { return }
+        stop()
+        conversationID = conversation.id
+        turns = conversation.turns.map(restored)
+        draft = ""
+    }
+
+    func delete(_ conversation: BookAssistantHistory.Conversation) {
+        guard let historyFolder else { return }
+        do {
+            conversations = try history.remove(conversation.id, from: historyFolder)
+        } catch {
+            AppLog.error(.ai, "Couldn’t delete a Book Assistant conversation: \(String(describing: type(of: error)))")
+            return
+        }
+        if conversation.id == conversationID { newConversation() }
+    }
+
+    func deleteAllConversations() {
+        guard let historyFolder else { return }
+        do {
+            try history.removeAll(from: historyFolder)
+            conversations = []
+        } catch {
+            AppLog.error(.ai, "Couldn’t delete the Book Assistant’s conversations: \(String(describing: type(of: error)))")
+            return
+        }
+        newConversation()
+    }
+
+    /// Saves the conversation shown, once a question in it is finished.
+    private func saveConversation() {
+        guard let historyFolder else { return }
+        let saved = turns.compactMap { BookAssistantHistory.Turn($0, bookID: bookID) }
+        guard !saved.isEmpty else { return }
+        let conversation = BookAssistantHistory.Conversation(id: conversationID, updatedAt: Date(), turns: saved)
+        do {
+            conversations = try history.save(conversation, for: historyFolder)
+        } catch {
+            AppLog.error(.ai, "Couldn’t save a Book Assistant conversation: \(String(describing: type(of: error)))")
+        }
+    }
+
+    /// A saved question as it is shown, its passages pointing at the books open now.
+    private func restored(_ saved: BookAssistantHistory.Turn) -> Turn {
+        let sources = saved.sources.map { source in
+            var book: BookPassageIndex.Book?
+            if let title = source.bookTitle {
+                // A book open in another tab now is found by its file; one closed since keeps an id no tab has.
+                let id = source.isOtherBook
+                    ? otherBooks.first { $0.identity != nil && $0.identity == source.bookIdentity }?.id ?? UUID()
+                    : bookID
+                book = BookPassageIndex.Book(id: id, title: title, identity: source.bookIdentity)
+            }
+            let passage = BookPassageIndex.Passage(id: source.number, chapter: source.chapter,
+                                                   chapterTitle: source.chapterTitle, anchor: source.anchor,
+                                                   heading: source.heading, text: source.text, book: book)
+            return Source(number: source.number, match: BookPassageIndex.Match(passage: passage, quote: source.quote))
+        }
+        var turn = Turn(id: saved.id, question: saved.question, scope: saved.scope.assistantScope,
+                        state: saved.notFound ? .notFound : .answered)
+        turn.answer = saved.answer
+        turn.sources = sources
+        turn.cited = saved.cited
+        turn.endedEarly = saved.endedEarly
+        return turn
     }
 
     func refreshConfiguration() {
@@ -188,6 +286,7 @@ final class BookAssistant: ObservableObject {
             task = nil
             activeTurn = nil
             isBusy = false
+            saveConversation()
         }
     }
 
@@ -202,6 +301,7 @@ final class BookAssistant: ObservableObject {
         if last.state == .answering, !last.written.isEmpty {
             // What was written so far stays, as the reader may have stopped once it answered enough.
             keepPartial(last.id, because: words("Stopped", "已停止"), canRetry: false)
+            saveConversation()
         } else {
             turns.removeLast()
             if case .chapter = last.scope {} else if draft.isEmpty { draft = last.question }
@@ -591,6 +691,7 @@ struct BookAssistantPanel: View {
     let close: () -> Void
 
     @State private var showsSettings = false
+    @State private var showsHistory = false
     @State private var appeared = false
     @FocusState private var inputFocused: Bool
 
@@ -640,6 +741,13 @@ struct BookAssistantPanel: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            Button { showsHistory.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
+                .help(words("Earlier Conversations", "历史对话"))
+                .accessibilityLabel(words("Earlier Conversations", "历史对话"))
+                .disabled(assistant.conversations.isEmpty)
+                .popover(isPresented: $showsHistory, arrowEdge: .bottom) {
+                    BookAssistantHistoryList(assistant: assistant) { showsHistory = false }
+                }
             Button(action: assistant.newConversation) { Image(systemName: "square.and.pencil") }
                 .help(words("New Conversation", "新对话"))
                 .accessibilityLabel(words("New Conversation", "新对话"))
@@ -671,10 +779,35 @@ struct BookAssistantPanel: View {
                     suggestion(words("List the key terms in this chapter", "列出本章的关键概念"), symbol: "list.bullet")
                 }
                 .disabled(assistant.setupIssue != nil || assistant.isBusy)
+                if !assistant.conversations.isEmpty {
+                    recentConversations
+                }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// The latest conversations, so earlier answers are a click away.
+    private var recentConversations: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(words("Recent Conversations", "最近的对话"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(assistant.conversations.prefix(3)) { conversation in
+                BookAssistantConversationRow(conversation: conversation, isCurrent: false,
+                                             open: { assistant.open(conversation) }, delete: nil)
+            }
+            if assistant.conversations.count > 3 {
+                Button(words("Show All (\(assistant.conversations.count))", "查看全部（\(assistant.conversations.count)）")) {
+                    showsHistory = true
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                .padding(.leading, 6)
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func suggestion(_ question: String, symbol: String) -> some View {
@@ -961,6 +1094,103 @@ private struct BookAssistantTurnView: View {
         .buttonStyle(.borderless)
         .controlSize(.small)
         .foregroundStyle(.secondary)
+    }
+}
+
+/// Every earlier conversation with the book, to reopen or delete.
+private struct BookAssistantHistoryList: View {
+    @ObservedObject var assistant: BookAssistant
+    let dismiss: () -> Void
+    @State private var confirmsDeleteAll = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(words("Earlier Conversations", "历史对话"))
+                .font(.headline)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(assistant.conversations) { conversation in
+                        BookAssistantConversationRow(
+                            conversation: conversation, isCurrent: conversation.id == assistant.conversationID,
+                            open: {
+                                assistant.open(conversation)
+                                dismiss()
+                            },
+                            delete: { assistant.delete(conversation) })
+                    }
+                }
+                .padding(6)
+            }
+            .frame(maxHeight: 380)
+            Divider()
+            HStack {
+                Spacer()
+                Button(words("Delete All…", "全部删除…"), role: .destructive) { confirmsDeleteAll = true }
+                    .controlSize(.small)
+            }
+            .padding(8)
+        }
+        .frame(width: 300)
+        .confirmationDialog(words("Delete all conversations about this book?", "删除这本书的全部对话？"),
+                            isPresented: $confirmsDeleteAll) {
+            Button(words("Delete All", "全部删除"), role: .destructive) {
+                assistant.deleteAllConversations()
+                dismiss()
+            }
+        } message: {
+            Text(words("This can’t be undone.", "此操作无法撤销。"))
+        }
+        .onChange(of: assistant.conversations.isEmpty) { empty in if empty { dismiss() } }
+    }
+}
+
+private struct BookAssistantConversationRow: View {
+    let conversation: BookAssistantHistory.Conversation
+    let isCurrent: Bool
+    let open: () -> Void
+    let delete: (() -> Void)?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(conversation.title)
+                        .font(.callout.weight(isCurrent ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(details)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(words("Open this conversation", "打开这段对话"))
+            if let delete {
+                Button(action: delete) { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .opacity(hovering ? 1 : 0)
+                    .help(words("Delete this conversation", "删除这段对话"))
+                    .accessibilityLabel(words("Delete conversation", "删除对话"))
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering || isCurrent ? 0.06 : 0)))
+        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var details: String {
+        let date = conversation.updatedAt.formatted(.relative(presentation: .named))
+        let count = conversation.turns.count
+        return count > 1 ? words("\(date) · \(count) questions", "\(date) · \(count) 个问题") : date
     }
 }
 

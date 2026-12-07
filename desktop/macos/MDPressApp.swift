@@ -2438,6 +2438,7 @@ private final class Workspace: ObservableObject {
         self.recentBooks = self.history.books
         self.manuscript = root
         self.manuscriptIdentity = folderIdentity
+        bookAssistant.keepConversations(for: root)
         self.showsFileDocument = true
         let autosave = UserDefaults.standard.object(forKey: MarkdownDraft.autosavePreference) as? Bool ?? true
         let folder = FolderSession(root: root, state: tab?.state ?? book?.folder ?? recent?.folder,
