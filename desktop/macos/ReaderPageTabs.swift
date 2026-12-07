@@ -157,7 +157,7 @@ final class ReaderPageTabs: ObservableObject {
 struct ReaderPageTabBar: View {
     @ObservedObject var tabs: ReaderPageTabs
     let open: (ReaderPage) -> Void
-    /// Starts a new file, from a double click on the bar's empty space.
+    /// Opens an untitled draft, from a double click on the bar’s empty space.
     var newFile: (() -> Void)? = nil
     @AppStorage(ReaderPageTabs.previewPreference) private var opensPreviewTabs = true
     @State private var hovered: String?
@@ -181,7 +181,7 @@ struct ReaderPageTabBar: View {
                         emptySpace
                     }
                     // The empty space reaches the bar's end, where a double
-                    // click opens a new file as in other tabbed editors.
+                    // click opens an untitled draft as in other tabbed editors.
                     .frame(minWidth: geometry.size.width, alignment: .leading)
                     .frame(height: Self.height)
                 }
@@ -207,11 +207,11 @@ struct ReaderPageTabBar: View {
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2, perform: newFile)
                 .contextMenu {
-                    Button(words("New Markdown File…", "新建 Markdown 文件…"), action: newFile)
+                    Button(words("New Markdown Draft", "新建 Markdown 草稿"), action: newFile)
                 }
-                .help(words("Double-click to create a Markdown file", "双击新建 Markdown 文件"))
+                .help(words("Double-click for a new Markdown draft; choose where to keep it when you save", "双击新建 Markdown 草稿，保存时再选择位置"))
                 .accessibilityElement()
-                .accessibilityLabel(words("New Markdown File", "新建 Markdown 文件"))
+                .accessibilityLabel(words("New Markdown Draft", "新建 Markdown 草稿"))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { newFile() }
         }

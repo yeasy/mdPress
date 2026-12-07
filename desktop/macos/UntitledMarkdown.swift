@@ -8,11 +8,16 @@ final class UntitledMarkdown {
     let editor = MarkdownEditorActions()
     var contents = MarkdownDraft()
     var isComposing = false
+    /// The folder the save panel starts in: the one the draft was opened from.
+    let directory: URL?
+
+    init(directory: URL? = nil) { self.directory = directory }
 
     func save(in window: NSWindow) async -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)]
         panel.nameFieldStringValue = Self.title + ".md"
+        if let directory { panel.directoryURL = directory }
         guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return nil }
         let url = destination.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(destination.lastPathComponent)

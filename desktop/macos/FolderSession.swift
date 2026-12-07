@@ -250,6 +250,11 @@ final class FolderSession: ObservableObject {
         openFile(item, heading: target.heading, editing: true, sourceMode: false, editTarget: target)
     }
 
+    /// The folder of the open file, or the project's top level.
+    var newFileDirectory: URL {
+        selected.flatMap { snapshot?.fileURL(for: $0.relativePath) }?.deletingLastPathComponent() ?? root
+    }
+
     func createMarkdown(onCreate: @escaping (FolderProjectItem) -> Void) {
         guard let snapshot, !isOpeningBook else { return }
         let panel = NSSavePanel()
@@ -257,7 +262,7 @@ final class FolderSession: ObservableObject {
         panel.prompt = words("Create", "创建")
         panel.allowedContentTypes = [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown")].compactMap { $0 }
         panel.nameFieldStringValue = words("Untitled.md", "无标题.md")
-        panel.directoryURL = selected.flatMap { snapshot.fileURL(for: $0.relativePath) }?.deletingLastPathComponent() ?? root
+        panel.directoryURL = newFileDirectory
         panel.canCreateDirectories = false
         guard panel.runModal() == .OK, let destination = panel.url, !isOpeningBook else { return }
 

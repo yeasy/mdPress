@@ -126,15 +126,17 @@ private struct ReaderWindowLaunch: Codable, Hashable {
     var editing = false
     var sample = false
     var opensDraft: Bool?
+    var draftDirectory: URL?
 
     init(parentWindowNumber: Int?, source: URL? = nil, editing: Bool = false, sample: Bool = false,
-         opensDraft: Bool? = nil) {
+         opensDraft: Bool? = nil, draftDirectory: URL? = nil) {
         id = UUID()
         self.parentWindowNumber = parentWindowNumber
         self.source = source
         self.editing = editing
         self.sample = sample
         self.opensDraft = opensDraft
+        self.draftDirectory = draftDirectory
     }
 }
 
@@ -704,10 +706,45 @@ private final class Workspace: ObservableObject {
 
     func attach(to window: NSWindow) { self.window = window }
 
-    func openUntitledMarkdown() {
+    func openUntitledMarkdown(in directory: URL? = nil) {
         guard isEmpty else { return }
         didCheckLaunch = true
-        untitledMarkdown = UntitledMarkdown()
+        untitledMarkdown = UntitledMarkdown(directory: directory)
+    }
+
+    /// Opens an untitled draft in a new tab; set by the app delegate.
+    var openDraftInTab: (() -> Void)?
+    /// Shows a saved draft in an open project that contains it; set by the app delegate.
+    var showSavedDraft: ((URL) -> Bool)?
+
+    /// Where a draft opened from this tab is saved by default: the folder of
+    /// the open file, or the project's top level.
+    var draftDirectory: URL? {
+        guard !isUsingSample else { return nil }
+        if let folder { return folder.newFileDirectory }
+        if let standalone { return standalone.url.deletingLastPathComponent() }
+        return untitledMarkdown?.directory
+    }
+
+    /// Opens the file a draft was just saved to when this project contains it.
+    func showSavedFile(_ url: URL) -> Bool {
+        guard !isUsingSample, canSwitchProjectViews, let folder else { return false }
+        let root = folder.root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard file.pathComponents.count > root.count, file.pathComponents.starts(with: root) else { return false }
+        let path = file.pathComponents.dropFirst(root.count).joined(separator: "/")
+        Task { [self] in
+            guard await saveCurrentPosition(), self.folder === folder else { return }
+            folder.start { [weak self] snapshot in
+                guard let self, self.folder === folder else { return }
+                guard let item = snapshot.item(at: path) else {
+                    folder.issue = words("The file was saved. Reopen the folder to find it.", "文件已保存。请重新打开文件夹查找。")
+                    return
+                }
+                openWorkspaceFile(item, editing: true, sourceMode: true)
+            }
+        }
+        return true
     }
 
     func updateUntitledMarkdown(_ text: String) {
@@ -718,8 +755,10 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    /// Saves the draft, then shows the file in the open project that holds
+    /// it, closing this tab, or opens its folder here.
     @discardableResult
-    private func saveUntitledMarkdown() async -> Bool {
+    private func saveUntitledMarkdown(closing: Bool = false) async -> Bool {
         guard let draft = untitledMarkdown, let window, !isSavingUntitledMarkdown,
               !draft.isComposing, window.attachedSheet == nil else { return false }
         isSavingUntitledMarkdown = true
@@ -728,8 +767,15 @@ private final class Workspace: ObservableObject {
         guard let destination else { return false }
         window.isDocumentEdited = false
         onSourceSaved?(destination, ReaderSourceMonitor.Revision.read(at: destination))
-        openManuscript(destination.deletingLastPathComponent(), selecting: destination.lastPathComponent,
-                       editing: true, sourceMode: true)
+        if showSavedDraft?(destination) == true {
+            untitledMarkdown = nil
+            if !closing { window.close() }
+            return true
+        }
+        if !closing {
+            openManuscript(destination.deletingLastPathComponent(), selecting: destination.lastPathComponent,
+                           editing: true, sourceMode: true)
+        }
         return true
     }
 
@@ -2271,7 +2317,7 @@ private final class Workspace: ObservableObject {
             alert.addButton(withTitle: words("Cancel", "取消")).keyEquivalent = "\u{1b}"
             alert.addButton(withTitle: words("Discard", "放弃"))
             switch await alert.beginSheetModal(for: window) {
-            case .alertFirstButtonReturn: return await saveUntitledMarkdown()
+            case .alertFirstButtonReturn: return await saveUntitledMarkdown(closing: true)
             case .alertThirdButtonReturn: return true
             default: return false
             }
@@ -3501,6 +3547,13 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             return openBooks(besides: workspace)
         }
         workspace.revealInOtherBook = { [weak self] id, match in self?.revealPassage(match, inBook: id) ?? false }
+        workspace.openDraftInTab = { [weak self, weak window] in
+            if let window { self?.newTab(from: window, opensDraft: true) }
+        }
+        workspace.showSavedDraft = { [weak self, weak workspace] url in
+            guard let self, let workspace else { return false }
+            return showSavedDraft(url, from: workspace)
+        }
         workspace.onSourceSaved = { [weak self, weak workspace] source, revision in
             guard let self, let workspace else { return }
             for scene in scenes.values where scene.workspace !== workspace {
@@ -3510,7 +3563,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
         if let launch {
             if launch.opensDraft == true {
-                workspace.openUntitledMarkdown()
+                workspace.openUntitledMarkdown(in: launch.draftDirectory)
             } else if let contents = pendingDuplicates.removeValue(forKey: launch.id) {
                 workspace.openDuplicate(contents)
             } else {
@@ -3590,9 +3643,35 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     private func newTab(from window: NSWindow, opensDraft: Bool? = nil) -> Bool {
         guard !confirmingQuit, !confirmedQuit, let launchWindow,
-              scenes.values.contains(where: { $0.window === window }) else { return false }
-        launchWindow(ReaderWindowLaunch(parentWindowNumber: window.windowNumber, opensDraft: opensDraft))
+              let scene = scenes.values.first(where: { $0.window === window }) else { return false }
+        // A draft saves by default where the tab it came from is reading.
+        let source = scene.workspace.map { $0.split.activeRight ?? $0 }
+        launchWindow(ReaderWindowLaunch(parentWindowNumber: window.windowNumber, opensDraft: opensDraft,
+                                        draftDirectory: opensDraft == true ? source?.draftDirectory : nil))
         return true
+    }
+
+    /// Shows a just-saved draft in an open project holding it, preferring the
+    /// tab the draft came from.
+    private func showSavedDraft(_ url: URL, from draft: Workspace) -> Bool {
+        let parent = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+        let candidates = scenes.values.compactMap { scene -> (NSWindow, Workspace, Workspace)? in
+            guard let window = scene.window, let owner = scene.workspace, owner !== draft else { return nil }
+            return (window, owner, owner.split.activeRight ?? owner)
+        }
+        let preferred = candidates.sorted { lhs, rhs in
+            let left = lhs.2.draftDirectory?.standardizedFileURL.resolvingSymlinksInPath() == parent
+            let right = rhs.2.draftDirectory?.standardizedFileURL.resolvingSymlinksInPath() == parent
+            return left && !right
+        }
+        for (window, owner, active) in preferred {
+            for workspace in [active, owner, owner.split.right].compactMap({ $0 }) where workspace.showSavedFile(url) {
+                activate(window)
+                if owner.split.right === workspace { owner.split.rightIsActive = true }
+                return true
+            }
+        }
+        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -4028,7 +4107,7 @@ private struct WorkspaceView: View {
         VStack(spacing: 0) {
             if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
                 ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage,
-                                 newFile: workspace.createProjectMarkdown)
+                                 newFile: { workspace.openDraftInTab?() })
                 if let page = workspace.currentPage {
                     ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
                                   back: workspace.goBackInPages, forward: workspace.goForwardInPages)
@@ -5190,7 +5269,7 @@ func verifyUntitledMarkdownWorkflow() async {
     lifecycle.register(origin, workspace: first, launch: nil, updates: updates) { request = $0 }
     lifecycle.newMarkdownDraft()
     guard let request else { preconditionFailure("New Markdown Draft must request a scene") }
-    precondition(request.parentWindowNumber == origin.windowNumber)
+    precondition(request.parentWindowNumber == origin.windowNumber && request.draftDirectory == nil)
 
     let workspace = Workspace()
     lifecycle.register(draftWindow, workspace: workspace, launch: request, updates: updates) { _ in }
@@ -5227,6 +5306,23 @@ func verifyUntitledMarkdownWorkflow() async {
     draftWindow.endSheet(alert, returnCode: .alertSecondButtonReturn)
     let didClose = await close.value
     precondition(!didClose && draft.contents.text == "# First line")
+
+    // A draft opened from a tab saves by default where that tab is reading.
+    let folderWindow = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    folderWindow.isReleasedWhenClosed = false
+    defer { folderWindow.close() }
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    var placedLaunch = ReaderWindowLaunch(parentWindowNumber: origin.windowNumber, opensDraft: true)
+    placedLaunch.draftDirectory = folder
+    let placed = Workspace()
+    var nextRequest: ReaderWindowLaunch?
+    lifecycle.register(folderWindow, workspace: placed, launch: placedLaunch, updates: updates) { nextRequest = $0 }
+    precondition(placed.untitledMarkdown?.directory == folder && placed.draftDirectory == folder)
+    placed.openDraftInTab?()
+    precondition(nextRequest?.opensDraft == true && nextRequest?.draftDirectory == folder,
+                 "A draft opened from a draft must keep its folder")
+    precondition(placed.showSavedDraft?(folder.appendingPathComponent("Untitled.md")) == false,
+                 "A saved draft outside any open project stays in its own tab")
     precondition(!application.isActive)
 }
 #endif
