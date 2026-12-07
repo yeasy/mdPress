@@ -29,7 +29,8 @@ struct ChatGPTSettings: View {
 
     var body: some View {
         Group {
-            Text(words("Use your ChatGPT plan for eligible AI requests in mdPress.", "mdPress 的符合条件的 AI 请求可以使用你的 ChatGPT 套餐。"))
+            Text(words("Eligible AI requests in mdPress use your ChatGPT plan’s usage, not OpenAI API credits.",
+                       "mdPress 中符合条件的 AI 请求使用你的 ChatGPT 套餐额度，不消耗 OpenAI API 额度。"))
                 .foregroundStyle(.secondary)
                 .font(.callout)
             if !state.accounts.isEmpty {
@@ -80,8 +81,8 @@ struct ChatGPTSettings: View {
         .alert(words("You’re using your ChatGPT plan", "已启用 ChatGPT 套餐"), isPresented: $state.welcome) {
             Button(words("Got It", "知道了"), role: .cancel) {}
         } message: {
-            Text(words("Eligible AI requests in mdPress use your ChatGPT plan. Manage usage from ChatGPT settings.",
-                       "mdPress 中符合条件的 AI 请求将使用你的 ChatGPT 套餐。你可以在 ChatGPT 设置中管理用量。"))
+            Text(words("Eligible AI requests in mdPress use your ChatGPT plan’s usage, not OpenAI API credits. Manage usage from ChatGPT settings.",
+                       "mdPress 中符合条件的 AI 请求将使用你的 ChatGPT 套餐额度，不消耗 OpenAI API 额度。你可以在 ChatGPT 设置中管理用量。"))
         }
     }
 
