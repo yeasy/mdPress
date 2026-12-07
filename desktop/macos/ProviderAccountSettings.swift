@@ -105,15 +105,9 @@ struct ProviderAccountSettings<KeyControls: View>: View {
                 Button(words("Cancel", "取消"), action: cancel)
             }
         } else if let issue = state.issue {
-            Label(issue, systemImage: "exclamationmark.circle")
-                .font(.callout)
-                .foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
+            ConnectionResult(message: issue, isError: true)
         } else if let status = state.status {
-            Label(status, systemImage: "checkmark.circle")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            ConnectionResult(message: status, isError: false)
         }
     }
 

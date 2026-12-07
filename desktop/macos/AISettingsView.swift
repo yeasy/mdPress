@@ -185,10 +185,7 @@ struct AISettingsView: View {
                 }
             }
             if let feedback = state.feedback {
-                Label(feedback.message, systemImage: feedback.isError ? "exclamationmark.circle" : "checkmark.circle")
-                    .font(.callout)
-                    .foregroundStyle(feedback.isError ? Color.primary : Color.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ConnectionResult(message: feedback.message, isError: feedback.isError)
             }
         }
     }
@@ -556,5 +553,22 @@ struct AISettingsSheet: View {
         }
         .frame(width: 560, height: 540)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+/// How a connection test went: a green check when it worked, a red mark when it didn't.
+struct ConnectionResult: View {
+    let message: String
+    let isError: Bool
+
+    var body: some View {
+        Label {
+            Text(message).foregroundStyle(isError ? Color.red : Color.secondary)
+        } icon: {
+            Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(isError ? Color.red : Color.green)
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
