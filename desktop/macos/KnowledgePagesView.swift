@@ -4,6 +4,16 @@ import SwiftUI
 enum KnowledgePageID: Hashable {
     case chapter(String)
     case concept(String)
+    /// The questions that check the reader's understanding of a chapter.
+    case quiz(String)
+
+    /// The chapter the page belongs to, if it is a chapter's.
+    var chapter: String? {
+        switch self {
+        case .chapter(let chapter), .quiz(let chapter): chapter
+        case .concept: nil
+        }
+    }
 }
 
 /// What the Pages view lists, narrowed to what the reader types.
@@ -44,6 +54,7 @@ struct KnowledgePagesContents {
     func contains(_ id: KnowledgePageID) -> Bool {
         switch id {
         case .chapter(let chapter): chapters.contains { $0.id == chapter }
+        case .quiz(let chapter): chapters.contains { $0.id == chapter && $0.page != nil }
         case .concept(let concept): concepts.contains { $0.id == concept }
         }
     }
@@ -54,6 +65,8 @@ struct KnowledgePagesContents {
 /// the passage it comes from.
 struct KnowledgePagesView: View {
     @ObservedObject var wiki: BookWikiKeeper
+    /// The questions that check the reader's understanding, if the book has a place to keep them.
+    var quiz: BookQuizKeeper?
     let model: String?
     @Binding var selection: KnowledgePageID?
     let tint: Color
@@ -155,10 +168,7 @@ struct KnowledgePagesView: View {
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
-    private var selectedChapter: String? {
-        if case .chapter(let chapter) = selection { return chapter }
-        return nil
-    }
+    private var selectedChapter: String? { selection?.chapter }
 
     private func listTitle(_ title: String, count: Int) -> some View {
         HStack {
@@ -174,7 +184,8 @@ struct KnowledgePagesView: View {
 
     private func listRow(_ title: String, detail: String?, systemImage: String, id: KnowledgePageID,
                          dimmed: Bool) -> some View {
-        let active = selection == id
+        // A chapter's questions belong to its page.
+        let active = selection == id || (id.chapter != nil && selection?.chapter == id.chapter)
         return Button { selection = id } label: {
             HStack(spacing: 6) {
                 Label(title, systemImage: systemImage)
@@ -207,6 +218,15 @@ struct KnowledgePagesView: View {
         case .chapter(let chapter):
             if let page = wiki.page(for: chapter) {
                 chapterPage(page)
+            } else if let found = wiki.chapter(chapter) {
+                missingPage(found)
+            } else {
+                emptyState
+            }
+        case .quiz(let chapter):
+            if let quiz, let page = wiki.page(for: chapter), let found = wiki.chapter(chapter) {
+                BookQuizView(quiz: quiz, wiki: wiki, chapter: found, page: page, model: model, tint: tint,
+                             back: { selection = .chapter(chapter) }, open: open)
             } else if let found = wiki.chapter(chapter) {
                 missingPage(found)
             } else {
@@ -251,9 +271,14 @@ struct KnowledgePagesView: View {
                     }
                 }
             }
-            if let opening = wiki.opening(of: page.chapter) {
-                Button(words("Read This Chapter", "阅读本章")) { open(opening) }
-                    .buttonStyle(.link)
+            HStack(spacing: 16) {
+                if let opening = wiki.opening(of: page.chapter) {
+                    Button(words("Read This Chapter", "阅读本章")) { open(opening) }
+                        .buttonStyle(.link)
+                }
+                if let quiz, let chapter = wiki.chapter(page.chapter) {
+                    QuizLink(quiz: quiz, chapter: chapter, model: model) { selection = .quiz(page.chapter) }
+                }
             }
         }
     }
@@ -582,5 +607,33 @@ struct KnowledgePagesConfirmation: View {
 
     private func tokens(_ chapters: [BookWiki.Chapter]) -> String {
         wiki.estimatedTokens(for: chapters).formatted(.number.notation(.compactName))
+    }
+}
+
+/// Opens a chapter's questions, with how the last answers did.
+private struct QuizLink: View {
+    @ObservedObject var quiz: BookQuizKeeper
+    let chapter: BookWiki.Chapter
+    let model: String?
+    let open: () -> Void
+
+    var body: some View {
+        let current = quiz.quiz(for: chapter)
+        if current != nil || model != nil {
+            HStack(spacing: 6) {
+                Button(words("Check Your Understanding", "理解自检"), action: open)
+                    .buttonStyle(.link)
+                    .help(words("Answer a few questions on this chapter’s main ideas", "回答几道关于本章要点的题目"))
+                if let current, !current.answers.isEmpty {
+                    Text(current.isFinished
+                         ? words("\(current.score.right) of \(current.questions.count) right",
+                                 "答对 \(current.score.right)/\(current.questions.count)")
+                         : words("\(current.answers.count) of \(current.questions.count) answered",
+                                 "已答 \(current.answers.count)/\(current.questions.count)"))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }

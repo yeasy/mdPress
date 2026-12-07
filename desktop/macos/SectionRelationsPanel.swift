@@ -130,6 +130,8 @@ struct SectionRelationsPanel: View {
     let open: (ReadingPosition) -> Void
     var openPassage: (BookPassageIndex.Match) -> Void = { _ in }
     var writePages: ([BookWiki.Chapter]) -> Void = { _ in }
+    /// Opens the questions that check the reader's understanding of a chapter.
+    var checkUnderstanding: ((String) -> Void)? = nil
     /// Reviews links for the places the book names its own chapters, where its Markdown can be changed.
     var suggestLinks: (() -> Void)? = nil
     var canSuggestLinks = true
@@ -192,6 +194,15 @@ struct SectionRelationsPanel: View {
                     if let page = wiki.page(for: found.section.chapter) {
                         knowledge(page, current: found.section)
                             .transition(.opacity)
+                        if let checkUnderstanding {
+                            Button { checkUnderstanding(page.chapter) } label: {
+                                Label(words("Check Your Understanding", "理解自检"), systemImage: "checklist").font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .padding(.horizontal, 8)
+                            .padding(.top, -8)
+                            .help(words("Answer a few questions on this chapter’s main ideas", "回答几道关于本章要点的题目"))
+                        }
                     }
                     let chapterHighlights = highlights.filter { $0.target.position.chapter == found.section.chapter }
                     if found.isEmpty && chapterHighlights.isEmpty {

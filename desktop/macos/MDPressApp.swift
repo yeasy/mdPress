@@ -436,6 +436,11 @@ private final class Workspace: ObservableObject {
     @Published private(set) var isFindingLinks = false
     let sectionRelations = SectionRelations()
     let bookWiki = BookWikiKeeper()
+    lazy var bookQuiz: BookQuizKeeper = {
+        let quiz = BookQuizKeeper()
+        quiz.model = { [weak self] in self?.knowledgeModel() }
+        return quiz
+    }()
     lazy var bookAssistant: BookAssistant = {
         let assistant = BookAssistant(bookID: id)
         assistant.guidance = { [weak self] question, directory in
@@ -451,6 +456,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
     @Published private(set) var hasOpenedKnowledgeMap = false
     @Published private(set) var showsKnowledgeMap = false
+    /// A knowledge page for the Graph to open, as a chapter's questions from beside the reader.
+    @Published var requestedKnowledgePage: KnowledgePageID?
     @Published private(set) var knowledgeMapState: KnowledgeMapState = .loading
     @Published private(set) var previousReadingPosition: ReadingPosition?
 
@@ -1365,15 +1372,23 @@ private final class Workspace: ObservableObject {
             await bookAssistant.prepareIndex(for: directory)
             guard preview == directory, let index = bookAssistant.preparedIndex(for: directory) else { return }
             await bookWiki.attach(root: root, directory: directory, index: index)
+            await bookQuiz.attach(root: root)
         }
     }
 
     /// Has the AI model chosen in Settings write knowledge pages for these chapters.
     func writeKnowledgePages(_ chapters: [BookWiki.Chapter]) {
+        guard let model = knowledgeModel() else { return }
+        bookWiki.write(chapters, bookTitle: model.bookTitle, model: model.name, generate: model.generate)
+    }
+
+    /// The AI model chosen in Settings, to write about the open book.
+    private func knowledgeModel() -> BookQuizKeeper.Model? {
         bookAssistant.refreshConfiguration()
-        guard let configuration = bookAssistant.configuration else { return }
-        bookWiki.write(chapters, bookTitle: bookAssistant.bookTitle.isEmpty ? manuscriptName : bookAssistant.bookTitle,
-                       model: configuration.model) { instructions, input, limit in
+        guard let configuration = bookAssistant.configuration else { return nil }
+        return BookQuizKeeper.Model(name: configuration.model,
+                                    bookTitle: bookAssistant.bookTitle.isEmpty ? manuscriptName : bookAssistant.bookTitle) {
+            instructions, input, limit in
             try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: limit)
         }
     }
@@ -1854,6 +1869,12 @@ private final class Workspace: ObservableObject {
 
     func retryKnowledgeMap() {
         retryKnowledgeMap(keepingShownMap: false)
+    }
+
+    /// Opens the Graph on the questions that check the reader's understanding of a chapter.
+    func checkUnderstanding(of chapter: String) {
+        requestedKnowledgePage = .quiz(chapter)
+        if !showsKnowledgeMap { showKnowledgeMap() }
     }
 
     private func retryKnowledgeMap(keepingShownMap: Bool) {
@@ -3005,6 +3026,7 @@ private final class Workspace: ObservableObject {
         hideSectionRelations()
         sectionRelations.stop()
         bookWiki.reset()
+        bookQuiz.reset()
         bookAssistant.reset()
         openReaderNoteStore = nil
     }
@@ -4428,7 +4450,10 @@ private struct WorkspaceView: View {
                                      currentDocument: workspace.knowledgeMapCurrentDocument,
                                      passages: workspace.knowledgeMapPassageSource,
                                      openPassage: workspace.openMatrixPassage,
-                                     wiki: workspace.bookWiki, model: model, writePages: workspace.writeKnowledgePages,
+                                     wiki: workspace.bookWiki, quiz: workspace.bookQuiz,
+                                     requestedPage: workspace.requestedKnowledgePage,
+                                     pageShown: { workspace.requestedKnowledgePage = nil }, model: model,
+                                     writePages: workspace.writeKnowledgePages,
                                      openMatch: workspace.openGraphPassage, notes: workspace.readerNotesMap,
                                      openNote: workspace.openGraphNote)
                 }
@@ -4581,6 +4606,8 @@ private struct WorkspaceView: View {
                                               highlights: workspace.readerNotes, model: model,
                                               open: workspace.openSectionPosition, openPassage: workspace.openBookPassage,
                                               writePages: workspace.writeKnowledgePages,
+                                              checkUnderstanding: workspace.canShowKnowledgeMap
+                                                ? { workspace.checkUnderstanding(of: $0) } : nil,
                                               suggestLinks: workspace.linkSuggestionAction,
                                               canSuggestLinks: workspace.canSuggestLinks,
                                               openHighlight: workspace.openReaderNote, close: workspace.toggleSectionRelations)

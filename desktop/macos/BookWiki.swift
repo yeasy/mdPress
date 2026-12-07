@@ -361,9 +361,7 @@ struct BookWikiStore: Sendable {
     }
 
     func load(book root: URL) throws -> BookWiki {
-        let identity = try readerFolderIdentity(root)
-        guard let id = try books.read().first(where: { $0.identity.matches(identity) })?.id else { return BookWiki() }
-        return try Self.read(file(id))
+        try load(book: root, from: file)
     }
 
     func save(_ wiki: BookWiki, book root: URL) throws {
@@ -373,6 +371,26 @@ struct BookWikiStore: Sendable {
     /// Reads, changes and writes the book's pages as one step, so two
     /// windows saving at once don't drop each other's pages.
     func update(book root: URL, _ change: (inout BookWiki) -> Void) throws -> BookWiki {
+        try update(book: root, in: file, change)
+    }
+
+    /// The questions made to check the reader's understanding of the book.
+    func loadQuizzes(book root: URL) throws -> BookQuizzes {
+        try load(book: root, from: quizFile)
+    }
+
+    func updateQuizzes(book root: URL, _ change: (inout BookQuizzes) -> Void) throws -> BookQuizzes {
+        try update(book: root, in: quizFile, change)
+    }
+
+    private func load<Value: Codable & EmptyInitializable>(book root: URL, from file: (UUID) -> URL) throws -> Value {
+        let identity = try readerFolderIdentity(root)
+        guard let id = try books.read().first(where: { $0.identity.matches(identity) })?.id else { return Value() }
+        return try Self.read(file(id))
+    }
+
+    private func update<Value: Codable & EmptyInitializable>(book root: URL, in file: (UUID) -> URL,
+                                                            _ change: (inout Value) -> Void) throws -> Value {
         let identity = try readerFolderIdentity(root)
         let id = try books.update { books in
             if let book = books.first(where: { $0.identity.matches(identity) }) { return book.id }
@@ -383,25 +401,25 @@ struct BookWikiStore: Sendable {
         let file = file(id)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var coordinationError: NSError?
-        var result: Result<BookWiki, Error>?
+        var result: Result<Value, Error>?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: file, options: .forReplacing,
                                                            error: &coordinationError) { file in
             result = Result {
-                var wiki: BookWiki
+                var value: Value
                 do {
-                    wiki = try Self.read(file)
+                    value = try Self.read(file)
                 } catch is DecodingError {
                     // A damaged file, or one from another version, mustn't block new pages: set it aside.
                     let aside = file.deletingPathExtension().appendingPathExtension("unreadable.json")
                     try? FileManager.default.removeItem(at: aside)
                     try? FileManager.default.moveItem(at: file, to: aside)
-                    wiki = BookWiki()
+                    value = Value()
                 }
-                change(&wiki)
+                change(&value)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys]
-                try encoder.encode(wiki).write(to: file, options: .atomic)
-                return wiki
+                try encoder.encode(value).write(to: file, options: .atomic)
+                return value
             }
         }
         if let coordinationError { throw coordinationError }
@@ -409,11 +427,11 @@ struct BookWikiStore: Sendable {
         return try result.get()
     }
 
-    private static func read(_ file: URL) throws -> BookWiki {
+    private static func read<Value: Codable & EmptyInitializable>(_ file: URL) throws -> Value {
         do {
-            return try JSONDecoder().decode(BookWiki.self, from: Data(contentsOf: file))
+            return try JSONDecoder().decode(Value.self, from: Data(contentsOf: file))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return BookWiki()
+            return Value()
         }
     }
 
@@ -424,4 +442,15 @@ struct BookWikiStore: Sendable {
     private func file(_ id: UUID) -> URL {
         folder.appendingPathComponent("Knowledge", isDirectory: true).appendingPathComponent("\(id.uuidString).json")
     }
+
+    private func quizFile(_ id: UUID) -> URL {
+        folder.appendingPathComponent("Knowledge", isDirectory: true).appendingPathComponent("\(id.uuidString).quiz.json")
+    }
 }
+
+/// A value with an empty state to start from, as a file not yet written.
+protocol EmptyInitializable {
+    init()
+}
+
+extension BookWiki: EmptyInitializable {}

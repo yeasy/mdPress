@@ -94,6 +94,27 @@ final class BookWikiKeeper: ObservableObject {
         statement.citations.lazy.compactMap(match(for:)).first
     }
 
+    /// The current passages a page's sentences cite, in the chapter's order.
+    func passages(citedBy page: BookWiki.ChapterPage) -> [BookPassageIndex.Passage] {
+        guard let resolver else { return [] }
+        let statements = page.summary + page.concepts.map(\.note)
+        var found = Set<BookPassageIndex.Passage>()
+        for citation in statements.flatMap(\.citations) {
+            if let passage = resolver.passage(for: citation) { found.insert(passage) }
+        }
+        return found.sorted { $0.id < $1.id }
+    }
+
+    /// The current passages a list of citations points at, each once.
+    func passages(for citations: [BookWiki.Citation]) -> [BookPassageIndex.Passage] {
+        guard let resolver else { return [] }
+        var found: [BookPassageIndex.Passage] = []
+        for citation in citations {
+            if let passage = resolver.passage(for: citation), !found.contains(passage) { found.append(passage) }
+        }
+        return found
+    }
+
     /// Where a chapter begins, to open it in the reader.
     func opening(of chapter: String) -> BookPassageIndex.Match? {
         guard let index, let passage = self.chapter(chapter)?.passages.first else { return nil }

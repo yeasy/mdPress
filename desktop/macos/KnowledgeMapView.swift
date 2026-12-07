@@ -21,6 +21,11 @@ struct KnowledgeMapView: View {
     var openPassage: (BookPassageIndex.Passage) -> Void = { _ in }
     /// The book's AI-written knowledge pages.
     @ObservedObject var wiki: BookWikiKeeper
+    /// The questions that check the reader's understanding of each chapter.
+    var quiz: BookQuizKeeper? = nil
+    /// A knowledge page asked for from outside the Graph, as from beside the reader.
+    var requestedPage: KnowledgePageID? = nil
+    var pageShown: () -> Void = {}
     /// The AI model that writes knowledge pages, if one is set up.
     var model: String? = nil
     var writePages: ([BookWiki.Chapter]) -> Void = { _ in }
@@ -177,6 +182,8 @@ struct KnowledgeMapView: View {
             presentation.merge = nil
         }
         .onDisappear { semanticAnalysis.cancel() }
+        .onAppear { showRequestedPage() }
+        .onChange(of: requestedPage) { _ in showRequestedPage() }
     }
 
     private var baseMap: BookKnowledgeMap? {
@@ -215,6 +222,12 @@ struct KnowledgeMapView: View {
     private func openPage(_ id: KnowledgePageID) {
         page = id
         mode = .pages
+    }
+
+    private func showRequestedPage() {
+        guard let requestedPage else { return }
+        openPage(requestedPage)
+        pageShown()
     }
 
     private func showInGraph(_ node: String) {
@@ -273,7 +286,7 @@ struct KnowledgeMapView: View {
             ProgressView(words("Reading the knowledge pages…", "正在读取知识页…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if shownMode == .pages {
-            KnowledgePagesView(wiki: wiki, model: model, selection: $page, tint: accent.tint(in: colorScheme),
+            KnowledgePagesView(wiki: wiki, quiz: quiz, model: model, selection: $page, tint: accent.tint(in: colorScheme),
                                graphNode: { concept in graphConcepts[concept.id] }, showInGraph: showInGraph,
                                open: openMatch, writePages: writePages)
         } else {
