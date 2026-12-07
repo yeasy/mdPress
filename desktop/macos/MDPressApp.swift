@@ -4183,11 +4183,9 @@ private struct WorkspaceView: View {
                 ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage,
                                  newFile: { workspace.openDraftInTab?() },
                                  closeLast: closeLastPage)
-                if let page = workspace.currentPage {
-                    ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
-                                  canReturn: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
-                                  back: workspace.goBack, forward: workspace.goForwardInPages)
-                }
+                // An open Markdown file puts its editor controls on the path
+                // bar, so the path bar is drawn there instead.
+                if !embedsPathBar, let pathBar { pathBar }
             }
             if let change = workspace.externalSourceChange {
                 sourceChangeBanner(change)
@@ -4429,6 +4427,20 @@ private struct WorkspaceView: View {
             newDraft: workspace.openDraftInTab)
     }
 
+    private var pathBar: ReaderPathBar? {
+        guard workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample,
+              let page = workspace.currentPage else { return nil }
+        return ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
+                             canReturn: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
+                             back: workspace.goBack, forward: workspace.goForwardInPages)
+    }
+
+    /// The Markdown file is what the window shows, so its bar holds the path.
+    private var embedsPathBar: Bool {
+        workspace.showsFileDocument && workspace.folder != nil && workspace.untitledMarkdown == nil &&
+            workspace.standalone == nil && workspace.epub == nil && !workspace.showsKnowledgeMap && !showsProjectHome
+    }
+
     private var closeLastPage: (() -> Void)? {
         let workspace = self.workspace
         return workspace.canCloseLastPage ? { workspace.closeLastPage() } : nil
@@ -4455,7 +4467,7 @@ private struct WorkspaceView: View {
             EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
         } else if workspace.showsFileDocument, let folder = workspace.folder {
             FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
-                                outlinePreferences: outline)
+                                outlinePreferences: outline, pathBar: pathBar)
                 .id(folder.root)
         } else if let preview = workspace.preview {
             readingWorkspace(preview)

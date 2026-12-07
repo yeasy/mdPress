@@ -13,15 +13,20 @@ struct FolderWorkspaceView: View {
     @ObservedObject var folder: FolderSession
     let createManuscript: () -> Void
     let outlinePreferences: OutlinePreferences
+    /// Back, Forward and where the file sits in the book; the book's page tabs
+    /// above already list the open files, so this replaces the chapter tabs.
+    let pathBar: ReaderPathBar?
     @ObservedObject private var editorActions: MarkdownEditorActions
     @ObservedObject private var liveActions: LiveMarkdownEditorActions
     @StateObject private var polishing = Polishing()
     @StateObject private var nativeOutline = NativeMarkdownOutlineActions()
     @StateObject private var outlineSession = OutlineSession()
-    init(folder: FolderSession, createManuscript: @escaping () -> Void, outlinePreferences: OutlinePreferences) {
+    init(folder: FolderSession, createManuscript: @escaping () -> Void, outlinePreferences: OutlinePreferences,
+         pathBar: ReaderPathBar? = nil) {
         self.folder = folder
         self.createManuscript = createManuscript
         self.outlinePreferences = outlinePreferences
+        self.pathBar = pathBar
         self.editorActions = folder.sourceActions
         self.liveActions = folder.liveActions
     }
@@ -67,7 +72,7 @@ struct FolderWorkspaceView: View {
 
     private func workspaceContent(outlineVisibility: Binding<Bool>, gutter: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
+            if pathBar != nil || !folder.openChapters.isEmpty || folder.selected?.kind == .markdown {
                 documentBar(outlineVisibility: outlineVisibility)
                 Divider()
             }
@@ -140,18 +145,21 @@ struct FolderWorkspaceView: View {
             documentBarContent(compact: false, outlineVisibility: outlineVisibility)
             documentBarContent(compact: true, outlineVisibility: outlineVisibility)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.leading, pathBar == nil ? 10 : 0)
+        .padding(.trailing, 10)
+        .padding(.vertical, pathBar == nil ? 5 : 0)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func documentBarContent(compact: Bool, outlineVisibility: Binding<Bool>) -> some View {
         HStack(spacing: 10) {
-            if !folder.openChapters.isEmpty {
+            if let pathBar {
+                pathBar.layoutPriority(-1)
+            } else if !folder.openChapters.isEmpty {
                 if compact { chapterMenu }
                 else { chapterTabs.frame(minWidth: 130) }
             }
-            if let file = folder.selected, file.kind == .markdown,
+            if pathBar == nil, let file = folder.selected, file.kind == .markdown,
                !folder.openChapters.contains(where: { $0.id == file.id }) {
                 Text(file.name)
                     .font(.callout.weight(.semibold))
@@ -407,11 +415,6 @@ struct FolderWorkspaceView: View {
 
     private func editorControls(outlineVisibility: Binding<Bool>) -> some View {
         HStack(spacing: 8) {
-            Button { folder.findInMarkdown(.showFindInterface) } label: {
-                Label(words("Find in Document…", "在文稿中查找…"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
-            }
-            .help(words("Find in Document (⌘F)", "在文稿中查找（⌘F）"))
-            .disabled(folder.isComposingMarkdown)
             Button(action: polishSelection) {
                 Label(words("Polish Selection with AI…", "AI 润色选中文本…"), systemImage: "sparkles").labelStyle(.iconOnly)
             }
