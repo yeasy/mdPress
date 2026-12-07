@@ -1254,12 +1254,18 @@ private struct KnowledgeScrollWheel: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WheelView { WheelView() }
 
-    func updateNSView(_ view: WheelView, context: Context) { view.zoom = zoom }
+    func updateNSView(_ view: WheelView, context: Context) {
+        view.zoom = zoom
+        // A map the user has left stays mounted, faded out and disabled, so
+        // its monitor must not take the scroll wheel from the reader on top.
+        view.isActive = context.environment.isEnabled
+    }
 
     static func dismantleNSView(_ view: WheelView, coordinator: ()) { view.stop() }
 
     final class WheelView: NSView {
         var zoom: ((CGFloat, CGPoint, CGSize) -> Void)?
+        var isActive = true
         private var monitor: Any?
         override var isFlipped: Bool { true }
 
@@ -1268,7 +1274,7 @@ private struct KnowledgeScrollWheel: NSViewRepresentable {
             stop()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self, let window else { return event }
+                guard let self, isActive, !isHiddenOrHasHiddenAncestor, let window else { return event }
                 let position: CGPoint
                 if event.window === window {
                     position = event.locationInWindow
