@@ -99,3 +99,15 @@ func TestProgressReprintsInterruptedLine(t *testing.T) {
 		t.Errorf("uninterrupted step should not ask for a reprint (line=%q interrupted=%v)", l, i)
 	}
 }
+
+// TestHumanLogHandlerEscapesTerminalControls keeps a logged request path or
+// file name from reaching the terminal as a control sequence.
+func TestHumanLogHandlerEscapesTerminalControls(t *testing.T) {
+	out := captureHandler(t, slog.LevelWarn, func(l *slog.Logger) {
+		l.Warn("blocked \x1b]0;title\x07 request", slog.String("path", "/x\x1b[2J\u009b"), slog.String("detail", "a\tb"))
+	})
+	want := "  ⚠ /x\\x1b[2J\\x9b: blocked \\x1b]0;title\\x07 request: a\tb\n"
+	if out != want {
+		t.Errorf("line = %q\nwant  %q", out, want)
+	}
+}

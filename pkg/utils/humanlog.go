@@ -57,7 +57,7 @@ func (h *HumanLogHandler) Handle(_ context.Context, r slog.Record) error {
 		if _, seen := kv[a.Key]; !seen {
 			order = append(order, a.Key)
 		}
-		kv[a.Key] = a.Value.String()
+		kv[a.Key] = escapeTerminalControls(a.Value.String())
 	}
 	for _, a := range h.attrs {
 		add(a)
@@ -90,7 +90,7 @@ func (h *HumanLogHandler) Handle(_ context.Context, r slog.Record) error {
 	if subject != "" {
 		line.WriteString(subject + ": ")
 	}
-	line.WriteString(r.Message)
+	line.WriteString(escapeTerminalControls(r.Message))
 	if body != "" {
 		line.WriteString(": " + body)
 	}
@@ -117,6 +117,37 @@ func (h *HumanLogHandler) Handle(_ context.Context, r slog.Record) error {
 	}
 	_, err := fmt.Fprintln(h.out, line.String())
 	return err
+}
+
+// escapeTerminalControls writes control characters other than newline and tab
+// as visible escapes. Logged values include request paths, file names and
+// plugin output, and an ESC in one of them would otherwise reach the terminal
+// as a control sequence: recoloring the screen, rewriting earlier lines or
+// setting the window title.
+func escapeTerminalControls(s string) string {
+	clean := true
+	for _, r := range s {
+		if isTerminalControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if isTerminalControl(r) {
+			fmt.Fprintf(&b, "\\x%02x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func isTerminalControl(r rune) bool {
+	return r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r <= 0x9f
 }
 
 // WithAttrs implements slog.Handler.

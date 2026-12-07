@@ -51,7 +51,7 @@ linters:
         - G703  # path traversal — trusted local paths
         - G704  # SSRF — downloading user-specified resources
         - G705  # XSS — HTML generation tool
-        - G706  # log injection — slog values are sanitized before logging
+        - G706  # log injection — the human log handler escapes control characters; text/JSON handlers quote
     misspell:
       locale: US
   exclusions:

@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. The format 
 - A remote book's PDF is printed in a tab that can reach nothing but the document's own local server and the pinned Mermaid script. Its images, frames and scripts could make Chrome request loopback, intranet or cloud-metadata addresses during the build and print the answers into the PDF.
 - The Mermaid render tab blocks every network request, as intended. Its block list only matched each host's root path.
 - A book's custom CSS and its SVG images, including Mermaid and PlantUML diagrams, can no longer load from other hosts by writing `@import` or `url(` with CSS escapes (`@\69 mport`, `\75 rl(`) or comments, or through `image-set()` or `src()`. An SVG `<image>` shows only embedded or relative pictures.
+- `mdpress` log lines show control characters in file names and messages as `\xNN` instead of passing them to the terminal, where they could rewrite the screen or the window title.
 
 ### Changed
 
