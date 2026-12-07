@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- The Mac app has fewer, shorter keyboard shortcuts. ⌘[ and ⌘] go back and forward (Back first returns from a jump such as a Section Relations link), ⇧⌘[ and ⇧⌘] move between document tabs, and the Book Assistant is ⌘J. Rarely used commands — Import as Markdown, Translate and Ask About Selection, line numbers, and the Bookmarks, Section Relations and Graph panels — no longer have shortcuts; they stay in the menus and toolbar. The shortcut list in Settings showed Quick Open as ⌘P; it is ⇧⌘O.
+
 ## [0.17.17] - 2026-12-07
 
 ### Added

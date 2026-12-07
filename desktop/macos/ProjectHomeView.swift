@@ -184,7 +184,7 @@ struct ProjectHomeView: View {
     @ViewBuilder
     private var hints: some View {
         let items: [(String, String, () -> Void)] = [
-            showGraph.map { ("⌥⌘G", words("Graph", "图谱"), $0) },
+            showGraph.map { ("", words("Graph", "图谱"), $0) },
             newDraft.map { ("", words("New Markdown Draft", "新建 Markdown 草稿"), $0) },
         ].compactMap { $0 }
         if !items.isEmpty {

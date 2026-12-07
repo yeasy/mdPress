@@ -2576,6 +2576,12 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    /// Back returns from a jump inside the book first, such as a Section
+    /// Relations link, then steps back through the pages opened before.
+    func goBack() {
+        if canUseBookmarks && previousReadingPosition != nil { returnToPreviousReadingPosition() } else { goBackInPages() }
+    }
+
     func goBackInPages() {
         guard canSwitchProjectViews, let page = pageHistory.back() else { return }
         openPage(page)
@@ -4145,9 +4151,9 @@ private struct ReaderWindowLayout<Document: View>: View {
         if workspace.canUseReader {
             buttons.append(.init(id: .relations, title: words("Section Relations", "本节关系"),
                                  symbol: "point.3.connected.trianglepath.dotted",
-                                 help: words("Section Relations (⌥⌘R)", "本节关系（⌥⌘R）"), action: workspace.toggleSectionRelations))
+                                 help: words("Section Relations", "本节关系"), action: workspace.toggleSectionRelations))
             buttons.append(.init(id: .assistant, title: words("Book Assistant", "读书助手"), symbol: "sparkles",
-                                 help: words("Book Assistant (⌥⌘K)", "读书助手（⌥⌘K）"), action: workspace.toggleBookAssistant))
+                                 help: words("Book Assistant (⌘J)", "读书助手（⌘J）"), action: workspace.toggleBookAssistant))
         }
         if let exitSplit {
             buttons.append(.init(id: .exitSplit, title: words("Exit Split View", "退出并排"),
@@ -4179,7 +4185,8 @@ private struct WorkspaceView: View {
                                  closeLast: closeLastPage)
                 if let page = workspace.currentPage {
                     ReaderPathBar(history: workspace.pageHistory, segments: workspace.pagePath(for: page),
-                                  back: workspace.goBackInPages, forward: workspace.goForwardInPages)
+                                  canReturn: workspace.canUseBookmarks && workspace.previousReadingPosition != nil,
+                                  back: workspace.goBack, forward: workspace.goForwardInPages)
                 }
             }
             if let change = workspace.externalSourceChange {
@@ -5123,7 +5130,6 @@ private struct ReaderCommands: Commands {
 
         CommandGroup(after: .importExport) {
             Button(words("Import as Markdown…", "导入为 Markdown…"), action: workspace.showMarkdownImport)
-                .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(menuState?.canChooseBook != true)
             Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
@@ -5185,11 +5191,9 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.hasReaderTextSelection != true)
             if ReaderSelectionMenu.canTranslate {
                 Button(words("Translate Selection", "翻译所选文字")) { workspace.performSelectionAction(.translate) }
-                    .keyboardShortcut("t", modifiers: [.command, .control])
                     .disabled(menuState?.hasReaderTextSelection != true)
             }
             Button(words("Ask About Selection…", "就所选文字提问…")) { workspace.performSelectionAction(.ask) }
-                .keyboardShortcut("k", modifiers: [.command, .control])
                 .disabled(menuState?.hasReaderTextSelection != true)
             Button(menuState?.showsReaderNotes == true ? words("Hide Reading Notes", "隐藏阅读笔记")
                    : words("Show Reading Notes", "显示阅读笔记"), action: workspace.toggleReaderNotes)
@@ -5217,25 +5221,27 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
             Toggle(words("Show Line Numbers", "显示行号"), isOn: $showsLineNumbers)
-                .keyboardShortcut("l", modifiers: [.command, .option])
 
             Button(words("Table of Contents", "图书目录"), action: workspace.toggleBookContents)
                 .disabled(menuState?.hasBookView != true && menuState?.canUseEPUBContents != true)
 
-            Button(words("Back", "后退"), action: workspace.goBackInPages)
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
-                .disabled(menuState?.canToggleSidebar != true)
+            // ⌘[ and ⌘] go back and forward, and with ⇧ move between tabs,
+            // as in Safari and Xcode. Back first returns from a jump such as
+            // a Section Relations link, then steps back through pages.
+            Button(words("Back", "后退"), action: workspace.goBack)
+                .keyboardShortcut("[")
+                .disabled(menuState?.canToggleSidebar != true && menuState?.canReturnToReadingPosition != true)
 
             Button(words("Forward", "前进"), action: workspace.goForwardInPages)
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
+                .keyboardShortcut("]")
                 .disabled(menuState?.canToggleSidebar != true)
 
             Button(words("Next Document Tab", "下一个文档标签")) { workspace.showAdjacentPage(1) }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .keyboardShortcut("]", modifiers: [.command, .shift])
                 .disabled(menuState?.canToggleSidebar != true)
 
             Button(words("Previous Document Tab", "上一个文档标签")) { workspace.showAdjacentPage(-1) }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .keyboardShortcut("[", modifiers: [.command, .shift])
                 .disabled(menuState?.canToggleSidebar != true)
 
             Button(words("Reopen Closed Document Tab", "重新打开关闭的文档标签"), action: workspace.reopenClosedPage)
@@ -5249,17 +5255,15 @@ private struct ReaderCommands: Commands {
             Button(menuState?.showsBookmarks == true ? words("Hide Bookmarks", "隐藏书签") : words("Show Bookmarks", "显示书签")) {
                 workspace.toggleBookmarks()
             }
-            .keyboardShortcut("b", modifiers: [.command, .option])
             .disabled(menuState?.canUseReader != true)
 
             Button(menuState?.showsBookAssistant == true ? words("Hide Book Assistant", "隐藏读书助手")
                    : words("Show Book Assistant", "显示读书助手"), action: workspace.toggleBookAssistant)
-                .keyboardShortcut("k", modifiers: [.command, .option])
+                .keyboardShortcut("j")
                 .disabled(menuState?.canUseReader != true)
 
             Button(menuState?.showsSectionRelations == true ? words("Hide Section Relations", "隐藏本节关系")
                    : words("Show Section Relations", "显示本节关系"), action: workspace.toggleSectionRelations)
-                .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(menuState?.canUseReader != true)
 
             Button(words("Suggest Links…", "建议添加链接…"), action: workspace.suggestLinks)
@@ -5270,14 +5274,7 @@ private struct ReaderCommands: Commands {
 
             Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :
                    words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
-                .keyboardShortcut("g", modifiers: [.command, .option])
                 .disabled(menuState?.canShowKnowledgeMap != true && menuState?.showsKnowledgeMap != true)
-
-            Button(words("Return to Reading Position", "返回刚才的位置")) {
-                workspace.returnToPreviousReadingPosition()
-            }
-            .keyboardShortcut("[")
-            .disabled(menuState?.canReturnToReadingPosition != true)
 
             Divider()
 

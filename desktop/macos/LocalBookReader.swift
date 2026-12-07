@@ -1227,16 +1227,15 @@ struct ReaderSettings: View {
             }
             Section(words("Project", "项目")) {
                 shortcut(words("Open a Manuscript", "打开书稿"), keys: "⌘O")
-                shortcut(words("Quick Open", "快速打开"), keys: "⌘P")
-                shortcut(words("Graph", "图谱"), keys: "⌥⌘G")
+                shortcut(words("Quick Open", "快速打开"), keys: "⇧⌘O")
                 shortcut(words("Export", "导出"), keys: "⇧⌘E")
             }
             Section(words("Reading", "阅读")) {
                 shortcut(words("Find in Book", "搜索全书"), keys: "⌘F")
+                shortcut(words("Back / Forward", "后退 / 前进"), keys: "⌘[  ⌘]")
+                shortcut(words("Previous / Next Tab", "上一个 / 下一个标签"), keys: "⇧⌘[  ⇧⌘]")
                 shortcut(words("Add Bookmark", "添加书签"), keys: "⌘D")
-                shortcut(words("Show or Hide Bookmarks", "显示或隐藏书签"), keys: "⌥⌘B")
-                shortcut(words("Show or Hide Book Assistant", "显示或隐藏读书助手"), keys: "⌥⌘K")
-                shortcut(words("Show or Hide Section Relations", "显示或隐藏本节关系"), keys: "⌥⌘R")
+                shortcut(words("Show or Hide Book Assistant", "显示或隐藏读书助手"), keys: "⌘J")
             }
         }
     }

@@ -43,14 +43,16 @@ struct ReaderPathSegment: Identifiable {
 struct ReaderPathBar: View {
     @ObservedObject var history: ReaderPageHistory
     let segments: [ReaderPathSegment]
+    /// A jump inside the book can be undone even with no page to go back to.
+    var canReturn = false
     let back: () -> Void
     let forward: () -> Void
 
     var body: some View {
         HStack(spacing: 2) {
-            navigationButton(words("Back", "后退"), symbol: "chevron.backward", shortcut: "⌃⌘←",
-                             enabled: history.canGoBack, action: back)
-            navigationButton(words("Forward", "前进"), symbol: "chevron.forward", shortcut: "⌃⌘→",
+            navigationButton(words("Back", "后退"), symbol: "chevron.backward", shortcut: "⌘[",
+                             enabled: history.canGoBack || canReturn, action: back)
+            navigationButton(words("Forward", "前进"), symbol: "chevron.forward", shortcut: "⌘]",
                              enabled: history.canGoForward, action: forward)
             path
                 .padding(.leading, 8)
