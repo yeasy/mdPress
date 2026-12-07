@@ -136,3 +136,25 @@ func TestRewriteTypstImagePathsRejectsSymlinkOutsideRoot(t *testing.T) {
 		t.Errorf("symlink escaping the root was kept: %q", got)
 	}
 }
+
+// TestTypstMarginsFollowThePageBox pins that the Typst PDF takes the same
+// margins as the Chromium PDF. It used to fall back to a fixed 20mm on every
+// edge, ignoring the theme and style.margin, so the two PDFs of one book had
+// different page boxes.
+func TestTypstMarginsFollowThePageBox(t *testing.T) {
+	cfg := config.DefaultConfig()
+	// A theme's margins reach the config through ApplyThemeLayout, as in a
+	// real build.
+	cfg.ApplyThemeLayout("", config.MarginConfig{Top: 18, Bottom: 22, Left: 15, Right: 12.5})
+
+	left, right, top, bottom := typstMargins(cfg)
+	if left != "15mm" || right != "12.5mm" || top != "18mm" || bottom != "22mm" {
+		t.Fatalf("theme margins: got left=%s right=%s top=%s bottom=%s", left, right, top, bottom)
+	}
+
+	cfg.Output.MarginLeft = "1in"
+	left, right, _, _ = typstMargins(cfg)
+	if left != "25.4mm" || right != "12.5mm" {
+		t.Errorf("output.margin_left should override only its edge: got left=%s right=%s", left, right)
+	}
+}

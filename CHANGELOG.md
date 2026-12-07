@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- The Typst PDF uses the same page margins as the Chromium PDF: the theme's, then `style.margin`, then `output.margin_*`. It used to fall back to a fixed 20 mm on every edge. The output formats guide now lists what the Typst backend supports and what it leaves to the Chromium PDF.
 - Canceling a Typst build while mdPress checks the `typst` command now reports the cancellation, instead of "typst command found but failed to run: signal: killed".
 - Zero-config discovery strips inline HTML from a README's first heading, so a heading like `# mdPress <img src="logo.png">` names the book "mdPress" instead of carrying the logo markup into the title and cover.
 - `mdpress doctor` reports the Go version once, as the toolchain the binary was built with. It used to print it twice and judge it against a minimum the user can't change.

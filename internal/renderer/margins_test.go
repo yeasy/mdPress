@@ -48,7 +48,7 @@ func TestResolveMarginsLayersOutputOverStyle(t *testing.T) {
 	cfg.Style.Margin = config.MarginConfig{Top: 25, Right: 20, Bottom: 25, Left: 20}
 
 	t.Run("style.margin is the base", func(t *testing.T) {
-		if got := resolveMargins(cfg); got != (pageMargins{Top: 25, Right: 20, Bottom: 25, Left: 20}) {
+		if got := ResolveMargins(cfg); got != (PageMargins{Top: 25, Right: 20, Bottom: 25, Left: 20}) {
 			t.Errorf("got %+v", got)
 		}
 	})
@@ -56,7 +56,7 @@ func TestResolveMarginsLayersOutputOverStyle(t *testing.T) {
 	t.Run("output.margin_* overrides per edge", func(t *testing.T) {
 		cfg.Output.MarginLeft = "60mm"
 		cfg.Output.MarginTop = "3cm"
-		got := resolveMargins(cfg)
+		got := ResolveMargins(cfg)
 		if got.Left != 60 || got.Top != 30 {
 			t.Errorf("overrides not applied: %+v", got)
 		}
@@ -67,7 +67,7 @@ func TestResolveMarginsLayersOutputOverStyle(t *testing.T) {
 
 	t.Run("an unparseable value keeps style.margin", func(t *testing.T) {
 		cfg.Output.MarginRight = "wide"
-		if got := resolveMargins(cfg); got.Right != 20 {
+		if got := ResolveMargins(cfg); got.Right != 20 {
 			t.Errorf("a typo collapsed the margin to %v; a borderless page must not be the failure mode", got.Right)
 		}
 	})
@@ -165,7 +165,7 @@ func TestResolveMarginsWarnsOnInvalidValue(t *testing.T) {
 		prev := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 		defer slog.SetDefault(prev)
-		resolveMargins(cfg)
+		ResolveMargins(cfg)
 		return buf.String()
 	}
 
@@ -179,7 +179,7 @@ func TestResolveMarginsWarnsOnInvalidValue(t *testing.T) {
 		}
 	}
 	// The safe fallback still applies.
-	if got := resolveMargins(cfg).Top; got != 25 {
+	if got := ResolveMargins(cfg).Top; got != 25 {
 		t.Errorf("Top = %v, want the style.margin fallback 25", got)
 	}
 

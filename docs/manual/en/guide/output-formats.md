@@ -31,6 +31,8 @@ Math is typeset natively, offline, and is found with the same delimiter rules as
 
 In raw HTML, `<img>` (including `width`), `<br>`, `<b>`/`<strong>`, `<i>`/`<em>`, `<sub>`/`<sup>`, `<kbd>`, `<code>`/`<pre>`, `<a href>` and `align="center"` are rendered; any other tag is dropped and its text kept, and scripts, styles and comments are left out.
 
+Typst is the lighter of the two PDF engines: it needs no browser, which suits CI and servers, but it covers less of the styling. It takes the page size, margins, font family, font size, line height and language from the theme and `book.yaml`, exactly as the Chromium PDF does. It does not apply `style.custom_css`, the theme's colors, `code_theme` (code blocks use Typst's own highlighting), watermarks, the cover image, or headers and footers. The Chromium PDF (`--format pdf`) is the reference for how a book looks; Typst is not meant to match it feature for feature.
+
 A failed or timed-out build leaves the previous `book-typst.pdf` in place; raise `output.pdf_timeout` if a large book needs longer than the default 120 seconds.
 
 ## Output Path

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -765,12 +766,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		typst.WithFontSize(bc.Theme.ResolvedFontSize()),
 		typst.WithLineHeight(bc.Theme.LineHeight),
 		typst.WithRootDir(typstRoot),
-		typst.WithMargins(
-			typst.ConvertMarginToTypst(bc.Config.Output.MarginLeft, "20mm"),
-			typst.ConvertMarginToTypst(bc.Config.Output.MarginRight, "20mm"),
-			typst.ConvertMarginToTypst(bc.Config.Output.MarginTop, "20mm"),
-			typst.ConvertMarginToTypst(bc.Config.Output.MarginBottom, "20mm"),
-		),
+		typst.WithMargins(typstMargins(bc.Config)),
 	)
 
 	if err := typstGen.GenerateBook(ctx, chapters, outputPath); err != nil {
@@ -779,6 +775,18 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 
 	bc.Logger.Info("Output ready", slog.String("format", "Typst PDF"), slog.String("path", outputPath))
 	return nil
+}
+
+// typstMargins returns the page margins for the Typst PDF, left, right, top
+// and bottom. They come from the same resolution as the Chromium PDF's @page
+// rule: the theme's margins, overridden by style.margin and then by
+// output.margin_*. Typst used to fall back to a fixed 20mm on every edge, so
+// the two PDFs of one book had different page boxes and a theme's margins
+// never reached Typst at all.
+func typstMargins(cfg *config.BookConfig) (left, right, top, bottom string) {
+	m := renderer.ResolveMargins(cfg)
+	mm := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) + "mm" }
+	return mm(m.Left), mm(m.Right), mm(m.Top), mm(m.Bottom)
 }
 
 // typstChapters returns the book's chapters for the Typst generator: the

@@ -225,29 +225,6 @@ func TestGetPageDimensions(t *testing.T) {
 	}
 }
 
-func TestConvertMarginToTypst_Extended(t *testing.T) {
-	tests := []struct {
-		margin     string
-		defaultVal string
-		want       string
-	}{
-		{"20mm", "10mm", "20mm"},
-		{"1.5in", "10mm", "1.5in"},
-		{"", "10mm", "10mm"},
-		{"0.5cm", "20mm", "0.5cm"},
-		{"5pt", "", "5pt"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.margin, func(t *testing.T) {
-			got := ConvertMarginToTypst(tt.margin, tt.defaultVal)
-			if got != tt.want {
-				t.Errorf("ConvertMarginToTypst(%q, %q) = %q, want %q", tt.margin, tt.defaultVal, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestSanitizeTypstValue(t *testing.T) {
 	tests := []struct {
 		input    string

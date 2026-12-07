@@ -16,19 +16,20 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 )
 
-// pageMargins are the effective page margins in millimeters.
-type pageMargins struct {
+// PageMargins are the effective page margins in millimeters.
+type PageMargins struct {
 	Top    float64
 	Right  float64
 	Bottom float64
 	Left   float64
 }
 
-// resolveMargins layers output.margin_* over style.margin. A value that cannot
+// ResolveMargins layers output.margin_* over style.margin. A value that cannot
 // be parsed leaves that edge on the style.margin value rather than collapsing
-// it to zero, so a typo cannot silently produce a borderless page.
-func resolveMargins(cfg *config.BookConfig) pageMargins {
-	m := pageMargins{
+// it to zero, so a typo cannot silently produce a borderless page. Both PDF
+// engines read it, so the Chromium and Typst PDFs share one page box.
+func ResolveMargins(cfg *config.BookConfig) PageMargins {
+	m := PageMargins{
 		Top:    cfg.Style.Margin.Top,
 		Right:  cfg.Style.Margin.Right,
 		Bottom: cfg.Style.Margin.Bottom,

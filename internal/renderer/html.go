@@ -238,7 +238,7 @@ func (r *HTMLRenderer) buildPrintCSS() string {
 		pageSize = "A4"
 	}
 
-	margins := resolveMargins(r.config)
+	margins := ResolveMargins(r.config)
 
 	// A cover is artwork printed to the edge of the sheet, so page one gets no
 	// page box. Without a cover, page one is the table of contents or the first
@@ -308,7 +308,7 @@ func (r *HTMLRenderer) buildPrintCSS() string {
 // bottom of it is silently clipped. Measure the real content box instead and
 // leave a little headroom for the caption or paragraph an image usually
 // travels with.
-func printableImageHeightMM(pageSize string, margins pageMargins) float64 {
+func printableImageHeightMM(pageSize string, margins PageMargins) float64 {
 	dims := utils.GetPageDimensions(pageSize)
 	const headroomMM = 10.0
 	h := dims.Height - margins.Top - margins.Bottom - headroomMM

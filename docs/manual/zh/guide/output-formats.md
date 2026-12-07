@@ -31,6 +31,8 @@ mdpress build --format all
 
 原始 HTML 中的 `<img>`（包括 `width`）、`<br>`、`<b>`/`<strong>`、`<i>`/`<em>`、`<sub>`/`<sup>`、`<kbd>`、`<code>`/`<pre>`、`<a href>` 以及 `align="center"` 会被渲染；其他标签被去掉而保留其文字，脚本、样式和注释不会输出。
 
+Typst 是两种 PDF 引擎中较轻的一种：不需要浏览器，适合 CI 和服务器，但支持的样式较少。它与 Chromium PDF 一样，从主题和 `book.yaml` 读取页面尺寸、页边距、字体、字号、行高和语言；不支持 `style.custom_css`、主题配色、`code_theme`（代码块使用 Typst 自带的高亮）、水印、封面图和页眉页脚。书稿的样式以 Chromium PDF（`--format pdf`）为准，Typst 不追求与它逐项一致。
+
 构建失败或超时时，之前的 `book-typst.pdf` 保持不变；大型书籍若需要超过默认 120 秒，请调大 `output.pdf_timeout`。
 
 ## 输出路径

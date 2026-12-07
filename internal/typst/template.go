@@ -285,16 +285,6 @@ func getPageDimensions(pageSize string) (width, height string) {
 	return d.WidthMM(), d.HeightMM()
 }
 
-// ConvertMarginToTypst converts a margin value (e.g., "20mm", "1in") to a Typst string.
-// If the value is empty, returns a default value.
-// The value is sanitized to prevent Typst code injection.
-func ConvertMarginToTypst(margin string, defaultVal string) string {
-	if margin == "" {
-		return defaultVal
-	}
-	return sanitizeTypstValue(margin)
-}
-
 // sanitizeTypstValue removes characters that could be used for Typst code injection.
 // Only allows alphanumeric characters, digits, dots, and common unit suffixes.
 func sanitizeTypstValue(val string) string {

@@ -142,27 +142,6 @@ func TestMakeTypstFontSize(t *testing.T) {
 	}
 }
 
-// TestConvertMarginToTypst tests margin conversion.
-func TestConvertMarginToTypst(t *testing.T) {
-	tests := []struct {
-		margin     string
-		defaultVal string
-		expected   string
-	}{
-		{"20mm", "15mm", "20mm"},
-		{"", "15mm", "15mm"},
-		{"1in", "20mm", "1in"},
-	}
-
-	for _, test := range tests {
-		result := ConvertMarginToTypst(test.margin, test.defaultVal)
-		if result != test.expected {
-			t.Errorf("input %q with default %q: expected %q, got %q",
-				test.margin, test.defaultVal, test.expected, result)
-		}
-	}
-}
-
 // TestConvertUnclosedCodeBlock tests that unclosed code blocks at EOF trigger warning and content is preserved where possible.
 func TestConvertUnclosedCodeBlock(t *testing.T) {
 	converter := &MarkdownToTypstConverter{}
