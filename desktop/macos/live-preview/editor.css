@@ -50,7 +50,9 @@ body {
   caret-color: var(--accent);
 }
 .cm-editor .cm-content ::selection { background: color-mix(in srgb, var(--accent) 29%, transparent); }
-.cm-editor .cm-cursor { border-left-color: var(--accent); }
+.cm-editor .cm-selectionBackground,
+.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 29%, transparent); }
+.cm-editor .cm-cursor { border-left: 2px solid var(--accent); margin-left: -1px; }
 .cm-editor .cm-line { padding: 0; }
 .cm-editor .cm-panels { background: var(--wash); color: var(--ink); border-color: var(--line); }
 .cm-editor .cm-search { padding: .55rem 1.9rem .55rem .65rem; font: 13px/1.65 var(--prose); }

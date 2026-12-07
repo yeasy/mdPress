@@ -3,7 +3,7 @@ import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
-import { Direction, EditorView, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
+import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
@@ -73,7 +73,13 @@ function captureViewport() {
   const x = editor.textDirectionAt(line.from) === Direction.RTL
     ? bounds.right - parseFloat(padding.paddingRight) - 1
     : bounds.left + parseFloat(padding.paddingLeft) + 1;
-  const position = editor.posAtCoords({ x, y }, false) ?? line.from;
+  let position = editor.posAtCoords({ x, y }, false) ?? line.from;
+  // A blank line between paragraphs belongs to neither, and panes of other
+  // widths may land on either side of it: anchor to the text below it.
+  const { doc } = editor.state;
+  let docLine = doc.lineAt(position);
+  while (docLine.length === 0 && docLine.number < doc.lines) docLine = doc.line(docLine.number + 1);
+  if (docLine.length > 0) position = Math.max(position, docLine.from);
   const top = editor.coordsAtPos(position, 1)?.top ?? editor.documentTop + line.top;
   return { position, offset: Math.max(0, top - viewport.top) };
 }
@@ -346,6 +352,9 @@ function open(text, options = {}) {
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         mode.of(modeExtension()),
         gutter.of(gutterExtension()),
+        // WebKit draws its own caret over the whole 1.7 line box; a drawn one
+        // is only as tall as the text it sits in.
+        drawSelection(),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({
           "aria-label": options.label || "Markdown",
@@ -436,6 +445,7 @@ function createPassageEditor(parent, markdownSource, { caret, label, compactSoft
         history(),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         passagePresentation(compactSoftBreaks),
+        drawSelection(),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({
           "aria-label": label,

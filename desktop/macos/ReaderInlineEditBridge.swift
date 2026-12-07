@@ -128,6 +128,11 @@ enum ReaderInlineEditBridge {
                         overflow-wrap: inherit;
                     }
                     .mdpress-inline-edit .cm-content .cm-line { padding: 0; }
+                    .mdpress-inline-edit .cm-cursor { border-left: 2px solid var(--color-accent, AccentColor); margin-left: -1px; }
+                    .mdpress-inline-edit .cm-selectionBackground,
+                    .mdpress-inline-edit .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+                        background: color-mix(in srgb, var(--color-accent, Highlight) 29%, transparent);
+                    }
                     .mdpress-inline-edit .md-strong { font-weight: bolder; }
                     .mdpress-inline-edit .md-emphasis { font-style: italic; }
                     .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
