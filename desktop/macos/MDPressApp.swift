@@ -3987,15 +3987,13 @@ private struct ReaderWorkspaceWindow: View {
         let outline = FolderWorkspaceView.OutlinePreferences(isOpen: $outlineIsOpen, rightOffset: $outlineRightOffset,
                                                              topOffset: $outlineTopOffset, width: $outlineWidth,
                                                              height: $outlineHeight)
-        VStack(spacing: 0) {
-            ReaderWindowLayout(workspace: split.activeRight ?? owner,
-                               exitSplit: split.right == nil ? nil : { lifecycle.closeSplit(for: owner) },
-                               shortcutHints: shortcutHints, windowIdentity: windowIdentity,
-                               document: ReaderDocumentHost(content: WorkspaceView(workspace: owner, outline: outline)
-                                .environment(\.colorScheme, scheme)
-                                .tint(tint), onDock: { [weak owner] dock in owner?.documentDock = dock }))
-            DesktopUpdateBanner(updates: updates)
-        }
+        ReaderWindowLayout(workspace: split.activeRight ?? owner,
+                           exitSplit: split.right == nil ? nil : { lifecycle.closeSplit(for: owner) },
+                           shortcutHints: shortcutHints, windowIdentity: windowIdentity,
+                           document: ReaderDocumentHost(content: WorkspaceView(workspace: owner, outline: outline)
+                            .environment(\.colorScheme, scheme)
+                            .tint(tint), onDock: { [weak owner] dock in owner?.documentDock = dock }))
+        .overlay(alignment: .bottomTrailing) { DesktopUpdateBanner(updates: updates) }
         .overlay { ReaderFileDropOverlay(state: owner.fileDrop, hasDocument: !(split.activeRight ?? owner).isEmpty) }
         .onDrop(of: [.fileURL], delegate: ReaderFileDropDelegate(state: owner.fileDrop) { urls, replacing in
             lifecycle.openDroppedFiles(urls, on: owner, replacing: replacing)
@@ -4861,8 +4859,7 @@ private struct DesktopUpdateBanner: View {
 
     var body: some View {
         if let notice = updates.notice {
-            Divider()
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 switch notice {
                 case .checking:
                     ProgressView().controlSize(.small).accessibilityHidden(true)
@@ -4927,22 +4924,56 @@ private struct DesktopUpdateBanner: View {
                     Text(words("Update installed. Couldn’t restart mdPress.", "新版本已安装，但未能重启 mdPress。"))
                     Button(words("Retry Restart", "重试重启"), action: restart)
                 }
-                Spacer(minLength: 0)
                 if notice != .checking && !notice.holdsInstallation {
                     Button(action: updates.dismissNotice) {
                         Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(words("Dismiss Update Notice", "关闭更新提示"))
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .font(.callout)
+            .controlSize(.small)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .modifier(HuggingWidth(limit: 400))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+            .padding(14)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
     private func install() { updates.installAndRestart { NSApp.terminate(nil) } }
     private func restart() { updates.restart { NSApp.terminate(nil) } }
+}
+
+/// Offers its content at most `limit` points and takes only the width the content uses, so a short
+/// notice stays a small card while a long one wraps instead of stretching across the window.
+private struct HuggingWidth: ViewModifier {
+    let limit: CGFloat
+    func body(content: Content) -> some View { HuggingWidthLayout(limit: limit) { content } }
+}
+
+private struct HuggingWidthLayout: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        return child.sizeThatFits(capped(proposal))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: min(proposal.width ?? limit, limit), height: proposal.height)
+    }
 }
 
 private struct DesktopUpdateCommandRow: View {
