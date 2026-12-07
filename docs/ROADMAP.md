@@ -77,6 +77,7 @@ v0.17.13 ███████████████████████�
 v0.17.14 █████████████████████████████████████████ released (2026-12-06)
 v0.17.15 █████████████████████████████████████████ released (2026-12-07)
 v0.17.16 █████████████████████████████████████████ released (2026-12-07)
+v0.17.17 █████████████████████████████████████████ released (2026-12-07)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1414,6 +1415,10 @@ The Mac reader gains a path bar with back and forward, a status bar with word co
 ## v0.17.16 — Safer remote books
 
 A book built from a GitHub source renders without its raw HTML unless you pass `--allow-html`, and its PDF is printed in a tab that cannot reach other hosts. Custom CSS and SVG images can no longer load from other hosts through CSS escapes, and log lines escape terminal control characters. Typing in the Mac editor no longer redraws the whole window, and closing a tab after its save prompt closes the right one.
+
+## v0.17.17 — Editing in the reader
+
+Type over selected text in the Mac reader to replace it in place, with input methods composing as usual. Clicking after a line puts the caret there, a finished edit no longer flashes the old paragraph, and short Markdown marks open for the caret's whole line. Document tabs are compact rounded tabs, and books render about a fifth faster.
 
 ## v1.0.0 - Stable Release
 
