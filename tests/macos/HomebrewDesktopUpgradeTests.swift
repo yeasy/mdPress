@@ -38,8 +38,8 @@ func verifyHomebrewUpgrade() async throws {
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let updater = DesktopUpdates(installedVersion: installed, defaults: defaults,
-                                 installUpdate: { try await installation.upgrade(toAtLeast: $0) },
-                                 fetchVersion: { announced })
+                                 installUpdate: { try await installation.upgrade(toAtLeast: $0.version) },
+                                 fetchRelease: { .init(version: announced, sha256: nil) })
     updater.checkManually()
     try await DesktopUpdateWorkflows.waitUntil { updater.notice == .available(announced) }
     var quitCount = 0

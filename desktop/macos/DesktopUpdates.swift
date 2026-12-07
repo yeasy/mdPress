@@ -50,26 +50,21 @@ enum HomebrewDesktopUpdate {
     /// The newest stable desktop release, as the tap's Cask publishes it.
     struct Release: Equatable {
         let version: DesktopUpdateVersion
-        /// SHA-256 of the release ZIP, lowercase hex.
-        let sha256: String
+        /// SHA-256 of the release ZIP, lowercase hex. Nil when the Cask gives
+        /// none usable: the release is still announced, but not installed from the ZIP.
+        let sha256: String?
     }
 
     static let command = "brew update && brew upgrade --cask yeasy/tap/mdpress-desktop"
     private static let caskURL = URL(string: "https://raw.githubusercontent.com/yeasy/homebrew-tap/HEAD/Casks/mdpress-desktop.rb")!
 
-    static func check(session: URLSession = .shared) async throws -> DesktopUpdateVersion {
-        try parseCask(await cask(session: session))
-    }
-
-    static func latestRelease(session: URLSession = .shared) async throws -> Release {
-        try parseRelease(await cask(session: session))
-    }
-
-    private static func cask(session: URLSession) async throws -> Data {
+    /// Read once per check: installing uses the release this check announced,
+    /// not a second read that a stale CDN copy of the Cask could contradict.
+    static func check(session: URLSession = .shared) async throws -> Release {
         let request = URLRequest(url: caskURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return data
+        return try parseRelease(data)
     }
 
     static func parseRelease(_ data: Data) throws -> Release {
@@ -82,7 +77,7 @@ enum HomebrewDesktopUpdate {
             guard declaration.last == "\"", isSHA256(digest) else { break }
             return Release(version: version, sha256: digest)
         }
-        throw URLError(.cannotParseResponse)
+        return Release(version: version, sha256: nil)
     }
 
     static func isSHA256(_ value: String) -> Bool {
@@ -168,8 +163,10 @@ final class DesktopUpdates: ObservableObject {
 
     private let defaults: UserDefaults
     private let now: () -> Date
-    private let fetchVersion: () async throws -> DesktopUpdateVersion
-    private let installUpdate: ((DesktopUpdateVersion) async throws -> InstalledDesktopUpdate)?
+    private let fetchRelease: () async throws -> HomebrewDesktopUpdate.Release
+    private let installUpdate: ((HomebrewDesktopUpdate.Release) async throws -> InstalledDesktopUpdate)?
+    /// The release the notice names; installing installs exactly this one.
+    private var announced: HomebrewDesktopUpdate.Release?
     private var request: Task<Void, Never>?
 
     convenience init(bundle: Bundle) {
@@ -179,11 +176,11 @@ final class DesktopUpdates: ObservableObject {
             // version is not a release (x.y.z) is a development copy and does not.
             let release = ReleaseDesktopInstallation(bundle: bundle)
             self.init(installedVersion: Self.releaseVersion(of: bundle), installsWithHomebrew: false,
-                      installUpdate: release.map { release in { minimum in try await release.upgrade(toAtLeast: minimum) } })
+                      installUpdate: release.map { installation in { try await installation.upgrade(to: $0) } })
             return
         }
         self.init(installedVersion: installation.installedVersion, installUpdate: installation.canUpgrade
-            ? { minimum in try await installation.upgrade(toAtLeast: minimum) } : nil)
+            ? { try await installation.upgrade(toAtLeast: $0.version) } : nil)
     }
 
     nonisolated static func releaseVersion(of bundle: Bundle) -> DesktopUpdateVersion? {
@@ -194,14 +191,14 @@ final class DesktopUpdates: ObservableObject {
 
     init(installedVersion: DesktopUpdateVersion?, installsWithHomebrew: Bool = true, defaults: UserDefaults = .standard,
          now: @escaping () -> Date = Date.init,
-         installUpdate: ((DesktopUpdateVersion) async throws -> InstalledDesktopUpdate)? = nil,
-         fetchVersion: @escaping () async throws -> DesktopUpdateVersion = { try await HomebrewDesktopUpdate.check() }) {
+         installUpdate: ((HomebrewDesktopUpdate.Release) async throws -> InstalledDesktopUpdate)? = nil,
+         fetchRelease: @escaping () async throws -> HomebrewDesktopUpdate.Release = { try await HomebrewDesktopUpdate.check() }) {
         self.installedVersion = installedVersion
         self.installsWithHomebrew = installsWithHomebrew
         self.defaults = defaults
         self.now = now
         self.installUpdate = installUpdate
-        self.fetchVersion = fetchVersion
+        self.fetchRelease = fetchRelease
         automaticallyChecks = defaults.object(forKey: Self.preference) as? Bool ?? true
     }
 
@@ -232,10 +229,9 @@ final class DesktopUpdates: ObservableObject {
     }
 
     func installAndRestart(_ quit: @escaping () -> Void) {
-        guard let installUpdate else { return }
-        let version: DesktopUpdateVersion
+        guard let installUpdate, let release = announced else { return }
         switch notice {
-        case let .available(available), let .installFailed(available): version = available
+        case .available(release.version), .installFailed(release.version): break
         default: return
         }
         request?.cancel()
@@ -243,12 +239,12 @@ final class DesktopUpdates: ObservableObject {
         notice = .installing
         Task { [weak self] in
             do {
-                let update = try await installUpdate(version)
+                let update = try await installUpdate(release)
                 self?.notice = .ready(update)
                 self?.restart(quit)
             } catch {
                 Self.logger.error("Desktop update failed: \(error.localizedDescription, privacy: .private)")
-                self?.notice = .installFailed(version)
+                self?.notice = .installFailed(release.version)
             }
         }
     }
@@ -280,18 +276,19 @@ final class DesktopUpdates: ObservableObject {
         // A manual check can show the result of an automatic request already in progress.
         guard request == nil else { return }
         defaults.set(date, forKey: Self.lastCheck)
-        request = Task { [weak self, fetchVersion] in
-            let version = try? await fetchVersion()
+        request = Task { [weak self, fetchRelease] in
+            let release = try? await fetchRelease()
             guard !Task.isCancelled, let self else { return }
             request = nil
             let manual = notice == .checking
-            if let version, version > installedVersion {
-                if manual || defaults.string(forKey: Self.dismissedVersion) != version.description {
-                    notice = .available(version)
+            if let release, release.version > installedVersion {
+                if manual || defaults.string(forKey: Self.dismissedVersion) != release.version.description {
+                    announced = release
+                    notice = .available(release.version)
                 }
             } else if manual {
-                notice = version == nil ? .unavailable : .current
-            } else if version != nil, case .available = notice {
+                notice = release == nil ? .unavailable : .current
+            } else if release != nil, case .available = notice {
                 notice = nil
             }
         }

@@ -32,7 +32,7 @@ func verifyReleaseUpgrade() async throws {
 
     func expectFailure(_ expected: ReleaseDesktopInstallation.UpgradeError, _ message: String) async {
         do {
-            _ = try await installation.upgrade(toAtLeast: newer)
+            _ = try await installation.upgrade(to: feed.release)
             preconditionFailure(message)
         } catch let error as ReleaseDesktopInstallation.UpgradeError {
             precondition(error == expected, "\(message): \(error)")
@@ -50,15 +50,17 @@ func verifyReleaseUpgrade() async throws {
     feed.checksums = "\(goodDigest)  mdPress-macOS-0.17.13.zip\n"
     await expectFailure(.missingChecksum, "A release without a checksum for the ZIP must stop the update")
     let digestCalls = feed.downloads
-    feed.cask = String(repeating: "a", count: 64)
-    feed.checksums = "\(feed.cask)  mdPress-macOS-\(newer).zip\n"
+    let wrongDigest = String(repeating: "a", count: 64)
+    feed.cask = wrongDigest
+    feed.checksums = "\(wrongDigest)  mdPress-macOS-\(newer).zip\n"
     await expectFailure(.checksumMismatch, "A ZIP that does not match its published digest must not be installed")
     precondition(feed.downloads == digestCalls + 1)
 
     func expect(_ zip: URL, _ error: ReleaseDesktopInstallation.UpgradeError, _ message: String) async throws {
         feed.zip = zip
-        feed.cask = try ReleaseDesktopInstallation.sha256(of: zip)
-        feed.checksums = "\(feed.cask)  mdPress-macOS-\(newer).zip\n"
+        let digest = try ReleaseDesktopInstallation.sha256(of: zip)
+        feed.cask = digest
+        feed.checksums = "\(digest)  mdPress-macOS-\(newer).zip\n"
         await expectFailure(error, message)
     }
 
@@ -72,6 +74,26 @@ func verifyReleaseUpgrade() async throws {
     let downloadsBefore = feed.downloads
     await expectFailure(.noNewerRelease, "An already current Cask must not reinstall")
     precondition(feed.downloads == downloadsBefore, "Nothing should be downloaded without a newer release")
+    feed.version = newer
+    feed.cask = nil
+    feed.checksums = "\(goodDigest)  mdPress-macOS-\(newer).zip\n"
+    await expectFailure(.missingChecksum, "A Cask without a usable SHA-256 must not install the ZIP")
+    precondition(feed.downloads == downloadsBefore, "Nothing should be downloaded without the Cask's SHA-256")
+
+    // The swap moves the entry named mdPress.app, so it must be the app itself.
+    let linked = releases.appendingPathComponent("linked", isDirectory: true)
+    try files.createDirectory(at: linked.appendingPathComponent("payload"), withIntermediateDirectories: true)
+    try files.copyItem(at: releases.appendingPathComponent("good/mdPress.app"),
+                       to: linked.appendingPathComponent("payload/mdPress.app"))
+    try files.createSymbolicLink(atPath: linked.appendingPathComponent("mdPress.app").path,
+                                 withDestinationPath: "payload/mdPress.app")
+    let linkedZIP = releases.appendingPathComponent("linked.zip")
+    let zipper = try Process.run(URL(fileURLWithPath: "/usr/bin/ditto"), arguments: ["-c", "-k", linked.path, linkedZIP.path])
+    zipper.waitUntilExit()
+    precondition(zipper.terminationStatus == 0)
+    try await expect(linkedZIP, .invalidApp, "A symlink named mdPress.app must not replace the app")
+    feed.zip = goodZIP
+    feed.cask = goodDigest
 
     feed.version = newer
     feed.checksums = """
@@ -79,7 +101,7 @@ func verifyReleaseUpgrade() async throws {
     \(goodDigest)  mdPress-macOS-\(newer).zip
 
     """
-    let update = try await installation.upgrade(toAtLeast: newer)
+    let update = try await installation.upgrade(to: feed.release)
     precondition(update == InstalledDesktopUpdate(version: newer, bundleURL: app.resolvingSymlinksInPath()))
     precondition(InstalledDesktopUpdate.isApp(at: app, identifier: identifier, version: newer),
                  "The new release should be in the place of the old app")
@@ -141,7 +163,7 @@ private func releaseZIP(in folder: URL, identifier: String, version: DesktopUpda
 private final class ReleaseFeed {
     var version: DesktopUpdateVersion
     var zip: URL
-    var cask = ""
+    var cask: String? = ""
     var checksums = ""
     private(set) var requests: [String] = []
     private(set) var downloads = 0
@@ -151,9 +173,11 @@ private final class ReleaseFeed {
         self.zip = zip
     }
 
+    /// The release the update check announced.
+    var release: HomebrewDesktopUpdate.Release { HomebrewDesktopUpdate.Release(version: version, sha256: cask) }
+
     var source: ReleaseDesktopInstallation.Source {
         ReleaseDesktopInstallation.Source(
-            latestRelease: { [self] in HomebrewDesktopUpdate.Release(version: version, sha256: cask) },
             data: { [self] url in
                 requests = [url.absoluteString]
                 return Data(checksums.utf8)

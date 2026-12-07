@@ -20,15 +20,13 @@ struct ReleaseDesktopInstallation {
         case replaceFailed(Int32)
     }
 
-    /// Where the installer gets the release. Tests stand in for GitHub.
+    /// Where the installer downloads the release. Tests stand in for GitHub.
     struct Source {
-        var latestRelease: () async throws -> HomebrewDesktopUpdate.Release
         var data: (URL) async throws -> Data
         /// Downloads the first URL to the file at the second, which does not exist yet.
         var download: (URL, URL) async throws -> Void
 
         static let github = Source(
-            latestRelease: { try await HomebrewDesktopUpdate.latestRelease() },
             data: { url in
                 let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
                 let (data, response) = try await URLSession.shared.data(for: request)
@@ -70,15 +68,16 @@ struct ReleaseDesktopInstallation {
         self.source = source
     }
 
-    func upgrade(toAtLeast minimum: DesktopUpdateVersion) async throws -> InstalledDesktopUpdate {
-        let release = try await source.latestRelease()
-        guard release.version > installedVersion, release.version >= minimum else { throw UpgradeError.noNewerRelease }
+    /// Installs `release`, the one the update check read from the Cask.
+    func upgrade(to release: HomebrewDesktopUpdate.Release) async throws -> InstalledDesktopUpdate {
+        guard release.version > installedVersion else { throw UpgradeError.noNewerRelease }
+        guard let digest = release.sha256 else { throw UpgradeError.missingChecksum }
 
         let name = "mdPress-macOS-\(release.version).zip"
         let folder = Self.releases.appendingPathComponent("v\(release.version)", isDirectory: true)
         let checksums = try await source.data(folder.appendingPathComponent("checksums.txt"))
         guard let published = Self.checksum(of: name, in: checksums) else { throw UpgradeError.missingChecksum }
-        guard published == release.sha256 else { throw UpgradeError.checksumMismatch }
+        guard published == digest else { throw UpgradeError.checksumMismatch }
 
         // Stage on the app's own volume, so the new app can be swapped in atomically.
         let files = FileManager.default
@@ -87,12 +86,14 @@ struct ReleaseDesktopInstallation {
         defer { try? files.removeItem(at: staging) }
         let archive = staging.appendingPathComponent(name)
         try await source.download(folder.appendingPathComponent(name), archive)
-        guard try Self.sha256(of: archive) == release.sha256 else { throw UpgradeError.checksumMismatch }
+        guard try Self.sha256(of: archive) == digest else { throw UpgradeError.checksumMismatch }
 
         let expanded = staging.appendingPathComponent("expanded", isDirectory: true)
         try await Self.expand(archive, into: expanded)
         let app = expanded.appendingPathComponent("mdPress.app", isDirectory: true)
-        guard InstalledDesktopUpdate.isApp(at: app, identifier: bundleIdentifier, version: release.version) else {
+        // isApp reads through symlinks, but the swap moves the entry itself.
+        guard (try? files.attributesOfItem(atPath: app.path)[.type] as? FileAttributeType) == .typeDirectory,
+              InstalledDesktopUpdate.isApp(at: app, identifier: bundleIdentifier, version: release.version) else {
             throw UpgradeError.invalidApp
         }
 

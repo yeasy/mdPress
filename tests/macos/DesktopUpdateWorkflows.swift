@@ -48,10 +48,9 @@ struct DesktopUpdateWorkflows {
         precondition(release == HomebrewDesktopUpdate.Release(version: available, sha256: digest))
         for invalid in [cask("0.10.0"), cask("0.10.0", sha256: digest.uppercased()), cask("0.10.0", sha256: String(digest.dropLast())),
                         cask("0.10.0", sha256: ":no_check")] {
-            do {
-                _ = try HomebrewDesktopUpdate.parseRelease(invalid)
-                preconditionFailure("A Cask without a usable SHA-256 was accepted for installing")
-            } catch {}
+            let announced = try HomebrewDesktopUpdate.parseRelease(invalid)
+            precondition(announced == HomebrewDesktopUpdate.Release(version: available, sha256: nil),
+                         "A Cask without a usable SHA-256 should announce the release without a digest to install")
         }
 
         for invalid in [cask("0.10.0-rc.1"), cask("../0.9.9"), Data("version :latest".utf8),
@@ -96,7 +95,7 @@ struct DesktopUpdateWorkflows {
         let available = DesktopUpdateVersion("1.1.0")!
         let upgrade = UpgradeFeed()
         let updates = DesktopUpdates(installedVersion: DesktopUpdateVersion("1.0.0"), defaults: defaults,
-                                     installUpdate: upgrade.install, fetchVersion: { available })
+                                     installUpdate: upgrade.install, fetchRelease: { .init(version: available, sha256: nil) })
         let installed = InstalledDesktopUpdate(version: DesktopUpdateVersion("1.2.0")!,
                                                            bundleURL: URL(fileURLWithPath: "/fixture/mdPress.app"))
         var quits = 0
@@ -162,7 +161,8 @@ struct DesktopUpdateWorkflows {
         var now = Date(timeIntervalSince1970: 1_000_000)
         let feed = UpdateFeed()
         func openApp() -> DesktopUpdates {
-            DesktopUpdates(installedVersion: installed, defaults: defaults, now: { now }, fetchVersion: feed.fetch)
+            DesktopUpdates(installedVersion: installed, defaults: defaults, now: { now },
+                           fetchRelease: { .init(version: try await feed.fetch(), sha256: nil) })
         }
 
         let first = openApp()
@@ -256,9 +256,9 @@ private final class UpgradeFeed {
     private(set) var requests: [DesktopUpdateVersion] = []
     private var pending: CheckedContinuation<InstalledDesktopUpdate, Error>?
 
-    func install(_ version: DesktopUpdateVersion) async throws -> InstalledDesktopUpdate {
+    func install(_ release: HomebrewDesktopUpdate.Release) async throws -> InstalledDesktopUpdate {
         precondition(pending == nil, "Installations overlapped")
-        requests.append(version)
+        requests.append(release.version)
         return try await withCheckedThrowingContinuation { pending = $0 }
     }
 
