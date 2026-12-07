@@ -1891,9 +1891,8 @@ private final class Workspace: ObservableObject {
             guard bookAssistant.configuration != nil else { return }
         }
         suggestedChecks.insert(position.chapter)
-        let title = chapter?.title ?? position.chapterTitle ?? ""
-        showBookmarkFeedback(title.isEmpty ? words("End of the chapter", "本章读完了") : words("End of “\(title)”", "读完「\(title)」"),
-                             action: (words("Check Your Understanding", "理解自检"), { [weak self] in
+        // The reader knows which chapter they are in; a title would only crowd out the button.
+        showBookmarkFeedback(words("End of the chapter", "本章读完了"), action: (words("Check Your Understanding", "理解自检"), { [weak self] in
             self?.dismissBookmarkFeedback()
             self?.checkUnderstanding(of: position.chapter)
         }))
