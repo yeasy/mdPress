@@ -236,6 +236,12 @@ async function testLayout(browser) {
       const text = document.querySelector(".cm-line").getBoundingClientRect();
       return layout?.viewportWidth === editor.width && Math.abs(layout.textRight - (text.right - editor.left)) <= 1;
     });
+    // The caret is redrawn a frame after a resize; until then it sits where the
+    // wider column put it and widens the scroller. Measure once it has moved.
+    await page.waitForFunction(() => {
+      const scroller = document.querySelector(".cm-scroller");
+      return scroller.scrollWidth - scroller.clientWidth <= 2;
+    }, null, { timeout: 2000 }).catch(() => {});
     const layout = await page.evaluate(() => {
       const editor = document.querySelector(".cm-content");
       const content = editor.getBoundingClientRect();
