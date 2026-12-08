@@ -19,13 +19,20 @@ struct BookKnowledgeMap: Sendable {
         let kind: Kind
         let sources: [Source]
         let aliases: [String]
+        /// How many passages of the book's prose name the concept.
+        let mentions: Int
+        /// A topic a glossary files terms under, rather than a term.
+        let isTopic: Bool
 
-        init(id: String, title: String, kind: Kind, sources: [Source], aliases: [String] = []) {
+        init(id: String, title: String, kind: Kind, sources: [Source], aliases: [String] = [],
+             mentions: Int = 0, isTopic: Bool = false) {
             self.id = id
             self.title = title
             self.kind = kind
             self.sources = sources
             self.aliases = aliases
+            self.mentions = mentions
+            self.isTopic = isTopic
         }
     }
 
@@ -162,9 +169,12 @@ struct BookKnowledgeMap: Sendable {
             if mapped[id] == nil { order.append(id) }
             let first = id == node.id ? node.sources : mapped[id]?.sources ?? []
             let second = id == node.id ? mapped[id]?.sources ?? [] : node.sources
+            let prior = mapped[id]
             mapped[id] = Concept(id: id, title: title, kind: node.kind,
                                  sources: KnowledgeRelationship.combining(first, second),
-                                 aliases: node.kind == .concept ? names.aliases(for: title) : [])
+                                 aliases: node.kind == .concept ? names.aliases(for: title) : [],
+                                 mentions: node.mentions + (prior?.mentions ?? 0),
+                                 isTopic: node.isTopic || prior?.isTopic == true)
         }
 
         var links: [String: Edge] = [:]
@@ -569,18 +579,23 @@ struct BookKnowledgeMap: Sendable {
                 selected.append((key: topic.key, value: hub))
             }
             var occurrences = Dictionary(uniqueKeysWithValues: selected.map { ($0.key, $0.value.sources) })
+            var prose: [String: Int] = [:]
             for (index, passage) in passages.enumerated() {
                 if index.isMultiple(of: 16) { try Task.checkCancellation() }
                 let text = passage.excerpt.lowercased()
-                for (key, _) in selected {
+                let isProse = !glossaryChapters.contains(passage.chapter)
+                for (key, _) in selected where BookKnowledgeMap.containsTerm(key, in: text) {
+                    if isProse { prose[key, default: 0] += 1 }
                     guard let sources = occurrences[key], sources.count < Self.evidenceLimit,
-                          BookKnowledgeMap.containsTerm(key, in: text), !sources.contains(passage) else { continue }
+                          !sources.contains(passage) else { continue }
                     occurrences[key, default: []].append(passage)
                 }
             }
+            let topicKeys = Set(shownTopics.map(\.key))
             let concepts = selected.map { key, term in
                 Concept(id: BookKnowledgeMap.conceptID(key), title: term.title, kind: .concept,
-                        sources: occurrences[key] ?? term.sources)
+                        sources: occurrences[key] ?? term.sources, mentions: prose[key, default: 0],
+                        isTopic: topicKeys.contains(key))
             }
             let documents = chapterSources.map {
                 Concept(id: documentID($0.chapter), title: $0.chapterTitle, kind: .document, sources: [$0])

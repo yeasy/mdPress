@@ -633,6 +633,12 @@ private struct KnowledgeMapExplorer: View {
                     legendItem("sparkles", words("AI Relationship", "AI 关系"))
                         .foregroundStyle(.purple)
                 }
+                if nodes.contains(where: \.isTopic) {
+                    legendItem("square.fill", words("Topic · its colour marks its terms", "主题（同色为同一主题的术语）"))
+                }
+                if nodes.contains(where: { $0.kind == .concept && $0.mentions > 0 }) {
+                    legendItem("circle.fill", words("Larger, deeper: named more often in the text", "越大越深：正文提及越多"))
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
@@ -669,6 +675,14 @@ private struct KnowledgeMapExplorer: View {
                         Button(words("Open Document", "打开文稿")) { openSource(source) }
                             .buttonStyle(.link)
                     } else if node.kind == .concept {
+                        if node.isTopic {
+                            Text(words("Topic in the glossary", "术语表中的主题"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if node.mentions > 0 {
+                            Text(words("Named in \(node.mentions) passages of the text", "正文中有 \(node.mentions) 处提及"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if !node.aliases.isEmpty {
                             Text(words("Also known as \(node.aliases.joined(separator: ", "))",
                                        "别名：\(node.aliases.joined(separator: "、"))"))
@@ -884,6 +898,31 @@ private struct KnowledgeNetwork: View {
     @GestureState private var drag = CGSize.zero
     @GestureState private var draggingNode = false
 
+    /// What a node's look means: its colour is the topic it is filed under,
+    /// its size and depth how often the book's prose names it.
+    private struct Appearance {
+        let topicColor: [String: Color]
+        let heat: [String: CGFloat]
+
+        init(nodes: [BookKnowledgeMap.Concept], edges: [BookKnowledgeMap.Edge]) {
+            let topics = nodes.filter(\.isTopic).map(\.id).sorted()
+            var colors: [String: Color] = [:]
+            for (index, topic) in topics.enumerated() {
+                colors[topic] = Self.palette[index % Self.palette.count]
+            }
+            for edge in edges where edge.kind == .ontology(.partOf) && colors[edge.source] == nil {
+                if let color = colors[edge.target] { colors[edge.source] = color }
+            }
+            topicColor = colors
+            let most = CGFloat(nodes.map(\.mentions).max() ?? 0)
+            heat = most > 0
+                ? Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, sqrt(CGFloat($0.mentions)) / sqrt(most)) })
+                : [:]
+        }
+
+        static let palette: [Color] = [.blue, .orange, .green, .pink, .teal, .brown, .indigo, .red, .mint, .cyan]
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
@@ -891,9 +930,12 @@ private struct KnowledgeNetwork: View {
             let dragged = viewport.grabOffset == nil ? nil : viewport.nodeMovement?.id
             let spotlight = dragged ?? viewport.hovered ?? focus
             let adjacent = Set(edges.filter { $0.source == spotlight || $0.target == spotlight }.flatMap { [$0.source, $0.target] })
-            let degree = Dictionary(edges.filter { $0.kind == .reference }.flatMap {
+            // Size nodes by their links; a document's place in its folder
+            // (contains) says nothing about how central it is.
+            let degree = Dictionary(edges.filter { $0.kind != .contains }.flatMap {
                 [($0.source, 1), ($0.target, 1)]
             }, uniquingKeysWith: +)
+            let look = Appearance(nodes: nodes, edges: edges)
             ZStack(alignment: .topLeading) {
                 Rectangle()
                     .fill(.clear)
@@ -916,7 +958,7 @@ private struct KnowledgeNetwork: View {
                         let predicate = edge.kind.ontologyPredicate ?? edge.kind.semanticPredicate
                         let directed = edge.kind == .reference || predicate?.isDirected == true
                         let color = edgeColor(edge.kind, highlighted: highlighted, hasSpotlight: spotlight != nil)
-                        let radius = diameter(of: edge.target, degree: degree) / 2
+                        let radius = diameter(of: edge.target, degree: degree, look: look) / 2
                         let path = edgePath(from: start, to: end, arrowInset: directed ? radius + 3 : nil)
                         context.stroke(path, with: .color(color),
                                        lineWidth: highlighted || predicate != nil ? 1.9 : directed ? 1.35 : 1)
@@ -930,11 +972,13 @@ private struct KnowledgeNetwork: View {
                         let active = focus == node.id
                         let hovered = viewport.hovered == node.id
                         let highlighted = spotlight == nil || spotlight == node.id || adjacent.contains(node.id)
-                        let diameter = diameter(of: node.id, degree: degree)
+                        let diameter = diameter(of: node.id, degree: degree, look: look)
                         Button { select(node.id) } label: {
-                            let color: Color = node.kind == .concept ? tint : .secondary
-                            RoundedRectangle(cornerRadius: node.kind == .document ? 3 : 10)
-                                .fill((hovered || active ? tint : color).opacity(highlighted || active ? 0.95 : 0.28))
+                            let color: Color = node.kind == .concept ? look.topicColor[node.id] ?? tint : .secondary
+                            // Rarely named terms are paler; topics stay solid.
+                            let depth = node.isTopic || node.kind == .document ? 0.95 : 0.4 + 0.55 * (look.heat[node.id] ?? 1)
+                            RoundedRectangle(cornerRadius: node.kind == .document ? 3 : node.isTopic ? 5 : 10)
+                                .fill((hovered || active ? tint : color).opacity(highlighted || active ? depth : 0.2))
                                 .frame(width: diameter, height: diameter)
                                 .padding(3)
                                 .background(active || hovered ? tint.opacity(active ? 0.23 : 0.13) : .clear, in: Circle())
@@ -958,7 +1002,7 @@ private struct KnowledgeNetwork: View {
                         .position(point)
                     }
                 }
-                ForEach(labels(in: size, points: points)) { label in
+                ForEach(labels(in: size, points: points, degree: degree, look: look)) { label in
                     Text(label.title)
                         .font(.caption.weight(label.prominent ? .semibold : .medium))
                         .foregroundStyle(label.prominent ? .primary : .secondary)
@@ -1160,27 +1204,50 @@ private struct KnowledgeNetwork: View {
         let prominent: Bool
     }
 
-    private func labels(in size: CGSize, points: [String: CGPoint]) -> [NodeLabel] {
+    /// Names as many nodes as fit without overlapping, the best-linked
+    /// first, so a topic's hub is named before the terms around it.
+    private func labels(in size: CGSize, points: [String: CGPoint], degree: [String: Int], look: Appearance) -> [NodeLabel] {
         let prominent = [viewport.nodeMovement?.id, viewport.hovered, focus].compactMap { $0 }
-        let candidates = prominent + nodes.prefix(local ? 5 : 8).map(\.id)
+        // Topics first, then the most named terms, then the best linked.
+        func rank(_ node: BookKnowledgeMap.Concept) -> (Int, CGFloat, Int) {
+            (node.isTopic ? 1 : 0, look.heat[node.id] ?? 0, degree[node.id, default: 0])
+        }
+        let ranked = nodes.enumerated().sorted { left, right in
+            let first = rank(left.element), second = rank(right.element)
+            return first == second ? left.offset < right.offset : first > second
+        }.map(\.element)
+        let byID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let candidates = prominent + ranked.prefix(local ? 21 : 96).map(\.id)
         var seen = Set<String>()
         var labels: [NodeLabel] = []
+        var taken: [CGRect] = []
         for id in candidates where seen.insert(id).inserted {
             guard let point = points[id], CGRect(origin: .zero, size: size).contains(point),
-                  let node = nodes.first(where: { $0.id == id }) else { continue }
+                  let node = byID[id] else { continue }
             let label = CGPoint(x: min(max(point.x, 80), max(80, size.width - 80)),
                                 y: min(point.y + 19, size.height - 10))
+            let wide = node.title.unicodeScalars.contains(where: BookKnowledgeMap.isCJK)
+            let width = min(160, CGFloat(node.title.count) * (wide ? 12 : 6.5) + 12)
+            let frame = CGRect(x: label.x - width / 2, y: label.y - 9, width: width, height: 18)
             let hasPriority = prominent.contains(id)
-            if hasPriority || labels.allSatisfy({ abs($0.point.y - label.y) > 22 || abs($0.point.x - label.x) > 128 }) {
+            if hasPriority || !taken.contains(where: { $0.intersects(frame) }) {
                 labels.append(NodeLabel(id: id, title: node.title, point: label, prominent: hasPriority))
+                taken.append(frame)
             }
         }
         return labels
     }
 
-    private func diameter(of id: String, degree: [String: Int]) -> CGFloat {
+    private func diameter(of id: String, degree: [String: Int], look: Appearance) -> CGFloat {
         let base: CGFloat = nodes.count > 90 ? 6 : 10
-        let size = base + min(11, sqrt(CGFloat(degree[id, default: 0])) * 1.7)
+        let size: CGFloat
+        if look.topicColor[id] != nil, nodes.first(where: { $0.id == id })?.isTopic == true {
+            size = base + 8 + min(6, sqrt(CGFloat(degree[id, default: 0])))
+        } else if let heat = look.heat[id] {
+            size = base - 3 + 13 * heat
+        } else {
+            size = base + min(11, sqrt(CGFloat(degree[id, default: 0])) * 1.7)
+        }
         return id == focus ? max(size, 16) : size
     }
 
@@ -1255,17 +1322,26 @@ enum KnowledgeLayout {
             }
         }
         let settling = seeded.contains { $0 != nil }
-        let iterations = settling ? 32 : 88
-        let warmth: CGFloat = settling ? 0.3 : 1
-        let repel = 0.00075 * min(1, 64 / CGFloat(ids.count))
+        let iterations = settling ? 48 : 160
+        // Fruchterman–Reingold: every pair repels by k²/d and every link
+        // pulls by d²/k. Gravity is set so the repulsion of n nodes balances
+        // at about `spread` from the centre; without it, groups that share
+        // no link drift apart until the frame stops them at its edges.
+        let k = 0.6 / sqrt(CGFloat(ids.count))
+        let spread: CGFloat = 0.42
+        let gravity = k * k * CGFloat(ids.count) / (spread * spread)
+        let heat: CGFloat = settling ? 0.03 : 0.08
         for iteration in 0..<iterations {
             if Task.isCancelled { return [:] }
-            let cooling = warmth * CGFloat(iterations - iteration) / CGFloat(iterations)
-            var change = points.map { CGPoint(x: -$0.x * 0.035, y: -$0.y * 0.035) }
+            let temperature = heat * CGFloat(iterations - iteration) / CGFloat(iterations) + 0.002
+            // On a refresh the reader's map holds still: known nodes only
+            // ease a little while new ones find their places.
+            let knownTemperature = settling ? temperature * 0.04 : temperature
+            var change = points.map { CGPoint(x: -$0.x * gravity, y: -$0.y * gravity) }
             for first in points.indices {
                 for second in (first + 1)..<points.count {
                     let x = points[first].x - points[second].x, y = points[first].y - points[second].y
-                    let scale = repel / max(0.001, x * x + y * y)
+                    let scale = k * k / max(0.0001, x * x + y * y)
                     change[first].x += x * scale
                     change[first].y += y * scale
                     change[second].x -= x * scale
@@ -1274,8 +1350,7 @@ enum KnowledgeLayout {
             }
             for (first, second, weight) in springs {
                 let x = points[first].x - points[second].x, y = points[first].y - points[second].y
-                let distance = max(0.01, hypot(x, y))
-                let scale = (distance - 0.18) / distance * weight * 0.075
+                let scale = max(0.001, hypot(x, y)) / k * weight
                 change[first].x -= x * scale
                 change[first].y -= y * scale
                 change[second].x += x * scale
@@ -1284,10 +1359,13 @@ enum KnowledgeLayout {
             for index in points.indices {
                 if index == origin {
                     points[index] = .zero
-                } else {
-                    points[index].x = min(0.48, max(-0.48, points[index].x + min(0.045, max(-0.045, change[index].x)) * cooling))
-                    points[index].y = min(0.48, max(-0.48, points[index].y + min(0.045, max(-0.045, change[index].y)) * cooling))
+                    continue
                 }
+                let length = hypot(change[index].x, change[index].y)
+                let limit = settling && seeded[index] != nil ? knownTemperature : temperature
+                let step = length > limit ? limit / length : 1
+                points[index].x = min(0.48, max(-0.48, points[index].x + change[index].x * step))
+                points[index].y = min(0.48, max(-0.48, points[index].y + change[index].y * step))
             }
         }
         return Dictionary(uniqueKeysWithValues: zip(ids, points.map { CGPoint(x: 0.5 + $0.x, y: 0.5 + $0.y) }))
