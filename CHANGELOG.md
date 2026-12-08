@@ -6,14 +6,6 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
-### Added
-
-- The Mac Book Assistant keeps its conversations for each book. Reopen the book and its latest conversations are listed under the suggestions; the clock button above the panel lists them all. Open one to read its answers, with their citation numbers still opening the passages, or to ask a follow-up; delete one or all of them from the list. Conversations stay on the Mac, outside the book.
-
-### Changed
-
-- The Mac Book Assistant panel can be made wider or narrower by dragging its left edge; the width is kept. Double-click the edge to restore the usual width.
-
 ## [0.17.17] - 2026-12-07
 
 ### Added
@@ -24,6 +16,7 @@ All notable changes to this project will be documented in this file. The format 
 - **Notes** mind map in the Mac reader's Graph: your highlights and notes for a book, arranged book → chapter → section → card in reading order. Click a card to read the passage; **Export as OPML…** opens the map in XMind, MindNode or an outliner.
 - **Check Your Understanding** in the Mac reader: from a chapter's knowledge page in the Graph, or from the Section Relations panel, the AI model makes five questions on the chapter's main ideas from the passages the page cites. Multiple-choice answers are checked on the Mac at once; answers in your own words are checked by the model against those passages, with what you got and what you missed. Every question opens the passage that answers it, answers are kept so the chapter's page shows how you did, and **New Questions** asks about other things. Questions and answers stay on the Mac, outside the book. A chapter with no knowledge page gets one written first, in the same step. Reaching the end of a chapter offers its questions once, in a short message (**Settings → Reading** turns this off), and keys 1–4 answer a choice while ⌘↩ checks a written answer.
 - After the Mac reader's Graph opens a passage — from a knowledge page, a question, the Matrix, the Notes map or a concept's source — **Back** (⌘[) or **Back to Graph** in the message returns to the Graph where you left it.
+- The Mac Book Assistant keeps its conversations for each book. Reopen the book and its latest conversations are listed under the suggestions; the clock button above the panel lists them all. Open one to read its answers, with their citation numbers still opening the passages, or to ask a follow-up; delete one or all of them from the list. Conversations stay on the Mac, outside the book.
 
 ### Changed
 
@@ -33,6 +26,8 @@ All notable changes to this project will be documented in this file. The format 
 - The Mac reader's document tabs are as wide as their titles and drawn as rounded tabs: the open one sits raised on the bar, the others show a soft fill under the pointer, with faint separators between them.
 - Books render about a fifth faster, which shortens the wait for a page to refresh after an inline edit in the Mac reader: fences in a language with no highlighter (such as `mermaid`) no longer make Chroma search every lexer's filename patterns per block, and page descriptions and the search index strip tags with a single scan instead of a regular expression. Output is unchanged.
 - The macOS update notice says it is updating mdPress, without naming Homebrew, and a failed Homebrew update says to quit mdPress before running the command shown.
+- The Mac Book Assistant panel can be made wider or narrower by dragging its left edge; the width is kept. Double-click the edge to restore the usual width.
+- **Settings → AI** says that connecting with a ChatGPT plan uses the plan’s usage, not OpenAI API credits.
 
 ### Fixed
 
@@ -40,6 +35,7 @@ All notable changes to this project will be documented in this file. The format 
 - In the Mac reader, clicking the blank area after a line of the paragraph you are editing puts the caret at the end of that line, as in any editor, instead of saving and closing the inline editor. Clicking a page margin still finishes the edit.
 - Finishing an inline edit in the Mac reader keeps the new words on screen until the page is rendered again, instead of flashing the old paragraph first.
 - A portable HTML book reopened or reloaded keeps its contents sidebar where the reader left it; the first pass of the scroll spy used to scroll it back to the first chapter's link.
+- A portable HTML book keeps its contents sidebar where the reader scrolled it before the page finished laying out; on a slow machine the scroll spy's first pass came later and scrolled it back to the active link.
 
 ---
 

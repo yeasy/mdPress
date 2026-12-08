@@ -1418,7 +1418,7 @@ A book built from a GitHub source renders without its raw HTML unless you pass `
 
 ## v0.17.17 — Editing in the reader
 
-Type over selected text in the Mac reader to replace it in place, with input methods composing as usual. Clicking after a line puts the caret there, a finished edit no longer flashes the old paragraph, and Markdown marks open only where the caret is. Document tabs are compact rounded tabs, keyboard shortcuts are fewer and shorter, and books render about a fifth faster.
+Type over selected text in the Mac reader to replace it in place, with input methods composing as usual. Clicking after a line puts the caret there, a finished edit no longer flashes the old paragraph, and Markdown marks open only where the caret is. Document tabs are compact rounded tabs, keyboard shortcuts are fewer and shorter, and books render about a fifth faster. The reader also checks a passage's facts against web sources, maps your highlights and notes as a mind map, asks questions to check your understanding of a chapter, and keeps the Book Assistant's conversations for each book.
 
 ## v1.0.0 - Stable Release
 
