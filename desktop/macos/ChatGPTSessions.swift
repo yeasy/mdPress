@@ -204,7 +204,7 @@ actor ChatGPTSessions {
         return false
     }
 
-    // A second copy of the desktop app shares the same Keychain and rotating tokens.
+    // A second copy of the desktop app shares the same saved records and rotating tokens.
     private func withStoreLock<Value>(_ operation: () async throws -> Value) async throws -> Value {
         let directory = URL.applicationSupportDirectory
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop", isDirectory: true)
@@ -260,59 +260,44 @@ private struct ChatGPTCredentials: Codable, Sendable {
 }
 
 private enum ChatGPTKeychain {
-    private static let service = (Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop") + ".chatgpt"
+    private static let store = DesktopSecrets(kind: "chatgpt")
 
     enum Issue: LocalizedError {
         case storage
         var errorDescription: String? {
-            words("Couldn’t access the protected ChatGPT sign-in record.", "无法访问受保护的 ChatGPT 登录记录。")
+            words("Couldn’t access the saved ChatGPT sign-in record.", "无法访问已保存的 ChatGPT 登录记录。")
         }
     }
 
     static func all() throws -> [ChatGPTRegistration] {
-        // The file-based macOS Keychain refuses kSecReturnData with kSecMatchLimitAll (errSecParam),
-        // so list the account names first and read each record on its own.
-        var query = item()
-        query[kSecReturnAttributes as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw Issue.storage }
-        let accounts = Set(items.compactMap { $0[kSecAttrAccount as String] as? String })
+        let accounts: Set<String>
+        do {
+            accounts = try store.accounts()
+        } catch {
+            throw Issue.storage
+        }
         return try accounts.compactMap(load)
     }
 
     static func load(_ account: String) throws -> ChatGPTRegistration? {
-        var query = item(account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data,
-              let record = try? JSONDecoder().decode(ChatGPTRegistration.self, from: data), record.id == account else {
+        let data: Data?
+        do {
+            data = try store.read(account)
+        } catch {
+            throw Issue.storage
+        }
+        guard let data else { return nil }
+        guard let record = try? JSONDecoder().decode(ChatGPTRegistration.self, from: data), record.id == account else {
             throw Issue.storage
         }
         return record
     }
 
     static func save(_ registration: ChatGPTRegistration) throws {
-        let query = item(registration.id)
-        let values = [kSecValueData as String: try JSONEncoder().encode(registration)]
-        let status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-        if status == errSecSuccess { return }
-        guard status == errSecItemNotFound,
-              SecItemAdd(query.merging(values) { old, _ in old } as CFDictionary, nil) == errSecSuccess else {
+        do {
+            try store.save(JSONEncoder().encode(registration), for: registration.id)
+        } catch {
             throw Issue.storage
         }
-    }
-
-    private static func item(_ account: String? = nil) -> [String: Any] {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service
-        ]
-        query[kSecAttrAccount as String] = account
-        return query
     }
 }

@@ -23,9 +23,9 @@ actor OpenRouterAccount {
 
         private static let browserAccount = "openRouter.browser"
         static let keychain = Store(
-            read: { try AIKeychain.secret(account: browserAccount) },
-            save: { try AIKeychain.saveSecret($0, account: browserAccount) },
-            remove: { try AIKeychain.removeSecret(account: browserAccount) }
+            read: { try AISecrets.secret(account: browserAccount) },
+            save: { try AISecrets.saveSecret($0, account: browserAccount) },
+            remove: { try AISecrets.removeSecret(account: browserAccount) }
         )
     }
 

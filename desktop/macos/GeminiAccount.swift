@@ -70,16 +70,16 @@ enum GeminiAccount {
     }
 
     static func saved() throws -> Session? {
-        guard let data = try AIKeychain.secret(account: keychainAccount) else { return nil }
+        guard let data = try AISecrets.secret(account: keychainAccount) else { return nil }
         return try JSONDecoder().decode(Session.self, from: data)
     }
 
     static func save(_ session: Session) throws {
-        try AIKeychain.saveSecret(JSONEncoder().encode(session), account: keychainAccount)
+        try AISecrets.saveSecret(JSONEncoder().encode(session), account: keychainAccount)
     }
 
     static func remove() throws {
-        try AIKeychain.removeSecret(account: keychainAccount)
+        try AISecrets.removeSecret(account: keychainAccount)
     }
 
     static func signIn(_ client: Client) async throws -> Session {

@@ -219,15 +219,19 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/MarkdownOutlineWorkflows.swift" -o "$RUNNER_TEMP/markdown-outline-workflows"
           "$RUNNER_TEMP/markdown-outline-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AIKeychain,InterfaceLanguage,MarkdownPolishSelection,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AISecrets,DesktopSecrets,InterfaceLanguage,MarkdownPolishSelection,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization}.swift \
             "$GITHUB_WORKSPACE/tests/macos/AIProviderWorkflows.swift" -o "$RUNNER_TEMP/ai-provider-workflows"
           "$RUNNER_TEMP/ai-provider-workflows"
+
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/DesktopSecrets.swift" \
+            "$GITHUB_WORKSPACE/tests/macos/DesktopSecretsWorkflows.swift" -o "$RUNNER_TEMP/desktop-secrets-workflows"
+          "$RUNNER_TEMP/desktop-secrets-workflows"
 
           swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,InterfaceLanguage}.swift \
             "$GITHUB_WORKSPACE/tests/macos/ChatGPTWorkflows.swift" -o "$RUNNER_TEMP/chatgpt-workflows"
           "$RUNNER_TEMP/chatgpt-workflows"
 
-          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AIKeychain,InterfaceLanguage,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization,FolderProject,NotesOrganizer,NotesOrganizerFiles}.swift \
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{AIProvider,AIStreaming,AIConfiguration,Diagnostics,AISecrets,DesktopSecrets,InterfaceLanguage,ClaudeAccount,GeminiAccount,ChatGPTOAuthLoopback,ChatGPTPlanClient,ChatGPTAuthorization,ChatGPTSessions,OpenRouterAuthorization,FolderProject,NotesOrganizer,NotesOrganizerFiles}.swift \
             "$GITHUB_WORKSPACE/tests/macos/OpenRouterWorkflows.swift" -o "$RUNNER_TEMP/openrouter-workflows"
           "$RUNNER_TEMP/openrouter-workflows"
 

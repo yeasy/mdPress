@@ -105,7 +105,7 @@ struct AISettingsView: View {
             }
             guard !Task.isCancelled else { return }
             do {
-                state.hasSavedKey = try AIKeychain.hasKey(for: provider, baseURL: baseURL)
+                state.hasSavedKey = try AISecrets.hasKey(for: provider, baseURL: baseURL)
             } catch {
                 showError(error)
             }
@@ -191,7 +191,7 @@ struct AISettingsView: View {
     }
 
     private var keyPlaceholder: String {
-        if state.hasSavedKey { return words("Saved in Keychain", "已存入钥匙串") }
+        if state.hasSavedKey { return words("Saved on this Mac", "已保存在本机") }
         return provider.requiresAPIKey ? words("Enter API Key", "输入 API 密钥") : words("Optional", "选填")
     }
 
@@ -256,10 +256,10 @@ struct AISettingsView: View {
         do {
             let key = enteredKey
             let baseURL = try connection(apiKey: key).resolvedBaseURL()
-            try AIKeychain.save(key, for: provider, baseURL: baseURL)
+            try AISecrets.save(key, for: provider, baseURL: baseURL)
             state.hasSavedKey = true
             state.keyDraft = ""
-            state.feedback = Feedback(message: words("API key saved to Keychain.", "API 密钥已存入钥匙串。"), isError: false)
+            state.feedback = Feedback(message: words("API key saved on this Mac.", "API 密钥已保存在本机。"), isError: false)
             Self.listedModels[Self.route(provider, baseURL)] = nil
             loadModels()
         } catch {
@@ -271,7 +271,7 @@ struct AISettingsView: View {
         guard saveAddress(), let baseURL else { return }
         cancelTest()
         do {
-            try AIKeychain.remove(for: provider, baseURL: baseURL)
+            try AISecrets.remove(for: provider, baseURL: baseURL)
             state.hasSavedKey = false
             Self.listedModels[Self.route(provider, baseURL)] = nil
             if provider.requiresAPIKey || provider == .custom {
@@ -288,7 +288,7 @@ struct AISettingsView: View {
         guard saveAddress(), let baseURL else { return }
         let key: String
         do {
-            key = enteredKey.isEmpty ? try AIKeychain.key(for: provider, baseURL: baseURL) ?? "" : enteredKey
+            key = enteredKey.isEmpty ? try AISecrets.key(for: provider, baseURL: baseURL) ?? "" : enteredKey
         } catch {
             showError(error)
             return
@@ -330,7 +330,7 @@ struct AISettingsView: View {
         }
         let key: String
         do {
-            key = try AIKeychain.key(for: provider, baseURL: baseURL) ?? ""
+            key = try AISecrets.key(for: provider, baseURL: baseURL) ?? ""
         } catch {
             state.modelsNote = error.localizedDescription
             return

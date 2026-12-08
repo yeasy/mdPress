@@ -73,7 +73,7 @@ struct AIConfiguration: Sendable {
     }
 
     func validateStoredCredentials(
-        readAPIKey: (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) }
+        readAPIKey: (AIProvider, URL) throws -> String? = { try AISecrets.key(for: $0, baseURL: $1) }
     ) throws {
         if let chatGPTAccountID {
             try ChatGPTSessions.validateStoredAccount(chatGPTAccountID)
@@ -87,7 +87,7 @@ struct AIConfiguration: Sendable {
     /// `onPartial` receives the text so far each time it grows.
     func generateText(instructions: String, input: String, maxOutputTokens: Int = 4096,
                       using configuration: URLSessionConfiguration = .ephemeral,
-                      readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) },
+                      readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AISecrets.key(for: $0, baseURL: $1) },
                       onPartial: (@Sendable (String) -> Void)? = nil) async throws -> String {
         // Sizes and timing only: the request and the answer stay out of the log.
         let started = Date()
@@ -125,7 +125,7 @@ struct AIConfiguration: Sendable {
     /// The model's answer after a web search, with the pages it drew on.
     func generateWebAnswer(instructions: String, input: String, maxOutputTokens: Int = 4096,
                            using configuration: URLSessionConfiguration = .ephemeral,
-                           readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AIKeychain.key(for: $0, baseURL: $1) })
+                           readAPIKey: @Sendable (AIProvider, URL) throws -> String? = { try AISecrets.key(for: $0, baseURL: $1) })
         async throws -> AIWebAnswer {
         guard searchesWeb else { throw AIConnectionError.webSearch }
         let started = Date()
