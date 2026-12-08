@@ -407,11 +407,33 @@ private struct SettingsButton: View {
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
+        .buttonStyle(GearStyle())
         .help(words("Settings", "设置"))
         .accessibilityLabel(words("Settings", "设置"))
     }
 
     private func gear(_ action: @escaping () -> Void) -> some View { Self.gear(action) }
+
+    /// A borderless button gives no sign it was pressed, and the Settings window can take
+    /// a moment to appear, so the gear lights up under the pointer and darkens while pressed.
+    private struct GearStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            Label(configuration: configuration)
+        }
+
+        private struct Label: View {
+            let configuration: Configuration
+            @State private var hovering = false
+
+            var body: some View {
+                configuration.label
+                    .foregroundStyle(hovering || configuration.isPressed ? .primary : .secondary)
+                    .background(.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.07 : 0),
+                                in: RoundedRectangle(cornerRadius: 6))
+                    .scaleEffect(configuration.isPressed ? 0.92 : 1)
+                    .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                    .onHover { hovering = $0 }
+            }
+        }
+    }
 }

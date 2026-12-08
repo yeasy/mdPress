@@ -10,7 +10,33 @@ enum AIKeychain {
         return key
     }
 
+    /// Whether a key is saved, read from the item's attributes alone. Keychain asks the
+    /// person for access only when an item's secret is read, so settings can show
+    /// “Saved” without a prompt.
+    static func hasKey(for provider: AIProvider, baseURL: URL) throws -> Bool {
+        let account = keyAccount(for: provider, baseURL: baseURL)
+        if let known = cache.value(account) { return known != nil }
+        var query = item(account: account)
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw AccessError.read }
+        return true
+    }
+
+    /// Reads a secret once per run. This app is signed without a stable identity, so
+    /// macOS asks again for every item after each new build; a second read in the same
+    /// run must not ask again when the person chose “Allow” rather than “Always Allow”.
     static func secret(account: String) throws -> Data? {
+        if let known = cache.value(account) { return known }
+        let data = try readSecret(account: account)
+        cache.set(data, for: account)
+        return data
+    }
+
+    private static func readSecret(account: String) throws -> Data? {
         var query = item(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -32,10 +58,14 @@ enum AIKeychain {
         let query = item(account: account)
         let secret = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, secret as CFDictionary)
-        if status == errSecSuccess { return }
+        if status == errSecSuccess {
+            cache.set(data, for: account)
+            return
+        }
         guard status == errSecItemNotFound else { throw AccessError.save }
         let attributes = query.merging(secret) { original, _ in original }
         guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw AccessError.save }
+        cache.set(data, for: account)
     }
 
     static func remove(for provider: AIProvider, baseURL: URL) throws {
@@ -45,6 +75,7 @@ enum AIKeychain {
     static func removeSecret(account: String) throws {
         let status = SecItemDelete(item(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw AccessError.remove }
+        cache.set(nil, for: account)
     }
 
     private static func keyAccount(for provider: AIProvider, baseURL: URL) -> String {
@@ -58,6 +89,26 @@ enum AIKeychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
+    }
+
+    private static let cache = SecretCache()
+
+    /// Secrets already read or written in this run; a stored nil means “none saved”.
+    private final class SecretCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var secrets: [String: Data?] = [:]
+
+        func value(_ account: String) -> Data?? {
+            lock.lock()
+            defer { lock.unlock() }
+            return secrets[account]
+        }
+
+        func set(_ data: Data?, for account: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            secrets[account] = .some(data)
+        }
     }
 
     private enum AccessError: LocalizedError {

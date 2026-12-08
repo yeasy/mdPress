@@ -105,7 +105,7 @@ struct AISettingsView: View {
             }
             guard !Task.isCancelled else { return }
             do {
-                state.hasSavedKey = try AIKeychain.key(for: provider, baseURL: baseURL) != nil
+                state.hasSavedKey = try AIKeychain.hasKey(for: provider, baseURL: baseURL)
             } catch {
                 showError(error)
             }
