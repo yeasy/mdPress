@@ -381,6 +381,12 @@ struct BookKnowledgeMap: Sendable {
                     addTerms(terms, page: page)
                     continue
                 }
+                if projectFiles && (chapter as NSString).lastPathComponent.caseInsensitiveCompare("SUMMARY.md") == .orderedSame {
+                    // The outline lists every chapter title; as prose it would
+                    // count each term once more and crowd out real passages.
+                    remainingPages -= 1
+                    continue
+                }
                 let text = (entry.x ?? "") as NSString
                 // Share the scan budget across chapters so the end of a long book still contributes.
                 let endOfScan = min(text.length, textLeft / remainingPages)
