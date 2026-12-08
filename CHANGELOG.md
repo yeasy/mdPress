@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - Mermaid diagrams in the Mac app are drawn as you edit them. In the Markdown editor a ` ```mermaid ` block shows its diagram, as text shows its formatting; click it and its code opens with the diagram below, drawn again as you type. In the reader, clicking a diagram edits its code in place the same way. When Mermaid cannot read the code, the last drawing stays and the reason shows below it. The app uses the Mermaid release the CLI embeds, so it works offline.
+- The Mac app embeds Mermaid diagrams in every book it builds without Chrome. It ships a small helper, `mdpress-mermaid`, that draws diagrams with the WebKit built into macOS, offline and with every network and file load blocked, using the same Mermaid release and settings as the Chrome renderer. The reader, PDF, ePub, HTML and site exports all get the drawn SVG; before, a Mac without Chrome left diagrams to a CDN in the browser, and the ePub showed their source. The `mdpress` engine uses the helper whenever it finds it beside itself (or `MDPRESS_MERMAID_HELPER` names one; `off` turns it off), and falls back to Chrome when it cannot start.
 
 ### Fixed
 

@@ -12,7 +12,7 @@
 | `epub` | `book.epub` | 适合在电子书阅读器中阅读，可调整字号。 |
 | `typst` | `book-typst.pdf` | 用 Typst 排版 PDF。构建时须能在终端运行 `typst` 命令。 |
 
-离线阅读时，单文件 HTML 和 EPUB 都能显示已经排好版的公式。构建时，mdPress 也会将 Chrome 或 Chromium 成功绘制的 Mermaid 图嵌入书中。若某张图无法嵌入（例如用户旅程图），打开 HTML 时浏览器会尝试从公共 CDN 加载 Mermaid 来绘图，EPUB 则显示图表源码。访问指向外部资源的链接仍需联网。[公式与图表用法](markdown-extensions.md)
+离线阅读时，单文件 HTML 和 EPUB 都能显示已经排好版的公式。构建时，mdPress 也会将成功绘制的 Mermaid 图嵌入书中：命令行用 Chrome 或 Chromium 绘制，Mac App 用 macOS 自带的 WebKit 绘制。若某张图无法嵌入（例如用户旅程图），打开 HTML 时浏览器会尝试从公共 CDN 加载 Mermaid 来绘图，EPUB 则显示图表源码。访问指向外部资源的链接仍需联网。[公式与图表用法](markdown-extensions.md)
 
 ## 构建多种格式
 

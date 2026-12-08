@@ -37,6 +37,10 @@ func requireChrome(t *testing.T) *pdf.Browser {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeHelperEnv) == "1" {
+		runFakeHelper()
+		return
+	}
 	code := m.Run()
 	if sharedChrome.browser != nil {
 		sharedChrome.browser.Close()

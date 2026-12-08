@@ -51,7 +51,7 @@ Compare the result with the [Markdown chapters](docs/manual/en/SUMMARY.md).
 | A print edition | `pdf` | A paginated PDF with a cover and table of contents. The default PDF renderer uses Chrome or Chromium. |
 | An ebook with adjustable text | `epub` | An EPUB file for ebook readers. |
 
-Site readers can bookmark chapters, annotate passages, and optionally ask a local model questions with links back to the text. To share single-file HTML containing Mermaid diagrams offline, install Chrome or Chromium before building so mdPress can embed the diagrams. [Formats and reading tools](docs/manual/en/guide/output-formats.md)
+Site readers can bookmark chapters, annotate passages, and optionally ask a local model questions with links back to the text. To share single-file HTML containing Mermaid diagrams offline, install Chrome or Chromium before building so mdPress can embed the diagrams; the Mac app embeds them without Chrome. [Formats and reading tools](docs/manual/en/guide/output-formats.md)
 
 <a name="get-started-in-60-seconds"></a><a name="installation"></a><a name="existing-projects"></a>
 

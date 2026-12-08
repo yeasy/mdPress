@@ -12,7 +12,7 @@
 | `epub` | `book.epub` | Read an EPUB 3 book in an e-reader and adjust the text size. |
 | `typst` | `book-typst.pdf` | Build a PDF using the Typst CLI. The `typst` command must be on your `PATH`. |
 
-For offline reading, HTML and EPUB include typeset formulas. mdPress also embeds Mermaid diagrams it can draw with Chrome or Chromium during the build. If a diagram cannot be embedded, for example a user journey diagram, the HTML tries to load Mermaid from a public CDN when opened and the EPUB shows the diagram source. Links to external resources still need a connection. [Math and diagrams](markdown-extensions.md)
+For offline reading, HTML and EPUB include typeset formulas. mdPress also embeds Mermaid diagrams it can draw during the build, with Chrome or Chromium, or in the Mac app with the WebKit built into macOS. If a diagram cannot be embedded, for example a user journey diagram, the HTML tries to load Mermaid from a public CDN when opened and the EPUB shows the diagram source. Links to external resources still need a connection. [Math and diagrams](markdown-extensions.md)
 
 ## Building Multiple Formats
 

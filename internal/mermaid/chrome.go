@@ -186,6 +186,11 @@ func (e *chromeEngine) Render(ctx context.Context, id, source string, seed uint3
 		}
 		return "", err
 	}
+	return decodeRender(raw)
+}
+
+// decodeRender reads what __mdpressRender returned.
+func decodeRender(raw string) (string, error) {
 	var res renderResult
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
 		return "", fmt.Errorf("decode Mermaid result: %w", err)

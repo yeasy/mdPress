@@ -89,6 +89,10 @@ build_arch() (
   xcrun --sdk "${SDKROOT:-macosx}" swiftc -parse-as-library -O \
     -target "$swift_arch-apple-macosx$minimum_macos" "$desktop/"*.swift \
     -o "$stage/launcher-$go_arch"
+  # Draws Mermaid diagrams for the engine with WebKit, so builds need no Chrome.
+  xcrun --sdk "${SDKROOT:-macosx}" swiftc -parse-as-library -O \
+    -target "$swift_arch-apple-macosx$minimum_macos" "$desktop/mermaid-helper/main.swift" \
+    -o "$stage/mermaid-$go_arch"
 )
 builds=()
 for go_arch in "${arches[@]}"; do
@@ -108,10 +112,12 @@ if [[ ${#arches[@]} == 1 ]]; then
   mv "$stage/engine-${arches[0]}" "$contents/Helpers/mdpress"
   mv "$stage/share-${arches[0]}" "$share_executable"
   mv "$stage/launcher-${arches[0]}" "$contents/MacOS/MDPress"
+  mv "$stage/mermaid-${arches[0]}" "$contents/Helpers/mdpress-mermaid"
 else
   xcrun lipo -create "$stage"/engine-{arm64,amd64} -output "$contents/Helpers/mdpress"
   xcrun lipo -create "$stage"/share-{arm64,amd64} -output "$share_executable"
   xcrun lipo -create "$stage"/launcher-{arm64,amd64} -output "$contents/MacOS/MDPress"
+  xcrun lipo -create "$stage"/mermaid-{arm64,amd64} -output "$contents/Helpers/mdpress-mermaid"
 fi
 
 # Sign nested code first. Ad-hoc signing is for local testing only.
@@ -121,6 +127,7 @@ else
   signature=(--sign - --timestamp=none)
 fi
 codesign --force "${signature[@]}" "$contents/Helpers/mdpress"
+codesign --force "${signature[@]}" "$contents/Helpers/mdpress-mermaid"
 codesign --force "${signature[@]}" --entitlements "$desktop/ReadingShare.entitlements" "$share_bundle"
 codesign --force "${signature[@]}" "$bundle"
 codesign --verify --deep --strict "$bundle"

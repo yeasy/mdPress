@@ -154,7 +154,7 @@ pie title 浏览器市场份额
 
 ### 图表如何绘制
 
-构建时，mdPress 用 Chrome 或 Chromium 运行自带的 Mermaid，把支持的图表绘制成 SVG。网站、单文件 HTML、EPUB 和 PDF 都会包含这些已经画好的图，读者离线也能查看。绘制期间浏览器无法联网。mdPress 会缓存生成的 SVG，后续构建时可复用未改动的图。
+构建时，mdPress 用 Chrome 或 Chromium 运行自带的 Mermaid，把支持的图表绘制成 SVG。网站、单文件 HTML、EPUB 和 PDF 都会包含这些已经画好的图，读者离线也能查看。绘制期间浏览器无法联网。mdPress 会缓存生成的 SVG，后续构建时可复用未改动的图。Mac App 则用 macOS 自带的 WebKit 绘制，同样不联网，因此不装 Chrome 也能把图嵌入书中。
 
 支持在构建时绘制的类型包括流程图、时序图、类图、状态图、实体关系图、甘特图、饼图、Git 分支图、思维导图和时间线等。深色模式会把图表放在白底上，保留原有配色。
 

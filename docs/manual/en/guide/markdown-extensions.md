@@ -157,7 +157,7 @@ pie title Browser Market Share
 
 ### How Diagrams Are Drawn
 
-mdPress uses Chrome or Chromium and its bundled copy of Mermaid to draw supported diagrams as SVG during the build. These diagrams can be read offline in a site, single-file HTML, EPUB or PDF. The browser renders each diagram with network access blocked. mdPress caches the resulting SVG and reuses it when the diagram source is unchanged.
+mdPress uses Chrome or Chromium and its bundled copy of Mermaid to draw supported diagrams as SVG during the build. These diagrams can be read offline in a site, single-file HTML, EPUB or PDF. The browser renders each diagram with network access blocked. mdPress caches the resulting SVG and reuses it when the diagram source is unchanged. The Mac app draws diagrams with the WebKit built into macOS instead, also with network access blocked, so its books embed diagrams without Chrome.
 
 Diagram types drawn at build time: flowchart (`graph`), sequence, class,
 state, entity-relationship, Gantt, pie, git graph, mind map, timeline,

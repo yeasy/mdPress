@@ -145,8 +145,21 @@ func New(opts Options) *Renderer {
 		opts.StartTimeout = defaultStartTimeout
 	}
 	if opts.NewEngine == nil {
-		browser, startTimeout := opts.Browser, opts.StartTimeout
+		browser, startTimeout, helper := opts.Browser, opts.StartTimeout, HelperPath()
 		opts.NewEngine = func(ctx context.Context) (Engine, error) {
+			// The Mac app's WebKit helper needs no Chrome; Chrome is the
+			// fallback when there is no helper or it cannot start.
+			if helper != "" {
+				engine, err := newHelperEngine(ctx, helper, startTimeout)
+				if err == nil || ctx.Err() != nil {
+					return engine, err
+				}
+				chrome, chromeErr := newChromeEngine(ctx, browser, startTimeout)
+				if chromeErr != nil {
+					return nil, fmt.Errorf("%v; Chrome: %w", err, chromeErr)
+				}
+				return chrome, nil
+			}
 			return newChromeEngine(ctx, browser, startTimeout)
 		}
 	}
