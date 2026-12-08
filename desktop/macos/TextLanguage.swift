@@ -45,6 +45,23 @@ enum TextLanguage {
         }
     }
 
+    /// The language to answer a question in: the question's own when it is
+    /// plainly written in one, such as any question with Chinese in it or a
+    /// sentence in English; otherwise, as for a bare term like "RAG", the
+    /// book's main language. Nil when neither is known.
+    static func answer(to question: String, bookLanguages: [String]) -> String? {
+        if let east = eastAsian(in: question) { return east }
+        let words = question.split { !$0.isLetter && !$0.isNumber }.count
+        if words >= 3 {
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(question)
+            if let (guess, confidence) = recognizer.languageHypotheses(withMaximum: 1).first, confidence >= 0.8 {
+                return guess.rawValue
+            }
+        }
+        return bookLanguages.first
+    }
+
     static func primary(_ language: String) -> String {
         String(language.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "").lowercased()
     }

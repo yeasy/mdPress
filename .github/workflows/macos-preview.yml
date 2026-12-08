@@ -185,6 +185,14 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/ProjectTreeMonitorTests.swift" -o "$RUNNER_TEMP/project-tree-monitor"
           "$RUNNER_TEMP/project-tree-monitor"
 
+      - name: Verify the assistant's answer language
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/TextLanguage.swift" \
+            "$GITHUB_WORKSPACE/tests/macos/TextLanguageTests.swift" -o "$RUNNER_TEMP/text-language"
+          "$RUNNER_TEMP/text-language"
+
       - name: Verify folder knowledge base index and ingestion
         timeout-minutes: 3
         run: |
