@@ -521,6 +521,7 @@ struct AuthorWorkflows {
 
         层次索引和向量检索互相关联。层次索引能加快向量检索。向量检索依赖层次索引。
         层次索引是一种数据结构。向量检索是指按相似度查找向量的方法。
+        把变量定义为整数。本章把它定义为一种近似方法。金丝雀发布常和灰度发布并称。
         热门话题值得关注。热门话题得到关注。热门话题被经常提到。
 
         ```text
@@ -546,6 +547,16 @@ struct AuthorWorkflows {
         Retrieves the closest vectors.
         """.write(to: folder.appendingPathComponent("GLOSSARY.md"), atomically: true, encoding: .utf8)
         try "# Unlinked".write(to: folder.appendingPathComponent("Unlinked.md"), atomically: true, encoding: .utf8)
+        try """
+        ## 术语表
+
+        ### 部署
+
+        | 术语 | 英文 | 释义 |
+        |---|---|---|
+        | 金丝雀发布（灰度发布） | canary release | 先让少量流量使用新版本 |
+        | 部署 | deployment | 把制品安装到环境中运行 |
+        """.write(to: notes.appendingPathComponent("术语表.md"), atomically: true, encoding: .utf8)
 
         let first = try await engine.makeProjectKnowledgeMap(project: folder)
         precondition(first.concepts.allSatisfy { !$0.title.localizedStandardContains("SnippetNoise") })
@@ -554,7 +565,7 @@ struct AuthorWorkflows {
         precondition(concepts.first { $0.id == "concept:相似度" } == nil)
         let documents = first.concepts.filter { $0.kind == .document }
         precondition(Set(documents.compactMap { $0.sources.first?.chapter }) ==
-            ["SUMMARY.md", "notes/向量.md", "notes/Storage.markdown", "GLOSSARY.md", "Unlinked.md"])
+            ["SUMMARY.md", "notes/向量.md", "notes/Storage.markdown", "GLOSSARY.md", "Unlinked.md", "notes/术语表.md"])
         let index = documents.first { $0.sources.first?.chapter == "SUMMARY.md" }!
         let references = first.connections(for: index.id).filter { $0.kind == .reference }
         let linkedFiles = Set(references.compactMap { edge in
@@ -565,6 +576,17 @@ struct AuthorWorkflows {
         let glossary = concepts.first { $0.id == "concept:similarity search" }
         precondition(glossary?.sources.first?.chapter == "GLOSSARY.md" &&
             glossary?.sources.first?.anchor == "similarity-search")
+        // Sentence fragments around 把 are not terms.
+        precondition(concepts.allSatisfy { !$0.title.contains("把") && $0.title != "术语表" })
+        // A glossary table's terms join the topic they are filed under.
+        let canary = concepts.first { $0.id == "concept:金丝雀发布" }
+        precondition(canary?.sources.first?.chapter == "notes/术语表.md" && canary?.sources.first?.anchor == "部署" &&
+            canary?.sources.first?.excerpt == "金丝雀发布：先让少量流量使用新版本" &&
+            canary?.sources.contains { $0.chapter == "notes/向量.md" } == true)
+        precondition(first.connections(for: "concept:金丝雀发布").contains {
+            $0.kind == .ontology(.partOf) && $0.target == "concept:部署"
+        })
+        precondition(first.connections(for: "concept:部署").filter { $0.kind == .ontology(.partOf) }.count == 1)
         precondition(concepts.first { $0.id == "concept:向量检索" }?.sources.contains {
             $0.anchor == "algo" && $0.excerpt.contains("是指")
         } == true)

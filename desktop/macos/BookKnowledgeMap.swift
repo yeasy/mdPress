@@ -236,6 +236,15 @@ struct BookKnowledgeMap: Sendable {
         let o: Int?
         let e: Int?
         let d: Bool?
+        /// The terms of a project's glossary note.
+        let k: [IndexTerm]?
+    }
+
+    private struct IndexTerm: Decodable {
+        let t: String
+        let x: String?
+        let g: String?
+        let h: String?
     }
 
     private struct IndexLink: Decodable {
@@ -274,8 +283,16 @@ struct BookKnowledgeMap: Sendable {
         var sources: [Source]
     }
 
+    /// A topic a glossary files its terms under, such as "Deployment".
+    private struct Topic {
+        let title: String
+        let source: Source
+        var members: [String] = []
+    }
+
     private final class Builder {
         private static let conceptLimit = 64
+        private static let topicLimit = 16
         private static let evidenceLimit = 8
         private static let passageLimit = 4_000
         private static let textLimit = 1_200_000
@@ -292,7 +309,7 @@ struct BookKnowledgeMap: Sendable {
         private static let inferredLabel = try! NSRegularExpression(pattern:
             #"^[\p{L}\p{N}][\p{L}\p{M}\p{N} +#_/-]*$"#)
         private static let incidentalLabel = try! NSRegularExpression(pattern:
-            #"^(?:(?:this|that|these|those|it|they|we|you|there|example|next step|introduction|overview|chapter|section)\b|本章|本文|本节|例如|比如|首先|接下来|这[个种些]|那[个种些]|我们的|概述|示例)|\b(?:and|or|is|are|was|were)\b"#,
+            #"^(?:(?:this|that|these|those|it|they|we|you|there|example|next step|introduction|overview|chapter|section)\b|本章|本文|本节|例如|比如|首先|接下来|这[个种些]|那[个种些]|我们的|概述|示例|将)|\b(?:and|or|is|are|was|were)\b|[把被它他她其]|[一本该此]章|一节"#,
             options: .caseInsensitive)
 
         private let index: [IndexEntry]
@@ -304,6 +321,8 @@ struct BookKnowledgeMap: Sendable {
         private var passages: [Source] = []
         private var chapterSources: [Source] = []
         private var headingTerms: [Location: String] = [:]
+        private var topics: [String: Topic] = [:]
+        private var glossaryChapters = Set<String>()
         private var isPartial: Bool
 
         init(index: [IndexEntry], directory: URL, projectFiles: Bool, isPartial: Bool) {
@@ -344,6 +363,13 @@ struct BookKnowledgeMap: Sendable {
                     let source = Source(id: "\(chapter)#tag:\(tagIndex)", chapter: chapter,
                                         chapterTitle: entry.t, anchor: nil, heading: nil, excerpt: "#\(tag)")
                     record(tag, source: source, origin: .tag)
+                }
+                if let terms = entry.k, !terms.isEmpty {
+                    // A glossary note's own text is its terms; scanning it as
+                    // prose would count every term as mentioned there.
+                    remainingPages -= 1
+                    addTerms(terms, page: page)
+                    continue
                 }
                 let text = (entry.x ?? "") as NSString
                 // Share the scan budget across chapters so the end of a long book still contributes.
@@ -439,6 +465,29 @@ struct BookKnowledgeMap: Sendable {
             }
         }
 
+        private func addTerms(_ terms: [IndexTerm], page: Source) {
+            glossaryChapters.insert(page.chapter)
+            for (number, term) in terms.enumerated() {
+                let title = term.t.trimmingCharacters(in: .whitespacesAndNewlines)
+                let definition = (term.x ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let separator = title.unicodeScalars.contains(where: BookKnowledgeMap.isCJK) ? "：" : ": "
+                let source = Source(id: "\(page.chapter)#term:\(number)", chapter: page.chapter,
+                                    chapterTitle: page.chapterTitle, anchor: term.h, heading: term.g ?? title,
+                                    excerpt: definition.isEmpty ? title : String((title + separator + definition).prefix(320)))
+                record(title, source: source, origin: .glossary)
+                if passages.count < Self.passageLimit { passages.append(source) }
+                guard let group = term.g?.trimmingCharacters(in: .whitespacesAndNewlines), !group.isEmpty,
+                      group.count <= 64 else { continue }
+                let key = group.lowercased()
+                if topics[key] == nil {
+                    topics[key] = Topic(title: group, source: Source(id: "\(page.chapter)#topic:\(key)", chapter: page.chapter,
+                                                                    chapterTitle: page.chapterTitle, anchor: term.h,
+                                                                    heading: group, excerpt: group))
+                }
+                topics[key]?.members.append(title.lowercased())
+            }
+        }
+
         private func decodeEscapedText(_ text: String) -> String {
             text.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
                 .replacingOccurrences(of: "&#39;", with: "'").replacingOccurrences(of: "&#34;", with: "\"")
@@ -494,13 +543,31 @@ struct BookKnowledgeMap: Sendable {
 
         private func makeMap() throws -> BookKnowledgeMap {
             try Task.checkCancellation()
-            let selected = candidates.sorted { lhs, rhs in
+            let topicBudget = min(topics.count, Self.topicLimit)
+            let termLimit = Self.conceptLimit - topicBudget
+            let mentions = try glossaryMentions(over: termLimit)
+            var selected = Array(candidates.sorted { lhs, rhs in
                 if lhs.value.origin != rhs.value.origin { return lhs.value.origin.rawValue > rhs.value.origin.rawValue }
+                let left = mentions[lhs.key, default: 0], right = mentions[rhs.key, default: 0]
+                if left != right { return left > right }
                 if lhs.value.sources.count != rhs.value.sources.count {
                     return lhs.value.sources.count > rhs.value.sources.count
                 }
                 return lhs.key < rhs.key
-            }.prefix(Self.conceptLimit)
+            }.prefix(termLimit))
+            // The topics that file the chosen terms give the Graph its outline.
+            let chosen = Set(selected.map(\.key))
+            var shownTopics: [(key: String, topic: Topic, count: Int)] = []
+            for (key, topic) in topics {
+                let count = topic.members.filter { chosen.contains($0) }.count
+                if count > 0 { shownTopics.append((key: key, topic: topic, count: count)) }
+            }
+            shownTopics.sort { $0.count == $1.count ? $0.key < $1.key : $0.count > $1.count }
+            shownTopics = Array(shownTopics.prefix(topicBudget))
+            for topic in shownTopics where !chosen.contains(topic.key) {
+                let hub = Candidate(title: topic.topic.title, origin: .glossary, sources: [topic.topic.source])
+                selected.append((key: topic.key, value: hub))
+            }
             var occurrences = Dictionary(uniqueKeysWithValues: selected.map { ($0.key, $0.value.sources) })
             for (index, passage) in passages.enumerated() {
                 if index.isMultiple(of: 16) { try Task.checkCancellation() }
@@ -520,6 +587,13 @@ struct BookKnowledgeMap: Sendable {
             }
             let ids = Set((concepts + documents).map(\.id))
             var edges: [Edge] = []
+            for topic in shownTopics {
+                for member in Set(topic.topic.members) where member != topic.key && chosen.contains(member) {
+                    let evidence = candidates[member]?.sources.first { glossaryChapters.contains($0.chapter) }
+                    edges.append(Edge(source: BookKnowledgeMap.conceptID(member), target: BookKnowledgeMap.conceptID(topic.key),
+                                      kind: .ontology(.partOf), strength: 1, sources: evidence.map { [$0] } ?? []))
+                }
+            }
             for (pair, evidence) in hierarchy {
                 let first = BookKnowledgeMap.conceptID(pair.first), second = BookKnowledgeMap.conceptID(pair.second)
                 guard ids.contains(first), ids.contains(second) else { continue }
@@ -534,7 +608,7 @@ struct BookKnowledgeMap: Sendable {
                 }
             }
             edges.append(contentsOf: try references(limitedTo: ids))
-            let priorities: [Edge.Kind: Int] = [.reference: 0, .ontology(.isA): 1, .contains: 2]
+            let priorities: [Edge.Kind: Int] = [.reference: 0, .ontology(.isA): 1, .ontology(.partOf): 1, .contains: 2]
             edges.sort {
                 if $0.kind != $1.kind { return priorities[$0.kind, default: 0] < priorities[$1.kind, default: 0] }
                 if $0.strength != $1.strength { return $0.strength > $1.strength }
@@ -543,6 +617,33 @@ struct BookKnowledgeMap: Sendable {
 
             return BookKnowledgeMap(concepts: concepts + documents, edges: edges, isPartial: isPartial,
                                     analysisPassages: passages)
+        }
+
+        /// How many passages of the book's prose name each glossary term, when
+        /// the glossary has more terms than the Graph shows.
+        ///
+        /// A passage that says 金丝雀部署 counts for that term, not also for
+        /// 部署: longer terms are matched first and taken out of the text. A
+        /// single CJK character matches inside too many words to count.
+        private func glossaryMentions(over limit: Int) throws -> [String: Int] {
+            var terms: [String] = []
+            for (key, candidate) in candidates where candidate.origin == .glossary {
+                if key.count > 1 || !key.unicodeScalars.contains(where: BookKnowledgeMap.isCJK) { terms.append(key) }
+            }
+            terms.sort { (left: String, right: String) -> Bool in
+                left.count == right.count ? left < right : left.count > right.count
+            }
+            guard terms.count > limit else { return [:] }
+            var mentions: [String: Int] = [:]
+            for (index, passage) in passages.enumerated() where !glossaryChapters.contains(passage.chapter) {
+                if index.isMultiple(of: 16) { try Task.checkCancellation() }
+                var text = passage.excerpt.lowercased()
+                for term in terms where BookKnowledgeMap.containsTerm(term, in: text) {
+                    mentions[term, default: 0] += 1
+                    text = text.replacingOccurrences(of: term, with: "\u{1}")
+                }
+            }
+            return mentions
         }
 
         private func references(limitedTo ids: Set<String>) throws -> [Edge] {

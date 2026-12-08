@@ -35,6 +35,8 @@ struct KnowledgeMapView: View {
     var notes: ReaderNotesMap? = nil
     /// Opens a note's passage, leaving the Graph for the reader.
     var openNote: (ReaderNote) -> Void = { _ in }
+    /// Leaves the Graph for the document it was opened from.
+    var close: (() -> Void)? = nil
 
     private enum Mode: String { case graph, matrix, pages, notes }
     @AppStorage("knowledgeMapMode") private var mode: Mode = .graph
@@ -71,6 +73,12 @@ struct KnowledgeMapView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .help(bookTitle)
+                    Text(words("The project’s key terms and how they relate, from its glossary, definitions and links. Select a term to read its definition and see where it appears.",
+                               "项目的关键术语及其关系，取自术语表、正文中的定义和链接。点选术语可查看释义和出处。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let problem = presentation.configurationProblem {
                         Text(problem).font(.callout).foregroundStyle(.red)
                         Button(words("Open AI Settings…", "前往 AI 设置…")) { presentation.showsAISettings = true }
@@ -137,6 +145,11 @@ struct KnowledgeMapView: View {
                         .help(words("Refresh graph and recheck evidence", "刷新图谱并复核原文依据"))
                         .accessibilityLabel(words("Refresh graph and recheck evidence", "刷新图谱并复核原文依据"))
                         .disabled(semanticAnalysis.isRunning)
+                }
+                if let close {
+                    Button(words("Close Graph", "关闭图谱"), action: close)
+                        .keyboardShortcut(.cancelAction)
+                        .help(words("Return to the document (Esc)", "返回文稿（Esc）"))
                 }
             }
             .padding(.horizontal, 22)
@@ -725,9 +738,15 @@ private struct KnowledgeMapExplorer: View {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(.title2)
                     .accessibilityHidden(true)
-                Text(words("Select a document or concept", "选择文稿或概念"))
+                Text(words("Select a term or document", "点选术语或文稿"))
                     .font(.callout)
+                Text(words("Its definition, related terms and the passages that mention it appear here. Lines show a topic a term belongs to, a type of, or a link between files.",
+                           "这里会显示它的释义、相关术语和提到它的段落。连线表示术语所属的主题、类型关系或文件之间的链接。"))
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.horizontal, 16)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

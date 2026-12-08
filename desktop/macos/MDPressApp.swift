@@ -4519,7 +4519,7 @@ private struct WorkspaceView: View {
                                      pageShown: { workspace.requestedKnowledgePage = nil }, model: model,
                                      writePages: workspace.writeKnowledgePages,
                                      openMatch: workspace.openGraphPassage, notes: workspace.readerNotesMap,
-                                     openNote: workspace.openGraphNote)
+                                     openNote: workspace.openGraphNote, close: workspace.showKnowledgeMap)
                 }
                 .workspaceTab(selected: workspace.showsKnowledgeMap)
             }
@@ -5405,6 +5405,7 @@ private struct ReaderCommands: Commands {
 
             Button(menuState?.showsKnowledgeMap == true ? words("Close Graph", "关闭图谱") :
                    words("Show Graph", "显示图谱"), action: workspace.showKnowledgeMap)
+                .keyboardShortcut("g", modifiers: [.command, .option])
                 .disabled(menuState?.canShowKnowledgeMap != true && menuState?.showsKnowledgeMap != true)
 
             Divider()

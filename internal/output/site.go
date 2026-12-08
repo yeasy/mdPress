@@ -53,6 +53,16 @@ type SiteChapter struct {
 	// Glossary marks the book's generated glossary page, whose file name
 	// may not be glossary.html when the book has a page of that name.
 	Glossary bool
+	// GlossaryEntries are the terms a project's glossary note defines.
+	GlossaryEntries []GlossaryEntry
+}
+
+// GlossaryEntry is one term of a project's glossary note, for the desktop Graph.
+type GlossaryEntry struct {
+	Term       string `json:"t"`
+	Definition string `json:"x,omitempty"`
+	Group      string `json:"g,omitempty"` // The topic heading the term is filed under.
+	Anchor     string `json:"h,omitempty"` // The heading to open for the term.
 }
 
 // SiteNavHeading stores an in-chapter navigation tree.
@@ -733,6 +743,8 @@ type searchEntry struct {
 	// On a heading record, the heading defines a glossary term; on a page
 	// record, the page is the book's generated glossary.
 	GlossaryTerm bool `json:"d,omitempty"`
+	// On a project page record, the terms of a glossary note.
+	Terms []GlossaryEntry `json:"k,omitempty"`
 }
 
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
@@ -765,6 +777,7 @@ func WriteProjectKnowledgeIndex(output io.Writer, pages []SiteChapter, tagsByFil
 		body := knowledgeCodeBlock.ReplaceAllString(stripKaTeX(page.Content), " ")
 		entries = appendSearchEntries(entries, page, body, "", links[i])
 		entries[position].Tags = tagsByFile[page.Filename]
+		entries[position].Terms = page.GlossaryEntries
 	}
 	return json.NewEncoder(output).Encode(struct {
 		Entries []searchEntry `json:"entries"`
