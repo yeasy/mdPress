@@ -270,14 +270,17 @@ private enum ChatGPTKeychain {
     }
 
     static func all() throws -> [ChatGPTRegistration] {
+        // The file-based macOS Keychain refuses kSecReturnData with kSecMatchLimitAll (errSecParam),
+        // so list the account names first and read each record on its own.
         var query = item()
-        query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let data = result as? [Data] else { throw Issue.storage }
-        return try data.map { try JSONDecoder().decode(ChatGPTRegistration.self, from: $0) }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw Issue.storage }
+        let accounts = Set(items.compactMap { $0[kSecAttrAccount as String] as? String })
+        return try accounts.compactMap(load)
     }
 
     static func load(_ account: String) throws -> ChatGPTRegistration? {
