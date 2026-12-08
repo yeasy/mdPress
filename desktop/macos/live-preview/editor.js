@@ -2,7 +2,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
@@ -234,6 +234,35 @@ function watchPointerRelease(release, signal) {
   window.addEventListener("blur", end, { signal });
 }
 
+// A click in the blank space past a line's last row puts the caret at the
+// line's end. Where the line ends in folded syntax, such as a closing **,
+// the nearest position is before the fold, inside the mark, and the caret
+// would show mid-line once the mark opens.
+function pastLineEnd(view, x, y) {
+  const pos = view.posAtCoords({ x, y }, false);
+  const line = view.state.doc.lineAt(pos);
+  if (pos === line.to) return null;
+  const end = view.coordsAtPos(line.to, -1);
+  const at = view.coordsAtPos(pos, -1);
+  return end && at && x > end.right && Math.abs(at.bottom - end.bottom) < 1 ? line.to : null;
+}
+
+const clickPastLineEnd = EditorView.mouseSelectionStyle.of((view, event) => {
+  if (event.button !== 0 || event.detail > 1 || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return null;
+  let anchor = pastLineEnd(view, event.clientX, event.clientY);
+  if (anchor === null) return null;
+  return {
+    get(current) {
+      const head = pastLineEnd(view, current.clientX, current.clientY) ??
+        view.posAtCoords({ x: current.clientX, y: current.clientY }, false);
+      return EditorSelection.single(anchor, head);
+    },
+    update(update) {
+      if (update.docChanged) anchor = update.changes.mapPos(anchor);
+    },
+  };
+});
+
 function setInteraction(view, value) {
   if (editor !== view) return;
   view.dispatch({ effects: interaction.of(value) });
@@ -384,6 +413,7 @@ function open(text, options = {}) {
         // is only as tall as the text it sits in.
         drawSelection(),
         EditorView.lineWrapping,
+        clickPastLineEnd,
         EditorView.contentAttributes.of({
           "aria-label": options.label || "Markdown",
           autocapitalize: "off",
@@ -518,6 +548,7 @@ function createPassageEditor(parent, markdownSource, { caret, select, label, com
         editable.of([]),
         drawSelection(),
         EditorView.lineWrapping,
+        clickPastLineEnd,
         EditorView.contentAttributes.of({
           "aria-label": label,
           "aria-keyshortcuts": "Meta+Enter Escape Meta+S",

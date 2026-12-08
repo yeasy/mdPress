@@ -114,6 +114,7 @@ async function testWebKit() {
     await testLayout(browser);
     await testSplitViewport(browser);
     await testPassageClicks(browser);
+    await testLineEndClicks(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
@@ -381,6 +382,41 @@ async function testPassageClicks(browser) {
   assert.match(await caret(), /交$/);
   await page.close();
   console.log("WebKit passage click checks passed.");
+}
+
+
+// Headings are taller than body lines, so every line below one sits lower on
+// screen than a body-line estimate puts it. A click past a line's end must
+// land at that line's end, past any folded closing mark.
+async function testLineEndClicks(browser) {
+  const text = ["# 标题", "", "## 小标题", "", "第一段 with **粗体**", "", "- 列表项 **一**", "", "最后一段。"].join("\n");
+  const page = await startPage(browser, text);
+  const caret = () => page.evaluate(() => {
+    const { text, caret } = mdpressEditor.snapshot();
+    const before = text.slice(0, caret).split("\n");
+    return [before.length - 1, before.at(-1).length];
+  });
+  const clickPastEnd = async (row, dx = 40) => {
+    const point = await page.locator(".cm-line").nth(row).evaluate((line, dx) => {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const last = [...range.getClientRects()].at(-1);
+      return { x: last.right + dx, y: (last.top + last.bottom) / 2 };
+    }, dx);
+    await page.mouse.click(point.x, point.y);
+    await page.waitForFunction(() => document.activeElement?.matches(".cm-content"));
+  };
+  for (const [row, length] of [[4, 15], [6, 11], [8, 5], [4, 15], [6, 11]]) {
+    await clickPastEnd(row);
+    assert.deepEqual(await caret(), [row, length]);
+  }
+  // From a line's end, a click inside the line still moves the caret there.
+  await clickPastEnd(8, -30);
+  const [row, column] = await caret();
+  assert.equal(row, 8);
+  assert.ok(column > 0 && column < 5, String(column));
+  await page.close();
+  console.log("WebKit line-end click checks passed.");
 }
 
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

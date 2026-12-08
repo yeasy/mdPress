@@ -4,7 +4,40 @@ import { fileURLToPath } from "node:url";
 
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 
+// @codemirror/view 6.44 lets a full height refresh, which runs on the first
+// measure, put estimates over the heights it has just measured for lines with
+// decorations. A heading then counts as a body line, every line below it sits
+// higher in the height map than on screen, and a click lands on the wrong line
+// until the document's height changes. 6.43 let the measured height win.
+const heightPatch = {
+  name: "codemirror-measured-heights",
+  setup(build) {
+    build.onLoad({ filter: /@codemirror[\\/]view[\\/]dist[\\/]index\.js$/ }, ({ path }) => {
+      const broken = `let estimate = force || this.outdated;
+        if (measured && measured.from <= offset && measured.more) {
+            this.setMeasuredHeight(measured);
+            if (measured.hasGap(offset, offset + this.length))
+                estimate = true;
+        }`;
+      const fixed = `let estimate = false;
+        if (measured && measured.from <= offset && measured.more) {
+            this.setMeasuredHeight(measured);
+            if (measured.hasGap(offset, offset + this.length))
+                estimate = true;
+        }
+        else if (force || this.outdated)
+            estimate = true;`;
+      const source = readFileSync(path, "utf8");
+      if (!source.includes(broken)) {
+        throw new Error("@codemirror/view changed its height update; check whether the measured-heights patch is still needed");
+      }
+      return { contents: source.replace(broken, fixed), loader: "js" };
+    });
+  },
+};
+
 const { metafile } = await build({
+  plugins: [heightPatch],
   entryPoints: ["editor.js"],
   outfile: "editor.bundle.js",
   bundle: true,

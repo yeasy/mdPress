@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- In the Mac editor and the reader's inline editor, a click lands where you click. Below a heading, a click in the space after a line could put the caret on the next line or partway along it, and moving it back to the middle of a line could fail; the editor had kept headings as tall as body text when it worked out where lines are. A click past the end of a line that ends in a bold, italic or code span now puts the caret after the span instead of inside it.
+
 ## [0.17.17] - 2026-12-07
 
 ### Added
