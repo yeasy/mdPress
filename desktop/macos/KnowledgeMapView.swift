@@ -920,7 +920,11 @@ private struct KnowledgeNetwork: View {
                 : [:]
         }
 
-        static let palette: [Color] = [.blue, .orange, .green, .pink, .teal, .brown, .indigo, .red, .mint, .cyan]
+        /// Tableau's categorical palette, whose hues stay apart, then three more.
+        static let palette: [Color] = [
+            0x4E79A7, 0xF28E2B, 0xE15759, 0x76B7B2, 0x59A14F, 0xEDC948, 0xB07AA1, 0xFF9DA7, 0x9C755F, 0x79706E,
+            0x2F4B7C, 0xA0CBE8, 0x8CD17D,
+        ].map { Color(red: Double($0 >> 16) / 255, green: Double($0 >> 8 & 0xFF) / 255, blue: Double($0 & 0xFF) / 255) }
     }
 
     var body: some View {
@@ -1328,7 +1332,7 @@ enum KnowledgeLayout {
         // at about `spread` from the centre; without it, groups that share
         // no link drift apart until the frame stops them at its edges.
         let k = 0.6 / sqrt(CGFloat(ids.count))
-        let spread: CGFloat = 0.42
+        let spread: CGFloat = 0.5
         let gravity = k * k * CGFloat(ids.count) / (spread * spread)
         let heat: CGFloat = settling ? 0.03 : 0.08
         for iteration in 0..<iterations {
