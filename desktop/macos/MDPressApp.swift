@@ -392,6 +392,9 @@ private final class Workspace: ObservableObject {
     @Published private(set) var projectSidebarVisible = false
     @Published private(set) var isLoadingBookContents = false
     private(set) var bookContents: BookContents?
+    /// Posts on disk that SUMMARY.md does not list yet, as a proposed edit.
+    @Published private(set) var outlineSync: OutlineSyncPlan?
+    private var outlineSyncTask: Task<Void, Never>?
     @Published private(set) var isChangingProjectView = false
     @Published var showsMissingMarkdownSource = false
     @Published var exportFormats: Set<BookFormat> = [.html]
@@ -926,6 +929,54 @@ private final class Workspace: ObservableObject {
             self.renamedChapter = (position.chapter, result.file)
             try await self.loadManuscript(manuscript)
         }
+    }
+
+    /// Looks for posts the book's SUMMARY.md does not list, leaving out the
+    /// ones the author chose to ignore.
+    private func refreshOutlineSync() {
+        outlineSyncTask?.cancel()
+        // The book is still marked as opening here; the sidebar offers the
+        // sync only once the project can be organized.
+        guard !isUsingSample, let folder else {
+            outlineSync = nil
+            return
+        }
+        let root = folder.root
+        let ignored = Set(UserDefaults.standard.stringArray(forKey: Self.outlineSyncIgnoredKey(root)) ?? [])
+        outlineSyncTask = Task { [weak self, weak folder] in
+            let engine = DesktopExport(executable: Self.engineURL)
+            var plan = try? await engine.previewOutlineSync(project: root)
+            if let all = plan {
+                let kept = all.additions.map(\.file).filter { !ignored.contains($0) }
+                if kept.isEmpty { plan = nil }
+                else if kept.count < all.additions.count { plan = try? await engine.previewOutlineSync(project: root, files: kept) }
+            }
+            guard !Task.isCancelled, let self, let folder, self.folder === folder else { return }
+            outlineSync = plan?.additions.isEmpty == false ? plan : nil
+        }
+    }
+
+    private static func outlineSyncIgnoredKey(_ root: URL) -> String {
+        "outlineSyncIgnored:" + root.standardizedFileURL.path
+    }
+
+    /// Writes the proposed entries into SUMMARY.md and reopens the book.
+    func applyOutlineSync() {
+        guard canOrganizeProject, canChooseBook, let manuscript, let plan = outlineSync, confirmLeavingEditor() else { return }
+        perform(words("Updating contents…", "正在更新目录…")) {
+            try await DesktopExport(executable: Self.engineURL).applyOutlineSync(project: manuscript, plan: plan)
+            self.outlineSync = nil
+            try await self.loadManuscript(manuscript)
+        }
+    }
+
+    /// Stops suggesting the posts now offered, for this book.
+    func ignoreOutlineSync() {
+        guard let plan = outlineSync, let folder else { return }
+        let key = Self.outlineSyncIgnoredKey(folder.root)
+        let ignored = Set(UserDefaults.standard.stringArray(forKey: key) ?? []).union(plan.additions.map(\.file))
+        UserDefaults.standard.set(ignored.sorted(), forKey: key)
+        outlineSync = nil
     }
 
     func requestFileMove(_ item: FolderProjectItem) {
@@ -2989,6 +3040,7 @@ private final class Workspace: ObservableObject {
                 }
                 bookContents = contents
                 bookContentsNeedsRefresh = false
+                refreshOutlineSync()
                 if keepingFileOpen {
                     isLoadingBookContents = false
                     return
@@ -3101,6 +3153,8 @@ private final class Workspace: ObservableObject {
         projectSidebarVisible = false
         projectSidebarMode = .contents
         bookContents = nil
+        outlineSyncTask?.cancel()
+        outlineSync = nil
         bookContentsNeedsRefresh = false
         standalone = nil
         activeHTMLSource = nil
@@ -4196,7 +4250,12 @@ private struct ReaderWindowLayout<Document: View>: View {
                               bookTitle: contents?.title, bookSubtitle: contents?.subtitle, bookAuthor: contents?.author,
                               openChapter: workspace.openSidebarChapter, switchBook: switchBook,
                               keepChapter: { [pageTabs = workspace.pageTabs] in pageTabs.keep($0) },
-                              renameChapter: renameChapter)
+                              renameChapter: renameChapter, outlineSync: outlineSync)
+    }
+
+    private var outlineSync: OutlineSyncNotice? {
+        guard let plan = workspace.outlineSync, workspace.canOrganizeProject else { return nil }
+        return OutlineSyncNotice(plan: plan, apply: workspace.applyOutlineSync, ignore: workspace.ignoreOutlineSync)
     }
 
     private func projectFilesSidebar(_ folder: FolderSession) -> FolderProjectView {

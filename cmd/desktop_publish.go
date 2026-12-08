@@ -17,7 +17,7 @@ import (
 )
 
 var desktopPublishCmd = &cobra.Command{
-	Use:    "desktop-publish <folder> <check|preflight|preview-attachments|apply-attachments|preview-add|apply-add|preview-move|apply-move|undo-move|rename-chapter>",
+	Use:    "desktop-publish <folder> <check|preflight|preview-attachments|apply-attachments|preview-add|apply-add|preview-sync|apply-sync|preview-move|apply-move|undo-move|rename-chapter>",
 	Hidden: true,
 	Args:   cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -121,6 +121,28 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 			return errors.New("review the outline change before applying it")
 		}
 		return config.AddOutlineChapter(cfg, cfg.OutlineFile, addition)
+	case "preview-sync", "apply-sync":
+		var sync config.OutlineSyncRequest
+		if err := decodeDesktopPublishRequest(input, &sync); err != nil {
+			return err
+		}
+		if outlinePath == "" {
+			// A book without an outline file has nothing to keep in step.
+			return encoder.Encode(config.OutlineSyncPlan{Additions: []config.OutlineSyncAddition{}, Changes: []config.OutlineSyncChange{}})
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var plan *config.OutlineSyncPlan
+		if operation == "preview-sync" {
+			plan, err = config.PlanOutlineSync(cfg, cfg.OutlineFile, sync)
+		} else {
+			plan, err = config.SyncOutline(cfg, cfg.OutlineFile, sync)
+		}
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(plan)
 	case "preview-move", "apply-move":
 		var move manuscriptMoveRequest
 		if err := decodeDesktopPublishRequest(input, &move); err != nil {

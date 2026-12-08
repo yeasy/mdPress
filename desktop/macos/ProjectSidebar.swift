@@ -41,6 +41,8 @@ struct ProjectSidebar: View {
     private var showsFiles: Bool { files != nil && (!showContents || mode == .files) }
     /// Retitles a chapter, renaming a file or folder named after it.
     var renameChapter: ((ReadingPosition, String) -> Void)? = nil
+    /// New posts SUMMARY.md does not list yet, offered for adding.
+    var outlineSync: OutlineSyncNotice? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,6 +59,9 @@ struct ProjectSidebar: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if showContents, !showsFiles, let outlineSync {
+                OutlineSyncNoticeView(notice: outlineSync)
+            }
             if let name = bookTitle ?? files?.projectName {
                 footer(name)
             }

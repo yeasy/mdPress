@@ -14,6 +14,11 @@ func (d *outlineSource) prepareSummary(cfg *BookConfig) error {
 	if err != nil {
 		return err
 	}
+	// Entries may link to a post's folder, as the build reads them; compare
+	// and verify them as the chapter inside, keeping the links themselves.
+	links := outlineChapters(chapters)
+	summaryDir := filepath.Dir(cfg.SummaryFile)
+	resolveFolderChapters(summaryDir, chapters)
 	lines := strings.SplitAfter(string(d.raw), "\n")
 	nestedGitBook := filepath.Dir(d.Source) != "." && cfg.ReadmeFile != ""
 	entries := outlineChapters(chapters)
@@ -35,6 +40,8 @@ func (d *outlineSource) prepareSummary(cfg *BookConfig) error {
 	if len(rows) == 0 {
 		return fmt.Errorf("%w: %s contains no chapter entries", ErrOutlineUnsupported, d.Source)
 	}
+	d.summary = &summaryLayout{lines: lines, rows: rows, links: links, entries: entries, dir: summaryDir,
+		nested: nestedGitBook}
 	d.insert = func(req AddOutlineChapterRequest, anchor, insertion int) ([]byte, error) {
 		offset := rows[0]
 		indent := ""
@@ -88,6 +95,7 @@ func (d *outlineSource) prepareSummary(cfg *BookConfig) error {
 		if err != nil {
 			return nil, err
 		}
+		resolveFolderChapters(summaryDir, result)
 		expected := OutlineChapter{Title: req.Title, File: filepath.ToSlash(filepath.Clean(file))}
 		if anchor >= 0 {
 			expected.Depth = entries[anchor].Depth

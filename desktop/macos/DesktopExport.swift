@@ -185,6 +185,34 @@ struct PublishOutlinePreview: Decodable {
     let digest: String
 }
 
+/// The edit that adds new posts to SUMMARY.md, each written like the
+/// entries beside it, with heading counts kept true.
+struct OutlineSyncPlan: Decodable, Equatable, Sendable {
+    struct Addition: Decodable, Equatable, Sendable {
+        let file: String
+        let title: String
+        let line: Int
+        let text: String
+    }
+    struct Change: Decodable, Equatable, Sendable {
+        let line: Int
+        let before: String
+        let after: String
+    }
+    let source: String
+    let revision: String
+    let additions: [Addition]
+    let changes: [Change]
+    let digest: String?
+}
+
+struct OutlineSyncRequest: Encodable {
+    var revision: String? = nil
+    var files: [String]? = nil
+    var all: Bool? = nil
+    var digest: String? = nil
+}
+
 struct PublishMoveRequest: Encodable {
     let from: String
     let to: String
@@ -376,6 +404,19 @@ final class DesktopExport {
 
     func applyOutlineAddition(project: URL, addition: PublishOutlineAddition) async throws {
         _ = try await publishingCommand("apply-add", project: project, request: addition)
+    }
+
+    /// Proposes adding the posts missing from the book's SUMMARY.md; with
+    /// no files named, every post that looks forgotten.
+    func previewOutlineSync(project: URL, files: [String]? = nil) async throws -> OutlineSyncPlan {
+        let request = files.map { OutlineSyncRequest(files: $0) } ?? OutlineSyncRequest(all: true)
+        let plan = try await publishingCommand("preview-sync", project: project, request: request)
+        return try JSONDecoder().decode(OutlineSyncPlan.self, from: plan)
+    }
+
+    func applyOutlineSync(project: URL, plan: OutlineSyncPlan) async throws {
+        let request = OutlineSyncRequest(revision: plan.revision, files: plan.additions.map(\.file), digest: plan.digest)
+        _ = try await publishingCommand("apply-sync", project: project, request: request)
     }
 
     func previewManuscriptMove(project: URL, request: PublishMoveRequest) async throws -> PublishMovePreview {

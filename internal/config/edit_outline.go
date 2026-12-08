@@ -55,6 +55,8 @@ type outlineSource struct {
 	info os.FileInfo
 	// insert returns a new document; it never writes to disk.
 	insert func(AddOutlineChapterRequest, int, int) ([]byte, error)
+	// summary describes a SUMMARY.md outline line by line, for syncing it.
+	summary *summaryLayout
 }
 
 func ReadEditableOutline(cfg *BookConfig, outlinePath string) (*EditableOutline, error) {
@@ -196,32 +198,25 @@ func AddOutlineChapter(cfg *BookConfig, outlinePath string, req AddOutlineChapte
 	if req.PreviewDigest != "" && req.PreviewDigest != outlineDigest(updated) {
 		return ErrOutlineConflict
 	}
-	book, err := os.OpenRoot(cfg.BaseDir())
-	if err != nil {
-		return err
-	}
-	defer book.Close() //nolint:errcheck
-	project, err := os.OpenRoot(cfg.outlineRoot(outlinePath))
-	if err != nil {
-		return err
-	}
-	defer project.Close() //nolint:errcheck
-	dir, err := project.OpenRoot(filepath.Dir(filepath.FromSlash(doc.Source)))
-	if err != nil {
-		return err
-	}
-	defer dir.Close() //nolint:errcheck
-	name := filepath.Base(doc.Source)
+	return writeOutline(cfg, outlinePath, doc, updated, []string{req.File})
+}
+
+// replaceOutlineFile swaps in the new outline only while the file on disk
+// is still the one read and every added chapter file is still in place.
+func replaceOutlineFile(dir *os.Root, name string, doc *outlineSource, updated []byte, book *os.Root, files []string) error {
 	return utils.ReplaceRootFile(dir, name, doc.mode, updated, func() error {
 		current, info, err := readOutlineFile(dir, name)
 		if err != nil || !os.SameFile(info, doc.info) || !bytes.Equal(current, doc.raw) {
 			return ErrOutlineConflict
 		}
-		f, err := openCandidate(book, req.File)
-		if err != nil {
-			return ErrOutlineConflict
+		for _, file := range files {
+			f, err := openCandidate(book, file)
+			if err != nil {
+				return ErrOutlineConflict
+			}
+			_ = f.Close()
 		}
-		return f.Close()
+		return nil
 	})
 }
 
