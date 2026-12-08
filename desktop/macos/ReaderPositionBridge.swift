@@ -264,10 +264,13 @@ enum ReaderPositionBridge {
             // Typing over text selected while reading replaces it, as in an
             // editor: the passage opens in place with the same text selected,
             // and mdPress hands it the key, so an input method composes as usual.
+            // Space counts too: over a selection it replaces it rather than
+            // scrolling, as it would in an editor.
             function typeOverSelection(event) {
                 const key = event.key;
                 if (!editDelay || !event.isTrusted || event.defaultPrevented || event.isComposing || event.metaKey ||
-                    event.ctrlKey || !(key === "Backspace" || key === "Delete" || ([...key].length === 1 && key.trim()))) return;
+                    event.ctrlKey || !(key === "Backspace" || key === "Delete" || key === " " ||
+                    ([...key].length === 1 && key.trim()))) return;
                 const selection = window.getSelection();
                 if (!selection?.rangeCount || selection.isCollapsed) return;
                 const range = selection.getRangeAt(0);
