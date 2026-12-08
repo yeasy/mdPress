@@ -161,6 +161,9 @@ enum ReaderPositionBridge {
             }
 
             const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta";
+            // Words of a link can be selected and replaced like any others;
+            // only a click on a link follows it rather than editing.
+            const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .reader-backlinks, .page-properties, .build-meta";
 
             // The passage around a point in the text, for the editor to find
             // in the Markdown source.
@@ -261,38 +264,89 @@ enum ReaderPositionBridge {
                 }, editDelay);
             }
 
+            // The first and last characters a selection covers: a paragraph
+            // selected whole by a triple click ends at the start of the next
+            // one, which it does not cover.
+            function selectedText(range) {
+                const root = range.commonAncestorContainer;
+                const walker = document.createTreeWalker(root.nodeType === Node.TEXT_NODE ? root.parentNode : root,
+                    NodeFilter.SHOW_TEXT, {
+                        acceptNode: node => node.parentElement?.closest(".header-anchor, [aria-hidden='true']")
+                            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+                    });
+                const nodes = [];
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    if (!range.intersectsNode(node)) continue;
+                    const from = node === range.startContainer ? range.startOffset : 0;
+                    const to = node === range.endContainer ? range.endOffset : node.length;
+                    if (node.data.slice(from, to).trim()) nodes.push({ node, from, to });
+                }
+                return nodes;
+            }
+
+            // A selection across blocks edits their Markdown together, from
+            // the start of the first to the end of the last, when every
+            // selected word is in a paragraph, heading or list item and the
+            // blocks are near enough to edit as one.
+            function spanAcross(nodes, first, last) {
+                if (!first.matches("p, span, li, h1, h2, h3, h4, h5, h6") || first.contains(last) || last.contains(first) ||
+                    !(first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)) return null;
+                const prose = new Set();
+                for (const { node } of nodes) {
+                    const block = node.parentElement.closest("[data-mdpress-inline]");
+                    if (!block || node.parentElement.closest(notSelectable)) return null;
+                    prose.add(block);
+                }
+                for (const block of prose) {
+                    if (!block.matches("p, span, li, h1, h2, h3, h4, h5, h6") || block.querySelector("img, svg, math")) return null;
+                }
+                const [revision, from, length] = first.dataset.mdpressInline.split(":");
+                const [lastRevision, lastFrom, lastLength] = last.dataset.mdpressInline.split(":");
+                const start = Number(from);
+                const end = Number(lastFrom) + Number(lastLength);
+                if (revision !== lastRevision || !(end > start + Number(length)) || end - start > 8192) return null;
+                return { marker: `${revision}:${start}:${end - start}`, last };
+            }
+
             // Typing over text selected while reading replaces it, as in an
             // editor: the passage opens in place with the same text selected,
             // and mdPress hands it the key, so an input method composes as usual.
-            // Space counts too: over a selection it replaces it rather than
-            // scrolling, as it would in an editor.
+            // Space and Return count too: over a selection they replace it
+            // rather than scrolling, as they would in an editor; so do Cut
+            // and Paste.
             function typeOverSelection(event) {
                 const key = event.key;
-                if (!editDelay || !event.isTrusted || event.defaultPrevented || event.isComposing || event.metaKey ||
-                    event.ctrlKey || !(key === "Backspace" || key === "Delete" || key === " " ||
-                    ([...key].length === 1 && key.trim()))) return;
+                const command = event.metaKey && !event.altKey && (key === "x" || key === "v");
+                if (!editDelay || !event.isTrusted || event.defaultPrevented || event.isComposing ||
+                    event.metaKey && !command || event.ctrlKey || !(command || key === "Backspace" || key === "Delete" ||
+                    key === " " || key === "Enter" || ([...key].length === 1 && key.trim()))) return;
                 const selection = window.getSelection();
                 if (!selection?.rangeCount || selection.isCollapsed) return;
                 const range = selection.getRangeAt(0);
                 const element = node => node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-                const block = element(range.startContainer)?.closest(editBlocks);
-                if (!block || element(range.endContainer)?.closest(editBlocks) !== block ||
-                    element(range.commonAncestorContainer)?.closest(notEditable)) return;
-                let node = range.startContainer;
-                let offset = range.startOffset;
-                if (node.nodeType !== Node.TEXT_NODE) {
-                    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-                    for (node = walker.nextNode(); node && !range.intersectsNode(node); node = walker.nextNode()) {}
-                    offset = 0;
+                const nodes = selectedText(range);
+                if (!nodes.length) return;
+                const { node, from: offset } = nodes[0];
+                const block = node.parentElement.closest(editBlocks);
+                const lastBlock = nodes.at(-1).node.parentElement.closest(editBlocks);
+                if (!block?.closest("#main-content") || !lastBlock || node.parentElement.closest(notSelectable)) return;
+                let span = null;
+                if (lastBlock !== block) {
+                    const first = node.parentElement.closest("[data-mdpress-inline]");
+                    const last = nodes.at(-1).node.parentElement.closest("[data-mdpress-inline]");
+                    if (!first || !last || first.closest("#main-content") !== last.closest("#main-content")) return;
+                    if (first === last || !(span = spanAcross(nodes, first, last))) return;
+                } else if (element(range.commonAncestorContainer)?.closest(notSelectable)) {
+                    return;
                 }
                 const request = editAt(block, node, offset);
-                const text = range.toString();
-                if (!request || !text.trim()) return;
+                if (!request) return;
+                const text = nodes.map(({ node, from, to }) => node.data.slice(from, to)).join("");
                 const preceding = document.createRange();
                 preceding.selectNodeContents(block);
-                preceding.setEnd(range.startContainer, range.startOffset);
+                preceding.setEnd(node, offset);
                 const replace = { text, near: preceding.toString().replace(/\s+/g, "").length };
-                if (!window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position, replace)) return;
+                if (!window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position, replace, span)) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
             }

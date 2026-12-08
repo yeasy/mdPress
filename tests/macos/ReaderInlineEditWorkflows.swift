@@ -451,10 +451,76 @@ struct ReaderInlineEditWorkflows {
             """#, arguments: ["token": typedToken], in: nil, contentWorld: ReaderPositionBridge.world)
         require(replaced as? String == "前改。", "typing must replace the selected Markdown: \(String(describing: replaced))")
 
+        // Deleting a selection across paragraphs and a list edits their
+        // Markdown as one passage: the covered blocks give way to it, with
+        // the same text selected, and come back if the edit is cancelled.
+        let revisionMark = String(repeating: "a", count: 64)
+        let spanned = try await view.callAsyncJavaScript(#"""
+            window.__mdpressInlineUpdate(token, "", false, true);
+            const page = document.getElementById("main-content");
+            page.insertAdjacentHTML("beforeend", `<div id="span-fixture"><p data-mdpress-inline="${mark}:100:10">第一段<strong>加粗</strong>文字。</p>` +
+                `<ul><li><span data-mdpress-inline="${mark}:120:5">列表项</span></li></ul>` +
+                `<p data-mdpress-inline="${mark}:130:8">第二段文字。</p><p data-mdpress-inline="${mark}:140:4">后文。</p></div>`);
+            const [first, , second] = page.querySelectorAll("#span-fixture p, #span-fixture li");
+            const range = document.createRange();
+            range.setStart(first.firstChild, 2);
+            range.setEnd(second.firstChild, 3);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            return getSelection().toString().replace(/\s+/g, "");
+            """#, arguments: ["token": typedToken, "mark": revisionMark], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(spanned as? String == "段加粗文字。列表项第二段", "select across blocks: \(String(describing: spanned))")
+        let spanRequests = inlineMessages.requests.count
+        let backspace = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}",
+                                         isARepeat: false, keyCode: 51)!
+        window.makeFirstResponder(view)
+        window.sendEvent(backspace)
+        for _ in 0..<40 where inlineMessages.requests.count == spanRequests { try await Task.sleep(for: .milliseconds(25)) }
+        guard inlineMessages.requests.count == spanRequests + 1, let spanToken = inlineMessages.requests.last else {
+            fatalError("Deleting a selection across blocks must open them as one passage")
+        }
+        require(inlineMessages.markers.last == "\(revisionMark):100:38", "edit from the first block to the end of the last: \(inlineMessages.markers)")
+        let spanEdit = try await view.callAsyncJavaScript(#"""
+            if (!window.__mdpressOpenInline(token, "第一段**加粗**文字。\n\n- 列表项\n\n第二段文字。")) return "not opened";
+            const hidden = [...document.querySelectorAll("#span-fixture .mdpress-inline-hidden")].map(e => e.tagName).join(",");
+            if (hidden !== "UL,P") return "covered blocks: " + hidden;
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+                { key: "Backspace", code: "Backspace", keyCode: 8, bubbles: true, cancelable: true }));
+            await new Promise(resolve => setTimeout(resolve, 50));
+            const value = window.__mdpressInlineSnapshot()?.value;
+            if (value !== "第一文字。") return "value: " + value;
+            window.__mdpressInlineUpdate(token, "", false, true);
+            if (document.querySelector("#span-fixture .mdpress-inline-hidden")) return "covered blocks stayed hidden";
+            return document.querySelector("#span-fixture").textContent;
+            """#, arguments: ["token": spanToken], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(spanEdit as? String == "第一段加粗文字。列表项第二段文字。后文。", "edit across blocks: \(String(describing: spanEdit))")
+
+        // A paragraph selected whole ends at the start of the next one, and
+        // still edits only itself.
+        let whole = try await view.callAsyncJavaScript(#"""
+            const [, , second, after] = document.querySelectorAll("#span-fixture p, #span-fixture li");
+            const range = document.createRange();
+            range.setStart(second.firstChild, 0);
+            range.setEnd(after.firstChild, 0);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            return getSelection().isCollapsed;
+            """#, arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(whole as? Bool == false, "select a whole paragraph")
+        let wholeRequests = inlineMessages.requests.count
+        window.sendEvent(backspace)
+        for _ in 0..<40 where inlineMessages.requests.count == wholeRequests { try await Task.sleep(for: .milliseconds(25)) }
+        require(inlineMessages.requests.count == wholeRequests + 1 && inlineMessages.markers.last == "\(revisionMark):130:8",
+                "deleting a paragraph selected whole edits that paragraph: \(inlineMessages.markers)")
+        _ = try await view.callAsyncJavaScript("window.__mdpressInlineUpdate(token, '', false, true)",
+                                               arguments: ["token": inlineMessages.requests.last!], in: nil,
+                                               contentWorld: ReaderPositionBridge.world)
+
         // A click anywhere on a Mermaid diagram edits its fence in place, and
         // the diagram is drawn again below the code as it changes.
         let diagramPoint = try await view.callAsyncJavaScript(#"""
-            window.__mdpressInlineUpdate(token, "", false, true);
             const page = document.getElementById("main-content");
             page.insertAdjacentHTML("beforeend", '<div data-mdpress-inline="diagram"><div class="mermaid-diagram">' +
                 '<svg width="240" height="120"><style>.n { fill: #eef; }</style><rect class="n" width="240" height="120"/></svg></div></div>');
@@ -462,7 +528,7 @@ struct ReaderInlineEditWorkflows {
             svg.scrollIntoView({ block: "center" });
             const bounds = svg.getBoundingClientRect();
             return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
-            """#, arguments: ["token": typedToken], in: nil, contentWorld: ReaderPositionBridge.world)
+            """#, arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
         guard let diagram = diagramPoint as? [Double], diagram.count == 2 else { fatalError("Missing diagram fixture") }
         let diagramRequests = inlineMessages.requests.count
         click(x: diagram[0], y: diagram[1])
@@ -509,11 +575,13 @@ struct ReaderInlineEditWorkflows {
         private(set) var finished: [String] = []
         private(set) var lastValue: String?
         private(set) var requests: [String] = []
+        private(set) var markers: [String] = []
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let data = message.body as? [String: Any] else { return }
             if let request = data["inlineRequest"] as? [String: Any], let token = request["token"] as? String {
                 requests.append(token)
+                markers.append(request["marker"] as? String ?? "")
             }
             guard let event = data["inlineEvent"] as? [String: Any],
                   event["action"] as? String == "done", let token = event["token"] as? String else { return }

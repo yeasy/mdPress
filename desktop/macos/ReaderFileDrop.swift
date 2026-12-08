@@ -63,12 +63,23 @@ final class FileDropWebView: WKWebView {
         super.keyDown(with: event)
     }
 
+    /// Cut and Paste over a selection reach the page as key equivalents.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, window?.firstResponder === self { lastKeyDown = event }
+        return super.performKeyEquivalent(with: event)
+    }
+
     /// Sends the last key again, once the page has moved focus to where it belongs.
     func replayLastKey(within seconds: TimeInterval = 2) {
         guard let event = lastKeyDown, ProcessInfo.processInfo.systemUptime - event.timestamp < seconds else { return }
         lastKeyDown = nil
         window?.makeFirstResponder(self)
-        keyDown(with: event)
+        guard event.modifierFlags.contains(.command) else { return keyDown(with: event) }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "x": NSApp.sendAction(#selector(NSText.cut(_:)), to: self, from: nil)
+        case "v": NSApp.sendAction(#selector(NSText.paste(_:)), to: self, from: nil)
+        default: break
+        }
     }
     private var dropOperation: NSDragOperation?
 

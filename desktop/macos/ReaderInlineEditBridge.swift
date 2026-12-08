@@ -258,12 +258,38 @@ enum ReaderInlineEditBridge {
             // mdPress loads Mermaid into this page itself before a diagram opens.
             window.__mdpressLoadMermaid = () => Promise.resolve();
 
-            window.__mdpressInlineChoose = (clickedBlock, node, edit, offset, position, replace = null) => {
+            // What a passage edited across blocks covers after its first
+            // block: each element wholly within it, a list item or list that
+            // ends with its last block included, so no empty bullet is left.
+            function spanned(first, last) {
+                let end = last;
+                while (end.parentElement && !end.parentElement.matches("#main-content") &&
+                       !end.parentElement.contains(first) && end.parentElement.lastElementChild === end) {
+                    end = end.parentElement;
+                }
+                const range = document.createRange();
+                range.setStartAfter(first);
+                range.setEndAfter(end);
+                const covered = [];
+                const visit = parent => {
+                    for (const child of parent.children) {
+                        const bounds = document.createRange();
+                        bounds.selectNode(child);
+                        if (range.compareBoundaryPoints(Range.START_TO_START, bounds) <= 0 &&
+                            range.compareBoundaryPoints(Range.END_TO_END, bounds) >= 0) covered.push(child);
+                        else if (range.intersectsNode(child)) visit(child);
+                    }
+                };
+                visit(range.commonAncestorContainer);
+                return covered;
+            }
+
+            window.__mdpressInlineChoose = (clickedBlock, node, edit, offset, position, replace = null, span = null) => {
                 if (!settings) return false;
                 if (editor) {
                     if (!isComposing(editor)) {
                         nextChoice = { token: editor.token, open: () =>
-                            window.__mdpressInlineChoose(clickedBlock, node, edit, offset, position, replace) };
+                            window.__mdpressInlineChoose(clickedBlock, node, edit, offset, position, replace, span) };
                         if (!editor.switching) {
                             editor.switching = true;
                             send("switch");
@@ -274,10 +300,11 @@ enum ReaderInlineEditBridge {
                 dismissNotice();
                 const block = node.parentElement?.closest("[data-mdpress-inline]");
                 const token = "edit-" + (++nextToken);
-                candidate = { token, block: block ?? clickedBlock, node, offset, edit, replace };
+                candidate = { token, block: block ?? clickedBlock, node, offset, edit, replace, span };
                 if (settings.sampleMessage) return showNotice(settings.sampleMessage);
-                if (!block || !block.contains(node)) return true;
-                post({ inlineRequest: { token, source: edit.source, marker: block.dataset.mdpressInline, typing: !!replace },
+                if (!block || !block.contains(node) || (span && !span.last.isConnected)) return true;
+                post({ inlineRequest: { token, source: edit.source, marker: span?.marker ?? block.dataset.mdpressInline,
+                                        typing: !!replace },
                        inlineFallback: edit }, position);
                 return true;
             };
@@ -316,7 +343,7 @@ enum ReaderInlineEditBridge {
                 if (settings?.sampleMessage || editor || candidate?.token !== token || !candidate.node.isConnected ||
                     !candidate.block.contains(candidate.node)) return false;
                 introduceStyle();
-                const { block, node, offset, replace } = candidate;
+                const { block, node, offset, replace, span } = candidate;
                 const rendered = document.createDocumentFragment();
                 const wrapper = document.createElement("span");
                 wrapper.className = "mdpress-inline-edit";
@@ -346,7 +373,7 @@ enum ReaderInlineEditBridge {
                     : Number.isInteger(caretHint) && caretHint >= 0 && caretHint <= value.length ? caretHint
                     : nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
                         ? nodeStart + offset : Math.min(offset, value.length);
-                const prose = block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !block.querySelector("img, svg, math");
+                const prose = !!span || block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !block.querySelector("img, svg, math");
                 const shouldFinish = focus => document.hasFocus() && editor === field && settings.autosave && !field.failed
                     && !wrapper.contains(focus) && !tools.contains(focus);
                 const keyDown = event => {
@@ -394,6 +421,8 @@ enum ReaderInlineEditBridge {
                     field.text = text;
                     field.value = () => text.value;
                 }
+                field.covered = span ? spanned(block, span.last) : [];
+                for (const element of field.covered) element.classList.add("mdpress-inline-hidden");
                 if (block.matches("table")) {
                     block.classList.add("mdpress-inline-hidden");
                     block.before(wrapper);
@@ -465,6 +494,7 @@ enum ReaderInlineEditBridge {
                     field.destroy?.();
                     field.wrapper.replaceWith(field.rendered);
                     field.block.classList.remove("mdpress-inline-hidden");
+                    for (const element of field.covered) element.classList.remove("mdpress-inline-hidden");
                 }
                 if (window.scrollY !== y) window.scrollTo({ top: y, behavior: "instant" });
                 next?.open();

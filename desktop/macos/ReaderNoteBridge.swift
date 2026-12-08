@@ -114,7 +114,11 @@ enum ReaderNoteBridge {
                     const style = document.createElement("style");
                     style.id = notesStyle;
                     style.textContent = "::highlight(mdpress-native-notes) { color: #211608; background-color: #ffdf85; }"
-                        + "mark[data-mdpress-native-note] { color: #211608; background-color: #ffdf85; }";
+                        + "mark[data-mdpress-native-note] { color: #211608; background-color: #ffdf85; }"
+                        // A paragraph clicked to read or select in shows no focus
+                        // ring, even once a key is pressed; one reached from the
+                        // keyboard still does.
+                        + "[data-mdpress-note-block]:focus:not([data-mdpress-keyboard-focus]) { outline: none; }";
                     document.head.append(style);
                 }
                 const paragraphs = noteBlocks().map((block, paragraph) => ({ block, paragraph, ...textIn(block) }));
@@ -193,20 +197,29 @@ enum ReaderNoteBridge {
                 if (first && !hasTabStop) first.tabIndex = 0;
             }
 
+            let keyboardFocus = false;
+            document.addEventListener("pointerdown", () => { keyboardFocus = false; }, true);
             document.addEventListener("focusin", event => {
                 if (!event.target.matches?.("[data-mdpress-note-block]")) return;
+                event.target.toggleAttribute("data-mdpress-keyboard-focus", keyboardFocus);
                 for (const block of document.querySelectorAll("[data-mdpress-note-block]")) {
                     block.tabIndex = block === event.target ? 0 : -1;
                 }
             });
             document.addEventListener("keydown", event => {
+                if (event.key === "Tab") keyboardFocus = true;
                 const active = event.target;
                 if (!active.matches?.("[data-mdpress-note-block]") || event.metaKey || event.ctrlKey || event.altKey) return;
                 const selection = window.getSelection();
                 if (!event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
                     const paragraphs = noteBlocks();
                     const next = paragraphs[paragraphs.indexOf(active) + (event.key === "ArrowDown" ? 1 : -1)];
-                    if (next) { event.preventDefault(); selection?.removeAllRanges(); next.focus(); }
+                    if (next) {
+                        event.preventDefault();
+                        selection?.removeAllRanges();
+                        keyboardFocus = true;
+                        next.focus();
+                    }
                     return;
                 }
                 if (!selection || !["ArrowLeft", "ArrowRight"].includes(event.key) || typeof selection.modify !== "function") return;
