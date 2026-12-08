@@ -125,6 +125,7 @@ struct FolderPDFReadingView: View {
     let url: URL
     let position: FolderPDFPosition?
     @ObservedObject var search: FolderPDFSearch
+    var jump: FolderPDFJump? = nil
     let onPositionChange: (FolderPDFPosition) -> Void
 
     var body: some View {
@@ -133,7 +134,7 @@ struct FolderPDFReadingView: View {
                 FolderPDFSearchBar(search: search).id(search.presentation)
                 Divider()
             }
-            FolderPDFReader(url: url, position: position, search: search, onPositionChange: onPositionChange)
+            FolderPDFReader(url: url, position: position, search: search, jump: jump, onPositionChange: onPositionChange)
         }
     }
 }

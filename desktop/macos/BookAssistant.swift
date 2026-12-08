@@ -62,6 +62,8 @@ final class BookAssistant: ObservableObject {
     @Published private(set) var configuration: AIConfiguration?
     /// Why questions can't be sent, such as no AI provider set up.
     @Published private(set) var setupIssue: String?
+    /// Non-nil when attached to a folder knowledge base rather than a built book site.
+    @Published private(set) var knowledgeMode: KnowledgeBaseMode?
     /// The books open in other tabs.
     @Published private(set) var otherBooks: [OpenBook] = []
     /// Whether questions search every open book rather than this one.
@@ -79,6 +81,9 @@ final class BookAssistant: ObservableObject {
     let bookID: UUID
     private(set) var bookTitle = ""
     private var directory: URL?
+    private var knowledgeIndex: KnowledgeIndex?
+    private var knowledgeGuide: KnowledgeCardGuide?
+    private var knowledgeVectors: KnowledgeVectorStore?
     private var indexes: [URL: (date: Date, value: BookPassageIndex)] = [:]
     private var merged: (key: [String], value: BookPassageIndex)?
     private var task: Task<Void, Never>?
@@ -92,8 +97,14 @@ final class BookAssistant: ObservableObject {
         self.history = history
     }
 
+    /// Whether the assistant is currently serving a folder knowledge base.
+    var isKnowledgeBase: Bool { knowledgeIndex != nil }
+
+    /// Whether the assistant is restricted to local full-text search without AI calls.
+    var isLocalSearchOnly: Bool { knowledgeIndex != nil && knowledgeMode == .searchOnly }
+
     /// Whether the next question searches every open book.
-    var asksOpenBooks: Bool { searchesOpenBooks && !otherBooks.isEmpty }
+    var asksOpenBooks: Bool { !isKnowledgeBase && searchesOpenBooks && !otherBooks.isEmpty }
 
     func refreshOpenBooks() {
         let books = listOpenBooks?() ?? []
@@ -103,7 +114,21 @@ final class BookAssistant: ObservableObject {
     /// Follows the book shown in the reader, which a rebuild may move.
     func attach(directory: URL?, title: String) {
         self.directory = directory
-        bookTitle = title
+        if !title.isEmpty { bookTitle = title }
+    }
+
+    /// Attaches a folder knowledge base's SQLite FTS5 index (and optional card guide / vector store) to the assistant.
+    func attachKnowledgeBase(index: KnowledgeIndex?, mode: KnowledgeBaseMode?,
+                             guide: KnowledgeCardGuide? = nil,
+                             vectors: KnowledgeVectorStore? = nil,
+                             title: String, folder: URL?) {
+        knowledgeIndex = index
+        knowledgeMode = mode
+        knowledgeGuide = guide
+        knowledgeVectors = vectors
+        if !title.isEmpty { bookTitle = title }
+        if let folder { keepConversations(for: folder) }
+        refreshConfiguration()
     }
 
     /// Reads a book's passages ahead of the first question, at low priority,
@@ -132,6 +157,10 @@ final class BookAssistant: ObservableObject {
         indexes = [:]
         merged = nil
         directory = nil
+        knowledgeIndex = nil
+        knowledgeGuide = nil
+        knowledgeVectors = nil
+        knowledgeMode = nil
         searchesOpenBooks = false
         historyFolder = nil
         conversations = []
@@ -231,6 +260,10 @@ final class BookAssistant: ObservableObject {
     }
 
     func refreshConfiguration() {
+        if isLocalSearchOnly {
+            if setupIssue != nil { setupIssue = nil }
+            return
+        }
         do {
             let configured = try AIConfiguration.configured()
             // Publishing only real changes keeps views that follow it from redrawing for nothing.
@@ -245,7 +278,55 @@ final class BookAssistant: ObservableObject {
 
     func ask(_ text: String, scope: Scope = .book, replacing earlier: UUID? = nil) {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !isBusy, let directory else { return }
+        guard !question.isEmpty, !isBusy else { return }
+
+        if let kbIndex = knowledgeIndex {
+            if isLocalSearchOnly {
+                if earlier == nil { draft = "" }
+                if let earlier { turns.removeAll { $0.id == earlier } }
+                let turn = Turn(question: question, scope: .book, state: .searching)
+                turns.append(turn)
+                activeTurn = turn.id
+                isBusy = true
+                task = Task { [weak self] in
+                    await self?.searchKnowledgeOnly(turn.id, question: question, index: kbIndex)
+                    guard let self, activeTurn == turn.id else { return }
+                    task = nil
+                    activeTurn = nil
+                    isBusy = false
+                    saveConversation()
+                }
+                return
+            }
+
+            refreshConfiguration()
+            guard let configuration else { return }
+            do {
+                try configuration.validateStoredCredentials()
+            } catch {
+                setupIssue = error.localizedDescription
+                return
+            }
+            if earlier == nil { draft = "" }
+            if let earlier { turns.removeAll { $0.id == earlier } }
+            let history = turns.filter { $0.state == .answered }.suffix(3).map { (question: $0.question, answer: $0.answer) }
+            let turn = Turn(question: question, scope: .book, state: .searching)
+            turns.append(turn)
+            activeTurn = turn.id
+            isBusy = true
+            task = Task { [weak self] in
+                await self?.answerFromKnowledgeBase(turn.id, question: question, history: history,
+                                                    index: kbIndex, configuration: configuration)
+                guard let self, activeTurn == turn.id else { return }
+                task = nil
+                activeTurn = nil
+                isBusy = false
+                saveConversation()
+            }
+            return
+        }
+
+        guard let directory else { return }
         refreshConfiguration()
         guard let configuration else { return }
         do {
@@ -323,6 +404,131 @@ final class BookAssistant: ObservableObject {
             $0.endedEarly = reason
             $0.canRetry = canRetry
             $0.state = .answered
+        }
+    }
+
+    private func searchKnowledgeOnly(_ id: UUID, question: String, index: KnowledgeIndex) async {
+        do {
+            let matches = try await Task.detached(priority: .userInitiated) {
+                try index.search(question, limit: 10)
+            }.value
+            try Task.checkCancellation()
+            guard !matches.isEmpty else {
+                update(id) { $0.state = .notFound }
+                return
+            }
+            let sources = matches.enumerated().map { Source(number: $0.offset + 1, match: $0.element) }
+            let lines = sources.map { source -> String in
+                let snippet = source.match.quote.isEmpty ? String(source.match.passage.text.prefix(80)) : source.match.quote
+                return "- **\(source.match.passage.location)**：\(snippet) [\(source.number)]"
+            }
+            let header = words("Found \(sources.count) matching passages (local search only):",
+                               "找到 \(sources.count) 条相关段落（只搜索模式，未发送到 AI）：")
+            update(id) {
+                $0.sources = sources
+                $0.cited = sources.map(\.number)
+                $0.answer = header + "\n\n" + lines.joined(separator: "\n")
+                $0.state = .answered
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            update(id) { $0.state = .failed(error.localizedDescription) }
+        }
+    }
+
+    private nonisolated static func twoStageKnowledgeSearch(_ queryText: String,
+                                                            index: KnowledgeIndex,
+                                                            guide: KnowledgeCardGuide?,
+                                                            vectorSourceIDs: [String] = []) throws -> [BookPassageIndex.Match] {
+        let global = try index.search(queryText, limit: 8)
+        let bm25Candidates = guide?.candidateSourceIDs(for: queryText, limit: 12) ?? []
+        let candidateIDs = KnowledgeHybridFusion.fuse(bm25IDs: bm25Candidates, vectorIDs: vectorSourceIDs, limit: 12)
+        guard !candidateIDs.isEmpty else { return global }
+        let scoped = try index.search(queryText, sourceIDs: candidateIDs, limit: 6)
+        var merged: [BookPassageIndex.Match] = []
+        var seen = Set<Int>()
+        for item in scoped + global where seen.insert(item.passage.id).inserted {
+            merged.append(item)
+            if merged.count == 8 { break }
+        }
+        return merged
+    }
+
+    private func answerFromKnowledgeBase(_ id: UUID, question: String,
+                                         history: [(question: String, answer: String)],
+                                         index: KnowledgeIndex, configuration: AIConfiguration) async {
+        let guide = knowledgeGuide
+        let vectors = knowledgeVectors
+        let embeddingRoute = KnowledgeEmbeddingRoute.resolve(for: configuration)
+
+        // Optional semantic vector lookup on source cards (silently skipped when provider has no /embeddings).
+        var vectorSourceIDs: [String] = []
+        if let vectors, let route = embeddingRoute {
+            if let embedded = try? await route.embed([question]), let qVec = embedded.first {
+                let hits = (try? await Task.detached(priority: .userInitiated) {
+                    try vectors.search(queryVector: qVec, kind: .card, model: route.model, limit: 12)
+                }.value) ?? []
+                vectorSourceIDs = hits.map(\.entityID)
+            }
+        }
+        let semanticIDs = vectorSourceIDs
+
+        do {
+            let (direct, coverage, dominantLanguage) = try await Task.detached(priority: .userInitiated) {
+                let hits = try Self.twoStageKnowledgeSearch(question, index: index, guide: guide, vectorSourceIDs: semanticIDs)
+                let cov = index.coverage(of: question, in: hits)
+                let lang = try index.dominantLanguage()
+                return (hits, cov, lang)
+            }.value
+            try Task.checkCancellation()
+
+            let languages = dominantLanguage.map { [$0] } ?? []
+            let foreign = !languages.isEmpty && languages.allSatisfy { TextLanguage.differs(question: question, from: $0) }
+            let matches: [BookPassageIndex.Match]
+            if foreign || !history.isEmpty || direct.count < 3 || coverage < 0.8 {
+                let terms = await searchTerms(for: question, history: history, languages: languages,
+                                              configuration: configuration)
+                try Task.checkCancellation()
+                if let terms, !terms.isEmpty {
+                    matches = try await Task.detached(priority: .userInitiated) {
+                        try Self.twoStageKnowledgeSearch(question + "\n" + terms, index: index, guide: guide, vectorSourceIDs: semanticIDs)
+                    }.value
+                } else {
+                    matches = direct
+                }
+            } else {
+                matches = direct
+            }
+            guard !matches.isEmpty else {
+                update(id) { $0.state = .notFound }
+                return
+            }
+            let sources = matches.enumerated().map { Source(number: $0.offset + 1, match: $0.element) }
+            update(id) {
+                $0.sources = sources
+                $0.state = .answering
+            }
+            let input = Self.input(question: question, scope: .book, bookTitle: bookTitle, history: history, sources: sources)
+            let stream = StreamedText { [weak self] text in self?.showPartial(text, of: id) }
+            let reply = try await configuration.generateText(instructions: Self.instructions, input: input, maxOutputTokens: 2048,
+                                                             onPartial: stream.receive)
+            try Task.checkCancellation()
+            let (answer, cited) = Self.citations(in: reply, count: sources.count)
+            update(id) {
+                $0.answer = answer
+                $0.cited = cited
+                $0.state = answer.isEmpty ? .failed(words("The answer came back empty. Try again.", "回答为空，请重试。")) : .answered
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            let current = turns.first { $0.id == id }
+            if current?.state == .answering, let written = current?.written, !written.isEmpty {
+                keepPartial(id, because: Self.message(for: error), canRetry: true)
+            } else {
+                update(id) { $0.state = .failed(Self.message(for: error)) }
+            }
         }
     }
 
@@ -683,12 +889,13 @@ private extension AnyTransition {
 /// The Book Assistant panel beside the reader.
 struct BookAssistantPanel: View {
     @ObservedObject var assistant: BookAssistant
-    let directory: URL
+    let directory: URL?
     let bookTitle: String
     /// The reader's position, to find the chapter being read.
     let currentPosition: () async -> ReadingPosition?
     let open: (BookPassageIndex.Match) -> Void
     let close: () -> Void
+    var saveAsNote: ((BookAssistant.Turn) -> String?)? = nil
 
     @State private var showsSettings = false
     @State private var showsHistory = false
@@ -751,7 +958,9 @@ struct BookAssistantPanel: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(words("Book Assistant", "读书助手"))
+            Text(assistant.isKnowledgeBase
+                 ? (assistant.isLocalSearchOnly ? words("Knowledge Search", "知识库搜索") : words("Knowledge Assistant", "知识库问答"))
+                 : words("Book Assistant", "读书助手"))
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
@@ -883,7 +1092,8 @@ struct BookAssistantPanel: View {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     ForEach(assistant.turns) { turn in
                         BookAssistantTurnView(turn: turn, isLast: turn.id == assistant.turns.last?.id,
-                                              open: open, retry: { assistant.retry(turn) })
+                                              open: open, retry: { assistant.retry(turn) },
+                                              saveAsNote: saveAsNote)
                             .id(turn.id)
                     }
                 }
@@ -909,12 +1119,15 @@ struct BookAssistantPanel: View {
                         .controlSize(.small)
                 }
             }
-            if !assistant.otherBooks.isEmpty {
+            if !assistant.isKnowledgeBase && !assistant.otherBooks.isEmpty {
                 scopePicker
             }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(assistant.asksOpenBooks ? words("Ask about the open books", "就打开的书提问")
-                          : words("Ask about this book", "就这本书提问"), text: $assistant.draft, axis: .vertical)
+                TextField(assistant.isKnowledgeBase
+                          ? (assistant.isLocalSearchOnly ? words("Search this knowledge base", "搜索这个知识库")
+                             : words("Ask about this knowledge base", "就这个知识库提问"))
+                          : (assistant.asksOpenBooks ? words("Ask about the open books", "就打开的书提问")
+                             : words("Ask about this book", "就这本书提问")), text: $assistant.draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .focused($inputFocused)
@@ -940,7 +1153,13 @@ struct BookAssistantPanel: View {
                 }
             }
             .buttonStyle(.borderless)
-            if let configuration = assistant.configuration {
+            if assistant.isLocalSearchOnly {
+                Text(words("Local full-text search only. Nothing is sent to AI.",
+                           "仅在本机全文检索，不会向任何 AI 发送内容。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let configuration = assistant.configuration {
                 Text(words("Your question and the passages it draws on are sent to \(configuration.providerTitle) · \(configuration.model).",
                            "你的问题及相关段落会发送给 \(configuration.providerTitle) · \(configuration.model)。"))
                     .font(.caption)
@@ -996,8 +1215,10 @@ private struct BookAssistantTurnView: View {
     let isLast: Bool
     let open: (BookPassageIndex.Match) -> Void
     let retry: () -> Void
+    var saveAsNote: ((BookAssistant.Turn) -> String?)? = nil
 
     @State private var copied = false
+    @State private var savedNotePath: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1136,20 +1357,38 @@ private struct BookAssistantTurnView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(BookAssistant.plainText(of: turn), forType: .string)
-            withAnimation(.easeOut(duration: 0.15)) { copied = true }
-            Task {
-                try? await Task.sleep(nanoseconds: 1_600_000_000)
-                withAnimation(.easeOut(duration: 0.2)) { copied = false }
+        HStack(spacing: 12) {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(BookAssistant.plainText(of: turn), forType: .string)
+                withAnimation(.easeOut(duration: 0.15)) { copied = true }
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_600_000_000)
+                    withAnimation(.easeOut(duration: 0.2)) { copied = false }
+                }
+            } label: {
+                Label(copied ? words("Copied", "已拷贝") : words("Copy", "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
             }
-        } label: {
-            Label(copied ? words("Copied", "已拷贝") : words("Copy", "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .foregroundStyle(.secondary)
+
+            if let saveAsNote, turn.state == .answered, !turn.answer.isEmpty {
+                Button {
+                    if let path = saveAsNote(turn) {
+                        withAnimation(.easeOut(duration: 0.15)) { savedNotePath = path }
+                    }
+                } label: {
+                    Label(savedNotePath != nil ? words("Saved as Note", "已存为笔记") : words("Save as Note", "存为笔记"),
+                          systemImage: savedNotePath != nil ? "checkmark.circle" : "note.text.badge.plus")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .foregroundStyle(savedNotePath != nil ? Color.accentColor : Color.secondary)
+                .disabled(savedNotePath != nil)
+                .help(savedNotePath ?? words("Save this answer into the folder as a Markdown note", "将此回答存为文件夹中的 Markdown 笔记"))
+            }
         }
-        .buttonStyle(.borderless)
-        .controlSize(.small)
-        .foregroundStyle(.secondary)
     }
 }
 

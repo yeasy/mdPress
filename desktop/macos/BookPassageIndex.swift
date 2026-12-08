@@ -28,18 +28,29 @@ struct BookPassageIndex: Sendable {
         let text: String
         /// The book it is from, when several books are searched together.
         var book: Book? = nil
+        /// 1-based page number when the passage comes from a paginated document such as a PDF.
+        var page: Int? = nil
+        /// Stable source identifier when the passage comes from a folder knowledge base.
+        var sourceID: String? = nil
 
         /// Where the passage is, such as "Installation › Homebrew", after
         /// the book's title when several books are searched together.
         var location: String {
             var parts = [chapterTitle]
-            if let heading, !heading.isEmpty, heading != chapterTitle { parts.append(heading) }
+            if let page, page > 0 {
+                parts.append(words("p. \(page)", "第 \(page) 页"))
+            } else if let heading, !heading.isEmpty, heading != chapterTitle {
+                parts.append(heading)
+            }
             if let book { parts.insert(book.title, at: 0) }
             return parts.joined(separator: " › ")
         }
 
         /// The section it belongs to, which several books can share a name for.
-        var section: String { "\(book?.id.uuidString ?? "")/\(chapter)#\(anchor ?? "")" }
+        var section: String {
+            if let page, page > 0 { return "\(book?.id.uuidString ?? "")/\(chapter)#page=\(page)" }
+            return "\(book?.id.uuidString ?? "")/\(chapter)#\(anchor ?? "")"
+        }
     }
 
     struct Match: Sendable {
@@ -316,7 +327,7 @@ struct BookPassageIndex: Sendable {
     /// The opening of the sentence sharing the most words with the query:
     /// short enough to sit in one paragraph of the page, which is where the
     /// reader can find it again.
-    private static func quote(in text: String, for words: Set<String>) -> String {
+    static func quote(in text: String, for words: Set<String>) -> String {
         let candidates = sentences(text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count >= 12 }
         let best = candidates.max { first, second in
             Set(terms(first)).intersection(words).count < Set(terms(second)).intersection(words).count
@@ -399,7 +410,7 @@ struct BookPassageIndex: Sendable {
     }
 
     /// Question words that say nothing about the subject.
-    private static let stopWords: Set<String> = [
+    static let stopWords: Set<String> = [
         "what", "which", "who", "whom", "whose", "when", "where", "why", "how", "doe", "does", "did", "do",
         "the", "this", "that", "these", "those", "there", "about", "into", "with", "from", "for", "and", "are",
         "was", "were", "is", "be", "can", "could", "should", "would", "will", "tell", "explain", "please",

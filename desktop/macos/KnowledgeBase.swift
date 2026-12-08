@@ -1,0 +1,611 @@
+import CryptoKit
+import Foundation
+import PDFKit
+
+/// Operating mode of a folder knowledge base (stored locally per Mac).
+enum KnowledgeBaseMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Local FTS5 index only; never sends content to any AI provider.
+    case searchOnly
+    /// Local index + on-demand Q&A using the chosen AI provider; no background compilation.
+    case ask
+    /// Local index + Q&A + background card compilation, concept/topic merging, and health checks.
+    case autoOrganize
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .searchOnly: words("Search only", "只搜索")
+        case .ask: words("Ask questions", "问答")
+        case .autoOrganize: words("Auto-organize", "自动整理")
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .searchOnly:
+            words("Build a local full-text index only. Nothing is sent to any AI service.",
+                  "只建立本机全文索引，不向任何 AI 服务发送内容。")
+        case .ask:
+            words("Index locally and send only matched passages to AI when you ask a question.",
+                  "本地建索引，只在提问时把命中的段落发给 AI。")
+        case .autoOrganize:
+            words("Automatically summarize sources, extract concepts and topics in the background.",
+                  "在后台自动生成资料卡、归并概念和主题。")
+        }
+    }
+}
+
+/// Supported source file formats for knowledge base ingestion.
+enum KnowledgeSourceKind: String, Codable, Hashable, Sendable {
+    case markdown
+    case text
+    case pdf
+    case docx
+    case rtf
+    case epub
+    case html
+    case unsupported
+
+    init(pathExtension ext: String) {
+        switch ext.lowercased() {
+        case "md", "markdown": self = .markdown
+        case "txt", "text": self = .text
+        case "pdf": self = .pdf
+        case "docx": self = .docx
+        case "rtf": self = .rtf
+        case "epub": self = .epub
+        case "html", "htm", "xhtml": self = .html
+        default: self = .unsupported
+        }
+    }
+
+    var isSupported: Bool { self != .unsupported }
+
+    /// Whether extracted Markdown is cached separately (original Markdown/TXT are read directly).
+    var storesExtractedText: Bool {
+        switch self {
+        case .pdf, .docx, .rtf, .epub, .html: true
+        case .markdown, .text, .unsupported: false
+        }
+    }
+}
+
+/// Per-folder knowledge base configuration persisted in Application Support.
+struct KnowledgeBaseRecord: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let identity: FolderIdentity
+    var mode: KnowledgeBaseMode
+    /// Raw value of `AIProvider` when overridden for this folder; nil uses global AI settings.
+    var providerOverride: String?
+    var modelOverride: String?
+    var dailyTokenLimit: Int?
+    var ocrOnlyOnACPower: Bool
+    let createdAt: Date
+
+    init(id: UUID = UUID(), identity: FolderIdentity, mode: KnowledgeBaseMode,
+         providerOverride: String? = nil, modelOverride: String? = nil,
+         dailyTokenLimit: Int? = nil, ocrOnlyOnACPower: Bool = true, createdAt: Date = Date()) {
+        self.id = id
+        self.identity = identity
+        self.mode = mode
+        self.providerOverride = providerOverride
+        self.modelOverride = modelOverride
+        self.dailyTokenLimit = dailyTokenLimit
+        self.ocrOnlyOnACPower = ocrOnlyOnACPower
+        self.createdAt = createdAt
+    }
+}
+
+/// Local registry and storage path layout for folder knowledge bases.
+struct KnowledgeBaseStore: Sendable {
+    private let baseDirectory: URL
+
+    init(baseDirectory: URL? = nil) {
+        if let baseDirectory {
+            self.baseDirectory = baseDirectory
+        } else {
+            let domain = Bundle.main.bundleIdentifier ?? "io.github.yeasy.mdpress.desktop"
+            self.baseDirectory = URL.applicationSupportDirectory
+                .appendingPathComponent(domain, isDirectory: true)
+                .appendingPathComponent("KnowledgeBases", isDirectory: true)
+        }
+    }
+
+    private var registry: ReaderCollectionFile<KnowledgeBaseRecord> {
+        ReaderCollectionFile(file: baseDirectory.appendingPathComponent("registry.json"), name: "registry.json")
+    }
+
+    func record(for folder: URL) throws -> KnowledgeBaseRecord? {
+        let identity = try readerFolderIdentity(folder)
+        return try registry.read().first { $0.identity.matches(identity) }
+    }
+
+    func allRecords() throws -> [KnowledgeBaseRecord] {
+        try registry.read()
+    }
+
+    @discardableResult
+    func enable(folder: URL, mode: KnowledgeBaseMode, providerOverride: String? = nil,
+                modelOverride: String? = nil, dailyTokenLimit: Int? = nil) throws -> KnowledgeBaseRecord {
+        let identity = try readerFolderIdentity(folder)
+        return try registry.update { records in
+            if let index = records.firstIndex(where: { $0.identity.matches(identity) }) {
+                records[index].mode = mode
+                records[index].providerOverride = providerOverride
+                records[index].modelOverride = modelOverride
+                records[index].dailyTokenLimit = dailyTokenLimit
+                return records[index]
+            }
+            let created = KnowledgeBaseRecord(
+                identity: identity,
+                mode: mode,
+                providerOverride: providerOverride,
+                modelOverride: modelOverride,
+                dailyTokenLimit: dailyTokenLimit
+            )
+            records.append(created)
+            return created
+        }
+    }
+
+    @discardableResult
+    func update(folder: URL, _ mutate: (inout KnowledgeBaseRecord) -> Void) throws -> KnowledgeBaseRecord? {
+        let identity = try readerFolderIdentity(folder)
+        return try registry.update { records in
+            guard let index = records.firstIndex(where: { $0.identity.matches(identity) }) else { return nil }
+            mutate(&records[index])
+            return records[index]
+        }
+    }
+
+    /// Disables the knowledge base for `folder`, deleting its local index/state cache
+    /// and optionally removing `<folder>/.mdpress/knowledge/`.
+    func disable(folder: URL, removeFolderArtifacts: Bool) throws {
+        let identity = try readerFolderIdentity(folder)
+        let removed: KnowledgeBaseRecord? = try registry.update { records in
+            guard let index = records.firstIndex(where: { $0.identity.matches(identity) }) else { return nil }
+            return records.remove(at: index)
+        }
+        if let removed {
+            try? FileManager.default.removeItem(at: localDirectory(for: removed.id))
+        }
+        if removeFolderArtifacts {
+            let artifacts = Self.artifactsDirectory(in: folder)
+            try? FileManager.default.removeItem(at: artifacts)
+        }
+    }
+
+    func localDirectory(for id: UUID) -> URL {
+        baseDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    func indexDatabaseURL(for id: UUID) -> URL {
+        localDirectory(for: id).appendingPathComponent("index.sqlite")
+    }
+
+    func stateFileURL(for id: UUID) -> URL {
+        localDirectory(for: id).appendingPathComponent("state.json")
+    }
+
+    func extractedCacheDirectory(for id: UUID) -> URL {
+        localDirectory(for: id).appendingPathComponent("extracted", isDirectory: true)
+    }
+
+    func budgetFileURL(for id: UUID) -> URL {
+        localDirectory(for: id).appendingPathComponent("token-budget.json")
+    }
+
+    func clusterStateURL(for id: UUID) -> URL {
+        localDirectory(for: id).appendingPathComponent("cluster-state.json")
+    }
+
+    func vectorsDatabaseURL(for id: UUID) -> URL {
+        localDirectory(for: id).appendingPathComponent("vectors.sqlite")
+    }
+
+    // MARK: - Folder-Resident Artifact Paths (.mdpress/knowledge/)
+
+    static func artifactsDirectory(in folder: URL) -> URL {
+        folder.appendingPathComponent(".mdpress", isDirectory: true)
+            .appendingPathComponent("knowledge", isDirectory: true)
+    }
+
+    static func hasExistingArtifacts(in folder: URL) -> Bool {
+        let dir = artifactsDirectory(in: folder)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        let sources = dir.appendingPathComponent("sources", isDirectory: true)
+        let text = dir.appendingPathComponent("text", isDirectory: true)
+        return FileManager.default.fileExists(atPath: sources.path) || FileManager.default.fileExists(atPath: text.path)
+    }
+
+    static func sourcesDirectory(in folder: URL) -> URL {
+        artifactsDirectory(in: folder).appendingPathComponent("sources", isDirectory: true)
+    }
+
+    static func extractedTextDirectory(in folder: URL) -> URL {
+        artifactsDirectory(in: folder).appendingPathComponent("text", isDirectory: true)
+    }
+}
+
+/// Exclusion rules: hidden/build directories, sensitive filenames, size/page caps, and `.mdpressignore`.
+struct KnowledgeIgnoreRules: Sendable {
+    static let defaultExcludedDirectories: Set<String> = FolderProjectSnapshot.excludedDirectories.union([
+        "build", "dist", "target", ".venv", "venv", "__pycache__"
+    ])
+
+    static let maxFileBytes: Int64 = 200 * 1024 * 1024
+    static let maxPDFPages = 2_000
+
+    private static let sensitiveExtensions: Set<String> = ["pem", "key", "p12", "pfx", "kdbx"]
+    private static let sensitiveNameSubstrings = ["secret", "credential", "password"]
+
+    struct Pattern: Sendable {
+        let negated: Bool
+        let directoryOnly: Bool
+        let anchored: Bool
+        let raw: String
+        private let regex: NSRegularExpression?
+
+        init?(line: String) {
+            var trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return nil }
+            var negated = false
+            if trimmed.hasPrefix("!") {
+                negated = true
+                trimmed.removeFirst()
+            }
+            guard !trimmed.isEmpty else { return nil }
+            var directoryOnly = false
+            if trimmed.hasSuffix("/") {
+                directoryOnly = true
+                while trimmed.hasSuffix("/") { trimmed.removeLast() }
+            }
+            guard !trimmed.isEmpty else { return nil }
+            let anchored = trimmed.contains("/")
+            if trimmed.hasPrefix("/") { trimmed.removeFirst() }
+            self.negated = negated
+            self.directoryOnly = directoryOnly
+            self.anchored = anchored
+            self.raw = trimmed
+            self.regex = Self.compileGlob(trimmed, anchored: anchored)
+        }
+
+        func matches(relativePath: String, isDirectory: Bool) -> Bool {
+            if directoryOnly && !isDirectory { return false }
+            guard let regex else { return false }
+            let target = anchored ? relativePath : (relativePath as NSString).lastPathComponent
+            let range = NSRange(target.startIndex..., in: target)
+            return regex.firstMatch(in: target, range: range) != nil
+        }
+
+        private static func compileGlob(_ glob: String, anchored: Bool) -> NSRegularExpression? {
+            var pattern = "^"
+            let chars = Array(glob)
+            var i = 0
+            while i < chars.count {
+                let c = chars[i]
+                if c == "*" {
+                    if i + 1 < chars.count && chars[i + 1] == "*" {
+                        if i + 2 < chars.count && chars[i + 2] == "/" {
+                            pattern += "(?:.*/)?"
+                            i += 3
+                        } else {
+                            pattern += ".*"
+                            i += 2
+                        }
+                    } else {
+                        pattern += "[^/]*"
+                        i += 1
+                    }
+                } else if c == "?" {
+                    pattern += "[^/]"
+                    i += 1
+                } else {
+                    pattern += NSRegularExpression.escapedPattern(for: String(c))
+                    i += 1
+                }
+            }
+            pattern += "$"
+            return try? NSRegularExpression(pattern: pattern)
+        }
+    }
+
+    let patterns: [Pattern]
+
+    init(patterns: [Pattern] = []) {
+        self.patterns = patterns
+    }
+
+    init(ignoreFileContent: String) {
+        self.patterns = ignoreFileContent.split(whereSeparator: \.isNewline)
+            .compactMap { Pattern(line: String($0)) }
+    }
+
+    static func load(in folder: URL) -> KnowledgeIgnoreRules {
+        let file = folder.appendingPathComponent(".mdpressignore")
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else {
+            return KnowledgeIgnoreRules()
+        }
+        return KnowledgeIgnoreRules(ignoreFileContent: text)
+    }
+
+    /// Returns whether a relative path is always excluded by built-in safety rules or `.mdpressignore`.
+    func isExcluded(relativePath: String, isDirectory: Bool) -> Bool {
+        let parts = relativePath.split(separator: "/").map(String.init)
+        guard let name = parts.last else { return true }
+        for (index, part) in parts.enumerated() {
+            if part.hasPrefix(".") { return true }
+            let isDirComponent = index < parts.count - 1 || isDirectory
+            if isDirComponent && Self.defaultExcludedDirectories.contains(part) {
+                return true
+            }
+        }
+        if !isDirectory && Self.isSensitiveFileName(name) {
+            return true
+        }
+        var ignored = false
+        for rule in patterns {
+            if rule.matches(relativePath: relativePath, isDirectory: isDirectory) {
+                ignored = !rule.negated
+            }
+        }
+        return ignored
+    }
+
+    /// Returns a `ProjectTreeMonitor.PathFilter` watching supported knowledge base files and folders.
+    func makeMonitorFilter() -> ProjectTreeMonitor.PathFilter {
+        let rules = self
+        return { relative, isDirectory in
+            if rules.isExcluded(relativePath: relative, isDirectory: isDirectory) { return false }
+            if isDirectory { return true }
+            let ext = (relative as NSString).pathExtension
+            return KnowledgeSourceKind(pathExtension: ext).isSupported
+        }
+    }
+
+    static func isSensitiveFileName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if lower == ".env" || lower.hasPrefix(".env.") { return true }
+        if lower.hasPrefix("id_rsa") || lower.hasPrefix("id_ed25519") { return true }
+        if lower.contains(".keychain") || lower.hasSuffix(".keychain") { return true }
+        let ext = (lower as NSString).pathExtension
+        if sensitiveExtensions.contains(ext) { return true }
+        for token in sensitiveNameSubstrings where lower.contains(token) {
+            return true
+        }
+        return false
+    }
+}
+
+/// Local mutable ingestion state for a knowledge base (never synced into the folder).
+struct KnowledgeLocalState: Codable, Equatable, Sendable {
+    struct Entry: Codable, Equatable, Sendable {
+        let sourceID: String
+        var paths: [String]
+        var contentHash: String
+        var kind: KnowledgeSourceKind
+        var status: Status
+        var errorMessage: String?
+        var pendingOCRPages: [Int]
+        var fileModificationDate: Date?
+        var fileSize: Int64?
+
+        enum Status: String, Codable, Sendable {
+            case ok
+            case partialOCR
+            case pendingDownload
+            case skippedLimit
+            case failed
+        }
+
+        var primaryPath: String? { paths.first }
+    }
+
+    var entries: [String: Entry] = [:] // keyed by sourceID
+    var pathToSourceID: [String: String] = [:]
+
+    mutating func resolveSourceID(forPath path: String, contentHash: String,
+                                  existingFrontmatterPaths: [String: String] = [:]) -> (sourceID: String, isDuplicate: Bool) {
+        // 1. Registered path wins (preserves ID across in-place edits).
+        if let existing = pathToSourceID[path] {
+            return (existing, false)
+        }
+        if let fromCard = existingFrontmatterPaths[path] {
+            pathToSourceID[path] = fromCard
+            return (fromCard, false)
+        }
+        // 2. Identical content hash already registered (dedup or rename).
+        if let match = entries.values.first(where: { $0.contentHash == contentHash }) {
+            var updated = match
+            if !updated.paths.contains(path) {
+                updated.paths = (updated.paths + [path]).sorted()
+            }
+            entries[match.sourceID] = updated
+            pathToSourceID[path] = match.sourceID
+            return (match.sourceID, true)
+        }
+        // 3. First-seen deterministic prefix of content_hash (12 hex chars; collision suffix -2, -3...).
+        let base = String(contentHash.prefix(12))
+        var candidate = base
+        var suffix = 2
+        while entries[candidate] != nil {
+            candidate = "\(base)-\(suffix)"
+            suffix += 1
+        }
+        pathToSourceID[path] = candidate
+        return (candidate, false)
+    }
+
+    mutating func record(_ entry: Entry) {
+        entries[entry.sourceID] = entry
+        for path in entry.paths {
+            pathToSourceID[path] = entry.sourceID
+        }
+    }
+
+    /// Removes a deleted path from its source. Returns `(sourceID, remainingPrimaryPath)` if affected.
+    mutating func removePath(_ path: String) -> (sourceID: String, remainingPrimaryPath: String?)? {
+        guard let sourceID = pathToSourceID.removeValue(forKey: path),
+              var entry = entries[sourceID] else { return nil }
+        entry.paths.removeAll { $0 == path }
+        if entry.paths.isEmpty {
+            entries.removeValue(forKey: sourceID)
+            return (sourceID, nil)
+        }
+        entries[sourceID] = entry
+        return (sourceID, entry.primaryPath)
+    }
+
+    static func load(from url: URL) -> KnowledgeLocalState {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(KnowledgeLocalState.self, from: data) else {
+            return KnowledgeLocalState()
+        }
+        return decoded
+    }
+
+    func save(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+}
+
+/// Folder preflight summary shown before enabling a knowledge base.
+struct KnowledgePreflight: Equatable, Sendable {
+    let supportedFiles: Int
+    let countsByKind: [KnowledgeSourceKind: Int]
+    let skippedSensitiveOrIgnored: Int
+    let skippedUnsupported: Int
+    let skippedOverLimit: Int
+    let pendingICloudDownloads: Int
+    let estimatedOCRPages: Int
+    let hasExistingArtifacts: Bool
+    let isGitRepository: Bool
+
+    static func scan(folder: URL, rules: KnowledgeIgnoreRules? = nil) throws -> KnowledgePreflight {
+        let root = folder.resolvingSymlinksInPath().standardizedFileURL
+        let rules = rules ?? KnowledgeIgnoreRules.load(in: root)
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [
+            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey,
+            .fileSizeKey, .ubiquitousItemDownloadingStatusKey
+        ]
+
+        var supported = 0
+        var byKind: [KnowledgeSourceKind: Int] = [:]
+        var skippedIgnored = 0
+        var skippedUnsupported = 0
+        var skippedOverLimit = 0
+        var pendingDownloads = 0
+        var ocrPages = 0
+
+        func walk(_ directory: URL, relativeParent: String) throws {
+            try Task.checkCancellation()
+            let children = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
+                                                        options: [])) ?? []
+            for url in children {
+                try Task.checkCancellation()
+                let name = url.lastPathComponent
+                let relative = relativeParent.isEmpty ? name : "\(relativeParent)/\(name)"
+                guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+                if values.isSymbolicLink == true { continue }
+                let isDir = values.isDirectory == true && values.isPackage != true
+                if values.isPackage == true { continue }
+
+                if rules.isExcluded(relativePath: relative, isDirectory: isDir) {
+                    if !isDir && !name.hasPrefix(".") { skippedIgnored += 1 }
+                    continue
+                }
+                if isDir {
+                    try walk(url, relativeParent: relative)
+                    continue
+                }
+                guard values.isRegularFile == true else { continue }
+
+                let kind = KnowledgeSourceKind(pathExtension: url.pathExtension)
+                guard kind.isSupported else {
+                    skippedUnsupported += 1
+                    continue
+                }
+
+                // Never trigger implicit iCloud downloads during preflight or ingestion.
+                if let dlStatus = values.ubiquitousItemDownloadingStatus, dlStatus == .notDownloaded {
+                    pendingDownloads += 1
+                    continue
+                }
+
+                let size = Int64(values.fileSize ?? 0)
+                if size > KnowledgeIgnoreRules.maxFileBytes {
+                    skippedOverLimit += 1
+                    continue
+                }
+
+                if kind == .pdf {
+                    if let doc = PDFDocument(url: url) {
+                        if doc.pageCount > KnowledgeIgnoreRules.maxPDFPages {
+                            skippedOverLimit += 1
+                            continue
+                        }
+                        if !doc.isLocked {
+                            ocrPages += countPagesNeedingOCR(in: doc)
+                        }
+                    }
+                }
+
+                supported += 1
+                byKind[kind, default: 0] += 1
+            }
+        }
+
+        try walk(root, relativeParent: "")
+        let isGit = fm.fileExists(atPath: root.appendingPathComponent(".git").path)
+        return KnowledgePreflight(
+            supportedFiles: supported,
+            countsByKind: byKind,
+            skippedSensitiveOrIgnored: skippedIgnored,
+            skippedUnsupported: skippedUnsupported,
+            skippedOverLimit: skippedOverLimit,
+            pendingICloudDownloads: pendingDownloads,
+            estimatedOCRPages: ocrPages,
+            hasExistingArtifacts: KnowledgeBaseStore.hasExistingArtifacts(in: root),
+            isGitRepository: isGit
+        )
+    }
+
+    private static func countPagesNeedingOCR(in document: PDFDocument) -> Int {
+        var count = 0
+        for index in 0..<document.pageCount {
+            autoreleasepool {
+                guard let page = document.page(at: index) else { return }
+                let text = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.count < 3 { count += 1 }
+            }
+        }
+        return count
+    }
+}
+
+/// Streaming SHA-256 helper so large files are hashed without loading fully into memory.
+enum KnowledgeHash {
+    static func sha256(of fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try autoreleasepool { try handle.read(upToCount: 256 * 1024) }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func sha256(of string: String) -> String {
+        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}

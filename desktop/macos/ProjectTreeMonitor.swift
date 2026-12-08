@@ -22,10 +22,13 @@ final class ProjectTreeMonitor {
         weak var monitor: ProjectTreeMonitor?
     }
 
+    typealias PathFilter = @Sendable (_ relativePath: String, _ isDirectory: Bool) -> Bool
+
     private(set) var root: URL?
     private var rootPrefixes: [String] = []
     private var stream: FSEventStreamRef?
     private var isKnown: (String) -> Bool = { _ in false }
+    private var pathFilter: PathFilter?
     private var onChange: ((Change) -> Void)?
     private var acknowledged: [String: ReaderSourceMonitor.Revision] = [:]
     private var pending: [String: FSEventStreamEventFlags] = [:]
@@ -43,10 +46,13 @@ final class ProjectTreeMonitor {
 
     /// Starts watching `root`, or stops when it is nil. `isKnown` says whether
     /// the folder listing the reader shows has an item at a relative path.
-    func setRoot(_ root: URL?, isKnown: @escaping (String) -> Bool = { _ in false },
+    /// `filter`, when given, replaces the default book-file filter.
+    func setRoot(_ root: URL?, filter: PathFilter? = nil,
+                 isKnown: @escaping (String) -> Bool = { _ in false },
                  onChange: @escaping (Change) -> Void = { _ in }) {
         let root = root?.standardizedFileURL
         self.isKnown = isKnown
+        self.pathFilter = filter
         self.onChange = onChange
         guard root != self.root else { return }
         stop()
@@ -146,7 +152,8 @@ final class ProjectTreeMonitor {
                                             kFSEventStreamEventFlagItemRenamed)
         for (relative, flags) in pending {
             let directory = flags & isDirectory != 0
-            guard Self.isWatched(relative, isDirectory: directory) else { continue }
+            let watched = pathFilter?(relative, directory) ?? Self.isWatched(relative, isDirectory: directory)
+            guard watched else { continue }
             // A folder's own attributes changing says nothing about the book.
             if directory && flags & moved == 0 { continue }
             let url = root.appendingPathComponent(relative)

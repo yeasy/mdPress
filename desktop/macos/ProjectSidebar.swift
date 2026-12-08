@@ -43,6 +43,8 @@ struct ProjectSidebar: View {
     var renameChapter: ((ReadingPosition, String) -> Void)? = nil
     /// New posts SUMMARY.md does not list yet, offered for adding.
     var outlineSync: OutlineSyncNotice? = nil
+    /// Optional footer banner for folder knowledge base status and actions.
+    var knowledgeBanner: AnyView? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,6 +63,10 @@ struct ProjectSidebar: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if showContents, !showsFiles, let outlineSync {
                 OutlineSyncNoticeView(notice: outlineSync)
+            }
+            if let knowledgeBanner {
+                Divider()
+                knowledgeBanner
             }
             if let name = bookTitle ?? files?.projectName {
                 footer(name)

@@ -124,7 +124,7 @@ enum PDFMarkdownImport {
     }
 
     /// Reads a page that has no text layer by recognizing the text in its image.
-    private static func recognizedLines(_ page: PDFPage, index: Int) throws -> [Line] {
+    static func recognizedLines(_ page: PDFPage, index: Int) throws -> [Line] {
         let bounds = page.bounds(for: .cropBox)
         guard bounds.width > 0, bounds.height > 0 else { return [] }
         // About 300 dpi, enough for small print, capped for very large pages.
@@ -209,7 +209,7 @@ enum PDFMarkdownImport {
         }
     }
 
-    private static func pageLines(_ page: PDFPage, index: Int) -> [Line] {
+    static func pageLines(_ page: PDFPage, index: Int) -> [Line] {
         let bounds = page.bounds(for: .cropBox)
         guard let selection = page.selection(for: bounds) else { return [] }
         var lines: [Line] = []
@@ -348,6 +348,37 @@ enum PDFMarkdownImport {
         case paragraph(String)
         case item(String)
         case code([String])
+    }
+
+    /// Renders layout lines as lightweight Markdown (headings, paragraphs, lists, code blocks).
+    static func markdown(lines: [Line], body: CGFloat) -> String {
+        let blocks = blocks(lines, body: body)
+        var out: [String] = []
+        var listBuffer: [String] = []
+        func flushList() {
+            if !listBuffer.isEmpty {
+                out.append(listBuffer.joined(separator: "\n"))
+                listBuffer.removeAll()
+            }
+        }
+        for block in blocks {
+            switch block {
+            case .heading(let level, let text):
+                flushList()
+                let hashes = String(repeating: "#", count: min(max(level, 1), 6))
+                out.append("\(hashes) \(text)")
+            case .paragraph(let text):
+                flushList()
+                out.append(text)
+            case .item(let text):
+                listBuffer.append("- \(text)")
+            case .code(let codeLines):
+                flushList()
+                out.append("```\n" + codeLines.joined(separator: "\n") + "\n```")
+            }
+        }
+        flushList()
+        return out.joined(separator: "\n\n")
     }
 
     static func html(title: String, lines: [Line], body: CGFloat, language: String? = nil) -> String {

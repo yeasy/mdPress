@@ -179,6 +179,8 @@ Common commands:
 	rootCmd.AddCommand(desktopShareSnapshotCmd)
 	rootCmd.AddCommand(desktopHeadingCmd)
 	rootCmd.AddCommand(desktopEPUBCmd)
+	rootCmd.AddCommand(desktopExtractCmd)
+	rootCmd.AddCommand(kbCmd)
 	rootCmd.AddCommand(serveCmd)
 	rootCmd.AddCommand(initCmd)
 	rootCmd.AddCommand(quickstartCmd)

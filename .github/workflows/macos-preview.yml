@@ -185,6 +185,23 @@ jobs:
             "$GITHUB_WORKSPACE/tests/macos/ProjectTreeMonitorTests.swift" -o "$RUNNER_TEMP/project-tree-monitor"
           "$RUNNER_TEMP/project-tree-monitor"
 
+      - name: Verify folder knowledge base index and ingestion
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,TextLanguage,BookPassageIndex,KnowledgeIndex}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/KnowledgeIndexTests.swift" -o "$RUNNER_TEMP/knowledge-index"
+          "$RUNNER_TEMP/knowledge-index"
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,TextLanguage,ReaderAppearance,FolderProject,FolderPDFSearch,FolderAuxiliaryReader,ReadingHistory,ReaderBookmarks,ReaderSourceMonitor,ProjectTreeMonitor,PDFMarkdownImport,BookPassageIndex,KnowledgeIndex,KnowledgeBase,KnowledgeIngest}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/KnowledgeIngestTests.swift" -o "$RUNNER_TEMP/knowledge-ingest"
+          "$RUNNER_TEMP/knowledge-ingest" "$RUNNER_TEMP/mdpress"
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,TextLanguage,ReaderAppearance,FolderProject,FolderPDFSearch,FolderAuxiliaryReader,ReadingHistory,ReaderBookmarks,ReaderSourceMonitor,ProjectTreeMonitor,PDFMarkdownImport,BookPassageIndex,BookWiki,BookWikiKeeper,BookQuiz,BookKnowledgeMap,KnowledgeSemantics,KnowledgeReview,KnowledgeIndex,KnowledgeBase,KnowledgeIngest,KnowledgeArtifacts,KnowledgeCompiler,KnowledgeMerge}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/KnowledgeCompilerTests.swift" -o "$RUNNER_TEMP/knowledge-compiler"
+          "$RUNNER_TEMP/knowledge-compiler"
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/"{InterfaceLanguage,TextLanguage,ReaderAppearance,FolderProject,FolderPDFSearch,FolderAuxiliaryReader,ReadingHistory,ReaderBookmarks,ReaderSourceMonitor,ProjectTreeMonitor,PDFMarkdownImport,BookPassageIndex,BookWiki,BookWikiKeeper,BookQuiz,BookKnowledgeMap,KnowledgeSemantics,KnowledgeReview,KnowledgeIndex,KnowledgeBase,KnowledgeIngest,KnowledgeArtifacts,KnowledgeCompiler,KnowledgeMerge,KnowledgeSemantic,KnowledgeHealth}.swift \
+            "$GITHUB_WORKSPACE/tests/macos/KnowledgeM3Tests.swift" -o "$RUNNER_TEMP/knowledge-m3"
+          "$RUNNER_TEMP/knowledge-m3"
+
       - name: Verify document statistics and backlinks
         timeout-minutes: 2
         run: |

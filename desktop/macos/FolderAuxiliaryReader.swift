@@ -8,14 +8,28 @@ struct FolderPDFPosition: Codable, Equatable, Sendable {
     let y: Double
 }
 
+/// One-shot navigation request to jump a PDF reader to a specific 0-based page and optional quote.
+struct FolderPDFJump: Equatable, Sendable {
+    let id: UUID
+    let page: Int
+    let quote: String?
+
+    init(id: UUID = UUID(), page: Int, quote: String? = nil) {
+        self.id = id
+        self.page = page
+        self.quote = quote
+    }
+}
+
 struct FolderPDFReader: NSViewRepresentable {
     let url: URL
     let position: FolderPDFPosition?
     let search: FolderPDFSearch
+    var jump: FolderPDFJump? = nil
     let onPositionChange: (FolderPDFPosition) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(position: position, search: search, onPositionChange: onPositionChange)
+        Coordinator(position: position, search: search, jump: jump, onPositionChange: onPositionChange)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -39,6 +53,9 @@ struct FolderPDFReader: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         context.coordinator.onPositionChange = onPositionChange
+        if let jump {
+            context.coordinator.applyJump(jump, in: view as? PDFView)
+        }
     }
 
     static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
@@ -51,13 +68,17 @@ struct FolderPDFReader: NSViewRepresentable {
         var onPositionChange: (FolderPDFPosition) -> Void
         private let startingPosition: FolderPDFPosition?
         private let search: FolderPDFSearch
+        private var pendingJump: FolderPDFJump?
+        private var lastJumpID: UUID?
         private weak var view: PDFView?
         private weak var clip: NSClipView?
         private var previousPosition: FolderPDFPosition?
 
-        init(position: FolderPDFPosition?, search: FolderPDFSearch, onPositionChange: @escaping (FolderPDFPosition) -> Void) {
+        init(position: FolderPDFPosition?, search: FolderPDFSearch, jump: FolderPDFJump? = nil,
+             onPositionChange: @escaping (FolderPDFPosition) -> Void) {
             startingPosition = position
             self.search = search
+            pendingJump = jump
             self.onPositionChange = onPositionChange
         }
 
@@ -74,15 +95,37 @@ struct FolderPDFReader: NSViewRepresentable {
                   let scroll = view.documentView?.enclosingScrollView else { return }
             let clip = scroll.contentView
             self.clip = clip
-            if let position = startingPosition, position.x.isFinite, position.y.isFinite,
-               let document = view.document, (0..<document.pageCount).contains(position.page),
-               let page = document.page(at: position.page) {
+            if let jump = pendingJump {
+                applyJump(jump, in: view)
+            } else if let position = startingPosition, position.x.isFinite, position.y.isFinite,
+                      let document = view.document, (0..<document.pageCount).contains(position.page),
+                      let page = document.page(at: position.page) {
                 view.go(to: PDFDestination(page: page, at: NSPoint(x: position.x, y: position.y)))
             }
             previousPosition = currentPosition()
             clip.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged(_:)),
                                                    name: NSView.boundsDidChangeNotification, object: clip)
+        }
+
+        func applyJump(_ jump: FolderPDFJump, in targetView: PDFView?) {
+            guard jump.id != lastJumpID else { return }
+            pendingJump = jump
+            guard let view = targetView ?? self.view, let document = view.document,
+                  (0..<document.pageCount).contains(jump.page),
+                  let page = document.page(at: jump.page) else { return }
+            lastJumpID = jump.id
+            pendingJump = nil
+            if let quote = jump.quote?.trimmingCharacters(in: .whitespacesAndNewlines), quote.count >= 4 {
+                let needle = String(quote.prefix(36))
+                let hits = document.findString(needle, withOptions: .caseInsensitive)
+                if let onPage = hits.first(where: { $0.pages.contains(page) }) {
+                    view.setCurrentSelection(onPage, animate: true)
+                    view.go(to: onPage)
+                    return
+                }
+            }
+            view.go(to: page)
         }
 
         private func currentPosition() -> FolderPDFPosition? {

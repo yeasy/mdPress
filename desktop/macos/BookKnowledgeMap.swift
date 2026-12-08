@@ -98,6 +98,10 @@ struct BookKnowledgeMap: Sendable {
         self.neighbors = neighbors
     }
 
+    static func projected(concepts: [Concept], edges: [Edge], isPartial: Bool = false) -> BookKnowledgeMap {
+        BookKnowledgeMap(concepts: concepts, edges: edges, isPartial: isPartial, analysisPassages: [])
+    }
+
     func addingSemanticRelations(_ relations: [KnowledgeSemanticRelation]) -> BookKnowledgeMap {
         guard !relations.isEmpty else { return self }
         let known = Set(concepts.map(\.id))

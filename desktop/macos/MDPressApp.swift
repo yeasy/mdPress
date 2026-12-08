@@ -439,6 +439,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var isFindingLinks = false
     let sectionRelations = SectionRelations()
     let bookWiki = BookWikiKeeper()
+    let knowledgeBase = KnowledgeBaseController()
+    private var knowledgeBaseChanges: AnyCancellable?
     lazy var bookQuiz: BookQuizKeeper = {
         let quiz = BookQuizKeeper()
         quiz.model = { [weak self] in self?.knowledgeModel() }
@@ -2572,15 +2574,20 @@ private final class Workspace: ObservableObject {
         folder.onMarkdownSaved = { [weak self] source, revision in
             guard let self else { return }
             acknowledgeSourceSave(source, revision: revision)
+            if let relative = folder.snapshot?.relativePath(of: source) {
+                knowledgeBase.applyChanges(ProjectTreeMonitor.Change(paths: [relative], structural: false))
+            }
             invalidateProjectBook()
             onSourceSaved?(source, revision)
         }
         folder.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
-        projectMonitor.setRoot(folder.root, isKnown: { [weak folder] in folder?.snapshot?.item(at: $0) != nil }) {
-            [weak self, weak folder] change in
+        knowledgeBaseChanges = knowledgeBase.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        knowledgeBase.onStateChanged = { [weak self, weak folder] in
             guard let self, let folder, self.folder === folder else { return }
-            projectChangedExternally(folder, change)
+            self.syncKnowledgeBaseBindings(for: folder)
         }
+        knowledgeBase.attach(folder: folder.root, executable: Self.engineURL)
+        syncKnowledgeBaseBindings(for: folder)
         folderChanges = folder.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folderReaderChanges = folder.reader.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         folder.start { [weak self, weak folder] snapshot in
@@ -3182,7 +3189,55 @@ private final class Workspace: ObservableObject {
         bookWiki.reset()
         bookQuiz.reset()
         bookAssistant.reset()
+        knowledgeBase.detach()
+        knowledgeBaseChanges = nil
         openReaderNoteStore = nil
+    }
+
+    private func syncKnowledgeBaseBindings(for folder: FolderSession) {
+        let kbFilter = knowledgeBase.monitorFilter()
+        let combinedFilter: ProjectTreeMonitor.PathFilter? = kbFilter.map { filter in
+            { @Sendable relative, isDirectory in
+                ProjectTreeMonitor.isWatched(relative, isDirectory: isDirectory) || filter(relative, isDirectory)
+            }
+        }
+        projectMonitor.setRoot(folder.root,
+                               filter: combinedFilter,
+                               isKnown: { [weak folder] in folder?.snapshot?.item(at: $0) != nil }) { [weak self, weak folder] change in
+            guard let self, let folder, self.folder === folder else { return }
+            projectChangedExternally(folder, change)
+        }
+        if knowledgeBase.isEnabled, let index = knowledgeBase.index, let mode = knowledgeBase.record?.mode {
+            bookAssistant.attachKnowledgeBase(index: index, mode: mode, guide: knowledgeBase.cardGuide,
+                                              vectors: knowledgeBase.vectorStore,
+                                              title: folder.root.lastPathComponent, folder: folder.root)
+        } else {
+            bookAssistant.attachKnowledgeBase(index: nil, mode: nil, guide: nil, vectors: nil, title: "", folder: nil)
+        }
+    }
+
+    /// Opens a citation matched by the folder knowledge base.
+    func openKnowledgePassage(_ match: BookPassageIndex.Match) {
+        guard let folder else { return }
+        knowledgeBase.showsKnowledgeHome = false
+        showsFileDocument = true
+        folder.openKnowledgeMatch(match)
+    }
+
+    /// Opens a persistent citation stored in a compiled source card or concept page.
+    func openKnowledgeCitation(_ citation: KnowledgeCitation) {
+        let passage = BookPassageIndex.Passage(
+            id: 0,
+            chapter: citation.path,
+            chapterTitle: (citation.path as NSString).lastPathComponent,
+            anchor: citation.anchor,
+            heading: nil,
+            text: citation.opening,
+            book: nil,
+            page: citation.page,
+            sourceID: citation.sourceID
+        )
+        openKnowledgePassage(BookPassageIndex.Match(passage: passage, quote: citation.opening))
     }
 
     /// Brings the book up to date after its files changed outside mdPress:
@@ -3194,12 +3249,16 @@ private final class Workspace: ObservableObject {
             return
         }
         guard !isApplyingProjectChanges else { return }
+        knowledgeBase.applyChanges(change)
         var paths = change.paths
         if let watchedSource, let file = folder.snapshot?.relativePath(of: watchedSource) { paths.remove(file) }
         guard change.structural || !paths.isEmpty else { return }
         if change.structural { folder.rescan() }
-        invalidateProjectBook()
-        refreshInlinePreview()
+        let affectsBook = change.structural || paths.contains { ProjectTreeMonitor.isWatched($0, isDirectory: false) }
+        if affectsBook {
+            invalidateProjectBook()
+            refreshInlinePreview()
+        }
     }
 
     private func rememberReadingSourceFile() {
@@ -4251,7 +4310,10 @@ private struct ReaderWindowLayout<Document: View>: View {
                               bookTitle: contents?.title, bookSubtitle: contents?.subtitle, bookAuthor: contents?.author,
                               openChapter: workspace.openSidebarChapter, switchBook: switchBook,
                               keepChapter: { [pageTabs = workspace.pageTabs] in pageTabs.keep($0) },
-                              renameChapter: renameChapter, outlineSync: outlineSync)
+                              renameChapter: renameChapter, outlineSync: outlineSync,
+                              knowledgeBanner: workspace.folder != nil
+                                ? AnyView(KnowledgeSidebarBanner(controller: workspace.knowledgeBase))
+                                : nil)
     }
 
     private var outlineSync: OutlineSyncNotice? {
@@ -4685,10 +4747,36 @@ private struct WorkspaceView: View {
             .id(revision)
         } else if let book = workspace.epub {
             EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
+        } else if workspace.knowledgeBase.showsKnowledgeHome, workspace.knowledgeBase.isEnabled, let folder = workspace.folder {
+            HStack(spacing: 0) {
+                KnowledgeHomeView(controller: workspace.knowledgeBase,
+                                  openCitation: workspace.openKnowledgeCitation,
+                                  close: { workspace.knowledgeBase.showsKnowledgeHome = false })
+                if workspace.knowledgeBase.showsAssistant {
+                    Divider()
+                    BookAssistantPanel(assistant: workspace.bookAssistant, directory: nil,
+                                       bookTitle: folder.root.lastPathComponent,
+                                       currentPosition: { nil },
+                                       open: workspace.openKnowledgePassage,
+                                       close: { workspace.knowledgeBase.showsAssistant = false },
+                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote)
+                }
+            }
         } else if workspace.showsFileDocument, let folder = workspace.folder {
-            FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
-                                outlinePreferences: outline, pathBar: pathBar)
-                .id(folder.root)
+            HStack(spacing: 0) {
+                FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
+                                    outlinePreferences: outline, pathBar: pathBar)
+                    .id(folder.root)
+                if workspace.knowledgeBase.showsAssistant, workspace.knowledgeBase.isEnabled {
+                    Divider()
+                    BookAssistantPanel(assistant: workspace.bookAssistant, directory: nil,
+                                       bookTitle: folder.root.lastPathComponent,
+                                       currentPosition: { nil },
+                                       open: workspace.openKnowledgePassage,
+                                       close: { workspace.knowledgeBase.showsAssistant = false },
+                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote)
+                }
+            }
         } else if let preview = workspace.preview {
             readingWorkspace(preview)
         } else {
@@ -4760,12 +4848,16 @@ private struct WorkspaceView: View {
                     BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
                                     remove: workspace.removeBookmark)
                         .disabled(!workspace.canUseBookmarks)
-                } else if workspace.showsBookAssistant {
+                } else if workspace.showsBookAssistant || (workspace.knowledgeBase.showsAssistant && workspace.knowledgeBase.isEnabled) {
                     Divider()
                     BookAssistantPanel(assistant: workspace.bookAssistant, directory: preview,
                                        bookTitle: workspace.bookContents?.title ?? workspace.manuscriptName,
                                        currentPosition: { await workspace.readerActions.captureBookmarkPosition() },
-                                       open: workspace.openBookPassage, close: workspace.toggleBookAssistant)
+                                       open: workspace.knowledgeBase.isEnabled ? workspace.openKnowledgePassage : workspace.openBookPassage,
+                                       close: {
+                                           if workspace.showsBookAssistant { workspace.toggleBookAssistant() }
+                                           workspace.knowledgeBase.showsAssistant = false
+                                       })
                 } else if workspace.showsSectionRelations {
                     Divider()
                     AIModelReader(assistant: workspace.bookAssistant) { model in

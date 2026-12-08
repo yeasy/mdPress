@@ -1,0 +1,80 @@
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/yeasy/mdpress/internal/kb"
+)
+
+func TestKBSubcommandsJSON(t *testing.T) {
+	root := t.TempDir()
+	sourcesDir := filepath.Join(root, ".mdpress", "knowledge", "sources")
+	conceptsDir := filepath.Join(root, ".mdpress", "knowledge", "concepts")
+	if err := os.MkdirAll(sourcesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(conceptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	card := "---\nid: \"c1\"\npaths: [\"a.md\"]\ntitle: \"Attention Notes\"\ntype: \"论文\"\ntags: [\"Transformer\"]\nextraction: \"ok\"\n---\n\n- Self-attention mechanism [1](../../a.md#top)\n"
+	concept := "---\nslug: \"transformer-123456\"\nname: \"Transformer\"\nsources: [\"c1\"]\n---\n\n- **Attention Notes**: Core model [1.1](../../a.md#top)\n"
+	if err := os.WriteFile(filepath.Join(sourcesDir, "c1.md"), []byte(card), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conceptsDir, "transformer-123456.md"), []byte(concept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		rootCmd.SetOut(&out)
+		rootCmd.SetErr(&out)
+		rootCmd.SetArgs(args)
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatalf("mdpress %v failed: %v\noutput: %s", args, err, out.String())
+		}
+		return out.String()
+	}
+
+	// Reset persistent flags after test.
+	defer func() {
+		kbJSONFlag = false
+		kbSearchLimit = 8
+		kbSourcesLimit = 0
+		kbFullFlag = false
+		kbTagFlag = ""
+		kbTypeFlag = ""
+		kbSinceFlag = ""
+		kbUntilFlag = ""
+	}()
+
+	searchOut := run("kb", "search", root, "Transformer", "--json", "--limit", "4")
+	var hits []kb.SearchResult
+	if err := json.Unmarshal([]byte(searchOut), &hits); err != nil || len(hits) == 0 {
+		t.Fatalf("unexpected kb search json: err=%v out=%s", err, searchOut)
+	}
+
+	conceptOut := run("kb", "concept", root, "Transformer", "--json")
+	var page kb.ConceptPage
+	if err := json.Unmarshal([]byte(conceptOut), &page); err != nil || page.Name != "Transformer" {
+		t.Fatalf("unexpected kb concept json: err=%v out=%s", err, conceptOut)
+	}
+
+	sourcesOut := run("kb", "sources", root, "--tag", "Transformer", "--json")
+	var cards []kb.SourceCard
+	if err := json.Unmarshal([]byte(sourcesOut), &cards); err != nil || len(cards) != 1 {
+		t.Fatalf("unexpected kb sources json: err=%v out=%s", err, sourcesOut)
+	}
+
+	statusOut := run("kb", "status", root, "--json")
+	var status kb.StatusReport
+	if err := json.Unmarshal([]byte(statusOut), &status); err != nil || status.SourceCards != 1 || status.Concepts != 1 {
+		t.Fatalf("unexpected kb status json: err=%v out=%s", err, statusOut)
+	}
+}

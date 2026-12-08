@@ -50,6 +50,8 @@ final class FolderSession: ObservableObject {
     /// The open file is gone from disk: moved, renamed or deleted outside mdPress.
     @Published private(set) var diskVersionMissing = false
     @Published private(set) var searchRequest: FolderSearchRequest?
+    /// One-shot PDF page/quote navigation triggered by a knowledge base citation.
+    @Published private(set) var pdfJump: FolderPDFJump?
     /// The open Markdown file as edited. Not @Published: typing changes it many
     /// times a second, and the whole window observes this session through
     /// Workspace, so every keystroke re-evaluated every view in it. Assigning a
@@ -226,6 +228,36 @@ final class FolderSession: ObservableObject {
     func openLink(_ path: String, fragment: String?) {
         guard let item = snapshot?.item(at: path), item.kind == .markdown else { return }
         openFile(item, heading: fragment)
+    }
+
+    /// Opens a passage matched by the folder knowledge base, jumping to the matching PDF page or Markdown heading.
+    func openKnowledgeMatch(_ match: BookPassageIndex.Match) {
+        let path = match.passage.chapter
+        if let item = snapshot?.item(at: path) {
+            switch item.kind {
+            case .pdf:
+                let pageIndex = max(0, (match.passage.page ?? 1) - 1)
+                pdfJump = FolderPDFJump(page: pageIndex, quote: match.quote)
+                if selected?.id != item.id {
+                    openFile(item)
+                }
+            case .markdown:
+                openFile(item, heading: match.passage.anchor)
+            case .text, .table:
+                openFile(item)
+            case .other:
+                if let url = snapshot?.fileURL(for: path) {
+                    NSWorkspace.shared.open(url)
+                }
+            case .folder:
+                break
+            }
+            return
+        }
+        let url = root.appendingPathComponent(path)
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func openInDefaultApp() {
