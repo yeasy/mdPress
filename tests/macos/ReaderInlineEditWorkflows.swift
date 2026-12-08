@@ -92,6 +92,7 @@ struct ReaderInlineEditWorkflows {
         } catch ReaderInlineEditSession.Issue.existingDraft { }
         try verifySharedSource(in: directory.appendingPathComponent("shared-project"), storage: storage)
         try await verifyInlineLayout(in: directory.appendingPathComponent("margin-project"))
+        try await verifyTableEditing()
         print("Reader inline edit workflows passed")
     }
 
@@ -178,6 +179,61 @@ struct ReaderInlineEditWorkflows {
         try left.save(overwriting: left.comparedDiskRevision!)
         try left.close(keepingDraft: false)
         try require(String(contentsOf: file, encoding: .utf8) == "Left draft", "write the confirmed draft to the original")
+    }
+
+    /// A table opens as its source in the table's place and keeps that place
+    /// once saved, so the page doesn't jump on either side of an edit.
+    @MainActor
+    private static func verifyTableEditing() async throws {
+        let configuration = WKWebViewConfiguration()
+        let inlineMessages = InlineMessages()
+        configuration.userContentController.add(inlineMessages, contentWorld: ReaderPositionBridge.world,
+                                                name: ReaderPositionBridge.messageName)
+        configuration.userContentController.addUserScript(ReaderInlineEditBridge.script)
+        configuration.userContentController.addUserScript(ReaderPositionBridge.script)
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: configuration)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        window.setFrameOrigin(NSPoint(x: -2000, y: -2000))
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        view.loadHTMLString("""
+            <main id="main-content" style="width: 440px; margin: 0 auto; font: 16px/1.6 Georgia, serif">
+            <article hidden data-reader-source="chapter.md" data-reader-chapter="chapter.md"></article>
+            <table data-mdpress-inline="t"><thead><tr><th>Name</th><th>Value</th></tr></thead>
+            <tbody><tr><td>alpha</td><td>1</td></tr><tr><td>beta</td><td>2</td></tr>
+            <tr><td>gamma</td><td>3</td></tr><tr><td>delta</td><td>4</td></tr></tbody></table>
+            <p id="following">The next paragraph stays in place.</p></main>
+            """, baseURL: nil)
+        for _ in 0..<120 {
+            if !view.isLoading && view.url != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let result: Any? = try await view.callAsyncJavaScript(#"""
+            const table = document.querySelector("table");
+            const following = document.querySelector("#following");
+            const originalTop = following.getBoundingClientRect().top;
+            const markdown = "| Name | Value |\n| --- | --- |\n| alpha | 1 |\n| beta | 2 |\n| gamma | 3 |\n| delta | 4 |";
+            window.__mdpressCapturePosition = () => ({});
+            window.__mdpressConfigureInline(labels);
+            const cell = table.querySelector("td");
+            window.__mdpressInlineChoose(table, cell.firstChild, {source: "chapter.md"}, 0, null);
+            if (!window.__mdpressOpenInline("edit-1", markdown)) return "table not editable";
+            const text = document.querySelector("textarea.mdpress-inline-table");
+            if (!text) return "missing table source";
+            if (getComputedStyle(text).whiteSpace !== "pre") return "table rows wrap";
+            if (following.getBoundingClientRect().top < originalTop - 1) return "opening moved the page up";
+            const editingTop = following.getBoundingClientRect().top;
+            text.value = markdown.replace("alpha", "alpha one");
+            window.__mdpressInlineUpdate("edit-1", "", false, true, false, false, false, true);
+            if (!text.isConnected || !text.readOnly) return "saved table source left the page";
+            if (following.getBoundingClientRect().top !== editingTop) return "saving moved the page";
+            return "ok";
+            """#, arguments: ["labels": ReaderInlineEditBridge.labels], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(result as? String == "ok", "table editing: \(result ?? "nil")")
     }
 
     @MainActor

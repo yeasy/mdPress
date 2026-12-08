@@ -112,6 +112,7 @@ enum ReaderInlineEditBridge {
                         field-sizing: content;
                     }
                     .mdpress-inline-raw { font-family: ui-monospace, monospace; }
+                    .mdpress-inline-table { white-space: pre; overflow-x: auto; }
                     .mdpress-inline-edit .cm-editor,
                     .mdpress-inline-edit .cm-scroller,
                     .mdpress-inline-edit .cm-content {
@@ -444,6 +445,12 @@ enum ReaderInlineEditBridge {
                 field.covered = span ? spanned(block, span.last) : [];
                 for (const element of field.covered) element.classList.add("mdpress-inline-hidden");
                 if (block.matches("table")) {
+                    // The source takes the table's place at no less than its
+                    // height, one row to a line, so nothing below it moves.
+                    if (!live) {
+                        field.text.classList.add("mdpress-inline-table");
+                        field.text.style.minHeight = `${block.getBoundingClientRect().height}px`;
+                    }
                     block.classList.add("mdpress-inline-hidden");
                     block.before(wrapper);
                 } else {
@@ -510,6 +517,11 @@ enum ReaderInlineEditBridge {
                 // rendered again; the old rendering would flash the old text.
                 if (saved && field.settle && field.value() !== field.original && field.value().trim()) {
                     field.settle();
+                } else if (saved && field.block.matches("table") && field.value() !== field.original && field.value().trim()) {
+                    // A saved table keeps its source on screen, at the same
+                    // height, until the page is rendered again: hiding it would
+                    // close the gap and open it again a moment later.
+                    field.text.readOnly = true;
                 } else if (saved && field.value() !== field.original) {
                     // A passage saved empty leaves no blank line behind, nor
                     // a bullet or quote with nothing in it.
