@@ -248,6 +248,8 @@ Recommended approach:
 - Run commands in the real docs subdirectory, for example `mdpress serve ./docs`.
 - Or provide an explicit `book.yaml` or `SUMMARY.md`.
 
+<a id="kb"></a>
+
 ## Folder Knowledge Base (`mdpress kb`)
 
 Query Markdown knowledge artifacts compiled by mdPress for Mac in `<folder>/.mdpress/knowledge/` from any platform (read-only, no AI calls):

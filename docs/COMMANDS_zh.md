@@ -245,6 +245,8 @@ mdPress 在构建多章节书籍时自动使用多个 CPU 核心：
 - 在文档子目录下执行命令，例如 `mdpress serve ./docs`
 - 或者为目标目录显式编写 `book.yaml` / `SUMMARY.md`
 
+<a id="kb"></a>
+
 ## 文件夹知识库（`mdpress kb`）
 
 跨平台只读查询由 mdPress for Mac 写入 `<folder>/.mdpress/knowledge/` 的 Markdown 知识产物（不调用 AI）：
