@@ -529,6 +529,32 @@ enum KnowledgeEngineExtractor {
 
 enum KnowledgeTextMetadata {
     /// Extracts a display title from YAML frontmatter `title:`, first `# Heading`, or filename stem.
+    /// Returns true if Markdown frontmatter marks this file as an AI-generated Q&A note
+    /// (`source: ai-answer` or `generated_by: mdpress-assistant`), which stays searchable
+    /// in FTS5 but must never be compiled into source cards or cited as primary evidence.
+    static func isAIAnswerNote(_ markdown: String) -> Bool {
+        let lines = markdown.components(separatedBy: .newlines)
+        guard let first = lines.first,
+              first.trimmingCharacters(in: .whitespaces) == "---" else {
+            return false
+        }
+        for idx in 1..<min(lines.count, 40) {
+            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." { break }
+            guard let colon = trimmed.firstIndex(of: ":") else { continue }
+            let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let rawValue = trimmed[trimmed.index(after: colon)...]
+                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                .lowercased()
+            if (key == "source" && rawValue == "ai-answer")
+                || (key == "generated_by" && rawValue == "mdpress-assistant") {
+                return true
+            }
+        }
+        return false
+    }
+
     static func title(in markdown: String, fallbackPath: String) -> String {
         let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
         var bodyStart = 0
@@ -1010,12 +1036,15 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                     }
 
                     let status: KnowledgeLocalState.Entry.Status = ocrPages.isEmpty ? .ok : .partialOCR
+                    let recordKind = (item.file.kind == .markdown && KnowledgeTextMetadata.isAIAnswerNote(markdown))
+                        ? "ai-answer"
+                        : item.file.kind.rawValue
                     let record = KnowledgeIndex.SourceRecord(
                         id: item.sourceID,
                         path: item.file.relativePath,
                         title: title,
                         contentHash: item.hash,
-                        kind: item.file.kind.rawValue,
+                        kind: recordKind,
                         status: status.rawValue,
                         language: language
                     )

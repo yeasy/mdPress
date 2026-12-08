@@ -152,8 +152,9 @@ enum KnowledgeHealthChecker {
         let cardByID = Dictionary(uniqueKeysWithValues: snapshot.cards.map { ($0.id, $0) })
 
         // 1. Stale sources: indexed source whose contentHash doesn't match compiled card (or not compiled yet).
+        // AI-generated answer notes (kind == "ai-answer") are intentionally searchable-only, never compiled.
         var stale: [KnowledgeHealthReport.StaleSource] = []
-        for src in allSources where src.status == "ok" || src.status == "partialOCR" {
+        for src in allSources where (src.status == "ok" || src.status == "partialOCR") && src.kind != "ai-answer" {
             let expectedFP = KnowledgeCompileRequest.fingerprint(contentHash: src.contentHash)
             if cardByID[src.id]?.fingerprint != expectedFP {
                 stale.append(.init(sourceID: src.id, path: src.path, title: src.title))
@@ -186,11 +187,34 @@ enum KnowledgeHealthChecker {
         }
         let nearDuplicates = KnowledgeSimHash.findNearDuplicates(simItems, maxDistance: 3)
 
+        // 4. Merge persisted conflicts from concept pages with any in-memory contradictions.
+        var mergedContradictions: [KnowledgeContradiction] = []
+        var seenConflictIDs = Set<String>()
+        for concept in snapshot.concepts {
+            for conflict in concept.conflicts where seenConflictIDs.insert(conflict.id).inserted {
+                mergedContradictions.append(KnowledgeContradiction(
+                    id: conflict.id,
+                    conceptSlug: concept.slug,
+                    conceptName: concept.name,
+                    firstSourceID: conflict.firstSourceID,
+                    firstSourceTitle: conflict.firstSourceTitle,
+                    firstCitation: conflict.firstCitation,
+                    secondSourceID: conflict.secondSourceID,
+                    secondSourceTitle: conflict.secondSourceTitle,
+                    secondCitation: conflict.secondCitation,
+                    explanation: conflict.explanation
+                ))
+            }
+        }
+        for conflict in existingContradictions where seenConflictIDs.insert(conflict.id).inserted {
+            mergedContradictions.append(conflict)
+        }
+
         return KnowledgeHealthReport(
             nearDuplicates: nearDuplicates,
             isolatedSources: isolated,
             staleSources: stale,
-            contradictions: existingContradictions,
+            contradictions: mergedContradictions,
             attentionEntries: attentionEntries
         )
     }
@@ -298,6 +322,7 @@ enum KnowledgeAnswerSaver {
 
         var lines = ["---"]
         lines.append("title: \"\(escapeYAML(question))\"")
+        lines.append("source: \"ai-answer\"")
         lines.append("generated_by: \"mdpress-assistant\"")
         lines.append("created: \"\(iso.string(from: now))\"")
         let yamlSources = sourcePaths.map { "\"\(escapeYAML($0))\"" }.joined(separator: ", ")

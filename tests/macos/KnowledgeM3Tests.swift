@@ -71,6 +71,8 @@ struct KnowledgeM3Tests {
         try idx.upsert(source: .init(id: "s1", path: "a.md", title: "Note A", contentHash: "hashA", kind: "markdown"), text: base)
         try idx.upsert(source: .init(id: "s2", path: "b.md", title: "Note B", contentHash: "hashB", kind: "markdown"), text: nearCopy)
         try idx.upsert(source: .init(id: "s3", path: "c.md", title: "Note C", contentHash: "hashC", kind: "markdown"), text: unrelated)
+        try idx.upsert(source: .init(id: "s-ai", path: "Answer Notes/q.md", title: "AI Q&A", contentHash: "hashAI", kind: "ai-answer"),
+                       text: "Saved AI answer that must remain searchable without appearing as stale/uncompiled.")
 
         let cite1 = KnowledgeCitation(sourceID: "s1", path: "a.md", anchor: nil, page: nil, opening: "在本地优先")
         let cite3 = KnowledgeCitation(sourceID: "s3", path: "c.md", anchor: nil, page: nil, opening: "Distributed Raft")
@@ -90,11 +92,20 @@ struct KnowledgeM3Tests {
             concepts: [KnowledgeCardConcept(name: "Raft", aliases: [], note: KnowledgeStatement(text: "Consensus.", citations: [cite3]))],
             relations: []
         )
-        let snap = KnowledgeMerge.merge(cards: [card1, card3], overrides: KnowledgeOverrideSet())
+        var snap = KnowledgeMerge.merge(cards: [card1, card3], overrides: KnowledgeOverrideSet())
+        if !snap.concepts.isEmpty {
+            snap.concepts[0].conflicts = [KnowledgeConceptPage.Conflict(
+                id: "c::s1::s3", firstSourceID: "s1", firstSourceTitle: "Note A", firstSourceDate: nil, firstCitation: cite1,
+                secondSourceID: "s3", secondSourceTitle: "Note C", secondSourceDate: nil, secondCitation: cite3,
+                explanation: "Persisted conflict surfaces in Needs Attention."
+            )]
+        }
         let report = KnowledgeHealthChecker.runLocalChecks(index: idx, snapshot: snap, attentionEntries: [])
         precondition(report.nearDuplicates.count == 1, "Expected 1 near-duplicate pair (s1, s2), got \(report.nearDuplicates)")
-        precondition(report.staleSources.map(\.sourceID) == ["s2"], "Expected s2 stale/uncompiled, got \(report.staleSources)")
+        precondition(report.staleSources.map(\.sourceID) == ["s2"], "Expected only s2 stale (ai-answer skipped), got \(report.staleSources)")
         precondition(report.isolatedSources.count == 2, "s1 and s3 share no concepts so both are isolated")
+        precondition(report.contradictions.count == 1 && report.contradictions[0].id == "c::s1::s3",
+                     "Persisted concept conflicts must surface in health report")
     }
 
     private static func testOnDemandContradictionDetection() async throws {
@@ -142,6 +153,7 @@ struct KnowledgeM3Tests {
         )
         precondition(relative.hasPrefix("Answer Notes/") && relative.hasSuffix(".md"), "Unexpected note path: \(relative)")
         let content = try String(contentsOf: folder.appendingPathComponent(relative), encoding: .utf8)
+        precondition(content.contains("source: \"ai-answer\""), "Missing source: ai-answer marker in frontmatter")
         precondition(content.contains("generated_by: \"mdpress-assistant\""), "Missing AI-generated marker in frontmatter")
         precondition(content.contains("../papers/attention.pdf#page=3"), "Missing relative PDF page link: \(content)")
     }

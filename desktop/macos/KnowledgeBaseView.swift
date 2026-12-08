@@ -369,15 +369,18 @@ final class KnowledgeBaseController: ObservableObject {
         }
     }
 
-    /// Runs on-demand AI contradiction detection for one concept page (>= 2 sources).
+    /// Runs on-demand AI contradiction detection for one concept page (>= 2 sources),
+    /// persisting detected conflicts directly into the concept page and Needs Attention.
     func checkContradictions(for concept: KnowledgeConceptPage) {
-        guard !isCheckingContradictions, concept.sourceIDs.count >= 2 else { return }
+        guard let artifacts, !isCheckingContradictions, concept.sourceIDs.count >= 2 else { return }
         guard let configuration = resolveAIConfiguration() else {
             issue = words("Connect an AI provider in Settings to check for contradictions.",
                           "请先在设置中连接 AI 服务商，再检查疑似矛盾。")
             return
         }
         isCheckingContradictions = true
+        let cards = snapshot.cards
+        let dateBySourceID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0.date) })
         Task { [weak self] in
             defer { self?.isCheckingContradictions = false }
             do {
@@ -385,9 +388,30 @@ final class KnowledgeBaseController: ObservableObject {
                     try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
                 }
                 guard let self else { return }
+                let persistedConflicts = found.map { item in
+                    KnowledgeConceptPage.Conflict(
+                        id: item.id,
+                        firstSourceID: item.firstSourceID,
+                        firstSourceTitle: item.firstSourceTitle,
+                        firstSourceDate: dateBySourceID[item.firstSourceID] ?? nil,
+                        firstCitation: item.firstCitation,
+                        secondSourceID: item.secondSourceID,
+                        secondSourceTitle: item.secondSourceTitle,
+                        secondSourceDate: dateBySourceID[item.secondSourceID] ?? nil,
+                        secondCitation: item.secondCitation,
+                        explanation: item.explanation
+                    )
+                }
+                var updated = concept
+                updated.conflicts = persistedConflicts
+                updated.overviewFingerprint = KnowledgeMerge.overviewFingerprint(sourceIDs: concept.sourceIDs, cards: cards)
+                updated.updated = Date()
+                try await Task.detached(priority: .utility) {
+                    try artifacts.saveConceptPage(updated)
+                }.value
                 self.detectedContradictions.removeAll { $0.conceptSlug == concept.slug }
                 self.detectedContradictions.append(contentsOf: found)
-                self.healthReport.contradictions = self.detectedContradictions
+                self.refreshMergedSnapshot()
             } catch {
                 self?.issue = error.localizedDescription
             }

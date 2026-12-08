@@ -234,13 +234,16 @@ struct KnowledgeCompilerTests {
         let index = try KnowledgeIndex(databaseURL: localDir.appendingPathComponent("index.sqlite"))
         let artifacts = KnowledgeArtifactStore(folder: folder, deviceID: "mac-1")
 
-        // Index 2 sources in SQLite.
+        // Index 2 regular sources + 1 AI-generated answer note in SQLite.
         let s1 = KnowledgeIndex.SourceRecord(id: "src111111111", path: "papers/attention.pdf", title: "Attention Paper",
                                              contentHash: "hash1111", kind: "pdf", language: "en")
         let s2 = KnowledgeIndex.SourceRecord(id: "src222222222", path: "notes/raft.md", title: "Raft Consensus",
                                              contentHash: "hash2222", kind: "markdown", language: "en")
+        let aiNote = KnowledgeIndex.SourceRecord(id: "src333333333", path: "Answer Notes/2026-q.md", title: "Saved AI Answer",
+                                                 contentHash: "hash3333", kind: "ai-answer", language: "en")
         try index.upsert(source: s1, text: "<!-- page 3 -->\nScaled Dot-Product Attention powers the Transformer architecture.\n")
         try index.upsert(source: s2, text: "# Raft\n\nRaft achieves distributed consensus via leader election and log replication.\n")
+        try index.upsert(source: aiNote, text: "# Saved AI Answer\n\nThis AI answer is searchable but must never be compiled as evidence.\n")
 
         // Simulate Mac 2 already having synced a compiled card for src1 with matching fingerprint!
         let syncedCite = KnowledgeCitation(sourceID: s1.id, path: s1.path, anchor: nil, page: 3, opening: "Scaled Dot-Product")
@@ -297,21 +300,40 @@ struct KnowledgeCompilerTests {
         let initialTopicIDs = Set(snap1.topics.map(\.id))
 
         // Re-merge with same data must keep identical topic IDs (deterministic stability)
-        // and preserve concept overviews whose overviewFingerprint matches.
+        // and preserve concept overviews + conflicts whose overviewFingerprint matches.
         if var raftConcept = snap1.concepts.first(where: { $0.name == "Raft" }) {
             raftConcept.overview = "Raft is a consensus protocol built around leader election."
+            raftConcept.conflicts = [KnowledgeConceptPage.Conflict(
+                id: "raft::s1::s2",
+                firstSourceID: s1.id, firstSourceTitle: s1.title, firstSourceDate: "2017", firstCitation: syncedCite,
+                secondSourceID: s2.id, secondSourceTitle: s2.title, secondSourceDate: "2024-01-10",
+                secondCitation: KnowledgeCitation(sourceID: s2.id, path: s2.path, anchor: nil, page: nil, opening: "Raft"),
+                explanation: "Sample documented disagreement on timeout defaults."
+            )]
             raftConcept.overviewFingerprint = KnowledgeMerge.overviewFingerprint(sourceIDs: raftConcept.sourceIDs, cards: snap1.cards)
             try artifacts.saveConceptPage(raftConcept)
         }
         let snap2 = try KnowledgeMerge.runAndPersist(artifacts: artifacts, index: index, clusterStateURL: clusterURL)
         precondition(Set(snap2.topics.map(\.id)) == initialTopicIDs, "Topic IDs must remain stable across merges")
-        precondition(snap2.concepts.first(where: { $0.name == "Raft" })?.overview == "Raft is a consensus protocol built around leader election.",
+        let raftAfter = snap2.concepts.first(where: { $0.name == "Raft" })
+        precondition(raftAfter?.overview == "Raft is a consensus protocol built around leader election.",
                      "Concept overview with matching overviewFingerprint must survive merge")
+        precondition(raftAfter?.conflicts.count == 1, "Persisted concept conflicts must survive merge")
+        let raftConceptMD = try String(contentsOf: artifacts.conceptPageURL(for: raftAfter!.slug), encoding: .utf8)
+        precondition(raftConceptMD.contains("description:") && raftConceptMD.contains("## Key Points") && raftConceptMD.contains("## Conflicts"),
+                     "Concept page should render description frontmatter, Key Points, and inline Conflicts: \(raftConceptMD)")
+        let skillMD = try String(contentsOf: artifacts.skillURL, encoding: .utf8)
+        precondition(skillMD.contains("name: \"mdpress-knowledge-base\"") && skillMD.contains("description:"),
+                     "SKILL.md must include agent skill frontmatter")
+        let indexMD = try String(contentsOf: artifacts.indexURL, encoding: .utf8)
+        precondition(indexMD.contains("## Start Here") && indexMD.contains("## Flagged Conflicts") && indexMD.contains("Raft"),
+                     "_index.md should contain Start Here, hubs, and Flagged Conflicts: \(indexMD)")
         let overviewMD = try String(contentsOf: artifacts.overviewURL, encoding: .utf8)
         precondition(overviewMD.contains("## Core Concepts (Hubs)") && overviewMD.contains("Raft"),
                      "OVERVIEW.md should list core hub concepts: \(overviewMD)")
         let raftCardMD = try String(contentsOf: artifacts.sourceCardURL(for: s2.id), encoding: .utf8)
-        precondition(raftCardMD.contains("`[INFERRED]`"), "Source card relations should carry confidence provenance tag")
+        precondition(raftCardMD.contains("`[INFERRED]`") && raftCardMD.contains("description:"),
+                     "Source card relations should carry confidence provenance tag and description frontmatter")
 
         // Verify two-stage retrieval guide finds src2 for consensus query.
         let guide = KnowledgeCardGuide(snapshot: snap2)

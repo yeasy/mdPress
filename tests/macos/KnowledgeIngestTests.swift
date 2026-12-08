@@ -71,6 +71,11 @@ struct KnowledgeIngestTests {
         let (id3, dup3) = state.resolveSourceID(forPath: "c/other.md", contentHash: hCollision)
         precondition(id3 == "abcdef012345-2" && !dup3, "Expected collision suffix -2, got \(id3)")
 
+        // Verify AI answer note frontmatter detection.
+        precondition(KnowledgeTextMetadata.isAIAnswerNote("---\ntitle: \"Q\"\nsource: \"ai-answer\"\n---\n# Q\n"))
+        precondition(KnowledgeTextMetadata.isAIAnswerNote("---\ngenerated_by: mdpress-assistant\n---\n# Q\n"))
+        precondition(!KnowledgeTextMetadata.isAIAnswerNote("---\ntitle: \"Regular Note\"\n---\n# Body\n"))
+
         // Deleting primary path falls back to secondary path.
         let removed = state.removePath("a/copy.md")
         precondition(removed?.sourceID == id1 && removed?.remainingPrimaryPath == "b/note.md")

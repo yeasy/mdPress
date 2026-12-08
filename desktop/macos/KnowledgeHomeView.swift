@@ -382,6 +382,36 @@ struct KnowledgeHomeView: View {
                     .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
                 }
 
+                if !concept.conflicts.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Color.orange)
+                            Text(words("Conflicts Across Sources", "资料冲突（未自动裁决）"))
+                                .font(.callout.weight(.semibold))
+                        }
+                        ForEach(concept.conflicts) { conflict in
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(conflict.explanation)
+                                    .font(.callout)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                HStack(spacing: 8) {
+                                    let d1 = conflict.firstSourceDate.map { " (\($0))" } ?? ""
+                                    let d2 = conflict.secondSourceDate.map { " (\($0))" } ?? ""
+                                    Button("\(conflict.firstSourceTitle)\(d1)") { openCitation(conflict.firstCitation) }
+                                        .controlSize(.small)
+                                    Text("vs").font(.caption).foregroundStyle(.secondary)
+                                    Button("\(conflict.secondSourceTitle)\(d2)") { openCitation(conflict.secondCitation) }
+                                        .controlSize(.small)
+                                }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+
                 Text(words("Statements Across Sources", "各资料的说法"))
                     .font(.headline)
 
@@ -390,6 +420,11 @@ struct KnowledgeHomeView: View {
                         HStack {
                             Text(entry.sourceTitle)
                                 .font(.callout.weight(.medium))
+                            if let date = entry.sourceDate, !date.isEmpty {
+                                Text(date)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer()
                             if let cite = entry.statement.citations.first {
                                 citationButton(cite)

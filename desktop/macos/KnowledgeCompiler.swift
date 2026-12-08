@@ -615,7 +615,7 @@ final class KnowledgeCompiler: ObservableObject {
             let sources = (try? idx.allSources()) ?? []
             var pending = 0
             var totalTokens = 0
-            for src in sources where src.status == "ok" || src.status == "partialOCR" {
+            for src in sources where (src.status == "ok" || src.status == "partialOCR") && src.kind != "ai-answer" {
                 let expectedFP = KnowledgeCompileRequest.fingerprint(contentHash: src.contentHash)
                 if let existing = store.loadSourceCard(sourceID: src.id), existing.fingerprint == expectedFP {
                     continue
@@ -652,7 +652,7 @@ final class KnowledgeCompiler: ObservableObject {
 
             let allSources = await Task.detached(priority: .utility) {
                 ((try? idx.allSources()) ?? [])
-                    .filter { $0.status == "ok" || $0.status == "partialOCR" }
+                    .filter { ($0.status == "ok" || $0.status == "partialOCR") && $0.kind != "ai-answer" }
                     .sorted { $0.indexedAt > $1.indexedAt } // newest first (§5.5)
             }.value
 
