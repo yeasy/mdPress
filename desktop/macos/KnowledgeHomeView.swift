@@ -1242,7 +1242,10 @@ struct KnowledgeGraphView: View {
             let docs = map.concepts.filter { $0.id.hasPrefix("doc:") }
             let innerR: CGFloat = max(130, min(260, CGFloat(concepts.count) * 14))
             let outerR: CGFloat = innerR + (docs.isEmpty ? 0 : max(125, min(190, CGFloat(docs.count) * 9)))
-            let cx = outerR + 170
+            // Pills are much wider than tall: stretch the ring sideways so neighbors near
+            // the top and bottom don't sit on top of each other.
+            let widen: CGFloat = 1.6
+            let cx = outerR * widen + 170
             let cy = outerR + 130
 
             var conceptAngle: [String: Double] = [:]
@@ -1257,7 +1260,7 @@ struct KnowledgeGraphView: View {
                     let angle = (2 * .pi * Double(idx) / Double(max(1, concepts.count))) - .pi / 2
                     conceptAngle[concept.id] = angle
                     positions[concept.id] = CGPoint(
-                        x: cx + cos(angle) * innerR,
+                        x: cx + cos(angle) * innerR * widen,
                         y: cy + sin(angle) * innerR * 0.84
                     )
                 }
@@ -1272,7 +1275,7 @@ struct KnowledgeGraphView: View {
             for (idx, doc) in sortedDocs.enumerated() {
                 let angle = (2 * .pi * Double(idx) / Double(max(1, sortedDocs.count))) - .pi / 2
                 positions[doc.id] = CGPoint(
-                    x: cx + cos(angle) * outerR,
+                    x: cx + cos(angle) * outerR * widen,
                     y: cy + sin(angle) * outerR * 0.84
                 )
             }
