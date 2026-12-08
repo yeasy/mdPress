@@ -270,7 +270,7 @@ struct ReaderPageTabBar: View {
                 .contextMenu {
                     Button(words("New Markdown Draft", "新建 Markdown 草稿"), action: newFile)
                 }
-                .help(words("Double-click for a new Markdown draft; choose where to keep it when you save", "双击新建 Markdown 草稿，保存时再选择位置"))
+                .help(words("Double-click for a new Markdown file in a tab of its own", "双击在新标签页中新建 Markdown 文件"))
                 .accessibilityElement()
                 .accessibilityLabel(words("New Markdown Draft", "新建 Markdown 草稿"))
                 .accessibilityAddTraits(.isButton)

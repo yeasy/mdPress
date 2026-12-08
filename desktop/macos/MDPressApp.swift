@@ -2837,6 +2837,23 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    /// Opens a new untitled Markdown file in a tab beside the open one, as
+    /// double-clicking an editor's tab bar does. Outside a project folder the
+    /// draft opens in a window tab of its own, to be saved where you choose.
+    func newDraftTab() {
+        guard let folder, !isUsingSample else {
+            openDraftInTab?()
+            return
+        }
+        guard canSwitchProjectViews else { return }
+        Task { [self] in
+            guard await saveCurrentPosition(), self.folder === folder else { return }
+            folder.createUntitledMarkdown { [weak self] item in
+                self?.openWorkspaceFile(item, editing: true, sourceMode: true)
+            }
+        }
+    }
+
     func showProjectBook() {
         guard canShowProjectBook else { return }
         leaveProjectHome()
@@ -4312,7 +4329,7 @@ private struct WorkspaceView: View {
         VStack(spacing: 0) {
             if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
                 ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage,
-                                 newFile: { workspace.openDraftInTab?() },
+                                 newFile: workspace.newDraftTab,
                                  closeLast: closeLastPage, graph: graphTab)
                 // An open Markdown file puts its editor controls on the path
                 // bar, so the path bar is drawn there instead.

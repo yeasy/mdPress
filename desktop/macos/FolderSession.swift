@@ -256,7 +256,7 @@ final class FolderSession: ObservableObject {
     }
 
     func createMarkdown(onCreate: @escaping (FolderProjectItem) -> Void) {
-        guard let snapshot, !isOpeningBook else { return }
+        guard snapshot != nil, !isOpeningBook else { return }
         let panel = NSSavePanel()
         panel.title = words("New Markdown File", "新建 Markdown 文件")
         panel.prompt = words("Create", "创建")
@@ -265,7 +265,26 @@ final class FolderSession: ObservableObject {
         panel.directoryURL = newFileDirectory
         panel.canCreateDirectories = false
         guard panel.runModal() == .OK, let destination = panel.url, !isOpeningBook else { return }
+        create(at: destination, onCreate: onCreate)
+    }
 
+    /// Creates an empty Markdown file beside the open file, named like
+    /// "Untitled 2.md" so it never replaces one, without asking where.
+    func createUntitledMarkdown(onCreate: @escaping (FolderProjectItem) -> Void) {
+        guard !isOpeningBook else { return }
+        let directory = newFileDirectory
+        let base = UntitledMarkdown.title
+        var number = 1
+        var destination = directory.appendingPathComponent(base + ".md")
+        while FileManager.default.fileExists(atPath: destination.path) {
+            number += 1
+            destination = directory.appendingPathComponent("\(base) \(number).md")
+        }
+        create(at: destination, onCreate: onCreate)
+    }
+
+    private func create(at destination: URL, onCreate: @escaping (FolderProjectItem) -> Void) {
+        guard let snapshot else { return }
         let directory = destination.deletingLastPathComponent().standardizedFileURL.pathComponents
         let project = root.pathComponents
         let subfolder = directory.dropFirst(project.count).joined(separator: "/")
