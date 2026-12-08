@@ -63,6 +63,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
     @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
+    @AppStorage(MarkdownDraft.vimModePreference) private var usesVim = false
     var typography = ReaderTypographyPreferences()
     @Environment(\.colorScheme) private var colorScheme
 
@@ -125,6 +126,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var pendingFind: NSTextFinder.Action?
         private var appliedMode: Bool?
         private var appliedLineNumbers: Bool?
+        private var appliedVim: Bool?
         private var appliedAppearance: Appearance?
         private var appliedTypography: ReaderTypography?
         private var appliedSearch: UUID?
@@ -160,6 +162,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         func detach() {
             view = nil
             cancelImageTasks()
+            VimInputSource.shared.release(self)
             guard let actions, actions.editor === self else { return }
             actions.editor = nil
             Task { [weak actions] in
@@ -320,6 +323,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 updateDocument(text, from: body)
                 if !composing, isCurrent { options.onSave() }
             case "selection": updateSelection(body)
+            case "vimMode":
+                let mode = body["mode"] as? String
+                VimInputSource.shared.update(self, commands: body["focused"] as? Bool == true &&
+                                             (mode == "normal" || mode == "visual"))
             case "link":
                 if let target = body["target"] as? String { options.onLink(target) }
             case "scroll":
@@ -457,7 +464,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             started = true
             let appearance = options.editorAppearance
             var arguments: [String: Any] = [
-                "sourceMode": options.sourceMode, "lineNumbers": options.showsLineNumbers,
+                "sourceMode": options.sourceMode, "lineNumbers": options.showsLineNumbers, "vim": options.usesVim,
                 "appearance": appearance.scheme, "accent": appearance.accent,
                 "outline": options.outlineDocumentID != nil,
                 "label": words("Markdown editor", "Markdown 编辑器"),
@@ -469,6 +476,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             if let initialCaret = options.initialCaret { arguments["caret"] = initialCaret }
             appliedMode = options.sourceMode
             appliedLineNumbers = options.showsLineNumbers
+            appliedVim = options.usesVim
             appliedAppearance = appearance
             appliedSearch = options.search?.id
             view.callAsyncJavaScript("""
@@ -506,6 +514,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             if options.showsLineNumbers != appliedLineNumbers {
                 appliedLineNumbers = options.showsLineNumbers
                 perform("window.mdpressEditor.setLineNumbers(enabled)", arguments: ["enabled": options.showsLineNumbers])
+            }
+            if options.usesVim != appliedVim {
+                appliedVim = options.usesVim
+                perform("window.mdpressEditor.setVim(enabled)", arguments: ["enabled": options.usesVim])
             }
             let appearance = options.editorAppearance
             if appearance != appliedAppearance {
@@ -559,6 +571,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             guard isCurrent else { return }
             failed = true
             cancelImageTasks()
+            VimInputSource.shared.release(self)
             actions?.update(hasSelection: false, isComposing: false)
             if composing { options.onCompositionChange(false) }
             options.onLoadError()

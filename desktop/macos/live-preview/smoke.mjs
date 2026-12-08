@@ -116,6 +116,7 @@ async function testWebKit() {
     await testPassageClicks(browser);
     await testLineEndClicks(browser);
     await testMermaid(browser);
+    await testVim(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
@@ -215,6 +216,23 @@ async function testIME() {
     assert.equal(text.replace("中", ""), "**标题**\n\n正文");
     assert.ok(text.includes("中"));
     console.log("Chromium IME composition and commit checks passed.");
+
+    // In Vim's Insert mode an input method composes as usual: the pinyin
+    // letters are not commands, and only Escape afterwards leaves the mode.
+    const vimPage = await startPage(imeBrowser, "第一行\n第二行", { vim: true });
+    vimPage.setDefaultTimeout(5000);
+    await vimPage.evaluate(() => mdpressEditor.focus());
+    await vimPage.keyboard.press("A");
+    const vimTools = await vimPage.context().newCDPSession(vimPage);
+    await vimTools.send("Input.imeSetComposition", { text: "dd", selectionStart: 2, selectionEnd: 2 });
+    await vimTools.send("Input.insertText", { text: "的" });
+    await vimPage.waitForFunction(() => !mdpressEditor.snapshot().composing &&
+      mdpressEditor.snapshot().text === "第一行的\n第二行");
+    assert.equal((await vimPage.evaluate(() => events.findLast(event => event.type === "vimMode"))).mode, "insert");
+    await vimPage.keyboard.press("Escape");
+    assert.match(await vimPage.locator(".cm-vim-panel").innerText(), /--NORMAL--/);
+    assert.equal((await vimPage.evaluate(() => events.findLast(event => event.type === "vimMode"))).mode, "normal");
+    console.log("Chromium Vim input-method checks passed.");
   } finally {
     await imeBrowser.close();
   }
@@ -463,6 +481,94 @@ async function testMermaid(browser) {
   assert.equal(await page.locator(".md-code-line").count(), 0);
   await page.close();
   console.log("WebKit Mermaid checks passed.");
+}
+
+async function testVim(browser) {
+  const long = "长段落 " + "word ".repeat(120).trim();
+  const text = ["第一行", "**粗体** 和 [链接](next.md) 后文", long, "末行"].join("\n");
+  const page = await startPage(browser, text, { vim: true, sourceMode: true });
+  const status = page.locator(".cm-vim-panel");
+  const caret = () => page.evaluate(() => mdpressEditor.snapshot().caret);
+  const content = () => page.evaluate(() => mdpressEditor.snapshot().text);
+  const lastMode = () => page.evaluate(() => events.findLast(event => event.type === "vimMode"));
+  const focused = () => page.evaluate(() => document.activeElement?.matches(".cm-content") === true);
+
+  await page.evaluate(() => mdpressEditor.focus());
+  assert.match(await status.innerText(), /--NORMAL--/);
+  assert.deepEqual(await lastMode(), { type: "vimMode", mode: "normal", focused: true });
+
+  // Commands, undo and the mode line.
+  await page.keyboard.type("dd");
+  assert.equal(await content(), text.split("\n").slice(1).join("\n"));
+  await page.keyboard.press("u");
+  assert.equal(await content(), text);
+  await page.keyboard.press("i");
+  assert.match(await status.innerText(), /--INSERT--/);
+  assert.deepEqual(await lastMode(), { type: "vimMode", mode: "insert", focused: true });
+  await page.keyboard.type("新");
+  assert.equal(await content(), "新" + text);
+
+  // Escape returns to Normal mode and, pressed again, keeps the editor.
+  await page.keyboard.press("Escape");
+  assert.match(await status.innerText(), /--NORMAL--/);
+  assert.equal((await lastMode()).mode, "normal");
+  await page.keyboard.press("Escape");
+  assert.equal(await focused(), true);
+
+  // :w saves, as ⌘S does.
+  await page.keyboard.type(":w");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => events.findLast(event => event.type === "save")?.text), "新" + text);
+  assert.equal(await focused(), true);
+
+  // j moves a row on screen within a wrapped paragraph; dj still takes lines.
+  await page.keyboard.type("jj");
+  const paragraph = text.indexOf(long) + 1;
+  const start = await caret();
+  assert.ok(start >= paragraph && start < paragraph + 20, `j should reach the paragraph, got ${start}`);
+  await page.keyboard.press("j");
+  const below = await caret();
+  assert.ok(below > start + 20 && below < paragraph + long.length, `j should stay in the paragraph, got ${below}`);
+  await page.keyboard.press("k");
+  assert.equal(await caret(), start);
+  await page.keyboard.type("kdj");
+  assert.equal(await content(), ["新第一行", "末行"].join("\n"));
+  await page.keyboard.press("u");
+  assert.equal(await content(), "新" + text);
+
+  // Find keeps its own keys.
+  await page.keyboard.press("Meta+f");
+  const find = page.getByRole("textbox", { name: "Find", exact: true });
+  await find.pressSequentially("jj");
+  assert.equal(await find.inputValue(), "jj");
+  await page.keyboard.press("Escape");
+
+  // In live preview, l never steps through folded syntax unseen: each press
+  // moves the block caret on screen.
+  await page.evaluate(() => mdpressEditor.setSourceMode(false));
+  await page.locator(".cm-line").filter({ hasText: "后文" }).click({ position: { x: 4, y: 10 } });
+  await page.keyboard.press("0");
+  const line = text.indexOf("**粗体**") + 1;
+  assert.equal(await caret(), line);
+  let previous = await page.locator(".cm-fat-cursor").boundingBox();
+  for (let step = 1; step <= 18; step++) {
+    await page.keyboard.press("l");
+    assert.equal(await caret(), line + step);
+    const box = await page.locator(".cm-fat-cursor").boundingBox();
+    assert.ok(box && (box.x !== previous.x || box.y !== previous.y), `l press ${step} left the caret in place`);
+    previous = box;
+  }
+
+  // Turned off, the editor is as before: Escape leaves it.
+  assert.equal(await page.evaluate(() => mdpressEditor.setVim(false)), true);
+  assert.equal(await status.count(), 0);
+  assert.deepEqual(await lastMode(), { type: "vimMode", mode: null, focused: false });
+  await page.keyboard.type("x");
+  assert.ok((await content()).includes("x"));
+  await page.keyboard.press("Escape");
+  assert.equal(await focused(), false);
+  await page.close();
+  console.log("WebKit Vim checks passed.");
 }
 
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

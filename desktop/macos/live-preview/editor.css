@@ -151,3 +151,8 @@ body {
 .md-mermaid-pending > svg { opacity: .55; }
 .md-mermaid-error { color: #c0392b; font: .8rem/1.45 var(--mono); white-space: pre-wrap; text-align: left; }
 .md-block hr { border: 0; border-top: 1px solid var(--line); }
+/* Vim mode: a block caret in the accent colour and a quiet mode line. */
+.cm-editor .cm-fat-cursor { background: color-mix(in srgb, var(--accent) 42%, transparent) !important; color: inherit; border-radius: 2px; }
+.cm-editor:not(.cm-focused) .cm-fat-cursor { background: none !important; outline: 1px solid var(--accent) !important; }
+.cm-editor .cm-vim-panel { padding: .2rem .9rem; font: 12px/1.6 var(--mono); color: var(--muted); }
+.cm-editor .cm-vim-panel input { color: var(--ink); font: inherit; }

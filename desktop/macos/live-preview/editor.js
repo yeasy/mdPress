@@ -4,6 +4,7 @@ import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
+import { Vim, getCM, vim } from "@replit/codemirror-vim";
 import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
@@ -19,8 +20,11 @@ let outlineVersion = 0;
 let outline;
 let linkHint = "";
 let showsLineNumbers = false;
+let vimEnabled = false;
+let vimReport = null;
 const mode = new Compartment();
 const gutter = new Compartment();
+const vimKeys = new Compartment();
 const searchPhrases = {
   Find: "查找", Replace: "替换为", next: "下一处", previous: "上一处", all: "全选",
   "match case": "区分大小写", regexp: "正则表达式", "by word": "全词匹配",
@@ -327,6 +331,67 @@ function gutterExtension() {
     : [];
 }
 
+// A paragraph is one long line here, so j and k move by the rows on screen as
+// gj and gk do; an operator such as dj still takes whole lines.
+for (const context of ["normal", "visual"]) {
+  Vim.noremap("j", "gj", context);
+  Vim.noremap("k", "gk", context);
+}
+
+function saveFromVim(cm) {
+  const view = cm.cm6;
+  if (view === editor && !composing(view)) post({ ...snapshot(), type: "save" });
+}
+Vim.defineEx("write", "w", saveFromVim);
+Vim.defineEx("xit", "x", saveFromVim);
+Vim.defineEx("wq", "wq", saveFromVim);
+
+function vimMode(view) {
+  const state = getCM(view)?.state.vim;
+  if (!state) return null;
+  if (state.insertMode) return getCM(view).state.overwrite ? "replace" : "insert";
+  return state.visualMode ? "visual" : "normal";
+}
+
+// The app keeps the keyboard's input source in step with the mode: a letter
+// in Normal mode is a command, not the start of a Chinese word.
+function reportVim(view, focused = view.hasFocus) {
+  if (view !== editor) return;
+  const current = vimEnabled ? vimMode(view) : null;
+  const report = current ? current + (focused ? ":focused" : "") : "";
+  if (report === vimReport) return;
+  vimReport = report;
+  post({ type: "vimMode", mode: current, focused: Boolean(current && focused) });
+}
+
+const vimEvents = EditorView.domEventObservers({
+  focus(_event, view) { reportVim(view, true); },
+  blur(_event, view) { reportVim(view, false); },
+});
+
+function vimExtension() {
+  return vimEnabled ? [vim({ status: true }), vimEvents] : [];
+}
+
+function watchVim(view) {
+  const cm = getCM(view);
+  if (!cm || cm.state.mdpressWatched) return;
+  cm.state.mdpressWatched = true;
+  cm.on("vim-mode-change", () => queueMicrotask(() => reportVim(view)));
+}
+
+function setVim(enabled) {
+  const next = Boolean(enabled);
+  if (!editor) return false;
+  if (next !== vimEnabled) {
+    vimEnabled = next;
+    editor.dispatch({ effects: vimKeys.reconfigure(vimExtension()) });
+    if (vimEnabled) watchVim(editor);
+    reportVim(editor);
+  }
+  return true;
+}
+
 function validRange(range, length) {
   return range && Number.isInteger(range.location) && Number.isInteger(range.length) &&
     range.location >= 0 && range.length >= 0 && range.location + range.length <= length;
@@ -395,6 +460,9 @@ function open(text, options = {}) {
   const { signal } = listeners;
   sourceMode = Boolean(options.sourceMode);
   showsLineNumbers = Boolean(options.lineNumbers);
+  vimEnabled = Boolean(options.vim);
+  // A new document always reports, so the app never keeps the last one's mode.
+  vimReport = null;
   linkHint = options.linkHint ?? "";
   if (options.language) document.documentElement.lang = options.language;
   setAppearance(options.appearance, options.accent);
@@ -402,6 +470,8 @@ function open(text, options = {}) {
     state: EditorState.create({
       doc: text,
       extensions: [
+        // Vim reads keys before any other keymap, Escape among them.
+        vimKeys.of(vimExtension()),
         interactionState,
         history(),
         search({ top: true, literal: true }),
@@ -438,7 +508,9 @@ function open(text, options = {}) {
           {
             key: "Escape",
             run(view) {
-              if (composing(view)) return false;
+              // In Vim, Escape returns to Normal mode and is pressed out of
+              // habit; it never leaves the editor.
+              if (composing(view) || vimEnabled) return false;
               view.contentDOM.blur();
               return true;
             },
@@ -451,6 +523,8 @@ function open(text, options = {}) {
     parent: document.getElementById("editor"),
   });
   editor = view;
+  if (vimEnabled) watchVim(view);
+  reportVim(view);
 
   view.dom.addEventListener("mdpress-link", event => followLink(event.detail), { signal });
   watchPointerRelease(() => {
@@ -617,6 +691,6 @@ function createPassageEditor(parent, markdownSource, { caret, select, label, com
 }
 
 window.__mdpressCreatePassageEditor = createPassageEditor;
-window.mdpressEditor = { open, focus, setSourceMode, setLineNumbers, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find,
+window.mdpressEditor = { open, focus, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find,
   captureViewport, restoreViewport };
 post({ type: "ready" });

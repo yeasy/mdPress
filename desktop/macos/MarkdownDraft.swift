@@ -6,6 +6,8 @@ struct MarkdownDraft: Codable, Sendable {
     static let autosavePreference = "markdownAutosave"
     /// Whether the Markdown source shows line numbers. Off by default.
     static let lineNumbersPreference = "markdownLineNumbers"
+    /// Whether the live Markdown editor takes Vim keys. Off by default.
+    static let vimModePreference = "markdownVimMode"
 
     enum Issue: Error {
         case unsupportedEncoding, tooLarge, changedOnDisk, invalidLocation

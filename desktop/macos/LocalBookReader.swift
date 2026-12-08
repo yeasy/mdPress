@@ -1071,6 +1071,7 @@ struct ReaderSettings: View {
     @AppStorage(ReaderStartupBehavior.preference) private var startupBehavior: ReaderStartupBehavior = .current()
     @AppStorage(MarkdownDraft.autosavePreference) private var markdownAutosave = true
     @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
+    @AppStorage(MarkdownDraft.vimModePreference) private var usesVim = false
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
     @AppStorage(BookKnowledgePreparation.preference) private var preparesBookKnowledge = true
     @AppStorage(UnderstandingCheckSuggestion.preference) private var suggestsUnderstandingCheck = true
@@ -1141,6 +1142,11 @@ struct ReaderSettings: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Toggle(words("Show Line Numbers in Markdown Source", "在 Markdown 源码中显示行号"), isOn: $showsLineNumbers)
+                Toggle(words("Vim Mode", "Vim 模式"), isOn: $usesVim)
+                Text(words("Vim keys in the Markdown editor. :w saves. In Normal mode the keyboard switches to an English layout and back for Insert mode.",
+                           "在 Markdown 编辑器中使用 Vim 按键，:w 保存。Normal 模式下自动切换到英文输入法，进入 Insert 模式时切回。"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             if updates.installedVersion != nil {
                 Section(words("Updates", "更新")) {
