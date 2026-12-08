@@ -927,10 +927,21 @@ private struct KnowledgeNetwork: View {
         }
 
         /// Tableau's categorical palette, whose hues stay apart, then three more.
-        static let palette: [Color] = [
+        static let palette: [Color] = paletteHex.map(color)
+
+        // Typed apart from the mapping: as one expression the compiler could
+        // not type-check it in reasonable time.
+        private static let paletteHex: [UInt32] = [
             0x4E79A7, 0xF28E2B, 0xE15759, 0x76B7B2, 0x59A14F, 0xEDC948, 0xB07AA1, 0xFF9DA7, 0x9C755F, 0x79706E,
             0x2F4B7C, 0xA0CBE8, 0x8CD17D,
-        ].map { Color(red: Double($0 >> 16) / 255, green: Double($0 >> 8 & 0xFF) / 255, blue: Double($0 & 0xFF) / 255) }
+        ]
+
+        private static func color(_ hex: UInt32) -> Color {
+            let red = Double((hex >> 16) & 0xFF) / 255
+            let green = Double((hex >> 8) & 0xFF) / 255
+            let blue = Double(hex & 0xFF) / 255
+            return Color(red: red, green: green, blue: blue)
+        }
     }
 
     var body: some View {
