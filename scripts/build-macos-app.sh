@@ -55,6 +55,9 @@ cp "$root/LICENSE" "$root"/internal/pdf/fonts/OFL-*.txt "$contents/Resources/Lic
 mkdir "$contents/Resources/LivePreview"
 cp "$desktop/live-preview/"{index.html,editor.css,editor.bundle.js} "$contents/Resources/LivePreview/"
 cp "$desktop/live-preview/THIRD-PARTY-NOTICES.txt" "$contents/Resources/Licenses/LivePreview.txt"
+# Live Preview draws Mermaid diagrams with the same release the CLI embeds.
+cp "$root/internal/mermaid/assets/mermaid.min.js" "$contents/Resources/LivePreview/"
+cp "$root/internal/mermaid/assets/LICENSE" "$contents/Resources/Licenses/Mermaid.txt"
 
 # Reuse the project mark for the Finder and Dock icon.
 mkdir "$stage/AppIcon.iconset"

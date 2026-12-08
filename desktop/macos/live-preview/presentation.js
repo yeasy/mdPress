@@ -270,6 +270,140 @@ class BlockWidget extends WidgetType {
   }
 }
 
+// Mermaid is loaded only when a page shows a diagram. The editor page loads
+// the copy beside it; a page that hosts the editor elsewhere, such as the
+// reader, provides __mdpressLoadMermaid to load it there.
+let mermaidLoad;
+function loadMermaid() {
+  if (globalThis.mermaid) return Promise.resolve(globalThis.mermaid);
+  mermaidLoad ??= (globalThis.__mdpressLoadMermaid?.() ?? new Promise(resolve => {
+    const script = document.createElement("script");
+    script.src = "mermaid.min.js";
+    script.onload = script.onerror = resolve;
+    document.head.append(script);
+  })).then(() => globalThis.mermaid ?? null, () => null);
+  return mermaidLoad;
+}
+
+const drawnDiagrams = new Map();
+let drawing = Promise.resolve();
+let diagramCount = 0;
+
+function diagramTheme(view) {
+  if (view.state.facet(passage)) return "default";
+  const appearance = document.documentElement.dataset.appearance;
+  const dark = appearance === "dark" || (appearance !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  return dark ? "dark" : "default";
+}
+
+function showDiagram(root, result, live) {
+  const error = root.querySelector(":scope > .md-mermaid-error");
+  if (result.svg) {
+    root.innerHTML = result.svg;
+  } else if (!live || !root.querySelector(":scope > svg")) {
+    // A diagram that cannot be drawn shows its source, as the book does.
+    const pre = document.createElement("pre");
+    pre.textContent = root.dataset.code;
+    root.replaceChildren(pre);
+  } else {
+    error?.remove();
+  }
+  if (result.error) {
+    const note = document.createElement("div");
+    note.className = "md-mermaid-error";
+    note.textContent = result.error;
+    root.append(note);
+  }
+}
+
+// Diagrams are drawn one at a time, since Mermaid keeps state while it draws;
+// a diagram whose source changed while it waited is skipped for the newer one.
+function drawDiagram(root, code, view, live) {
+  root.dataset.code = code;
+  const theme = diagramTheme(view);
+  const key = theme + "\n" + code;
+  const finish = result => {
+    if (root.dataset.code !== code) return;
+    showDiagram(root, result, live);
+    root.classList.remove("md-mermaid-pending");
+    view.requestMeasure();
+  };
+  const known = drawnDiagrams.get(key);
+  if (known) return finish(known);
+  root.classList.add("md-mermaid-pending");
+  if (!root.firstChild) {
+    const pre = document.createElement("pre");
+    pre.textContent = code;
+    root.append(pre);
+  }
+  drawing = drawing.then(async () => {
+    if (root.dataset.code !== code || !root.isConnected) return;
+    const mermaid = await loadMermaid();
+    let result;
+    if (!mermaid) {
+      result = { error: "Mermaid is not available." };
+    } else {
+      const id = "mdpress-mermaid-" + (++diagramCount);
+      try {
+        mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme });
+        result = { svg: (await mermaid.render(id, code)).svg };
+      } catch (error) {
+        result = { error: String(error?.message ?? error).split("\n").slice(0, 4).join("\n") };
+      } finally {
+        document.getElementById("d" + id)?.remove();
+        document.getElementById(id)?.remove();
+      }
+    }
+    if (drawnDiagrams.size > 64) drawnDiagrams.delete(drawnDiagrams.keys().next().value);
+    drawnDiagrams.set(key, result);
+    finish(result);
+  });
+}
+
+// A Mermaid fence shows its diagram; while the caret is in the fence its
+// source shows too, with the diagram drawn again below it as it changes.
+class MermaidWidget extends WidgetType {
+  constructor(code, live) {
+    super();
+    this.code = code;
+    this.live = live;
+  }
+  eq(other) {
+    return this.code === other.code && this.live === other.live;
+  }
+  toDOM(view) {
+    const root = document.createElement("div");
+    root.className = "md-block md-block-mermaid" + (this.live ? " md-mermaid-live" : "");
+    root.setAttribute("aria-label", "Mermaid");
+    if (!this.live) {
+      // Mermaid can draw links; they stay inert here, and a click edits the source.
+      root.addEventListener("click", event => {
+        event.preventDefault();
+        if (!document.getSelection()?.isCollapsed) return;
+        const fence = view.state.doc.lineAt(view.posAtDOM(root));
+        view.dispatch({ selection: { anchor: Math.min(fence.to + 1, view.state.doc.length) }, userEvent: "select.pointer" });
+        view.focus();
+      });
+    }
+    drawDiagram(root, this.code, view, this.live);
+    return root;
+  }
+  updateDOM(dom, view) {
+    if (dom.classList.contains("md-mermaid-live") !== this.live) return false;
+    drawDiagram(dom, this.code, view, this.live);
+    return true;
+  }
+  get estimatedHeight() {
+    return 160;
+  }
+}
+
+function mermaidCode(doc, node) {
+  const info = node.getChild("CodeInfo");
+  if (!info || source(doc, info).trim().toLowerCase() !== "mermaid") return null;
+  return node.getChildren("CodeText").map(child => source(doc, child)).join("\n").trim();
+}
+
 function codeWidget(doc, node) {
   const text = source(doc, node);
   const label = node.getChild("CodeInfo");
@@ -393,13 +527,17 @@ function presentation(state) {
         }
       }
       if (name === "FencedCode" || name === "CodeBlock") {
+        const diagram = name === "FencedCode" ? mermaidCode(doc, node) : null;
         if (!active && startsLine && endsLine) {
-          block(from, to, codeWidget(doc, node));
+          block(from, to, diagram === null ? codeWidget(doc, node) : new MermaidWidget(diagram, false));
         } else {
           const first = doc.lineAt(from).number;
           const last = doc.lineAt(to).number;
           for (let number = first; number <= last; number++) {
             decorations.push(Decoration.line({ class: "md-code-line" }).range(doc.line(number).from));
+          }
+          if (diagram && endsLine) {
+            decorations.push(Decoration.widget({ widget: new MermaidWidget(diagram, true), block: true, side: 1 }).range(to));
           }
         }
         return false;

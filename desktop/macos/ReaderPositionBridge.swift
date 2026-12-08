@@ -182,7 +182,13 @@ enum ReaderPositionBridge {
                 range.selectNodeContents(block);
                 range.setStart(node, from + text.length);
                 const after = range.toString().slice(0, 64).replace(/[\uD800-\uDBFF]$/, "");
-                let heading;
+                const position = capture();
+                if (!position) return null;
+                return { edit: { source, heading: headingBefore(article, block), text, before, after, offset: offset - from }, position };
+            }
+
+            function headingBefore(article, block) {
+                let heading = null;
                 for (const candidate of article.querySelectorAll(headings)) {
                     if (candidate.contains(block) || (candidate.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)) {
                         heading = candidate.id;
@@ -190,9 +196,26 @@ enum ReaderPositionBridge {
                         break;
                     }
                 }
+                return heading;
+            }
+
+            // A Mermaid diagram has no text to aim at: a click anywhere on it
+            // edits its whole fence, which the block's range covers.
+            function editDiagram(diagram) {
+                const block = diagram.parentElement;
+                const article = block?.closest("#main-content");
+                const source = article?.querySelector(":scope > [data-reader-source]")?.dataset.readerSource;
+                if (!source || !block.matches("[data-mdpress-inline]")) return null;
                 const position = capture();
                 if (!position) return null;
-                return { edit: { source, heading: heading ?? null, text, before, after, offset: offset - from }, position };
+                return { edit: { source, heading: headingBefore(article, block), text: "mermaid", before: "", after: "", offset: 0 }, position };
+            }
+
+            function openEdit(block, node, request, offset) {
+                if (window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position)) return;
+                window.webkit.messageHandlers.mdpressReadingPosition.postMessage({
+                    ...request.position, edit: request.edit
+                });
             }
 
             function editAtClick(event) {
@@ -201,6 +224,15 @@ enum ReaderPositionBridge {
                     window.getSelection()?.isCollapsed === false) return;
                 const target = event.target;
                 if (target.closest?.(notEditable)) return;
+                const diagram = target.closest?.(".mermaid-diagram, .mermaid");
+                if (diagram) {
+                    const request = editDiagram(diagram);
+                    if (!request) return;
+                    pendingEdit = setTimeout(() => {
+                        if (window.getSelection()?.isCollapsed !== false) openEdit(diagram, diagram, request, 0);
+                    }, editDelay);
+                    return;
+                }
                 const block = target.closest?.(editBlocks);
                 if (!block?.closest("#main-content")) return;
 
@@ -225,12 +257,7 @@ enum ReaderPositionBridge {
                 if (!request) return;
                 // Recheck selection after the browser processes the click.
                 pendingEdit = setTimeout(() => {
-                    if (window.getSelection()?.isCollapsed !== false) {
-                        if (window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position)) return;
-                        window.webkit.messageHandlers.mdpressReadingPosition.postMessage({
-                            ...request.position, edit: request.edit
-                        });
-                    }
+                    if (window.getSelection()?.isCollapsed !== false) openEdit(block, node, request, offset);
                 }, editDelay);
             }
 

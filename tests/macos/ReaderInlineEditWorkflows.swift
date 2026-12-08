@@ -450,6 +450,58 @@ struct ReaderInlineEditWorkflows {
             return window.__mdpressInlineSnapshot()?.value ?? null;
             """#, arguments: ["token": typedToken], in: nil, contentWorld: ReaderPositionBridge.world)
         require(replaced as? String == "前改。", "typing must replace the selected Markdown: \(String(describing: replaced))")
+
+        // A click anywhere on a Mermaid diagram edits its fence in place, and
+        // the diagram is drawn again below the code as it changes.
+        let diagramPoint = try await view.callAsyncJavaScript(#"""
+            window.__mdpressInlineUpdate(token, "", false, true);
+            const page = document.getElementById("main-content");
+            page.insertAdjacentHTML("beforeend", '<div data-mdpress-inline="diagram"><div class="mermaid-diagram">' +
+                '<svg width="240" height="120"><style>.n { fill: #eef; }</style><rect class="n" width="240" height="120"/></svg></div></div>');
+            const svg = page.querySelector(".mermaid-diagram svg");
+            svg.scrollIntoView({ block: "center" });
+            const bounds = svg.getBoundingClientRect();
+            return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
+            """#, arguments: ["token": typedToken], in: nil, contentWorld: ReaderPositionBridge.world)
+        guard let diagram = diagramPoint as? [Double], diagram.count == 2 else { fatalError("Missing diagram fixture") }
+        let diagramRequests = inlineMessages.requests.count
+        click(x: diagram[0], y: diagram[1])
+        for _ in 0..<40 where inlineMessages.requests.count == diagramRequests { try await Task.sleep(for: .milliseconds(25)) }
+        guard inlineMessages.requests.count == diagramRequests + 1, let diagramToken = inlineMessages.requests.last else {
+            fatalError("Clicking a Mermaid diagram must open its source")
+        }
+        let mermaidURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("internal/mermaid/assets/mermaid.min.js")
+        _ = try? await view.evaluateJavaScript(String(contentsOf: mermaidURL, encoding: .utf8) + "\n;0", in: nil,
+                                               contentWorld: ReaderPositionBridge.world)
+        let fence = "```mermaid\nflowchart TD\n  A[开始] --> B[结束]\n```"
+        require(ReaderInlineEditBridge.isMermaid(fence) && !ReaderInlineEditBridge.isMermaid("```js\nmermaid\n```"),
+                "recognize a Mermaid fence")
+        let drawn = try await view.callAsyncJavaScript(#"""
+            if (!window.__mdpressOpenInline(token, fence)) return "not opened";
+            const field = document.activeElement;
+            if (!field.matches(".cm-content[contenteditable=true]")) return "missing code editor";
+            if (document.querySelectorAll(".md-code-line").length !== 4) return "fence is not shown as code";
+            const drawnText = async text => {
+                for (let i = 0; i < 200; i++) {
+                    const svg = document.querySelector(".md-mermaid-live svg");
+                    if (svg?.textContent.includes(text)) return true;
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                }
+                return false;
+            };
+            if (!await drawnText("开始")) return "diagram not drawn below its code";
+            if (document.activeElement !== field) return "drawing took the focus";
+            // The caret starts in the code, so typing changes the diagram.
+            document.execCommand("insertText", false, "flowchart LR\n  N[新节点]\n%% ");
+            await new Promise(resolve => setTimeout(resolve, 50));
+            if (window.__mdpressInlineSnapshot().value !== fence.replace("flowchart TD", "flowchart LR\n  N[新节点]\n%% flowchart TD"))
+                return "caret not in the code: " + window.__mdpressInlineSnapshot().value;
+            if (!await drawnText("新节点")) return "diagram not redrawn as the code changed";
+            window.__mdpressInlineUpdate(token, "", false, true);
+            return document.querySelector(".mermaid-diagram rect") ? "OK" : "diagram not restored";
+            """#, arguments: ["token": diagramToken, "fence": fence], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(drawn as? String == "OK", "Mermaid inline editing: \(String(describing: drawn))")
     }
 
     @MainActor

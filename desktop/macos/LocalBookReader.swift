@@ -746,15 +746,25 @@ struct LocalBookReader: NSViewRepresentable {
                 inlineFallback = fallback
                 inlineValid = true
                 reportInline()
-                view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value, caret)",
-                                         arguments: ["token": request.token, "value": value, "caret": caret as Any? ?? NSNull()],
-                                         in: nil, in: ReaderPositionBridge.world) { [weak self] result in
+                let open = { [weak self] in
                     guard let self, inlineEdits.token == request.token else { return }
-                    if (try? result.get()) as? Bool == true {
-                        reportInline()
-                        // The key typed over the selection now lands in the editor.
-                        if typing { (view as? FileDropWebView)?.replayLastKey() }
-                    } else { _ = closeInline(keepingDraft: false) }
+                    view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value, caret)",
+                                             arguments: ["token": request.token, "value": value, "caret": caret as Any? ?? NSNull()],
+                                             in: nil, in: ReaderPositionBridge.world) { [weak self] result in
+                        guard let self, inlineEdits.token == request.token else { return }
+                        if (try? result.get()) as? Bool == true {
+                            reportInline()
+                            // The key typed over the selection now lands in the editor.
+                            if typing { (view as? FileDropWebView)?.replayLastKey() }
+                        } else { _ = closeInline(keepingDraft: false) }
+                    }
+                }
+                guard ReaderInlineEditBridge.isMermaid(value), let mermaid = ReaderInlineEditBridge.mermaidScript else { return open() }
+                // The diagram is drawn as it is edited, with the Mermaid the app ships.
+                view.callAsyncJavaScript("return !!globalThis.mermaid", arguments: [:], in: nil,
+                                         in: ReaderPositionBridge.world) { result in
+                    if (try? result.get()) as? Bool == true { return open() }
+                    view.evaluateJavaScript(mermaid, in: nil, in: ReaderPositionBridge.world) { _ in open() }
                 }
             } catch {
                 view.callAsyncJavaScript("window.__mdpressInlineUnavailable?.(token, message)",

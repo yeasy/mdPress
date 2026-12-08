@@ -115,6 +115,7 @@ async function testWebKit() {
     await testSplitViewport(browser);
     await testPassageClicks(browser);
     await testLineEndClicks(browser);
+    await testMermaid(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
@@ -417,6 +418,51 @@ async function testLineEndClicks(browser) {
   assert.ok(column > 0 && column < 5, String(column));
   await page.close();
   console.log("WebKit line-end click checks passed.");
+}
+
+// A Mermaid fence shows its diagram. With the caret in the fence its code
+// shows too, and the diagram below it is drawn again as the code changes; a
+// diagram Mermaid rejects keeps the last drawing and says why.
+async function testMermaid(browser) {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  await page.addInitScript(() => {
+    window.webkit = { messageHandlers: { mdpressEditor: { postMessage() {} } } };
+    // The app ships Mermaid beside the editor; here it comes from the CLI's copy.
+    window.__mdpressLoadMermaid = () => new Promise(resolve => {
+      const script = document.createElement("script");
+      script.src = "../../../internal/mermaid/assets/mermaid.min.js";
+      script.onload = script.onerror = resolve;
+      document.head.append(script);
+    });
+  });
+  await page.goto(target);
+  const text = ["前文。", "", fence + "mermaid", "flowchart TD", "  A[开始] --> B[结束]", fence, "", "后文。"].join("\n");
+  await page.evaluate(text => mdpressEditor.open(text, { label: "Test Markdown" }), text);
+  const drawn = page.locator(".md-block-mermaid:not(.md-mermaid-live) svg");
+  await drawn.waitFor({ timeout: 15000 });
+  assert.match(await drawn.textContent(), /开始[\s\S]*结束/);
+  assert.equal(await page.locator(".md-code-line").count(), 0);
+
+  await page.locator(".md-block-mermaid").click();
+  await page.locator(".md-mermaid-live svg").waitFor();
+  assert.equal(await page.locator(".md-code-line").count(), 4);
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), text.indexOf("flowchart"));
+  await page.keyboard.press("End");
+  await page.keyboard.type("\n  B --> C[新节点]");
+  await page.waitForFunction(() => document.querySelector(".md-mermaid-live svg")?.textContent.includes("新节点"));
+
+  await page.keyboard.type(" [[[");
+  await page.locator(".md-mermaid-error").waitFor();
+  assert.ok((await page.locator(".md-mermaid-live svg").textContent()).includes("新节点"));
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Backspace");
+  await page.waitForFunction(() => !document.querySelector(".md-mermaid-error"));
+
+  await page.locator(".cm-line").filter({ hasText: "后文" }).click();
+  await page.waitForFunction(() => !document.querySelector(".md-mermaid-live"));
+  assert.match(await drawn.textContent(), /新节点/);
+  assert.equal(await page.locator(".md-code-line").count(), 0);
+  await page.close();
+  console.log("WebKit Mermaid checks passed.");
 }
 
 await (process.env.MDPRESS_TEST_IME ? testIME() : testWebKit());

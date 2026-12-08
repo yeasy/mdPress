@@ -144,4 +144,10 @@ body {
   font: .75rem/1.4 var(--mono);
 }
 .md-block-formula { text-align: center; }
+.md-block-mermaid { padding-block: .5rem; text-align: center; cursor: text; }
+.md-block-mermaid > svg { display: inline-block; max-width: 100%; height: auto; }
+.md-block-mermaid > pre { display: inline-block; text-align: left; }
+.md-mermaid-live { margin-top: .35rem; border-top: 1px dashed var(--line); cursor: default; }
+.md-mermaid-pending > svg { opacity: .55; }
+.md-mermaid-error { color: #c0392b; font: .8rem/1.45 var(--mono); white-space: pre-wrap; text-align: left; }
 .md-block hr { border: 0; border-top: 1px solid var(--line); }

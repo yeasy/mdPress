@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Mermaid diagrams in the Mac app are drawn as you edit them. In the Markdown editor a ` ```mermaid ` block shows its diagram, as text shows its formatting; click it and its code opens with the diagram below, drawn again as you type. In the reader, clicking a diagram edits its code in place the same way. When Mermaid cannot read the code, the last drawing stays and the reason shows below it. The app uses the Mermaid release the CLI embeds, so it works offline.
+
 ### Fixed
 
 - In the Mac editor and the reader's inline editor, a click lands where you click. Below a heading, a click in the space after a line could put the caret on the next line or partway along it, and moving it back to the middle of a line could fail; the editor had kept headings as tall as body text when it worked out where lines are. A click past the end of a line that ends in a bold, italic or code span now puts the caret after the span instead of inside it.

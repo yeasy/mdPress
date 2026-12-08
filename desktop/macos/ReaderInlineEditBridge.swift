@@ -5,6 +5,17 @@ enum ReaderInlineEditBridge {
     static let bundledEditor = Bundle.main.resourceURL.map { $0.appendingPathComponent("LivePreview/editor.bundle.js") }
         .flatMap(editorScript)
 
+    /// The Mermaid library the app ships beside the editor, loaded into a
+    /// reading page only when one of its diagrams opens for editing.
+    static let mermaidScript = Bundle.main.resourceURL
+        .flatMap { try? String(contentsOf: $0.appendingPathComponent("LivePreview/mermaid.min.js"), encoding: .utf8) }
+        .map { $0 + "\n;0" }
+
+    /// Whether a block's Markdown is a Mermaid fence.
+    static func isMermaid(_ value: String) -> Bool {
+        value.range(of: #"^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     static func editorScript(at url: URL) -> WKUserScript? {
         guard let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
@@ -131,6 +142,22 @@ enum ReaderInlineEditBridge {
                     .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
                     .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); text-decoration: underline; }
                     .mdpress-inline-edit .md-code { font-family: ui-monospace, monospace; }
+                    .mdpress-inline-edit .md-code-line {
+                        font-family: ui-monospace, monospace;
+                        font-size: .89em;
+                        background: color-mix(in srgb, currentColor 6%, transparent);
+                    }
+                    .mdpress-inline-edit .md-block-mermaid { padding-block: .5rem; text-align: center; }
+                    .mdpress-inline-edit .md-block-mermaid > svg { display: inline-block; max-width: 100%; height: auto; }
+                    .mdpress-inline-edit .md-block-mermaid > pre { display: inline-block; text-align: left; }
+                    .mdpress-inline-edit .md-mermaid-live { margin-top: .35rem; border-top: 1px dashed color-mix(in srgb, currentColor 25%, transparent); }
+                    .mdpress-inline-edit .md-mermaid-pending > svg { opacity: .55; }
+                    .mdpress-inline-edit .md-mermaid-error {
+                        color: #c0392b;
+                        font: .8rem/1.45 ui-monospace, monospace;
+                        white-space: pre-wrap;
+                        text-align: left;
+                    }
                     .mdpress-inline-panel {
                         position: fixed;
                         z-index: 1300;
@@ -228,6 +255,8 @@ enum ReaderInlineEditBridge {
             }
 
             window.__mdpressConfigureInline = value => { settings = value; };
+            // mdPress loads Mermaid into this page itself before a diagram opens.
+            window.__mdpressLoadMermaid = () => Promise.resolve();
 
             window.__mdpressInlineChoose = (clickedBlock, node, edit, offset, position, replace = null) => {
                 if (!settings) return false;
@@ -308,8 +337,13 @@ enum ReaderInlineEditBridge {
                 field.reload = control(settings.reload, () => send("reload", field));
                 field.overwrite = control(settings.overwrite, () => send("overwrite", field));
                 tools.append(field.done, field.cancel, field.reload, field.overwrite, field.fallback, status);
+                // A diagram opens as its fence, the caret in its code, with the
+                // drawing below it redrawn as the code changes.
+                const diagram = !!block.querySelector(":scope > :is(.mermaid-diagram, .mermaid)") &&
+                    /^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b/i.test(value);
                 const nodeStart = value.indexOf(node.data);
-                const caret = Number.isInteger(caretHint) && caretHint >= 0 && caretHint <= value.length ? caretHint
+                const caret = diagram ? Math.max(0, value.indexOf("\n") + 1)
+                    : Number.isInteger(caretHint) && caretHint >= 0 && caretHint <= value.length ? caretHint
                     : nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
                         ? nodeStart + offset : Math.min(offset, value.length);
                 const prose = block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !block.querySelector("img, svg, math");
@@ -330,8 +364,8 @@ enum ReaderInlineEditBridge {
                     event.stopPropagation();
                     return true;
                 };
-                const live = prose && window.__mdpressCreatePassageEditor?.(wrapper, value, {
-                    caret, select: replace, label: settings.label, compactSoftBreaks: block.matches("p, span, li"),
+                const live = (prose || diagram) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
+                    caret, select: replace, label: settings.label, compactSoftBreaks: !diagram && block.matches("p, span, li"),
                     onChange: () => send("input", field), onKeyDown: keyDown,
                 });
                 if (live) {
