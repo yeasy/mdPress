@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- The Mac app's project Graph shows the subject's structure. It reads a glossary note (`glossary.md`, `术语表.md` and similar) whether it lists terms in a table with a term column, as `**Term**: meaning` lines, or under a heading each, and links every term to the topic heading it is filed under. Before, only one-heading-per-term glossaries counted, so a table glossary gave no terms, the page title showed up as one, and sentence fragments such as "把变量" took their place. Terms are ranked by how often the text names them; a term's colour is its topic, its size and depth how often it is named, and topics are squares, with a legend under the Graph. The layout keeps each topic's terms together instead of pressing nodes against the frame, names as many nodes as fit, and the Graph says what it shows. **Close Graph** (Esc) leaves it, and **View → Show Graph** is ⌥⌘G.
 - In the Mac editor and the reader's inline editor, a click lands where you click. Below a heading, a click in the space after a line could put the caret on the next line or partway along it, and moving it back to the middle of a line could fail; the editor had kept headings as tall as body text when it worked out where lines are. A click past the end of a line that ends in a bold, italic or code span now puts the caret after the span instead of inside it.
 
 ## [0.17.17] - 2026-12-07
