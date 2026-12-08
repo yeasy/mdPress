@@ -58,9 +58,13 @@
   var sidebarOverlay = document.getElementById('sidebar-overlay');
   var sidebarHidden = false;
   var SIDEBAR_SCROLL_PREFIX = 'mdpress-sidebar-scroll-';
-  // Set when the sidebar is put back where the reader left it, so the scroll
-  // spy's first pass after load doesn't scroll it away to the active link.
+  // Set when the sidebar already sits where the reader wants it, so the
+  // scroll spy's first pass after load doesn't scroll it away to the active
+  // link: put back where they left it, or scrolled by them before the page
+  // finished laying out, which on a slow machine comes first.
   var sidebarScrollRestored = false;
+  // Whether the scroll spy has marked an active link yet.
+  var scrollSpyStarted = false;
 
   function isMobile() { return window.innerWidth <= 768; }
 
@@ -122,6 +126,9 @@
   // is left, instead of polling storage every second.
   var sidebarScrollTimer = null;
   leftSidebar.addEventListener('scroll', function() {
+    // Before the scroll spy's first pass, nothing but the reader or the
+    // restore below has moved the sidebar.
+    if (!scrollSpyStarted) sidebarScrollRestored = true;
     clearTimeout(sidebarScrollTimer);
     sidebarScrollTimer = setTimeout(saveSidebarScroll, 200);
   }, { passive: true });
@@ -317,6 +324,7 @@
 
       // Ensure active link is visible in sidebar, except on the first pass
       // after a restored position, which is the reader's own choice.
+      scrollSpyStarted = true;
       if (sidebarScrollRestored) {
         sidebarScrollRestored = false;
       } else {

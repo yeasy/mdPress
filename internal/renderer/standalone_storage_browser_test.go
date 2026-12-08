@@ -70,6 +70,48 @@ func TestStandaloneSidebarScrollSurvivesReload(t *testing.T) {
 	}
 }
 
+// Scrolling the sidebar before the page has finished laying out keeps that
+// position. On a slow machine the scroll spy's first pass, which brings the
+// active link into view, came after the reader's scroll and undid it.
+func TestStandaloneSidebarScrollBeforeLayoutIsKept(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	path := writeLongTOCStandalone(t)
+	// Stand in for a slow machine: the page learns what is on screen a second late.
+	late := `(() => {
+		const Observer = window.IntersectionObserver;
+		window.IntersectionObserver = function(callback, options) {
+			return new Observer((entries, observer) => setTimeout(() => callback(entries, observer), 1000), options);
+		};
+	})();`
+	var position, active float64
+	var saved string
+	if err := chromedp.Do(ctx,
+		func(c context.Context, target *chromedp.Target) (chromedp.Void, error) {
+			_, err := cdp.Call(c, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: late})
+			return chromedp.Void{}, err
+		},
+		chromedp.EmulateViewport(1280, 600),
+		chromedp.Navigate("file://"+path),
+		chromedp.WaitReady(chromedp.CSS("#left-sidebar")),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('left-sidebar').scrollTop = 300`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#sidebar-nav .toc-link.active') !== null`,
+			chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(800*time.Millisecond),
+		evalInto(`document.getElementById('left-sidebar').scrollTop`, &position),
+		evalInto(`document.querySelectorAll('#sidebar-nav .toc-link.active').length`, &active),
+		evalInto(`String(localStorage.getItem('mdpress-sidebar-scroll-current'))`, &saved),
+		chromedp.EmulateViewport(0, 0),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if position < 250 || saved != fmt.Sprint(position) {
+		t.Errorf("sidebar scrollTop = %v, saved %q; want the reader's 300 kept and saved", position, saved)
+	}
+	if active != 1 {
+		t.Errorf("active links = %v, want the scroll spy to have marked one", active)
+	}
+}
+
 // Blocked storage must not stop the page script: the theme read used to throw
 // before any of the toolbar was wired up.
 func TestStandaloneRunsWithStorageBlocked(t *testing.T) {
