@@ -739,14 +739,18 @@ enum KnowledgeMerge {
 
 // MARK: - Two-Stage Retrieval Source Guide (§5.7)
 
-/// Searches compiled source cards and concept pages to select candidate sources before passage search.
+/// Searches compiled source cards and concept pages to select candidate sources before passage search,
+/// and surfaces compact reconciled concept notes (key points, superseded markers, conflicts) for in-app Q&A.
 struct KnowledgeCardGuide: Sendable {
     private let index: BookPassageIndex?
     private let passageToSourceIDs: [[String]]
+    private let passageToConceptSlug: [String?]
+    private let conceptsBySlug: [String: KnowledgeConceptPage]
 
     init(snapshot: KnowledgeSnapshot) {
         var passages: [BookPassageIndex.Passage] = []
         var mapping: [[String]] = []
+        var conceptSlugs: [String?] = []
 
         for card in snapshot.cards {
             let summaryText = card.summary.map(\.text).joined(separator: " ")
@@ -763,11 +767,13 @@ struct KnowledgeCardGuide: Sendable {
                 sourceID: card.id
             ))
             mapping.append([card.id])
+            conceptSlugs.append(nil)
         }
 
         for concept in snapshot.concepts {
             let notes = concept.entries.prefix(6).map(\.statement.text).joined(separator: " ")
-            let text = ([concept.name] + concept.aliases + [concept.overview ?? "", notes])
+            let conflictNotes = concept.conflicts.prefix(3).map(\.explanation).joined(separator: " ")
+            let text = ([concept.name] + concept.aliases + [concept.overview ?? "", notes, conflictNotes])
                 .filter { !$0.isEmpty }.joined(separator: "\n")
             guard !text.isEmpty else { continue }
             passages.append(BookPassageIndex.Passage(
@@ -779,10 +785,13 @@ struct KnowledgeCardGuide: Sendable {
                 text: text
             ))
             mapping.append(concept.sourceIDs)
+            conceptSlugs.append(concept.slug)
         }
 
         self.index = passages.isEmpty ? nil : try? BookPassageIndex(passages: passages)
         self.passageToSourceIDs = mapping
+        self.passageToConceptSlug = conceptSlugs
+        self.conceptsBySlug = Dictionary(uniqueKeysWithValues: snapshot.concepts.map { ($0.slug, $0) })
     }
 
     func candidateSourceIDs(for query: String, limit: Int = 12) -> [String] {
@@ -797,6 +806,53 @@ struct KnowledgeCardGuide: Sendable {
             }
         }
         return ordered
+    }
+
+    /// Returns compact, grounded summaries for matched reconciled/synthesized concepts (key points,
+    /// superseded warnings, and flagged conflicts) so in-app Q&A benefits from cross-source reconciliation.
+    func conceptNotes(for query: String, limit: Int = 2) -> [String] {
+        guard let index, limit > 0 else { return [] }
+        var matched: [KnowledgeConceptPage] = []
+        var seen = Set<String>()
+        for match in index.search(query, limit: max(limit * 4, 8)) {
+            guard passageToConceptSlug.indices.contains(match.passage.id),
+                  let slug = passageToConceptSlug[match.passage.id],
+                  seen.insert(slug).inserted,
+                  let concept = conceptsBySlug[slug] else { continue }
+            let hasReconciledValue = (concept.overview?.isEmpty == false)
+                || !concept.conflicts.isEmpty
+                || concept.entries.contains { $0.reconciliationStatus == .superseded }
+            guard hasReconciledValue else { continue }
+            matched.append(concept)
+            if matched.count >= limit { break }
+        }
+        return matched.map(Self.formatConceptNote)
+    }
+
+    private static func formatConceptNote(_ concept: KnowledgeConceptPage) -> String {
+        var lines: [String] = []
+        let aliasPart = concept.aliases.isEmpty ? "" : " (aliases: \(concept.aliases.prefix(4).joined(separator: ", ")))"
+        lines.append("Concept: \(concept.name)\(aliasPart)")
+        if let overview = concept.overview, !overview.isEmpty {
+            lines.append("Key points: \(String(overview.prefix(450)))")
+        }
+        let superseded = concept.entries.filter { $0.reconciliationStatus == .superseded }
+        if !superseded.isEmpty {
+            for entry in superseded.prefix(3) {
+                let d1 = entry.sourceDate.map { " (\($0))" } ?? ""
+                let byTitle = entry.supersededByTitle ?? "newer source"
+                let d2 = entry.supersededByDate.map { " (\($0))" } ?? ""
+                lines.append("Superseded claim: \(entry.sourceTitle)\(d1) — \"\(String(entry.statement.text.prefix(160)))\" [superseded by \(byTitle)\(d2)]")
+            }
+        }
+        if !concept.conflicts.isEmpty {
+            for conflict in concept.conflicts.prefix(3) {
+                let d1 = conflict.firstSourceDate.map { " (\($0))" } ?? ""
+                let d2 = conflict.secondSourceDate.map { " (\($0))" } ?? ""
+                lines.append("Conflict: \(conflict.firstSourceTitle)\(d1) vs \(conflict.secondSourceTitle)\(d2) — \(String(conflict.explanation.prefix(220)))")
+            }
+        }
+        return String(lines.joined(separator: "\n").prefix(950))
     }
 }
 

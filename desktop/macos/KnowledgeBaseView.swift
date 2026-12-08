@@ -33,6 +33,8 @@ final class KnowledgeBaseController: ObservableObject {
     private(set) var cardGuide: KnowledgeCardGuide?
     private(set) var vectorStore: KnowledgeVectorStore?
     private var detectedContradictions: [KnowledgeContradiction] = []
+    private var failedReconcileKeys = Set<String>()
+    private var failedTopicNamingKeys = Set<String>()
     private var embeddingTask: Task<Void, Never>?
     private var topicNamingTask: Task<Void, Never>?
     private var reconcileTask: Task<Void, Never>?
@@ -85,6 +87,8 @@ final class KnowledgeBaseController: ObservableObject {
         topicNamingTask = nil
         reconcileTask?.cancel()
         reconcileTask = nil
+        failedReconcileKeys.removeAll()
+        failedTopicNamingKeys.removeAll()
         progressCancellable = nil
         compileCancellable = nil
         compiler?.stop()
@@ -214,6 +218,8 @@ final class KnowledgeBaseController: ObservableObject {
             cardGuide = nil
             vectorStore = nil
             detectedContradictions = []
+            failedReconcileKeys.removeAll()
+            failedTopicNamingKeys.removeAll()
             try store.disable(folder: folder, removeFolderArtifacts: removeFolderArtifacts)
             record = nil
             progress = .init()
@@ -443,6 +449,8 @@ final class KnowledgeBaseController: ObservableObject {
         }
         isReconcilingConcept = true
         let cards = snapshot.cards
+        let expectedFP = KnowledgeMerge.overviewFingerprint(sourceIDs: concept.sourceIDs, cards: cards)
+        failedReconcileKeys.remove("\(concept.slug)|\(expectedFP)")
         let budgetURL = store.budgetFileURL(for: record.id)
         Task { [weak self] in
             defer { self?.isReconcilingConcept = false }
@@ -477,10 +485,13 @@ final class KnowledgeBaseController: ObservableObject {
               reconcileTask == nil, let artifacts,
               let configuration = resolveAIConfiguration() else { return }
 
-        let pending = snapshot.concepts.filter { concept in
-            guard concept.sourceIDs.count >= 2 else { return false }
+        let pending: [(concept: KnowledgeConceptPage, failKey: String)] = snapshot.concepts.compactMap { concept in
+            guard concept.sourceIDs.count >= 2 else { return nil }
             let expectedFP = KnowledgeMerge.overviewFingerprint(sourceIDs: concept.sourceIDs, cards: snapshot.cards)
-            return concept.reconcileFingerprint != expectedFP
+            guard concept.reconcileFingerprint != expectedFP else { return nil }
+            let failKey = "\(concept.slug)|\(expectedFP)"
+            guard !failedReconcileKeys.contains(failKey) else { return nil }
+            return (concept, failKey)
         }
         guard !pending.isEmpty else { return }
 
@@ -491,13 +502,13 @@ final class KnowledgeBaseController: ObservableObject {
         reconcileTask = Task { [weak self] in
             defer { self?.reconcileTask = nil }
             var changedAny = false
-            for concept in pending.prefix(6) {
+            for item in pending.prefix(6) {
                 guard !Task.isCancelled else { return }
                 if KnowledgePowerState.isLowPowerModeEnabled { break }
                 let budget = KnowledgeTokenBudget.load(from: budgetURL)
                 guard budget.canSpend(limit: dailyLimit) else { break }
 
-                let result = try? await KnowledgeCompileRequest.reconcileConcept(concept, cards: cards) { instructions, input, maxTokens in
+                let result = try? await KnowledgeCompileRequest.reconcileConcept(item.concept, cards: cards) { instructions, input, maxTokens in
                     try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
                 }
                 if let result {
@@ -514,6 +525,8 @@ final class KnowledgeBaseController: ObservableObject {
                         try? b.save(to: budgetURL)
                     }.value
                     changedAny = true
+                } else {
+                    self?.failedReconcileKeys.insert(item.failKey)
                 }
             }
             if changedAny {
@@ -527,7 +540,12 @@ final class KnowledgeBaseController: ObservableObject {
         guard let record, record.mode == .autoOrganize, !progress.isPaused,
               !KnowledgePowerState.isLowPowerModeEnabled,
               let artifacts, let configuration = resolveAIConfiguration() else { return }
-        let unnamed = snapshot.topics.filter { !$0.nameGeneratedByAI && $0.conceptSlugs.count >= 2 }
+        let unnamed: [(topic: KnowledgeTopicPage, failKey: String)] = snapshot.topics.compactMap { topic in
+            guard !topic.nameGeneratedByAI && topic.conceptSlugs.count >= 2 else { return nil }
+            let failKey = "\(topic.id)|\(topic.conceptSlugs.joined(separator: ","))"
+            guard !failedTopicNamingKeys.contains(failKey) else { return nil }
+            return (topic, failKey)
+        }
         guard !unnamed.isEmpty, topicNamingTask == nil else { return }
 
         let conceptBySlug = Dictionary(uniqueKeysWithValues: snapshot.concepts.map { ($0.slug, $0) })
@@ -537,20 +555,20 @@ final class KnowledgeBaseController: ObservableObject {
         topicNamingTask = Task { [weak self] in
             defer { self?.topicNamingTask = nil }
             var renamedAny = false
-            for topic in unnamed.prefix(4) {
+            for item in unnamed.prefix(4) {
                 guard !Task.isCancelled else { return }
                 let budget = KnowledgeTokenBudget.load(from: budgetURL)
                 guard budget.canSpend(limit: dailyLimit) else { break }
 
-                let sampleNotes = topic.conceptSlugs.prefix(8).compactMap { conceptBySlug[$0]?.entries.first?.statement.text }
+                let sampleNotes = item.topic.conceptSlugs.prefix(8).compactMap { conceptBySlug[$0]?.entries.first?.statement.text }
                 let result = try? await KnowledgeCompileRequest.nameTopic(
-                    conceptNames: topic.conceptNames,
+                    conceptNames: item.topic.conceptNames,
                     sampleNotes: sampleNotes
                 ) { instructions, input, maxTokens in
                     try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
                 }
                 if let result {
-                    var updated = topic
+                    var updated = item.topic
                     updated.name = result.name
                     updated.summary = result.summary
                     updated.nameGeneratedByAI = true
@@ -562,6 +580,8 @@ final class KnowledgeBaseController: ObservableObject {
                         try? b.save(to: budgetURL)
                     }.value
                     renamedAny = true
+                } else {
+                    self?.failedTopicNamingKeys.insert(item.failKey)
                 }
             }
             if renamedAny {

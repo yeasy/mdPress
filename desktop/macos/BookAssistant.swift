@@ -497,30 +497,38 @@ final class BookAssistant: ObservableObject {
             let languages = dominantLanguage.map { [$0] } ?? []
             let foreign = !languages.isEmpty && languages.allSatisfy { TextLanguage.differs(question: question, from: $0) }
             let matches: [BookPassageIndex.Match]
+            let finalQuery: String
             if foreign || !history.isEmpty || direct.count < 3 || coverage < 0.8 {
                 let terms = await searchTerms(for: question, history: history, languages: languages,
                                               configuration: configuration)
                 try Task.checkCancellation()
                 if let terms, !terms.isEmpty {
+                    finalQuery = question + "\n" + terms
                     matches = try await Task.detached(priority: .userInitiated) {
-                        try Self.twoStageKnowledgeSearch(question + "\n" + terms, index: index, guide: guide, vectorSourceIDs: semanticIDs)
+                        try Self.twoStageKnowledgeSearch(finalQuery, index: index, guide: guide, vectorSourceIDs: semanticIDs)
                     }.value
                 } else {
+                    finalQuery = question
                     matches = direct
                 }
             } else {
+                finalQuery = question
                 matches = direct
             }
             guard !matches.isEmpty else {
                 update(id) { $0.state = .notFound }
                 return
             }
+            let conceptNotes = await Task.detached(priority: .userInitiated) {
+                guide?.conceptNotes(for: finalQuery, limit: 2) ?? []
+            }.value
             let sources = matches.enumerated().map { Source(number: $0.offset + 1, match: $0.element) }
             update(id) {
                 $0.sources = sources
                 $0.state = .answering
             }
-            let input = Self.input(question: question, scope: .book, bookTitle: bookTitle, history: history, sources: sources, isKnowledgeBase: true)
+            let input = Self.input(question: question, scope: .book, bookTitle: bookTitle, history: history,
+                                   sources: sources, isKnowledgeBase: true, conceptNotes: conceptNotes)
             let stream = StreamedText { [weak self] text in self?.showPartial(text, of: id) }
             let reply = try await configuration.generateText(instructions: Self.knowledgeBaseInstructions, input: input, maxOutputTokens: 2048,
                                                              onPartial: stream.receive)
@@ -786,7 +794,8 @@ final class BookAssistant: ObservableObject {
 
     static func input(question: String, scope: Scope, bookTitle: String,
                       history: [(question: String, answer: String)], sources: [Source],
-                      isKnowledgeBase: Bool = false) -> String {
+                      isKnowledgeBase: Bool = false,
+                      conceptNotes: [String] = []) -> String {
         var parts: [String]
         switch scope {
         case .book:
@@ -805,6 +814,10 @@ final class BookAssistant: ObservableObject {
                 let answer = turn.answer.replacingOccurrences(of: #"\[\d+\]"#, with: "", options: .regularExpression)
                 return "Q: \(turn.question)\nA: \(answer.prefix(1_000))"
             }.joined(separator: "\n\n"))
+        }
+        if !conceptNotes.isEmpty {
+            parts.append("Reconciled concept notes (cross-source context for updates and conflicts; still cite the numbered Passages [1], [2], ... for every claim):\n"
+                         + conceptNotes.joined(separator: "\n\n"))
         }
         parts.append("Passages:\n" + sources.map { source in
             "[\(source.number)] \(source.match.passage.location)\n\(source.match.passage.text)"

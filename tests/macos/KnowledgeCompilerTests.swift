@@ -216,6 +216,13 @@ struct KnowledgeCompilerTests {
         precondition(snapAfterMerge.concepts.first?.entries[0].reconciliationStatus == .superseded,
                      "Entry reconciliation status must survive deterministic merge")
 
+        // KnowledgeCardGuide surfaces reconciled Key Points, Superseded warnings, and Conflicts for in-app Q&A.
+        let reconciledGuide = KnowledgeCardGuide(snapshot: snapAfterMerge)
+        let notes = reconciledGuide.conceptNotes(for: "default timeout", limit: 2)
+        precondition(notes.count == 1, "Expected 1 reconciled concept note, got \(notes.count)")
+        precondition(notes[0].contains("Key points:") && notes[0].contains("Superseded claim:") && notes[0].contains("Conflict:"),
+                     "Reconciled concept note missing key points, superseded warning, or conflict: \(notes[0])")
+
         // 3. Homonym splitting via source-scoped `.splitConcept` overrides.
         let citeML = KnowledgeCitation(sourceID: "ml1", path: "ml.md", anchor: nil, page: nil, opening: "Transformer attention")
         let citeEE = KnowledgeCitation(sourceID: "ee1", path: "grid.md", anchor: nil, page: nil, opening: "Step-down transformer")
