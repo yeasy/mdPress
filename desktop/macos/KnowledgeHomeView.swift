@@ -5,7 +5,6 @@ import SwiftUI
 struct KnowledgeHomeView: View {
     enum SectionTab: String, CaseIterable, Identifiable {
         case topics
-        case graph
         case recent
         case attention
 
@@ -14,7 +13,6 @@ struct KnowledgeHomeView: View {
         var title: String {
             switch self {
             case .topics: words("Topics", "主题")
-            case .graph: words("Graph", "图谱")
             case .recent: words("Recent Sources", "最近吸收")
             case .attention: words("Needs Attention", "待处理")
             }
@@ -26,7 +24,8 @@ struct KnowledgeHomeView: View {
     let close: () -> Void
 
     @State private var tab: SectionTab = .topics
-    @State private var graphLayer: KnowledgeMapProjection.Layer = .topics
+    /// The topic or concept whose neighborhood is shown as a graph, if any.
+    @State private var graphLayer: KnowledgeMapProjection.Layer?
     @State private var selectedConceptSlug: String?
     @State private var searchFilter = ""
 
@@ -41,11 +40,11 @@ struct KnowledgeHomeView: View {
             Divider()
             if let concept = selectedConcept {
                 conceptDetail(concept)
-            } else if tab == .graph {
+            } else if let layer = graphLayer {
                 KnowledgeGraphView(
                     snapshot: controller.snapshot,
-                    layer: $graphLayer,
-                    searchFilter: searchFilter,
+                    layer: Binding(get: { layer }, set: { graphLayer = $0 }),
+                    searchFilter: "",
                     openConcept: { slug in
                         selectedConceptSlug = slug
                     },
@@ -57,7 +56,6 @@ struct KnowledgeHomeView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         switch tab {
                         case .topics: topicsContent
-                        case .graph: EmptyView()
                         case .recent: recentCardsContent
                         case .attention: attentionContent
                         }
@@ -76,7 +74,7 @@ struct KnowledgeHomeView: View {
     private var headerBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             titleRow
-            if selectedConcept == nil {
+            if selectedConcept == nil && graphLayer == nil {
                 HStack(spacing: 12) {
                     Picker("", selection: $tab) {
                         ForEach(SectionTab.allCases) { item in
@@ -104,9 +102,13 @@ struct KnowledgeHomeView: View {
 
     private var titleRow: some View {
         HStack(spacing: 12) {
-            if selectedConcept != nil {
+            if selectedConcept != nil || graphLayer != nil {
                 Button {
-                    selectedConceptSlug = nil
+                    if selectedConcept != nil {
+                        selectedConceptSlug = nil
+                    } else {
+                        graphLayer = nil
+                    }
                 } label: {
                     Label(words("Back", "返回"), systemImage: "chevron.left")
                 }
@@ -153,8 +155,6 @@ struct KnowledgeHomeView: View {
         case .topics:
             let n = controller.snapshot.topics.count
             return n > 0 ? "\(item.title) (\(n))" : item.title
-        case .graph:
-            return item.title
         case .recent:
             let n = controller.snapshot.cards.count
             return n > 0 ? "\(item.title) (\(n))" : item.title
@@ -195,7 +195,6 @@ struct KnowledgeHomeView: View {
                             .foregroundStyle(.secondary)
                         Button {
                             graphLayer = .topic(topic.id)
-                            tab = .graph
                         } label: {
                             Label(words("Graph", "图谱"), systemImage: "point.3.connected.trianglepath.dotted")
                                 .font(.caption)
@@ -322,7 +321,6 @@ struct KnowledgeHomeView: View {
                     Button {
                         graphLayer = .concept(concept.slug)
                         selectedConceptSlug = nil
-                        tab = .graph
                     } label: {
                         Label(words("Graph", "图谱"), systemImage: "point.3.connected.trianglepath.dotted")
                     }
@@ -651,8 +649,8 @@ struct KnowledgeHomeView: View {
 
 // MARK: - Interactive Tiered Knowledge Graph View (§5.9)
 
-/// Interactive tiered graph backed by `KnowledgeMapProjection` (capped at 150 nodes per layer):
-/// Topics → Topic Concepts & Sources → Focused Concept Neighborhood.
+/// The neighborhood of one topic or concept, opened from that topic or concept: the item and
+/// its direct neighbors (at most `KnowledgeMapProjection.focusedNodeLimit` nodes).
 struct KnowledgeGraphView: View {
     let snapshot: KnowledgeSnapshot
     @Binding var layer: KnowledgeMapProjection.Layer
@@ -661,6 +659,7 @@ struct KnowledgeGraphView: View {
     let openCitation: (KnowledgeCitation) -> Void
 
     @State private var selectedNodeID: String?
+    @State private var hoveredNodeID: String?
     @State private var zoom: CGFloat = 1.0
 
     private var projection: BookKnowledgeMap {
@@ -721,6 +720,7 @@ struct KnowledgeGraphView: View {
                             map: map,
                             layout: layout,
                             activeNodeID: activeNodeID,
+                            labeledNodeID: hoveredNodeID ?? activeNodeID,
                             confidenceLookup: confidenceLookup
                         )
                         ForEach(map.concepts) { node in
@@ -730,6 +730,13 @@ struct KnowledgeGraphView: View {
                                     isSelected: activeNodeID == node.id,
                                     isDimmed: isNodeDimmed(node, filter: filterQuery, activeNodeID: activeNodeID, map: map)
                                 )
+                                .onHover { inside in
+                                    if inside {
+                                        hoveredNodeID = node.id
+                                    } else if hoveredNodeID == node.id {
+                                        hoveredNodeID = nil
+                                    }
+                                }
                                 .position(x: pos.x * zoom, y: pos.y * zoom)
                                 .onTapGesture(count: 2) {
                                     handleDoubleTap(node)
@@ -755,6 +762,7 @@ struct KnowledgeGraphView: View {
             }
             .onChange(of: layer) { _ in
                 selectedNodeID = nil
+                hoveredNodeID = nil
                 zoom = 1.0
             }
         }
@@ -766,22 +774,12 @@ struct KnowledgeGraphView: View {
         HStack(spacing: 8) {
             // Breadcrumb drill-down trail
             HStack(spacing: 4) {
-                Button {
-                    layer = .topics
-                } label: {
-                    Text(words("All Topics", "全部主题"))
-                        .font(.callout.weight(layer == .topics ? .semibold : .regular))
-                }
-                .buttonStyle(.borderless)
-
                 if case .topic(let tid) = layer, let topic = topicByID[tid] {
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                     Text(topic.name)
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
                 } else if case .concept(let slug) = layer, let concept = conceptBySlug[slug] {
                     if let parentTopic = snapshot.topics.first(where: { $0.conceptSlugs.contains(slug) }) {
-                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                         Button {
                             layer = .topic(parentTopic.id)
                         } label: {
@@ -790,8 +788,8 @@ struct KnowledgeGraphView: View {
                                 .lineLimit(1)
                         }
                         .buttonStyle(.borderless)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                     }
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                     Text(concept.name)
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
@@ -804,16 +802,6 @@ struct KnowledgeGraphView: View {
                        "\(map.concepts.count) 节点 · \(map.edges.count) 关联"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-
-            if map.isPartial {
-                Text(words("Tiered ≤150", "分层 ≤150"))
-                    .font(.caption2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.12), in: Capsule())
-                    .help(words("Graph is capped at 150 nodes per layer; double-click a topic or concept to drill down.",
-                                "单层最多展示 150 个节点；双击主题或概念可继续钻取。"))
-            }
 
             HStack(spacing: 4) {
                 Button {
@@ -853,9 +841,9 @@ struct KnowledgeGraphView: View {
     private func edgesCanvas(map: BookKnowledgeMap,
                              layout: GraphLayout,
                              activeNodeID: String?,
+                             labeledNodeID: String?,
                              confidenceLookup: [String: KnowledgeRelationConfidence]) -> some View {
-        let semanticCount = map.edges.filter { $0.kind.semanticPredicate != nil }.count
-        return Canvas { context, _ in
+        Canvas { context, _ in
             for edge in map.edges {
                 guard let rawA = layout.positions[edge.source],
                       let rawB = layout.positions[edge.target] else { continue }
@@ -888,7 +876,9 @@ struct KnowledgeGraphView: View {
                         context.stroke(path, with: .color(strokeColor), lineWidth: lineWidth)
                     }
 
-                    if touchesActive || semanticCount <= 16 {
+                    // Relation names only for the node under the pointer (or the selected one):
+                    // labels on every edge at once are what made the graph unreadable.
+                    if let labeledNodeID, edge.source == labeledNodeID || edge.target == labeledNodeID {
                         let labelPt = CGPoint(
                             x: 0.25 * a.x + 0.5 * control.x + 0.25 * b.x,
                             y: 0.25 * a.y + 0.5 * control.y + 0.25 * b.y
@@ -1256,7 +1246,10 @@ struct KnowledgeGraphView: View {
             let cy = outerR + 130
 
             var conceptAngle: [String: Double] = [:]
-            if concepts.count == 1 {
+            if let hub = map.concepts.first(where: { $0.id.hasPrefix("topic:") }) {
+                positions[hub.id] = CGPoint(x: cx, y: cy)
+            }
+            if concepts.count == 1 && !map.concepts.contains(where: { $0.id.hasPrefix("topic:") }) {
                 positions[concepts[0].id] = CGPoint(x: cx, y: cy)
                 conceptAngle[concepts[0].id] = 0
             } else {

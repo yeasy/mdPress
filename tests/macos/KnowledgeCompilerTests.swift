@@ -495,6 +495,14 @@ struct KnowledgeCompilerTests {
             let drill = KnowledgeMapProjection.project(snap2, layer: .topic(raftTopic.id))
             precondition(drill.edges.contains { $0.kind.semanticPredicate == .requires },
                          "Drilled topic graph should carry semantic relations")
+            precondition(drill.concepts.count <= KnowledgeMapProjection.focusedNodeLimit
+                         && drill.concepts.contains { $0.id == "topic:\(raftTopic.id)" },
+                         "Topic graph should be the topic and at most a screenful of its concepts")
+        }
+        if let concept = snap2.concepts.first {
+            let focus = KnowledgeMapProjection.project(snap2, layer: .concept(concept.slug))
+            precondition(focus.concepts.count <= KnowledgeMapProjection.focusedNodeLimit,
+                         "Concept graph should stay within the focused limit")
         }
     }
 }

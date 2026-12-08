@@ -19,6 +19,19 @@ struct AIConfiguration: Sendable {
         if openRouterRoute != nil { return words("OpenRouter browser account", "OpenRouter 浏览器账号") }
         return platformAccount?.title ?? provider.title
     }
+    /// A low-cost model for background knowledge-base work (compiling, naming, reconciling) on
+    /// this route, or nil to keep the chat model. Only API-key routes whose catalog has a known
+    /// inexpensive default qualify; plans and account sign-ins keep the model the user picked.
+    var backgroundModel: String? {
+        guard !usesChatGPTPlan, openRouterRoute == nil, platformAccount == nil else { return nil }
+        switch provider {
+        case .openAI, .anthropic, .gemini, .deepSeek, .zhipu:
+            let cheap = provider.defaultModel
+            return cheap.isEmpty || cheap == model ? nil : cheap
+        case .openRouter, .siliconFlow, .ollama, .lmStudio, .custom:
+            return nil
+        }
+    }
     var chatGPTUsageURL: URL? { usesChatGPTPlan ? ChatGPTPlanClient.usageURL : nil }
     var openRouterAccountID: UUID? { openRouterRoute?.sessionID }
     /// Whether answers can draw on a web search run by the provider.
@@ -174,5 +187,29 @@ struct AIConfiguration: Sendable {
         if let platformAccount { return try await platformAccount.connection() }
         let key = try readAPIKey(provider, baseURL) ?? ""
         return AIConnection(provider: provider, address: baseURL.absoluteString, apiKey: key)
+    }
+}
+
+/// Published list prices, used only to show rough dollar estimates for knowledge-base work.
+enum AIModelPricing {
+    /// USD per million input and output tokens, for models with a known list price.
+    static func rates(for model: String) -> (input: Double, output: Double)? {
+        let id = model.split(separator: "/").last.map(String.init) ?? model
+        switch id {
+        case "claude-haiku-5-5": return (0.10, 0.50)
+        case "claude-sonnet-5-5": return (2, 10)
+        case "claude-opus-5-5": return (4, 20)
+        default: return nil
+        }
+    }
+
+    /// Background knowledge work is mostly reading: assume 85% input and 15% output tokens.
+    static func dollars(tokens: Int, model: String) -> Double? {
+        guard let rates = rates(for: model) else { return nil }
+        return Double(tokens) / 1_000_000 * (0.85 * rates.input + 0.15 * rates.output)
+    }
+
+    static func format(_ dollars: Double) -> String {
+        dollars < 0.01 ? "< $0.01" : String(format: "$%.2f", dollars)
     }
 }

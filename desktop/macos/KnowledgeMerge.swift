@@ -859,6 +859,10 @@ struct KnowledgeCardGuide: Sendable {
 // MARK: - Tiered Graph Projection (§5.9, capped at 150 nodes per layer)
 
 enum KnowledgeMapProjection {
+    /// A focused graph stays small enough to read: the item itself plus its direct neighbors.
+    static let focusedNodeLimit = 20
+    static let focusedNeighborLimit = 12
+
     enum Layer: Equatable, Sendable {
         case topics
         case topic(String)
@@ -931,15 +935,22 @@ enum KnowledgeMapProjection {
             }
 
         case .topic(let topicID):
-            // Layer 2: Concepts within one topic + their citing sources + semantic relations.
+            // One topic and its most-cited concepts, with the relations among them.
             guard let topic = snapshot.topics.first(where: { $0.id == topicID }) else {
                 return BookKnowledgeMap.projected(concepts: [], edges: [])
             }
-            for slug in topic.conceptSlugs.prefix(80) {
-                guard let concept = conceptBySlug[slug] else { continue }
-                let cid = "concept:\(slug)"
+            let hubID = "topic:\(topic.id)"
+            addNode(BookKnowledgeMap.Concept(
+                id: hubID, title: topic.name, kind: .concept,
+                sources: [], mentions: topic.sourceIDs.count, isTopic: true
+            ))
+            let members = topic.conceptSlugs.compactMap { conceptBySlug[$0] }
+                .sorted { $0.entries.count != $1.entries.count ? $0.entries.count > $1.entries.count : $0.name < $1.name }
+                .prefix(focusedNodeLimit - 1)
+            for concept in members {
+                let cid = "concept:\(concept.slug)"
                 let sources = concept.entries.prefix(6).map { entry in
-                    BookKnowledgeMap.Source(id: "\(entry.sourceID)#\(slug)", chapter: entry.sourcePath,
+                    BookKnowledgeMap.Source(id: "\(entry.sourceID)#\(concept.slug)", chapter: entry.sourcePath,
                                             chapterTitle: entry.sourceTitle, anchor: entry.statement.citations.first?.anchor,
                                             heading: concept.name, excerpt: entry.statement.text)
                 }
@@ -947,23 +958,10 @@ enum KnowledgeMapProjection {
                     id: cid, title: concept.name, kind: .concept,
                     sources: sources, aliases: concept.aliases, mentions: concept.entries.count
                 ))
-            }
-            for srcID in topic.sourceIDs.prefix(max(0, KnowledgeMerge.maxGraphNodes - nodes.count)) {
-                guard let card = cardByID[srcID] else { continue }
-                let did = "doc:\(card.id)"
-                let src = BookKnowledgeMap.Source(id: card.id, chapter: card.primaryPath, chapterTitle: card.title,
-                                                  anchor: nil, heading: card.title,
-                                                  excerpt: card.summary.first?.text ?? card.title)
-                addNode(BookKnowledgeMap.Concept(id: did, title: card.title, kind: .document, sources: [src]))
-            }
-            for slug in topic.conceptSlugs where nodeIDs.contains("concept:\(slug)") {
-                guard let concept = conceptBySlug[slug] else { continue }
-                for srcID in concept.sourceIDs where nodeIDs.contains("doc:\(srcID)") {
-                    edges.append(BookKnowledgeMap.Edge(
-                        source: "concept:\(slug)", target: "doc:\(srcID)", kind: .reference,
-                        strength: 1, sources: []
-                    ))
-                }
+                edges.append(BookKnowledgeMap.Edge(
+                    source: cid, target: hubID, kind: .contains,
+                    strength: Double(concept.entries.count), sources: []
+                ))
             }
             for rel in snapshot.relations {
                 let from = "concept:\(rel.subjectSlug)"
@@ -976,7 +974,7 @@ enum KnowledgeMapProjection {
             }
 
         case .concept(let slug):
-            // Layer 3: One focused concept + its directly connected concepts and citing sources.
+            // One concept, its directly related concepts, then the sources it cites, up to the limit.
             guard let focus = conceptBySlug[slug] else {
                 return BookKnowledgeMap.projected(concepts: [], edges: [])
             }
@@ -985,28 +983,36 @@ enum KnowledgeMapProjection {
                 id: focusID, title: focus.name, kind: .concept,
                 sources: [], aliases: focus.aliases, mentions: focus.entries.count, isTopic: true
             ))
-            for rel in snapshot.relations where rel.subjectSlug == slug || rel.objectSlug == slug {
+            let direct = snapshot.relations
+                .filter { ($0.subjectSlug == slug) != ($0.objectSlug == slug) }
+                .sorted { $0.citations.count > $1.citations.count }
+            var neighbors = 0
+            for rel in direct {
                 let otherSlug = rel.subjectSlug == slug ? rel.objectSlug : rel.subjectSlug
-                if let other = conceptBySlug[otherSlug] {
+                guard let other = conceptBySlug[otherSlug] else { continue }
+                let otherID = "concept:\(otherSlug)"
+                if !nodeIDs.contains(otherID) {
+                    guard neighbors < focusedNeighborLimit else { continue }
+                    neighbors += 1
                     addNode(BookKnowledgeMap.Concept(
-                        id: "concept:\(otherSlug)", title: other.name, kind: .concept,
+                        id: otherID, title: other.name, kind: .concept,
                         sources: [], aliases: other.aliases, mentions: other.entries.count
                     ))
-                    edges.append(BookKnowledgeMap.Edge(
-                        source: "concept:\(rel.subjectSlug)", target: "concept:\(rel.objectSlug)",
-                        kind: .semantic(rel.predicate), strength: Double(rel.citations.count), sources: []
-                    ))
                 }
+                edges.append(BookKnowledgeMap.Edge(
+                    source: "concept:\(rel.subjectSlug)", target: "concept:\(rel.objectSlug)",
+                    kind: .semantic(rel.predicate), strength: Double(rel.citations.count), sources: []
+                ))
             }
             for entry in focus.entries {
+                guard nodes.count < focusedNodeLimit else { break }
                 let did = "doc:\(entry.sourceID)"
+                guard !nodeIDs.contains(did) else { continue }
                 let src = BookKnowledgeMap.Source(id: "\(entry.sourceID)#\(slug)", chapter: entry.sourcePath,
                                                   chapterTitle: entry.sourceTitle, anchor: entry.statement.citations.first?.anchor,
                                                   heading: focus.name, excerpt: entry.statement.text)
                 addNode(BookKnowledgeMap.Concept(id: did, title: entry.sourceTitle, kind: .document, sources: [src]))
-                if nodeIDs.contains(did) {
-                    edges.append(BookKnowledgeMap.Edge(source: focusID, target: did, kind: .reference, strength: 1, sources: [src]))
-                }
+                edges.append(BookKnowledgeMap.Edge(source: focusID, target: did, kind: .reference, strength: 1, sources: [src]))
             }
         }
 

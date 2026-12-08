@@ -53,13 +53,19 @@ final class KnowledgeBaseController: ObservableObject {
     var attentionEntries: [KnowledgeLocalState.Entry] { coordinator?.attentionEntries ?? [] }
 
     /// Resolves AI configuration using this folder's provider/model override (or global default).
-    func resolveAIConfiguration() -> AIConfiguration? {
+    /// Background work (compiling, naming, reconciling, merging) runs on the route's low-cost model
+    /// unless this folder pins a model; questions keep the chat model.
+    func resolveAIConfiguration(background: Bool = false) -> AIConfiguration? {
         let providerOverride = record?.providerOverride.flatMap(AIProvider.init(rawValue:))
         guard let config = try? AIConfiguration.configured(
             providerOverride: providerOverride,
             modelOverride: record?.modelOverride
         ) else { return nil }
         guard (try? config.validateStoredCredentials()) != nil else { return nil }
+        if background, record?.modelOverride == nil, let cheap = config.backgroundModel,
+           let cheaper = try? AIConfiguration.configured(providerOverride: providerOverride, modelOverride: cheap) {
+            return cheaper
+        }
         return config
     }
 
@@ -282,7 +288,7 @@ final class KnowledgeBaseController: ObservableObject {
     /// Triggers background AI compilation when in `.autoOrganize` mode and an AI provider is configured.
     func startAutoCompileIfReady() {
         guard let record, record.mode == .autoOrganize, !progress.isPaused,
-              let compiler, let configuration = resolveAIConfiguration() else { return }
+              let compiler, let configuration = resolveAIConfiguration(background: true) else { return }
         compiler.compilePending(
             model: configuration.model,
             dailyTokenLimit: record.dailyTokenLimit,
@@ -492,7 +498,7 @@ final class KnowledgeBaseController: ObservableObject {
         guard let record, record.mode == .autoOrganize, record.reconcileConcepts,
               !progress.isPaused, !KnowledgePowerState.isLowPowerModeEnabled,
               reconcileTask == nil, let artifacts,
-              let configuration = resolveAIConfiguration() else { return }
+              let configuration = resolveAIConfiguration(background: true) else { return }
 
         let pending: [(concept: KnowledgeConceptPage, failKey: String)] = snapshot.concepts.compactMap { concept in
             guard concept.sourceIDs.count >= 2 else { return nil }
@@ -548,7 +554,7 @@ final class KnowledgeBaseController: ObservableObject {
     private func nameUnnamedTopicsIfNeeded(for snapshot: KnowledgeSnapshot) {
         guard let record, record.mode == .autoOrganize, !progress.isPaused,
               !KnowledgePowerState.isLowPowerModeEnabled,
-              let artifacts, let configuration = resolveAIConfiguration() else { return }
+              let artifacts, let configuration = resolveAIConfiguration(background: true) else { return }
         let unnamed: [(topic: KnowledgeTopicPage, failKey: String)] = snapshot.topics.compactMap { topic in
             guard !topic.nameGeneratedByAI && topic.conceptSlugs.count >= 2 else { return nil }
             let failKey = "\(topic.id)|\(topic.conceptSlugs.joined(separator: ","))"
@@ -603,7 +609,7 @@ final class KnowledgeBaseController: ObservableObject {
     /// and asks AI to judge high-similarity concept pairs (>= 0.88) once per pair (§5.6).
     private func syncEmbeddingsAndConceptMerges(for snapshot: KnowledgeSnapshot) {
         guard let record, let vectorStore, let artifacts,
-              let configuration = resolveAIConfiguration(),
+              let configuration = resolveAIConfiguration(background: true),
               let route = KnowledgeEmbeddingRoute.resolve(for: configuration),
               !snapshot.cards.isEmpty else { return }
         let judgedURL = store.judgedMergesURL(for: record.id)
@@ -903,23 +909,6 @@ struct KnowledgeSidebarBanner: View {
             }
 
             HStack(spacing: 6) {
-                Button(action: controller.toggleAssistant) {
-                    HStack(spacing: 4) {
-                        Image(systemName: record.mode == .searchOnly ? "magnifyingglass" : "sparkles")
-                            .font(.system(size: 11))
-                        Text(record.mode == .searchOnly ? words("Search", "搜索") : words("Ask", "提问"))
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 5)
-                    .background(controller.showsAssistant ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
                 if record.mode == .autoOrganize || !controller.snapshot.cards.isEmpty {
                     Button(action: controller.toggleKnowledgeHome) {
                         HStack(spacing: 4) {
@@ -964,21 +953,62 @@ struct KnowledgeSidebarBanner: View {
     }
 }
 
+/// "~1.2M tokens ≈ $0.14", with the dollar part only when the model's list price is known.
+func knowledgeCostLabel(tokens: Int, model: String?) -> String {
+    let count = "~" + formatTokenCount(tokens)
+    guard let model, let dollars = AIModelPricing.dollars(tokens: tokens, model: model) else { return count }
+    return count + " ≈ " + AIModelPricing.format(dollars)
+}
+
+/// Daily token budget choices, with any extra values (the current and recommended limits) folded in.
+func knowledgeBudgetOptions(including extra: [Int], recommended: Int = 0,
+                            model: String?) -> [(label: String, tokens: Int)] {
+    let values = Set([0, 100_000, 500_000, 2_000_000] + extra.filter { $0 > 0 }).sorted { a, b in
+        a == 0 ? false : (b == 0 ? true : a < b)
+    }
+    return values.map { tokens in
+        guard tokens > 0 else { return (words("Unlimited", "不限制"), 0) }
+        var label = formatTokenCount(tokens) + " / " + words("day", "天")
+        if let model, let dollars = AIModelPricing.dollars(tokens: tokens, model: model) {
+            label += " ≈ " + AIModelPricing.format(dollars)
+        }
+        if tokens == recommended { label += words(" (recommended)", "（推荐）") }
+        return (label, tokens)
+    }
+}
+
 /// Preflight confirmation sheet shown before enabling a folder knowledge base.
 struct KnowledgeSetupSheet: View {
     @ObservedObject var controller: KnowledgeBaseController
     @State private var selectedMode: KnowledgeBaseMode = .ask
     @State private var providerOverride: AIProvider? = nil
     @State private var dailyTokenLimit: Int = 0 // 0 = unlimited
-    @State private var reconcileConcepts = false
-    @State private var addToGitIgnore = false
+    @State private var choseBudget = false
+    @State private var reconcileConcepts = true
+    @State private var addToGitIgnore = true
 
-    private static let budgetPresets: [(label: String, tokens: Int)] = [
-        (words("Unlimited", "不限制"), 0),
-        ("100K / " + words("day", "天"), 100_000),
-        ("500K / " + words("day", "天"), 500_000),
-        ("2M / " + words("day", "天"), 2_000_000),
-    ]
+    /// The configuration questions use, and the cheaper model background organizing uses.
+    private var aiRoute: (chat: AIConfiguration, backgroundModel: String)? {
+        guard let ai = try? AIConfiguration.configured(providerOverride: providerOverride) else { return nil }
+        return (ai, ai.backgroundModel ?? ai.model)
+    }
+
+    /// First-pass organizing tokens, including concept reconciliation when it is on.
+    private var estimatedTokens: Int {
+        guard let base = controller.preflight?.estimatedCompileTokens, base > 0 else { return 0 }
+        return reconcileConcepts ? base + base * 3 / 10 : base
+    }
+
+    /// Room for the whole first pass in about a day, with some slack, rounded up to 100K.
+    private var recommendedBudget: Int {
+        guard estimatedTokens > 0 else { return 0 }
+        let slack = estimatedTokens * 3 / 2
+        return (slack + 99_999) / 100_000 * 100_000
+    }
+
+    private var budgetChoice: Binding<Int> {
+        Binding(get: { dailyTokenLimit }, set: { dailyTokenLimit = $0; choseBudget = true })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1034,16 +1064,18 @@ struct KnowledgeSetupSheet: View {
                     HStack {
                         Text(words("Daily Token Budget", "每日 token 上限")).font(.callout)
                         Spacer()
-                        Picker("", selection: $dailyTokenLimit) {
-                            ForEach(Self.budgetPresets, id: \.tokens) { preset in
-                                Text(preset.label).tag(preset.tokens)
+                        Picker("", selection: budgetChoice) {
+                            ForEach(knowledgeBudgetOptions(including: [dailyTokenLimit, recommendedBudget],
+                                                           recommended: recommendedBudget,
+                                                           model: aiRoute?.backgroundModel), id: \.tokens) { option in
+                                Text(option.label).tag(option.tokens)
                             }
                         }
                         .labelsHidden()
                         .frame(width: 210)
                     }
-                    Toggle(words("Cross-source concept reconciliation (updates, conflicts & homonyms)",
-                                 "开启跨资料概念对账（自动标注取代、冲突与同名不同义，约增 1× 编译消耗）"),
+                    Toggle(words("Reconcile concepts across sources (only concepts with ≥ 2 sources; included in the estimate)",
+                                 "跨资料概念对账（仅 ≥ 2 个来源的概念；已计入预估）"),
                            isOn: $reconcileConcepts)
                         .font(.callout)
                 }
@@ -1061,9 +1093,9 @@ struct KnowledgeSetupSheet: View {
             } else if let preflight = controller.preflight {
                 VStack(alignment: .leading, spacing: 5) {
                     summaryRow(words("Files to index", "将吸收文件"), value: "\(preflight.supportedFiles)")
-                    if selectedMode == .autoOrganize && preflight.estimatedCompileTokens > 0 {
-                        summaryRow(words("Est. initial compile tokens", "预计首次整理消耗"),
-                                   value: "~\(formatTokenCount(preflight.estimatedCompileTokens))")
+                    if selectedMode == .autoOrganize && estimatedTokens > 0 {
+                        summaryRow(words("Est. first organizing pass", "预计首次整理消耗"),
+                                   value: knowledgeCostLabel(tokens: estimatedTokens, model: aiRoute?.backgroundModel))
                     }
                     if preflight.estimatedOCRPages > 0 {
                         summaryRow(words("PDF pages needing OCR", "需本机 OCR 的 PDF 页数"),
@@ -1093,11 +1125,18 @@ struct KnowledgeSetupSheet: View {
             }
 
             if selectedMode != .searchOnly {
-                if let ai = try? AIConfiguration.configured(providerOverride: providerOverride) {
-                    Text(words("Using: \(ai.providerTitle) · \(ai.model)",
-                               "将使用：\(ai.providerTitle) · \(ai.model)"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let route = aiRoute {
+                    Group {
+                        if selectedMode == .autoOrganize && route.backgroundModel != route.chat.model {
+                            Text(words("Using: \(route.chat.providerTitle) · questions \(route.chat.model) · organizing \(route.backgroundModel)",
+                                       "将使用：\(route.chat.providerTitle) · 问答 \(route.chat.model) · 整理 \(route.backgroundModel)"))
+                        } else {
+                            Text(words("Using: \(route.chat.providerTitle) · \(route.chat.model)",
+                                       "将使用：\(route.chat.providerTitle) · \(route.chat.model)"))
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 } else {
                     Text(words("No AI provider configured yet. You can still index now and connect one in Settings later.",
                                "尚未配置 AI 服务商。仍可先建索引，稍后在设置中连接服务商。"))
@@ -1127,6 +1166,13 @@ struct KnowledgeSetupSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+        .onAppear(perform: applyRecommendedBudget)
+        .onChange(of: recommendedBudget) { _ in applyRecommendedBudget() }
+    }
+
+    /// Until the user picks a budget, follow the recommendation as the estimate comes in.
+    private func applyRecommendedBudget() {
+        if !choseBudget { dailyTokenLimit = recommendedBudget }
     }
 
     private func summaryRow(_ label: String, value: String) -> some View {
@@ -1146,13 +1192,7 @@ struct KnowledgeSettingsSheet: View {
     @State private var dailyTokenLimit: Int = 0
     @State private var ocrOnlyOnACPower = true
     @State private var reconcileConcepts = false
-
-    private static let budgetPresets: [(label: String, tokens: Int)] = [
-        (words("Unlimited", "不限制"), 0),
-        ("100K / " + words("day", "天"), 100_000),
-        ("500K / " + words("day", "天"), 500_000),
-        ("2M / " + words("day", "天"), 2_000_000),
-    ]
+    @State private var organizingModel: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1172,8 +1212,10 @@ struct KnowledgeSettingsSheet: View {
                     }
                 }
                 Picker(words("Daily Token Budget", "每日 token 上限"), selection: $dailyTokenLimit) {
-                    ForEach(Self.budgetPresets, id: \.tokens) { preset in
-                        Text(preset.label).tag(preset.tokens)
+                    ForEach(knowledgeBudgetOptions(including: [dailyTokenLimit],
+                                                   model: organizingModel),
+                            id: \.tokens) { option in
+                        Text(option.label).tag(option.tokens)
                     }
                 }
                 Toggle(words("Run Vision OCR only on AC power", "仅接通电源时运行本机 OCR"), isOn: $ocrOnlyOnACPower)
@@ -1252,13 +1294,18 @@ struct KnowledgeSettingsSheet: View {
                 ocrOnlyOnACPower = rec.ocrOnlyOnACPower
                 reconcileConcepts = rec.reconcileConcepts
             }
+            organizingModel = controller.resolveAIConfiguration(background: true)?.model
         }
     }
 }
 
 private func formatTokenCount(_ count: Int) -> String {
-    if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000) }
-    if count >= 1_000 { return String(format: "%.1fK", Double(count) / 1_000) }
+    func short(_ value: Double, _ unit: String) -> String {
+        let text = String(format: "%.1f", value)
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + unit
+    }
+    if count >= 1_000_000 { return short(Double(count) / 1_000_000, "M") }
+    if count >= 1_000 { return short(Double(count) / 1_000, "K") }
     return "\(count)"
 }
 
