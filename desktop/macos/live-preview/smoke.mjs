@@ -115,6 +115,7 @@ async function testWebKit() {
     await testSplitViewport(browser);
     await testPassageClicks(browser);
     await testLineEndClicks(browser);
+    await testHeadingFolds(browser);
     await testMermaid(browser);
     await testVim(browser);
     console.log("WebKit Live Preview checks passed.");
@@ -436,6 +437,45 @@ async function testLineEndClicks(browser) {
   assert.ok(column > 0 && column < 5, String(column));
   await page.close();
   console.log("WebKit line-end click checks passed.");
+}
+
+// With the caret on a heading its marks open dimmed. The chevron beside it
+// folds the section as far as the next heading of its level, leaving the
+// Markdown as it was, and an outline jump into the section opens it again.
+async function testHeadingFolds(browser) {
+  const text = ["# 篇", "", "## 推理如何演化为思考", "", "要让推理 **发生** 质变。", "", "### 细节", "", "更多内容。", "",
+    "## 下一节", "", "其他内容。"].join("\n");
+  const page = await startPage(browser, text, { language: "zh-Hans", outline: true });
+  const heading = page.locator(".cm-line.md-h2").first();
+  await heading.click({ position: { x: 300, y: 10 } });
+  assert.equal(await heading.locator(".md-syntax").innerText(), "##");
+  await page.locator(".md-strong").click();
+  assert.deepEqual(await page.locator(".md-strong .md-syntax").allInnerTexts(), ["**", "**"]);
+
+  const chevron = heading.locator(".md-fold");
+  assert.equal(await chevron.getAttribute("aria-label"), "折叠本节");
+  await chevron.dispatchEvent("mousedown");
+  await page.waitForSelector(".md-fold-placeholder");
+  const visible = await page.locator(".cm-content").innerText();
+  assert.ok(!visible.includes("细节") && !visible.includes("更多内容") && visible.includes("下一节"), visible);
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), text);
+  assert.equal(await page.locator(".md-fold-closed").getAttribute("aria-expanded"), "false");
+
+  const outline = await page.evaluate(() => events.findLast(event => event.type === "outline"));
+  const hidden = outline.headings.find(heading => heading.title === "细节");
+  assert.equal(await page.evaluate(({ offset, version }) => mdpressEditor.revealHeading(offset, version),
+    { offset: hidden.offset, version: outline.version }), true);
+  await page.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("细节"));
+  assert.equal(await page.locator(".md-fold-placeholder").count(), 0);
+
+  // Source mode shows every line, folded or not.
+  await page.locator(".cm-line.md-h2 .md-fold").first().dispatchEvent("mousedown");
+  await page.waitForSelector(".md-fold-placeholder");
+  await page.evaluate(() => mdpressEditor.setSourceMode(true));
+  assert.ok((await page.locator(".cm-content").innerText()).includes("更多内容"));
+  assert.equal(await page.locator(".md-fold").count(), 0);
+  await page.close();
+  console.log("WebKit heading fold checks passed.");
 }
 
 // A Mermaid fence shows its diagram. With the caret in the fence its code

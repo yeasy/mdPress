@@ -8,6 +8,7 @@ import { Vim, getCM, vim } from "@replit/codemirror-vim";
 import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
+import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
 
 let editor;
 let listeners;
@@ -206,6 +207,7 @@ function observeEditorLayout(view, signal) {
 function revealHeading(offset, version) {
   if (!editor || composing(editor) || !outline || version !== outlineVersion || outline.version !== version ||
       !outline.headings.some(heading => heading.offset === offset)) return false;
+  unfoldAround(editor, offset);
   scrollToHeading(editor, offset);
   updateOutlinePosition(offset);
   return true;
@@ -320,7 +322,7 @@ const events = [
 ];
 
 function modeExtension() {
-  return sourceMode ? EditorView.editorAttributes.of({ class: "md-source" }) : livePresentation;
+  return sourceMode ? EditorView.editorAttributes.of({ class: "md-source" }) : [livePresentation, headingFolding];
 }
 
 // Line numbers belong to the Markdown source, where they match the file;
@@ -465,6 +467,7 @@ function open(text, options = {}) {
   vimReport = null;
   linkHint = options.linkHint ?? "";
   if (options.language) document.documentElement.lang = options.language;
+  setFoldPhrases(options.language === "zh-Hans");
   setAppearance(options.appearance, options.accent);
   const view = new EditorView({
     state: EditorState.create({

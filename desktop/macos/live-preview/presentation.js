@@ -565,11 +565,15 @@ function presentation(state) {
       if (/^(?:ATXHeading[1-6]|SetextHeading[12])$/.test(name)) {
         const level = name.at(-1);
         decorations.push(Decoration.line({ class: "md-heading md-h" + level }).range(doc.lineAt(from).from));
-        if (!isActive(from, to)) {
-          const marks = node.getChildren("HeaderMark");
-          const line = doc.lineAt(from);
-          const closing = marks.length > 1 ? marks.at(-1).from : line.to;
-          const identifier = /[ \t]+\{#[^{}\s]+\}[ \t]*$/.exec(doc.sliceString(from, closing));
+        const marks = node.getChildren("HeaderMark");
+        const line = doc.lineAt(from);
+        const closing = marks.length > 1 ? marks.at(-1).from : line.to;
+        const identifier = /[ \t]+\{#[^{}\s]+\}[ \t]*$/.exec(doc.sliceString(from, closing));
+        if (isActive(from, to)) {
+          // Open syntax reads as a quiet aside to the heading it marks.
+          for (const header of marks) mark(header.from, header.to, "md-syntax");
+          if (identifier) mark(closing - identifier[0].length, closing, "md-syntax");
+        } else {
           if (identifier) hide(closing - identifier[0].length, closing);
           for (const header of marks) {
             const line = doc.lineAt(header.from);
@@ -590,10 +594,9 @@ function presentation(state) {
 
       if (inlineStyles[name]) {
         mark(from, to, inlineStyles[name]);
-        if (!atMark(from, to)) {
-          if (node.firstChild) hide(node.firstChild.from, node.firstChild.to);
-          if (node.lastChild) hide(node.lastChild.from, node.lastChild.to);
-        }
+        const show = atMark(from, to) ? (from, to) => mark(from, to, "md-syntax") : hide;
+        if (node.firstChild) show(node.firstChild.from, node.firstChild.to);
+        if (node.lastChild && node.lastChild !== node.firstChild) show(node.lastChild.from, node.lastChild.to);
         return;
       }
 
@@ -618,6 +621,9 @@ function presentation(state) {
           if (!atCaret(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
             hide(from, link.from);
             hide(link.to, to);
+          } else {
+            mark(from, link.from, "md-syntax");
+            mark(link.to, to, "md-syntax");
           }
         }
         return;

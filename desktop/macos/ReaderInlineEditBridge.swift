@@ -142,6 +142,7 @@ enum ReaderInlineEditBridge {
                     .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
                     .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); text-decoration: underline; }
                     .mdpress-inline-edit .md-code { font-family: ui-monospace, monospace; }
+                    .mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 42%, transparent); text-decoration: none; }
                     .mdpress-inline-edit .md-code-line {
                         font-family: ui-monospace, monospace;
                         font-size: .89em;

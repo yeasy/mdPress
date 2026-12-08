@@ -92,6 +92,53 @@ body {
 }
 .md-code-line { background: var(--wash); }
 .md-marker { color: var(--accent); }
+/* Syntax opened under the caret stays legible but steps back from the text. */
+.md-syntax { color: color-mix(in srgb, var(--muted) 62%, transparent); }
+.md-syntax.md-link, .md-link .md-syntax { text-decoration: none; }
+/* A chevron in the margin folds a heading's section. */
+.md-foldable .md-heading { position: relative; }
+.md-fold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1.4rem;
+  width: 1.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .12s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.md-fold::before {
+  content: "";
+  width: .38rem;
+  height: .38rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-.1rem) rotate(45deg);
+  transition: transform .12s ease;
+}
+.md-fold-closed::before { transform: translateX(-.08rem) rotate(-45deg); }
+.md-heading:hover > .md-fold, .md-fold-closed, .md-fold:focus-visible { opacity: 1; }
+.md-fold:hover { color: var(--ink); }
+.md-fold-placeholder {
+  display: inline-block;
+  margin-inline-start: .4em;
+  padding: 0 .4em;
+  border-radius: 4px;
+  background: var(--wash);
+  color: var(--muted);
+  font-size: .7em;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.md-fold-placeholder:hover { color: var(--ink); }
 .md-quote, .md-reference-line { color: var(--muted); }
 .md-image {
   border: 1px solid var(--line);
