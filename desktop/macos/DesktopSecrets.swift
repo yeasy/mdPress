@@ -8,6 +8,10 @@ import Security
 /// “Always Allow” to one build and asks for access again after every update. Files
 /// never ask. Items an earlier build left in Keychain move here the first time
 /// they are needed, which asks once more.
+///
+/// The files stay out of Time Machine and Spotlight: a backup disk may not be
+/// encrypted, and Spotlight would otherwise index the plain text. Spotlight skips
+/// any folder whose name ends in “.noindex”.
 struct DesktopSecrets: Sendable {
     /// The Keychain service earlier builds used for these secrets.
     let legacyService: String
@@ -22,7 +26,7 @@ struct DesktopSecrets: Sendable {
         legacyService = bundle + "." + kind
         self.folder = folder ?? URL.applicationSupportDirectory
             .appendingPathComponent(bundle, isDirectory: true)
-            .appendingPathComponent("Credentials", isDirectory: true)
+            .appendingPathComponent("Credentials.noindex", isDirectory: true)
             .appendingPathComponent(kind, isDirectory: true)
     }
 
@@ -152,6 +156,10 @@ struct DesktopSecrets: Sendable {
         try manager.createDirectory(at: folder, withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o700])
         try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        var excluded = URLResourceValues()
+        excluded.isExcludedFromBackup = true
+        var location = folder
+        try location.setResourceValues(excluded)
     }
 
     private func dataFile(_ account: String) -> URL {

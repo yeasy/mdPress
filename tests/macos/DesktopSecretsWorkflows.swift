@@ -23,6 +23,9 @@ struct DesktopSecretsWorkflows {
         precondition(DesktopSecrets.name(for: custom).hasPrefix("sha256-"))
         precondition(DesktopSecrets.account(named: DesktopSecrets.name(for: "user/1+2?")) == "user/1+2?")
         try permissions(store.folder, 0o700)
+        // Kept out of backups, and by default out of Spotlight.
+        try check(store.folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        precondition(DesktopSecrets(kind: "ai").folder.deletingLastPathComponent().pathExtension == "noindex")
         for file in try FileManager.default.contentsOfDirectory(atPath: store.folder.path) {
             try permissions(store.folder.appendingPathComponent(file), 0o600)
         }
