@@ -39,35 +39,56 @@ struct AIConfiguration: Sendable {
     }
 
     static func configured(defaults: UserDefaults = .standard, openRouterAccount: OpenRouterAccount = .shared) throws -> Self {
-        let provider = defaults.string(forKey: "aiProvider").flatMap(AIProvider.init(rawValue:)) ?? .openAI
-        if provider == .openAI,
+        try configured(providerOverride: nil, modelOverride: nil, defaults: defaults, openRouterAccount: openRouterAccount)
+    }
+
+    /// Resolves AI configuration using an optional per-folder provider/model override,
+    /// falling back to global preferences when nil.
+    static func configured(providerOverride: AIProvider?, modelOverride: String? = nil,
+                           defaults: UserDefaults = .standard,
+                           openRouterAccount: OpenRouterAccount = .shared) throws -> Self {
+        let provider = providerOverride ?? defaults.string(forKey: "aiProvider").flatMap(AIProvider.init(rawValue:)) ?? .openAI
+        let customModel = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == .openAI, providerOverride == nil,
            defaults.string(forKey: OpenAIAuthentication.preference) == OpenAIAuthentication.chatGPT.rawValue {
             guard let account = defaults.string(forKey: OpenAIAuthentication.accountPreference), !account.isEmpty else {
                 throw ChatGPTPlanIssue.signIn
             }
-            guard let model = defaults.string(forKey: OpenAIAuthentication.modelPreference(for: account)), !model.isEmpty else {
+            let saved = defaults.string(forKey: OpenAIAuthentication.modelPreference(for: account)) ?? ""
+            let chosen = (customModel?.isEmpty == false ? customModel! : saved)
+            guard !chosen.isEmpty else {
                 throw ChatGPTPlanIssue.chooseModel
             }
-            return Self(provider: provider, baseURL: ChatGPTPlanClient.baseURL, model: model,
+            return Self(provider: provider, baseURL: ChatGPTPlanClient.baseURL, model: chosen,
                         chatGPTAccountID: account, platformAccount: nil, openRouterRoute: nil)
         }
         let address = defaults.string(forKey: "aiCustomBaseURL") ?? ""
         let connection = AIConnection(provider: provider, address: address, apiKey: "")
         let baseURL = try connection.generationBaseURL()
-        if provider == .openRouter,
+        if provider == .openRouter, providerOverride == nil,
            defaults.string(forKey: OpenRouterAuthentication.preference) == OpenRouterAuthentication.browser.rawValue {
             guard let session = try openRouterAccount.saved() else { throw OpenRouterAccount.Issue.signIn }
             let savedModel = defaults.string(forKey: OpenRouterAuthentication.modelPreference) ?? ""
-            let model = try AIConnection.modelIdentifier(savedModel, for: provider)
+            let chosen = (customModel?.isEmpty == false ? customModel! : savedModel)
+            let model = try AIConnection.modelIdentifier(chosen, for: provider)
             let route = OpenRouterRoute(account: openRouterAccount, sessionID: session.id)
             return Self(provider: provider, baseURL: baseURL, model: model,
                         chatGPTAccountID: nil, platformAccount: nil, openRouterRoute: route)
         }
         let configuredModel = defaults.string(forKey: provider.modelPreference)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let model = try AIConnection.modelIdentifier(configuredModel.isEmpty ? provider.defaultModel : configuredModel,
-                                                     for: provider)
-        let platformAccount = try ProviderAccountConnection.configured(provider: provider, defaults: defaults)
+        let rawModel: String
+        if let customModel, !customModel.isEmpty {
+            rawModel = customModel
+        } else if !configuredModel.isEmpty {
+            rawModel = configuredModel
+        } else {
+            rawModel = provider.defaultModel
+        }
+        let model = try AIConnection.modelIdentifier(rawModel, for: provider)
+        let platformAccount = providerOverride == nil
+            ? try ProviderAccountConnection.configured(provider: provider, defaults: defaults)
+            : nil
         return Self(provider: provider, baseURL: baseURL, model: model, chatGPTAccountID: nil,
                     platformAccount: platformAccount, openRouterRoute: nil)
     }

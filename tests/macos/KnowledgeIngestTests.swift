@@ -15,9 +15,11 @@ struct KnowledgeIngestTests {
 
         testIgnoreRules()
         testSourceIdentity()
+        try testGitIgnoreIdempotency()
         try testDOCXExtraction()
         try testPDFExtractionAndSplicing()
         try await testEndToEndIngestionAndRename(engine: engine)
+        try await testSyncedExtractedTextReuse(engine: engine)
         print("KnowledgeBase and KnowledgeIngest tests passed.")
     }
 
@@ -72,6 +74,20 @@ struct KnowledgeIngestTests {
         // Deleting primary path falls back to secondary path.
         let removed = state.removePath("a/copy.md")
         precondition(removed?.sourceID == id1 && removed?.remainingPrimaryPath == "b/note.md")
+    }
+
+    private static func testGitIgnoreIdempotency() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("kb-gitignore-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        try Data("*.log\n".utf8).write(to: dir.appendingPathComponent(".gitignore"))
+        try KnowledgeGitIgnore.ensureIgnored(in: dir)
+        try KnowledgeGitIgnore.ensureIgnored(in: dir) // second call must be a no-op
+        let content = try String(contentsOf: dir.appendingPathComponent(".gitignore"), encoding: .utf8)
+        let occurrences = content.components(separatedBy: ".mdpress/knowledge/").count - 1
+        precondition(occurrences == 1, "Expected exactly 1 .mdpress/knowledge/ entry in .gitignore, got \(occurrences): \(content)")
     }
 
     private static func testDOCXExtraction() throws {
@@ -203,6 +219,45 @@ struct KnowledgeIngestTests {
         let afterRename = try coordinator.index.search("手工打标签")
         precondition(afterRename.first?.passage.chapter == "notes/intro-renamed.md", "Rename not reflected in index")
         precondition(afterRename.first?.passage.sourceID == oldSourceID, "Rename should preserve stable sourceID")
+        coordinator.stop()
+    }
+
+    @MainActor
+    private static func testSyncedExtractedTextReuse(engine: URL) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("kb-sync-reuse-\(UUID().uuidString)")
+        let storeDir = fm.temporaryDirectory.appendingPathComponent("kb-sync-store-\(UUID().uuidString)")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: storeDir)
+        }
+
+        // Write a blank scanned PDF that would normally require OCR if extracted locally.
+        let pdfURL = root.appendingPathComponent("scanned.pdf")
+        try writeTestPDF(pages: [""], to: pdfURL)
+
+        let store = KnowledgeBaseStore(baseDirectory: storeDir)
+        let record = try store.enable(folder: root, mode: .autoOrganize)
+        let coordinator = try KnowledgeIngestCoordinator(root: root, record: record, store: store, executable: engine)
+
+        var reuseHitCount = 0
+        coordinator.loadSyncedExtractedText = { _, _ in
+            reuseHitCount += 1
+            return "<!-- page 1 -->\n\nSynced Vision OCR result from another Mac about Quantum Error Correction."
+        }
+        coordinator.syncAll()
+
+        for _ in 0..<120 {
+            if !coordinator.progress.isIngesting && coordinator.progress.indexedCount == 1 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        precondition(reuseHitCount == 1, "Expected synced extracted text loader to be consulted once, got \(reuseHitCount)")
+        let hits = try coordinator.index.search("Quantum Error Correction")
+        precondition(hits.first?.passage.chapter == "scanned.pdf" && hits.first?.passage.page == 1,
+                     "Synced text reuse should populate FTS5 with exact page citation: \(hits)")
+        precondition(coordinator.progress.pendingOCRPages == 0,
+                     "Reusing synced extracted text must skip local Vision OCR queue")
         coordinator.stop()
     }
 

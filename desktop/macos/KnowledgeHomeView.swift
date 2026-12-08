@@ -5,6 +5,7 @@ import SwiftUI
 struct KnowledgeHomeView: View {
     enum SectionTab: String, CaseIterable, Identifiable {
         case topics
+        case graph
         case recent
         case attention
 
@@ -13,6 +14,7 @@ struct KnowledgeHomeView: View {
         var title: String {
             switch self {
             case .topics: words("Topics", "主题")
+            case .graph: words("Graph", "图谱")
             case .recent: words("Recent Sources", "最近吸收")
             case .attention: words("Needs Attention", "待处理")
             }
@@ -24,6 +26,7 @@ struct KnowledgeHomeView: View {
     let close: () -> Void
 
     @State private var tab: SectionTab = .topics
+    @State private var graphLayer: KnowledgeMapProjection.Layer = .topics
     @State private var selectedConceptSlug: String?
     @State private var searchFilter = ""
 
@@ -38,11 +41,23 @@ struct KnowledgeHomeView: View {
             Divider()
             if let concept = selectedConcept {
                 conceptDetail(concept)
+            } else if tab == .graph {
+                KnowledgeGraphView(
+                    snapshot: controller.snapshot,
+                    layer: $graphLayer,
+                    searchFilter: searchFilter,
+                    openConcept: { slug in
+                        selectedConceptSlug = slug
+                    },
+                    openCitation: openCitation
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         switch tab {
                         case .topics: topicsContent
+                        case .graph: EmptyView()
                         case .recent: recentCardsContent
                         case .attention: attentionContent
                         }
@@ -78,7 +93,7 @@ struct KnowledgeHomeView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 420)
             }
 
             Spacer()
@@ -103,6 +118,14 @@ struct KnowledgeHomeView: View {
                 .disabled(controller.compileProgress.isCompiling)
             }
 
+            Button {
+                controller.showsSettingsSheet = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.borderless)
+            .help(words("Knowledge Base Settings", "知识库设置"))
+
             Button(action: close) {
                 Image(systemName: "xmark")
             }
@@ -118,6 +141,8 @@ struct KnowledgeHomeView: View {
         case .topics:
             let n = controller.snapshot.topics.count
             return n > 0 ? "\(item.title) (\(n))" : item.title
+        case .graph:
+            return item.title
         case .recent:
             let n = controller.snapshot.cards.count
             return n > 0 ? "\(item.title) (\(n))" : item.title
@@ -156,6 +181,15 @@ struct KnowledgeHomeView: View {
                         Text(words("\(topic.sourceIDs.count) sources", "\(topic.sourceIDs.count) 份资料"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Button {
+                            graphLayer = .topic(topic.id)
+                            tab = .graph
+                        } label: {
+                            Label(words("Graph", "图谱"), systemImage: "point.3.connected.trianglepath.dotted")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(words("Inspect topic in knowledge graph", "在知识图谱中查看该主题"))
                     }
                     if !topic.summary.isEmpty {
                         Text(topic.summary)
@@ -273,6 +307,14 @@ struct KnowledgeHomeView: View {
                         }
                     }
                     Spacer()
+                    Button {
+                        graphLayer = .concept(concept.slug)
+                        selectedConceptSlug = nil
+                        tab = .graph
+                    } label: {
+                        Label(words("Graph", "图谱"), systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    .controlSize(.small)
                     if concept.sourceIDs.count >= 2 {
                         Button {
                             controller.checkContradictions(for: concept)
@@ -503,5 +545,684 @@ struct KnowledgeHomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
+    }
+}
+
+// MARK: - Interactive Tiered Knowledge Graph View (§5.9)
+
+/// Interactive tiered graph backed by `KnowledgeMapProjection` (capped at 150 nodes per layer):
+/// Topics → Topic Concepts & Sources → Focused Concept Neighborhood.
+struct KnowledgeGraphView: View {
+    let snapshot: KnowledgeSnapshot
+    @Binding var layer: KnowledgeMapProjection.Layer
+    let searchFilter: String
+    let openConcept: (String) -> Void
+    let openCitation: (KnowledgeCitation) -> Void
+
+    @State private var selectedNodeID: String?
+    @State private var zoom: CGFloat = 1.0
+
+    private var projection: BookKnowledgeMap {
+        KnowledgeMapProjection.project(snapshot, layer: layer)
+    }
+
+    private var conceptBySlug: [String: KnowledgeConceptPage] {
+        Dictionary(uniqueKeysWithValues: snapshot.concepts.map { ($0.slug, $0) })
+    }
+
+    private var cardByID: [String: KnowledgeSourceCard] {
+        Dictionary(uniqueKeysWithValues: snapshot.cards.map { ($0.id, $0) })
+    }
+
+    private var topicByID: [String: KnowledgeTopicPage] {
+        Dictionary(uniqueKeysWithValues: snapshot.topics.map { ($0.id, $0) })
+    }
+
+    private var relationConfidenceByEdge: [String: KnowledgeRelationConfidence] {
+        var map: [String: KnowledgeRelationConfidence] = [:]
+        for rel in snapshot.relations {
+            let key = "\(rel.subjectSlug)|\(rel.objectSlug)|\(rel.predicate.rawValue)"
+            map[key] = rel.confidence
+        }
+        return map
+    }
+
+    var body: some View {
+        let map = projection
+        if map.concepts.isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(.secondary)
+                Text(words("No knowledge graph yet", "还没有可展示的知识图谱"))
+                    .font(.headline)
+                Text(words("Compile sources in Auto-organize mode to build topics, concepts, and semantic links.",
+                           "在「自动整理」模式下完成编译后，这里会自动呈现主题、概念与语义关联图谱。"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(32)
+        } else {
+            let layout = Self.computeLayout(map: map, layer: layer)
+            let filterQuery = searchFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let confidenceLookup = relationConfidenceByEdge
+            let activeNodeID = selectedNodeID.flatMap { id in map.concepts.contains(where: { $0.id == id }) ? id : nil }
+
+            VStack(spacing: 0) {
+                toolbarBar(map: map)
+                Divider()
+                ScrollView([.horizontal, .vertical]) {
+                    ZStack(alignment: .topLeading) {
+                        edgesCanvas(
+                            map: map,
+                            layout: layout,
+                            activeNodeID: activeNodeID,
+                            confidenceLookup: confidenceLookup
+                        )
+                        ForEach(map.concepts) { node in
+                            if let pos = layout.positions[node.id] {
+                                nodePill(
+                                    node: node,
+                                    isSelected: activeNodeID == node.id,
+                                    isDimmed: isNodeDimmed(node, filter: filterQuery, activeNodeID: activeNodeID, map: map)
+                                )
+                                .position(x: pos.x * zoom, y: pos.y * zoom)
+                                .onTapGesture(count: 2) {
+                                    handleDoubleTap(node)
+                                }
+                                .onTapGesture(count: 1) {
+                                    selectedNodeID = (selectedNodeID == node.id) ? nil : node.id
+                                }
+                            }
+                        }
+                    }
+                    .frame(
+                        width: max(680, layout.size.width * zoom),
+                        height: max(460, layout.size.height * zoom),
+                        alignment: .topLeading
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if let activeNodeID, let node = map.concepts.first(where: { $0.id == activeNodeID }) {
+                    Divider()
+                    inspectorBar(for: node)
+                }
+            }
+            .onChange(of: layer) { _ in
+                selectedNodeID = nil
+                zoom = 1.0
+            }
+        }
+    }
+
+    // MARK: - Breadcrumb & Zoom Toolbar
+
+    private func toolbarBar(map: BookKnowledgeMap) -> some View {
+        HStack(spacing: 8) {
+            // Breadcrumb drill-down trail
+            HStack(spacing: 4) {
+                Button {
+                    layer = .topics
+                } label: {
+                    Text(words("All Topics", "全部主题"))
+                        .font(.callout.weight(layer == .topics ? .semibold : .regular))
+                }
+                .buttonStyle(.borderless)
+
+                if case .topic(let tid) = layer, let topic = topicByID[tid] {
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    Text(topic.name)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                } else if case .concept(let slug) = layer, let concept = conceptBySlug[slug] {
+                    if let parentTopic = snapshot.topics.first(where: { $0.conceptSlugs.contains(slug) }) {
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                        Button {
+                            layer = .topic(parentTopic.id)
+                        } label: {
+                            Text(parentTopic.name)
+                                .font(.callout)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    Text(concept.name)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer()
+
+            Text(words("\(map.concepts.count) nodes · \(map.edges.count) links",
+                       "\(map.concepts.count) 节点 · \(map.edges.count) 关联"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if map.isPartial {
+                Text(words("Tiered ≤150", "分层 ≤150"))
+                    .font(.caption2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    .help(words("Graph is capped at 150 nodes per layer; double-click a topic or concept to drill down.",
+                                "单层最多展示 150 个节点；双击主题或概念可继续钻取。"))
+            }
+
+            HStack(spacing: 4) {
+                Button {
+                    zoom = max(0.6, zoom - 0.15)
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                .buttonStyle(.borderless)
+                .help(words("Zoom Out", "缩小"))
+
+                Button {
+                    zoom = 1.0
+                } label: {
+                    Text("\(Int(round(zoom * 100)))%")
+                        .font(.caption.monospacedDigit())
+                        .frame(minWidth: 36)
+                }
+                .buttonStyle(.borderless)
+                .help(words("Reset Zoom", "重置缩放"))
+
+                Button {
+                    zoom = min(1.8, zoom + 0.15)
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .buttonStyle(.borderless)
+                .help(words("Zoom In", "放大"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.02))
+    }
+
+    // MARK: - Edges Canvas
+
+    private func edgesCanvas(map: BookKnowledgeMap,
+                             layout: GraphLayout,
+                             activeNodeID: String?,
+                             confidenceLookup: [String: KnowledgeRelationConfidence]) -> some View {
+        let semanticCount = map.edges.filter { $0.kind.semanticPredicate != nil }.count
+        return Canvas { context, _ in
+            for edge in map.edges {
+                guard let rawA = layout.positions[edge.source],
+                      let rawB = layout.positions[edge.target] else { continue }
+                let a = CGPoint(x: rawA.x * zoom, y: rawA.y * zoom)
+                let b = CGPoint(x: rawB.x * zoom, y: rawB.y * zoom)
+                let touchesActive = activeNodeID != nil && (edge.source == activeNodeID || edge.target == activeNodeID)
+                let dimmed = activeNodeID != nil && !touchesActive
+
+                if let predicate = edge.kind.semanticPredicate {
+                    let sSlug = edge.source.replacingOccurrences(of: "concept:", with: "")
+                    let oSlug = edge.target.replacingOccurrences(of: "concept:", with: "")
+                    let confidence = confidenceLookup["\(sSlug)|\(oSlug)|\(predicate.rawValue)"] ?? .inferred
+                    let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+                    let dx = b.x - a.x
+                    let dy = b.y - a.y
+                    let len = max(1, hypot(dx, dy))
+                    let curveOffset: CGFloat = min(28, len * 0.14)
+                    let control = CGPoint(x: mid.x - dy / len * curveOffset, y: mid.y + dx / len * curveOffset)
+
+                    var path = Path()
+                    path.move(to: a)
+                    path.addQuadCurve(to: b, control: control)
+
+                    let baseColor: Color = confidence == .ambiguous ? Color.orange : Color.accentColor
+                    let strokeColor = baseColor.opacity(dimmed ? 0.15 : (touchesActive ? 0.92 : 0.55))
+                    let lineWidth: CGFloat = touchesActive ? 2.2 : 1.4
+                    if confidence == .ambiguous {
+                        context.stroke(path, with: .color(strokeColor), style: StrokeStyle(lineWidth: lineWidth, dash: [5, 4]))
+                    } else {
+                        context.stroke(path, with: .color(strokeColor), lineWidth: lineWidth)
+                    }
+
+                    if touchesActive || semanticCount <= 16 {
+                        let labelPt = CGPoint(
+                            x: 0.25 * a.x + 0.5 * control.x + 0.25 * b.x,
+                            y: 0.25 * a.y + 0.5 * control.y + 0.25 * b.y
+                        )
+                        let label = Text(predicate.rawValue)
+                            .font(.system(size: 9, weight: touchesActive ? .semibold : .regular))
+                            .foregroundColor(dimmed ? Color.secondary.opacity(0.4) : baseColor)
+                        context.draw(label, at: labelPt, anchor: .center)
+                    }
+                } else {
+                    var path = Path()
+                    path.move(to: a)
+                    path.addLine(to: b)
+                    let opacity: Double = dimmed ? 0.08 : (touchesActive ? 0.55 : 0.22)
+                    if edge.kind == .reference {
+                        context.stroke(path, with: .color(Color.secondary.opacity(opacity)),
+                                       style: StrokeStyle(lineWidth: touchesActive ? 1.5 : 1.0, dash: [3, 3]))
+                    } else {
+                        context.stroke(path, with: .color(Color.secondary.opacity(opacity)),
+                                       lineWidth: touchesActive ? 1.6 : 1.0)
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Node Pills
+
+    private func nodePill(node: BookKnowledgeMap.Concept, isSelected: Bool, isDimmed: Bool) -> some View {
+        let isTopicHub = node.id.hasPrefix("topic:")
+        let isDocument = node.id.hasPrefix("doc:") || node.kind == .document
+        let isFocusedConcept = (layer == .concept(node.id.replacingOccurrences(of: "concept:", with: "")))
+
+        let iconName: String = isTopicHub ? "square.grid.2x2.fill" : (isDocument ? "doc.text" : "circle.hexagongrid")
+        let fill: Color = {
+            if isTopicHub || isFocusedConcept { return Color.accentColor.opacity(isSelected ? 0.28 : 0.16) }
+            if isDocument { return Color(nsColor: .controlBackgroundColor) }
+            return Color(nsColor: .windowBackgroundColor)
+        }()
+        let border: Color = {
+            if isSelected { return Color.accentColor }
+            if isTopicHub || isFocusedConcept { return Color.accentColor.opacity(0.55) }
+            return Color.primary.opacity(0.16)
+        }()
+        let iconColor: Color = (isTopicHub || isFocusedConcept) ? Color.accentColor : Color.secondary
+
+        return HStack(spacing: 5) {
+            Image(systemName: iconName)
+                .font(.system(size: isTopicHub ? 11 : 10, weight: .semibold))
+                .foregroundStyle(iconColor)
+            Text(node.title)
+                .font(.system(size: isTopicHub || isFocusedConcept ? 12 : 11,
+                              weight: (isTopicHub || isFocusedConcept) ? .semibold : .medium))
+                .lineLimit(1)
+                .frame(maxWidth: isTopicHub ? 160 : 135, alignment: .leading)
+            if node.mentions > 0 && !isDocument {
+                Text("\(node.mentions)")
+                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+        }
+        .padding(.horizontal, isTopicHub ? 10 : 8)
+        .padding(.vertical, isTopicHub ? 6 : 4)
+        .background(fill, in: RoundedRectangle(cornerRadius: isDocument ? 6 : 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: isDocument ? 6 : 14)
+                .stroke(border, lineWidth: isSelected ? 2 : 1)
+        )
+        .shadow(color: Color.black.opacity(isSelected ? 0.14 : 0.06), radius: isSelected ? 5 : 2, y: 1)
+        .opacity(isDimmed ? 0.28 : 1.0)
+        .help(nodeTooltip(for: node))
+    }
+
+    private func nodeTooltip(for node: BookKnowledgeMap.Concept) -> String {
+        if node.id.hasPrefix("topic:") {
+            return words("Click to inspect · Double-click to drill into topic", "单击查看详情 · 双击钻取此主题")
+        }
+        if node.id.hasPrefix("doc:") {
+            return words("Click to inspect · Double-click to open source", "单击查看详情 · 双击打开原文")
+        }
+        return words("Click to inspect · Double-click to focus neighborhood", "单击查看详情 · 双击聚焦概念邻域")
+    }
+
+    private func isNodeDimmed(_ node: BookKnowledgeMap.Concept,
+                              filter: String,
+                              activeNodeID: String?,
+                              map: BookKnowledgeMap) -> Bool {
+        if !filter.isEmpty {
+            let matchesTitle = node.title.lowercased().contains(filter)
+            let matchesAlias = node.aliases.contains { $0.lowercased().contains(filter) }
+            if !matchesTitle && !matchesAlias { return true }
+        }
+        if let activeNodeID, activeNodeID != node.id {
+            let connected = map.edges.contains {
+                ($0.source == activeNodeID && $0.target == node.id)
+                || ($0.target == activeNodeID && $0.source == node.id)
+            }
+            return !connected
+        }
+        return false
+    }
+
+    private func handleDoubleTap(_ node: BookKnowledgeMap.Concept) {
+        if node.id.hasPrefix("topic:") {
+            let tid = String(node.id.dropFirst("topic:".count))
+            layer = .topic(tid)
+        } else if node.id.hasPrefix("concept:") {
+            let slug = String(node.id.dropFirst("concept:".count))
+            if case .concept(let current) = layer, current == slug {
+                openConcept(slug)
+            } else {
+                layer = .concept(slug)
+            }
+        } else if node.id.hasPrefix("doc:") {
+            let sourceID = String(node.id.dropFirst("doc:".count))
+            if let cite = bestCitation(forSourceID: sourceID) {
+                openCitation(cite)
+            }
+        }
+    }
+
+    private func bestCitation(forSourceID sourceID: String) -> KnowledgeCitation? {
+        if case .concept(let slug) = layer,
+           let concept = conceptBySlug[slug],
+           let entry = concept.entries.first(where: { $0.sourceID == sourceID }),
+           let cite = entry.statement.citations.first {
+            return cite
+        }
+        if let card = cardByID[sourceID] {
+            if let cite = card.summary.first?.citations.first { return cite }
+            return KnowledgeCitation(sourceID: card.id, path: card.primaryPath, anchor: nil, page: nil, opening: card.title)
+        }
+        return nil
+    }
+
+    // MARK: - Bottom Inspector Bar
+
+    @ViewBuilder
+    private func inspectorBar(for node: BookKnowledgeMap.Concept) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                if node.id.hasPrefix("topic:") {
+                    let tid = String(node.id.dropFirst("topic:".count))
+                    Text(words("Topic", "主题"))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.16), in: Capsule())
+                    Text(node.title).font(.headline)
+                    Spacer()
+                    Button {
+                        layer = .topic(tid)
+                    } label: {
+                        Label(words("Drill Into Topic", "钻取主题"), systemImage: "arrow.down.right.circle")
+                    }
+                    .controlSize(.small)
+                } else if node.id.hasPrefix("concept:") {
+                    let slug = String(node.id.dropFirst("concept:".count))
+                    Text(words("Concept", "概念"))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    Text(node.title).font(.headline)
+                    if !node.aliases.isEmpty {
+                        Text(node.aliases.joined(separator: " / "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if layer != .concept(slug) {
+                        Button {
+                            layer = .concept(slug)
+                        } label: {
+                            Label(words("Focus Neighborhood", "聚焦邻域"), systemImage: "scope")
+                        }
+                        .controlSize(.small)
+                    }
+                    Button {
+                        openConcept(slug)
+                    } label: {
+                        Label(words("Open Concept", "查看详情"), systemImage: "doc.text.magnifyingglass")
+                    }
+                    .controlSize(.small)
+                } else if node.id.hasPrefix("doc:") {
+                    let sourceID = String(node.id.dropFirst("doc:".count))
+                    Text(words("Source", "资料"))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.16), in: Capsule())
+                    Text(node.title).font(.headline)
+                    Spacer()
+                    if let cite = bestCitation(forSourceID: sourceID) {
+                        Button {
+                            openCitation(cite)
+                        } label: {
+                            Label(words("Open Source", "打开原文"), systemImage: "arrow.up.right.square")
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            // Contextual body: summary, relations, or clickable citations
+            if node.id.hasPrefix("topic:") {
+                let tid = String(node.id.dropFirst("topic:".count))
+                if let topic = topicByID[tid] {
+                    Text(topic.summary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            } else if node.id.hasPrefix("concept:") {
+                let slug = String(node.id.dropFirst("concept:".count))
+                if let concept = conceptBySlug[slug] {
+                    if let overview = concept.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    } else if let first = concept.entries.first {
+                        Text(first.statement.text)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    let related = snapshot.relations.filter { $0.subjectSlug == slug || $0.objectSlug == slug }
+                    if !related.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(related.prefix(8), id: \.key) { rel in
+                                    let targetSlug = rel.subjectSlug == slug ? rel.objectSlug : rel.subjectSlug
+                                    let targetName = rel.subjectSlug == slug ? rel.objectName : rel.subjectName
+                                    Button {
+                                        layer = .concept(targetSlug)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text("\(rel.predicate.rawValue) → \(targetName)")
+                                                .font(.caption)
+                                            if rel.confidence == .ambiguous {
+                                                Text("?")
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(Color.orange)
+                                            }
+                                        }
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Color.primary.opacity(0.05), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    if !concept.entries.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(concept.entries.prefix(6), id: \.sourceID) { entry in
+                                    if let cite = entry.statement.citations.first {
+                                        Button {
+                                            openCitation(cite)
+                                        } label: {
+                                            let pageSuffix = cite.page.map { " p.\($0)" } ?? ""
+                                            Text("\(entry.sourceTitle)\(pageSuffix)")
+                                                .font(.caption)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 3)
+                                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if node.id.hasPrefix("doc:") {
+                let sourceID = String(node.id.dropFirst("doc:".count))
+                if let card = cardByID[sourceID] {
+                    Text(card.summary.first?.text ?? card.primaryPath)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.primary.opacity(0.025))
+    }
+
+    // MARK: - Deterministic Tiered 2D Layout
+
+    private struct GraphLayout {
+        let positions: [String: CGPoint]
+        let size: CGSize
+    }
+
+    private static func computeLayout(map: BookKnowledgeMap, layer: KnowledgeMapProjection.Layer) -> GraphLayout {
+        var positions: [String: CGPoint] = [:]
+
+        switch layer {
+        case .topics:
+            let topics = map.concepts.filter { $0.id.hasPrefix("topic:") }
+            let concepts = map.concepts.filter { $0.id.hasPrefix("concept:") }
+            var childrenByTopic: [String: [BookKnowledgeMap.Concept]] = [:]
+            var attached = Set<String>()
+            let conceptByID = Dictionary(uniqueKeysWithValues: concepts.map { ($0.id, $0) })
+
+            for edge in map.edges where edge.kind == .contains {
+                if let child = conceptByID[edge.source], attached.insert(child.id).inserted {
+                    childrenByTopic[edge.target, default: []].append(child)
+                }
+            }
+
+            let count = max(1, topics.count)
+            let cols = max(1, Int(ceil(sqrt(Double(count)))))
+            let rows = Int(ceil(Double(count) / Double(cols)))
+            let cellW: CGFloat = 340
+            let cellH: CGFloat = 270
+            let padX: CGFloat = 180
+            let padY: CGFloat = 150
+
+            for (idx, topic) in topics.enumerated() {
+                let row = idx / cols
+                let col = idx % cols
+                let cx = padX + CGFloat(col) * cellW
+                let cy = padY + CGFloat(row) * cellH
+                positions[topic.id] = CGPoint(x: cx, y: cy)
+
+                let members = childrenByTopic[topic.id] ?? []
+                let radiusX: CGFloat = min(135, 78 + CGFloat(members.count) * 7)
+                let radiusY: CGFloat = min(98, 62 + CGFloat(members.count) * 5)
+                for (mIdx, member) in members.enumerated() {
+                    let angle = (2 * .pi * Double(mIdx) / Double(max(1, members.count))) - .pi / 2
+                    positions[member.id] = CGPoint(
+                        x: cx + cos(angle) * radiusX,
+                        y: cy + sin(angle) * radiusY
+                    )
+                }
+            }
+
+            // Place any unattached concepts in a bottom strip.
+            let unattached = concepts.filter { !attached.contains($0.id) }
+            let baseY = padY + CGFloat(rows) * cellH
+            for (uIdx, concept) in unattached.enumerated() {
+                positions[concept.id] = CGPoint(x: 140 + CGFloat(uIdx % 5) * 180, y: baseY + CGFloat(uIdx / 5) * 54)
+            }
+            let totalW = padX * 2 + CGFloat(max(0, cols - 1)) * cellW
+            let totalH = padY * 2 + CGFloat(max(0, rows - 1)) * cellH + (unattached.isEmpty ? 0 : 120)
+            return GraphLayout(positions: positions, size: CGSize(width: max(760, totalW), height: max(520, totalH)))
+
+        case .topic:
+            let concepts = map.concepts.filter { $0.id.hasPrefix("concept:") }
+            let docs = map.concepts.filter { $0.id.hasPrefix("doc:") }
+            let innerR: CGFloat = max(130, min(260, CGFloat(concepts.count) * 14))
+            let outerR: CGFloat = innerR + (docs.isEmpty ? 0 : max(125, min(190, CGFloat(docs.count) * 9)))
+            let cx = outerR + 170
+            let cy = outerR + 130
+
+            var conceptAngle: [String: Double] = [:]
+            if concepts.count == 1 {
+                positions[concepts[0].id] = CGPoint(x: cx, y: cy)
+                conceptAngle[concepts[0].id] = 0
+            } else {
+                for (idx, concept) in concepts.enumerated() {
+                    let angle = (2 * .pi * Double(idx) / Double(max(1, concepts.count))) - .pi / 2
+                    conceptAngle[concept.id] = angle
+                    positions[concept.id] = CGPoint(
+                        x: cx + cos(angle) * innerR,
+                        y: cy + sin(angle) * innerR * 0.84
+                    )
+                }
+            }
+
+            // Order document nodes by the average angle of citing concepts to minimize crossings.
+            let sortedDocs = docs.sorted { lhs, rhs in
+                let la = averageAngle(forDoc: lhs.id, edges: map.edges, conceptAngle: conceptAngle)
+                let ra = averageAngle(forDoc: rhs.id, edges: map.edges, conceptAngle: conceptAngle)
+                return la != ra ? la < ra : lhs.id < rhs.id
+            }
+            for (idx, doc) in sortedDocs.enumerated() {
+                let angle = (2 * .pi * Double(idx) / Double(max(1, sortedDocs.count))) - .pi / 2
+                positions[doc.id] = CGPoint(
+                    x: cx + cos(angle) * outerR,
+                    y: cy + sin(angle) * outerR * 0.84
+                )
+            }
+            return GraphLayout(positions: positions, size: CGSize(width: cx * 2, height: cy * 2))
+
+        case .concept(let slug):
+            let focusID = "concept:\(slug)"
+            let neighbors = map.concepts.filter { $0.id.hasPrefix("concept:") && $0.id != focusID }
+            let docs = map.concepts.filter { $0.id.hasPrefix("doc:") }
+            let innerR: CGFloat = neighbors.isEmpty ? 0 : max(150, min(220, CGFloat(neighbors.count) * 26))
+            let outerR: CGFloat = (neighbors.isEmpty ? 165 : innerR + 130)
+            let cx = outerR + 170
+            let cy = outerR + 125
+
+            positions[focusID] = CGPoint(x: cx, y: cy)
+            for (idx, nb) in neighbors.enumerated() {
+                let angle = (2 * .pi * Double(idx) / Double(max(1, neighbors.count))) - .pi / 2
+                positions[nb.id] = CGPoint(
+                    x: cx + cos(angle) * innerR,
+                    y: cy + sin(angle) * innerR * 0.82
+                )
+            }
+            for (idx, doc) in docs.enumerated() {
+                let angle = (2 * .pi * Double(idx) / Double(max(1, docs.count))) - .pi / 2 + 0.2
+                positions[doc.id] = CGPoint(
+                    x: cx + cos(angle) * outerR,
+                    y: cy + sin(angle) * outerR * 0.82
+                )
+            }
+            return GraphLayout(positions: positions, size: CGSize(width: cx * 2, height: cy * 2))
+        }
+    }
+
+    private static func averageAngle(forDoc docID: String,
+                                     edges: [BookKnowledgeMap.Edge],
+                                     conceptAngle: [String: Double]) -> Double {
+        let angles = edges.compactMap { edge -> Double? in
+            if edge.target == docID { return conceptAngle[edge.source] }
+            if edge.source == docID { return conceptAngle[edge.target] }
+            return nil
+        }
+        guard !angles.isEmpty else { return 0 }
+        let sumSin = angles.reduce(0.0) { $0 + sin($1) }
+        let sumCos = angles.reduce(0.0) { $0 + cos($1) }
+        return atan2(sumSin, sumCos)
     }
 }

@@ -3207,12 +3207,15 @@ private final class Workspace: ObservableObject {
             guard let self, let folder, self.folder === folder else { return }
             projectChangedExternally(folder, change)
         }
-        if knowledgeBase.isEnabled, let index = knowledgeBase.index, let mode = knowledgeBase.record?.mode {
-            bookAssistant.attachKnowledgeBase(index: index, mode: mode, guide: knowledgeBase.cardGuide,
+        if knowledgeBase.isEnabled, let index = knowledgeBase.index, let record = knowledgeBase.record {
+            bookAssistant.attachKnowledgeBase(index: index, mode: record.mode, guide: knowledgeBase.cardGuide,
                                               vectors: knowledgeBase.vectorStore,
+                                              providerOverride: record.providerOverride.flatMap(AIProvider.init(rawValue:)),
+                                              modelOverride: record.modelOverride,
                                               title: folder.root.lastPathComponent, folder: folder.root)
         } else {
-            bookAssistant.attachKnowledgeBase(index: nil, mode: nil, guide: nil, vectors: nil, title: "", folder: nil)
+            bookAssistant.attachKnowledgeBase(index: nil, mode: nil, guide: nil, vectors: nil,
+                                              providerOverride: nil, modelOverride: nil, title: "", folder: nil)
         }
     }
 

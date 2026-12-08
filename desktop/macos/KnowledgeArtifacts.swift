@@ -530,9 +530,32 @@ struct KnowledgeArtifactStore: Sendable {
     }
 
     func loadOverrides() -> KnowledgeOverrideSet {
+        KnowledgeOverrideSet.resolve(loadAllOverrideRecords())
+    }
+
+    /// Returns the latest non-restored override per target so users can inspect and undo corrections.
+    func loadActiveOverrides() -> [KnowledgeOverride] {
+        var latestByKey: [String: KnowledgeOverride] = [:]
+        for item in loadAllOverrideRecords() {
+            let key = item.conflictKey
+            if let existing = latestByKey[key] {
+                if item.timestamp > existing.timestamp ||
+                    (item.timestamp == existing.timestamp && item.id.uuidString > existing.id.uuidString) {
+                    latestByKey[key] = item
+                }
+            } else {
+                latestByKey[key] = item
+            }
+        }
+        return latestByKey.values
+            .filter { $0.action != .restore && $0.action != .splitConcept }
+            .sorted { $0.timestamp > $1.timestamp }
+    }
+
+    private func loadAllOverrideRecords() -> [KnowledgeOverride] {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(at: overridesDirectory, includingPropertiesForKeys: nil) else {
-            return KnowledgeOverrideSet()
+            return []
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -545,7 +568,7 @@ struct KnowledgeArtifactStore: Sendable {
                 }
             }
         }
-        return KnowledgeOverrideSet.resolve(all)
+        return all
     }
 
     // MARK: - Citation Link Rewriting on Path Rename (§5.2)

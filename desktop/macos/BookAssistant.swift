@@ -84,6 +84,8 @@ final class BookAssistant: ObservableObject {
     private var knowledgeIndex: KnowledgeIndex?
     private var knowledgeGuide: KnowledgeCardGuide?
     private var knowledgeVectors: KnowledgeVectorStore?
+    private var knowledgeProviderOverride: AIProvider?
+    private var knowledgeModelOverride: String?
     private var indexes: [URL: (date: Date, value: BookPassageIndex)] = [:]
     private var merged: (key: [String], value: BookPassageIndex)?
     private var task: Task<Void, Never>?
@@ -117,15 +119,19 @@ final class BookAssistant: ObservableObject {
         if !title.isEmpty { bookTitle = title }
     }
 
-    /// Attaches a folder knowledge base's SQLite FTS5 index (and optional card guide / vector store) to the assistant.
+    /// Attaches a folder knowledge base's SQLite FTS5 index (and optional card guide / vector store / provider override).
     func attachKnowledgeBase(index: KnowledgeIndex?, mode: KnowledgeBaseMode?,
                              guide: KnowledgeCardGuide? = nil,
                              vectors: KnowledgeVectorStore? = nil,
+                             providerOverride: AIProvider? = nil,
+                             modelOverride: String? = nil,
                              title: String, folder: URL?) {
         knowledgeIndex = index
         knowledgeMode = mode
         knowledgeGuide = guide
         knowledgeVectors = vectors
+        knowledgeProviderOverride = providerOverride
+        knowledgeModelOverride = modelOverride
         if !title.isEmpty { bookTitle = title }
         if let folder { keepConversations(for: folder) }
         refreshConfiguration()
@@ -160,6 +166,8 @@ final class BookAssistant: ObservableObject {
         knowledgeIndex = nil
         knowledgeGuide = nil
         knowledgeVectors = nil
+        knowledgeProviderOverride = nil
+        knowledgeModelOverride = nil
         knowledgeMode = nil
         searchesOpenBooks = false
         historyFolder = nil
@@ -265,7 +273,10 @@ final class BookAssistant: ObservableObject {
             return
         }
         do {
-            let configured = try AIConfiguration.configured()
+            let configured = try AIConfiguration.configured(
+                providerOverride: isKnowledgeBase ? knowledgeProviderOverride : nil,
+                modelOverride: isKnowledgeBase ? knowledgeModelOverride : nil
+            )
             // Publishing only real changes keeps views that follow it from redrawing for nothing.
             if configuration.map({ !$0.sameGenerationRoute(as: configured) }) ?? true { configuration = configured }
             if setupIssue != nil { setupIssue = nil }

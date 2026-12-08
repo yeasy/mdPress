@@ -204,6 +204,10 @@ struct KnowledgeBaseStore: Sendable {
         localDirectory(for: id).appendingPathComponent("vectors.sqlite")
     }
 
+    func judgedMergesURL(for id: UUID) -> URL {
+        localDirectory(for: id).appendingPathComponent("judged-merges.json")
+    }
+
     // MARK: - Folder-Resident Artifact Paths (.mdpress/knowledge/)
 
     static func artifactsDirectory(in folder: URL) -> URL {
@@ -485,6 +489,7 @@ struct KnowledgePreflight: Equatable, Sendable {
     let skippedOverLimit: Int
     let pendingICloudDownloads: Int
     let estimatedOCRPages: Int
+    let estimatedCompileTokens: Int
     let hasExistingArtifacts: Bool
     let isGitRepository: Bool
 
@@ -504,6 +509,7 @@ struct KnowledgePreflight: Equatable, Sendable {
         var skippedOverLimit = 0
         var pendingDownloads = 0
         var ocrPages = 0
+        var estimatedTokens = 0
 
         func walk(_ directory: URL, relativeParent: String) throws {
             try Task.checkCancellation()
@@ -560,6 +566,9 @@ struct KnowledgePreflight: Equatable, Sendable {
 
                 supported += 1
                 byKind[kind, default: 0] += 1
+                // Rough upper-bound compile token estimate (~1 token per 3 bytes for mixed CJK/EN, capped per source).
+                let fileTokenEstimate = min(max(Int(size / 3), 400), 64_000) + 1_200
+                estimatedTokens += fileTokenEstimate
             }
         }
 
@@ -573,6 +582,7 @@ struct KnowledgePreflight: Equatable, Sendable {
             skippedOverLimit: skippedOverLimit,
             pendingICloudDownloads: pendingDownloads,
             estimatedOCRPages: ocrPages,
+            estimatedCompileTokens: estimatedTokens,
             hasExistingArtifacts: KnowledgeBaseStore.hasExistingArtifacts(in: root),
             isGitRepository: isGit
         )
@@ -607,5 +617,23 @@ enum KnowledgeHash {
 
     static func sha256(of string: String) -> String {
         SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Helper to optionally add `.mdpress/knowledge/` to a Git repository's `.gitignore`.
+enum KnowledgeGitIgnore {
+    static let knowledgeEntry = ".mdpress/knowledge/"
+
+    static func ensureIgnored(entry: String = knowledgeEntry, in folder: URL) throws {
+        let gitignoreURL = folder.appendingPathComponent(".gitignore")
+        let existing = (try? String(contentsOf: gitignoreURL, encoding: .utf8)) ?? ""
+        let lines = existing.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        if lines.contains(entry) || lines.contains(".mdpress/") || lines.contains(".mdpress") {
+            return
+        }
+        var updated = existing
+        if !updated.isEmpty && !updated.hasSuffix("\n") { updated += "\n" }
+        updated += "\(entry)\n"
+        try Data(updated.utf8).write(to: gitignoreURL, options: .atomic)
     }
 }

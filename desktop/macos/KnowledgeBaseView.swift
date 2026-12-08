@@ -2,7 +2,7 @@ import Combine
 import SwiftUI
 
 /// Coordinates a folder knowledge base's lifecycle, preflight setup, background ingestion,
-/// AI compilation, merging, user overrides, and UI presentation without bloating `MDPressApp`.
+/// AI compilation, merging, topic naming, vector merge judgment, user overrides, and UI presentation.
 @MainActor
 final class KnowledgeBaseController: ObservableObject {
     @Published private(set) var folder: URL?
@@ -11,12 +11,15 @@ final class KnowledgeBaseController: ObservableObject {
     @Published private(set) var compileProgress = KnowledgeCompiler.Progress()
     @Published private(set) var snapshot = KnowledgeSnapshot()
     @Published private(set) var healthReport = KnowledgeHealthReport()
+    @Published private(set) var activeOverrides: [KnowledgeOverride] = []
+    @Published private(set) var tokenBudget = KnowledgeTokenBudget()
     @Published private(set) var hasExistingArtifacts = false
     @Published private(set) var preflight: KnowledgePreflight?
     @Published private(set) var isScanningPreflight = false
     @Published private(set) var isGeneratingOverview = false
     @Published private(set) var isCheckingContradictions = false
     @Published var showsSetupSheet = false
+    @Published var showsSettingsSheet = false
     @Published var showsAssistant = false
     @Published var showsKnowledgeHome = false
     @Published var issue: String?
@@ -30,6 +33,7 @@ final class KnowledgeBaseController: ObservableObject {
     private(set) var vectorStore: KnowledgeVectorStore?
     private var detectedContradictions: [KnowledgeContradiction] = []
     private var embeddingTask: Task<Void, Never>?
+    private var topicNamingTask: Task<Void, Never>?
     private var progressCancellable: AnyCancellable?
     private var compileCancellable: AnyCancellable?
     private var preflightTask: Task<Void, Never>?
@@ -43,6 +47,17 @@ final class KnowledgeBaseController: ObservableObject {
     var isEnabled: Bool { record != nil && coordinator != nil }
     var index: KnowledgeIndex? { coordinator?.index }
     var attentionEntries: [KnowledgeLocalState.Entry] { coordinator?.attentionEntries ?? [] }
+
+    /// Resolves AI configuration using this folder's provider/model override (or global default).
+    func resolveAIConfiguration() -> AIConfiguration? {
+        let providerOverride = record?.providerOverride.flatMap(AIProvider.init(rawValue:))
+        guard let config = try? AIConfiguration.configured(
+            providerOverride: providerOverride,
+            modelOverride: record?.modelOverride
+        ) else { return nil }
+        guard (try? config.validateStoredCredentials()) != nil else { return nil }
+        return config
+    }
 
     func attach(folder: URL?, executable: URL) {
         let normalized = folder?.resolvingSymlinksInPath().standardizedFileURL
@@ -64,6 +79,8 @@ final class KnowledgeBaseController: ObservableObject {
         preflightTask = nil
         embeddingTask?.cancel()
         embeddingTask = nil
+        topicNamingTask?.cancel()
+        topicNamingTask = nil
         progressCancellable = nil
         compileCancellable = nil
         compiler?.stop()
@@ -79,9 +96,12 @@ final class KnowledgeBaseController: ObservableObject {
         compileProgress = .init()
         snapshot = .init()
         healthReport = .init()
+        activeOverrides = []
+        tokenBudget = .init()
         preflight = nil
         isScanningPreflight = false
         showsSetupSheet = false
+        showsSettingsSheet = false
         showsAssistant = false
         showsKnowledgeHome = false
         hasExistingArtifacts = false
@@ -104,10 +124,21 @@ final class KnowledgeBaseController: ObservableObject {
         }
     }
 
-    func enable(mode: KnowledgeBaseMode) {
+    func enable(mode: KnowledgeBaseMode,
+                providerOverride: AIProvider? = nil,
+                dailyTokenLimit: Int? = nil,
+                addToGitIgnore: Bool = false) {
         guard let folder, let executable else { return }
         do {
-            let saved = try store.enable(folder: folder, mode: mode)
+            if addToGitIgnore {
+                try? KnowledgeGitIgnore.ensureIgnored(in: folder)
+            }
+            let saved = try store.enable(
+                folder: folder,
+                mode: mode,
+                providerOverride: providerOverride?.rawValue,
+                dailyTokenLimit: dailyTokenLimit
+            )
             showsSetupSheet = false
             startCoordinator(for: folder, record: saved, executable: executable)
             onStateChanged?()
@@ -117,15 +148,34 @@ final class KnowledgeBaseController: ObservableObject {
     }
 
     func changeMode(_ mode: KnowledgeBaseMode) {
+        guard let record else { return }
+        updateSettings(
+            mode: mode,
+            providerOverride: record.providerOverride.flatMap(AIProvider.init(rawValue:)),
+            dailyTokenLimit: record.dailyTokenLimit,
+            ocrOnlyOnACPower: record.ocrOnlyOnACPower
+        )
+    }
+
+    func updateSettings(mode: KnowledgeBaseMode,
+                        providerOverride: AIProvider?,
+                        dailyTokenLimit: Int?,
+                        ocrOnlyOnACPower: Bool) {
         guard let folder else { return }
         do {
-            if let updated = try store.update(folder: folder, { $0.mode = mode }) {
+            if let updated = try store.update(folder: folder, { rec in
+                rec.mode = mode
+                rec.providerOverride = providerOverride?.rawValue
+                rec.dailyTokenLimit = dailyTokenLimit
+                rec.ocrOnlyOnACPower = ocrOnlyOnACPower
+            }) {
                 record = updated
                 coordinator?.updateRecord(updated)
                 if mode == .autoOrganize {
                     startAutoCompileIfReady()
                 } else {
                     compiler?.stop()
+                    topicNamingTask?.cancel()
                 }
                 onStateChanged?()
             }
@@ -140,6 +190,8 @@ final class KnowledgeBaseController: ObservableObject {
             compiler?.stop()
             embeddingTask?.cancel()
             embeddingTask = nil
+            topicNamingTask?.cancel()
+            topicNamingTask = nil
             compileCancellable = nil
             compiler = nil
             coordinator?.stop()
@@ -155,8 +207,11 @@ final class KnowledgeBaseController: ObservableObject {
             compileProgress = .init()
             snapshot = .init()
             healthReport = .init()
+            activeOverrides = []
+            tokenBudget = .init()
             showsAssistant = false
             showsKnowledgeHome = false
+            showsSettingsSheet = false
             hasExistingArtifacts = KnowledgeBaseStore.hasExistingArtifacts(in: folder)
             onStateChanged?()
         } catch {
@@ -168,6 +223,7 @@ final class KnowledgeBaseController: ObservableObject {
         coordinator?.togglePause()
         if progress.isPaused {
             compiler?.stop()
+            topicNamingTask?.cancel()
         } else {
             startAutoCompileIfReady()
         }
@@ -197,11 +253,7 @@ final class KnowledgeBaseController: ObservableObject {
     /// Triggers background AI compilation when in `.autoOrganize` mode and an AI provider is configured.
     func startAutoCompileIfReady() {
         guard let record, record.mode == .autoOrganize, !progress.isPaused,
-              let compiler else { return }
-        guard let configuration = try? AIConfiguration.configured(),
-              (try? configuration.validateStoredCredentials()) != nil else {
-            return
-        }
+              let compiler, let configuration = resolveAIConfiguration() else { return }
         compiler.compilePending(
             model: configuration.model,
             dailyTokenLimit: record.dailyTokenLimit,
@@ -215,27 +267,53 @@ final class KnowledgeBaseController: ObservableObject {
     func refreshMergedSnapshot() {
         guard let artifacts, let index, let record else { return }
         let clusterURL = store.clusterStateURL(for: record.id)
+        let budgetURL = store.budgetFileURL(for: record.id)
         let attention = attentionEntries
         let existingContradictions = detectedContradictions
         Task { [weak self] in
-            let (merged, report) = await Task.detached(priority: .utility) { () -> (KnowledgeSnapshot?, KnowledgeHealthReport?) in
+            let outcome = await Task.detached(priority: .utility) { () -> (KnowledgeSnapshot, KnowledgeHealthReport, [KnowledgeOverride], KnowledgeTokenBudget)? in
                 guard let snap = try? KnowledgeMerge.runAndPersist(artifacts: artifacts, index: index, clusterStateURL: clusterURL) else {
-                    return (nil, nil)
+                    return nil
                 }
                 let health = KnowledgeHealthChecker.runLocalChecks(
                     index: index, snapshot: snap, attentionEntries: attention,
                     existingContradictions: existingContradictions
                 )
-                return (snap, health)
+                let overrides = artifacts.loadActiveOverrides()
+                let budget = KnowledgeTokenBudget.load(from: budgetURL)
+                return (snap, health, overrides, budget)
             }.value
-            guard let self, let merged else { return }
+            guard let self, let (merged, report, overrides, budget) = outcome else { return }
             self.snapshot = merged
-            if let report { self.healthReport = report }
+            self.healthReport = report
+            self.activeOverrides = overrides
+            self.tokenBudget = budget
             self.cardGuide = merged.cards.isEmpty ? nil : KnowledgeCardGuide(snapshot: merged)
             self.hasExistingArtifacts = !merged.cards.isEmpty || KnowledgeBaseStore.hasExistingArtifacts(in: artifacts.folder)
-            self.syncEmbeddingsIfAvailable(for: merged)
+            self.syncEmbeddingsAndConceptMerges(for: merged)
+            self.nameUnnamedTopicsIfNeeded(for: merged)
             self.onStateChanged?()
         }
+    }
+
+    /// Appends a user correction to `overrides/<device_id>.jsonl` and re-merges immediately.
+    func recordOverride(_ override: KnowledgeOverride) {
+        guard let artifacts else { return }
+        do {
+            try artifacts.appendOverride(override)
+            refreshMergedSnapshot()
+        } catch {
+            issue = error.localizedDescription
+        }
+    }
+
+    /// Undoes a previously recorded hide/markWrong/merge correction by appending a `.restore` record.
+    func restoreOverride(_ item: KnowledgeOverride) {
+        recordOverride(KnowledgeOverride(
+            targetKind: item.targetKind,
+            targetKey: item.targetKey,
+            action: .restore
+        ))
     }
 
     /// Saves a Q&A turn into the folder's visible Answer Notes directory and immediately queues it for ingestion.
@@ -257,11 +335,44 @@ final class KnowledgeBaseController: ObservableObject {
         }
     }
 
+    /// Lazily generates an AI synthesis overview for a concept backed by >= 3 sources.
+    func generateOverview(for concept: KnowledgeConceptPage) {
+        guard let artifacts, let record, !isGeneratingOverview, concept.sourceIDs.count >= 3 else { return }
+        guard let configuration = resolveAIConfiguration() else {
+            issue = words("Connect an AI provider in Settings to generate a concept overview.",
+                          "请先在设置中连接 AI 服务商，再生成概念综述。")
+            return
+        }
+        isGeneratingOverview = true
+        let cards = snapshot.cards
+        let budgetURL = store.budgetFileURL(for: record.id)
+        Task { [weak self] in
+            defer { self?.isGeneratingOverview = false }
+            do {
+                let (overview, spent) = try await KnowledgeCompileRequest.generateConceptOverview(for: concept) { instructions, input, maxTokens in
+                    try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
+                }
+                var updated = concept
+                updated.overview = overview
+                updated.overviewFingerprint = KnowledgeMerge.overviewFingerprint(sourceIDs: concept.sourceIDs, cards: cards)
+                updated.updated = Date()
+                try await Task.detached(priority: .utility) {
+                    try artifacts.saveConceptPage(updated)
+                    var budget = KnowledgeTokenBudget.load(from: budgetURL)
+                    budget.record(tokens: spent)
+                    try? budget.save(to: budgetURL)
+                }.value
+                self?.refreshMergedSnapshot()
+            } catch {
+                self?.issue = error.localizedDescription
+            }
+        }
+    }
+
     /// Runs on-demand AI contradiction detection for one concept page (>= 2 sources).
     func checkContradictions(for concept: KnowledgeConceptPage) {
         guard !isCheckingContradictions, concept.sourceIDs.count >= 2 else { return }
-        guard let configuration = try? AIConfiguration.configured(),
-              (try? configuration.validateStoredCredentials()) != nil else {
+        guard let configuration = resolveAIConfiguration() else {
             issue = words("Connect an AI provider in Settings to check for contradictions.",
                           "请先在设置中连接 AI 服务商，再检查疑似矛盾。")
             return
@@ -283,16 +394,72 @@ final class KnowledgeBaseController: ObservableObject {
         }
     }
 
-    /// Lazily embeds compiled cards and concepts when the configured provider supports `/embeddings`.
-    private func syncEmbeddingsIfAvailable(for snapshot: KnowledgeSnapshot) {
-        guard let vectorStore, let configuration = try? AIConfiguration.configured(),
+    /// Names newly created or substantially changed topics via AI in `.autoOrganize` mode (§5.6).
+    private func nameUnnamedTopicsIfNeeded(for snapshot: KnowledgeSnapshot) {
+        guard let record, record.mode == .autoOrganize, !progress.isPaused,
+              !KnowledgePowerState.isLowPowerModeEnabled,
+              let artifacts, let configuration = resolveAIConfiguration() else { return }
+        let unnamed = snapshot.topics.filter { !$0.nameGeneratedByAI && $0.conceptSlugs.count >= 2 }
+        guard !unnamed.isEmpty, topicNamingTask == nil else { return }
+
+        let conceptBySlug = Dictionary(uniqueKeysWithValues: snapshot.concepts.map { ($0.slug, $0) })
+        let budgetURL = store.budgetFileURL(for: record.id)
+        let dailyLimit = record.dailyTokenLimit
+
+        topicNamingTask = Task { [weak self] in
+            defer { self?.topicNamingTask = nil }
+            var renamedAny = false
+            for topic in unnamed.prefix(4) {
+                guard !Task.isCancelled else { return }
+                let budget = KnowledgeTokenBudget.load(from: budgetURL)
+                guard budget.canSpend(limit: dailyLimit) else { break }
+
+                let sampleNotes = topic.conceptSlugs.prefix(8).compactMap { conceptBySlug[$0]?.entries.first?.statement.text }
+                let result = try? await KnowledgeCompileRequest.nameTopic(
+                    conceptNames: topic.conceptNames,
+                    sampleNotes: sampleNotes
+                ) { instructions, input, maxTokens in
+                    try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
+                }
+                if let result {
+                    var updated = topic
+                    updated.name = result.name
+                    updated.summary = result.summary
+                    updated.nameGeneratedByAI = true
+                    updated.updated = Date()
+                    try? await Task.detached(priority: .utility) {
+                        try artifacts.saveTopicPage(updated)
+                        var b = KnowledgeTokenBudget.load(from: budgetURL)
+                        b.record(tokens: result.tokensUsed)
+                        try? b.save(to: budgetURL)
+                    }.value
+                    renamedAny = true
+                }
+            }
+            if renamedAny {
+                self?.refreshMergedSnapshot()
+            }
+        }
+    }
+
+    /// Lazily embeds compiled cards and concepts when the configured provider supports `/embeddings`,
+    /// and asks AI to judge high-similarity concept pairs (>= 0.88) once per pair (§5.6).
+    private func syncEmbeddingsAndConceptMerges(for snapshot: KnowledgeSnapshot) {
+        guard let record, let vectorStore, let artifacts,
+              let configuration = resolveAIConfiguration(),
               let route = KnowledgeEmbeddingRoute.resolve(for: configuration),
               !snapshot.cards.isEmpty else { return }
+        let judgedURL = store.judgedMergesURL(for: record.id)
+        let budgetURL = store.budgetFileURL(for: record.id)
+        let allowAutoMerge = record.mode == .autoOrganize && !progress.isPaused && !KnowledgePowerState.isLowPowerModeEnabled
+        let dailyLimit = record.dailyTokenLimit
+
         embeddingTask?.cancel()
-        embeddingTask = Task.detached(priority: .background) {
+        embeddingTask = Task.detached(priority: .background) { [weak self] in
             try? vectorStore.prune(kind: .card, keeping: Set(snapshot.cards.map(\.id)))
             try? vectorStore.prune(kind: .concept, keeping: Set(snapshot.concepts.map(\.slug)))
 
+            // 1. Embed cards.
             var cardBatch: [(id: String, hash: String, text: String)] = []
             for card in snapshot.cards {
                 if Task.isCancelled { return }
@@ -314,46 +481,74 @@ final class KnowledgeBaseController: ObservableObject {
                     }
                 }
             }
-        }
-    }
 
-    /// Appends a user correction to `overrides/<device_id>.jsonl` and re-merges immediately.
-    func recordOverride(_ override: KnowledgeOverride) {
-        guard let artifacts else { return }
-        do {
-            try artifacts.appendOverride(override)
-            refreshMergedSnapshot()
-        } catch {
-            issue = error.localizedDescription
-        }
-    }
+            // 2. Embed concepts.
+            var conceptBatch: [(slug: String, hash: String, text: String)] = []
+            for concept in snapshot.concepts {
+                if Task.isCancelled { return }
+                let text = ([concept.name] + concept.aliases + concept.entries.prefix(4).map(\.statement.text))
+                    .filter { !$0.isEmpty }.joined(separator: "\n")
+                let hash = KnowledgeHash.sha256(of: text)
+                if (try? vectorStore.existingHash(entityID: concept.slug, kind: .concept, model: route.model)) == hash {
+                    continue
+                }
+                conceptBatch.append((concept.slug, hash, String(text.prefix(2_000))))
+            }
+            offset = 0
+            while offset < conceptBatch.count && !Task.isCancelled {
+                let slice = Array(conceptBatch[offset..<min(offset + 24, conceptBatch.count)])
+                offset += 24
+                if let vectors = try? await route.embed(slice.map(\.text)), vectors.count == slice.count {
+                    for (item, vec) in zip(slice, vectors) {
+                        try? vectorStore.upsert(entityID: item.slug, kind: .concept, model: route.model,
+                                                contentHash: item.hash, vector: vec)
+                    }
+                }
+            }
 
-    /// Lazily generates an AI synthesis overview for a concept backed by >= 3 sources.
-    func generateOverview(for concept: KnowledgeConceptPage) {
-        guard let artifacts, !isGeneratingOverview, concept.sourceIDs.count >= 3 else { return }
-        guard let configuration = try? AIConfiguration.configured(),
-              (try? configuration.validateStoredCredentials()) != nil else {
-            issue = words("Connect an AI provider in Settings to generate a concept overview.",
-                          "请先在设置中连接 AI 服务商，再生成概念综述。")
-            return
-        }
-        isGeneratingOverview = true
-        Task { [weak self] in
-            defer { self?.isGeneratingOverview = false }
-            do {
-                let (overview, _) = try await KnowledgeCompileRequest.generateConceptOverview(for: concept) { instructions, input, maxTokens in
+            // 3. Judge high-similarity concept pairs (>= 0.88) via AI once and record merges into overrides/.
+            guard allowAutoMerge, !Task.isCancelled else { return }
+            let pairs = (try? vectorStore.nearDuplicatePairs(kind: .concept, model: route.model, threshold: 0.88, limit: 8)) ?? []
+            guard !pairs.isEmpty else { return }
+            var judged: Set<String> = (try? Data(contentsOf: judgedURL))
+                .flatMap { try? JSONDecoder().decode(Set<String>.self, from: $0) } ?? []
+            let conceptBySlug = Dictionary(uniqueKeysWithValues: snapshot.concepts.map { ($0.slug, $0) })
+            var mergedAny = false
+
+            for pair in pairs {
+                if Task.isCancelled { return }
+                let key = "\(pair.firstID)::\(pair.secondID)"
+                guard !judged.contains(key),
+                      let first = conceptBySlug[pair.firstID],
+                      let second = conceptBySlug[pair.secondID] else { continue }
+                var budget = KnowledgeTokenBudget.load(from: budgetURL)
+                guard budget.canSpend(limit: dailyLimit) else { break }
+
+                let verdict = try? await KnowledgeCompileRequest.judgeConceptMerge(first: first, second: second) { instructions, input, maxTokens in
                     try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
                 }
-                var updated = concept
-                updated.overview = overview
-                updated.overviewFingerprint = KnowledgeMerge.overviewFingerprint(sourceIDs: concept.sourceIDs, cards: self?.snapshot.cards ?? [])
-                updated.updated = Date()
-                try await Task.detached(priority: .utility) {
-                    try artifacts.saveConceptPage(updated)
-                }.value
-                self?.refreshMergedSnapshot()
-            } catch {
-                self?.issue = error.localizedDescription
+                if let verdict {
+                    judged.insert(key)
+                    budget.record(tokens: verdict.tokensUsed)
+                    try? budget.save(to: budgetURL)
+                    if verdict.shouldMerge {
+                        let preferred = verdict.preferredName ?? (first.entries.count >= second.entries.count ? first.name : second.name)
+                        let alias = BookWiki.folded(preferred) == BookWiki.folded(first.name) ? second.name : first.name
+                        try? artifacts.appendOverride(KnowledgeOverride(
+                            targetKind: .concept,
+                            targetKey: BookWiki.folded(alias),
+                            action: .mergeConcept,
+                            value: preferred
+                        ))
+                        mergedAny = true
+                    }
+                }
+            }
+            if let encoded = try? JSONEncoder().encode(judged) {
+                try? encoded.write(to: judgedURL, options: .atomic)
+            }
+            if mergedAny {
+                await MainActor.run { [weak self] in self?.refreshMergedSnapshot() }
             }
         }
     }
@@ -386,6 +581,14 @@ final class KnowledgeBaseController: ObservableObject {
 
             instance.registeredFrontmatterPaths = { [weak self] in
                 self?.artifacts?.registeredFrontmatterPaths() ?? [:]
+            }
+            // Cross-Mac reuse: skip PDF extraction and Vision OCR when another Mac already synced matching text/<id>.md.
+            instance.loadSyncedExtractedText = { [weak self] sourceID, contentHash in
+                guard let artifacts = self?.artifacts,
+                      let card = artifacts.loadSourceCard(sourceID: sourceID),
+                      card.contentHash == contentHash,
+                      card.extraction == "ok" else { return nil }
+                return artifacts.loadExtractedText(sourceID: sourceID)
             }
             instance.onExtractedTextReady = { [weak self] sourceID, markdown in
                 guard let self, self.record?.mode == .autoOrganize, let artifacts = self.artifacts else { return }
@@ -435,6 +638,9 @@ struct KnowledgeSidebarBanner: View {
         .padding(.vertical, 8)
         .sheet(isPresented: $controller.showsSetupSheet) {
             KnowledgeSetupSheet(controller: controller)
+        }
+        .sheet(isPresented: $controller.showsSettingsSheet) {
+            KnowledgeSettingsSheet(controller: controller)
         }
         .confirmationDialog(
             words("Turn Off Knowledge Base?", "关闭这个文件夹的知识库？"),
@@ -515,6 +721,9 @@ struct KnowledgeSidebarBanner: View {
                         }
                     }
                     Divider()
+                    Button(words("Knowledge Base Settings…", "知识库设置…")) {
+                        controller.showsSettingsSheet = true
+                    }
                     Button(words("Rescan Folder", "重新扫描文件夹")) {
                         controller.coordinator?.syncAll()
                     }
@@ -523,6 +732,7 @@ struct KnowledgeSidebarBanner: View {
                             controller.startAutoCompileIfReady()
                         }
                     }
+                    Divider()
                     Button(words("Turn Off Knowledge Base…", "关闭知识库…"), role: .destructive) {
                         confirmsDisable = true
                     }
@@ -601,6 +811,16 @@ struct KnowledgeSidebarBanner: View {
 struct KnowledgeSetupSheet: View {
     @ObservedObject var controller: KnowledgeBaseController
     @State private var selectedMode: KnowledgeBaseMode = .ask
+    @State private var providerOverride: AIProvider? = nil
+    @State private var dailyTokenLimit: Int = 0 // 0 = unlimited
+    @State private var addToGitIgnore = false
+
+    private static let budgetPresets: [(label: String, tokens: Int)] = [
+        (words("Unlimited", "不限制"), 0),
+        ("100K / " + words("day", "天"), 100_000),
+        ("500K / " + words("day", "天"), 500_000),
+        ("2M / " + words("day", "天"), 2_000_000),
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -639,6 +859,34 @@ struct KnowledgeSetupSheet: View {
                 }
             }
 
+            if selectedMode != .searchOnly {
+                HStack {
+                    Text(words("AI Provider", "AI 服务商")).font(.callout)
+                    Spacer()
+                    Picker("", selection: $providerOverride) {
+                        Text(words("Follow Global Setting", "跟随全局设置")).tag(AIProvider?.none)
+                        ForEach(AIProvider.allCases) { p in
+                            Text(p.title).tag(AIProvider?.some(p))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 210)
+                }
+                if selectedMode == .autoOrganize {
+                    HStack {
+                        Text(words("Daily Token Budget", "每日 token 上限")).font(.callout)
+                        Spacer()
+                        Picker("", selection: $dailyTokenLimit) {
+                            ForEach(Self.budgetPresets, id: \.tokens) { preset in
+                                Text(preset.label).tag(preset.tokens)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 210)
+                    }
+                }
+            }
+
             Divider()
 
             if controller.isScanningPreflight {
@@ -651,6 +899,10 @@ struct KnowledgeSetupSheet: View {
             } else if let preflight = controller.preflight {
                 VStack(alignment: .leading, spacing: 5) {
                     summaryRow(words("Files to index", "将吸收文件"), value: "\(preflight.supportedFiles)")
+                    if selectedMode == .autoOrganize && preflight.estimatedCompileTokens > 0 {
+                        summaryRow(words("Est. initial compile tokens", "预计首次整理消耗"),
+                                   value: "~\(formatTokenCount(preflight.estimatedCompileTokens))")
+                    }
                     if preflight.estimatedOCRPages > 0 {
                         summaryRow(words("PDF pages needing OCR", "需本机 OCR 的 PDF 页数"),
                                    value: "\(preflight.estimatedOCRPages)")
@@ -669,12 +921,19 @@ struct KnowledgeSetupSheet: View {
                     }
                 }
                 .font(.callout)
+
+                if preflight.isGitRepository && selectedMode == .autoOrganize {
+                    Toggle(words("Add .mdpress/knowledge/ to .gitignore", "将 .mdpress/knowledge/ 加入 .gitignore"),
+                           isOn: $addToGitIgnore)
+                        .font(.callout)
+                        .padding(.top, 4)
+                }
             }
 
             if selectedMode != .searchOnly {
-                if let ai = try? AIConfiguration.configured() {
-                    Text(words("AI provider: \(ai.providerTitle) · \(ai.model)",
-                               "当前 AI 服务商：\(ai.providerTitle) · \(ai.model)"))
+                if let ai = try? AIConfiguration.configured(providerOverride: providerOverride) {
+                    Text(words("Using: \(ai.providerTitle) · \(ai.model)",
+                               "将使用：\(ai.providerTitle) · \(ai.model)"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -692,14 +951,19 @@ struct KnowledgeSetupSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 Button(words("Enable Knowledge Base", "开启知识库")) {
-                    controller.enable(mode: selectedMode)
+                    controller.enable(
+                        mode: selectedMode,
+                        providerOverride: providerOverride,
+                        dailyTokenLimit: dailyTokenLimit > 0 ? dailyTokenLimit : nil,
+                        addToGitIgnore: addToGitIgnore
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
     }
 
     private func summaryRow(_ label: String, value: String) -> some View {
@@ -709,6 +973,124 @@ struct KnowledgeSetupSheet: View {
             Text(value).monospacedDigit().fontWeight(.medium)
         }
     }
+}
+
+/// Per-folder knowledge base settings, token usage visibility, and user overrides management (§5.1, §5.6, §7).
+struct KnowledgeSettingsSheet: View {
+    @ObservedObject var controller: KnowledgeBaseController
+    @State private var mode: KnowledgeBaseMode = .ask
+    @State private var providerOverride: AIProvider? = nil
+    @State private var dailyTokenLimit: Int = 0
+    @State private var ocrOnlyOnACPower = true
+
+    private static let budgetPresets: [(label: String, tokens: Int)] = [
+        (words("Unlimited", "不限制"), 0),
+        ("100K / " + words("day", "天"), 100_000),
+        ("500K / " + words("day", "天"), 500_000),
+        ("2M / " + words("day", "天"), 2_000_000),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(words("Knowledge Base Settings", "知识库设置"))
+                .font(.title3.weight(.semibold))
+
+            Form {
+                Picker(words("Mode", "模式"), selection: $mode) {
+                    ForEach(KnowledgeBaseMode.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                Picker(words("AI Provider", "AI 服务商"), selection: $providerOverride) {
+                    Text(words("Follow Global Setting", "跟随全局设置")).tag(AIProvider?.none)
+                    ForEach(AIProvider.allCases) { p in
+                        Text(p.title).tag(AIProvider?.some(p))
+                    }
+                }
+                Picker(words("Daily Token Budget", "每日 token 上限"), selection: $dailyTokenLimit) {
+                    ForEach(Self.budgetPresets, id: \.tokens) { preset in
+                        Text(preset.label).tag(preset.tokens)
+                    }
+                }
+                Toggle(words("Run Vision OCR only on AC power", "仅接通电源时运行本机 OCR"), isOn: $ocrOnlyOnACPower)
+            }
+            .formStyle(.grouped)
+            .frame(height: 190)
+
+            HStack {
+                Text(words("Tokens today: \(formatTokenCount(controller.tokenBudget.tokensUsedToday)) · All-time: \(formatTokenCount(controller.tokenBudget.totalTokensAllTime))",
+                           "今日已用：\(formatTokenCount(controller.tokenBudget.tokensUsedToday)) · 累计：\(formatTokenCount(controller.tokenBudget.totalTokensAllTime))"))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+
+            if !controller.activeOverrides.isEmpty {
+                Divider()
+                Text(words("Saved Corrections (\(controller.activeOverrides.count))",
+                           "已保存的纠错（\(controller.activeOverrides.count)）"))
+                    .font(.callout.weight(.medium))
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(controller.activeOverrides, id: \.id) { item in
+                            HStack {
+                                Text("\(item.targetKind.rawValue): \(item.targetKey)")
+                                    .font(.caption.weight(.medium))
+                                Text("· \(item.action.rawValue)" + (item.value.map { " → \($0)" } ?? ""))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button(words("Undo", "撤销")) {
+                                    controller.restoreOverride(item)
+                                }
+                                .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+                .frame(maxHeight: 110)
+            }
+
+            HStack {
+                Spacer()
+                Button(words("Cancel", "取消")) {
+                    controller.showsSettingsSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(words("Save", "保存")) {
+                    controller.updateSettings(
+                        mode: mode,
+                        providerOverride: providerOverride,
+                        dailyTokenLimit: dailyTokenLimit > 0 ? dailyTokenLimit : nil,
+                        ocrOnlyOnACPower: ocrOnlyOnACPower
+                    )
+                    controller.showsSettingsSheet = false
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .onAppear {
+            if let rec = controller.record {
+                mode = rec.mode
+                providerOverride = rec.providerOverride.flatMap(AIProvider.init(rawValue:))
+                dailyTokenLimit = rec.dailyTokenLimit ?? 0
+                ocrOnlyOnACPower = rec.ocrOnlyOnACPower
+            }
+        }
+    }
+}
+
+private func formatTokenCount(_ count: Int) -> String {
+    if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000) }
+    if count >= 1_000 { return String(format: "%.1fK", Double(count) / 1_000) }
+    return "\(count)"
 }
 
 /// Sends `/embeddings` requests to providers that support OpenAI-compatible embeddings

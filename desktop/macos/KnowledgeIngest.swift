@@ -595,6 +595,9 @@ final class KnowledgeIngestCoordinator: ObservableObject {
     var onSourcePathRenamed: ((_ sourceID: String, _ oldPath: String, _ newPath: String) -> Void)?
     /// Returns path -> sourceID mappings already registered in `.mdpress/knowledge/sources/*.md` (multi-Mac ID stability).
     var registeredFrontmatterPaths: (() -> [String: String])?
+    /// Optional hook to reuse extracted Markdown already synced by another Mac in `.mdpress/knowledge/text/<source_id>.md`
+    /// when `contentHash` matches, avoiding duplicate PDF extraction and Vision OCR.
+    var loadSyncedExtractedText: ((_ sourceID: String, _ contentHash: String) -> String?)?
     /// Optional hook to mirror extracted Markdown for non-MD/TXT sources to `.mdpress/knowledge/text/<source_id>.md`.
     var onExtractedTextReady: ((_ sourceID: String, _ markdown: String) -> Void)?
 
@@ -927,9 +930,38 @@ final class KnowledgeIngestCoordinator: ObservableObject {
         guard !items.isEmpty else { return }
 
         // Separate EPUB/HTML for Go batch extraction; process MD/TXT/PDF/DOCX/RTF directly in Swift.
+        // First reuse any synced extracted text from another Mac (.mdpress/knowledge/text/<id>.md) to skip re-OCR/extraction!
         var engineItems: [(file: DiscoveredFile, sourceID: String, hash: String)] = []
         var nativeItems: [(file: DiscoveredFile, sourceID: String, hash: String)] = []
         for item in items {
+            if item.file.kind.storesExtractedText,
+               let syncedMarkdown = loadSyncedExtractedText?(item.sourceID, item.hash),
+               !syncedMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let cacheURL = extractedMarkdownURL(for: item.sourceID)
+                let idx = index
+                let ok = await Task.detached(priority: .utility) { () -> Bool in
+                    try? Data(syncedMarkdown.utf8).write(to: cacheURL, options: .atomic)
+                    let title = KnowledgeTextMetadata.title(in: syncedMarkdown, fallbackPath: item.file.relativePath)
+                    let lang = TextLanguage.dominant(in: String(syncedMarkdown.prefix(20_000)))
+                    let record = KnowledgeIndex.SourceRecord(
+                        id: item.sourceID, path: item.file.relativePath, title: title,
+                        contentHash: item.hash, kind: item.file.kind.rawValue,
+                        status: "ok", language: lang
+                    )
+                    return (try? idx.upsert(source: record, text: syncedMarkdown)) != nil
+                }.value
+                var paths = localState.entries[item.sourceID]?.paths ?? []
+                if !paths.contains(item.file.relativePath) { paths = (paths + [item.file.relativePath]).sorted() }
+                localState.record(.init(
+                    sourceID: item.sourceID, paths: paths, contentHash: item.hash,
+                    kind: item.file.kind, status: ok ? .ok : .failed,
+                    errorMessage: ok ? nil : "Could not index synced extracted text",
+                    pendingOCRPages: [],
+                    fileModificationDate: item.file.modificationDate, fileSize: item.file.fileSize
+                ))
+                refreshProgressCounts()
+                continue
+            }
             switch item.file.kind {
             case .epub, .html: engineItems.append(item)
             default: nativeItems.append(item)
@@ -1071,6 +1103,9 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                         pendingOCRPages: [],
                         fileModificationDate: item.file.modificationDate, fileSize: item.file.fileSize
                     ))
+                    if indexedOK, let mirrored = try? String(contentsOf: cacheURL, encoding: .utf8) {
+                        onExtractedTextReady?(item.sourceID, mirrored)
+                    }
                 }
             } catch {
                 lastError = error.localizedDescription

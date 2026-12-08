@@ -7,6 +7,7 @@ struct KnowledgeCompilerTests {
         testSanitizerAndSlugs()
         try testArtifactRoundTripAndConflictCleanup()
         try testMultiDeviceOverrides()
+        try await testTopicNamingAndConceptMergeJudgment()
         try await testMapReduceCitationPenetrationAndFaultTolerance()
         try await testMultiMacDedupMergeLinkRewriteAndGraphProjection()
         print("KnowledgeCompiler, KnowledgeArtifacts, and KnowledgeMerge M2 tests passed.")
@@ -101,6 +102,32 @@ struct KnowledgeCompilerTests {
         precondition(resolved.isConceptExcluded("noise"), "noise should stay hidden")
         precondition(!resolved.isConceptExcluded("temp"), "Later restore from Mac B should win over Mac A hide")
         precondition(resolved.preferredConceptName(for: "LLM") == "Large Language Model", "Concept merge should apply")
+
+        let active = macA.loadActiveOverrides()
+        precondition(active.count == 2, "Expected 2 active non-restored overrides (noise hide + llm merge), got \(active.count)")
+        precondition(!active.contains { $0.targetKey == "temp" }, "Restored override must not appear in active list")
+    }
+
+    private static func testTopicNamingAndConceptMergeJudgment() async throws {
+        let named = try await KnowledgeCompileRequest.nameTopic(
+            conceptNames: ["Transformer", "Self-Attention", "KV Cache"],
+            sampleNotes: ["Scaled dot-product attention scales across sequences."]
+        ) { _, _, _ in
+            #"{"name":"Transformer 架构与推理优化","summary":"涵盖注意力机制与推理期键值缓存优化。"}"#
+        }
+        precondition(named.name == "Transformer 架构与推理优化", "Unexpected AI topic name: \(named)")
+        precondition(named.tokensUsed > 0, "Topic naming must account for token usage")
+
+        let c1 = KnowledgeConceptPage(slug: "llm", name: "LLM", aliases: [], overview: nil, overviewFingerprint: nil,
+                                      entries: [], updated: Date())
+        let c2 = KnowledgeConceptPage(slug: "large-language-model", name: "Large Language Model", aliases: [],
+                                      overview: nil, overviewFingerprint: nil, entries: [], updated: Date())
+        let verdict = try await KnowledgeCompileRequest.judgeConceptMerge(first: c1, second: c2) { _, _, _ in
+            #"{"merge":true,"preferred":"Large Language Model"}"#
+        }
+        precondition(verdict.shouldMerge && verdict.preferredName == "Large Language Model",
+                     "Expected merge verdict toward Large Language Model: \(verdict)")
+        precondition(verdict.tokensUsed > 0, "Concept merge judgment must account for token usage")
     }
 
     private static func testMapReduceCitationPenetrationAndFaultTolerance() async throws {
