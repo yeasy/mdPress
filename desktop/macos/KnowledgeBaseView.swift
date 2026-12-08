@@ -18,6 +18,7 @@ final class KnowledgeBaseController: ObservableObject {
     @Published private(set) var isScanningPreflight = false
     @Published private(set) var isGeneratingOverview = false
     @Published private(set) var isCheckingContradictions = false
+    @Published private(set) var isReconcilingConcept = false
     @Published var showsSetupSheet = false
     @Published var showsSettingsSheet = false
     @Published var showsAssistant = false
@@ -34,6 +35,7 @@ final class KnowledgeBaseController: ObservableObject {
     private var detectedContradictions: [KnowledgeContradiction] = []
     private var embeddingTask: Task<Void, Never>?
     private var topicNamingTask: Task<Void, Never>?
+    private var reconcileTask: Task<Void, Never>?
     private var progressCancellable: AnyCancellable?
     private var compileCancellable: AnyCancellable?
     private var preflightTask: Task<Void, Never>?
@@ -81,6 +83,8 @@ final class KnowledgeBaseController: ObservableObject {
         embeddingTask = nil
         topicNamingTask?.cancel()
         topicNamingTask = nil
+        reconcileTask?.cancel()
+        reconcileTask = nil
         progressCancellable = nil
         compileCancellable = nil
         compiler?.stop()
@@ -127,6 +131,7 @@ final class KnowledgeBaseController: ObservableObject {
     func enable(mode: KnowledgeBaseMode,
                 providerOverride: AIProvider? = nil,
                 dailyTokenLimit: Int? = nil,
+                reconcileConcepts: Bool = false,
                 addToGitIgnore: Bool = false) {
         guard let folder, let executable else { return }
         do {
@@ -137,7 +142,8 @@ final class KnowledgeBaseController: ObservableObject {
                 folder: folder,
                 mode: mode,
                 providerOverride: providerOverride?.rawValue,
-                dailyTokenLimit: dailyTokenLimit
+                dailyTokenLimit: dailyTokenLimit,
+                reconcileConcepts: reconcileConcepts
             )
             showsSetupSheet = false
             startCoordinator(for: folder, record: saved, executable: executable)
@@ -153,14 +159,16 @@ final class KnowledgeBaseController: ObservableObject {
             mode: mode,
             providerOverride: record.providerOverride.flatMap(AIProvider.init(rawValue:)),
             dailyTokenLimit: record.dailyTokenLimit,
-            ocrOnlyOnACPower: record.ocrOnlyOnACPower
+            ocrOnlyOnACPower: record.ocrOnlyOnACPower,
+            reconcileConcepts: record.reconcileConcepts
         )
     }
 
     func updateSettings(mode: KnowledgeBaseMode,
                         providerOverride: AIProvider?,
                         dailyTokenLimit: Int?,
-                        ocrOnlyOnACPower: Bool) {
+                        ocrOnlyOnACPower: Bool,
+                        reconcileConcepts: Bool) {
         guard let folder else { return }
         do {
             if let updated = try store.update(folder: folder, { rec in
@@ -168,14 +176,17 @@ final class KnowledgeBaseController: ObservableObject {
                 rec.providerOverride = providerOverride?.rawValue
                 rec.dailyTokenLimit = dailyTokenLimit
                 rec.ocrOnlyOnACPower = ocrOnlyOnACPower
+                rec.reconcileConcepts = reconcileConcepts
             }) {
                 record = updated
                 coordinator?.updateRecord(updated)
                 if mode == .autoOrganize {
                     startAutoCompileIfReady()
+                    reconcilePendingConceptsIfEnabled(for: snapshot)
                 } else {
                     compiler?.stop()
                     topicNamingTask?.cancel()
+                    reconcileTask?.cancel()
                 }
                 onStateChanged?()
             }
@@ -192,6 +203,8 @@ final class KnowledgeBaseController: ObservableObject {
             embeddingTask = nil
             topicNamingTask?.cancel()
             topicNamingTask = nil
+            reconcileTask?.cancel()
+            reconcileTask = nil
             compileCancellable = nil
             compiler = nil
             coordinator?.stop()
@@ -224,6 +237,7 @@ final class KnowledgeBaseController: ObservableObject {
         if progress.isPaused {
             compiler?.stop()
             topicNamingTask?.cancel()
+            reconcileTask?.cancel()
         } else {
             startAutoCompileIfReady()
         }
@@ -292,6 +306,7 @@ final class KnowledgeBaseController: ObservableObject {
             self.hasExistingArtifacts = !merged.cards.isEmpty || KnowledgeBaseStore.hasExistingArtifacts(in: artifacts.folder)
             self.syncEmbeddingsAndConceptMerges(for: merged)
             self.nameUnnamedTopicsIfNeeded(for: merged)
+            self.reconcilePendingConceptsIfEnabled(for: merged)
             self.onStateChanged?()
         }
     }
@@ -414,6 +429,95 @@ final class KnowledgeBaseController: ObservableObject {
                 self.refreshMergedSnapshot()
             } catch {
                 self?.issue = error.localizedDescription
+            }
+        }
+    }
+
+    /// Runs on-demand cross-source reconciliation for a single concept page (>= 2 sources).
+    func reconcileConcept(_ concept: KnowledgeConceptPage) {
+        guard let artifacts, let record, !isReconcilingConcept, concept.sourceIDs.count >= 2 else { return }
+        guard let configuration = resolveAIConfiguration() else {
+            issue = words("Connect an AI provider in Settings to reconcile concepts.",
+                          "请先在设置中连接 AI 服务商，再进行概念对账。")
+            return
+        }
+        isReconcilingConcept = true
+        let cards = snapshot.cards
+        let budgetURL = store.budgetFileURL(for: record.id)
+        Task { [weak self] in
+            defer { self?.isReconcilingConcept = false }
+            do {
+                let result = try await KnowledgeCompileRequest.reconcileConcept(concept, cards: cards) { instructions, input, maxTokens in
+                    try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
+                }
+                try await Task.detached(priority: .utility) {
+                    if !result.homonymOverrides.isEmpty {
+                        for ovr in result.homonymOverrides {
+                            try artifacts.appendOverride(ovr)
+                        }
+                    } else {
+                        try artifacts.saveConceptPage(result.updatedConcept)
+                    }
+                    var budget = KnowledgeTokenBudget.load(from: budgetURL)
+                    budget.record(tokens: result.tokensUsed)
+                    try? budget.save(to: budgetURL)
+                }.value
+                self?.refreshMergedSnapshot()
+            } catch {
+                self?.issue = error.localizedDescription
+            }
+        }
+    }
+
+    /// Background concept-level reconciliation when `reconcileConcepts` is enabled in Auto-organize mode.
+    /// Processes concepts with >= 2 sources whose `reconcileFingerprint` is stale, honoring daily token limits.
+    private func reconcilePendingConceptsIfEnabled(for snapshot: KnowledgeSnapshot) {
+        guard let record, record.mode == .autoOrganize, record.reconcileConcepts,
+              !progress.isPaused, !KnowledgePowerState.isLowPowerModeEnabled,
+              reconcileTask == nil, let artifacts,
+              let configuration = resolveAIConfiguration() else { return }
+
+        let pending = snapshot.concepts.filter { concept in
+            guard concept.sourceIDs.count >= 2 else { return false }
+            let expectedFP = KnowledgeMerge.overviewFingerprint(sourceIDs: concept.sourceIDs, cards: snapshot.cards)
+            return concept.reconcileFingerprint != expectedFP
+        }
+        guard !pending.isEmpty else { return }
+
+        let cards = snapshot.cards
+        let budgetURL = store.budgetFileURL(for: record.id)
+        let dailyLimit = record.dailyTokenLimit
+
+        reconcileTask = Task { [weak self] in
+            defer { self?.reconcileTask = nil }
+            var changedAny = false
+            for concept in pending.prefix(6) {
+                guard !Task.isCancelled else { return }
+                if KnowledgePowerState.isLowPowerModeEnabled { break }
+                let budget = KnowledgeTokenBudget.load(from: budgetURL)
+                guard budget.canSpend(limit: dailyLimit) else { break }
+
+                let result = try? await KnowledgeCompileRequest.reconcileConcept(concept, cards: cards) { instructions, input, maxTokens in
+                    try await configuration.generateText(instructions: instructions, input: input, maxOutputTokens: maxTokens)
+                }
+                if let result {
+                    try? await Task.detached(priority: .utility) {
+                        if !result.homonymOverrides.isEmpty {
+                            for ovr in result.homonymOverrides {
+                                try artifacts.appendOverride(ovr)
+                            }
+                        } else {
+                            try artifacts.saveConceptPage(result.updatedConcept)
+                        }
+                        var b = KnowledgeTokenBudget.load(from: budgetURL)
+                        b.record(tokens: result.tokensUsed)
+                        try? b.save(to: budgetURL)
+                    }.value
+                    changedAny = true
+                }
+            }
+            if changedAny {
+                self?.refreshMergedSnapshot()
             }
         }
     }
@@ -837,6 +941,7 @@ struct KnowledgeSetupSheet: View {
     @State private var selectedMode: KnowledgeBaseMode = .ask
     @State private var providerOverride: AIProvider? = nil
     @State private var dailyTokenLimit: Int = 0 // 0 = unlimited
+    @State private var reconcileConcepts = false
     @State private var addToGitIgnore = false
 
     private static let budgetPresets: [(label: String, tokens: Int)] = [
@@ -908,6 +1013,10 @@ struct KnowledgeSetupSheet: View {
                         .labelsHidden()
                         .frame(width: 210)
                     }
+                    Toggle(words("Cross-source concept reconciliation (updates, conflicts & homonyms)",
+                                 "开启跨资料概念对账（自动标注取代、冲突与同名不同义，约增 1× 编译消耗）"),
+                           isOn: $reconcileConcepts)
+                        .font(.callout)
                 }
             }
 
@@ -979,6 +1088,7 @@ struct KnowledgeSetupSheet: View {
                         mode: selectedMode,
                         providerOverride: providerOverride,
                         dailyTokenLimit: dailyTokenLimit > 0 ? dailyTokenLimit : nil,
+                        reconcileConcepts: reconcileConcepts,
                         addToGitIgnore: addToGitIgnore
                     )
                 }
@@ -1006,6 +1116,7 @@ struct KnowledgeSettingsSheet: View {
     @State private var providerOverride: AIProvider? = nil
     @State private var dailyTokenLimit: Int = 0
     @State private var ocrOnlyOnACPower = true
+    @State private var reconcileConcepts = false
 
     private static let budgetPresets: [(label: String, tokens: Int)] = [
         (words("Unlimited", "不限制"), 0),
@@ -1037,9 +1148,12 @@ struct KnowledgeSettingsSheet: View {
                     }
                 }
                 Toggle(words("Run Vision OCR only on AC power", "仅接通电源时运行本机 OCR"), isOn: $ocrOnlyOnACPower)
+                Toggle(words("Cross-source concept reconciliation (≥ 2 sources)",
+                             "自动跨资料概念对账（仅 ≥ 2 来源概念，标注取代/冲突/拆分）"),
+                       isOn: $reconcileConcepts)
             }
             .formStyle(.grouped)
-            .frame(height: 190)
+            .frame(height: 225)
 
             HStack {
                 Text(words("Tokens today: \(formatTokenCount(controller.tokenBudget.tokensUsedToday)) · All-time: \(formatTokenCount(controller.tokenBudget.totalTokensAllTime))",
@@ -1090,7 +1204,8 @@ struct KnowledgeSettingsSheet: View {
                         mode: mode,
                         providerOverride: providerOverride,
                         dailyTokenLimit: dailyTokenLimit > 0 ? dailyTokenLimit : nil,
-                        ocrOnlyOnACPower: ocrOnlyOnACPower
+                        ocrOnlyOnACPower: ocrOnlyOnACPower,
+                        reconcileConcepts: reconcileConcepts
                     )
                     controller.showsSettingsSheet = false
                 }
@@ -1106,6 +1221,7 @@ struct KnowledgeSettingsSheet: View {
                 providerOverride = rec.providerOverride.flatMap(AIProvider.init(rawValue:))
                 dailyTokenLimit = rec.dailyTokenLimit ?? 0
                 ocrOnlyOnACPower = rec.ocrOnlyOnACPower
+                reconcileConcepts = rec.reconcileConcepts
             }
         }
     }

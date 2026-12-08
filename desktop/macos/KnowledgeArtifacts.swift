@@ -120,23 +120,43 @@ struct KnowledgeSourceCard: Codable, Equatable, Identifiable, Sendable {
 /// Aggregated concept page stored in `.mdpress/knowledge/concepts/<slug>.md`.
 struct KnowledgeConceptPage: Codable, Equatable, Identifiable, Sendable {
     struct Entry: Codable, Equatable, Sendable {
+        enum ReconciliationStatus: String, Codable, Equatable, Sendable {
+            case same
+            case supplements
+            case superseded
+            case conflict
+        }
+
         let sourceID: String
         let sourceTitle: String
         let sourcePath: String
         let sourceDate: String?
         let statement: KnowledgeStatement
+        var reconciliationStatus: ReconciliationStatus?
+        var supersededBySourceID: String?
+        var supersededByTitle: String?
+        var supersededByDate: String?
 
         init(sourceID: String, sourceTitle: String, sourcePath: String,
-             sourceDate: String? = nil, statement: KnowledgeStatement) {
+             sourceDate: String? = nil, statement: KnowledgeStatement,
+             reconciliationStatus: ReconciliationStatus? = nil,
+             supersededBySourceID: String? = nil,
+             supersededByTitle: String? = nil,
+             supersededByDate: String? = nil) {
             self.sourceID = sourceID
             self.sourceTitle = sourceTitle
             self.sourcePath = sourcePath
             self.sourceDate = sourceDate
             self.statement = statement
+            self.reconciliationStatus = reconciliationStatus
+            self.supersededBySourceID = supersededBySourceID
+            self.supersededByTitle = supersededByTitle
+            self.supersededByDate = supersededByDate
         }
 
         private enum CodingKeys: String, CodingKey {
             case sourceID, sourceTitle, sourcePath, sourceDate, statement
+            case reconciliationStatus, supersededBySourceID, supersededByTitle, supersededByDate
         }
 
         init(from decoder: Decoder) throws {
@@ -146,6 +166,10 @@ struct KnowledgeConceptPage: Codable, Equatable, Identifiable, Sendable {
             sourcePath = try c.decode(String.self, forKey: .sourcePath)
             sourceDate = try c.decodeIfPresent(String.self, forKey: .sourceDate)
             statement = try c.decode(KnowledgeStatement.self, forKey: .statement)
+            reconciliationStatus = try c.decodeIfPresent(ReconciliationStatus.self, forKey: .reconciliationStatus)
+            supersededBySourceID = try c.decodeIfPresent(String.self, forKey: .supersededBySourceID)
+            supersededByTitle = try c.decodeIfPresent(String.self, forKey: .supersededByTitle)
+            supersededByDate = try c.decodeIfPresent(String.self, forKey: .supersededByDate)
         }
     }
 
@@ -169,12 +193,14 @@ struct KnowledgeConceptPage: Codable, Equatable, Identifiable, Sendable {
     var topicID: String?
     var overview: String?
     var overviewFingerprint: String?
+    var reconcileFingerprint: String?
     var entries: [Entry]
     var conflicts: [Conflict]
     var updated: Date
 
     init(slug: String, name: String, aliases: [String], topicID: String? = nil,
          overview: String? = nil, overviewFingerprint: String? = nil,
+         reconcileFingerprint: String? = nil,
          entries: [Entry], conflicts: [Conflict] = [], updated: Date) {
         self.slug = slug
         self.name = name
@@ -182,13 +208,14 @@ struct KnowledgeConceptPage: Codable, Equatable, Identifiable, Sendable {
         self.topicID = topicID
         self.overview = overview
         self.overviewFingerprint = overviewFingerprint
+        self.reconcileFingerprint = reconcileFingerprint
         self.entries = entries
         self.conflicts = conflicts
         self.updated = updated
     }
 
     private enum CodingKeys: String, CodingKey {
-        case slug, name, aliases, topicID, overview, overviewFingerprint, entries, conflicts, updated
+        case slug, name, aliases, topicID, overview, overviewFingerprint, reconcileFingerprint, entries, conflicts, updated
     }
 
     init(from decoder: Decoder) throws {
@@ -199,6 +226,7 @@ struct KnowledgeConceptPage: Codable, Equatable, Identifiable, Sendable {
         topicID = try c.decodeIfPresent(String.self, forKey: .topicID)
         overview = try c.decodeIfPresent(String.self, forKey: .overview)
         overviewFingerprint = try c.decodeIfPresent(String.self, forKey: .overviewFingerprint)
+        reconcileFingerprint = try c.decodeIfPresent(String.self, forKey: .reconcileFingerprint)
         entries = try c.decodeIfPresent([Entry].self, forKey: .entries) ?? []
         conflicts = try c.decodeIfPresent([Conflict].self, forKey: .conflicts) ?? []
         updated = try c.decode(Date.self, forKey: .updated)
@@ -272,7 +300,12 @@ struct KnowledgeOverrideSet: Equatable, Sendable {
     var wrongRelations: Set<String> = []
     var hiddenTags: Set<String> = []
     var conceptMerges: [String: String] = [:] // folded alias -> preferred name
+    var conceptSplits: [String: String] = [:] // "\(foldedName)|\(sourceID)" -> disambiguated concept name
     var tagMerges: [String: String] = [:] // folded alias -> preferred tag
+
+    static func splitKey(conceptName: String, sourceID: String) -> String {
+        "\(BookWiki.folded(conceptName))|\(sourceID)"
+    }
 
     static func resolve(_ overrides: [KnowledgeOverride]) -> KnowledgeOverrideSet {
         var latestByKey: [String: KnowledgeOverride] = [:]
@@ -299,7 +332,11 @@ struct KnowledgeOverrideSet: Equatable, Sendable {
                 if let preferred = item.value, !preferred.isEmpty {
                     result.conceptMerges[item.targetKey] = preferred
                 }
-            case (.concept, .restore), (.concept, .splitConcept):
+            case (.concept, .splitConcept):
+                if let disambiguated = item.value, !disambiguated.isEmpty {
+                    result.conceptSplits[item.targetKey] = disambiguated
+                }
+            case (.concept, .restore):
                 break
             case (.relation, .hide):
                 result.hiddenRelations.insert(item.targetKey)
@@ -329,6 +366,16 @@ struct KnowledgeOverrideSet: Equatable, Sendable {
     func preferredConceptName(for name: String) -> String {
         let key = BookWiki.folded(name)
         return conceptMerges[key] ?? name
+    }
+
+    /// Resolves a concept name for a specific source, applying any source-scoped homonym split
+    /// before global alias merges so homonyms stay cleanly separated across merges.
+    func resolvedConceptName(for name: String, sourceID: String) -> String {
+        let splitKey = Self.splitKey(conceptName: name, sourceID: sourceID)
+        if let split = conceptSplits[splitKey] {
+            return split
+        }
+        return preferredConceptName(for: name)
     }
 
     func preferredTag(for tag: String) -> String? {
@@ -955,7 +1002,10 @@ struct KnowledgeArtifactStore: Sendable {
             lines.append("")
             var seenSources = Set<String>()
             var highlights: [String] = []
-            for entry in page.entries where seenSources.insert(entry.sourceID).inserted {
+            // Prefer current (non-superseded) entries in the top summary block.
+            let prioritized = page.entries.filter { $0.reconciliationStatus != .superseded }
+                + page.entries.filter { $0.reconciliationStatus == .superseded }
+            for entry in prioritized where seenSources.insert(entry.sourceID).inserted {
                 let dateTag = entry.sourceDate.map { " (\($0))" } ?? ""
                 highlights.append("- **\(entry.sourceTitle)**\(dateTag): \(entry.statement.text)")
                 if highlights.count >= 6 { break }
@@ -983,7 +1033,19 @@ struct KnowledgeArtifactStore: Sendable {
             }.joined(separator: " ")
             let suffix = citeLinks.isEmpty ? "" : " \(citeLinks)"
             let dateTag = entry.sourceDate.map { " (\($0))" } ?? ""
-            lines.append("- **\(entry.sourceTitle)**\(dateTag): \(entry.statement.text)\(suffix)")
+            let statusNote: String = {
+                switch entry.reconciliationStatus {
+                case .superseded:
+                    let byTitle = entry.supersededByTitle ?? "newer source"
+                    let byDate = entry.supersededByDate.map { " (\($0))" } ?? ""
+                    return " *(Superseded by \(byTitle)\(byDate))*"
+                case .conflict:
+                    return " *(Conflict)*"
+                case .same, .supplements, .none:
+                    return ""
+                }
+            }()
+            lines.append("- **\(entry.sourceTitle)**\(dateTag): \(entry.statement.text)\(statusNote)\(suffix)")
         }
         lines.append("")
         let encoder = JSONEncoder()

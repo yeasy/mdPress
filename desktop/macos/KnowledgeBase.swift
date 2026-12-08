@@ -81,11 +81,14 @@ struct KnowledgeBaseRecord: Codable, Equatable, Identifiable, Sendable {
     var modelOverride: String?
     var dailyTokenLimit: Int?
     var ocrOnlyOnACPower: Bool
+    /// When true in Auto-organize mode, runs cross-source concept reconciliation for concepts with >= 2 sources.
+    var reconcileConcepts: Bool
     let createdAt: Date
 
     init(id: UUID = UUID(), identity: FolderIdentity, mode: KnowledgeBaseMode,
          providerOverride: String? = nil, modelOverride: String? = nil,
-         dailyTokenLimit: Int? = nil, ocrOnlyOnACPower: Bool = true, createdAt: Date = Date()) {
+         dailyTokenLimit: Int? = nil, ocrOnlyOnACPower: Bool = true,
+         reconcileConcepts: Bool = false, createdAt: Date = Date()) {
         self.id = id
         self.identity = identity
         self.mode = mode
@@ -93,7 +96,25 @@ struct KnowledgeBaseRecord: Codable, Equatable, Identifiable, Sendable {
         self.modelOverride = modelOverride
         self.dailyTokenLimit = dailyTokenLimit
         self.ocrOnlyOnACPower = ocrOnlyOnACPower
+        self.reconcileConcepts = reconcileConcepts
         self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, identity, mode, providerOverride, modelOverride, dailyTokenLimit, ocrOnlyOnACPower, reconcileConcepts, createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        identity = try c.decode(FolderIdentity.self, forKey: .identity)
+        mode = try c.decode(KnowledgeBaseMode.self, forKey: .mode)
+        providerOverride = try c.decodeIfPresent(String.self, forKey: .providerOverride)
+        modelOverride = try c.decodeIfPresent(String.self, forKey: .modelOverride)
+        dailyTokenLimit = try c.decodeIfPresent(Int.self, forKey: .dailyTokenLimit)
+        ocrOnlyOnACPower = try c.decodeIfPresent(Bool.self, forKey: .ocrOnlyOnACPower) ?? true
+        reconcileConcepts = try c.decodeIfPresent(Bool.self, forKey: .reconcileConcepts) ?? false
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
     }
 }
 
@@ -127,7 +148,8 @@ struct KnowledgeBaseStore: Sendable {
 
     @discardableResult
     func enable(folder: URL, mode: KnowledgeBaseMode, providerOverride: String? = nil,
-                modelOverride: String? = nil, dailyTokenLimit: Int? = nil) throws -> KnowledgeBaseRecord {
+                modelOverride: String? = nil, dailyTokenLimit: Int? = nil,
+                reconcileConcepts: Bool = false) throws -> KnowledgeBaseRecord {
         let identity = try readerFolderIdentity(folder)
         return try registry.update { records in
             if let index = records.firstIndex(where: { $0.identity.matches(identity) }) {
@@ -135,6 +157,7 @@ struct KnowledgeBaseStore: Sendable {
                 records[index].providerOverride = providerOverride
                 records[index].modelOverride = modelOverride
                 records[index].dailyTokenLimit = dailyTokenLimit
+                records[index].reconcileConcepts = reconcileConcepts
                 return records[index]
             }
             let created = KnowledgeBaseRecord(
@@ -142,7 +165,8 @@ struct KnowledgeBaseStore: Sendable {
                 mode: mode,
                 providerOverride: providerOverride,
                 modelOverride: modelOverride,
-                dailyTokenLimit: dailyTokenLimit
+                dailyTokenLimit: dailyTokenLimit,
+                reconcileConcepts: reconcileConcepts
             )
             records.append(created)
             return created

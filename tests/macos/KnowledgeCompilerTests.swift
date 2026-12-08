@@ -8,6 +8,7 @@ struct KnowledgeCompilerTests {
         try testArtifactRoundTripAndConflictCleanup()
         try testMultiDeviceOverrides()
         try await testTopicNamingAndConceptMergeJudgment()
+        try await testConceptReconciliationDateGuardrailAndHomonymSplit()
         try await testMapReduceCitationPenetrationAndFaultTolerance()
         try await testMultiMacDedupMergeLinkRewriteAndGraphProjection()
         print("KnowledgeCompiler, KnowledgeArtifacts, and KnowledgeMerge M2 tests passed.")
@@ -128,6 +129,134 @@ struct KnowledgeCompilerTests {
         precondition(verdict.shouldMerge && verdict.preferredName == "Large Language Model",
                      "Expected merge verdict toward Large Language Model: \(verdict)")
         precondition(verdict.tokensUsed > 0, "Concept merge judgment must account for token usage")
+    }
+
+    private static func testConceptReconciliationDateGuardrailAndHomonymSplit() async throws {
+        // 1. Date guardrail unit check.
+        precondition(KnowledgeCompileRequest.canSupersede(olderDate: "2024-01-10", newerDate: "2025-03-01"))
+        precondition(!KnowledgeCompileRequest.canSupersede(olderDate: "2025-03-01", newerDate: "2024-01-10"),
+                     "Older date must never supersede a newer date")
+        precondition(!KnowledgeCompileRequest.canSupersede(olderDate: "2024-01-10", newerDate: nil),
+                     "Undated source must never supersede a dated source")
+
+        // 2. Reconcile concept with superseding + date-guardrail downgrade + inline conflict.
+        let citeOld = KnowledgeCitation(sourceID: "s1", path: "v1.md", anchor: nil, page: nil, opening: "Timeout 5s")
+        let citeNew = KnowledgeCitation(sourceID: "s2", path: "v2.md", anchor: nil, page: nil, opening: "Timeout 15s")
+        let citeUndated = KnowledgeCitation(sourceID: "s3", path: "misc.md", anchor: nil, page: nil, opening: "Timeout 30s")
+
+        let card1 = KnowledgeSourceCard(
+            id: "s1", contentHash: "h1", paths: ["v1.md"], kind: "markdown", title: "Spec v1", type: "manual",
+            date: "2024-01-10", language: "en", tags: [], entities: [], extraction: "ok",
+            fingerprint: "h1+prompt-v1", model: "m", compiled: Date(), truncated: false,
+            summary: [KnowledgeStatement(text: "Default timeout is 5s.", citations: [citeOld])],
+            concepts: [KnowledgeCardConcept(name: "Timeout", aliases: [],
+                                            note: KnowledgeStatement(text: "Default timeout is 5s.", citations: [citeOld]))],
+            relations: []
+        )
+        let card2 = KnowledgeSourceCard(
+            id: "s2", contentHash: "h2", paths: ["v2.md"], kind: "markdown", title: "Spec v2", type: "manual",
+            date: "2025-03-01", language: "en", tags: [], entities: [], extraction: "ok",
+            fingerprint: "h2+prompt-v1", model: "m", compiled: Date(), truncated: false,
+            summary: [KnowledgeStatement(text: "Updated timeout to 15s.", citations: [citeNew])],
+            concepts: [KnowledgeCardConcept(name: "Timeout", aliases: [],
+                                            note: KnowledgeStatement(text: "Updated default timeout to 15s.", citations: [citeNew]))],
+            relations: []
+        )
+        let card3 = KnowledgeSourceCard(
+            id: "s3", contentHash: "h3", paths: ["misc.md"], kind: "markdown", title: "Undated Note", type: "note",
+            date: nil, language: "en", tags: [], entities: [], extraction: "ok",
+            fingerprint: "h3+prompt-v1", model: "m", compiled: Date(), truncated: false,
+            summary: [KnowledgeStatement(text: "Suggests 30s timeout.", citations: [citeUndated])],
+            concepts: [KnowledgeCardConcept(name: "Timeout", aliases: [],
+                                            note: KnowledgeStatement(text: "Suggests 30s timeout.", citations: [citeUndated]))],
+            relations: []
+        )
+
+        let snap = KnowledgeMerge.merge(cards: [card1, card2, card3], overrides: KnowledgeOverrideSet())
+        guard let timeoutConcept = snap.concepts.first else {
+            preconditionFailure("Expected Timeout concept")
+        }
+        // Note: entries are sorted by (sourceTitle, sourceID): Spec v1 (1), Spec v2 (2), Undated Note (3).
+        let res = try await KnowledgeCompileRequest.reconcileConcept(timeoutConcept, cards: [card1, card2, card3]) { _, _, _ in
+            #"""
+            {
+              "key_points": "Spec v2 raised default timeout from 5s to 15s; an undated note suggests 30s.",
+              "entries": [
+                {"index": 1, "status": "superseded", "superseded_by": 2},
+                {"index": 2, "status": "superseded", "superseded_by": 3},
+                {"index": 3, "status": "conflict"}
+              ],
+              "conflicts": [
+                {"first": 2, "second": 3, "explanation": "Spec v2 sets 15s while Undated Note suggests 30s."}
+              ],
+              "homonym_splits": []
+            }
+            """#
+        }
+        precondition(res.updatedConcept.entries[0].reconciliationStatus == .superseded,
+                     "Dated 2024 entry should be superseded by 2025 entry")
+        precondition(res.updatedConcept.entries[0].supersededByTitle == "Spec v2"
+                     && res.updatedConcept.entries[0].supersededByDate == "2025-03-01",
+                     "Superseded metadata should capture title and date")
+        precondition(res.updatedConcept.entries[1].reconciliationStatus == .conflict,
+                     "Date guardrail must downgrade undated->dated superseding into conflict")
+        precondition(res.updatedConcept.conflicts.count == 1, "Expected 1 persisted conflict")
+
+        let rendered = KnowledgeArtifactStore.renderConceptPage(res.updatedConcept)
+        precondition(rendered.contains("*(Superseded by Spec v2 (2025-03-01))*"),
+                     "Old statement must stay rendered with superseded annotation: \(rendered)")
+        precondition(rendered.contains("## Conflicts") && rendered.contains("Spec v2 (2025-03-01)"),
+                     "Conflicts section must list sources and dates: \(rendered)")
+
+        // Re-merging with same cards preserves reconcileFingerprint and per-entry superseded status.
+        let snapAfterMerge = KnowledgeMerge.merge(cards: [card1, card2, card3], overrides: KnowledgeOverrideSet(),
+                                                  existingConcepts: [res.updatedConcept])
+        precondition(snapAfterMerge.concepts.first?.reconcileFingerprint == res.updatedConcept.reconcileFingerprint,
+                     "reconcileFingerprint must survive deterministic merge")
+        precondition(snapAfterMerge.concepts.first?.entries[0].reconciliationStatus == .superseded,
+                     "Entry reconciliation status must survive deterministic merge")
+
+        // 3. Homonym splitting via source-scoped `.splitConcept` overrides.
+        let citeML = KnowledgeCitation(sourceID: "ml1", path: "ml.md", anchor: nil, page: nil, opening: "Transformer attention")
+        let citeEE = KnowledgeCitation(sourceID: "ee1", path: "grid.md", anchor: nil, page: nil, opening: "Step-down transformer")
+        let cardML = KnowledgeSourceCard(
+            id: "ml1", contentHash: "hml", paths: ["ml.md"], kind: "markdown", title: "Attention Paper", type: "paper",
+            date: "2017", language: "en", tags: [], entities: [], extraction: "ok",
+            fingerprint: "hml+prompt-v1", model: "m", compiled: Date(), truncated: false,
+            summary: [], concepts: [KnowledgeCardConcept(name: "Transformer", aliases: [],
+                                                         note: KnowledgeStatement(text: "Neural sequence model.", citations: [citeML]))],
+            relations: []
+        )
+        let cardEE = KnowledgeSourceCard(
+            id: "ee1", contentHash: "hee", paths: ["grid.md"], kind: "markdown", title: "Power Grid Guide", type: "manual",
+            date: "2020", language: "en", tags: [], entities: [], extraction: "ok",
+            fingerprint: "hee+prompt-v1", model: "m", compiled: Date(), truncated: false,
+            summary: [], concepts: [KnowledgeCardConcept(name: "Transformer", aliases: [],
+                                                         note: KnowledgeStatement(text: "AC voltage conversion device.", citations: [citeEE]))],
+            relations: []
+        )
+        let mergedHomonym = KnowledgeMerge.merge(cards: [cardML, cardEE], overrides: KnowledgeOverrideSet())
+        precondition(mergedHomonym.concepts.count == 1, "Before split, homonyms collide into 1 concept")
+
+        let splitRes = try await KnowledgeCompileRequest.reconcileConcept(mergedHomonym.concepts[0], cards: [cardML, cardEE]) { _, _, _ in
+            #"""
+            {
+              "key_points": "Two unrelated meanings of Transformer.",
+              "entries": [],
+              "conflicts": [],
+              "homonym_splits": [
+                {"name": "Transformer (Neural Network)", "entries": [1]},
+                {"name": "Transformer (Power Grid)", "entries": [2]}
+              ]
+            }
+            """#
+        }
+        precondition(splitRes.homonymOverrides.count == 2, "Expected 2 source-scoped splitConcept overrides")
+        let resolvedOverrides = KnowledgeOverrideSet.resolve(splitRes.homonymOverrides)
+        let afterSplit = KnowledgeMerge.merge(cards: [cardML, cardEE], overrides: resolvedOverrides)
+        let splitNames = Set(afterSplit.concepts.map(\.name))
+        precondition(splitNames == ["Transformer (Neural Network)", "Transformer (Power Grid)"],
+                     "Expected cleanly split homonym concepts, got \(splitNames)")
     }
 
     private static func testMapReduceCitationPenetrationAndFaultTolerance() async throws {

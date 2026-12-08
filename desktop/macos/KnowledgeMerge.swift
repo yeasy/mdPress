@@ -76,10 +76,10 @@ enum KnowledgeMerge {
         var canonicalDisplayCounts: [String: [String: Int]] = [:]
         var aliasTargets: [String: String] = [:]
 
-        // First collect all primary concept names.
+        // First collect all primary concept names (honoring source-scoped homonym splits).
         for card in sortedCards {
             for concept in card.concepts {
-                let preferred = overrides.preferredConceptName(for: concept.name)
+                let preferred = overrides.resolvedConceptName(for: concept.name, sourceID: card.id)
                 let key = BookWiki.folded(preferred)
                 guard !key.isEmpty, !overrides.isConceptExcluded(key) else { continue }
                 canonicalDisplayCounts[key, default: [:]][preferred, default: 0] += 1
@@ -88,7 +88,7 @@ enum KnowledgeMerge {
         // Map declared aliases onto an already-known canonical concept when present.
         for card in sortedCards {
             for concept in card.concepts {
-                let preferred = overrides.preferredConceptName(for: concept.name)
+                let preferred = overrides.resolvedConceptName(for: concept.name, sourceID: card.id)
                 let canonicalKey = BookWiki.folded(preferred)
                 guard canonicalDisplayCounts[canonicalKey] != nil else { continue }
                 for alias in concept.aliases {
@@ -100,8 +100,9 @@ enum KnowledgeMerge {
             }
         }
 
-        func canonicalKey(for rawName: String) -> String? {
-            let preferred = overrides.preferredConceptName(for: rawName)
+        func canonicalKey(for rawName: String, sourceID: String? = nil) -> String? {
+            let preferred = sourceID.map { overrides.resolvedConceptName(for: rawName, sourceID: $0) }
+                ?? overrides.preferredConceptName(for: rawName)
             let folded = BookWiki.folded(preferred)
             guard !folded.isEmpty else { return nil }
             let resolved = aliasTargets[folded] ?? folded
@@ -115,7 +116,7 @@ enum KnowledgeMerge {
 
         for card in sortedCards {
             for concept in card.concepts {
-                guard let key = canonicalKey(for: concept.name) else { continue }
+                guard let key = canonicalKey(for: concept.name, sourceID: card.id) else { continue }
                 let entry = KnowledgeConceptPage.Entry(
                     sourceID: card.id,
                     sourceTitle: card.title,
@@ -148,11 +149,28 @@ enum KnowledgeMerge {
             let uniqueFingerprints = Array(Set(sourceFingerprintsByKey[key, default: []])).sorted()
             let fpDigest = KnowledgeHash.sha256(of: uniqueFingerprints.joined(separator: "|"))
             let prior = existingConceptsBySlug[slug]
-            let fingerprintMatches = prior?.overviewFingerprint == fpDigest
-            let keepOverview = fingerprintMatches ? prior?.overview : nil
-            let keepConflicts = fingerprintMatches ? (prior?.conflicts ?? []) : []
+            let overviewMatches = prior?.overviewFingerprint == fpDigest
+            let reconcileMatches = prior?.reconcileFingerprint == fpDigest
+            let keepOverview = (overviewMatches || reconcileMatches) ? prior?.overview : nil
+            let keepConflicts = (overviewMatches || reconcileMatches) ? (prior?.conflicts ?? []) : []
             let aliases = Array(aliasesByKey[key, default: []].filter { BookWiki.folded($0) != BookWiki.folded(displayName) }).sorted()
-            let sortedEntries = entries.sorted { ($0.sourceTitle, $0.sourceID) < ($1.sourceTitle, $1.sourceID) }
+            var sortedEntries = entries.sorted { ($0.sourceTitle, $0.sourceID) < ($1.sourceTitle, $1.sourceID) }
+
+            if reconcileMatches, let priorEntries = prior?.entries {
+                var priorByKey: [String: KnowledgeConceptPage.Entry] = [:]
+                for pe in priorEntries {
+                    priorByKey["\(pe.sourceID)|\(pe.statement.text)"] = pe
+                }
+                for idx in sortedEntries.indices {
+                    let matchKey = "\(sortedEntries[idx].sourceID)|\(sortedEntries[idx].statement.text)"
+                    if let prev = priorByKey[matchKey] {
+                        sortedEntries[idx].reconciliationStatus = prev.reconciliationStatus
+                        sortedEntries[idx].supersededBySourceID = prev.supersededBySourceID
+                        sortedEntries[idx].supersededByTitle = prev.supersededByTitle
+                        sortedEntries[idx].supersededByDate = prev.supersededByDate
+                    }
+                }
+            }
 
             conceptsBySlug[slug] = KnowledgeConceptPage(
                 slug: slug,
@@ -161,6 +179,7 @@ enum KnowledgeMerge {
                 topicID: prior?.topicID,
                 overview: keepOverview,
                 overviewFingerprint: (keepOverview != nil || !keepConflicts.isEmpty) ? fpDigest : nil,
+                reconcileFingerprint: reconcileMatches ? fpDigest : nil,
                 entries: sortedEntries,
                 conflicts: keepConflicts,
                 updated: prior?.entries == sortedEntries ? (prior?.updated ?? now) : now
@@ -173,8 +192,8 @@ enum KnowledgeMerge {
                                    confidence: KnowledgeRelationConfidence, citations: [KnowledgeCitation])] = [:]
         for card in sortedCards {
             for rel in card.relations {
-                guard let subjKey = canonicalKey(for: rel.subject),
-                      let objKey = canonicalKey(for: rel.object),
+                guard let subjKey = canonicalKey(for: rel.subject, sourceID: card.id),
+                      let objKey = canonicalKey(for: rel.object, sourceID: card.id),
                       subjKey != objKey,
                       let subjSlug = keyToSlug[subjKey],
                       let objSlug = keyToSlug[objKey],

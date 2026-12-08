@@ -317,6 +317,17 @@ struct KnowledgeHomeView: View {
                     .controlSize(.small)
                     if concept.sourceIDs.count >= 2 {
                         Button {
+                            controller.reconcileConcept(concept)
+                        } label: {
+                            Label(controller.isReconcilingConcept
+                                  ? words("Reconciling…", "对账中…")
+                                  : words("Reconcile", "概念对账"),
+                                  systemImage: "arrow.triangle.merge")
+                        }
+                        .controlSize(.small)
+                        .disabled(controller.isReconcilingConcept)
+
+                        Button {
                             controller.checkContradictions(for: concept)
                         } label: {
                             Label(controller.isCheckingContradictions
@@ -417,13 +428,16 @@ struct KnowledgeHomeView: View {
 
                 ForEach(Array(concept.entries.enumerated()), id: \.offset) { _, entry in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Text(entry.sourceTitle)
                                 .font(.callout.weight(.medium))
                             if let date = entry.sourceDate, !date.isEmpty {
                                 Text(date)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                            }
+                            if let status = entry.reconciliationStatus {
+                                reconciliationBadge(for: entry, status: status)
                             }
                             Spacer()
                             if let cite = entry.statement.citations.first {
@@ -433,10 +447,13 @@ struct KnowledgeHomeView: View {
                         Text(entry.statement.text)
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                            .strikethrough(entry.reconciliationStatus == .superseded, color: Color.secondary.opacity(0.6))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(12)
-                    .background(.quaternary.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.quaternary.opacity(entry.reconciliationStatus == .superseded ? 0.12 : 0.22),
+                                in: RoundedRectangle(cornerRadius: 8))
+                    .opacity(entry.reconciliationStatus == .superseded ? 0.78 : 1.0)
                 }
             }
             .padding(20)
@@ -550,6 +567,43 @@ struct KnowledgeHomeView: View {
             Text("\(title) (\(count))").font(.headline)
         }
         .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private func reconciliationBadge(for entry: KnowledgeConceptPage.Entry,
+                                     status: KnowledgeConceptPage.Entry.ReconciliationStatus) -> some View {
+        switch status {
+        case .superseded:
+            let by = entry.supersededByTitle ?? words("newer source", "较新资料")
+            let dateSuffix = entry.supersededByDate.map { " (\($0))" } ?? ""
+            Text(words("Superseded by \(by)\(dateSuffix)", "已被 \(by)\(dateSuffix) 取代"))
+                .font(.caption2)
+                .foregroundStyle(Color.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.14), in: Capsule())
+        case .conflict:
+            Text(words("Conflict", "冲突"))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Color.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.orange.opacity(0.14), in: Capsule())
+        case .supplements:
+            Text(words("Supplements", "补充"))
+                .font(.caption2)
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+        case .same:
+            Text(words("Corroborated", "一致"))
+                .font(.caption2)
+                .foregroundStyle(Color.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.10), in: Capsule())
+        }
     }
 
     private func citationButton(_ cite: KnowledgeCitation) -> some View {
