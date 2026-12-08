@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/yeasy/mdpress/internal/pdf"
+	"github.com/yeasy/mdpress/internal/webkit"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -145,7 +146,7 @@ func New(opts Options) *Renderer {
 		opts.StartTimeout = defaultStartTimeout
 	}
 	if opts.NewEngine == nil {
-		browser, startTimeout, helper := opts.Browser, opts.StartTimeout, HelperPath()
+		browser, startTimeout, helper := opts.Browser, opts.StartTimeout, webkit.HelperPath()
 		opts.NewEngine = func(ctx context.Context) (Engine, error) {
 			// The Mac app's WebKit helper needs no Chrome; Chrome is the
 			// fallback when there is no helper or it cannot start.

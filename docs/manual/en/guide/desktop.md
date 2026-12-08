@@ -38,7 +38,7 @@ If another app changes the file you're viewing, mdPress offers to reload it. Cho
 ## Export a copy
 
 1. Choose **File → Export…** (⇧⌘E). Select the whole book or just the current manuscript.
-2. Choose a single HTML file to send to a colleague, a website folder for hosting, PDF for printing, or EPUB for an e-reader. For PDF, install Chrome or Chromium on your Mac.
+2. Choose a single HTML file to send to a colleague, a website folder for hosting, PDF for printing, or EPUB for an e-reader. PDF export needs no browser: when Chrome or Chromium is not installed, the app prints the book with the WebKit built into macOS, with its links, bookmarks and table of contents page numbers. A PDF printed this way is not tagged for screen readers.
 3. Review the destination and any warnings. You can jump to a missing image or broken link and fix it before exporting. When you choose several formats, the panel shows where each will be saved.
 4. Open the exported file. For a website, choose **Preview Website** to open the generated folder's `index.html`.
 

@@ -179,7 +179,14 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 
 	checkTypst(&report)
 
-	if chromiumErr != nil {
+	// The Mac app ships a WebKit helper that prints PDFs when Chrome is
+	// missing, so there a missing Chrome is no problem at all.
+	webKitPrints := chromiumErr != nil && pdf.CheckPDFEngineAvailable() == nil
+	if webKitPrints {
+		utils.Success("PDFs are printed with WebKit (Chromium/Chrome is not needed)")
+	}
+
+	if chromiumErr != nil && !webKitPrints {
 		if report.TypstAvailable {
 			utils.Warning("Chromium/Chrome is unavailable — use --format typst for PDF output instead")
 			fmt.Printf("    %s\n", chromiumErr.Error())

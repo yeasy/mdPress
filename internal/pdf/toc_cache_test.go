@@ -51,7 +51,7 @@ func runTOCPasses(t *testing.T, g *Generator, cachePath string, firstPDF, reprin
 	t.Helper()
 	src, fd := tocTestSource(t)
 	firstHTML := g.prefillTOCPages(src, cachePath)
-	out = g.printWithTOCPageNumbers(src, firstPDF, firstHTML, cachePath, func() ([]byte, error) {
+	out = g.printWithTOCPageNumbers(src, firstPDF, firstHTML, cachePath, namedDestinationPages, func() ([]byte, error) {
 		reprints++
 		return reprintPDF, nil
 	})

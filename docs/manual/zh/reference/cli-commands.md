@@ -360,6 +360,16 @@ export MDPRESS_CHROME_PATH=/usr/bin/chromium
 mdpress build --format pdf
 ```
 
+### MDPRESS_PDF_ENGINE
+
+Mac App 内置引擎生成 PDF 的方式。不设置时，装有 Chrome 或 Chromium 就用它们，否则用 macOS 自带的
+WebKit。设为 `webkit` 总是用 WebKit，设为 `chrome` 则从不用 WebKit。单独安装的命令行工具始终用 Chrome
+或 Chromium 生成 PDF。
+
+```bash
+MDPRESS_PDF_ENGINE=webkit /Applications/mdPress.app/Contents/Helpers/mdpress build --format pdf
+```
+
 ### MDPRESS_CACHE_DIR
 
 构建缓存所在目录，等价于 `--cache-dir`。在 CI 中很有用 —— 缓存需要放在任务能够恢复的位置：

@@ -40,7 +40,7 @@ func (g *Generator) tocPageCachePath(outputPath string) string {
 	}
 	key := utils.StableHash("pdf-toc-pages-v1", abs, fmt.Sprintf("%g/%g/%g/%g/%g/%g/%t/%t",
 		g.pageWidth, g.pageHeight, g.marginLeft, g.marginRight, g.marginTop, g.marginBottom,
-		g.displayHeaderFooter, g.coverPage))
+		g.displayHeaderFooter, g.coverPage)+g.webKitHelper())
 	return filepath.Join(utils.CacheRootDir(), TOCPageCacheSubdir, key+".json")
 }
 

@@ -370,6 +370,16 @@ export MDPRESS_CHROME_PATH=/usr/bin/chromium
 mdpress build --format pdf
 ```
 
+### MDPRESS_PDF_ENGINE
+
+How the engine inside the Mac app prints PDFs. Unset, it uses Chrome or Chromium when one is
+installed and otherwise the WebKit built into macOS. `webkit` always prints with WebKit;
+`chrome` never does. The command-line tool on its own always prints with Chrome or Chromium.
+
+```bash
+MDPRESS_PDF_ENGINE=webkit /Applications/mdPress.app/Contents/Helpers/mdpress build --format pdf
+```
+
 ### MDPRESS_CACHE_DIR
 
 Directory for the build cache; equivalent to `--cache-dir`. Useful in CI, where the cache

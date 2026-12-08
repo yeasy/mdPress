@@ -82,7 +82,7 @@ jobs:
             test -s "$editor/$resource"
           done
           test -s "$app/Contents/Resources/Licenses/LivePreview.txt"
-          for executable in "$app/Contents/MacOS/MDPress" "$engine" "$app/Contents/Helpers/mdpress-mermaid" "$app/Contents/Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server"; do
+          for executable in "$app/Contents/MacOS/MDPress" "$engine" "$app/Contents/Helpers/mdpress-webkit" "$app/Contents/Helpers/ReadingShare.app/Contents/MacOS/mdpress-share-server"; do
             lipo "$executable" -verify_arch x86_64
             lipo "$executable" -verify_arch arm64
           done
@@ -100,6 +100,12 @@ jobs:
           MDPRESS_CHROME_PATH=/nonexistent MDPRESS_DISABLE_CACHE=1 "$engine" build "$diagram_book" --format site \
             --output "$verified/Diagram" --quiet --no-plugins
           grep -q 'class="mermaid-diagram"><svg' "$verified/Diagram/index.html"
+          # It also prints the book to PDF, with links and bookmarks, without Chrome.
+          MDPRESS_CHROME_PATH=/nonexistent MDPRESS_DISABLE_CACHE=1 "$engine" build "$verified/Sample Book" --format pdf \
+            --output "$verified/Sample.pdf" --quiet --no-plugins
+          head -c 5 "$verified/Sample.pdf" | grep -q '%PDF-'
+          grep -aq '/Outlines' "$verified/Sample.pdf"
+          grep -aq '/Subtype /Link' "$verified/Sample.pdf"
           python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
 
       - name: Upload the preview ZIP and SHA-256

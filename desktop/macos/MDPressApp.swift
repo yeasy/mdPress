@@ -17,7 +17,7 @@ extension BookFormat {
         case .html: words("One file to share or read offline in a browser.", "单个文件，适合发送给他人或在浏览器中离线阅读。")
         case .site: words("A folder with separate chapter pages and assets, ready to upload to a static host.",
                           "每章一个网页。保存网页和资源到同一文件夹，可上传到静态网站托管服务。")
-        case .pdf: words("A fixed layout for printing. Uses Chrome or Chromium.", "适合打印的版式。需要 Chrome 或 Chromium。")
+        case .pdf: words("A fixed layout for printing.", "适合打印的版式。")
         case .epub: words("A reflowable book for Apple Books and other reading apps.", "适用于 Apple 图书等阅读应用的电子书。")
         }
     }

@@ -48,7 +48,7 @@ brew install --cask yeasy/tap/mdpress-desktop
 | --- | --- | --- |
 | 在线查阅 | `site` | 每章一页的静态网站，带目录、全文搜索和深色模式，可部署到静态网站服务器。 |
 | 作为附件分享 | `html` | 一个 HTML 文件，用浏览器就能读完整本书。 |
-| 打印分发 | `pdf` | 分好页的 PDF，含封面和目录。默认使用 Chrome 或 Chromium 排版。 |
+| 打印分发 | `pdf` | 分好页的 PDF，含封面和目录。默认使用 Chrome 或 Chromium 排版；Mac App 在没有它们时用 macOS 自带的 WebKit 排版。 |
 | 在电子书阅读器上阅读 | `epub` | 可调整字号、随屏幕宽度重新排版的 EPUB 电子书。 |
 
 读者可以在网站上收藏章节、给段落加批注，也可以连接本机的模型提问，并从回答跳回原文。如果要离线分享含 Mermaid 图表的单文件 HTML，请在生成前安装 Chrome 或 Chromium，让 mdPress 把图表嵌入文件；Mac App 不装 Chrome 也能嵌入。[输出格式与阅读工具](docs/manual/zh/guide/output-formats.md)

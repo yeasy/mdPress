@@ -45,7 +45,7 @@ func TestPrintWithTOCPageNumbersReprintFailure(t *testing.T) {
 	g := NewGenerator()
 	src, _ := tocTestSource(t)
 	first := tocTestPDF(2, 3)
-	out := g.printWithTOCPageNumbers(src, first, src.html, "", func() ([]byte, error) {
+	out := g.printWithTOCPageNumbers(src, first, src.html, "", namedDestinationPages, func() ([]byte, error) {
 		return nil, errors.New("chrome went away")
 	})
 	if string(out) != string(first) {

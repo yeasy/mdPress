@@ -6,7 +6,7 @@
 
 | Format | What You Get | Notes |
 | --- | --- | --- |
-| `pdf` | `book.pdf` | Print or distribute a paginated book. Requires Chrome or Chromium to build. |
+| `pdf` | `book.pdf` | Print or distribute a paginated book. Requires Chrome or Chromium to build, except in the Mac app. |
 | `html` | `book.html` | Share all chapters as one file that opens in a browser. |
 | `site` | `_book/` | Host a website with one page per chapter, search, and sidebar navigation. |
 | `epub` | `book.epub` | Read an EPUB 3 book in an e-reader and adjust the text size. |
@@ -21,7 +21,7 @@ mdpress build --format pdf,html,epub
 mdpress build --format all
 ```
 
-Use `--format all` for the website, single HTML file, EPUB, and PDF. The PDF in this set requires Chrome or Chromium. To compare both PDF engines, install Typst as well and run `mdpress build --format pdf,typst`. For a book named `book`, the two files are `book.pdf` and `book-typst.pdf`.
+Use `--format all` for the website, single HTML file, EPUB, and PDF. The PDF in this set requires Chrome or Chromium, except in the Mac app. To compare both PDF engines, install Typst as well and run `mdpress build --format pdf,typst`. For a book named `book`, the two files are `book.pdf` and `book-typst.pdf`.
 
 ### PDF with Typst
 

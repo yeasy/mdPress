@@ -6,7 +6,7 @@
 
 | 格式 | 你会得到什么 | 说明 |
 | --- | --- | --- |
-| `pdf` | `book.pdf` | 适合打印或分发，保留分页。构建时需要 Chrome 或 Chromium。 |
+| `pdf` | `book.pdf` | 适合打印或分发，保留分页。构建时需要 Chrome 或 Chromium，Mac App 除外。 |
 | `html` | `book.html` | 整本书放在一个文件中，用浏览器即可打开。 |
 | `site` | `_book/` | 用来部署网站，每章一页，带搜索和侧栏导航。 |
 | `epub` | `book.epub` | 适合在电子书阅读器中阅读，可调整字号。 |
@@ -21,7 +21,7 @@ mdpress build --format pdf,html,epub
 mdpress build --format all
 ```
 
-用 `--format all` 可同时生成站点、单文件 HTML、EPUB 和 PDF。其中的 PDF 需要 Chrome 或 Chromium。要比较两种 PDF 排版效果，请同时安装 Typst，再运行 `mdpress build --format pdf,typst`。以 `book` 为文件名的书稿会生成 `book.pdf` 和 `book-typst.pdf`。
+用 `--format all` 可同时生成站点、单文件 HTML、EPUB 和 PDF。其中的 PDF 需要 Chrome 或 Chromium，Mac App 除外。要比较两种 PDF 排版效果，请同时安装 Typst，再运行 `mdpress build --format pdf,typst`。以 `book` 为文件名的书稿会生成 `book.pdf` 和 `book-typst.pdf`。
 
 ### 用 Typst 生成 PDF
 

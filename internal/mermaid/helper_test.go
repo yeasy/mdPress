@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yeasy/mdpress/internal/webkit"
 )
 
 // fakeHelperEnv makes the test binary act as the Mac app's WebKit helper:
@@ -74,7 +76,7 @@ func useFakeHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(HelperEnv, exe)
+	t.Setenv(webkit.HelperEnv, exe)
 	t.Setenv(fakeHelperEnv, "1")
 	resetCaches(t)
 }
@@ -112,21 +114,5 @@ func TestHelperThatHangsIsReplaced(t *testing.T) {
 	svg, err := r.RenderSVG(context.Background(), "flowchart TD\n  C --> D", "after")
 	if err != nil || !strings.Contains(svg, "drawn by helper") {
 		t.Fatalf("the next diagram must be drawn by a fresh helper: %v %s", err, svg)
-	}
-}
-
-func TestHelperPath(t *testing.T) {
-	t.Setenv(HelperEnv, "off")
-	if path := HelperPath(); path != "" {
-		t.Fatalf("off must turn the helper off, got %q", path)
-	}
-	t.Setenv(HelperEnv, "/opt/helper")
-	if path := HelperPath(); path != "/opt/helper" {
-		t.Fatalf("the environment names the helper, got %q", path)
-	}
-	t.Setenv(HelperEnv, "")
-	// The test binary has no helper beside it.
-	if path := HelperPath(); path != "" {
-		t.Fatalf("no helper beside the executable, got %q", path)
 	}
 }

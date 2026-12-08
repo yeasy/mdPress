@@ -162,7 +162,7 @@ func encodeDesktopExportPreflight(ctx context.Context, root, configPath string, 
 		return err
 	}
 	return json.NewEncoder(out).Encode(desktopExportReport{
-		Issues: issues, PDFNeedsBrowser: request.PDF && pdf.CheckChromiumAvailable() != nil,
+		Issues: issues, PDFNeedsBrowser: request.PDF && pdf.CheckPDFEngineAvailable() != nil,
 	})
 }
 

@@ -48,7 +48,7 @@ Compare the result with the [Markdown chapters](docs/manual/en/SUMMARY.md).
 | --- | --- | --- |
 | A searchable documentation site | `site` | One page per chapter with navigation, full-text search, and dark mode. Host the generated files on a static web server. |
 | The whole book in one attachment | `html` | A single HTML file that readers can open in a browser. |
-| A print edition | `pdf` | A paginated PDF with a cover and table of contents. The default PDF renderer uses Chrome or Chromium. |
+| A print edition | `pdf` | A paginated PDF with a cover and table of contents. The default PDF renderer uses Chrome or Chromium; the Mac app prints with the WebKit built into macOS when they are missing. |
 | An ebook with adjustable text | `epub` | An EPUB file for ebook readers. |
 
 Site readers can bookmark chapters, annotate passages, and optionally ask a local model questions with links back to the text. To share single-file HTML containing Mermaid diagrams offline, install Chrome or Chromium before building so mdPress can embed the diagrams; the Mac app embeds them without Chrome. [Formats and reading tools](docs/manual/en/guide/output-formats.md)

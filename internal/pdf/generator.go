@@ -886,6 +886,9 @@ func (g *Generator) generateFromURL(ctx context.Context, pageURL string, outputP
 // meant Ctrl+C could not touch it — the interrupt was recorded, the render ran
 // to completion regardless, and only then did the CLI print "build canceled".
 func (g *Generator) generateFromSource(ctx context.Context, src documentSource, outputPath string) error {
+	if helper := g.webKitHelper(); helper != "" {
+		return g.generateWithWebKit(ctx, src, outputPath, helper)
+	}
 	sess, err := g.openRenderSession(ctx)
 	if sess == nil {
 		return err
@@ -940,7 +943,7 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 		return fmt.Errorf("failed to generate PDF with Chrome at %q: %w", sess.chromePath, err)
 	}
 
-	pdfBuf = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath, func() ([]byte, error) {
+	pdfBuf = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath, namedDestinationPages, func() ([]byte, error) {
 		return g.printOnce(browserCtx, src.url)
 	})
 
@@ -979,13 +982,14 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 // numbers it now carries — which is also why a first pass printed with the
 // right numbers already in place needs no second pass at all.
 //
+// pagesOf reads the page each anchor landed on from a printed document.
 // firstHTML is the document the first pass printed; it differs from src.html
 // (whose slots are empty) when remembered numbers were prefilled. cachePath,
 // when set, receives the numbers for the next build. reprint prints a new
 // document. Anything that goes wrong here leaves a correct document: the
 // first pass when it carries no possibly-stale numbers, else a reprint with
 // empty slots.
-func (g *Generator) printWithTOCPageNumbers(src documentSource, firstPass []byte, firstHTML, cachePath string, reprint func() ([]byte, error)) []byte {
+func (g *Generator) printWithTOCPageNumbers(src documentSource, firstPass []byte, firstHTML, cachePath string, pagesOf func([]byte) (map[string]int, error), reprint func() ([]byte, error)) []byte {
 	if src.rewrite == nil || !hasTOCPageSlots(src.html) {
 		return firstPass
 	}
@@ -1008,7 +1012,7 @@ func (g *Generator) printWithTOCPageNumbers(src documentSource, firstPass []byte
 		return out
 	}
 
-	pages, err := namedDestinationPages(firstPass)
+	pages, err := pagesOf(firstPass)
 	if err != nil {
 		slog.Debug("Skipped PDF table-of-contents page numbers", slog.Any("error", err))
 		if firstHTML != src.html {
