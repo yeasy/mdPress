@@ -108,6 +108,25 @@ type TagCount struct {
 	Count int    `json:"count"`
 }
 
+// PathStep describes one hop connecting two concepts in the knowledge graph.
+type PathStep struct {
+	From        string `json:"from"`
+	To          string `json:"to"`
+	Predicate   string `json:"predicate"`
+	Confidence  string `json:"confidence"`
+	ViaSourceID string `json:"via_source_id,omitempty"`
+	ViaTitle    string `json:"via_title,omitempty"`
+}
+
+// PathResult is the shortest path found between two concepts.
+type PathResult struct {
+	From  string     `json:"from"`
+	To    string     `json:"to"`
+	Found bool       `json:"found"`
+	Hops  int        `json:"hops"`
+	Steps []PathStep `json:"steps,omitempty"`
+}
+
 // KnowledgeDir returns <folder>/.mdpress/knowledge and verifies it exists.
 func KnowledgeDir(folder string) (string, error) {
 	abs, err := filepath.Abs(folder)
@@ -336,6 +355,246 @@ func FindConcept(folder string, query string) (*ConceptPage, error) {
 		}
 	}
 	return nil, fmt.Errorf("%w: concept %q", ErrNotFound, query)
+}
+
+// FindPath computes the shortest path between two concepts via explicit card relations
+// and shared-source co-occurrence (pure local BFS, zero AI cost).
+func FindPath(folder string, fromQuery string, toQuery string) (*PathResult, error) {
+	pages, err := LoadConceptPages(folder)
+	if err != nil {
+		return nil, err
+	}
+	start := matchConceptInPages(pages, fromQuery)
+	if start == nil {
+		return nil, fmt.Errorf("%w: concept %q", ErrNotFound, fromQuery)
+	}
+	goal := matchConceptInPages(pages, toQuery)
+	if goal == nil {
+		return nil, fmt.Errorf("%w: concept %q", ErrNotFound, toQuery)
+	}
+	if start.Slug == goal.Slug {
+		return &PathResult{From: start.Name, To: goal.Name, Found: true, Hops: 0}, nil
+	}
+
+	cards, err := LoadSourceCards(folder)
+	if err != nil {
+		return nil, err
+	}
+	cardByID := make(map[string]SourceCard, len(cards))
+	for _, c := range cards {
+		cardByID[c.ID] = c
+	}
+
+	bySlug := make(map[string]ConceptPage, len(pages))
+	byFolded := make(map[string]string, len(pages)*2)
+	for _, p := range pages {
+		bySlug[p.Slug] = p
+		byFolded[foldName(p.Name)] = p.Slug
+		byFolded[foldName(p.Slug)] = p.Slug
+		for _, alias := range p.Aliases {
+			if f := foldName(alias); f != "" && byFolded[f] == "" {
+				byFolded[f] = p.Slug
+			}
+		}
+	}
+
+	type edge struct {
+		to         string
+		predicate  string
+		confidence string
+		sourceID   string
+		sourceName string
+	}
+	adj := map[string][]edge{}
+	seenEdge := map[string]bool{}
+	addEdge := func(a, b, pred, conf, srcID, srcTitle string) {
+		if a == "" || b == "" || a == b {
+			return
+		}
+		k := a + "\x00" + b + "\x00" + pred
+		if seenEdge[k] {
+			return
+		}
+		seenEdge[k] = true
+		adj[a] = append(adj[a], edge{to: b, predicate: pred, confidence: conf, sourceID: srcID, sourceName: srcTitle})
+	}
+
+	// 1. Explicit semantic relations from source cards' ## Relations sections (preferred).
+	for _, card := range cards {
+		for _, rel := range parseCardRelations(card.Body) {
+			sSlug := byFolded[foldName(rel.subject)]
+			oSlug := byFolded[foldName(rel.object)]
+			if sSlug != "" && oSlug != "" && sSlug != oSlug {
+				addEdge(sSlug, oSlug, rel.predicate, rel.confidence, card.ID, card.Title)
+				addEdge(oSlug, sSlug, rel.predicate, rel.confidence, card.ID, card.Title)
+			}
+		}
+	}
+
+	// 2. Deterministic shared-source co-occurrence edges.
+	conceptsBySource := map[string][]string{}
+	for _, p := range pages {
+		for _, srcID := range p.Sources {
+			conceptsBySource[srcID] = append(conceptsBySource[srcID], p.Slug)
+		}
+	}
+	srcIDs := make([]string, 0, len(conceptsBySource))
+	for id := range conceptsBySource {
+		srcIDs = append(srcIDs, id)
+	}
+	sort.Strings(srcIDs)
+	for _, srcID := range srcIDs {
+		slugs := conceptsBySource[srcID]
+		sort.Strings(slugs)
+		title := srcID
+		if c, ok := cardByID[srcID]; ok && c.Title != "" {
+			title = c.Title
+		}
+		for i := 0; i < len(slugs); i++ {
+			for j := i + 1; j < len(slugs); j++ {
+				addEdge(slugs[i], slugs[j], "co_occurs_in", "EXTRACTED", srcID, title)
+				addEdge(slugs[j], slugs[i], "co_occurs_in", "EXTRACTED", srcID, title)
+			}
+		}
+	}
+
+	// BFS shortest path (max 6 hops).
+	type parentLink struct {
+		prev string
+		edge edge
+	}
+	visited := map[string]bool{start.Slug: true}
+	parent := map[string]parentLink{}
+	depth := map[string]int{start.Slug: 0}
+	queue := []string{start.Slug}
+
+	found := false
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if depth[cur] >= 6 {
+			continue
+		}
+		for _, e := range adj[cur] {
+			if visited[e.to] {
+				continue
+			}
+			visited[e.to] = true
+			parent[e.to] = parentLink{prev: cur, edge: e}
+			depth[e.to] = depth[cur] + 1
+			if e.to == goal.Slug {
+				found = true
+				break
+			}
+			queue = append(queue, e.to)
+		}
+		if found {
+			break
+		}
+	}
+
+	if !found {
+		return &PathResult{From: start.Name, To: goal.Name, Found: false, Hops: 0}, nil
+	}
+
+	var steps []PathStep
+	for cur := goal.Slug; cur != start.Slug; {
+		link := parent[cur]
+		steps = append(steps, PathStep{
+			From:        bySlug[link.prev].Name,
+			To:          bySlug[cur].Name,
+			Predicate:   link.edge.predicate,
+			Confidence:  link.edge.confidence,
+			ViaSourceID: link.edge.sourceID,
+			ViaTitle:    link.edge.sourceName,
+		})
+		cur = link.prev
+	}
+	for i, j := 0, len(steps)-1; i < j; i, j = i+1, j-1 {
+		steps[i], steps[j] = steps[j], steps[i]
+	}
+	return &PathResult{
+		From:  start.Name,
+		To:    goal.Name,
+		Found: true,
+		Hops:  len(steps),
+		Steps: steps,
+	}, nil
+}
+
+func matchConceptInPages(pages []ConceptPage, query string) *ConceptPage {
+	needle := foldName(query)
+	if needle == "" {
+		return nil
+	}
+	for i := range pages {
+		p := &pages[i]
+		if foldName(p.Name) == needle || foldName(p.Slug) == needle || containsFolded(p.Aliases, needle) {
+			return p
+		}
+	}
+	for i := range pages {
+		p := &pages[i]
+		if strings.Contains(foldName(p.Name), needle) {
+			return p
+		}
+		for _, alias := range p.Aliases {
+			if strings.Contains(foldName(alias), needle) {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+type parsedRelation struct {
+	subject    string
+	predicate  string
+	object     string
+	confidence string
+}
+
+func parseCardRelations(body string) []parsedRelation {
+	lines := strings.Split(body, "\n")
+	inRelations := false
+	var out []parsedRelation
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "## ") {
+			inRelations = strings.EqualFold(strings.TrimSpace(strings.TrimPrefix(line, "## ")), "Relations")
+			continue
+		}
+		if !inRelations || !strings.HasPrefix(line, "- ") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line, "- "))
+		firstTick := strings.IndexByte(rest, '`')
+		if firstTick <= 0 {
+			continue
+		}
+		secondTick := strings.IndexByte(rest[firstTick+1:], '`')
+		if secondTick <= 0 {
+			continue
+		}
+		subj := strings.TrimSpace(rest[:firstTick])
+		pred := strings.TrimSpace(rest[firstTick+1 : firstTick+1+secondTick])
+		tail := strings.TrimSpace(rest[firstTick+1+secondTick+1:])
+		conf := "INFERRED"
+		for _, tag := range []string{"`[EXTRACTED]`", "`[INFERRED]`", "`[AMBIGUOUS]`"} {
+			if idx := strings.Index(tail, tag); idx >= 0 {
+				conf = strings.Trim(tag, "`[]")
+				tail = strings.TrimSpace(tail[:idx])
+				break
+			}
+		}
+		if idx := strings.Index(tail, " ["); idx > 0 {
+			tail = strings.TrimSpace(tail[:idx])
+		}
+		if subj != "" && pred != "" && tail != "" {
+			out = append(out, parsedRelation{subject: subj, predicate: pred, object: tail, confidence: conf})
+		}
+	}
+	return out
 }
 
 // GetStatus aggregates counts from .mdpress/knowledge/ frontmatter without invoking AI or SQLite.

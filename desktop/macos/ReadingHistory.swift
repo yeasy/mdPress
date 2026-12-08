@@ -77,6 +77,21 @@ struct RecentBook: Codable, Equatable, Identifiable {
     var parentName: String {
         URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent
     }
+
+    var revealURL: URL {
+        URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// The most recent chapter title or folder file opened in this project.
+    var lastLocationLabel: String? {
+        if let chapter = position?.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !chapter.isEmpty {
+            return chapter
+        }
+        if let file = folder?.file?.trimmingCharacters(in: .whitespacesAndNewlines), !file.isEmpty {
+            return file
+        }
+        return nil
+    }
 }
 
 @MainActor

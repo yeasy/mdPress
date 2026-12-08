@@ -5023,10 +5023,25 @@ private struct WorkspaceView: View {
         }
     }
 
+    @State private var showsAllRecentOnWelcome = false
+
     private var welcomeView: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        let primary = workspace.recentBooks.first
+        let others = Array(workspace.recentBooks.dropFirst())
+        let kbRecords = (try? KnowledgeBaseStore().allRecords()) ?? []
+        let isKB: (RecentBook) -> Bool = { book in
+            guard let id = book.identity else { return false }
+            return kbRecords.contains { $0.identity.matches(id) }
+        }
+        let defaultRecentLimit = 5
+        let visibleOthers = showsAllRecentOnWelcome ? others : Array(others.prefix(defaultRecentLimit))
+
+        return VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 14) {
-                Image(systemName: "book.closed")
+                let heroSymbol = primary.map { book in
+                    isKB(book) ? "books.vertical" : (book.position != nil ? "book.closed" : "folder")
+                } ?? "book.closed"
+                Image(systemName: heroSymbol)
                     .font(.system(size: 21, weight: .medium))
                     .foregroundStyle(Color(nsColor: .linkColor))
                     .frame(width: 44, height: 44)
@@ -5034,11 +5049,11 @@ private struct WorkspaceView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if let book = workspace.recentBooks.first {
+                    if let book = primary {
                         heading(book.name)
                             .lineLimit(2)
-                        if let chapter = book.position?.chapterTitle {
-                            Text(chapter)
+                        if let subtitle = book.lastLocationLabel {
+                            Text(subtitle)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
@@ -5055,7 +5070,7 @@ private struct WorkspaceView: View {
             if workspace.missingBook != nil { notice }
 
             HStack(spacing: 12) {
-                if let book = workspace.recentBooks.first, workspace.missingBook?.id != book.id {
+                if let book = primary, workspace.missingBook?.id != book.id {
                     Button(words("Continue Reading", "继续阅读")) { workspace.openRecent(book) }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
@@ -5071,11 +5086,130 @@ private struct WorkspaceView: View {
             .controlSize(.large)
             .disabled(!workspace.canChooseBook)
 
+            if !visibleOthers.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Divider()
+                        .padding(.bottom, 2)
+                    HStack {
+                        Text(words("Recent", "最近打开"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Spacer()
+                        if others.count > defaultRecentLimit {
+                            Button(showsAllRecentOnWelcome
+                                   ? words("Show Less", "收起")
+                                   : words("Show All (\(others.count))", "显示全部（\(others.count)）")) {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    showsAllRecentOnWelcome.toggle()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    VStack(spacing: 2) {
+                        ForEach(visibleOthers) { book in
+                            WelcomeRecentRow(
+                                book: book,
+                                isKnowledgeBase: isKB(book),
+                                isMissing: workspace.missingBook?.id == book.id,
+                                open: { workspace.openRecent(book) },
+                                reveal: { NSWorkspace.shared.activateFileViewerSelecting([book.revealURL]) },
+                                remove: { workspace.removeRecent(book) }
+                            )
+                        }
+                    }
+                }
+                .disabled(!workspace.canChooseBook)
+            }
+
             if workspace.recentBooks.isEmpty {
                 sampleButton.buttonStyle(.link).disabled(!workspace.canChooseBook)
             }
 
             if workspace.missingBook == nil { notice }
+        }
+    }
+
+    private struct WelcomeRecentRow: View {
+        let book: RecentBook
+        let isKnowledgeBase: Bool
+        let isMissing: Bool
+        let open: () -> Void
+        let reveal: () -> Void
+        let remove: () -> Void
+
+        @State private var hovering = false
+
+        private var iconName: String {
+            if isKnowledgeBase { return "books.vertical" }
+            return book.position != nil ? "book.closed" : "folder"
+        }
+
+        var body: some View {
+            HStack(spacing: 10) {
+                Button(action: open) {
+                    HStack(spacing: 10) {
+                        Image(systemName: iconName)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(isMissing ? Color.orange : Color.secondary)
+                            .frame(width: 20, alignment: .center)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(book.name)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if let subtitle = book.lastLocationLabel {
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+
+                        if !hovering, !book.parentName.isEmpty {
+                            Text(book.parentName)
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if hovering {
+                    Button(action: remove) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(words("Remove from History", "从历史中移除"))
+                    .accessibilityLabel(words("Remove \(book.name) from History", "从历史中移除 \(book.name)"))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(hovering ? Color.primary.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .onHover { hovering = $0 }
+            .contextMenu {
+                Button(words("Open", "打开"), action: open)
+                Button(words("Reveal in Finder", "在访达中显示"), action: reveal)
+                Divider()
+                Button(words("Remove from History", "从历史中移除"), role: .destructive, action: remove)
+            }
         }
     }
 

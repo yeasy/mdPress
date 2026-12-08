@@ -77,4 +77,10 @@ func TestKBSubcommandsJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(statusOut), &status); err != nil || status.SourceCards != 1 || status.Concepts != 1 {
 		t.Fatalf("unexpected kb status json: err=%v out=%s", err, statusOut)
 	}
+
+	pathOut := run("kb", "path", root, "Transformer", "Transformer", "--json")
+	var pathRes kb.PathResult
+	if err := json.Unmarshal([]byte(pathOut), &pathRes); err != nil || !pathRes.Found || pathRes.Hops != 0 {
+		t.Fatalf("unexpected kb path json: err=%v out=%s", err, pathOut)
+	}
 }

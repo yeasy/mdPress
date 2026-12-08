@@ -135,6 +135,41 @@ var kbSourcesCmd = &cobra.Command{
 	},
 }
 
+var kbPathCmd = &cobra.Command{
+	Use:   "path <folder> <from-concept> <to-concept>",
+	Short: "Find the shortest path connecting two concepts in the knowledge graph",
+	Args:  cobra.ExactArgs(3),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		result, err := kb.FindPath(args[0], args[1], args[2])
+		if err != nil {
+			return err
+		}
+		if kbJSONFlag {
+			return writeKBJSON(cmd.OutOrStdout(), result)
+		}
+		out := cmd.OutOrStdout()
+		if !result.Found {
+			_, err = fmt.Fprintf(out, "No path found between %s and %s.\n", result.From, result.To)
+			return err
+		}
+		if result.Hops == 0 {
+			_, err = fmt.Fprintf(out, "%s (same concept)\n", result.From)
+			return err
+		}
+		for i, step := range result.Steps {
+			via := ""
+			if step.ViaTitle != "" {
+				via = fmt.Sprintf(" (via %s)", step.ViaTitle)
+			}
+			if _, err = fmt.Fprintf(out, "%d. %s --[%s, %s]--> %s%s\n",
+				i+1, step.From, step.Predicate, step.Confidence, step.To, via); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+}
+
 var kbStatusCmd = &cobra.Command{
 	Use:   "status <folder>",
 	Short: "Show knowledge base artifact counts and extraction status",
@@ -179,7 +214,7 @@ func init() {
 	kbSourcesCmd.Flags().StringVar(&kbUntilFlag, "until", "", "Filter by date <= YYYY-MM-DD")
 	kbSourcesCmd.Flags().IntVar(&kbSourcesLimit, "limit", 0, "Maximum number of sources to return (0 = all)")
 
-	kbCmd.AddCommand(kbSearchCmd, kbConceptCmd, kbSourcesCmd, kbStatusCmd)
+	kbCmd.AddCommand(kbSearchCmd, kbConceptCmd, kbPathCmd, kbSourcesCmd, kbStatusCmd)
 }
 
 func writeKBJSON(w io.Writer, value any) error {

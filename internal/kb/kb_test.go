@@ -180,4 +180,21 @@ func TestSearchConceptSourcesAndStatus(t *testing.T) {
 	if status.ExtractionCounts["ok"] != 1 || status.ExtractionCounts["partial"] != 1 {
 		t.Fatalf("unexpected extraction counts: %+v", status.ExtractionCounts)
 	}
+
+	// 6. Shortest path between two concepts via explicit relations and shared sources.
+	concept2 := "---\nslug: \"self-attention-4d5e6f\"\nname: \"Self-Attention\"\nsources: [\"src111111111\", \"src222222222\"]\n---\n\n# Self-Attention\n"
+	concept3 := "---\nslug: \"raft-7a8b9c\"\nname: \"Raft\"\nsources: [\"src222222222\"]\n---\n\n# Raft\n"
+	if err := os.WriteFile(filepath.Join(root, ".mdpress/knowledge/concepts/self-attention-4d5e6f.md"), []byte(concept2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mdpress/knowledge/concepts/raft-7a8b9c.md"), []byte(concept3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pathRes, err := FindPath(root, "Transformer", "Raft")
+	if err != nil {
+		t.Fatalf("FindPath: %v", err)
+	}
+	if !pathRes.Found || pathRes.Hops != 2 || len(pathRes.Steps) != 2 {
+		t.Fatalf("expected 2-hop path Transformer -> Self-Attention -> Raft, got %+v", pathRes)
+	}
 }

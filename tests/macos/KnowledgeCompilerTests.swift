@@ -280,6 +280,11 @@ struct KnowledgeCompilerTests {
         precondition(Set(snap2.topics.map(\.id)) == initialTopicIDs, "Topic IDs must remain stable across merges")
         precondition(snap2.concepts.first(where: { $0.name == "Raft" })?.overview == "Raft is a consensus protocol built around leader election.",
                      "Concept overview with matching overviewFingerprint must survive merge")
+        let overviewMD = try String(contentsOf: artifacts.overviewURL, encoding: .utf8)
+        precondition(overviewMD.contains("## Core Concepts (Hubs)") && overviewMD.contains("Raft"),
+                     "OVERVIEW.md should list core hub concepts: \(overviewMD)")
+        let raftCardMD = try String(contentsOf: artifacts.sourceCardURL(for: s2.id), encoding: .utf8)
+        precondition(raftCardMD.contains("`[INFERRED]`"), "Source card relations should carry confidence provenance tag")
 
         // Verify two-stage retrieval guide finds src2 for consensus query.
         let guide = KnowledgeCardGuide(snapshot: snap2)

@@ -44,12 +44,53 @@ struct KnowledgeCardConcept: Codable, Equatable, Sendable {
     let note: KnowledgeStatement
 }
 
+/// Epistemic provenance of a relationship edge, inspired by Graphify.
+enum KnowledgeRelationConfidence: String, Codable, Hashable, Sendable {
+    /// Deterministically observed in source structure (explicit links, headings, shared citations).
+    case extracted = "EXTRACTED"
+    /// Reasoned by an AI model from unstructured prose (verify if load-bearing).
+    case inferred = "INFERRED"
+    /// Uncertain or potentially conflicting interpretation flagged for human review.
+    case ambiguous = "AMBIGUOUS"
+
+    var rank: Int {
+        switch self {
+        case .extracted: 3
+        case .inferred: 2
+        case .ambiguous: 1
+        }
+    }
+}
+
 /// One semantic relationship extracted alongside a source card.
 struct KnowledgeCardRelation: Codable, Equatable, Sendable {
     let subject: String
     let predicate: KnowledgePredicate
     let object: String
     let evidence: KnowledgeCitation
+    let confidence: KnowledgeRelationConfidence
+
+    init(subject: String, predicate: KnowledgePredicate, object: String,
+         evidence: KnowledgeCitation, confidence: KnowledgeRelationConfidence = .inferred) {
+        self.subject = subject
+        self.predicate = predicate
+        self.object = object
+        self.evidence = evidence
+        self.confidence = confidence
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case subject, predicate, object, evidence, confidence
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        subject = try c.decode(String.self, forKey: .subject)
+        predicate = try c.decode(KnowledgePredicate.self, forKey: .predicate)
+        object = try c.decode(String.self, forKey: .object)
+        evidence = try c.decode(KnowledgeCitation.self, forKey: .evidence)
+        confidence = try c.decodeIfPresent(KnowledgeRelationConfidence.self, forKey: .confidence) ?? .inferred
+    }
 }
 
 /// Compiled knowledge card stored in `.mdpress/knowledge/sources/<source_id>.md`.
@@ -435,6 +476,13 @@ struct KnowledgeArtifactStore: Sendable {
         try Self.writeIfChanged(content, to: topicPageURL(for: page.id))
     }
 
+    var overviewURL: URL { rootDirectory.appendingPathComponent("OVERVIEW.md") }
+
+    func saveOverview(_ markdown: String) throws {
+        try ensureLayout()
+        try Self.writeIfChanged(markdown, to: overviewURL)
+    }
+
     func loadAllTopicPages() -> [KnowledgeTopicPage] {
         cleanupConflictCopies(in: topicsDirectory)
         let fm = FileManager.default
@@ -586,11 +634,30 @@ struct KnowledgeArtifactStore: Sendable {
 
     ## Layout
 
+    - `OVERVIEW.md` — Start here: global summary of core hub concepts, cross-topic bridges, topics, and ambiguous relations.
     - `sources/<source_id>.md` — Compiled source cards (frontmatter metadata, summary, key concepts, entities, tags, semantic relations).
     - `text/<source_id>.md` — Extracted Markdown for PDF, DOCX, EPUB, HTML, and RTF sources (Markdown and TXT originals are not duplicated).
     - `concepts/<slug>.md` — Cross-source concept pages aggregating statements with citations.
     - `topics/<topic_id>.md` — Clustered topic pages listing core concepts and sources.
     - `overrides/<device_id>.jsonl` — Append-only per-device user corrections (hide, mark wrong, merge).
+
+    ## Graph-First Agent Workflow
+
+    Prefer querying this structured knowledge directory instead of grepping raw files:
+
+    ```bash
+    mdpress kb status . --json
+    mdpress kb search . "your query" --limit 8 --json
+    mdpress kb concept . "Concept Name" --json
+    mdpress kb path . "Concept A" "Concept B" --json
+    mdpress kb sources . --tag "Tag" --json
+    ```
+
+    ## Relationship Confidence
+
+    - `[EXTRACTED]` — Deterministically observed from explicit links or document structure.
+    - `[INFERRED]` — Extracted by an AI model from prose; check the attached citation when load-bearing.
+    - `[AMBIGUOUS]` — Uncertain relationship flagged for human review.
 
     ## Citations
 
@@ -664,7 +731,7 @@ struct KnowledgeArtifactStore: Sendable {
             lines.append("## Relations")
             lines.append("")
             for rel in card.relations {
-                lines.append("- \(rel.subject) `\(rel.predicate.rawValue)` \(rel.object)\(citeSuffix([rel.evidence]))")
+                lines.append("- \(rel.subject) `\(rel.predicate.rawValue)` \(rel.object) `[\(rel.confidence.rawValue)]`\(citeSuffix([rel.evidence]))")
             }
             lines.append("")
         }

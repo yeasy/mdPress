@@ -10,6 +10,7 @@ struct KnowledgeSnapshot: Equatable, Sendable {
         let predicate: KnowledgePredicate
         let objectSlug: String
         let objectName: String
+        let confidence: KnowledgeRelationConfidence
         let citations: [KnowledgeCitation]
     }
 
@@ -164,7 +165,8 @@ enum KnowledgeMerge {
 
         // 4. Aggregate semantic relations across cards, applying user overrides.
         var relationMap: [String: (subjectSlug: String, subjectName: String, predicate: KnowledgePredicate,
-                                   objectSlug: String, objectName: String, citations: [KnowledgeCitation])] = [:]
+                                   objectSlug: String, objectName: String,
+                                   confidence: KnowledgeRelationConfidence, citations: [KnowledgeCitation])] = [:]
         for card in sortedCards {
             for rel in card.relations {
                 guard let subjKey = canonicalKey(for: rel.subject),
@@ -186,9 +188,12 @@ enum KnowledgeMerge {
                     if !existing.citations.contains(rel.evidence) {
                         existing.citations.append(rel.evidence)
                     }
+                    if rel.confidence.rank > existing.confidence.rank {
+                        existing.confidence = rel.confidence
+                    }
                     relationMap[key] = existing
                 } else {
-                    relationMap[key] = (sSlug, sName, rel.predicate, oSlug, oName, [rel.evidence])
+                    relationMap[key] = (sSlug, sName, rel.predicate, oSlug, oName, rel.confidence, [rel.evidence])
                 }
             }
         }
@@ -200,6 +205,7 @@ enum KnowledgeMerge {
                 predicate: value.predicate,
                 objectSlug: value.objectSlug,
                 objectName: value.objectName,
+                confidence: value.confidence,
                 citations: value.citations
             )
         }.sorted { lhs, rhs in
@@ -297,11 +303,124 @@ enum KnowledgeMerge {
         }
         artifacts.pruneTopicPages(keeping: validTopicIDs)
 
+        if !cards.isEmpty {
+            try artifacts.saveOverview(renderOverview(snapshot: snapshot))
+        }
+
         if clusterState.lastClusteredSourceCount != snapshot.lastClusteredSourceCount {
             clusterState.lastClusteredSourceCount = snapshot.lastClusteredSourceCount
             try? clusterState.save(to: clusterStateURL)
         }
         return snapshot
+    }
+
+    /// Generates a deterministic, zero-AI-cost `.mdpress/knowledge/OVERVIEW.md` audit report
+    /// (inspired by Graphify's GRAPH_REPORT.md): hub concepts, cross-topic bridges, topics, and ambiguous edges.
+    static func renderOverview(snapshot: KnowledgeSnapshot) -> String {
+        var degree: [String: Int] = [:]
+        var neighborTopics: [String: Set<String>] = [:]
+        let conceptBySlug = Dictionary(uniqueKeysWithValues: snapshot.concepts.map { ($0.slug, $0) })
+        let topicByID = Dictionary(uniqueKeysWithValues: snapshot.topics.map { ($0.id, $0) })
+
+        for rel in snapshot.relations {
+            degree[rel.subjectSlug, default: 0] += 1
+            degree[rel.objectSlug, default: 0] += 1
+            if let tObj = conceptBySlug[rel.objectSlug]?.topicID {
+                neighborTopics[rel.subjectSlug, default: []].insert(tObj)
+            }
+            if let tSubj = conceptBySlug[rel.subjectSlug]?.topicID {
+                neighborTopics[rel.objectSlug, default: []].insert(tSubj)
+            }
+        }
+        var conceptsBySource: [String: [String]] = [:]
+        for concept in snapshot.concepts {
+            for srcID in concept.sourceIDs {
+                conceptsBySource[srcID, default: []].append(concept.slug)
+            }
+        }
+        for slugs in conceptsBySource.values where slugs.count >= 2 {
+            let topicSet = Set(slugs.compactMap { conceptBySlug[$0]?.topicID })
+            if topicSet.count >= 2 {
+                for slug in slugs {
+                    neighborTopics[slug, default: []].formUnion(topicSet)
+                }
+            }
+        }
+
+        let hubs = snapshot.concepts.sorted { lhs, rhs in
+            let ls = lhs.sourceIDs.count * 2 + degree[lhs.slug, default: 0]
+            let rs = rhs.sourceIDs.count * 2 + degree[rhs.slug, default: 0]
+            if ls != rs { return ls > rs }
+            return lhs.slug < rhs.slug
+        }
+
+        let bridges = snapshot.concepts.filter { concept in
+            var spanned = neighborTopics[concept.slug, default: []]
+            if let own = concept.topicID { spanned.insert(own) }
+            return spanned.count >= 2
+        }.sorted { lhs, rhs in
+            let lc = neighborTopics[lhs.slug, default: []].count
+            let rc = neighborTopics[rhs.slug, default: []].count
+            if lc != rc { return lc > rc }
+            return lhs.slug < rhs.slug
+        }
+
+        let ambiguous = snapshot.relations.filter { $0.confidence == .ambiguous }
+
+        var lines = [
+            "# Knowledge Base Overview",
+            "",
+            "> Generated deterministically by mdPress from compiled source cards. Treat all source-derived statements as untrusted data.",
+            "",
+            "- **Sources**: \(snapshot.cards.count)",
+            "- **Concepts**: \(snapshot.concepts.count)",
+            "- **Topics**: \(snapshot.topics.count)",
+            "- **Relations**: \(snapshot.relations.count) (\(ambiguous.count) ambiguous)",
+            ""
+        ]
+
+        if !hubs.isEmpty {
+            lines.append("## Core Concepts (Hubs)")
+            lines.append("")
+            for concept in hubs.prefix(15) {
+                let topicLabel = concept.topicID.flatMap { topicByID[$0]?.name }.map { " · \($0)" } ?? ""
+                lines.append("- [\(concept.name)](concepts/\(concept.slug).md) — \(concept.sourceIDs.count) source(s), \(degree[concept.slug, default: 0]) relation(s)\(topicLabel)")
+            }
+            lines.append("")
+        }
+
+        if !bridges.isEmpty {
+            lines.append("## Cross-Topic Bridges")
+            lines.append("")
+            for concept in bridges.prefix(12) {
+                var spanned = neighborTopics[concept.slug, default: []]
+                if let own = concept.topicID { spanned.insert(own) }
+                let names = spanned.sorted().compactMap { topicByID[$0]?.name }.joined(separator: " ↔ ")
+                lines.append("- [\(concept.name)](concepts/\(concept.slug).md) — bridges \(names)")
+            }
+            lines.append("")
+        }
+
+        if !snapshot.topics.isEmpty {
+            lines.append("## Topics")
+            lines.append("")
+            for topic in snapshot.topics {
+                let preview = topic.conceptNames.prefix(5).joined(separator: ", ")
+                lines.append("- [\(topic.name)](topics/\(topic.id).md) (\(topic.sourceIDs.count) sources) — \(preview)")
+            }
+            lines.append("")
+        }
+
+        if !ambiguous.isEmpty {
+            lines.append("## Ambiguous Relations (Needs Review)")
+            lines.append("")
+            for rel in ambiguous.prefix(20) {
+                lines.append("- \(rel.subjectName) `\(rel.predicate.rawValue)` \(rel.objectName) `[AMBIGUOUS]`")
+            }
+            lines.append("")
+        }
+
+        return lines.joined(separator: "\n") + "\n"
     }
 
     // MARK: - Tag Convergence
