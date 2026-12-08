@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-**用 Markdown 写作，一稿发布为网站、PDF 和电子书。**
+**用 Markdown 写作、一稿多端发布，并把任意文件夹变成你的本地优先知识库。**
 
-用 Mac 桌面版阅读和就地编辑书稿，或在 macOS、Windows、Linux 上用命令行生成可搜索的网站、可打印的 PDF、单文件 HTML 和 EPUB。
+用 Mac 桌面版阅读和就地编辑书稿、把装满 PDF 与笔记的文件夹变成可秒搜可提问的知识库，或在 macOS、Windows、Linux 上用命令行生成网站、可打印 PDF、单文件 HTML 和 EPUB。
 
-[安装 Mac 版](#使用-mac-桌面版) · [查看发布成品](#场景展示) · [使用命令行](#试用命令行)
+[安装 Mac 版](#使用-mac-桌面版) · [文件夹知识库](#文件夹知识库) · [查看发布成品](#场景展示) · [使用命令行](#试用命令行)
 
 ![在 mdPress Mac 桌面版阅读中文用户手册，左侧显示章节目录](docs/assets/screenshots/mac-reader-zh.png)
 
@@ -30,6 +30,25 @@ brew install --cask yeasy/tap/mdpress-desktop
 [桌面版使用指南](docs/manual/zh/guide/desktop.md) · [常见问答](docs/manual/zh/troubleshooting/faq.md)
 
 ![在 mdPress Mac 桌面版就地编辑中文用户手册的 Markdown 正文](docs/assets/screenshots/mac-inline-edit-zh.png)
+
+<a name="文件夹知识库"></a>
+
+## 把任意文件夹变成知识库
+
+在 Mac 版中打开任意一个包含 PDF、Markdown 笔记、DOCX、EPUB、HTML 或 RTF 的文件夹，点击侧栏「设为知识库…」即可开始。原文件零改动，无需迁移格式，也不用手工打标签。
+
+![mdPress 文件夹知识库本地优先工作流](docs/assets/diagrams/kb-workflow-zh.png)
+
+1. **三档模式自由掌控隐私与成本。** 按需选择 **只搜索**（100% 离线、0 AI 消耗）、**问答**（只在提问时发送命中的几段原文）或 **自动整理**（在每日 token 预算内后台生成资料卡、概念页、主题与交互式分层图谱）。
+2. **有出处的提问，直跳原文页码。** 回答中的每条结论都带编号出处，点击直达 PDF 具体页码或 Markdown 标题；查不到时诚实说明「知识库里没有」，绝不编造。
+3. **多机共享，Claude Code 与命令行直接接入。** 整理产物全部以纯 Markdown 存放在 `.mdpress/knowledge/`（含 `_index.md`、`SKILL.md`、`sources/`、`concepts/`、`topics/`），支持多台 Mac 经 iCloud / Git 自动复用卡片与 OCR 文本，也支持用跨平台命令行直接查询：
+
+```sh
+mdpress kb search ./research "注意力机制" --limit 8 --json
+mdpress kb path ./research "Transformer" "KV Cache" --json
+```
+
+[文件夹知识库指南](docs/manual/zh/guide/knowledge-base.md) · [`mdpress kb` 命令参考](docs/COMMANDS_zh.md#kb)
 
 ## 场景展示
 
@@ -63,6 +82,7 @@ CLI 适合在 macOS、Windows 和 Linux 上批量构建或自动发布。安装�
 
 | 想做什么 | 去哪里看 |
 | --- | --- |
+| 把 PDF 与笔记文件夹变成知识库 | [文件夹知识库指南](docs/manual/zh/guide/knowledge-base.md) · [`mdpress kb` 命令行](docs/COMMANDS_zh.md#kb) |
 | <a name="内置主题"></a>调整章节顺序、主题或版式 | [配置书稿](docs/manual/zh/getting-started/configuration.md) · [内置主题](docs/manual/zh/themes/builtin-themes.md) |
 | 发布一本书的多个语言版本 | [多语言书籍](docs/manual/zh/guide/multi-language.md) |
 | 从 GitHub 仓库生成文档，或自动发布 | [构建命令](docs/commands/build_zh.md) · [持续集成与部署](docs/manual/zh/best-practices/ci-cd.md) |

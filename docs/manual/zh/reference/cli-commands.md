@@ -330,6 +330,32 @@ mdpress completion fish > ~/.config/fish/completions/mdpress.fish
 mdpress completion powershell >> $PROFILE
 ```
 
+## kb
+
+在 macOS、Linux 或 Windows 上以只读方式检索由 mdPress Mac 版生成的文件夹知识库（`.mdpress/knowledge/`），适合 Claude Code、终端脚本和自动化流程直接调用。
+
+```bash
+mdpress kb <subcommand> <folder> [args...]
+```
+
+| 子命令 | 用途 | 常用标志 |
+| --- | --- | --- |
+| `kb search <folder> <query>` | 在已编译资料卡与概念页上执行 BM25 检索 | `--limit N`、`--full`（扩展检索原文 Markdown 与 `text/`）、`--json` |
+| `kb concept <folder> <name>` | 查看某个概念页（含日期、要点、冲突与出处链接） | `--json` |
+| `kb path <folder> <from> <to>` | 在知识图谱中查找连接两个概念的最短语义路径 | `--json` |
+| `kb sources <folder>` | 列出并筛选已编译资料卡 | `--tag`、`--type`、`--since YYYY-MM-DD`、`--until YYYY-MM-DD`、`--limit N`、`--json` |
+| `kb status <folder>` | 查看产物数量、提取状态与高频标签 | `--json` |
+
+```bash
+mdpress kb status ./research --json
+mdpress kb search ./research "注意力机制" --limit 8 --json
+mdpress kb concept ./research "Self-Attention" --json
+mdpress kb path ./research "Transformer" "KV Cache" --json
+mdpress kb sources ./research --tag "系统设计" --since 2024-01-01 --json
+```
+
+关于 `.mdpress/knowledge/` 目录结构与 `_index.md` / `SKILL.md` 的 Agent 入口规范，见[文件夹知识库指南](../guide/knowledge-base.md)。
+
 ## version
 
 显示 mdPress 版本和构建信息。

@@ -2,11 +2,11 @@
 
 [简体中文](README_zh.md)
 
-**Write in Markdown and publish for web, print, and ebooks.**
+**Write in Markdown, publish anywhere, and turn any folder into a local-first Knowledge Base.**
 
-Use the Mac app to read and edit a book in place, or build a searchable website, a printable PDF, a single HTML file, and an EPUB with the command-line tool on macOS, Windows, or Linux.
+Use the Mac app to read and edit books in place, turn mixed folders of PDFs and notes into a searchable, citable knowledge base, or build websites, printable PDFs, single-file HTML, and EPUBs with the CLI on macOS, Windows, or Linux.
 
-[Get the Mac app](#use-the-mac-app) · [See the published formats](#showcase) · [Use the CLI](#try-the-command-line-tool)
+[Get the Mac app](#use-the-mac-app) · [Folder Knowledge Base](#folder-knowledge-base) · [See the published formats](#showcase) · [Use the CLI](#try-the-command-line-tool)
 
 ![mdPress for Mac, with two books open as tabs and a chapter in the reading pane](docs/assets/screenshots/mac-reader.png)
 
@@ -30,6 +30,25 @@ Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Te
 [Mac app guide](docs/manual/en/guide/desktop.md) · [FAQ](docs/manual/en/troubleshooting/faq.md)
 
 ![Editing a Markdown paragraph in place in mdPress for Mac](docs/assets/screenshots/mac-inline-edit.png)
+
+<a name="folder-knowledge-base"></a>
+
+## Turn Any Folder into a Knowledge Base
+
+Open any folder of PDFs, Markdown notes, DOCX, EPUB, HTML, or RTF files on your Mac and click **Set Up Knowledge Base…** in the sidebar. Your original files stay untouched—no importing, no manual tagging.
+
+![mdPress Folder Knowledge Base local-first workflow](docs/assets/diagrams/kb-workflow.png)
+
+1. **Pick your privacy & cost mode.** Choose **Search Only** (100% offline, 0 AI calls), **Ask Questions** (send only top matching passages when you ask), or **Auto-Organize** (build source cards, concepts, topics, and an interactive tiered graph under a daily token budget).
+2. **Ask with verifiable citations.** Every answer cites numbered passages—click any citation to jump directly to the exact PDF page or Markdown heading. If a topic isn’t in your files, the assistant says so plainly instead of guessing.
+3. **Sync across Macs & query from AI agents.** Plain Markdown artifacts in `.mdpress/knowledge/` (`_index.md`, `SKILL.md`, `sources/`, `concepts/`, `topics/`) sync cleanly over iCloud or Git, reuse compiled cards and OCR text across Macs, and work directly with Claude Code or the cross-platform CLI:
+
+```sh
+mdpress kb search ./research "attention mechanism" --limit 8 --json
+mdpress kb path ./research "Transformer" "KV Cache" --json
+```
+
+[Folder Knowledge Base guide](docs/manual/en/guide/knowledge-base.md) · [`mdpress kb` reference](docs/COMMANDS.md#kb)
 
 ## Showcase
 
@@ -63,6 +82,7 @@ Use the CLI for batch builds and automated publishing on macOS, Windows, or Linu
 
 | Task | Guide |
 | --- | --- |
+| Turn a folder of PDFs & notes into a Knowledge Base | [Folder Knowledge Base](docs/manual/en/guide/knowledge-base.md) · [`mdpress kb` CLI](docs/COMMANDS.md#kb) |
 | <a name="built-in-themes"></a>Choose a chapter order, theme, or page layout | [Configure a book](docs/manual/en/getting-started/configuration.md) · [Built-in themes](docs/manual/en/themes/builtin-themes.md) |
 | Publish editions in multiple languages | [Multi-language books](docs/manual/en/guide/multi-language.md) |
 | Build from a GitHub repository or automate publishing | [Build command](docs/commands/build.md) · [CI/CD](docs/manual/en/best-practices/ci-cd.md) |

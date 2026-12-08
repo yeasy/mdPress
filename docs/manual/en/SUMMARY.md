@@ -12,6 +12,7 @@
 ## User Guide
 
 * [Edit and Publish on macOS](guide/desktop.md)
+* [Folder Knowledge Base](guide/knowledge-base.md)
 * [Writing Content](guide/writing-content.md)
 * [Markdown Extensions](guide/markdown-extensions.md)
 * [Output Formats](guide/output-formats.md)

@@ -19,5 +19,6 @@ Open `my-book/my-book.html` in your browser. To change the book, edit `my-book/p
 
 - **Publish an existing manuscript.** Pass a Markdown file to publish just that document, or a folder for a whole book. See [project structure](getting-started/project-structure.md) for how mdPress finds chapters.
 - **Keep an existing outline.** Use your GitBook table of contents or MkDocs navigation. See [configuration](getting-started/configuration.md) to choose chapter order, title, or theme.
+- **Build a Folder Knowledge Base.** Turn any folder of PDFs, Markdown notes, DOCX, EPUB, and HTML into a searchable, citable knowledge base on your Mac, and query it from Claude Code or `mdpress kb`. See [Folder Knowledge Base](guide/knowledge-base.md).
 - **Prepare a copy for readers.** Compare [output formats](guide/output-formats.md), check a book in [live preview](guide/live-preview.md), or [publish it from CI](best-practices/ci-cd.md).
 - **Find an answer.** Start with the [FAQ](troubleshooting/faq.md) for common questions, [troubleshooting](troubleshooting/common-issues.md) for a failed build, or the [command reference](reference/cli-commands.md) for an option.

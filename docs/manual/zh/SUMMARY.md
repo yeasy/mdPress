@@ -12,6 +12,7 @@
 ## 用户指南
 
 * [在 Mac 上编辑和导出书稿](guide/desktop.md)
+* [文件夹知识库](guide/knowledge-base.md)
 * [编写内容](guide/writing-content.md)
 * [Markdown 扩展](guide/markdown-extensions.md)
 * [输出格式](guide/output-formats.md)

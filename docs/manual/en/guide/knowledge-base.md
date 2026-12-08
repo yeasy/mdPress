@@ -1,0 +1,98 @@
+# Folder Knowledge Base
+
+Turn any folder of PDFs, Markdown notes, Word documents, EPUBs, HTML pages, and RTF files into a searchable, citable knowledge base on your Mac—without moving files, changing their format, or tagging anything by hand.
+
+Your original files stay untouched. Everything mdPress generates lives as plain Markdown in `.mdpress/knowledge/`, so both you and AI coding agents such as Claude Code can read it directly.
+
+![mdPress Folder Knowledge Base local-first workflow](../assets/kb-workflow.png)
+
+## Get started in 60 seconds
+
+1. **Open any folder in mdPress for Mac.** Press ⌘O or drag a folder from Finder onto the window.
+2. **Enable Knowledge Base.** Click **Set Up Knowledge Base…** in the sidebar banner. The preflight sheet shows how many files will be indexed, whether scanned PDFs need on-device OCR, and an estimated token count if you choose Auto-organize.
+3. **Start searching, asking, or exploring.**
+   - Press ⌘F to search across every PDF, note, and document instantly.
+   - Click **Ask** (⌘J) to ask questions and click any citation badge to jump directly to the exact PDF page or Markdown heading.
+   - Open **Knowledge Home** to browse Topics, explore the interactive Knowledge Graph, review recently compiled cards, or inspect items needing attention.
+
+> **Tip for Git repositories:** If your folder is a Git repo, the setup sheet offers a one-click option to add `.mdpress/knowledge/` to `.gitignore`, keeping generated artifacts out of your commits unless you want to share them.
+
+## Choose your mode
+
+Every folder has its own mode, AI provider override (including a local Ollama server), and optional daily token budget. You can switch modes at any time from **Knowledge Base Settings** (the gear button in the sidebar or Knowledge Home).
+
+![Three Folder Knowledge Base modes: Search Only, Ask Questions, and Auto-Organize](../assets/kb-modes.png)
+
+| Mode | What leaves your Mac | What you get | Best for |
+| --- | --- | --- | --- |
+| **Search Only** | Nothing (100% offline) | Instant SQLite FTS5 full-text search across all formats + on-device Vision OCR for scanned PDFs | Sensitive archives, zero-cost search |
+| **Ask Questions** *(Recommended)* | Only your question and top matching passages | Everything in Search Only + grounded Q&A with clickable PDF page / heading citations + Save as Note | Everyday research and Q&A |
+| **Auto-Organize** | Source text sent under your daily token budget | Everything in Ask Questions + `.mdpress/knowledge/` cards, concepts, topics, tiered graph, health checks, and agent-ready `_index.md` / `SKILL.md` | Long-term libraries and agent workflows |
+
+## Ask with grounded citations
+
+When you ask a question in the assistant panel:
+
+- **Local retrieval comes first.** mdPress searches your local SQLite FTS5 index (and blends in semantic vectors via Reciprocal Rank Fusion when your provider supports `/embeddings`, falling back cleanly to BM25 otherwise).
+- **One-click verification.** Every answer cites numbered passages like `[1][2]`. Click a citation to open the original file—jumping right to the cited page in a PDF or the exact heading in Markdown.
+- **Honest about missing information.** If your files do not cover a question, the assistant states plainly that no matching record was found in the knowledge base instead of guessing or claiming something does not exist.
+- **Save answers without self-citation loops.** Click **Save as Note** to keep a useful answer in `<folder>/Answer Notes/` with relative links back to the cited sources. Saved answers carry `source: ai-answer` in frontmatter: they stay searchable in FTS5, but mdPress never compiles them into source cards or concept evidence.
+
+## Knowledge Home & interactive graph
+
+In **Auto-Organize** mode, **Knowledge Home** organizes your folder into four views:
+
+- **Topics** — Related concepts grouped deterministically into stable topic clusters, with automatic AI topic titles when new themes emerge.
+- **Graph** — An interactive tiered knowledge graph capped at 150 nodes per layer so large folders stay responsive:
+  - Start at **All Topics**, double-click any topic to inspect its concepts and citing documents, and double-click a concept to focus its direct neighborhood.
+  - Semantic relations show their provenance confidence (`EXTRACTED`, `INFERRED`, or dashed amber `AMBIGUOUS`), and clicking any node opens an inspector with direct source citations.
+- **Recent Sources** — Compiled source cards summarizing each document with grounded links back to its pages and sections.
+- **Needs Attention** — Local health checks that surface near-duplicate files (64-bit SimHash), isolated or stale files, failed extractions, and flagged contradictions.
+
+### Optional cross-source concept reconciliation
+
+Enable **Cross-source concept reconciliation** in **Knowledge Base Settings** (or click **Reconcile** on any concept with 2+ sources) to have mdPress compare statements across documents in a single batched pass per concept:
+
+- **Keep history instead of deleting it.** When a clearly dated newer source replaces an older statement, the old claim remains visible and is annotated as `Superseded by <Source> (<Date>)`. A date guardrail ensures undated or older notes never silently overwrite dated facts.
+- **Surface conflicts neutrally.** Genuine disagreements are written directly into the concept page under `## Conflicts` (with both sources, dates, and citation links) and mirrored into **Needs Attention**—without picking a winner for you.
+- **Split homonyms cleanly.** When the same term means two different things across sources (for example, *Transformer* in machine learning vs. power engineering), mdPress records a source-scoped split override so the two concepts stay separate across future merges.
+- **In-app Q&A integration.** Matching reconciled key points, superseded warnings, and conflicts are automatically supplied as context to the in-app assistant alongside raw passages.
+
+## Multi-Mac sync & privacy
+
+mdPress separates machine-local caches from shareable knowledge artifacts:
+
+- **Machine-local (never synced):** SQLite FTS5 index, vector database, local state, and daily token ledger live in `~/Library/Application Support/`.
+- **Shareable (plain Markdown):** `.mdpress/knowledge/` holds deterministic files with no shared mutable manifest, preventing iCloud and Git conflict storms.
+- **Automatic cross-Mac reuse:** When two Macs share a folder over iCloud Drive or Git, the second Mac adopts existing source IDs, skips compiling cards whose content fingerprint already matches, and reuses synced extracted text / OCR results in `text/<source_id>.md`.
+- **Conflict-free corrections:** Hiding a noisy concept, merging synonyms, or splitting homonyms appends to a per-device log (`overrides/<device_id>.jsonl`) and can be undone anytime in **Knowledge Base Settings**.
+- **Privacy by default:** `.git`, `node_modules`, `.venv`, `.env*`, private keys (`*.pem`, `*.key`, `id_rsa`, `id_ed25519`), and files matching `secret`/`password`/`credential` are automatically excluded. Add a `.mdpressignore` file (using standard `.gitignore` syntax) to exclude anything else.
+- **Power-friendly:** On-device Vision OCR runs on AC power by default and pauses cleanly on battery or Low Power Mode.
+
+## Use with Claude Code & AI agents (`mdpress kb`)
+
+Every `.mdpress/knowledge/` directory includes two zero-setup entry files designed for AI coding agents:
+
+- `_index.md` — Starts with a **Start Here** guide followed by core hub concepts, cross-topic bridges, topics, flagged conflicts, and ambiguous relations.
+- `SKILL.md` — Standard agent skill frontmatter (`name` and `description`) plus progressive-disclosure instructions and grounding rules.
+
+On macOS, Linux, or Windows, agents and terminal workflows can query any synced folder directly with the cross-platform `mdpress kb` command (no database drivers or GUI required):
+
+```bash
+# Inspect artifact counts and top tags
+mdpress kb status ./research --json
+
+# Search compiled cards and concepts (add --full to include raw Markdown & extracted text)
+mdpress kb search ./research "scaled dot-product attention" --limit 8 --json
+
+# Read a concept page with dated statements, conflicts, and citations
+mdpress kb concept ./research "Self-Attention" --json
+
+# Find the shortest reasoning path connecting two concepts
+mdpress kb path ./research "Transformer" "KV Cache" --json
+
+# Filter source cards by tag, type, or date range
+mdpress kb sources ./research --tag "Systems" --since 2024-01-01 --json
+```
+
+See the [CLI Commands reference](../reference/cli-commands.md#kb) for every flag. To benchmark retrieval and model quality on your own folders, see [`scripts/eval-kb.py`](https://github.com/yeasy/mdPress/blob/main/scripts/eval-kb.py).

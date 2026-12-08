@@ -340,6 +340,32 @@ mdpress completion fish > ~/.config/fish/completions/mdpress.fish
 mdpress completion powershell >> $PROFILE
 ```
 
+## kb
+
+Query a folder knowledge base (`.mdpress/knowledge/`) compiled by mdPress for Mac in read-only mode on macOS, Linux, or Windows—ideal for Claude Code, terminal scripts, and CI workflows.
+
+```bash
+mdpress kb <subcommand> <folder> [args...]
+```
+
+| Subcommand | Purpose | Key Flags |
+| --- | --- | --- |
+| `kb search <folder> <query>` | BM25 search across compiled cards and concepts | `--limit N`, `--full` (include raw Markdown & `text/`), `--json` |
+| `kb concept <folder> <name>` | Read a concept page with dated statements, conflicts, and citations | `--json` |
+| `kb path <folder> <from> <to>` | Find the shortest semantic path connecting two concepts | `--json` |
+| `kb sources <folder>` | List compiled source cards | `--tag`, `--type`, `--since YYYY-MM-DD`, `--until YYYY-MM-DD`, `--limit N`, `--json` |
+| `kb status <folder>` | Show artifact counts, extraction status, and top tags | `--json` |
+
+```bash
+mdpress kb status ./research --json
+mdpress kb search ./research "scaled dot-product attention" --limit 8 --json
+mdpress kb concept ./research "Self-Attention" --json
+mdpress kb path ./research "Transformer" "KV Cache" --json
+mdpress kb sources ./research --tag "Systems" --since 2024-01-01 --json
+```
+
+See the [Folder Knowledge Base guide](../guide/knowledge-base.md) for the `.mdpress/knowledge/` layout and `_index.md` / `SKILL.md` agent conventions.
+
 ## version
 
 Display mdPress version and build information.

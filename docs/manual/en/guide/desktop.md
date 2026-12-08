@@ -5,7 +5,7 @@ The mdPress desktop app opens Markdown files and book folders on your Mac. You c
 ## Open a manuscript
 
 - For a first look, choose **Create from Sample…** and pick a folder for the editable copy. If you opened the sample with **Try Sample Book**, click its text to bring up **Create Editable Copy…**.
-- For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. You can also drag a folder or a file from Finder onto the app icon or into any window. A drop opens in a new tab, or in the empty tab. A file from a project that is already open opens in that project. Hold ⌥ while dropping to replace the current tab’s document.
+- For your own book, choose **File → Open…** (⌘O) and select the folder containing its chapters and images. The welcome screen also keeps your most recent books, folders, and knowledge bases ready for one-click reopening. You can also drag a folder or a file from Finder onto the app icon or into any window. A drop opens in a new tab, or in the empty tab. A file from a project that is already open opens in that project. Hold ⌥ while dropping to replace the current tab’s document.
 - To start writing in a new project, choose **New Blank Manuscript…** (⌘N).
 - To turn web pages, PDFs, or EPUBs into a manuscript, choose **File → Import as Markdown…**. Enter web addresses, one chapter per line, or choose files or a folder, or drop them on the sheet. If an EPUB, PDF, or HTML page is open, it is already chosen. Several documents become one book in the listed order, which you can change by dragging; a document with several chapters becomes a part. mdPress saves the chapters and images in a new folder and opens it, ready to edit and export. A PDF is rebuilt from its layout, and pages without a text layer, such as scans, are read with text recognition on your Mac. Images, tables, and formulas in a PDF are not converted, so compare the result with the original. See [`mdpress import`](../reference/cli-commands.md#import) for the same import on the command line.
 
@@ -78,3 +78,9 @@ Open **Review Relationships** in the graph to accept or reject proposed relation
 Use **File → Organize Notes…** to check for duplicates or group Markdown notes by topic in batches. Review excerpts before sending them to a model. Choose which groups to draft, retry failed groups individually, and compare drafts with their sources before creating them. Reopen the organizer to continue, or use **History** to undo a completed batch.
 
 To connect OpenRouter in **Settings → AI**, select **Browser Sign-In** and **Continue in Browser…**. Approve the connection, then return to mdPress to choose a model.
+
+## Turn a folder into a Knowledge Base
+
+Open any folder of mixed PDFs, Markdown notes, Word documents, EPUBs, HTML pages, and RTF files and click **Set Up Knowledge Base…** in the sidebar. Choose **Search Only** (100% offline), **Ask Questions** (grounded Q&A with clickable PDF page jumps), or **Auto-Organize** (background source cards, concepts, topics, interactive tiered graph, optional cross-source reconciliation, and agent-ready `.mdpress/knowledge/_index.md` & `SKILL.md`).
+
+See the [Folder Knowledge Base guide](knowledge-base.md) for the complete walkthrough, multi-Mac sync rules, and `mdpress kb` CLI commands.
