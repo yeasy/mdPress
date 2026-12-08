@@ -931,8 +931,9 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    /// Looks for posts the book's SUMMARY.md does not list, leaving out the
-    /// ones the author chose to ignore.
+    /// Compares the book's SUMMARY.md with the posts on disk (new, renamed,
+    /// deleted), leaving out what the author chose to ignore. A failure only
+    /// hides the offer; it never touches the book.
     private func refreshOutlineSync() {
         outlineSyncTask?.cancel()
         // The book is still marked as opening here; the sidebar offers the
@@ -947,12 +948,12 @@ private final class Workspace: ObservableObject {
             let engine = DesktopExport(executable: Self.engineURL)
             var plan = try? await engine.previewOutlineSync(project: root)
             if let all = plan {
-                let kept = all.additions.map(\.file).filter { !ignored.contains($0) }
+                let kept = all.keys.filter { !ignored.contains($0) }
                 if kept.isEmpty { plan = nil }
-                else if kept.count < all.additions.count { plan = try? await engine.previewOutlineSync(project: root, files: kept) }
+                else if kept.count < all.keys.count { plan = try? await engine.previewOutlineSync(project: root, keeping: kept) }
             }
             guard !Task.isCancelled, let self, let folder, self.folder === folder else { return }
-            outlineSync = plan?.additions.isEmpty == false ? plan : nil
+            outlineSync = plan?.isEmpty == false ? plan : nil
         }
     }
 
@@ -970,11 +971,11 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    /// Stops suggesting the posts now offered, for this book.
+    /// Stops suggesting the changes now offered, for this book.
     func ignoreOutlineSync() {
         guard let plan = outlineSync, let folder else { return }
         let key = Self.outlineSyncIgnoredKey(folder.root)
-        let ignored = Set(UserDefaults.standard.stringArray(forKey: key) ?? []).union(plan.additions.map(\.file))
+        let ignored = Set(UserDefaults.standard.stringArray(forKey: key) ?? []).union(plan.keys)
         UserDefaults.standard.set(ignored.sorted(), forKey: key)
         outlineSync = nil
     }

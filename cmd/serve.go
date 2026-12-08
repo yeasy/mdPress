@@ -135,8 +135,10 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	// The config is reloaded on every rebuild, so edits to book.yaml and
 	// SUMMARY.md show up in the preview.
+	// A post deleted or renamed while its SUMMARY.md entry remains leaves
+	// that entry out of the preview rather than stopping it.
 	loadConfig := func(ctx context.Context) (*config.BookConfig, error) {
-		return proj.loadConfig(ctx, req, logger)
+		return proj.loadConfig(config.WithMissingChapters(ctx), req, logger)
 	}
 
 	cfg, err := loadConfig(ctx)

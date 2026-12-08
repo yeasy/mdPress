@@ -166,6 +166,11 @@ func (v *validationRun) checkConfiguredContent(ctx context.Context, cfg *config.
 	if !cfg.IsSingleFileExport() {
 		v.checkOrphanFiles(cfg)
 	}
+	// A book opened despite stale entries still reports each one.
+	for _, missing := range cfg.MissingChapters {
+		v.results = append(v.results, validateResult{OK: false, kind: "missing-chapter", file: cfg.OutlineSourceName(),
+			target: missing.File, Message: fmt.Sprintf("%s lists a chapter whose file is missing: %s", cfg.OutlineSourceName(), missing.File)})
+	}
 	return ctx.Err()
 }
 

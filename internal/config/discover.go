@@ -164,6 +164,9 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			}
 
 			cfg.detectAuxFiles()
+			if allowsMissingChapters(ctx) {
+				cfg.dropMissingChapters()
+			}
 
 			if err := cfg.Validate(); err != nil {
 				return nil, fmt.Errorf("%s config validation failed: %w", summaryName, err)

@@ -194,6 +194,21 @@ struct OutlineSyncPlan: Decodable, Equatable, Sendable {
         let line: Int
         let text: String
     }
+    /// An entry pointed at its post's new name.
+    struct Rename: Decodable, Equatable, Sendable {
+        let file: String
+        let from: String
+        let line: Int
+        let before: String
+        let after: String
+    }
+    /// An entry whose post is gone; the line counts in the old document.
+    struct Removal: Decodable, Equatable, Sendable {
+        let file: String
+        let title: String
+        let line: Int
+        let text: String
+    }
     struct Change: Decodable, Equatable, Sendable {
         let line: Int
         let before: String
@@ -202,13 +217,22 @@ struct OutlineSyncPlan: Decodable, Equatable, Sendable {
     let source: String
     let revision: String
     let additions: [Addition]
+    let renames: [Rename]
+    let removals: [Removal]
     let changes: [Change]
     let digest: String?
+
+    var isEmpty: Bool { additions.isEmpty && renames.isEmpty && removals.isEmpty }
+    /// Keys the author can ignore one by one: a post's file, or the file a
+    /// removed entry listed.
+    var keys: [String] { additions.map(\.file) + renames.map(\.file) + removals.map { Self.removalKey($0.file) } }
+    static func removalKey(_ file: String) -> String { "removed:" + file }
 }
 
 struct OutlineSyncRequest: Encodable {
     var revision: String? = nil
     var files: [String]? = nil
+    var remove: [String]? = nil
     var all: Bool? = nil
     var digest: String? = nil
 }
@@ -408,14 +432,20 @@ final class DesktopExport {
 
     /// Proposes adding the posts missing from the book's SUMMARY.md; with
     /// no files named, every post that looks forgotten.
-    func previewOutlineSync(project: URL, files: [String]? = nil) async throws -> OutlineSyncPlan {
-        let request = files.map { OutlineSyncRequest(files: $0) } ?? OutlineSyncRequest(all: true)
+    func previewOutlineSync(project: URL, keeping keys: [String]? = nil) async throws -> OutlineSyncPlan {
+        var request = OutlineSyncRequest(all: true)
+        if let keys {
+            let removed = keys.filter { $0.hasPrefix(OutlineSyncPlan.removalKey("")) }
+            request = OutlineSyncRequest(files: keys.filter { !removed.contains($0) },
+                                         remove: removed.map { String($0.dropFirst(OutlineSyncPlan.removalKey("").count)) })
+        }
         let plan = try await publishingCommand("preview-sync", project: project, request: request)
         return try JSONDecoder().decode(OutlineSyncPlan.self, from: plan)
     }
 
     func applyOutlineSync(project: URL, plan: OutlineSyncPlan) async throws {
-        let request = OutlineSyncRequest(revision: plan.revision, files: plan.additions.map(\.file), digest: plan.digest)
+        let request = OutlineSyncRequest(revision: plan.revision, files: plan.additions.map(\.file) + plan.renames.map(\.file),
+                                         remove: plan.removals.map(\.file), digest: plan.digest)
         _ = try await publishingCommand("apply-sync", project: project, request: request)
     }
 

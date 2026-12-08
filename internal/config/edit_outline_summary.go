@@ -2,8 +2,11 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -22,12 +25,40 @@ func (d *outlineSource) prepareSummary(cfg *BookConfig) error {
 	lines := strings.SplitAfter(string(d.raw), "\n")
 	nestedGitBook := filepath.Dir(d.Source) != "." && cfg.ReadmeFile != ""
 	entries := outlineChapters(chapters)
-	if len(entries) != len(d.Chapters) {
+	// An entry whose post was deleted or renamed is not in the loaded
+	// chapters; line the others up, then keep every entry so positions
+	// still follow the document.
+	missing := make([]bool, len(entries))
+	anyMissing := false
+	for i, ch := range entries {
+		if _, err := os.Stat(filepath.Join(summaryDir, filepath.FromSlash(ch.File))); errors.Is(err, fs.ErrNotExist) {
+			missing[i], anyMissing = true, true
+		}
+	}
+	present := len(entries)
+	for _, m := range missing {
+		if m {
+			present--
+		}
+	}
+	if present != len(d.Chapters) {
 		return fmt.Errorf("%w: %s contains navigation generated from another source; edit its chapter list directly", ErrOutlineUnsupported, d.Source)
 	}
+	all := make([]OutlineChapter, 0, len(entries))
+	j := 0
 	for i, ch := range entries {
-		target := d.Chapters[i]
-		if ch.Depth != target.Depth || ch.Title != target.Title {
+		if missing[i] {
+			file := ch.File
+			if nestedGitBook {
+				file = filepath.ToSlash(filepath.Join(filepath.Dir(d.Source), ch.File))
+			}
+			all = append(all, OutlineChapter{File: file, Title: ch.Title, Depth: ch.Depth})
+			continue
+		}
+		target := d.Chapters[j]
+		j++
+		// A missing parent's sections move up a level in the loaded book.
+		if ch.Title != target.Title || ch.Depth != target.Depth && !anyMissing {
 			return ErrOutlineConflict
 		}
 		if ch.File != target.File {
@@ -36,12 +67,15 @@ func (d *outlineSource) prepareSummary(cfg *BookConfig) error {
 			}
 			nestedGitBook = true
 		}
+		target.Depth = ch.Depth
+		all = append(all, target)
 	}
+	d.Chapters = all
 	if len(rows) == 0 {
 		return fmt.Errorf("%w: %s contains no chapter entries", ErrOutlineUnsupported, d.Source)
 	}
-	d.summary = &summaryLayout{lines: lines, rows: rows, links: links, entries: entries, dir: summaryDir,
-		nested: nestedGitBook}
+	d.summary = &summaryLayout{lines: lines, rows: rows, links: links, entries: entries, missing: missing,
+		dir: summaryDir, nested: nestedGitBook}
 	d.insert = func(req AddOutlineChapterRequest, anchor, insertion int) ([]byte, error) {
 		offset := rows[0]
 		indent := ""

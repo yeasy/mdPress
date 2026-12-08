@@ -224,11 +224,18 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		cfg, err = config.PreviewFile(proj.Dir, buildReadingFile)
 	} else if file != "" {
 		cfg, err = config.ExportFile(proj.Dir, file)
+	} else if buildReadingPreview {
+		// The desktop reader opens a book even when SUMMARY.md still lists a
+		// post that was deleted or renamed, and offers to sync the outline.
+		cfg, err = proj.loadConfig(config.WithMissingChapters(ctx), req, logger)
 	} else {
 		cfg, err = proj.loadConfig(ctx, req, logger)
 	}
 	if err != nil {
 		return err
+	}
+	for _, missing := range cfg.MissingChapters {
+		logger.Warn("chapter file is missing; leaving it out", slog.String("file", missing.File))
 	}
 
 	// ========== 3. Resolve output formats ==========

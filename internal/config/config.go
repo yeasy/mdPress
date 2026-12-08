@@ -72,6 +72,9 @@ type BookConfig struct {
 	// SummaryFile records the table of contents used to load chapters. It
 	// stays empty when the chapters came from YAML or directory scanning.
 	SummaryFile string `yaml:"-" json:"-"`
+	// MissingChapters lists SUMMARY.md entries whose files are gone, left
+	// out of Chapters when the book was opened WithMissingChapters.
+	MissingChapters []ChapterDef `yaml:"-" json:"-"`
 	// OutlineFile is the source of the active chapter list, empty for directory discovery.
 	OutlineFile string `yaml:"-" json:"-"`
 	mkdocsFile  string

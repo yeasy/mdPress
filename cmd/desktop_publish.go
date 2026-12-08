@@ -43,6 +43,9 @@ type desktopExportReport struct {
 }
 
 func runDesktopPublish(ctx context.Context, directory, operation string, input io.Reader, output io.Writer) error {
+	// The outline tools exist to repair SUMMARY.md, so a stale entry must
+	// not keep them from opening the book.
+	ctx = config.WithMissingChapters(ctx)
 	request := projectRequest{Source: directory, LocalOnly: true}
 	proj, err := openProject(request, slog.Default())
 	if err != nil {
