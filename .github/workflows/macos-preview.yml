@@ -105,7 +105,9 @@ jobs:
             --output "$verified/Sample.pdf" --verbose --no-plugins 2>&1 | grep -iE 'webkit|bookmark|metadata|error|warn' || true
           head -c 5 "$verified/Sample.pdf" | grep -q '%PDF-' || { echo "::error::Sample.pdf is not a PDF"; exit 1; }
           grep -aq '/Outlines' "$verified/Sample.pdf" || { echo "::error::Sample.pdf has no bookmarks"; exit 1; }
-          grep -aq '/Subtype */Link' "$verified/Sample.pdf" || { echo "::error::Sample.pdf has no links"; exit 1; }
+          # PDFKit may break a dictionary between a key and its value.
+          LC_ALL=C tr '\r\n' '  ' < "$verified/Sample.pdf" | grep -aq '/Subtype */Link' ||
+            { echo "::error::Sample.pdf has no links"; exit 1; }
           python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
 
       - name: Upload the WebKit PDF for diagnosis
