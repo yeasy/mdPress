@@ -672,6 +672,21 @@ function createPassageEditor(parent, markdownSource, { caret, select, label, com
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),
+    // Whether an arrow key would leave the passage: the caret is at its
+    // start or end, or on its first or last line. Up and Down give the
+    // caret's distance from the left, to keep it in the next block.
+    atEdge: key => {
+      const range = view.state.selection.main;
+      if (!range.empty) return null;
+      const end = view.state.doc.length;
+      if (key === "ArrowLeft") return range.head === 0 ? {} : null;
+      if (key === "ArrowRight") return range.head === end ? {} : null;
+      const here = view.coordsAtPos(range.head);
+      const edge = view.coordsAtPos(key === "ArrowUp" ? 0 : end);
+      if (!here || !edge) return null;
+      const onEdge = key === "ArrowUp" ? here.top <= edge.top + 1 : here.bottom >= edge.bottom - 1;
+      return onEdge ? { x: here.left } : null;
+    },
     // Shows the text as read, with every mark folded, until the saved page
     // replaces it; putting the old rendering back would show the old words.
     settle: () => {

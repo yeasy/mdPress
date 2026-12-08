@@ -254,6 +254,8 @@ enum ReaderInlineEditBridge {
                 return true;
             }
 
+            const arrows = { ArrowLeft: false, ArrowUp: false, ArrowRight: true, ArrowDown: true };
+
             window.__mdpressConfigureInline = value => { settings = value; };
             // mdPress loads Mermaid into this page itself before a diagram opens.
             window.__mdpressLoadMermaid = () => Promise.resolve();
@@ -386,7 +388,16 @@ enum ReaderInlineEditBridge {
                     else if (event.key === "Tab" && !event.shiftKey && !tools.hidden) {
                         (field.needsReview ? field.reload : field.done).focus({ preventScroll: true });
                     }
-                    else return false;
+                    // An arrow key past the start or end of the passage moves
+                    // on to the block before or after it, as in an editor.
+                    else if (!(event.key in arrows) || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
+                             field.needsReview) return false;
+                    else {
+                        const edge = field.atEdge?.(event.key);
+                        const forward = arrows[event.key];
+                        if (!edge || !window.__mdpressEditAdjacent?.(forward ? field.covered.at(-1) ?? block : block,
+                                                                     forward, edge.x)) return false;
+                    }
                     event.preventDefault();
                     event.stopPropagation();
                     return true;
@@ -400,6 +411,7 @@ enum ReaderInlineEditBridge {
                     field.value = live.value;
                     field.liveComposing = live.composing;
                     field.settle = live.settle;
+                    field.atEdge = live.atEdge;
                     field.destroy = live.destroy;
                 } else {
                     const text = document.createElement("textarea");
@@ -420,6 +432,13 @@ enum ReaderInlineEditBridge {
                     wrapper.append(text);
                     field.text = text;
                     field.value = () => text.value;
+                    field.atEdge = key => {
+                        const { selectionStart: start, selectionEnd: end, value } = text;
+                        if (start !== end) return null;
+                        const edge = key === "ArrowLeft" ? start === 0 : key === "ArrowRight" ? start === value.length
+                            : key === "ArrowUp" ? !value.slice(0, start).includes("\n") : !value.slice(start).includes("\n");
+                        return edge ? {} : null;
+                    };
                 }
                 field.covered = span ? spanned(block, span.last) : [];
                 for (const element of field.covered) element.classList.add("mdpress-inline-hidden");
@@ -488,8 +507,18 @@ enum ReaderInlineEditBridge {
                 field.tools.remove();
                 // A saved change keeps its words on screen until the page is
                 // rendered again; the old rendering would flash the old text.
-                if (saved && field.settle && field.value() !== field.original) {
+                if (saved && field.settle && field.value() !== field.original && field.value().trim()) {
                     field.settle();
+                } else if (saved && field.value() !== field.original) {
+                    // A passage saved empty leaves no blank line behind, nor
+                    // a bullet or quote with nothing in it.
+                    field.destroy?.();
+                    field.wrapper.replaceWith(field.rendered);
+                    let gone = field.block;
+                    while (gone.parentElement?.matches("li, blockquote") && gone.parentElement.children.length === 1) {
+                        gone = gone.parentElement;
+                    }
+                    gone.classList.add("mdpress-inline-hidden");
                 } else {
                     field.destroy?.();
                     field.wrapper.replaceWith(field.rendered);

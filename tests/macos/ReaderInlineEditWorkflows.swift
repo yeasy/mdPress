@@ -514,9 +514,58 @@ struct ReaderInlineEditWorkflows {
         for _ in 0..<40 where inlineMessages.requests.count == wholeRequests { try await Task.sleep(for: .milliseconds(25)) }
         require(inlineMessages.requests.count == wholeRequests + 1 && inlineMessages.markers.last == "\(revisionMark):130:8",
                 "deleting a paragraph selected whole edits that paragraph: \(inlineMessages.markers)")
-        _ = try await view.callAsyncJavaScript("window.__mdpressInlineUpdate(token, '', false, true)",
-                                               arguments: ["token": inlineMessages.requests.last!], in: nil,
-                                               contentWorld: ReaderPositionBridge.world)
+
+        // An arrow key past either end of a passage moves editing on to the
+        // block before or after it; inside the passage it moves the caret.
+        func arrow(_ key: String, caret: Int) async throws -> String? {
+            var count = inlineMessages.requests.count
+            _ = try await view.callAsyncJavaScript(#"""
+                window.__mdpressInlineUpdate(token, "", false, true);
+                return window.__mdpressEditAdjacent(document.querySelector("#span-fixture li span"), true);
+                """#, arguments: ["token": inlineMessages.requests.last!], in: nil, contentWorld: ReaderPositionBridge.world)
+            for _ in 0..<40 where inlineMessages.requests.count == count { try await Task.sleep(for: .milliseconds(25)) }
+            require(inlineMessages.requests.count == count + 1 && inlineMessages.markers.last == "\(revisionMark):130:8",
+                    "move editing on to the next block: \(inlineMessages.markers)")
+            let token = inlineMessages.requests.last!
+            count += 1
+            let moved = try await view.callAsyncJavaScript(#"""
+                if (!window.__mdpressOpenInline(token, "第二段文字。", caret)) return "not opened";
+                document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+                    { key, code: key, bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 50));
+                return "opened";
+                """#, arguments: ["token": token, "caret": caret, "key": key], in: nil, contentWorld: ReaderPositionBridge.world)
+            require(moved as? String == "opened", "open the passage for \(key): \(String(describing: moved))")
+            guard inlineMessages.switches.last == token else { return nil }
+            _ = try await view.callAsyncJavaScript(#"""
+                window.__mdpressInlineUpdate(token, "", false, true);
+                window.__mdpressInlineSwitched(token, true);
+                """#, arguments: ["token": token], in: nil, contentWorld: ReaderPositionBridge.world)
+            for _ in 0..<40 where inlineMessages.requests.count == count { try await Task.sleep(for: .milliseconds(25)) }
+            return inlineMessages.requests.count == count + 1 ? inlineMessages.markers.last : "no request"
+        }
+        let left = try await arrow("ArrowLeft", caret: 0)
+        require(left == "\(revisionMark):120:5", "Left at the start edits the block before: \(String(describing: left))")
+        let inside = try await arrow("ArrowLeft", caret: 3)
+        require(inside == nil, "Left inside the passage stays in it")
+        let right = try await arrow("ArrowRight", caret: 6)
+        require(right == "\(revisionMark):140:4", "Right at the end edits the block after: \(String(describing: right))")
+        let down = try await arrow("ArrowDown", caret: 2)
+        require(down == "\(revisionMark):140:4", "Down on the last line edits the block after: \(String(describing: down))")
+        // A passage saved empty leaves no blank line behind.
+        let emptied = try await view.callAsyncJavaScript(#"""
+            if (!window.__mdpressOpenInline(token, "后文。", 3)) return "not opened";
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+                { key: "a", code: "KeyA", metaKey: true, bubbles: true, cancelable: true }));
+            document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+                { key: "Backspace", code: "Backspace", keyCode: 8, bubbles: true, cancelable: true }));
+            await new Promise(resolve => setTimeout(resolve, 50));
+            if (window.__mdpressInlineSnapshot()?.value !== "") return "not emptied";
+            window.__mdpressInlineUpdate(token, "", false, true, false, false, false, true);
+            const block = document.querySelectorAll("#span-fixture p")[2];
+            return block.getClientRects().length === 0 ? "OK" : "empty passage still shown";
+            """#, arguments: ["token": inlineMessages.requests.last!], in: nil, contentWorld: ReaderPositionBridge.world)
+        require(emptied as? String == "OK", "a passage saved empty: \(String(describing: emptied))")
 
         // A click anywhere on a Mermaid diagram edits its fence in place, and
         // the diagram is drawn again below the code as it changes.
@@ -576,12 +625,17 @@ struct ReaderInlineEditWorkflows {
         private(set) var lastValue: String?
         private(set) var requests: [String] = []
         private(set) var markers: [String] = []
+        private(set) var switches: [String] = []
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let data = message.body as? [String: Any] else { return }
             if let request = data["inlineRequest"] as? [String: Any], let token = request["token"] as? String {
                 requests.append(token)
                 markers.append(request["marker"] as? String ?? "")
+            }
+            if let event = data["inlineEvent"] as? [String: Any], event["action"] as? String == "switch",
+               let token = event["token"] as? String {
+                switches.append(token)
             }
             guard let event = data["inlineEvent"] as? [String: Any],
                   event["action"] as? String == "done", let token = event["token"] as? String else { return }

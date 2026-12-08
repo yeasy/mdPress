@@ -351,6 +351,46 @@ enum ReaderPositionBridge {
                 event.stopImmediatePropagation();
             }
 
+            // Moves editing on from a passage to the block before or after
+            // it, the caret at its end or start, or for Up and Down as near
+            // as its lines allow to where the caret was across the page.
+            window.__mdpressEditAdjacent = (from, forward, x) => {
+                const article = from?.closest("#main-content");
+                if (!article) return false;
+                const blocks = Array.from(article.querySelectorAll("[data-mdpress-inline]")).filter(block =>
+                    !block.contains(from) && !from.contains(block) && !block.closest(".mdpress-inline-edit") &&
+                    block.getClientRects().length &&
+                    !!(from.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) === forward);
+                if (!forward) blocks.reverse();
+                for (const block of blocks) {
+                    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+                        acceptNode: node => !node.data.trim() || node.parentElement.closest(".header-anchor, [aria-hidden='true']")
+                            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+                    });
+                    const texts = [];
+                    for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push(node);
+                    if (!texts.length) continue;
+                    let node = forward ? texts[0] : texts.at(-1);
+                    let offset = forward ? 0 : node.length;
+                    block.scrollIntoView({ block: "nearest" });
+                    if (x !== undefined) {
+                        const lines = document.createRange();
+                        lines.selectNodeContents(block);
+                        const rects = Array.from(lines.getClientRects()).filter(rect => rect.width > 0);
+                        const line = forward ? rects[0] : rects.at(-1);
+                        const caret = line && document.caretRangeFromPoint(x, line.top + line.height / 2);
+                        if (caret && texts.includes(caret.startContainer)) {
+                            node = caret.startContainer;
+                            offset = caret.startOffset;
+                        }
+                    }
+                    const request = editAt(node.parentElement.closest(editBlocks) ?? block, node, offset);
+                    if (!request) continue;
+                    return !!window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position);
+                }
+                return false;
+            };
+
             function scheduleReport() {
                 if (session && timer === undefined) timer = setTimeout(report, 200);
             }
