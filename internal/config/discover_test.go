@@ -318,6 +318,9 @@ func TestDiscoverLeavesWorkingNotesOutOfImplicitPublication(t *testing.T) {
 		"Reading Notes 2/saved.md":               "# Working note\n",
 		"Organized Notes/.mdpress-organized":     "",
 		"Organized Notes/grouped.md":             "# Organized note\n",
+		".book_state.md":                         "# Writing status\n",
+		"._existing.md":                          "",
+		"_draft.md":                              "# Draft\n",
 	})
 	discovered, err := Discover(context.Background(), dir)
 	if err != nil {

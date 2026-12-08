@@ -322,6 +322,14 @@ func sampleChapterText(dir string, chapters []ChapterDef) string {
 }
 
 // findMarkdownFiles recursively finds Markdown files.
+// isSideFileName reports whether a Markdown file is kept beside the chapters
+// rather than being one: a name starting with "." is hidden (including the
+// "._" files macOS leaves on other disks), and one starting with "_" is by
+// convention a draft, partial or tool file, such as _book_state.md.
+func isSideFileName(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+
 func findMarkdownFiles(dir string) ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -343,7 +351,7 @@ func findMarkdownFiles(dir string) ([]string, error) {
 		}
 
 		// Collect only .md files.
-		if strings.ToLower(filepath.Ext(path)) == ".md" {
+		if strings.ToLower(filepath.Ext(path)) == ".md" && !isSideFileName(filepath.Base(path)) {
 			// WalkDir does not follow symlinks, so a dangling one still looks
 			// like a Markdown file here. Listing it as a chapter would make
 			// the build fail on a file that was never readable.

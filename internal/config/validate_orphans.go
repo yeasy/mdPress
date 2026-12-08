@@ -131,6 +131,9 @@ func UnlistedMarkdownFiles(cfg *BookConfig) ([]string, error) {
 		if !d.Type().IsRegular() || !isChapterMarkdown(path) {
 			return nil
 		}
+		if isSideFileName(filepath.Base(path)) {
+			return nil
+		}
 
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
