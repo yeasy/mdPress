@@ -68,7 +68,11 @@ type webKitReport struct {
 	Pages     map[string]int `json:"pages"`
 	PageCount int            `json:"pageCount"`
 	Links     int            `json:"links"`
-	Warnings  []string       `json:"warnings"`
+	// Markers is how many of the marked headings, anchors and links were
+	// found in the print; Marked is how many anchors were marked.
+	Markers  int      `json:"markers"`
+	Marked   int      `json:"marked"`
+	Warnings []string `json:"warnings"`
 	// Outline lists the headings as [title, level, page, x, y].
 	Outline [][]any `json:"outline"`
 }
@@ -153,7 +157,8 @@ func (g *Generator) generateWithWebKit(ctx context.Context, src documentSource, 
 		}
 		lastPages = report.Pages
 		printed = append(printed, pass{data, report})
-		slog.Debug("Printed the PDF in WebKit", slog.Int("pages", report.PageCount), slog.Int("links", report.Links))
+		slog.Debug("Printed the PDF in WebKit", slog.Int("pages", report.PageCount), slog.Int("links", report.Links),
+			slog.Int("markers", report.Markers), slog.Int("anchors", report.Marked), slog.Int("bookmarks", len(report.Outline)))
 		return data, nil
 	}
 

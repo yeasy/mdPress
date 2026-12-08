@@ -102,11 +102,19 @@ jobs:
           grep -q 'class="mermaid-diagram"><svg' "$verified/Diagram/index.html"
           # It also prints the book to PDF, with links and bookmarks, without Chrome.
           MDPRESS_CHROME_PATH=/nonexistent MDPRESS_DISABLE_CACHE=1 "$engine" build "$verified/Sample Book" --format pdf \
-            --output "$verified/Sample.pdf" --quiet --no-plugins
-          head -c 5 "$verified/Sample.pdf" | grep -q '%PDF-'
-          grep -aq '/Outlines' "$verified/Sample.pdf"
-          grep -aq '/Subtype /Link' "$verified/Sample.pdf"
+            --output "$verified/Sample.pdf" --verbose --no-plugins 2>&1 | grep -iE 'webkit|bookmark|metadata|error|warn' || true
+          head -c 5 "$verified/Sample.pdf" | grep -q '%PDF-' || { echo "::error::Sample.pdf is not a PDF"; exit 1; }
+          grep -aq '/Outlines' "$verified/Sample.pdf" || { echo "::error::Sample.pdf has no bookmarks"; exit 1; }
+          grep -aq '/Subtype */Link' "$verified/Sample.pdf" || { echo "::error::Sample.pdf has no links"; exit 1; }
           python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
+
+      - name: Upload the WebKit PDF for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webkit-sample-pdf-${{ github.run_id }}
+          path: ${{ runner.temp }}/mdpress-verified/Sample.pdf
+          if-no-files-found: ignore
 
       - name: Upload the preview ZIP and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

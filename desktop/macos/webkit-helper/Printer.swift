@@ -106,6 +106,7 @@ struct BookPrinter {
         }
         let report: [String: Any] = [
             "pages": pages, "pageCount": document.pageCount, "links": links, "warnings": warnings,
+            "markers": places.count, "marked": (plan["anchors"] as? [Any])?.count ?? 0,
             "outline": job.outline ? outline(plan: plan, places: places, offset: offset) : [],
         ]
         let data = try JSONSerialization.data(withJSONObject: report)
