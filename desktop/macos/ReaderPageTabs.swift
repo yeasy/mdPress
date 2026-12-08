@@ -330,17 +330,23 @@ struct ReaderPageTabBar: View {
         .animation(.easeOut(duration: 0.12), value: hovered)
         // The double click must not hold back the single click that switches tabs.
         .simultaneousGesture(TapGesture(count: 2).onEnded { tabs.keep(page.id) })
-        .onTapGesture {
-            guard !active else { return }
-            if page.id == tabs.activeID { graph?.leave() } else { open(page) }
-        }
+        .onTapGesture { select(page) }
         .onDrag { NSItemProvider(object: page.id as NSString) }
         .onDrop(of: [.plainText], delegate: TabDrop(tabs: tabs, target: page.id))
         .help(page.source ?? page.title)
         .contextMenu { menu(for: page) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        // Pressing the tab opens it; the close button inside it is a named action.
+        .accessibilityAction { select(page) }
         .accessibilityAction(named: words("Close", "关闭")) { close(page) }
+    }
+
+    /// Shows a document's tab: the one under the Graph is shown again by
+    /// leaving the Graph, any other is opened.
+    private func select(_ page: ReaderPage) {
+        guard page.id != tabs.activeID || graph?.isActive == true else { return }
+        if page.id == tabs.activeID { graph?.leave() } else { open(page) }
     }
 
     private func graphTab(_ graph: GraphTab) -> some View {
@@ -392,6 +398,7 @@ struct ReaderPageTabBar: View {
         .contextMenu { Button(words("Close Graph", "关闭图谱"), action: graph.close) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { if !active { graph.select() } }
         .accessibilityAction(named: words("Close", "关闭"), graph.close)
     }
 
