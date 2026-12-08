@@ -180,6 +180,18 @@ struct ReaderPageTabBar: View {
     var newFile: (() -> Void)? = nil
     /// Closes the last tab, leaving the book open beside an empty page.
     var closeLast: (() -> Void)? = nil
+    /// The Graph's tab, after the documents', once the Graph is open.
+    var graph: GraphTab? = nil
+
+    struct GraphTab {
+        let isActive: Bool
+        let select: () -> Void
+        /// Shows the document again, keeping the Graph's tab.
+        let leave: () -> Void
+        let close: () -> Void
+    }
+
+    private static let graphID = "\u{0}graph"
     @AppStorage(ReaderPageTabs.previewPreference) private var opensPreviewTabs = true
     @State private var hovered: String?
     @State private var hoveredClose: String?
@@ -199,7 +211,7 @@ struct ReaderPageTabBar: View {
     }
 
     var body: some View {
-        if !tabs.pages.isEmpty { bar }
+        if !tabs.pages.isEmpty || graph != nil { bar }
     }
 
     private var bar: some View {
@@ -211,6 +223,11 @@ struct ReaderPageTabBar: View {
                             if index > 0 { separator(between: tabs.pages[index - 1].id, and: page.id) }
                             tab(page)
                                 .id(page.id)
+                        }
+                        if let graph {
+                            if let last = tabs.pages.last { separator(between: last.id, and: Self.graphID) }
+                            graphTab(graph)
+                                .id(Self.graphID)
                         }
                         emptySpace
                     }
@@ -262,7 +279,7 @@ struct ReaderPageTabBar: View {
     }
 
     private func tab(_ page: ReaderPage) -> some View {
-        let active = page.id == tabs.activeID
+        let active = page.id == tabs.activeID && graph?.isActive != true
         let showsClose = (tabs.pages.count > 1 || closeLast != nil) && (active || hovered == page.id)
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return HStack(spacing: 4) {
@@ -313,7 +330,10 @@ struct ReaderPageTabBar: View {
         .animation(.easeOut(duration: 0.12), value: hovered)
         // The double click must not hold back the single click that switches tabs.
         .simultaneousGesture(TapGesture(count: 2).onEnded { tabs.keep(page.id) })
-        .onTapGesture { if !active { open(page) } }
+        .onTapGesture {
+            guard !active else { return }
+            if page.id == tabs.activeID { graph?.leave() } else { open(page) }
+        }
         .onDrag { NSItemProvider(object: page.id as NSString) }
         .onDrop(of: [.plainText], delegate: TabDrop(tabs: tabs, target: page.id))
         .help(page.source ?? page.title)
@@ -321,6 +341,58 @@ struct ReaderPageTabBar: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: words("Close", "关闭")) { close(page) }
+    }
+
+    private func graphTab(_ graph: GraphTab) -> some View {
+        let active = graph.isActive
+        let id = Self.graphID
+        let title = words("Graph", "图谱")
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(spacing: 4) {
+            Label(title, systemImage: "point.3.connected.trianglepath.dotted")
+                .labelStyle(.titleAndIcon)
+                .font(.callout.weight(active ? .medium : .regular))
+                .foregroundStyle(active ? .primary : .secondary)
+                .lineLimit(1)
+            Button(action: graph.close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .frame(width: 16, height: 16)
+                    .background(Circle().fill(Color.primary.opacity(hoveredClose == id ? 0.1 : 0)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .opacity(active || hovered == id ? 1 : 0)
+            .onHover { inside in
+                if inside { hoveredClose = id } else if hoveredClose == id { hoveredClose = nil }
+            }
+            .help(words("Close Graph (Esc)", "关闭图谱（Esc）"))
+            .accessibilityLabel(words("Close Graph", "关闭图谱"))
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
+        .frame(height: Self.tabHeight)
+        .background {
+            if active {
+                shape.fill(colorScheme == .dark ? Color.white.opacity(0.11) : Color(nsColor: .controlBackgroundColor))
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 1.5, y: 0.5)
+                    .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.08), lineWidth: 0.5))
+            } else if hovered == id {
+                shape.fill(Color.primary.opacity(0.06))
+            }
+        }
+        .contentShape(shape)
+        .onHover { inside in
+            if inside { hovered = id } else if hovered == id { hovered = nil }
+        }
+        .animation(.easeOut(duration: 0.12), value: hovered)
+        .onTapGesture { if !active { graph.select() } }
+        .help(words("The project’s key terms and how they relate", "项目的关键术语及其关系"))
+        .contextMenu { Button(words("Close Graph", "关闭图谱"), action: graph.close) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: words("Close", "关闭"), graph.close)
     }
 
     /// Closes a tab. The last one leaves the book open, as an editor leaves

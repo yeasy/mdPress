@@ -53,6 +53,7 @@ struct KnowledgeMapView: View {
         @Published var configurationProblem: String?
         @Published var showsAISettings = false
         @Published var merge: BookKnowledgeMap.Concept?
+        @Published var showsAbout = false
         var reviewTarget: KnowledgeRelationship.Key?
     }
 
@@ -61,47 +62,36 @@ struct KnowledgeMapView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderAccent.preference) private var accent: ReaderAccent = .book
 
+    private static let about = words(
+        "The project’s key terms and how they relate, from its glossary, definitions and links. A term’s colour is the topic it is filed under; the larger and deeper it is, the more often the text names it. Select a term to read its definition and see where it appears.",
+        "项目的关键术语及其关系，取自术语表、正文中的定义和链接。颜色表示术语所属的主题，节点越大越深，正文提到它越多。点选术语可查看释义和出处。")
+
+    /// What the AI pass reported, or that the map is partial, on one line.
+    @ViewBuilder
+    private var status: some View {
+        if let problem = presentation.configurationProblem {
+            Text(problem).font(.caption).foregroundStyle(.red).lineLimit(1).help(problem)
+            Button(words("Open AI Settings…", "前往 AI 设置…")) { presentation.showsAISettings = true }
+                .buttonStyle(.link).font(.caption)
+        } else if let error = semanticAnalysis.problem {
+            Text(error).font(.caption).foregroundStyle(.red).lineLimit(1).help(error)
+        } else if let result = semanticAnalysis.result {
+            let text = result.suggestionCount == 0
+                ? words("No supported relationships were found.", "未找到有原文支持的关系。")
+                : "\(result.provider) · \(result.model)"
+            Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(text)
+        }
+        if case .ready(let map) = state, map.isPartial {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(.secondary)
+                .help(words("Some files or passages were omitted for size", "部分文件或段落因大小限制未纳入图谱"))
+                .accessibilityLabel(words("Some files or passages were omitted for size", "部分文件或段落因大小限制未纳入图谱"))
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(words("Project Graph", "项目图谱"))
-                        .font(.title2.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(bookTitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .help(bookTitle)
-                    Text(words("The project’s key terms and how they relate, from its glossary, definitions and links. Select a term to read its definition and see where it appears.",
-                               "项目的关键术语及其关系，取自术语表、正文中的定义和链接。点选术语可查看释义和出处。"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let problem = presentation.configurationProblem {
-                        Text(problem).font(.callout).foregroundStyle(.red)
-                        Button(words("Open AI Settings…", "前往 AI 设置…")) { presentation.showsAISettings = true }
-                    } else if let error = semanticAnalysis.problem {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .lineLimit(2)
-                    } else if let result = semanticAnalysis.result {
-                        Text(result.suggestionCount == 0
-                            ? words("No supported relationships were found.", "未找到有原文支持的关系。")
-                            : "\(result.provider) · \(result.model)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    if case .ready(let map) = state, map.isPartial {
-                        Text(words("Some files or passages were omitted for size", "部分文件或段落因大小限制未纳入图谱"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
+            HStack(spacing: 12) {
                 let modes = availableModes
                 if modes.count > 1 {
                     Picker(words("View", "视图"), selection: Binding(get: { shownMode }, set: { mode = $0 })) {
@@ -127,6 +117,8 @@ struct KnowledgeMapView: View {
                                   "以关系图或按章节显示概念，或阅读知识页")
                           : words("Show concepts as a graph, or against the chapters", "以关系图显示概念，或按章节列出"))
                 }
+                status
+                Spacer(minLength: 8)
                 if let review, !review.entries.isEmpty {
                     let count = review.entries.count { $0.status == .suggested || $0.status == .needsReview }
                     Button {
@@ -146,14 +138,28 @@ struct KnowledgeMapView: View {
                         .accessibilityLabel(words("Refresh graph and recheck evidence", "刷新图谱并复核原文依据"))
                         .disabled(semanticAnalysis.isRunning)
                 }
+                Button { presentation.showsAbout.toggle() } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.borderless)
+                    .help(Self.about)
+                    .accessibilityLabel(words("About the Graph", "关于图谱"))
+                    .popover(isPresented: $presentation.showsAbout, arrowEdge: .bottom) {
+                        Text(Self.about)
+                            .font(.callout)
+                            .frame(width: 300, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(14)
+                    }
                 if let close {
+                    // The Graph's tab closes it; Esc does too.
                     Button(words("Close Graph", "关闭图谱"), action: close)
                         .keyboardShortcut(.cancelAction)
-                        .help(words("Return to the document (Esc)", "返回文稿（Esc）"))
+                        .frame(width: 0, height: 0)
+                        .opacity(0)
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
             Divider()
             ZStack {
                 content

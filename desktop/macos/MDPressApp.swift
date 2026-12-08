@@ -456,6 +456,8 @@ private final class Workspace: ObservableObject {
     @Published private(set) var bookmarkFeedback: BookmarkFeedback?
     @Published private(set) var hasOpenedKnowledgeMap = false
     @Published private(set) var showsKnowledgeMap = false
+    /// Whether the Graph has a tab beside the documents, shown or not.
+    @Published private(set) var hasGraphTab = false
     /// A knowledge page for the Graph to open, as a chapter's questions from beside the reader.
     @Published var requestedKnowledgePage: KnowledgePageID?
     @Published private(set) var knowledgeMapState: KnowledgeMapState = .loading
@@ -1849,10 +1851,12 @@ private final class Workspace: ObservableObject {
         jump(to: bookmark.position, failure: words("Couldn’t find the bookmarked chapter.", "找不到该书签所在的章节。"))
     }
 
+    /// Opens the Graph in its tab, or closes it, tab and all, when it shows.
     func showKnowledgeMap() {
         if showsKnowledgeMap {
             NSApp.keyWindow?.makeFirstResponder(nil)
             showsKnowledgeMap = false
+            hasGraphTab = false
             return
         }
         guard canShowKnowledgeMap else { return }
@@ -1865,9 +1869,22 @@ private final class Workspace: ObservableObject {
             if knowledgeMapTask == nil { retryKnowledgeMap() }
             NSApp.keyWindow?.makeFirstResponder(nil)
             hasOpenedKnowledgeMap = true
+            hasGraphTab = true
             showsKnowledgeMap = true
             if let preview { Task { await readKnowledgePages(for: preview) } }
         }
+    }
+
+    /// Shows the document under the Graph and keeps the Graph's tab.
+    func leaveKnowledgeMap() {
+        guard showsKnowledgeMap else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        showsKnowledgeMap = false
+    }
+
+    /// Closes the Graph's tab, and the Graph when it shows.
+    func closeGraphTab() {
+        if showsKnowledgeMap { showKnowledgeMap() } else { hasGraphTab = false }
     }
 
     func retryKnowledgeMap() {
@@ -3060,6 +3077,7 @@ private final class Workspace: ObservableObject {
         projectSidebarState = FolderProjectView.SidebarState()
         hasOpenedKnowledgeMap = false
         showsKnowledgeMap = false
+        hasGraphTab = false
         returnsToGraph = false
         suggestedChecks = []
         showsFileDocument = false
@@ -4295,7 +4313,7 @@ private struct WorkspaceView: View {
             if workspace.manuscript != nil, workspace.untitledMarkdown == nil, !workspace.isUsingSample {
                 ReaderPageTabBar(tabs: workspace.pageTabs, open: workspace.openPage,
                                  newFile: { workspace.openDraftInTab?() },
-                                 closeLast: closeLastPage)
+                                 closeLast: closeLastPage, graph: graphTab)
                 // An open Markdown file puts its editor controls on the path
                 // bar, so the path bar is drawn there instead.
                 if !embedsPathBar, let pathBar { pathBar }
@@ -4525,6 +4543,14 @@ private struct WorkspaceView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var graphTab: ReaderPageTabBar.GraphTab? {
+        guard workspace.hasGraphTab else { return nil }
+        let workspace = self.workspace
+        return .init(isActive: workspace.showsKnowledgeMap,
+                     select: { if !workspace.showsKnowledgeMap { workspace.showKnowledgeMap() } },
+                     leave: workspace.leaveKnowledgeMap, close: workspace.closeGraphTab)
     }
 
     private var projectHome: some View {
