@@ -254,8 +254,17 @@ final class KnowledgeBaseController: ObservableObject {
         showsAssistant.toggle()
     }
 
+    /// Opens the knowledge home in a tab of its own; set by the app, which
+    /// falls back to showing it in place when there is no window to add a tab to.
+    var openHomeInTab: (() -> Void)?
+
     func toggleKnowledgeHome() {
         guard isEnabled else { return }
+        if let openHomeInTab {
+            refreshMergedSnapshot()
+            openHomeInTab()
+            return
+        }
         showsKnowledgeHome.toggle()
         if showsKnowledgeHome {
             refreshMergedSnapshot()

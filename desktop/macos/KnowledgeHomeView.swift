@@ -71,7 +71,38 @@ struct KnowledgeHomeView: View {
         .background(Color(nsColor: .textBackgroundColor))
     }
 
+    // The sections get a row of their own: beside the title, a segmented
+    // control that doesn't fit draws over it instead of shrinking.
     private var headerBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            titleRow
+            if selectedConcept == nil {
+                HStack(spacing: 12) {
+                    Picker("", selection: $tab) {
+                        ForEach(SectionTab.allCases) { item in
+                            Text(tabLabel(item)).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+
+                    Spacer(minLength: 0)
+
+                    if tab != .attention {
+                        TextField(words("Filter…", "筛选…"), text: $searchFilter)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 180)
+                            .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var titleRow: some View {
         HStack(spacing: 12) {
             if selectedConcept != nil {
                 Button {
@@ -83,27 +114,10 @@ struct KnowledgeHomeView: View {
             } else {
                 Text(words("Knowledge Base", "知识首页"))
                     .font(.headline)
-            }
-
-            if selectedConcept == nil {
-                Picker("", selection: $tab) {
-                    ForEach(SectionTab.allCases) { item in
-                        Text(tabLabel(item)).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 420)
+                    .lineLimit(1)
             }
 
             Spacer()
-
-            if selectedConcept == nil && tab != .attention {
-                TextField(words("Filter…", "筛选…"), text: $searchFilter)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 180)
-                    .controlSize(.small)
-            }
 
             if controller.record?.mode == .autoOrganize {
                 Button {
@@ -132,8 +146,6 @@ struct KnowledgeHomeView: View {
             .buttonStyle(.borderless)
             .help(words("Close Knowledge Home", "关闭知识首页"))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
     }
 
     private func tabLabel(_ item: SectionTab) -> String {

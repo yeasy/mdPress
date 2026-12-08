@@ -240,7 +240,9 @@ private final class Workspace: ObservableObject {
         return standalone?.url ?? epub?.source ?? manuscript
     }
 
-    var isEmpty: Bool { untitledMarkdown == nil && documentIdentity == nil && activity == nil && canChooseBook }
+    var isEmpty: Bool {
+        untitledMarkdown == nil && documentIdentity == nil && activity == nil && canChooseBook && !showsKnowledgeTab
+    }
 
     struct ProjectTab: Codable {
         let root: URL
@@ -360,6 +362,10 @@ private final class Workspace: ObservableObject {
     }
 
     var windowTitle: String? {
+        if showsKnowledgeTab {
+            let name = knowledgeOwner?.folder?.root.lastPathComponent
+            return words("Knowledge", "知识首页") + (name.map { " · " + $0 } ?? "")
+        }
         if untitledMarkdown != nil { return UntitledMarkdown.title }
         if let standalone { return standalone.title }
         if let epub { return epub.title }
@@ -728,6 +734,23 @@ private final class Workspace: ObservableObject {
 
     /// Opens an untitled draft in a new tab; set by the app delegate.
     var openDraftInTab: (() -> Void)?
+
+    /// Whether this tab shows another tab's knowledge home. It borrows that
+    /// tab's knowledge base rather than opening the folder again, which would
+    /// start a second compiler on the same files.
+    @Published private(set) var showsKnowledgeTab = false
+    private(set) weak var knowledgeOwner: Workspace?
+    /// Brings the owner's tab forward, to open a citation there; set by the app delegate.
+    var focusKnowledgeOwner: (() -> Void)?
+
+    func showKnowledge(of owner: Workspace, focusOwner: @escaping () -> Void) {
+        didCheckLaunch = true
+        knowledgeOwner = owner
+        focusKnowledgeOwner = focusOwner
+        showsKnowledgeTab = true
+    }
+
+    func closeTab() { window?.performClose(nil) }
     /// Shows a saved draft in an open project that contains it; set by the app delegate.
     var showSavedDraft: ((URL) -> Bool)?
 
@@ -3461,6 +3484,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var scenes: [UUID: Scene] = [:]
     private var pendingTabs: [UUID: ReaderSelection] = [:]
     private var pendingDuplicates: [UUID: Workspace.TabContents] = [:]
+    private var pendingKnowledge: [UUID: Workspace] = [:]
     private var finderQueue: [ReaderSelection] = []
     private var launchWindow: ((ReaderWindowLaunch) -> Void)?
     private var lastActiveScene: UUID?
@@ -3544,6 +3568,10 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         if let owner = splitOwner(containing: id) { detachSplit(from: owner) }
         let scene = scenes.removeValue(forKey: id)
         scene?.workspace?.removeTemporaryBooks()
+        // A knowledge tab has nothing to show once the tab it belongs to closes.
+        if let owner = scene?.workspace {
+            for other in scenes.values where other.workspace?.knowledgeOwner === owner { other.window?.performClose(nil) }
+        }
         if lastActiveScene == id { lastActiveScene = nil }
         Task { @MainActor [weak self] in
             self?.syncTabVisibility()
@@ -3632,6 +3660,22 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let window = item.representedObject as? NSWindow,
               let workspace = scenes.values.first(where: { $0.window === window })?.workspace else { return }
         duplicateTab(for: workspace)
+    }
+
+    /// Shows a tab's knowledge home in a tab of its own, beside it, so the
+    /// reader can switch back to the document; an open one is brought forward.
+    private func openKnowledgeTab(for owner: Workspace) {
+        if let window = scenes.values.first(where: { $0.workspace?.knowledgeOwner === owner })?.window {
+            activate(window)
+            return
+        }
+        guard !confirmingQuit, !confirmedQuit, let launchWindow, let window = scenes[owner.id]?.window else {
+            owner.knowledgeBase.showsKnowledgeHome = true
+            return
+        }
+        let request = ReaderWindowLaunch(parentWindowNumber: window.windowNumber)
+        pendingKnowledge[request.id] = owner
+        launchWindow(request)
     }
 
     func duplicateTab(for workspace: Workspace) {
@@ -3891,6 +3935,10 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspace.openDraftInTab = { [weak self, weak window] in
             if let window { self?.newTab(from: window, opensDraft: true) }
         }
+        workspace.knowledgeBase.openHomeInTab = { [weak self, weak workspace] in
+            guard let self, let workspace else { return }
+            openKnowledgeTab(for: workspace)
+        }
         workspace.showSavedDraft = { [weak self, weak workspace] url in
             guard let self, let workspace else { return false }
             return showSavedDraft(url, from: workspace)
@@ -3903,7 +3951,11 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
 
         if let launch {
-            if launch.opensDraft == true {
+            if let owner = pendingKnowledge.removeValue(forKey: launch.id) {
+                workspace.showKnowledge(of: owner) { [weak self, weak owner] in
+                    if let self, let owner, let window = scenes[owner.id]?.window { activate(window) }
+                }
+            } else if launch.opensDraft == true {
                 workspace.openUntitledMarkdown(in: launch.draftDirectory)
             } else if let contents = pendingDuplicates.removeValue(forKey: launch.id) {
                 workspace.openDuplicate(contents)
@@ -4737,7 +4789,20 @@ private struct WorkspaceView: View {
 
     @ViewBuilder
     private var projectContent: some View {
-        if let draft = workspace.untitledMarkdown {
+        if workspace.showsKnowledgeTab {
+            if let owner = workspace.knowledgeOwner {
+                KnowledgeHomeView(controller: owner.knowledgeBase,
+                                  openCitation: { [weak workspace] citation in
+                                      workspace?.focusKnowledgeOwner?()
+                                      owner.openKnowledgeCitation(citation)
+                                  },
+                                  close: workspace.closeTab)
+            } else {
+                Text(words("The tab this knowledge base belongs to was closed.", "这个知识库所属的标签页已关闭。"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if let draft = workspace.untitledMarkdown {
             MarkdownSourceEditor(text: draft.contents.text, search: nil, caret: nil, initialScroll: nil,
                                  revision: 0, restoresFocus: true, actions: draft.editor, outline: nil,
                                  onChange: workspace.updateUntitledMarkdown,
