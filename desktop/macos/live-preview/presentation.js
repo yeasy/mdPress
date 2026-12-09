@@ -1,6 +1,6 @@
 import { EditorSelection, Facet, MapMode, StateEffect, StateField } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { Decoration, Direction, EditorView, WidgetType, keymap } from "@codemirror/view";
+import { Decoration, Direction, EditorView, WidgetType } from "@codemirror/view";
 import katex from "katex";
 
 export const interaction = StateEffect.define();
@@ -461,7 +461,7 @@ function crossLinkTail(view, right) {
   const { state } = view;
   const { doc, selection } = state;
   const range = selection.main;
-  if (view.compositionStarted || selection.ranges.length !== 1 || !range.empty) return false;
+  if (!state.field(liveDecorations, false) || view.compositionStarted || selection.ranges.length !== 1 || !range.empty) return false;
   const { head } = range;
   const forward = right === (view.textDirectionAt(head) === Direction.LTR);
   const tree = syntaxTree(state);
@@ -490,10 +490,10 @@ function crossLinkTail(view, right) {
   return false;
 }
 
-const linkBoundaryKeys = keymap.of([
+export const linkBoundaryKeys = [
   { key: "ArrowRight", run: view => crossLinkTail(view, true) },
   { key: "ArrowLeft", run: view => crossLinkTail(view, false) },
-]);
+];
 
 // The inline syntax the caret touches; the decorations are rebuilt only when
 // this or the caret's lines change, not on every caret step.
@@ -710,5 +710,5 @@ const liveDecorations = StateField.define({
   provide: field => EditorView.decorations.from(field),
 });
 
-export const livePresentation = [liveDecorations, linkBoundaryKeys, EditorView.editorAttributes.of({ class: "md-live" })];
+export const livePresentation = [liveDecorations, EditorView.editorAttributes.of({ class: "md-live" })];
 export const passagePresentation = compactSoftBreaks => [livePresentation, passage.of(true), compactSoftBreaks ? originalBreaks : []];

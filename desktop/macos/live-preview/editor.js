@@ -5,7 +5,7 @@ import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
-import { interaction, interactionState, linkAtCaret, livePresentation, passagePresentation } from "./presentation.js";
+import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, passagePresentation } from "./presentation.js";
 import { markdownExtensions } from "./syntax.js";
 import { documentHeadings, headingAt, scrollToHeading, visibleHeading } from "./outline.js";
 import { headingFolding, setFoldPhrases, unfoldAround } from "./fold.js";
@@ -518,7 +518,7 @@ function open(text, options = {}) {
               return true;
             },
           },
-          ...markdownKeymap, ...historyKeymap, ...defaultKeymap,
+          ...markdownKeymap, ...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap,
           indentWithTab,
         ]),
       ],
@@ -655,7 +655,7 @@ function createPassageEditor(parent, markdownSource, { caret, select, label, com
         EditorView.updateListener.of(update => {
           if (update.docChanged) onChange();
         }),
-        keymap.of([...historyKeymap, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
+        keymap.of([...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
     }),
     parent,
