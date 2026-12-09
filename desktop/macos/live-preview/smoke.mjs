@@ -114,6 +114,7 @@ async function testWebKit() {
     await testLayout(browser);
     await testSplitViewport(browser);
     await testPassageClicks(browser);
+    await testLinkBoundaryArrows(browser);
     await testLineEndClicks(browser);
     await testHeadingFolds(browser);
     await testMermaid(browser);
@@ -404,6 +405,64 @@ async function testPassageClicks(browser) {
   console.log("WebKit passage click checks passed.");
 }
 
+
+// Crossing the visible end of a link should never step through its
+// Markdown destination. It is still editable when the caret is placed there.
+async function testLinkBoundaryArrows(browser) {
+  const link = "[2.3 节](../02_flow/2.3_release_branch.md)";
+  const text = "拣选（cherry-pick，见 " + link + "）精准重建。";
+  const labelEnd = text.indexOf("]("), linkEnd = text.indexOf("）");
+  const page = await startPage(browser, text, { caret: labelEnd, focus: true });
+  const caret = () => page.evaluate(() => mdpressEditor.snapshot().caret);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await caret(), linkEnd + 1, "right at the visible label end crosses into prose, not the URL");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await caret(), linkEnd, "the position immediately after the link is still available");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await caret(), labelEnd - 1, "left across the link boundary moves into the visible label");
+
+  const urlCaret = labelEnd + 5;
+  await page.evaluate(({ text, urlCaret }) => mdpressEditor.open(text, { caret: urlCaret, focus: true }), { text, urlCaret });
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await caret(), urlCaret + 1, "a caret placed in the link source can still edit its URL");
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), text);
+  await page.evaluate(({ text, labelEnd }) =>
+    mdpressEditor.open(text, { caret: labelEnd, focus: true, sourceMode: true }), { text, labelEnd });
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await caret(), labelEnd + 1, "source mode retains ordinary character navigation");
+
+  const lineEnd = text.slice(0, linkEnd) + "\n下一段。";
+  await page.evaluate(({ lineEnd, labelEnd }) => mdpressEditor.open(lineEnd, { caret: labelEnd, focus: true }), { lineEnd, labelEnd });
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await caret(), linkEnd, "the first arrow reaches a link at the end of the line");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await caret(), linkEnd + 1, "the next arrow can reach the following line");
+
+  // Inline editing in the book view uses the same projection, with the
+  // destination long enough to wrap on a narrow reader.
+  const passage = await browser.newPage({ viewport: { width: 440, height: 300 } });
+  await passage.goto(target);
+  await passage.evaluate(({ text, labelEnd }) => {
+    const parent = document.createElement("div");
+    parent.style.cssText = "width:360px;font:23px/1.75 -apple-system";
+    document.body.replaceChildren(parent);
+    window.passage = window.__mdpressCreatePassageEditor(parent, text, { caret: labelEnd, label: "Passage",
+      compactSoftBreaks: true, onChange() {}, onKeyDown() { return false; } });
+    window.passage.focus();
+  }, { text, labelEnd });
+  await passage.keyboard.press("ArrowRight");
+  const beforeCaret = await passage.evaluate(() => {
+    const selection = window.getSelection(), range = document.createRange();
+    range.selectNodeContents(document.querySelector(".cm-content"));
+    range.setEnd(selection.focusNode, selection.focusOffset);
+    return range.toString();
+  });
+  assert.match(beforeCaret, /2\.3 节）$/, "rendered caret has crossed the next visible character");
+  assert.equal(await passage.evaluate(() => window.passage.value()), text);
+  await passage.close();
+  await page.close();
+  console.log("WebKit link-boundary arrow checks passed.");
+}
 
 // Headings are taller than body lines, so every line below one sits lower on
 // screen than a body-line estimate puts it. A click past a line's end must

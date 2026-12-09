@@ -1,6 +1,6 @@
-import { Facet, MapMode, StateEffect, StateField } from "@codemirror/state";
+import { EditorSelection, Facet, MapMode, StateEffect, StateField } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { Decoration, Direction, EditorView, WidgetType, keymap } from "@codemirror/view";
 import katex from "katex";
 
 export const interaction = StateEffect.define();
@@ -452,6 +452,49 @@ function selectionLines(state) {
 // shows the one mark being edited instead of every mark in the paragraph.
 const caretSyntax = new Set([...Object.keys(inlineStyles), "Link", "URL", "Autolink", "WikiLink", "Image", "MarkdownMath"]);
 
+// The link label is prose, but the Markdown after it can be dozens of
+// characters (and wrap onto another row). A plain arrow at the label edge
+// crosses that syntax to the next visible character, rather than walking the
+// destination a character at a time. Clicking into a revealed destination
+// still lets the author edit it normally; source mode keeps its usual keys.
+function crossLinkTail(view, right) {
+  const { state } = view;
+  const { doc, selection } = state;
+  const range = selection.main;
+  if (view.compositionStarted || selection.ranges.length !== 1 || !range.empty) return false;
+  const { head } = range;
+  const forward = right === (view.textDirectionAt(head) === Direction.LTR);
+  const tree = syntaxTree(state);
+  for (let node = tree.resolveInner(head, -1); node; node = node.parent) {
+    if (!["Link", "Autolink", "WikiLink"].includes(node.name)) continue;
+    if (!forward && head !== node.to) return false;
+    const metadataEnd = leadingMetadata(doc)?.[0].length ?? 0;
+    if (head < metadataEnd) return false;
+    const link = linkParts(doc, node, referenceTargets(doc, tree, metadataEnd).targets);
+    if (!link || link.from >= link.to || link.to >= node.to ||
+        doc.lineAt(link.to).number !== doc.lineAt(node.to).number) return false;
+    if (head !== (forward ? link.to : node.to)) return false;
+
+    const edge = EditorSelection.cursor(forward ? node.to : link.to, forward ? 1 : -1);
+    // A link at the end of the edited passage lands at its source boundary
+    // first, so the existing next-passage key handling still runs there.
+    const next = forward && edge.head === doc.lineAt(edge.head).to ? edge : view.moveByChar(edge, forward);
+    const crossed = forward ? next.head >= edge.head : next.head >= link.from && next.head <= link.to;
+    view.dispatch({
+      selection: crossed ? next : edge,
+      scrollIntoView: true,
+      userEvent: "select",
+    });
+    return true;
+  }
+  return false;
+}
+
+const linkBoundaryKeys = keymap.of([
+  { key: "ArrowRight", run: view => crossLinkTail(view, true) },
+  { key: "ArrowLeft", run: view => crossLinkTail(view, false) },
+]);
+
 // The inline syntax the caret touches; the decorations are rebuilt only when
 // this or the caret's lines change, not on every caret step.
 function caretMarks(state) {
@@ -667,5 +710,5 @@ const liveDecorations = StateField.define({
   provide: field => EditorView.decorations.from(field),
 });
 
-export const livePresentation = [liveDecorations, EditorView.editorAttributes.of({ class: "md-live" })];
+export const livePresentation = [liveDecorations, linkBoundaryKeys, EditorView.editorAttributes.of({ class: "md-live" })];
 export const passagePresentation = compactSoftBreaks => [livePresentation, passage.of(true), compactSoftBreaks ? originalBreaks : []];
