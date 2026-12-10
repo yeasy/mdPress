@@ -835,8 +835,8 @@ struct KnowledgeSidebarBanner: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 Text(controller.hasExistingArtifacts
-                     ? words("Use Existing Knowledge Base", "使用已有知识库")
-                     : words("Set Up Local Search", "启用资料搜索"))
+                     ? words("Use Existing Knowledge Base…", "使用已有知识库…")
+                     : words("Set Up Knowledge Base…", "设置知识库…"))
                     .font(.caption)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -850,6 +850,8 @@ struct KnowledgeSidebarBanner: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(words("Optional passage search and project knowledge. Regular Find works without setup.",
+                    "可选的段落搜索与知识整理。普通查找无需设置。"))
     }
 
     private func enabledBar(_ record: KnowledgeBaseRecord) -> some View {
@@ -913,7 +915,7 @@ struct KnowledgeSidebarBanner: View {
 
             HStack(spacing: 6) {
                 Button(action: controller.toggleAssistant) {
-                    Label(words("Search", "搜索资料"), systemImage: "magnifyingglass")
+                    Label(words("Find Passages", "查找段落"), systemImage: "magnifyingglass")
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
@@ -1037,7 +1039,7 @@ struct KnowledgeSetupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(words("Set Up Folder Knowledge Base", "设为文件夹知识库"))
+            Text(words("Set Up Knowledge Base", "设置知识库"))
                 .font(.title3.weight(.semibold))
 
             if let folder = controller.folder {
@@ -1045,6 +1047,12 @@ struct KnowledgeSetupSheet: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+
+            Text(words("Regular Find already works. A knowledge base adds passage search across this folder’s source files.",
+                       "普通查找无需设置。知识库可以跨资料查找相关段落。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(words("Mode", "模式"))
@@ -1058,8 +1066,15 @@ struct KnowledgeSetupSheet: View {
                                 .foregroundStyle(selectedMode == mode ? Color.accentColor : .secondary)
                                 .padding(.top, 2)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(mode.title).font(.callout.weight(.medium))
-                                Text(mode.summary).font(.caption).foregroundStyle(.secondary)
+                                Text(mode == .searchOnly ? words("Passage search", "段落搜索") : mode.title)
+                                    .font(.callout.weight(.medium))
+                                Text(mode == .searchOnly
+                                     ? words("Index source files on this Mac, including text recognized in scanned PDFs. Nothing is sent to an outside service.",
+                                             "在本机索引资料，包括扫描版 PDF 识别出的文字。不向外部服务发送内容。")
+                                     : mode.summary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
                         }
@@ -1117,7 +1132,7 @@ struct KnowledgeSetupSheet: View {
                 }
             } else if let preflight = controller.preflight {
                 VStack(alignment: .leading, spacing: 5) {
-                    summaryRow(words("Files to index", "将吸收文件"), value: "\(preflight.supportedFiles)")
+                    summaryRow(words("Files to index", "待索引文件"), value: "\(preflight.supportedFiles)")
                     if selectedMode == .autoOrganize && estimatedTokens > 0 {
                         summaryRow(words("Est. first organizing pass", "预计首次整理消耗"),
                                    value: knowledgeCostLabel(tokens: estimatedTokens, model: aiRoute?.backgroundModel))
@@ -1163,8 +1178,8 @@ struct KnowledgeSetupSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 } else {
-                    Text(words("Local search will work now. Connect an AI provider later to use the AI features.",
-                               "可以先使用本地搜索。连接 AI 服务商后再使用 AI 功能。"))
+                    Text(words("Passage search works locally. Connect a provider to use this mode’s other features.",
+                               "可以先在本机查找段落。使用此模式的其他功能前，请连接服务商。"))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -1183,8 +1198,7 @@ struct KnowledgeSetupSheet: View {
                     controller.showsSetupSheet = false
                 }
                 .keyboardShortcut(.cancelAction)
-                Button(selectedMode == .searchOnly ? words("Start Local Search", "启用本地搜索")
-                                                  : words("Enable Knowledge Base", "开启知识库")) {
+                Button(words("Enable Knowledge Base", "启用知识库")) {
                     controller.enable(
                         mode: selectedMode,
                         providerOverride: providerOverride,
