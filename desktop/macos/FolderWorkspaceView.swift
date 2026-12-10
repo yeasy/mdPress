@@ -429,7 +429,7 @@ struct FolderWorkspaceView: View {
             }
             .help(editingModeAction + " (⌘E)")
             .disabled(folder.isComposingMarkdown)
-            saveStatus
+            saveStatus()
         }
         .controlSize(.small)
     }
@@ -448,7 +448,7 @@ struct FolderWorkspaceView: View {
             }
             .accessibilityHint(words("Change editing mode or choose a document action", "切换编辑模式或打开文稿操作"))
             .disabled(folder.isComposingMarkdown)
-            saveStatus.labelStyle(.iconOnly)
+            saveStatus(compact: true)
         }
         .controlSize(.small)
     }
@@ -471,34 +471,39 @@ struct FolderWorkspaceView: View {
         .help(visibility.wrappedValue ? words("Hide outline", "隐藏大纲") : words("Show outline", "显示大纲"))
     }
 
-    private var saveStatus: some View {
-        let needsAttention = folder.hasActiveChanges && (folder.hasDiskConflict || folder.markdownEditorIssue != nil)
-        let title: String
-        let icon: String
-        if needsAttention {
-            title = words("Draft Unsaved", "草稿未写入")
-            icon = "exclamationmark.circle"
-        } else if folder.isComposingMarkdown {
-            title = words("Editing", "正在输入")
-            icon = "pencil"
+    @ViewBuilder
+    private func saveStatus(compact: Bool = false) -> some View {
+        if folder.isComposingMarkdown {
+            Label(words("Editing", "正在输入"), systemImage: "pencil")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.secondary)
+        } else if folder.hasDiskConflict {
+            let title = folder.hasActiveChanges
+                ? words("Draft Unsaved", "草稿未保存") : words("File Changed on Disk", "磁盘文件已变更")
+            Label(title, systemImage: "exclamationmark.circle")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.orange)
+                .help(title)
         } else if folder.hasActiveChanges {
-            title = folder.autosaveEnabled ? words("Autosave Pending", "等待自动保存") : words("Unsaved", "未保存")
-            icon = folder.autosaveEnabled ? "clock" : "circle.dashed"
+            let title = words("Save Changes", "保存修改")
+            let status = folder.autosaveEnabled && folder.markdownEditorIssue == nil
+                ? words("Autosave pending", "等待自动保存") : words("Unsaved changes", "有未保存的修改")
+            Button {
+                if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
+                else { liveActions.requestSave() }
+            } label: {
+                if compact { Label(title, systemImage: "square.and.arrow.down").labelStyle(.iconOnly) }
+                else { Label(title, systemImage: "square.and.arrow.down") }
+            }
+            .accessibilityValue(status)
+            .help("\(status) · \(title) (⌘S)")
         } else {
-            title = words("Saved", "已保存")
-            icon = "checkmark.circle"
+            let title = words("Saved", "已保存")
+            Label(title, systemImage: "checkmark.circle")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.secondary)
+                .help(title)
         }
-        let label = Label(title, systemImage: icon)
-        return Group {
-            if folder.hasActiveChanges || folder.isComposingMarkdown { label }
-            else { label.labelStyle(.iconOnly) }
-        }
-            .font(.caption)
-            .foregroundStyle(needsAttention ? Color.orange : Color.secondary)
-            .lineLimit(1)
-            .help(title + " · " + (folder.autosaveEnabled
-                  ? words("Autosave is on. Save immediately with ⌘S.", "自动保存已开启。立即保存请按 ⌘S。")
-                  : words("Autosave is off. Save with ⌘S.", "自动保存已关闭。按 ⌘S 保存。")))
     }
 
     private func polishSelection() {
