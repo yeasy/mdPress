@@ -1042,7 +1042,7 @@ struct KnowledgeGraphView: View {
                             x: 0.25 * a.x + 0.5 * control.x + 0.25 * b.x,
                             y: 0.25 * a.y + 0.5 * control.y + 0.25 * b.y
                         )
-                        let label = Text(predicate.rawValue)
+                        let label = Text(predicate.label(incoming: false))
                             .font(.system(size: 9, weight: touchesActive ? .semibold : .regular))
                             .foregroundColor(dimmed ? Color.secondary.opacity(0.4) : baseColor)
                         context.draw(label, at: labelPt, anchor: .center)
@@ -1275,19 +1275,16 @@ struct KnowledgeGraphView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
                                 ForEach(related.prefix(8), id: \.key) { rel in
-                                    let targetSlug = rel.subjectSlug == slug ? rel.objectSlug : rel.subjectSlug
-                                    let targetName = rel.subjectSlug == slug ? rel.objectName : rel.subjectName
+                                    let relation = rel.relativeTo(slug)
                                     Button {
-                                        layer = .concept(targetSlug)
+                                        layer = .concept(relation.targetSlug)
                                     } label: {
-                                        HStack(spacing: 4) {
-                                            Text("\(rel.predicate.rawValue) → \(targetName)")
+                                        HStack(spacing: 6) {
+                                            Text(relation.title)
                                                 .font(.caption)
-                                            if rel.confidence == .ambiguous {
-                                                Text("?")
-                                                    .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(Color.orange)
-                                            }
+                                            Text(rel.provenanceLabel)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
                                         }
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)

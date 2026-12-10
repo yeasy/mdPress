@@ -12,6 +12,22 @@ struct KnowledgeSnapshot: Equatable, Sendable {
         let objectName: String
         let confidence: KnowledgeRelationConfidence
         let citations: [KnowledgeCitation]
+
+        /// Describe the relationship from the concept the reader is looking at.
+        func relativeTo(_ slug: String) -> (targetSlug: String, title: String) {
+            let incoming = objectSlug == slug && subjectSlug != slug
+            let targetName = incoming ? subjectName : objectName
+            return (incoming ? subjectSlug : objectSlug,
+                    "\(predicate.label(incoming: incoming)) · \(targetName)")
+        }
+
+        var provenanceLabel: String {
+            switch confidence {
+            case .extracted: words("From source", "原文提取")
+            case .inferred: words("Inferred", "推断")
+            case .ambiguous: words("Needs verification", "待核实")
+            }
+        }
     }
 
     var cards: [KnowledgeSourceCard] = []

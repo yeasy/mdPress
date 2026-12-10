@@ -5,6 +5,7 @@ struct KnowledgeM3Tests {
     @MainActor
     static func main() async throws {
         testProjectKnowledgeBackPath()
+        testRelationshipLabelsUseSelectedConceptAndShowProvenance()
         try testVectorStoreFloat16AndHybridFusion()
         try testSimHashNearDuplicatesAndHealthReport()
         try await testOnDemandContradictionDetection()
@@ -33,6 +34,25 @@ struct KnowledgeM3Tests {
         navigation.open(.graph(.concept("indexing")))
         navigation.discardMissing(in: KnowledgeSnapshot())
         precondition(navigation.destination == nil, "Do not return to nodes removed by a rebuild")
+    }
+
+    private static func testRelationshipLabelsUseSelectedConceptAndShowProvenance() {
+        func relation(_ predicate: KnowledgePredicate, _ confidence: KnowledgeRelationConfidence) -> KnowledgeSnapshot.MergedRelation {
+            .init(key: "index|codebook", subjectSlug: "index", subjectName: "Index",
+                  predicate: predicate, objectSlug: "codebook", objectName: "Codebook",
+                  confidence: confidence, citations: [])
+        }
+
+        let inferred = relation(.requires, .inferred)
+        let outgoing = inferred.relativeTo("index")
+        let incoming = inferred.relativeTo("codebook")
+        precondition(outgoing.targetSlug == "codebook" && outgoing.title == words("Requires · Codebook", "依赖 · Codebook"))
+        precondition(incoming.targetSlug == "index" && incoming.title == words("Required by · Index", "被依赖 · Index"))
+        let symmetric = relation(.contrastsWith, .ambiguous)
+        precondition(symmetric.relativeTo("codebook").title == words("Contrasts with · Index", "有别于 · Index"))
+        precondition(relation(.requires, .extracted).provenanceLabel == words("From source", "原文提取"))
+        precondition(inferred.provenanceLabel == words("Inferred", "推断"))
+        precondition(symmetric.provenanceLabel == words("Needs verification", "待核实"))
     }
 
     private static func testVectorStoreFloat16AndHybridFusion() throws {
