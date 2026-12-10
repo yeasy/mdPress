@@ -3271,7 +3271,8 @@ private final class Workspace: ObservableObject {
     }
 
     /// Opens a persistent citation stored in a compiled source card or concept page.
-    func openKnowledgeCitation(_ citation: KnowledgeCitation) {
+    @discardableResult
+    func revealKnowledgeCitation(_ citation: KnowledgeCitation) async -> Bool {
         let passage = BookPassageIndex.Passage(
             id: 0,
             chapter: citation.path,
@@ -3283,7 +3284,16 @@ private final class Workspace: ObservableObject {
             page: citation.page,
             sourceID: citation.sourceID
         )
-        openKnowledgePassage(BookPassageIndex.Match(passage: passage, quote: citation.opening))
+        return await revealKnowledgePassage(BookPassageIndex.Match(passage: passage, quote: citation.opening))
+    }
+
+    /// Keep the project knowledge context visible when a citation cannot open
+    /// in the reader (for example after a source is removed).
+    func openCitationFromKnowledgeTab(_ citation: KnowledgeCitation) async {
+        guard let owner = knowledgeOwner,
+              await owner.revealKnowledgeCitation(citation),
+              knowledgeOwner === owner, window?.isKeyWindow != false else { return }
+        focusKnowledgeOwner?()
     }
 
     /// Brings the book up to date after its files changed outside mdPress:
@@ -4829,8 +4839,7 @@ private struct WorkspaceView: View {
             if let owner = workspace.knowledgeOwner {
                 KnowledgeHomeView(controller: owner.knowledgeBase,
                                   openCitation: { [weak workspace] citation in
-                                      workspace?.focusKnowledgeOwner?()
-                                      owner.openKnowledgeCitation(citation)
+                                      Task { await workspace?.openCitationFromKnowledgeTab(citation) }
                                   },
                                   close: workspace.closeTab)
             } else {
@@ -4853,7 +4862,9 @@ private struct WorkspaceView: View {
             EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
         } else if workspace.knowledgeBase.showsKnowledgeHome, workspace.knowledgeBase.isEnabled {
             KnowledgeHomeView(controller: workspace.knowledgeBase,
-                              openCitation: workspace.openKnowledgeCitation,
+                              openCitation: { citation in
+                                  Task { await workspace.revealKnowledgeCitation(citation) }
+                              },
                               close: { workspace.knowledgeBase.showsKnowledgeHome = false })
         } else if workspace.showsFileDocument, let folder = workspace.folder {
             FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
@@ -5991,6 +6002,19 @@ extension WorkspaceView {
 }
 
 extension Workspace {
+    /// A temporary folder session with no persisted workspace history or recovery data.
+    static func knowledgeCitationFixture(root: URL, executable: URL, recovery: URL) async -> Workspace {
+        let workspace = Workspace()
+        let folder = FolderSession(root: root, state: nil, executable: executable, recoveryStorage: recovery,
+                                   autosaveEnabled: false) { _ in }
+        await withCheckedContinuation { continuation in
+            folder.start { _ in continuation.resume() }
+        }
+        workspace.folder = folder
+        workspace.showsFileDocument = true
+        return workspace
+    }
+
     static func welcomeFixture(recent: [RecentBook]) -> Workspace {
         let workspace = Workspace()
         workspace.recentBooks = recent
