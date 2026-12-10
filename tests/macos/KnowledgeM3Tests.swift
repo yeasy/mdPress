@@ -4,11 +4,35 @@ import Foundation
 struct KnowledgeM3Tests {
     @MainActor
     static func main() async throws {
+        testProjectKnowledgeBackPath()
         try testVectorStoreFloat16AndHybridFusion()
         try testSimHashNearDuplicatesAndHealthReport()
         try await testOnDemandContradictionDetection()
         try testSaveAnswerAsNote()
         print("KnowledgeSemantic and KnowledgeHealth M3 tests passed.")
+    }
+
+    private static func testProjectKnowledgeBackPath() {
+        var navigation = KnowledgeHomeNavigation()
+        navigation.open(.concept("indexing"))
+        navigation.open(.graph(.concept("indexing")))
+        navigation.open(.graph(.concept("search")))
+        navigation.open(.graph(.concept("search"))) // Re-focusing does not add a Back step.
+        navigation.open(.concept("search"))
+
+        navigation.back()
+        precondition(navigation.destination == .graph(.concept("search")))
+        navigation.back()
+        precondition(navigation.destination == .graph(.concept("indexing")))
+        navigation.back()
+        precondition(navigation.destination == .concept("indexing"))
+        navigation.back()
+        precondition(navigation.destination == nil)
+
+        navigation.open(.graph(.topic("storage")))
+        navigation.open(.graph(.concept("indexing")))
+        navigation.discardMissing(in: KnowledgeSnapshot())
+        precondition(navigation.destination == nil, "Do not return to nodes removed by a rebuild")
     }
 
     private static func testVectorStoreFloat16AndHybridFusion() throws {

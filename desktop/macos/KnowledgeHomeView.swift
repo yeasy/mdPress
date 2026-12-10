@@ -60,13 +60,11 @@ struct KnowledgeHomeView: View {
                             query: sourceQuery.trimmingCharacters(in: .whitespacesAndNewlines),
                             progress: controller.progress)
     }
-    /// The topic or concept whose neighborhood is shown as a graph, if any.
-    @State private var graphLayer: KnowledgeMapProjection.Layer?
-    @State private var selectedConceptSlug: String?
+    @State private var navigation = KnowledgeHomeNavigation()
     @State private var searchFilter = ""
 
     private var selectedConcept: KnowledgeConceptPage? {
-        guard let slug = selectedConceptSlug else { return nil }
+        guard case .concept(let slug) = navigation.destination else { return nil }
         return controller.snapshot.concepts.first { $0.slug == slug }
     }
 
@@ -76,13 +74,13 @@ struct KnowledgeHomeView: View {
             Divider()
             if let concept = selectedConcept {
                 conceptDetail(concept)
-            } else if let layer = graphLayer {
+            } else if case .graph(let layer) = navigation.destination {
                 KnowledgeGraphView(
                     snapshot: controller.snapshot,
-                    layer: Binding(get: { layer }, set: { graphLayer = $0 }),
+                    layer: Binding(get: { layer }, set: { navigation.open(.graph($0)) }),
                     searchFilter: "",
                     openConcept: { slug in
-                        selectedConceptSlug = slug
+                        navigation.open(.concept(slug))
                     },
                     openCitation: openCitation
                 )
@@ -104,6 +102,7 @@ struct KnowledgeHomeView: View {
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
+        .onChange(of: controller.snapshot) { snapshot in navigation.discardMissing(in: snapshot) }
     }
 
     // The sections get a row of their own: beside the title, a segmented
@@ -111,7 +110,7 @@ struct KnowledgeHomeView: View {
     private var headerBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             titleRow
-            if selectedConcept == nil && graphLayer == nil {
+            if navigation.destination == nil {
                 if tab == .topics || tab == .recent {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) { sectionPicker; Spacer(minLength: 0); organizedFilter }
@@ -146,13 +145,9 @@ struct KnowledgeHomeView: View {
 
     private var titleRow: some View {
         HStack(spacing: 12) {
-            if selectedConcept != nil || graphLayer != nil {
+            if navigation.destination != nil {
                 Button {
-                    if selectedConcept != nil {
-                        selectedConceptSlug = nil
-                    } else {
-                        graphLayer = nil
-                    }
+                    navigation.back()
                 } label: {
                     Label(words("Back", "返回"), systemImage: "chevron.left")
                 }
@@ -335,7 +330,13 @@ struct KnowledgeHomeView: View {
         }
         let conceptBySlug = Dictionary(uniqueKeysWithValues: controller.snapshot.concepts.map { ($0.slug, $0) })
 
-        if topics.isEmpty {
+        if topics.isEmpty, !controller.snapshot.topics.isEmpty {
+            emptyState(
+                icon: "magnifyingglass",
+                title: words("No matching topics", "没有匹配的主题"),
+                detail: words("Try a different topic or concept name.", "试试其他主题或概念名称。")
+            )
+        } else if topics.isEmpty {
             emptyState(
                 icon: "square.grid.2x2",
                 title: words("No topics yet", "还没有生成的主题"),
@@ -353,13 +354,13 @@ struct KnowledgeHomeView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Button {
-                            graphLayer = .topic(topic.id)
+                            navigation.open(.graph(.topic(topic.id)))
                         } label: {
-                            Label(words("Sources Graph", "资料图谱"), systemImage: "point.3.connected.trianglepath.dotted")
+                            Label(words("Relationships", "关系图"), systemImage: "point.3.connected.trianglepath.dotted")
                                 .font(.caption)
                         }
                         .buttonStyle(.borderless)
-                        .help(words("Inspect topic in knowledge graph", "在知识图谱中查看该主题"))
+                        .help(words("Explore this topic’s relationships", "查看此主题的关系"))
                     }
                     if !topic.summary.isEmpty {
                         Text(topic.summary)
@@ -370,7 +371,7 @@ struct KnowledgeHomeView: View {
                         ForEach(topic.conceptSlugs.prefix(24), id: \.self) { slug in
                             if let concept = conceptBySlug[slug] {
                                 Button {
-                                    selectedConceptSlug = concept.slug
+                                    navigation.open(.concept(concept.slug))
                                 } label: {
                                     HStack(spacing: 4) {
                                         Text(concept.name)
@@ -478,10 +479,9 @@ struct KnowledgeHomeView: View {
                     }
                     Spacer()
                     Button {
-                        graphLayer = .concept(concept.slug)
-                        selectedConceptSlug = nil
+                        navigation.open(.graph(.concept(concept.slug)))
                     } label: {
-                        Label(words("Sources Graph", "资料图谱"), systemImage: "point.3.connected.trianglepath.dotted")
+                        Label(words("Relationships", "关系图"), systemImage: "point.3.connected.trianglepath.dotted")
                     }
                     .controlSize(.small)
                     if concept.sourceIDs.count >= 2 {
@@ -509,20 +509,20 @@ struct KnowledgeHomeView: View {
                     }
                     Menu {
                         Button(words("Hide Concept", "隐藏此概念")) {
+                            navigation.back()
                             controller.recordOverride(KnowledgeOverride(
                                 targetKind: .concept,
                                 targetKey: BookWiki.folded(concept.name),
                                 action: .hide
                             ))
-                            selectedConceptSlug = nil
                         }
                         Button(words("Mark as Incorrect", "标为错误"), role: .destructive) {
+                            navigation.back()
                             controller.recordOverride(KnowledgeOverride(
                                 targetKind: .concept,
                                 targetKey: BookWiki.folded(concept.name),
                                 action: .markWrong
                             ))
-                            selectedConceptSlug = nil
                         }
                     } label: {
                         Label(words("Correct", "纠错"), systemImage: "flag")

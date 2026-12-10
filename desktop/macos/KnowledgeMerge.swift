@@ -856,6 +856,41 @@ struct KnowledgeCardGuide: Sendable {
     }
 }
 
+/// A single Back path across concept details and their focused relationship views.
+struct KnowledgeHomeNavigation {
+    enum Destination: Equatable {
+        case concept(String)
+        case graph(KnowledgeMapProjection.Layer)
+    }
+
+    private var history: [Destination] = []
+    var destination: Destination? { history.last }
+
+    mutating func open(_ destination: Destination) {
+        guard destination != self.destination else { return }
+        history.append(destination)
+    }
+
+    mutating func back() {
+        _ = history.popLast()
+    }
+
+    mutating func discardMissing(in snapshot: KnowledgeSnapshot) {
+        let concepts = Set(snapshot.concepts.map(\.slug))
+        let topics = Set(snapshot.topics.map(\.id))
+        history.removeAll { destination in
+            switch destination {
+            case .concept(let slug), .graph(.concept(let slug)):
+                !concepts.contains(slug)
+            case .graph(.topic(let id)):
+                !topics.contains(id)
+            case .graph(.topics):
+                false
+            }
+        }
+    }
+}
+
 // MARK: - Tiered Graph Projection (§5.9, capped at 150 nodes per layer)
 
 enum KnowledgeMapProjection {
