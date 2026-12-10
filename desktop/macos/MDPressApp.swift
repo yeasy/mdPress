@@ -856,7 +856,7 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    private func openIndexedChapter(_ position: ReadingPosition) {
+    private func openIndexedChapter(_ position: ReadingPosition, fromHistory: Bool = false) {
         leaveProjectHome()
         let preview = self.preview
         guard preview != nil || hasBookView else { return }
@@ -864,7 +864,8 @@ private final class Workspace: ObservableObject {
             showsKnowledgeMap = false
         }
         if canUseReader {
-            jump(to: position, failure: words("Couldn’t open this section.", "无法打开这个小节。"))
+            jump(to: position, recordingReturnPoint: !fromHistory,
+                 failure: words("Couldn’t open this section.", "无法打开这个小节。"))
             return
         }
         guard folder?.isComposingMarkdown != true else { return }
@@ -875,7 +876,7 @@ private final class Workspace: ObservableObject {
             guard folder?.isComposingMarkdown != true else { return }
             let rebuild = self.preview == nil || previewNeedsRefresh ? folder : nil
             guard self.preview == preview || rebuild != nil else { return }
-            if let readingPosition, !readingPosition.isSameLocation(as: position) {
+            if !fromHistory, let readingPosition, !readingPosition.isSameLocation(as: position) {
                 previousReadingPosition = readingPosition
             }
             readingPosition = position
@@ -1246,6 +1247,7 @@ private final class Workspace: ObservableObject {
         suggestUnderstandingCheck(at: position)
         let source = bookSources[position.chapter]
         if readingSource != source { readingSource = source }
+        pageHistory.updateRenderedPosition(position, pageID: source ?? position.chapter, in: manuscript)
     }
 
     func setHTMLSource(_ source: URL, revision: Int) {
@@ -2116,7 +2118,8 @@ private final class Workspace: ObservableObject {
              failure: words("Couldn’t return to the previous chapter.", "找不到刚才阅读的章节。"))
     }
 
-    private func jump(to position: ReadingPosition, returning: Bool = false, failure: String) {
+    private func jump(to position: ReadingPosition, returning: Bool = false, recordingReturnPoint: Bool = true,
+                      failure: String) {
         returnsToGraph = false
         guard canUseBookmarks, let directory = preview else { return }
         dismissBookmarkFeedback()
@@ -2126,7 +2129,7 @@ private final class Workspace: ObservableObject {
                 bookmarkInProgress = false
                 return
             }
-            let origin = returning ? nil : await readerActions.captureBookmarkPosition()
+            let origin = returning || !recordingReturnPoint ? nil : await readerActions.captureBookmarkPosition()
             guard preview == directory else {
                 bookmarkInProgress = false
                 return
@@ -2794,14 +2797,30 @@ private final class Workspace: ObservableObject {
         }
     }
 
+    func recordPageHistory(_ page: ReaderPage) {
+        let position = latestReadingPosition
+        pageHistory.record(page, in: manuscript,
+                           renderedPosition: !showsFileDocument && position?.chapter == readingChapter ? position : nil)
+    }
+
     func goBackInPages() {
-        guard canSwitchProjectViews, let page = pageHistory.back() else { return }
-        openPage(page)
+        guard canSwitchProjectViews, !bookmarkInProgress, let entry = pageHistory.back() else { return }
+        openHistoryEntry(entry)
     }
 
     func goForwardInPages() {
-        guard canSwitchProjectViews, let page = pageHistory.forward() else { return }
-        openPage(page)
+        guard canSwitchProjectViews, !bookmarkInProgress, let entry = pageHistory.forward() else { return }
+        openHistoryEntry(entry)
+    }
+
+    private func openHistoryEntry(_ entry: ReaderPageHistory.Entry) {
+        returnsToGraph = false
+        if let position = entry.renderedPosition, hasBookView,
+           folder?.isChapterDirty(entry.page.id) != true {
+            openIndexedChapter(position, fromHistory: true)
+        } else {
+            openPage(entry.page)
+        }
     }
 
     /// Where the document is, for the path above it: its folders in Project
@@ -4549,7 +4568,7 @@ private struct WorkspaceView: View {
                 .onChange(of: workspace.currentPage) { page in
                     if let page {
                         workspace.pageTabs.show(page, in: workspace.manuscript)
-                        workspace.pageHistory.record(page, in: workspace.manuscript)
+                        workspace.recordPageHistory(page)
                     }
                 }
             if let folder = workspace.folder, let source = workspace.currentPage?.source,
@@ -5958,6 +5977,91 @@ struct MDPressApp: App {
 }
 
 #if MDPRESS_WORKFLOW_TESTS
+@MainActor
+func verifyRenderedChapterHistory(in scratch: URL) async throws {
+    try await Workspace.verifyRenderedChapterHistory(in: scratch)
+}
+
+extension Workspace {
+    /// Read two long generated chapters in a real WebKit pane and traverse its document history.
+    static func verifyRenderedChapterHistory(in scratch: URL) async throws {
+        _ = NSApplication.shared
+        let preview = scratch.appendingPathComponent("rendered", isDirectory: true)
+        try FileManager.default.createDirectory(at: preview, withIntermediateDirectories: true)
+        for (page, other) in [("index", "second"), ("second", "index")] {
+            let paragraphs = (1...80).map { "<p>Reading paragraph \($0)</p>" }.joined()
+            let html = """
+            <!doctype html><meta charset="utf-8"><title>\(page)</title>
+            <main id="main-content"><article data-reader-chapter="\(page).html" data-reader-title="\(page)">
+            <h1 id="start">\(page)</h1>\(paragraphs)
+            <a id="chapter-footer" href="\(other).html">Continue</a></article></main>
+            """
+            try html.write(to: preview.appendingPathComponent(page + ".html"), atomically: true, encoding: .utf8)
+        }
+
+        let workspace = Workspace()
+        workspace.manuscript = scratch
+        workspace.preview = preview.resolvingSymlinksInPath()
+        let outline = FolderWorkspaceView.OutlinePreferences(
+            isOpen: .constant(false), rightOffset: .constant(0), topOffset: .constant(0),
+            width: .constant(0), height: .constant(0))
+        let host = NSHostingView(rootView: WorkspaceView(workspace: workspace, outline: outline))
+        let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 800, height: 560),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        defer { window.contentView = nil; window.close() }
+
+        func wait(_ label: String, until condition: () async -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(6)
+            while !(await condition()) {
+                guard ContinuousClock.now < deadline else {
+                    throw NSError(domain: "mdPress.NativeReaderHistory.\(label)", code: 1)
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        func scroll(to fraction: Double) async throws {
+            let view = workspace.readerActions.webView!
+            _ = try await view.evaluateJavaScript(
+                "window.scrollTo(0, (document.scrollingElement.scrollHeight - window.innerHeight) * \(fraction))")
+            try await wait("checkpoint") {
+                (workspace.latestReadingPosition?.fraction).map { abs($0 - fraction) < 0.03 } == true
+            }
+        }
+        try await wait("first chapter") {
+            workspace.readerActions.webView?.isLoading == false && workspace.latestReadingPosition?.chapter == "index.html"
+                && workspace.pageTabs.activeID == "index.html"
+        }
+        try await scroll(to: 0.85)
+        _ = try await workspace.readerActions.webView!.evaluateJavaScript("document.querySelector('#chapter-footer').click()")
+        try await wait("footer to second chapter") {
+            workspace.latestReadingPosition?.chapter == "second.html" && workspace.pageHistory.canGoBack
+        }
+        try await scroll(to: 0.55)
+        workspace.goBack()
+        try await wait("Back restores first scroll") {
+            workspace.latestReadingPosition?.chapter == "index.html"
+                && (workspace.latestReadingPosition?.fraction ?? 0) > 0.8
+                && workspace.pageHistory.canGoForward && !workspace.bookmarkInProgress
+        }
+        workspace.goForwardInPages()
+        try await wait("Forward restores second scroll") {
+            workspace.latestReadingPosition?.chapter == "second.html"
+                && (workspace.latestReadingPosition?.fraction ?? 0) > 0.5 && !workspace.bookmarkInProgress
+        }
+        workspace.goBack()
+        try await wait("History replay leaves bookmark return alone") {
+            workspace.latestReadingPosition?.chapter == "index.html"
+                && (workspace.latestReadingPosition?.fraction ?? 0) > 0.8
+                && workspace.pageHistory.canGoForward && !workspace.bookmarkInProgress
+        }
+    }
+}
+
 extension WorkspaceView {
     /// Mount the actual welcome pane with expanded history; do not touch the reader's current defaults or files.
     static func verifyWelcomeHistoryScroll(recent: [RecentBook]) async {

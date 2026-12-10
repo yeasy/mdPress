@@ -43,7 +43,8 @@ struct ReaderRevealWorkflows {
 
         let shown = try await view.evaluateJavaScript("document.getElementById('p40') !== null") as? Bool
         try require(shown == true, "The page under the reader is the book's page")
-        print("Reader reveal workflows passed")
+        try await verifyRenderedChapterHistory(in: site.appendingPathComponent("history", isDirectory: true))
+        print("Reader reveal and rendered chapter history workflows passed")
     }
 
     @MainActor
