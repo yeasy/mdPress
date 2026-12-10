@@ -530,6 +530,18 @@ function open(text, options = {}) {
   reportVim(view);
 
   view.dom.addEventListener("mdpress-link", event => followLink(event.detail), { signal });
+  // WebKit does not give some clicked controls keyboard focus. CodeMirror
+  // closes Find by returning focus to the editor only when a panel control
+  // has focus; the panel also owns the Escape shortcut. Restore that focus
+  // before CodeMirror handles the click without changing already-focused
+  // controls or document selections.
+  view.dom.addEventListener("click", event => {
+    const control = event.target.closest?.("button, input[type='checkbox']");
+    const panel = control?.closest(".cm-search");
+    if (panel && !panel.contains(view.root.activeElement) && !composing(view)) {
+      control.focus({ preventScroll: true });
+    }
+  }, { capture: true, signal });
   watchPointerRelease(() => {
     if (editor === view && view.state.field(interactionState).dragging) {
       setInteraction(view, { dragging: false });

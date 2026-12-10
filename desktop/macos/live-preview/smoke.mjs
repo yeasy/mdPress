@@ -105,6 +105,22 @@ async function testWebKit() {
     await page.getByRole("textbox", { name: "替换为", exact: true }).fill("新文");
     await page.getByRole("button", { name: "全部替换" }).click();
     assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "[链接](next.md)\n\n新文 新文");
+    // WebKit does not necessarily focus clicked buttons. Closing the panel
+    // by mouse must still put focus back in the editor for immediate Undo.
+    await page.getByRole("button", { name: "关闭查找", exact: true }).click();
+    assert.equal(await find.isVisible(), false);
+    assert.equal(await page.evaluate(() => document.activeElement?.matches(".cm-content")), true);
+    await page.keyboard.press("Meta+z");
+    assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), searchable);
+
+    // Likewise, clicking a search control must leave Escape in the panel's
+    // key scope instead of dropping it onto the body.
+    await page.keyboard.press("Meta+f");
+    await find.fill("原文");
+    await page.getByRole("button", { name: "下一处", exact: true }).click();
+    await page.keyboard.press("Escape");
+    assert.equal(await find.isVisible(), false);
+    assert.equal(await page.evaluate(() => document.activeElement?.matches(".cm-content")), true);
 
     await page.evaluate(() => mdpressEditor.open("", {}));
     await page.locator(".cm-line").first().click();
