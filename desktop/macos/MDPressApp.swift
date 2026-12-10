@@ -643,11 +643,12 @@ private final class Workspace: ObservableObject {
             && !showsNotesOrganizer && publishTool == nil
     }
     var canUseBookmarks: Bool { canUseReader && activity == nil && !bookmarkInProgress && readerNoteDraft == nil }
-    var pdfSearch: FolderPDFSearch? { folder?.pdfSearch }
-    var canFindInPDF: Bool {
-        guard projectView == .files, canChooseBook, let folder, case .pdf = folder.document else { return false }
-        return true
+    var pdfSearch: FolderPDFSearch? {
+        if let search = standaloneActions.pdfSearch(in: standalone) { return search }
+        guard projectView == .files, canChooseBook, let folder, case .pdf = folder.document else { return nil }
+        return folder.pdfSearch
     }
+    var canFindInPDF: Bool { pdfSearch != nil }
     var hasBookView: Bool { folder.map { $0.snapshot?.bookCandidate == .book } ?? (preview != nil) }
     var canSwitchProjectViews: Bool { canChooseBook && folder?.isOpeningBook != true }
     var canToggleProjectSidebar: Bool { folder != nil }
@@ -5632,10 +5633,10 @@ private struct ReaderCommands: Commands {
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
 
     private var findTitle: String {
+        if menuState?.canFindInPDF == true { return words("Find in PDF…", "在 PDF 中查找…") }
         if menuState?.canFindInMarkdown == true || menuState?.canFindInStandalone == true || menuState?.canUseEPUBReader == true {
             return words("Find in Document…", "在文档中查找…")
         }
-        if menuState?.canFindInPDF == true { return words("Find in PDF…", "在 PDF 中查找…") }
         return words("Find in Book…", "搜索全书…")
     }
 

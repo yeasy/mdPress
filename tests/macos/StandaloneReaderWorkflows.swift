@@ -78,6 +78,12 @@ struct StandaloneReaderWorkflows {
         try require(try FolderTextReader.read(csv) == "name,count\nreader,1", "CSV decoding")
         try require(try FolderTextReader.read(text) == "A", "UTF-16 text decoding")
         try require(ReaderSelection(root.appendingPathComponent("outside.svg")) == nil, "Unsupported file")
+        let standaloneActions = StandaloneReaderActions()
+        try require(standaloneActions.pdfSearch(in: .pdf(pdf)) === standaloneActions.pdfSearch(in: .pdf(pdf)),
+                    "PDF keyboard commands and toolbar must share one search session")
+        try require(standaloneActions.pdfSearch(in: .pdf(pdf)) != nil, "Standalone PDF enables Find Next/Previous")
+        try require(standaloneActions.pdfSearch(in: .text(text)) == nil && standaloneActions.pdfSearch(in: nil) == nil,
+                    "Only an active PDF supplies a PDF search session")
 
         let loose = root.appendingPathComponent("loose", isDirectory: true)
         try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: false)

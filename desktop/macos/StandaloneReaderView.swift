@@ -27,6 +27,11 @@ final class StandaloneReaderActions {
         return true
     }
 
+    func pdfSearch(in document: StandaloneDocument?) -> FolderPDFSearch? {
+        guard case .pdf? = document else { return nil }
+        return pdf
+    }
+
     func find(in document: StandaloneDocument) {
         switch document {
         case .pdf: pdf.open()
