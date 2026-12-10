@@ -78,6 +78,7 @@ v0.17.14 ███████████████████████�
 v0.17.15 █████████████████████████████████████████ released (2026-12-07)
 v0.17.16 █████████████████████████████████████████ released (2026-12-07)
 v0.17.17 █████████████████████████████████████████ released (2026-12-07)
+v0.18.0  █████████████████████████████████████████ released (2026-12-10)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1419,6 +1420,10 @@ A book built from a GitHub source renders without its raw HTML unless you pass `
 ## v0.17.17 — Editing in the reader
 
 Type over selected text in the Mac reader to replace it in place, with input methods composing as usual. Clicking after a line puts the caret there, a finished edit no longer flashes the old paragraph, and Markdown marks open only where the caret is. Document tabs are compact rounded tabs, keyboard shortcuts are fewer and shorter, and books render about a fifth faster. The reader also checks a passage's facts against web sources, maps your highlights and notes as a mind map, asks questions to check your understanding of a chapter, and keeps the Book Assistant's conversations for each book.
+
+## v0.18.0 — Folder knowledge and Mac editing
+
+Search original sources locally and explore focused knowledge graphs. The Mac editor adds Vim and multi-match editing, and the Mac app can render Mermaid and export PDFs without Chrome.
 
 ## v1.0.0 - Stable Release
 
