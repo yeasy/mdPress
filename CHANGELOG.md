@@ -6,19 +6,35 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-10
+
 ### Added
+
+- Folder Knowledge Base: search original Markdown and PDF sources locally, with source links. Optional organization adds topics, relationships, concept notes, and citations. Knowledge and the graph open in their own tabs.
+- The `mdpress kb` commands ingest, compile, and search a folder knowledge base.
 
 - Mermaid diagrams in the Mac app are drawn as you edit them. In the Markdown editor a ` ```mermaid ` block shows its diagram, as text shows its formatting; click it and its code opens with the diagram below, drawn again as you type. In the reader, clicking a diagram edits its code in place the same way. When Mermaid cannot read the code, the last drawing stays and the reason shows below it. The app uses the Mermaid release the CLI embeds, so it works offline.
 - The Mac app embeds Mermaid diagrams in every book it builds without Chrome. It ships a small helper, `mdpress-webkit`, that draws diagrams with the WebKit built into macOS, offline and with every network and file load blocked, using the same Mermaid release and settings as the Chrome renderer. The reader, PDF, ePub, HTML and site exports all get the drawn SVG; before, a Mac without Chrome left diagrams to a CDN in the browser, and the ePub showed their source. The `mdpress` engine uses the helper whenever it finds it beside itself (or `MDPRESS_WEBKIT_HELPER` names one; `off` turns it off), and falls back to Chrome when it cannot start.
 - **Vim Mode** in the Mac Markdown editor (**View → Vim Mode**, or **Settings → General → Editing**; off by default): Normal, Insert and Visual modes, operators, text objects, registers, search, `.` repeat and macros, with the mode shown under the text. `:w` saves, as ⌘S does. `j` and `k` move by the rows you see, so a long paragraph is not one jump, while `dj` still takes whole lines. Escape returns to Normal mode and never leaves the editor. In Normal and Visual mode the keyboard switches from an input method such as Pinyin to your English layout, and back when you enter Insert mode, leave the editor or switch apps. In live preview, formatting opens under the block caret as it does under the text caret, so no key moves through hidden syntax unseen. The plain-text editor the app falls back to, for a file with old Mac line endings or when the live editor cannot load, has no Vim keys.
 - The Mac app exports PDFs without Chrome. When Chrome or Chromium is not installed, the same helper prints the book with WebKit: the cover edge to edge, the book's page size and margins, the same type size and line breaks, chapters on new pages, headings kept with the text that follows them, the header and footer (left off the cover), working links, bookmarks for every heading and page numbers in the table of contents. Set `MDPRESS_PDF_ENGINE=webkit` to print with it even when Chrome is installed, or `chrome` to never use it. A WebKit PDF is not tagged for screen readers, and hyphenation can break a few lines differently, so a long book may end a page or two shorter than Chrome's. `mdpress doctor` reports when PDFs are printed with WebKit.
 
+### Changed
+
+- The Mac welcome tab lists recent projects and distinguishes same-named books. The reader restores its position when navigating backward and forward in chapter history.
+- Renaming or deleting chapter files keeps `SUMMARY.md` in sync. The app can offer to add new Markdown files to the outline.
+
 ### Fixed
+
+- **Find All** selects every match for editing in the Mac Markdown editor; the search bar keeps keyboard focus and returns it to the editor when closed.
+- Find Next and Find Previous work for standalone PDFs as well as PDFs opened inside a project.
+- Fixed inline editing of tables, precision at Markdown link boundaries, and keyboard navigation across folded headings.
 
 - In the Mac Live Preview and inline book editor, the Left and Right arrows pass the end of a link label without stepping through the Markdown destination. Click into the visible destination or switch to source mode to edit the URL.
 
 - The Mac app's project Graph shows the subject's structure. It reads a glossary note (`glossary.md`, `术语表.md` and similar) whether it lists terms in a table with a term column, as `**Term**: meaning` lines, or under a heading each, and links every term to the topic heading it is filed under. Before, only one-heading-per-term glossaries counted, so a table glossary gave no terms, the page title showed up as one, and sentence fragments such as "把变量" took their place. Terms are ranked by how often the text names them; a term's colour is its topic, its size and depth how often it is named, and topics are squares, with a legend under the Graph. The layout keeps each topic's terms together instead of pressing nodes against the frame, names as many nodes as fit, and the Graph says what it shows. **Close Graph** (Esc) leaves it, and **View → Show Graph** is ⌥⌘G.
 - In the Mac editor and the reader's inline editor, a click lands where you click. Below a heading, a click in the space after a line could put the caret on the next line or partway along it, and moving it back to the middle of a line could fail; the editor had kept headings as tall as body text when it worked out where lines are. A click past the end of a line that ends in a bold, italic or code span now puts the caret after the span instead of inside it.
+
+---
 
 ## [0.17.17] - 2026-12-07
 
@@ -1819,7 +1835,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.17.17...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/yeasy/mdpress/compare/v0.17.17...v0.18.0
 [0.17.17]: https://github.com/yeasy/mdpress/compare/v0.17.16...v0.17.17
 [0.17.16]: https://github.com/yeasy/mdpress/compare/v0.17.15...v0.17.16
 [0.17.15]: https://github.com/yeasy/mdpress/compare/v0.17.14...v0.17.15
