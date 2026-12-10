@@ -484,10 +484,19 @@ struct FolderWorkspaceView: View {
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.orange)
                 .help(title)
+        } else if folder.hasActiveChanges && folder.autosaveEnabled && folder.markdownEditorIssue == nil {
+            let title = words("Autosave Pending", "等待自动保存")
+            let label = Label(title, systemImage: "clock")
+            Group {
+                if compact { label.labelStyle(.iconOnly) }
+                else { label }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .help(title + " · " + words("Save now with ⌘S.", "按 ⌘S 立即保存。"))
         } else if folder.hasActiveChanges {
             let title = words("Save Changes", "保存修改")
-            let status = folder.autosaveEnabled && folder.markdownEditorIssue == nil
-                ? words("Autosave pending", "等待自动保存") : words("Unsaved changes", "有未保存的修改")
+            let status = words("Unsaved changes", "有未保存的修改")
             Button {
                 if folder.usesNativeMarkdownEditor { folder.saveMarkdown() }
                 else { liveActions.requestSave() }
@@ -502,7 +511,9 @@ struct FolderWorkspaceView: View {
             Label(title, systemImage: "checkmark.circle")
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.secondary)
-                .help(title)
+                .help(title + " · " + (folder.autosaveEnabled
+                      ? words("Autosave is on.", "自动保存已开启。")
+                      : words("Autosave is off.", "自动保存已关闭。")))
         }
     }
 
