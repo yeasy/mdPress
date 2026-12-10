@@ -230,34 +230,36 @@ final class FolderSession: ObservableObject {
         openFile(item, heading: fragment)
     }
 
-    /// Opens a passage matched by the folder knowledge base, jumping to the matching PDF page or Markdown heading.
-    func openKnowledgeMatch(_ match: BookPassageIndex.Match) {
+    /// Returns true only if a matched passage opens in this window; opening
+    /// an external file must not change the visible workspace.
+    @discardableResult
+    func openKnowledgeMatch(_ match: BookPassageIndex.Match) -> Bool {
         let path = match.passage.chapter
         if let item = snapshot?.item(at: path) {
             switch item.kind {
             case .pdf:
+                guard openFile(item) else { return false }
                 let pageIndex = max(0, (match.passage.page ?? 1) - 1)
                 pdfJump = FolderPDFJump(page: pageIndex, quote: match.quote)
-                if selected?.id != item.id {
-                    openFile(item)
-                }
+                return true
             case .markdown:
-                openFile(item, heading: match.passage.anchor)
+                return openFile(item, heading: match.passage.anchor)
             case .text, .table:
-                openFile(item)
+                return openFile(item)
             case .other:
                 if let url = snapshot?.fileURL(for: path) {
                     NSWorkspace.shared.open(url)
                 }
+                return false
             case .folder:
-                break
+                return false
             }
-            return
         }
         let url = root.appendingPathComponent(path)
         if FileManager.default.fileExists(atPath: url.path) {
             NSWorkspace.shared.open(url)
         }
+        return false
     }
 
     func openInDefaultApp() {

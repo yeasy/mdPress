@@ -22,6 +22,9 @@ struct BookAssistantWorkflows {
         try verifyStore(history, book: book, other: other)
         try verifyReopening(history, book: book)
         try await verifyLocalKnowledgeSearch(history, folder: other, indexURL: root.appendingPathComponent("knowledge.sqlite"))
+        let engine = CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: "/usr/bin/false")
+        try await verifyFolderKnowledgeSearchRouting(in: root, executable: engine)
         print("Book Assistant workflows passed")
     }
 

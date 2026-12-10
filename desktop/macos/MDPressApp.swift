@@ -445,7 +445,7 @@ private final class Workspace: ObservableObject {
     @Published private(set) var isFindingLinks = false
     let sectionRelations = SectionRelations()
     let bookWiki = BookWikiKeeper()
-    let knowledgeBase = KnowledgeBaseController()
+    let knowledgeBase: KnowledgeBaseController
     private var knowledgeBaseChanges: AnyCancellable?
     lazy var bookQuiz: BookQuizKeeper = {
         let quiz = BookQuizKeeper()
@@ -561,7 +561,8 @@ private final class Workspace: ObservableObject {
     private var movedFile: String?
     private var notesChangedProjectFiles = false
 
-    init() {
+    init(knowledgeBase: KnowledgeBaseController? = nil) {
+        self.knowledgeBase = knowledgeBase ?? KnowledgeBaseController()
         recentBooks = history.books
         readerActions.onAutomaticSave = { [weak self] in self?.showFirstAutosaveFeedback() }
         readerChanges = readerActions.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
@@ -1413,6 +1414,10 @@ private final class Workspace: ObservableObject {
     /// assistant, or the current section's relations.
     func toggleBookAssistant() {
         guard canUseReader else { return }
+        if knowledgeBase.isEnabled {
+            knowledgeBase.toggleAssistant()
+            return
+        }
         changeSidePanel {
             self.showsBookAssistant.toggle()
             if self.showsBookAssistant {
@@ -3240,12 +3245,29 @@ private final class Workspace: ObservableObject {
         }
     }
 
-    /// Opens a citation matched by the folder knowledge base.
+    /// The window-level panel is not routed through a particular document,
+    /// the graph, or the reader's bookmarks and notes.
+    var knowledgeSearchFolder: FolderSession? {
+        guard knowledgeBase.isEnabled, knowledgeBase.showsAssistant else { return nil }
+        return folder
+    }
+
+    /// A citation deliberately reveals the original document, unlike opening
+    /// the search panel. Leave the graph tab and search state available.
     func openKnowledgePassage(_ match: BookPassageIndex.Match) {
-        guard let folder else { return }
+        Task { await revealKnowledgePassage(match) }
+    }
+
+    @discardableResult
+    private func revealKnowledgePassage(_ match: BookPassageIndex.Match) async -> Bool {
+        guard canSwitchProjectViews, let folder,
+              await saveCurrentPosition(), self.folder === folder,
+              folder.openKnowledgeMatch(match) else { return false }
+        leaveProjectHome()
+        leaveKnowledgeMap()
         knowledgeBase.showsKnowledgeHome = false
         showsFileDocument = true
-        folder.openKnowledgeMatch(match)
+        return true
     }
 
     /// Opens a persistent citation stored in a compiled source card or concept page.
@@ -4704,6 +4726,22 @@ private struct WorkspaceView: View {
     }
 
     private var documentPane: some View {
+        HStack(spacing: 0) {
+            documentStack
+            if let folder = workspace.knowledgeSearchFolder {
+                Divider()
+                BookAssistantPanel(assistant: workspace.bookAssistant, directory: nil,
+                                   bookTitle: folder.root.lastPathComponent,
+                                   currentPosition: { nil }, open: workspace.openKnowledgePassage,
+                                   close: workspace.knowledgeBase.toggleAssistant,
+                                   saveAsNote: workspace.knowledgeBase.saveAnswerAsNote,
+                                   knowledgeProgress: workspace.knowledgeBase.progress)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var documentStack: some View {
         ZStack {
             projectContent
                 .overlay(alignment: .bottom) {
@@ -4813,38 +4851,14 @@ private struct WorkspaceView: View {
             .id(revision)
         } else if let book = workspace.epub {
             EPUBReader(book: book, actions: workspace.epubActions).id(workspace.standaloneRevision)
-        } else if workspace.knowledgeBase.showsKnowledgeHome, workspace.knowledgeBase.isEnabled, let folder = workspace.folder {
-            HStack(spacing: 0) {
-                KnowledgeHomeView(controller: workspace.knowledgeBase,
-                                  openCitation: workspace.openKnowledgeCitation,
-                                  close: { workspace.knowledgeBase.showsKnowledgeHome = false })
-                if workspace.knowledgeBase.showsAssistant {
-                    Divider()
-                    BookAssistantPanel(assistant: workspace.bookAssistant, directory: nil,
-                                       bookTitle: folder.root.lastPathComponent,
-                                       currentPosition: { nil },
-                                       open: workspace.openKnowledgePassage,
-                                       close: { workspace.knowledgeBase.showsAssistant = false },
-                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote,
-                                       knowledgeProgress: workspace.knowledgeBase.progress)
-                }
-            }
+        } else if workspace.knowledgeBase.showsKnowledgeHome, workspace.knowledgeBase.isEnabled {
+            KnowledgeHomeView(controller: workspace.knowledgeBase,
+                              openCitation: workspace.openKnowledgeCitation,
+                              close: { workspace.knowledgeBase.showsKnowledgeHome = false })
         } else if workspace.showsFileDocument, let folder = workspace.folder {
-            HStack(spacing: 0) {
-                FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
-                                    outlinePreferences: outline, pathBar: pathBar)
-                    .id(folder.root)
-                if workspace.knowledgeBase.showsAssistant, workspace.knowledgeBase.isEnabled {
-                    Divider()
-                    BookAssistantPanel(assistant: workspace.bookAssistant, directory: nil,
-                                       bookTitle: folder.root.lastPathComponent,
-                                       currentPosition: { nil },
-                                       open: workspace.openKnowledgePassage,
-                                       close: { workspace.knowledgeBase.showsAssistant = false },
-                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote,
-                                       knowledgeProgress: workspace.knowledgeBase.progress)
-                }
-            }
+            FolderWorkspaceView(folder: folder, createManuscript: workspace.createManuscript,
+                                outlinePreferences: outline, pathBar: pathBar)
+                .id(folder.root)
         } else if let preview = workspace.preview {
             readingWorkspace(preview)
         } else {
@@ -4916,18 +4930,12 @@ private struct WorkspaceView: View {
                     BookmarkSidebar(bookmarks: workspace.bookmarks, open: workspace.openBookmark,
                                     remove: workspace.removeBookmark)
                         .disabled(!workspace.canUseBookmarks)
-                } else if workspace.showsBookAssistant || (workspace.knowledgeBase.showsAssistant && workspace.knowledgeBase.isEnabled) {
+                } else if workspace.showsBookAssistant && !workspace.knowledgeBase.isEnabled {
                     Divider()
                     BookAssistantPanel(assistant: workspace.bookAssistant, directory: preview,
                                        bookTitle: workspace.bookContents?.title ?? workspace.manuscriptName,
                                        currentPosition: { await workspace.readerActions.captureBookmarkPosition() },
-                                       open: workspace.knowledgeBase.isEnabled ? workspace.openKnowledgePassage : workspace.openBookPassage,
-                                       close: {
-                                           if workspace.showsBookAssistant { workspace.toggleBookAssistant() }
-                                           workspace.knowledgeBase.showsAssistant = false
-                                       },
-                                       knowledgeProgress: workspace.knowledgeBase.isEnabled
-                                           ? workspace.knowledgeBase.progress : nil)
+                                       open: workspace.openBookPassage, close: workspace.toggleBookAssistant)
                 } else if workspace.showsSectionRelations {
                     Divider()
                     AIModelReader(assistant: workspace.bookAssistant) { model in
@@ -5915,6 +5923,88 @@ struct MDPressApp: App {
 }
 
 #if MDPRESS_WORKFLOW_TESTS
+@MainActor
+func verifyFolderKnowledgeSearchRouting(in scratch: URL, executable: URL) async throws {
+    try await Workspace.verifyKnowledgeSearchRouting(in: scratch, executable: executable)
+}
+
+extension Workspace {
+    /// Exercise the same presentation route the sidebar uses, without launching an installed app.
+    static func verifyKnowledgeSearchRouting(in scratch: URL, executable: URL) async throws {
+        _ = NSApplication.shared
+        let root = scratch.appendingPathComponent("routing-sources", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var bounds = CGRect(x: 0, y: 0, width: 240, height: 240)
+        let sourceURL = root.appendingPathComponent("Source.pdf")
+        guard let pdf = CGContext(sourceURL as CFURL, mediaBox: &bounds, nil) else {
+            preconditionFailure("Could not create the synthetic PDF")
+        }
+        for _ in 0..<3 {
+            pdf.beginPDFPage(nil)
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+
+        let controller = KnowledgeBaseController(store: KnowledgeBaseStore(
+            baseDirectory: scratch.appendingPathComponent("routing-knowledge", isDirectory: true)))
+        let workspace = Workspace(knowledgeBase: controller)
+        let folder = FolderSession(root: root, state: nil, executable: executable,
+                                   recoveryStorage: scratch.appendingPathComponent("routing-recovery")) { _ in }
+        defer {
+            folder.close()
+            controller.detach()
+        }
+        workspace.manuscript = root
+        workspace.folder = folder
+        await withCheckedContinuation { continuation in
+            folder.start { _ in continuation.resume() }
+        }
+        controller.attach(folder: root, executable: executable)
+        controller.enable(mode: .searchOnly)
+        precondition(workspace.knowledgeSearchFolder === folder, "First setup opens search immediately")
+
+        workspace.showsProjectHome = true
+        workspace.showsBookmarks = true
+        workspace.pageTabs.show(ReaderPage(id: "draft.md", title: "Draft", source: "draft.md", keepsOpen: true), in: root)
+        let originalPage = workspace.pageTabs.activeID
+        controller.toggleAssistant()
+        precondition(workspace.knowledgeSearchFolder == nil, "Closing only hides the search panel")
+        controller.toggleAssistant()
+        precondition(workspace.knowledgeSearchFolder === folder && workspace.showsProjectHome
+                     && workspace.showsBookmarks && workspace.pageTabs.activeID == originalPage,
+                     "Search opens alongside Project Home without changing reader context")
+
+        workspace.hasGraphTab = true
+        workspace.showsKnowledgeMap = true
+        controller.toggleAssistant()
+        controller.toggleAssistant()
+        precondition(workspace.knowledgeSearchFolder === folder
+                     && workspace.showsKnowledgeMap && workspace.hasGraphTab
+                     && workspace.showsProjectHome && workspace.showsBookmarks
+                     && workspace.pageTabs.activeID == originalPage,
+                     "The same sidebar action opens search alongside the active Graph")
+
+        func match(_ path: String) -> BookPassageIndex.Match {
+            let passage = BookPassageIndex.Passage(id: 1, chapter: path, chapterTitle: "Source",
+                                                   anchor: nil, heading: nil, text: "Synthetic excerpt", page: 3)
+            return BookPassageIndex.Match(passage: passage, quote: "Synthetic excerpt")
+        }
+
+        let foundMissing = await workspace.revealKnowledgePassage(match("Missing.pdf"))
+        precondition(!foundMissing && workspace.showsKnowledgeMap && workspace.showsProjectHome,
+                     "A stale result must not displace the current view")
+
+        let openedSource = await workspace.revealKnowledgePassage(match("Source.pdf"))
+        precondition(openedSource && workspace.showsFileDocument
+                     && workspace.knowledgeSearchFolder === folder && folder.pdfJump?.page == 2,
+                     "Opening a result reveals the document on the cited PDF page and keeps search visible")
+        precondition(!workspace.showsKnowledgeMap && !workspace.showsProjectHome
+                     && workspace.hasGraphTab && workspace.showsBookmarks
+                     && workspace.pageTabs.activeID == originalPage,
+                     "Revealing an original source does not clear the Graph tab, bookmarks, or previously opened pages")
+    }
+}
+
 @MainActor
 func verifyUntitledMarkdownWorkflow() async {
     let application = NSApplication.shared
