@@ -456,13 +456,14 @@ struct KnowledgeStatementStyle: ButtonStyle {
 /// Marks what an AI model wrote.
 struct KnowledgeAIBadge: View {
     var body: some View {
-        Text("AI")
+        Text(words("Summary", "整理摘要"))
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.orange)
             .padding(.horizontal, 4)
             .overlay(RoundedRectangle(cornerRadius: 3)
                 .strokeBorder(.orange.opacity(0.6), style: StrokeStyle(lineWidth: 0.5, dash: [2, 1.5])))
-            .accessibilityLabel(words("Written by AI", "由 AI 写成"))
+            .help(words("Generated summary, not a verbatim quote. Open its source to verify it.", "这是生成的摘要，不是原文引述。可打开出处核对。"))
+            .accessibilityLabel(words("Generated summary, not a quote", "整理摘要，非原文引述"))
     }
 }
 

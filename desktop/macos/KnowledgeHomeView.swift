@@ -198,7 +198,7 @@ struct KnowledgeHomeView: View {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.borderless)
-            .help(words("Close Knowledge Home", "关闭知识首页"))
+            .help(words("Close Project Knowledge", "关闭项目知识"))
         }
     }
 
@@ -355,7 +355,7 @@ struct KnowledgeHomeView: View {
                         Button {
                             graphLayer = .topic(topic.id)
                         } label: {
-                            Label(words("Graph", "图谱"), systemImage: "point.3.connected.trianglepath.dotted")
+                            Label(words("Sources Graph", "资料图谱"), systemImage: "point.3.connected.trianglepath.dotted")
                                 .font(.caption)
                         }
                         .buttonStyle(.borderless)
@@ -481,7 +481,7 @@ struct KnowledgeHomeView: View {
                         graphLayer = .concept(concept.slug)
                         selectedConceptSlug = nil
                     } label: {
-                        Label(words("Graph", "图谱"), systemImage: "point.3.connected.trianglepath.dotted")
+                        Label(words("Sources Graph", "资料图谱"), systemImage: "point.3.connected.trianglepath.dotted")
                     }
                     .controlSize(.small)
                     if concept.sourceIDs.count >= 2 {
@@ -853,7 +853,7 @@ struct KnowledgeGraphView: View {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(.secondary)
-                Text(words("No knowledge graph yet", "还没有可展示的知识图谱"))
+                Text(words("No sources graph yet", "还没有可展示的资料图谱"))
                     .font(.headline)
                 Text(words("Compile sources in Auto-organize mode to build topics, concepts, and semantic links.",
                            "在「自动整理」模式下完成编译后，这里会自动呈现主题、概念与语义关联图谱。"))

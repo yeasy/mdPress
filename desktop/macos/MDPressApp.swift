@@ -364,7 +364,7 @@ private final class Workspace: ObservableObject {
     var windowTitle: String? {
         if showsKnowledgeTab {
             let name = knowledgeOwner?.folder?.root.lastPathComponent
-            return words("Knowledge", "知识首页") + (name.map { " · " + $0 } ?? "")
+            return words("Project Knowledge", "项目知识") + (name.map { " · " + $0 } ?? "")
         }
         if untitledMarkdown != nil { return UntitledMarkdown.title }
         if let standalone { return standalone.title }

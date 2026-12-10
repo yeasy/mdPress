@@ -931,7 +931,7 @@ struct KnowledgeSidebarBanner: View {
                         HStack(spacing: 4) {
                             Image(systemName: "square.grid.2x2")
                                 .font(.system(size: 11))
-                            Text(words("Knowledge", "知识首页"))
+                            Text(words("Project Knowledge", "项目知识"))
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
                         }
