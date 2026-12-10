@@ -1,9 +1,30 @@
 import SwiftUI
 
-/// Knowledge Base Home view: Topics, Recently Compiled Source Cards, Concept Detail with
-/// citations and one-click corrections, and Needs-Attention queue.
+/// Local-only results for the Knowledge Home, independent of the assistant mode.
+enum KnowledgeHomeSearch {
+    struct Result: Identifiable, Sendable {
+        let id: Int
+        let location: String
+        let snippet: String
+        let citation: KnowledgeCitation
+    }
+
+    static func run(_ query: String, in index: KnowledgeIndex) throws -> [Result] {
+        try index.search(query, limit: 20).compactMap { match in
+            let passage = match.passage
+            guard let sourceID = passage.sourceID else { return nil }
+            let snippet = match.quote.isEmpty ? String(passage.text.prefix(200)) : match.quote
+            return Result(id: passage.id, location: passage.location, snippet: snippet,
+                          citation: .init(sourceID: sourceID, path: passage.chapter,
+                                          anchor: passage.anchor, page: passage.page, opening: snippet))
+        }
+    }
+}
+
+/// Search original files first; organized material and maintenance remain separate views.
 struct KnowledgeHomeView: View {
     enum SectionTab: String, CaseIterable, Identifiable {
+        case search
         case topics
         case recent
         case attention
@@ -12,8 +33,9 @@ struct KnowledgeHomeView: View {
 
         var title: String {
             switch self {
+            case .search: words("Search Sources", "搜原文")
             case .topics: words("Topics", "主题")
-            case .recent: words("Recent Sources", "最近吸收")
+            case .recent: words("Recent Sources", "最近资料")
             case .attention: words("Needs Attention", "待处理")
             }
         }
@@ -23,7 +45,21 @@ struct KnowledgeHomeView: View {
     let openCitation: (KnowledgeCitation) -> Void
     let close: () -> Void
 
-    @State private var tab: SectionTab = .topics
+    @State private var tab: SectionTab = .search
+    @State private var sourceQuery = ""
+    @State private var sourceSearchResult: (request: SourceSearchRequest, results: [KnowledgeHomeSearch.Result]?)?
+
+    private struct SourceSearchRequest: Equatable {
+        let folder: URL?
+        let query: String
+        let progress: KnowledgeIngestCoordinator.Progress
+    }
+
+    private var sourceSearchRequest: SourceSearchRequest {
+        SourceSearchRequest(folder: controller.folder,
+                            query: sourceQuery.trimmingCharacters(in: .whitespacesAndNewlines),
+                            progress: controller.progress)
+    }
     /// The topic or concept whose neighborhood is shown as a graph, if any.
     @State private var graphLayer: KnowledgeMapProjection.Layer?
     @State private var selectedConceptSlug: String?
@@ -55,6 +91,7 @@ struct KnowledgeHomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         switch tab {
+                        case .search: sourceSearchContent
                         case .topics: topicsContent
                         case .recent: recentCardsContent
                         case .attention: attentionContent
@@ -75,29 +112,36 @@ struct KnowledgeHomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             titleRow
             if selectedConcept == nil && graphLayer == nil {
-                HStack(spacing: 12) {
-                    Picker("", selection: $tab) {
-                        ForEach(SectionTab.allCases) { item in
-                            Text(tabLabel(item)).tag(item)
-                        }
+                if tab == .topics || tab == .recent {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { sectionPicker; Spacer(minLength: 0); organizedFilter }
+                        VStack(alignment: .leading, spacing: 8) { sectionPicker; organizedFilter }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-
-                    Spacer(minLength: 0)
-
-                    if tab != .attention {
-                        TextField(words("Filter…", "筛选…"), text: $searchFilter)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 180)
-                            .controlSize(.small)
-                    }
+                } else {
+                    sectionPicker
                 }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    private var sectionPicker: some View {
+        Picker(words("Knowledge view", "项目知识视图"), selection: $tab) {
+            ForEach(SectionTab.allCases) { item in
+                Text(tabLabel(item)).tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    private var organizedFilter: some View {
+        TextField(words("Filter…", "筛选…"), text: $searchFilter)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 180)
+            .controlSize(.small)
     }
 
     private var titleRow: some View {
@@ -114,14 +158,22 @@ struct KnowledgeHomeView: View {
                 }
                 .buttonStyle(.borderless)
             } else {
-                Text(words("Knowledge Base", "知识首页"))
-                    .font(.headline)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(words("Project Knowledge", "项目知识"))
+                        .font(.headline)
+                    if let folder = controller.folder {
+                        Text(folder.lastPathComponent)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .help(folder.path)
+                    }
+                }
+                .lineLimit(1)
             }
 
             Spacer()
 
-            if controller.record?.mode == .autoOrganize {
+            if tab != .search, controller.record?.mode == .autoOrganize {
                 Button {
                     controller.startAutoCompileIfReady()
                 } label: {
@@ -152,6 +204,8 @@ struct KnowledgeHomeView: View {
 
     private func tabLabel(_ item: SectionTab) -> String {
         switch item {
+        case .search:
+            return item.title
         case .topics:
             let n = controller.snapshot.topics.count
             return n > 0 ? "\(item.title) (\(n))" : item.title
@@ -162,6 +216,111 @@ struct KnowledgeHomeView: View {
             let n = controller.healthReport.totalIssueCount
             return n > 0 ? "\(item.title) (\(n))" : item.title
         }
+    }
+
+    // MARK: - Search Sources
+
+    private var sourceSearchContent: some View {
+        let request = sourceSearchRequest
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(words("Search original files", "搜原文")).font(.title2.weight(.semibold))
+            Text(words("Find a passage in the files in this folder and open its source. Search stays on this Mac.",
+                       "在当前文件夹里找段落并打开出处。搜索只在本机运行。"))
+                .font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField(words("Enter a term or phrase", "输入关键词或短语"), text: $sourceQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(words("Search original files", "搜原文"))
+                    .accessibilityIdentifier("knowledge-source-search")
+                if !sourceQuery.isEmpty {
+                    Button { sourceQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .accessibilityLabel(words("Clear search", "清除搜索"))
+                }
+            }
+            let progress = request.progress
+            Text(sourceSearchStatus(progress))
+                .font(.caption).foregroundStyle(.secondary)
+            if !request.query.isEmpty, progress.indexedCount > 0 {
+                if let result = sourceSearchResult, result.request == request {
+                    if let matches = result.results {
+                        if matches.isEmpty {
+                            Text(words("No passages found. Try a shorter phrase or a different term.",
+                                       "没有找到相关段落。试试更短的短语或换一个词。"))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(matches) { match in
+                                Button {
+                                    openCitation(match.citation)
+                                } label: {
+                                    HStack(alignment: .top, spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(match.location).font(.callout.weight(.semibold))
+                                            Text(match.snippet).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                                        }
+                                        Spacer(minLength: 4)
+                                        Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                                            .accessibilityHidden(true)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint(words("Opens the original at this passage", "打开原文中的这段内容"))
+                            }
+                        }
+                    } else {
+                        Text(words("Search couldn’t finish. Try again with a different term.",
+                                   "搜索未能完成，请换个词重试。")).foregroundStyle(.secondary)
+                    }
+                } else {
+                    ProgressView(words("Searching…", "正在搜索…")).controlSize(.small)
+                }
+            }
+        }
+        .task(id: request) {
+            guard !request.query.isEmpty, request.progress.indexedCount > 0, let index = controller.index else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+                let matches = try await Task.detached(priority: .userInitiated) {
+                    try KnowledgeHomeSearch.run(request.query, in: index)
+                }.value
+                guard !Task.isCancelled, request == sourceSearchRequest else { return }
+                sourceSearchResult = (request, matches)
+            } catch {
+                guard !Task.isCancelled, request == sourceSearchRequest else { return }
+                sourceSearchResult = (request, nil)
+            }
+        }
+    }
+
+    private func sourceSearchStatus(_ progress: KnowledgeIngestCoordinator.Progress) -> String {
+        if progress.isPaused && progress.indexedCount == 0 {
+            return words("Indexing is paused. Resume it in Knowledge Base settings to make files searchable.",
+                         "索引已暂停。请在知识库设置中继续，才能搜索文件。")
+        }
+        if progress.indexedCount > 0 {
+            return progress.isIngesting
+                ? words("\(progress.indexedCount) files searchable · Indexing more files…",
+                        "已有 \(progress.indexedCount) 份文件可搜，正在索引其余文件…")
+                : words("\(progress.indexedCount) files searchable", "\(progress.indexedCount) 份文件可搜")
+        }
+        if progress.isIngesting || progress.isOCRRunning {
+            return words("Preparing this folder for search…", "正在准备搜索这个文件夹…")
+        }
+        if progress.isOCRPausedForPower, progress.pendingOCRPages > 0 {
+            return words("Scanned pages are waiting for text recognition. Check Needs Attention for details.",
+                         "扫描页正在等待文字识别。可在「待处理」查看详情。")
+        }
+        if progress.failedCount > 0 {
+            return words("Some files could not be indexed. Check Needs Attention for details.",
+                         "有文件未能索引。请在「待处理」查看详情。")
+        }
+        return words("No searchable files yet. Add a supported file or check Needs Attention.",
+                     "还没有可搜索的文件。可以添加支持的文件，或查看「待处理」。")
     }
 
     // MARK: - Topics Tab

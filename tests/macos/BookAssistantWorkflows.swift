@@ -142,6 +142,15 @@ struct BookAssistantWorkflows {
         """
         try index.upsert(source: .init(id: "fixture", path: "Notes.pdf", title: "Notes",
                                       contentHash: "fixture-hash", kind: "pdf", language: "en"), text: fixture)
+        let home = try KnowledgeHomeSearch.run("orchid index", in: index)
+        let homeResult = try unwrap(home.first, "Knowledge Home searches the local index directly")
+        try require(homeResult.citation.path == "Notes.pdf" && homeResult.citation.page == 3
+                    && homeResult.citation.sourceID == "fixture",
+                    "Home result opens its original PDF at the located page")
+        try require(homeResult.location.contains("Notes") && homeResult.snippet.contains("orchid"),
+                    "Home search shows a readable source and matching passage")
+        let noHomeResult = try KnowledgeHomeSearch.run("zqxjm", in: index)
+        try require(noHomeResult.isEmpty, "Home search returns an honest no-match result")
         let assistant = BookAssistant(bookID: UUID(), history: history)
         assistant.attachKnowledgeBase(index: index, mode: .autoOrganize, title: "Other", folder: folder)
         try require(assistant.canAskKnowledgeAI && assistant.isLocalSearchOnly,
