@@ -7,6 +7,11 @@ updates:
       interval: weekly
     target-branch: main
     open-pull-requests-limit: 5
+    groups:
+      chromium-dependencies:
+        patterns:
+          - "github.com/chromedp/cdproto"
+          - "github.com/chromedp/chromedp"
 
   # GitHub Actions scanning. Actions are pinned to commit SHAs in the
   # workflows; this updater is what keeps those SHAs current, so the pinning
