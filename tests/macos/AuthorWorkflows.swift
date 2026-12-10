@@ -9,6 +9,7 @@ struct AuthorWorkflows {
         let files = FileManager.default
         let root = try DesktopExport.scratchFolder()
         defer { try? files.removeItem(at: root) }
+        try await verifyWelcomeHistoryScroll(in: root.appendingPathComponent("welcome", isDirectory: true))
         try verifyQuickOpen(in: root)
         // NLTokenizer can yield both "6.6.2" and its nested "6.2" in Chinese prose.
         let entry = [["f": "cache.html", "t": "显存管理", "x": "6.6.2 节讲解了 KV Cache 的显存管理。显存管理是指分配和回收显存。"]]

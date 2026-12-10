@@ -4862,13 +4862,18 @@ private struct WorkspaceView: View {
         } else if let preview = workspace.preview {
             readingWorkspace(preview)
         } else {
-            Group {
-                if workspace.activity != nil { notice }
-                else { welcomeView }
+            GeometryReader { viewport in
+                ScrollView {
+                    Group {
+                        if workspace.activity != nil { notice }
+                        else { welcomeView }
+                    }
+                    .padding(28)
+                    .frame(maxWidth: 510, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: viewport.size.height, alignment: .center)
+                }
             }
-            .padding(28)
-            .frame(maxWidth: 510, alignment: .leading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -5147,19 +5152,10 @@ private struct WorkspaceView: View {
 
             if workspace.missingBook != nil { notice }
 
-            HStack(spacing: 12) {
-                if let book = primary, workspace.missingBook?.id != book.id {
-                    Button(words("Continue Reading", "继续阅读")) { workspace.openRecent(book) }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                }
-                if workspace.recentBooks.isEmpty {
-                    chooseManuscriptButton
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                } else {
-                    chooseManuscriptButton
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { welcomeActions(primary: primary) }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 8) { welcomeActions(primary: primary) }
             }
             .controlSize(.large)
             .disabled(!workspace.canChooseBook)
@@ -5291,8 +5287,22 @@ private struct WorkspaceView: View {
         }
     }
 
-    private var chooseManuscriptButton: some View {
-        Button(words("Open…", "打开…"), action: workspace.chooseManuscript)
+    @ViewBuilder
+    private func welcomeActions(primary: RecentBook?) -> some View {
+        let open = Button(words("Open File or Folder…", "打开文件或文件夹…"), action: workspace.chooseManuscript)
+        if let primary, workspace.missingBook?.id != primary.id {
+            Button(words("Continue Reading", "继续阅读")) { workspace.openRecent(primary) }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            open
+        } else {
+            open.buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            if primary == nil {
+                Button(words("New Markdown Draft", "新建 Markdown 草稿")) { workspace.openDraftInTab?() }
+                    .buttonStyle(.bordered)
+            }
+        }
     }
 
     private func missingBookNotice(_ book: RecentBook) -> some View {
@@ -5923,6 +5933,73 @@ struct MDPressApp: App {
 }
 
 #if MDPRESS_WORKFLOW_TESTS
+extension WorkspaceView {
+    /// Mount the actual welcome pane with expanded history; do not touch the reader's current defaults or files.
+    static func verifyWelcomeHistoryScroll(recent: [RecentBook]) async {
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 680, height: 420),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        defer { window.close() }
+        let workspace = Workspace.welcomeFixture(recent: recent)
+        let outline = FolderWorkspaceView.OutlinePreferences(
+            isOpen: .constant(false), rightOffset: .constant(0), topOffset: .constant(0),
+            width: .constant(0), height: .constant(0))
+        var welcome = Self(workspace: workspace, outline: outline)
+        welcome._showsAllRecentOnWelcome = State(initialValue: true)
+        let hosting = NSHostingView(rootView: welcome)
+        window.contentView = hosting
+        window.orderBack(nil)
+
+        func scrollViews(in view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews(in: $0) }
+        }
+        for _ in 0..<20 {
+            window.displayIfNeeded()
+            if let scroll = scrollViews(in: hosting).first, let document = scroll.documentView,
+               document.bounds.height > scroll.contentView.bounds.height {
+                let oldOrigin = scroll.contentView.bounds.origin
+                let amount = document.bounds.height - scroll.contentView.bounds.height
+                let y = oldOrigin.y <= amount / 2 ? amount : 0
+                scroll.contentView.scroll(to: CGPoint(x: oldOrigin.x, y: y))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                precondition(abs(scroll.contentView.bounds.origin.y - oldOrigin.y) > 1,
+                             "Expanded recent history must scroll to reveal its final rows")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        preconditionFailure("Expanded recent history is taller than a compact pane and needs a vertical scroll view")
+    }
+}
+
+extension Workspace {
+    static func welcomeFixture(recent: [RecentBook]) -> Workspace {
+        let workspace = Workspace()
+        workspace.recentBooks = recent
+        return workspace
+    }
+}
+
+@MainActor
+func verifyWelcomeHistoryScroll(in scratch: URL) async throws {
+    let suite = "io.github.yeasy.mdpress.welcome.tests.\(UUID())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let history = ReadingHistory(defaults: defaults)
+    for index in 1...10 {
+        let folder = scratch.appendingPathComponent("Book \(index)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let book = history.recordOpening(folder)
+        history.savePosition(ReadingPosition(chapter: "intro.html", chapterTitle: "Introduction \(index)"), for: book.id)
+    }
+    precondition(history.books.count == 10)
+    await WorkspaceView.verifyWelcomeHistoryScroll(recent: history.books)
+}
+
 @MainActor
 func verifyFolderKnowledgeSearchRouting(in scratch: URL, executable: URL) async throws {
     try await Workspace.verifyKnowledgeSearchRouting(in: scratch, executable: executable)
