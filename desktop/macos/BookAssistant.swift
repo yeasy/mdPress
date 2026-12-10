@@ -285,13 +285,15 @@ final class BookAssistant: ObservableObject {
         return turn
     }
 
-    /// Explicit reader actions (quizzes, relations, writing knowledge pages) are independent
-    /// of whether the folder search composer is in offline search or AI mode.
-    func bookToolConfiguration() -> AIConfiguration? {
-        try? AIConfiguration.configured(
-            providerOverride: canAskKnowledgeAI ? knowledgeProviderOverride : nil,
-            modelOverride: canAskKnowledgeAI ? knowledgeModelOverride : nil
-        )
+    /// Explicit reader actions can use a configured route even if the composer is set to
+    /// Local Search, but only when the folder itself allows AI.
+    func bookToolConfiguration(
+        resolve: (AIProvider?, String?) throws -> AIConfiguration = {
+            try AIConfiguration.configured(providerOverride: $0, modelOverride: $1)
+        }
+    ) -> AIConfiguration? {
+        guard !isKnowledgeBase || canAskKnowledgeAI else { return nil }
+        return try? resolve(knowledgeProviderOverride, knowledgeModelOverride)
     }
 
     func refreshConfiguration() {

@@ -157,7 +157,16 @@ struct BookAssistantWorkflows {
         try require(assistant.turns.last?.state == .notFound && assistant.turns.last?.isLocalSearch == true,
                     "Without a match, report no result locally")
         let reopened = BookAssistant(bookID: UUID(), history: history)
+        var toolRouteChecks = 0
+        let noProvider: (AIProvider?, String?) throws -> AIConfiguration = { _, _ in
+            toolRouteChecks += 1
+            throw Failure("No provider in this fixture")
+        }
+        _ = reopened.bookToolConfiguration(resolve: noProvider)
+        try require(toolRouteChecks == 1, "A standalone book still resolves explicit AI actions")
         reopened.attachKnowledgeBase(index: index, mode: .ask, title: "Other", folder: folder)
+        _ = reopened.bookToolConfiguration(resolve: noProvider)
+        try require(toolRouteChecks == 2, "An AI-enabled folder can resolve explicit tools while its composer stays local")
         let saved = try unwrap(reopened.conversations.first, "Local search can be revisited from disk")
         reopened.open(saved)
         let reopenedPassage = reopened.turns.first?.citedSources.first?.match.passage
@@ -170,6 +179,8 @@ struct BookAssistantWorkflows {
                     "A search-only folder cannot enable provider calls")
         try require(reopened.configuration == nil && reopened.setupIssue == nil,
                     "Returning to local-only clears any prior provider state")
+        _ = reopened.bookToolConfiguration(resolve: noProvider)
+        try require(toolRouteChecks == 2, "A search-only knowledge folder never resolves a provider for book tools")
     }
 
     @MainActor
