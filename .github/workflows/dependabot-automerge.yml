@@ -1,0 +1,43 @@
+name: Dependency auto-merge
+
+on:
+  schedule:
+    - cron: '47 11 * * *'
+  workflow_run:
+    workflows: ["CI","CodeQL"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report eligibility without merging
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: dependency-automerge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: >-
+      github.repository_owner == 'yeasy' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: yeasy/AgentGo/.github/actions/dependency-automerge@f6cdc4e2f401403b574ee628872e7437fe876965
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          required-checks: '["Test (ubuntu-latest, 1.26)","Test (macos-latest, 1.26)","Test (windows-latest, 1.26)","Docker Build Smoke Test","Lint","Vulnerability scan","Build","Analyze (go)"]'
+          post-merge-workflows: '["ci.yml","codeql.yml","macos-preview.yml"]'
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
