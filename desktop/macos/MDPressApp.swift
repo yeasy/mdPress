@@ -6002,19 +6002,6 @@ extension WorkspaceView {
 }
 
 extension Workspace {
-    /// A temporary folder session with no persisted workspace history or recovery data.
-    static func knowledgeCitationFixture(root: URL, executable: URL, recovery: URL) async -> Workspace {
-        let workspace = Workspace()
-        let folder = FolderSession(root: root, state: nil, executable: executable, recoveryStorage: recovery,
-                                   autosaveEnabled: false) { _ in }
-        await withCheckedContinuation { continuation in
-            folder.start { _ in continuation.resume() }
-        }
-        workspace.folder = folder
-        workspace.showsFileDocument = true
-        return workspace
-    }
-
     static func welcomeFixture(recent: [RecentBook]) -> Workspace {
         let workspace = Workspace()
         workspace.recentBooks = recent
@@ -6043,7 +6030,72 @@ func verifyFolderKnowledgeSearchRouting(in scratch: URL, executable: URL) async 
     try await Workspace.verifyKnowledgeSearchRouting(in: scratch, executable: executable)
 }
 
+@MainActor
+func verifyProjectKnowledgeCitationNavigation(root: URL, recovery: URL, executable: URL) async throws {
+    try await Workspace.verifyCitationNavigation(root: root, recovery: recovery, executable: executable)
+}
+
 extension Workspace {
+    static func verifyCitationNavigation(root: URL, recovery: URL, executable: URL) async throws {
+        let current = root.appendingPathComponent("Current.md")
+        let cited = root.appendingPathComponent("Cited.txt")
+        try "# Current\n\nSaved text.".write(to: current, atomically: true, encoding: .utf8)
+        try "Cited text.".write(to: cited, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: current); try? FileManager.default.removeItem(at: cited) }
+
+        let owner = Workspace()
+        let folder = FolderSession(root: root, state: nil, executable: executable, recoveryStorage: recovery,
+                                   autosaveEnabled: false) { _ in }
+        defer { folder.close() }
+        await withCheckedContinuation { continuation in
+            folder.start { _ in continuation.resume() }
+        }
+        owner.manuscript = root
+        owner.folder = folder
+        owner.showsFileDocument = true
+        guard let item = folder.snapshot?.item(at: "Current.md") else {
+            preconditionFailure("Expected the synthetic project to be scanned")
+        }
+        precondition(folder.openFile(item, editing: true, sourceMode: true))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while folder.markdownDraft == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        guard let original = folder.markdownDraft?.text else { preconditionFailure("Expected current document editor") }
+        let unsavedDraft = original + "\n\nDraft still in progress."
+        folder.updateMarkdown(unsavedDraft)
+        folder.rememberCaret(5, for: "Current.md")
+        if let page = owner.currentPage { owner.pageHistory.record(page, in: root) }
+
+        let knowledge = Workspace()
+        var focuses = 0
+        knowledge.showKnowledge(of: owner) { focuses += 1 }
+        func citation(_ path: String) -> KnowledgeCitation {
+            .init(sourceID: path, path: path, anchor: nil, page: nil, opening: "Cited text.")
+        }
+
+        await knowledge.openCitationFromKnowledgeTab(citation("Removed.md"))
+        precondition(focuses == 0, "A stale citation must not switch away from Project Knowledge")
+        precondition(folder.selected?.id == "Current.md" && folder.markdownDraft?.text == unsavedDraft)
+
+        await knowledge.openCitationFromKnowledgeTab(citation("Cited.txt"))
+        precondition(focuses == 1, "A successful reveal brings the owning reader forward")
+        let sourceDeadline = ContinuousClock.now + .seconds(5)
+        while folder.selected?.id != "Cited.txt", ContinuousClock.now < sourceDeadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        precondition(folder.selected?.id == "Cited.txt")
+        precondition(folder.isChapterDirty("Current.md"), "Leaving for a citation retains the prior editor draft")
+        if let page = owner.currentPage { owner.pageHistory.record(page, in: root) }
+        owner.goBack()
+        let backDeadline = ContinuousClock.now + .seconds(5)
+        while folder.markdownDraft?.text != unsavedDraft, ContinuousClock.now < backDeadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        precondition(folder.selected?.id == "Current.md" && folder.markdownDraft?.text == unsavedDraft)
+        precondition(folder.state.positions["Current.md"]?.editorCaret == 5, "Back retains the draft's saved caret")
+    }
+
     /// Exercise the same presentation route the sidebar uses, without launching an installed app.
     static func verifyKnowledgeSearchRouting(in scratch: URL, executable: URL) async throws {
         _ = NSApplication.shared

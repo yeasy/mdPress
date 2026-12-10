@@ -24,8 +24,8 @@ struct KnowledgeReviewWorkflows {
         """
         try original.write(to: note, atomically: true, encoding: .utf8)
 
-        try await verifyCitationNavigation(root: root, recovery: workspace.appendingPathComponent("Recovery"),
-                                           executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        try await verifyProjectKnowledgeCitationNavigation(root: root, recovery: workspace.appendingPathComponent("Recovery"),
+                                                           executable: URL(fileURLWithPath: CommandLine.arguments[1]))
 
         let engine = DesktopExport(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
         let storeURL = workspace.appendingPathComponent("KnowledgeReviews.json")
@@ -144,56 +144,4 @@ struct KnowledgeReviewWorkflows {
         -> KnowledgeReviewSnapshot.Entry {
         snapshot.entries.first { $0.id == relationship.key }!
     }
-    @MainActor
-    private static func verifyCitationNavigation(root: URL, recovery: URL, executable: URL) async throws {
-        let current = root.appendingPathComponent("Current.md")
-        let cited = root.appendingPathComponent("Cited.txt")
-        try "# Current\n\nSaved text.".write(to: current, atomically: true, encoding: .utf8)
-        try "Cited text.".write(to: cited, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: current); try? FileManager.default.removeItem(at: cited) }
-
-        let owner = await Workspace.knowledgeCitationFixture(root: root, executable: executable, recovery: recovery)
-        guard let folder = owner.folder, let item = folder.snapshot?.item(at: "Current.md") else {
-            preconditionFailure("Expected the synthetic project to be scanned")
-        }
-        precondition(folder.openFile(item, editing: true, sourceMode: true))
-        let deadline = ContinuousClock.now + .seconds(5)
-        while folder.markdownDraft == nil, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(15))
-        }
-        guard let original = folder.markdownDraft?.text else { preconditionFailure("Expected current document editor") }
-        let unsavedDraft = original + "\n\nDraft still in progress."
-        folder.updateMarkdown(unsavedDraft)
-        folder.rememberCaret(5, for: "Current.md")
-        if let page = owner.currentPage { owner.pageHistory.record(page, in: root) }
-
-        let knowledge = Workspace()
-        var focuses = 0
-        knowledge.showKnowledge(of: owner) { focuses += 1 }
-        func citation(_ path: String) -> KnowledgeCitation {
-            .init(sourceID: path, path: path, anchor: nil, page: nil, opening: "Cited text.")
-        }
-
-        await knowledge.openCitationFromKnowledgeTab(citation("Removed.md"))
-        precondition(focuses == 0, "A stale citation must not switch away from Project Knowledge")
-        precondition(folder.selected?.id == "Current.md" && folder.markdownDraft?.text == unsavedDraft)
-
-        await knowledge.openCitationFromKnowledgeTab(citation("Cited.txt"))
-        precondition(focuses == 1, "A successful reveal brings the owning reader forward")
-        let sourceDeadline = ContinuousClock.now + .seconds(5)
-        while folder.selected?.id != "Cited.txt", ContinuousClock.now < sourceDeadline {
-            try await Task.sleep(for: .milliseconds(15))
-        }
-        precondition(folder.selected?.id == "Cited.txt")
-        precondition(folder.isChapterDirty("Current.md"), "Leaving for a citation retains the prior editor draft")
-        if let page = owner.currentPage { owner.pageHistory.record(page, in: root) }
-        owner.goBack()
-        let backDeadline = ContinuousClock.now + .seconds(5)
-        while folder.markdownDraft?.text != unsavedDraft, ContinuousClock.now < backDeadline {
-            try await Task.sleep(for: .milliseconds(15))
-        }
-        precondition(folder.selected?.id == "Current.md" && folder.markdownDraft?.text == unsavedDraft)
-        precondition(folder.state.positions["Current.md"]?.editorCaret == 5, "Back retains the draft's saved caret")
-    }
-
 }
