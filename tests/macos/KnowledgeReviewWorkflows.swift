@@ -58,6 +58,27 @@ struct KnowledgeReviewWorkflows {
         precondition(mergedOntology.count == 1 && mergedOntology[0].sources.count == 2,
                      "Expected both local type proofs after alias merging. Passages: \(before.analysisPassages.map(\.excerpt))")
 
+        // The inspector must not turn a reversed edge into a different claim,
+        // present glossary membership as an AI result, or manufacture excerpts.
+        let semanticDetails = KnowledgeGraphConnection(edge: visible[0], subject: required.subject,
+            object: required.object, reviewStatus: entry(required, in: reopened).status)
+        precondition(semanticDetails.relationship?.origin == .ai)
+        precondition(semanticDetails.relationship?.key == required.key)
+        precondition(semanticDetails.reviewLabel != nil && semanticDetails.evidence.count == 1)
+        precondition(semanticDetails.evidence.first?.anchor == "indexes")
+        precondition(semanticDetails.evidence.first?.excerpt == firstQuote)
+        precondition(semanticDetails.relationLabel(from: visible[0].source) != semanticDetails.relationLabel(from: visible[0].target))
+        let localDetails = KnowledgeGraphConnection(edge: mergedOntology[0], subject: "vector index",
+            object: "data structure", reviewStatus: nil)
+        precondition(localDetails.relationship?.origin == .local)
+        precondition(localDetails.provenance != semanticDetails.provenance)
+        let unsupported = BookKnowledgeMap.Edge(source: "concept:member", target: "concept:topic", kind: .ontology(.partOf),
+                                                strength: 1, sources: [])
+        let glossary = KnowledgeGraphConnection(edge: unsupported, subject: "member", object: "topic", reviewStatus: .needsReview)
+        precondition(glossary.evidence.isEmpty && glossary.reviewLabel != semanticDetails.reviewLabel)
+        precondition(glossary.provenance != localDetails.provenance)
+        precondition(glossary.evidenceLabel != semanticDetails.evidenceLabel)
+
         let analysis = GraphSemanticAnalysis(store: store)
         analysis.attach(before, project: root)
         let local = KnowledgeRelationship(subject: "vector index", predicate: .isA, object: "data structure",

@@ -326,6 +326,7 @@ struct KnowledgeMapView: View {
         case .ready(let map) where !map.concepts.isEmpty:
             KnowledgeMapExplorer(map: review?.map ?? map, tint: accent.tint(in: colorScheme),
                                  openSource: openSource, review: { showReview($0) },
+                                 reviewStatuses: Dictionary(uniqueKeysWithValues: (review?.entries ?? []).map { ($0.id, $0.status) }),
                                  merge: { presentation.merge = $0 }, separate: semanticAnalysis.separate,
                                  conceptPages: Dictionary(wiki.concepts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                                  openStatement: { statement in if let match = wiki.match(for: statement) { openMatch(match) } },
@@ -361,6 +362,66 @@ struct KnowledgeMapView: View {
     }
 }
 
+/// Presents only relationships and passages already in the graph. The canonical
+/// endpoints preserve direction even when the reader selects the target node.
+struct KnowledgeGraphConnection {
+    let edge: BookKnowledgeMap.Edge
+    let subject: String
+    let object: String
+    let reviewStatus: KnowledgeReviewSnapshot.Status?
+
+    var predicateLabel: String {
+        switch edge.kind {
+        case .reference: words("Links to", "引用了")
+        case .contains: words("Mentions", "提及")
+        case .ontology(let predicate), .semantic(let predicate): predicate.label(incoming: false)
+        }
+    }
+
+    func relationLabel(from node: String) -> String {
+        guard node == edge.target else { return predicateLabel }
+        switch edge.kind {
+        case .reference: return words("Linked from", "被引用")
+        case .contains: return words("Mentioned in", "见于")
+        case .ontology(let predicate), .semantic(let predicate): return predicate.label(incoming: true)
+        }
+    }
+
+    var provenance: String {
+        switch edge.kind {
+        case .reference: words("Link in the text", "原文链接")
+        case .contains: words("Text mention", "原文提及")
+        case .ontology(.partOf): words("Glossary grouping", "术语表归类")
+        case .ontology: words("Text-supported relationship", "原文关系")
+        case .semantic: words("AI inference", "AI 推断")
+        }
+    }
+
+    var reviewLabel: String? {
+        switch reviewStatus {
+        case .needsReview: words("Needs review", "待复核")
+        case .suggested: words("Not yet reviewed", "尚未审阅")
+        case .accepted: words("Reviewed", "已审阅")
+        case .rejected, nil: nil
+        }
+    }
+
+    var evidence: [BookKnowledgeMap.Source] { edge.sources }
+    var evidenceLabel: String {
+        switch evidence.count {
+        case 0: words("No source passage attached", "未附原文依据")
+        case 1: words("1 source", "1 条依据")
+        default: words("\(evidence.count) sources", "\(evidence.count) 条依据")
+        }
+    }
+
+    var relationship: KnowledgeRelationship? {
+        guard let predicate = edge.kind.ontologyPredicate ?? edge.kind.semanticPredicate else { return nil }
+        return KnowledgeRelationship(subject: subject, predicate: predicate, object: object, sources: evidence,
+                                     origin: edge.kind.semanticPredicate == nil ? .local : .ai)
+    }
+}
+
 private struct KnowledgeMapExplorer: View {
     fileprivate enum Scope { case overview, local }
     fileprivate enum Filter: CaseIterable {
@@ -384,6 +445,7 @@ private struct KnowledgeMapExplorer: View {
     let tint: Color
     let openSource: (BookKnowledgeMap.Source) -> Void
     let review: (KnowledgeRelationship) -> Void
+    let reviewStatuses: [KnowledgeRelationship.Key: KnowledgeReviewSnapshot.Status]
     let merge: (BookKnowledgeMap.Concept) -> Void
     let separate: (String) -> Void
     /// The AI knowledge pages of concepts, by folded name.
@@ -408,7 +470,9 @@ private struct KnowledgeMapExplorer: View {
     private let keep: (Selection) -> Void
 
     init(map: BookKnowledgeMap, tint: Color, openSource: @escaping (BookKnowledgeMap.Source) -> Void,
-         review: @escaping (KnowledgeRelationship) -> Void, merge: @escaping (BookKnowledgeMap.Concept) -> Void,
+         review: @escaping (KnowledgeRelationship) -> Void,
+         reviewStatuses: [KnowledgeRelationship.Key: KnowledgeReviewSnapshot.Status],
+         merge: @escaping (BookKnowledgeMap.Concept) -> Void,
          separate: @escaping (String) -> Void, conceptPages: [String: BookWiki.ConceptPage] = [:],
          openStatement: @escaping (BookWiki.Statement) -> Void = { _ in }, openPage: @escaping (String) -> Void = { _ in },
          focus: Binding<String?> = .constant(nil), selection: Selection? = nil, keep: @escaping (Selection) -> Void = { _ in }) {
@@ -416,6 +480,7 @@ private struct KnowledgeMapExplorer: View {
         self.tint = tint
         self.openSource = openSource
         self.review = review
+        self.reviewStatuses = reviewStatuses
         self.merge = merge
         self.separate = separate
         self.conceptPages = conceptPages
@@ -433,12 +498,15 @@ private struct KnowledgeMapExplorer: View {
         Dictionary(uniqueKeysWithValues: map.concepts.map { ($0.id, $0) })
     }
 
+    private func includesInGraph(_ node: BookKnowledgeMap.Concept) -> Bool {
+        selection.filter.includes(node) &&
+            (selection.filter != .semantic || map.connections(for: node.id).contains { $0.kind.semanticPredicate != nil })
+    }
+
     private var visibleNodes: [BookKnowledgeMap.Concept] {
         let term = selection.query.trimmingCharacters(in: .whitespacesAndNewlines)
         return map.concepts.filter { node in
-            selection.filter.includes(node) &&
-                (selection.filter != .semantic || map.connections(for: node.id).contains { $0.kind.semanticPredicate != nil }) &&
-                (term.isEmpty || node.title.localizedStandardContains(term) ||
+            includesInGraph(node) && (term.isEmpty || node.title.localizedStandardContains(term) ||
                 node.aliases.contains { $0.localizedStandardContains(term) } ||
                 (node.kind == .document && node.sources.first?.chapter.localizedStandardContains(term) == true))
         }
@@ -450,16 +518,23 @@ private struct KnowledgeMapExplorer: View {
 
     static let documentNodeLimit = 300
 
-    private var graphNodes: [BookKnowledgeMap.Concept] {
-        let visible = visibleNodes
+    static let neighborLimit = 20
+
+    private func localNeighborIDs(of focus: String) -> [String] {
+        // A search finds the starting node. Its neighbors need not contain the
+        // search string, otherwise an exact match produces an empty local map.
+        let indexed = nodesByID
+        var included: Set<String> = [focus]
+        return visibleConnections(for: focus).map { $0.neighbor(of: focus) }.filter { id in
+            guard let node = indexed[id], includesInGraph(node) else { return false }
+            return included.insert(id).inserted
+        }
+    }
+
+    private func graphNodes(visible: [BookKnowledgeMap.Concept], localNeighbors: [String]) -> [BookKnowledgeMap.Concept] {
         if selection.scope == .local, let focus = selection.focus {
-            let indexedNodes = nodesByID
-            let matches = Set(visible.map(\.id))
-            var included: Set<String> = [focus]
-            let neighbors = visibleConnections(for: focus).lazy.map { $0.neighbor(of: focus) }.filter {
-                matches.contains($0) && included.insert($0).inserted
-            }
-            return [indexedNodes[focus]].compactMap { $0 } + neighbors.prefix(20).compactMap { indexedNodes[$0] }
+            let indexed = nodesByID
+            return ([focus] + localNeighbors.prefix(Self.neighborLimit)).compactMap { indexed[$0] }
         }
         // Prioritize explicit links in the overview when a large project cannot
         // fit every label and node. All nodes remain available in search.
@@ -513,7 +588,10 @@ private struct KnowledgeMapExplorer: View {
     private func focusRequested() {
         guard let id = focusRequest else { return }
         focusRequest = nil
-        if nodesByID[id] != nil { select(id) }
+        if nodesByID[id] != nil {
+            select(id)
+            selection.scope = .local
+        }
     }
 
     /// The knowledge page of a concept, by its name or an alias.
@@ -593,7 +671,10 @@ private struct KnowledgeMapExplorer: View {
     }
 
     private var graphPanel: some View {
-        let nodes = graphNodes
+        let visible = visibleNodes
+        let localNeighbors = selection.scope == .local ? selection.focus.map(localNeighborIDs(of:)) ?? [] : []
+        let nodes = graphNodes(visible: visible, localNeighbors: localNeighbors)
+        let total = selection.scope == .local && selection.focus != nil ? localNeighbors.count + 1 : visible.count
         let ids = Set(nodes.map(\.id))
         let edges = map.edges.filter {
             ids.contains($0.source) && ids.contains($0.target) &&
@@ -610,8 +691,8 @@ private struct KnowledgeMapExplorer: View {
                 .labelsHidden()
                 .frame(maxWidth: 210)
                 Spacer(minLength: 8)
-                if selection.scope == .overview, nodes.count < visibleNodes.count {
-                    Text(words("\(nodes.count) of \(visibleNodes.count) nodes", "\(nodes.count) / \(visibleNodes.count) 个节点"))
+                if nodes.count < total {
+                    Text(words("Showing \(nodes.count) of \(total) nodes", "显示 \(nodes.count) / \(total) 个节点"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -673,6 +754,10 @@ private struct KnowledgeMapExplorer: View {
                         .font(.headline)
                         .lineLimit(3)
                         .accessibilityAddTraits(.isHeader)
+                    Label(node.kind == .document ? words("Document", "文稿") : node.isTopic ? words("Glossary topic", "术语表主题") : words("Concept", "概念"),
+                          systemImage: node.kind == .document ? "doc.text" : node.isTopic ? "square" : "circle.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     if node.kind == .document, let source = node.sources.first {
                         Text(source.chapter)
                             .font(.caption)
@@ -681,10 +766,6 @@ private struct KnowledgeMapExplorer: View {
                         Button(words("Open Document", "打开文稿")) { openSource(source) }
                             .buttonStyle(.link)
                     } else if node.kind == .concept {
-                        if node.isTopic {
-                            Text(words("Topic in the glossary", "术语表中的主题"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
                         if node.mentions > 0 {
                             Text(words("Named in \(node.mentions) passages of the text", "正文中有 \(node.mentions) 处提及"))
                                 .font(.caption).foregroundStyle(.secondary)
@@ -713,40 +794,42 @@ private struct KnowledgeMapExplorer: View {
                 Divider()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
-                        if node.kind == .concept, let page = conceptPage(for: node) {
-                            knowledgePage(page)
-                        }
                         if node.kind == .concept {
-                            detailTitle(words("Sources", "原文出处"))
-                            ForEach(node.sources) { source in
-                                KnowledgeSourceRow(source: source, open: { openSource(source) })
+                            detailTitle(words("In the text", "原文中的说法"))
+                            if let first = node.sources.first {
+                                KnowledgeSourceRow(source: first, showsLocation: true, open: { openSource(first) })
+                                if node.sources.count > 1 {
+                                    DisclosureGroup(words("More sources (\(node.sources.count - 1))", "更多出处（\(node.sources.count - 1) 条）")) {
+                                        ForEach(node.sources.dropFirst()) { source in
+                                            KnowledgeSourceRow(source: source, showsLocation: true, open: { openSource(source) })
+                                        }
+                                    }
+                                    .id(node.id)
+                                    .font(.caption)
+                                }
+                            } else {
+                                Text(words("No source passage attached", "未附原文依据"))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        if edges.isEmpty && node.kind == .document {
-                            Text(words("No connections found", "暂未发现关联"))
+                        detailTitle(words("Related nodes", "相关节点"))
+                        if edges.isEmpty {
+                            Text(words("No connections in this view", "当前视图没有关联"))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
-                        if !edges.isEmpty {
-                            detailTitle(words("Connections", "关联"))
-                            ForEach(edges) { edge in
-                                if let neighbor = indexedNodes[edge.neighbor(of: node.id)] {
-                                    connectionRow(edge, from: node.id, to: neighbor)
-                                    if selection.selectedEdge == edge.id {
-                                        ForEach(edge.sources) { source in
-                                            KnowledgeSourceRow(source: source, open: { openSource(source) })
-                                        }
-                                        if let predicate = edge.kind.ontologyPredicate ?? edge.kind.semanticPredicate,
-                                           let subject = indexedNodes[edge.source]?.title,
-                                           let object = indexedNodes[edge.target]?.title {
-                                            Button(words("Review Relationship…", "审阅关系…")) {
-                                                review(KnowledgeRelationship(subject: subject, predicate: predicate, object: object,
-                                                                             sources: edge.sources))
-                                            }
-                                        }
-                                    }
+                        ForEach(edges) { edge in
+                            if let neighbor = indexedNodes[edge.neighbor(of: node.id)],
+                               let subject = indexedNodes[edge.source]?.title, let object = indexedNodes[edge.target]?.title {
+                                let status = (edge.kind.ontologyPredicate ?? edge.kind.semanticPredicate).flatMap {
+                                    reviewStatuses[KnowledgeRelationship.Key(subject, $0, object)]
                                 }
+                                connectionRow(KnowledgeGraphConnection(edge: edge, subject: subject, object: object,
+                                                                       reviewStatus: status), from: node.id, neighbor: neighbor)
                             }
+                        }
+                        if node.kind == .concept, let page = conceptPage(for: node) {
+                            knowledgePage(page)
                         }
                     }
                     .padding(12)
@@ -760,8 +843,8 @@ private struct KnowledgeMapExplorer: View {
                     .accessibilityHidden(true)
                 Text(words("Select a term or document", "点选术语或文稿"))
                     .font(.callout)
-                Text(words("Its definition, related terms and the passages that mention it appear here. Lines show a topic a term belongs to, a type of, or a link between files.",
-                           "这里会显示它的释义、相关术语和提到它的段落。连线表示术语所属的主题、类型关系或文件之间的链接。"))
+                Text(words("Choose a node on the map or in the list to see what it connects to and read the original sources.",
+                           "从图中或列表选择节点，即可查看相关节点及原文依据。"))
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -810,54 +893,73 @@ private struct KnowledgeMapExplorer: View {
             .padding(.vertical, 3)
     }
 
-    private func connectionRow(_ edge: BookKnowledgeMap.Edge, from node: String,
-                               to neighbor: BookKnowledgeMap.Concept) -> some View {
-        let active = selection.selectedEdge == edge.id
-        return HStack(spacing: 2) {
-            Button {
-                selection.selectedEdge = active ? nil : edge.id
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(neighbor.title).font(.callout.weight(.medium)).lineLimit(2)
-                    Text(relationLabel(edge, node: node))
-                        .font(.caption)
-                        .foregroundStyle(edge.kind.semanticPredicate == nil ? Color.secondary : Color.purple)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(7)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(active ? .isSelected : [])
-            .accessibilityHint(words("Show source evidence", "显示原文依据"))
+    private func connectionRow(_ connection: KnowledgeGraphConnection, from node: String,
+                               neighbor: BookKnowledgeMap.Concept) -> some View {
+        let id = connection.edge.id
+        return HStack(alignment: .top, spacing: 4) {
+            connectionDisclosure(connection, from: node, neighbor: neighbor)
             Button { select(neighbor.id) } label: {
-                Image(systemName: "chevron.right")
+                Image(systemName: "arrow.right")
                     .font(.caption.weight(.semibold))
-                    .frame(width: 24, height: 26)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(tint)
-            .accessibilityLabel(words("Focus \(neighbor.title)", "聚焦「\(neighbor.title)」"))
-            .help(words("Focus \(neighbor.title)", "聚焦「\(neighbor.title)」"))
+            .accessibilityLabel(words("Focus on \(neighbor.title)", "聚焦「\(neighbor.title)」"))
+            .help(words("Focus on \(neighbor.title)", "聚焦「\(neighbor.title)」"))
         }
-        .background(active ? tint.opacity(0.13) : .primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+        .padding(7)
+        .background((selection.selectedEdge == id ? tint.opacity(0.10) : .primary.opacity(0.04)),
+                    in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func relationLabel(_ edge: BookKnowledgeMap.Edge, node: String) -> String {
-        switch edge.kind {
-        case .reference:
-            return edge.source == node ? words("Links to", "引用了") : words("Linked from", "被引用")
-        case .contains:
-            return edge.source == node ? words("Mentioned here", "文稿提到") : words("Source document", "出处文稿")
-        case .ontology(let predicate):
-            return predicate.label(incoming: edge.target == node)
-        case .semantic(let predicate):
-            return "AI · \(predicate.label(incoming: edge.target == node))"
+    private func connectionDisclosure(_ connection: KnowledgeGraphConnection, from node: String,
+                                      neighbor: BookKnowledgeMap.Concept) -> some View {
+        let id = connection.edge.id
+        return DisclosureGroup(isExpanded: Binding(get: { selection.selectedEdge == id }, set: { expanded in
+            if expanded { selection.selectedEdge = id }
+            else if selection.selectedEdge == id { selection.selectedEdge = nil }
+        })) {
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(connection.subject).fontWeight(.medium)
+                    Text(connection.predicateLabel).foregroundStyle(.secondary)
+                    Text(connection.object).fontWeight(.medium)
+                }
+                .font(.caption)
+                .accessibilityElement(children: .combine)
+                Text(connection.provenance + (connection.reviewLabel.map { " · " + $0 } ?? ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if connection.evidence.isEmpty {
+                    Text(connection.evidenceLabel).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(connection.evidence) { source in
+                        KnowledgeSourceRow(source: source, fullQuote: true, showsLocation: true, open: { openSource(source) })
+                    }
+                }
+                if let relationship = connection.relationship {
+                    Button(words("Review Relationship…", "审阅关系…")) { review(relationship) }
+                        .buttonStyle(.link)
+                }
+            }
+            .padding(.vertical, 6)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(neighbor.title).font(.callout.weight(.medium)).lineLimit(2)
+                Text(connection.relationLabel(from: node) + " · " + connection.evidenceLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private func select(_ id: String?) {
         if let id {
+            if selection.focus == nil { selection.scope = .local }
             if let node = nodesByID[id], !selection.filter.includes(node) { selection.filter = .all }
             if !visibleNodes.contains(where: { $0.id == id }) { selection.query = "" }
         } else {
@@ -1445,6 +1547,7 @@ private struct KnowledgeScrollWheel: NSViewRepresentable {
 struct KnowledgeSourceRow: View {
     let source: BookKnowledgeMap.Source
     var fullQuote = false
+    var showsLocation = false
     let open: () -> Void
 
     var body: some View {
@@ -1455,6 +1558,14 @@ struct KnowledgeSourceRow: View {
                         .map { "\(source.chapterTitle)  ›  \($0)" } ?? source.chapterTitle)
                         .font(.callout.weight(.semibold))
                         .lineLimit(2)
+                    if showsLocation {
+                        Text(source.chapter)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .help(source.chapter)
+                    }
                     if !source.excerpt.isEmpty {
                         Text(source.excerpt)
                             .font(.callout)
@@ -1473,7 +1584,9 @@ struct KnowledgeSourceRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(words("Go to this passage", "跳到这段原文"))
+        .help(showsLocation && source.anchor == nil
+              ? words("Open source document", "打开来源文稿")
+              : words("Go to this passage", "跳到这段原文"))
     }
 }
 
