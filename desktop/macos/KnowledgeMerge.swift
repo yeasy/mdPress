@@ -914,10 +914,20 @@ enum KnowledgeMapProjection {
     static let focusedNodeLimit = 20
     static let focusedNeighborLimit = 12
 
-    enum Layer: Equatable, Sendable {
+    enum Layer: Hashable, Sendable {
         case topics
         case topic(String)
         case concept(String)
+
+        var focusNodeID: String? {
+            switch self {
+            case .topics: nil
+            case .topic(let id): "topic:\(id)"
+            case .concept(let slug): "concept:\(slug)"
+            }
+        }
+
+        var viewportKey: String { focusNodeID ?? "topics" }
     }
 
     /// Projects a knowledge base snapshot into `BookKnowledgeMap` for a given drill-down layer,

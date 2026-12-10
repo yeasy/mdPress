@@ -247,6 +247,9 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
+          swiftc -parse-as-library "$GITHUB_WORKSPACE/desktop/macos/KnowledgeGraphViewport.swift" \
+            "$GITHUB_WORKSPACE/tests/macos/KnowledgeGraphViewportTests.swift" -o "$RUNNER_TEMP/knowledge-graph-viewport"
+          "$RUNNER_TEMP/knowledge-graph-viewport"
           engine="$RUNNER_TEMP/mdpress"
           # Compile the app once for every workflow check, then link each one against it.
           core="$RUNNER_TEMP/core"
