@@ -513,7 +513,19 @@ async function testHeadingFolds(browser) {
 
   const chevron = heading.locator(".md-fold");
   assert.equal(await chevron.getAttribute("aria-label"), "折叠本节");
-  await chevron.dispatchEvent("mousedown");
+  const caretBeforeFold = await page.evaluate(() => {
+    mdpressEditor.reveal({ location: 2, length: 0 });
+    return mdpressEditor.snapshot().caret;
+  });
+  await chevron.click();
+  await page.waitForSelector(".md-fold-placeholder");
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), caretBeforeFold);
+  // The same control accepts keyboard input and keeps focus after expanding.
+  await chevron.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector(".md-fold-placeholder"));
+  await page.waitForFunction(() => document.activeElement?.matches(".md-fold[aria-expanded='true']"));
+  await page.keyboard.press("Space");
   await page.waitForSelector(".md-fold-placeholder");
   const visible = await page.locator(".cm-content").innerText();
   assert.ok(!visible.includes("细节") && !visible.includes("更多内容") && visible.includes("下一节"), visible);
@@ -528,7 +540,7 @@ async function testHeadingFolds(browser) {
   assert.equal(await page.locator(".md-fold-placeholder").count(), 0);
 
   // Source mode shows every line, folded or not.
-  await page.locator(".cm-line.md-h2 .md-fold").first().dispatchEvent("mousedown");
+  await page.locator(".cm-line.md-h2 .md-fold").first().click();
   await page.waitForSelector(".md-fold-placeholder");
   await page.evaluate(() => mdpressEditor.setSourceMode(true));
   assert.ok((await page.locator(".cm-content").innerText()).includes("更多内容"));

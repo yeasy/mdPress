@@ -30,20 +30,28 @@ class FoldWidget extends WidgetType {
   eq(other) { return other.folded === this.folded; }
 
   toDOM(view) {
-    const button = document.createElement("span");
-    button.className = "md-fold" + (this.folded ? " md-fold-closed" : "");
-    button.setAttribute("role", "button");
-    button.setAttribute("aria-expanded", String(!this.folded));
-    button.setAttribute("aria-label", this.folded ? phrases.unfold : phrases.fold);
-    button.title = this.folded ? phrases.unfold : phrases.fold;
-    // Pressing the chevron neither moves the caret nor opens the heading's
-    // marks, so the line keeps its place while the section folds.
+    const button = document.createElement("button");
+    button.type = "button";
+    this.updateDOM(button);
+    // Keep the caret in place for pointer users. The native click still
+    // works for the pointer, keyboard, and assistive technologies.
     button.addEventListener("mousedown", event => {
       event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", event => {
       event.stopPropagation();
       toggle(view, view.posAtDOM(button));
     });
     return button;
+  }
+
+  updateDOM(button) {
+    button.className = "md-fold" + (this.folded ? " md-fold-closed" : "");
+    button.setAttribute("aria-expanded", String(!this.folded));
+    button.setAttribute("aria-label", this.folded ? phrases.unfold : phrases.fold);
+    button.title = this.folded ? phrases.unfold : phrases.fold;
+    return true;
   }
 
   ignoreEvent() { return true; }
