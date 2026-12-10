@@ -122,6 +122,23 @@ async function testWebKit() {
     assert.equal(await find.isVisible(), false);
     assert.equal(await page.evaluate(() => document.activeElement?.matches(".cm-content")), true);
 
+    const repeated = "原文 第二行\n原文不同段落\n末尾 原文。";
+    await page.evaluate(text => mdpressEditor.open(text, { language: "zh-Hans", focus: true }), repeated);
+    await page.keyboard.press("Meta+f");
+    await find.fill("原文");
+    await page.getByRole("button", { name: "全选匹配", exact: true }).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.matches(".cm-content")), true);
+    // A discontiguous selection must not be advertised as one native editing range.
+    assert.equal(await page.evaluate(() => mdpressEditor.snapshot().selection), null);
+    await page.keyboard.insertText("已替换");
+    assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), repeated.replaceAll("原文", "已替换"));
+    const multiEdits = await page.evaluate(() => events.findLast(event => event.type === "change").edits);
+    assert.equal(multiEdits.length, 3);
+    assert.equal(multiEdits.reduceRight((text, { location, length, text: insert }) =>
+      text.slice(0, location) + insert + text.slice(location + length), repeated), repeated.replaceAll("原文", "已替换"));
+    await page.keyboard.press("Meta+z");
+    assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), repeated);
+
     await page.evaluate(() => mdpressEditor.open("", {}));
     await page.locator(".cm-line").first().click();
     await page.keyboard.insertText("中文");

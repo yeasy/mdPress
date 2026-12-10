@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTree } from "@codemirror/language";
-import { findNext, findPrevious, openSearchPanel, search, searchKeymap } from "@codemirror/search";
+import { findNext, findPrevious, openSearchPanel, search, searchKeymap, selectMatches } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
@@ -27,7 +27,7 @@ const mode = new Compartment();
 const gutter = new Compartment();
 const vimKeys = new Compartment();
 const searchPhrases = {
-  Find: "查找", Replace: "替换为", next: "下一处", previous: "上一处", all: "全选",
+  Find: "查找", Replace: "替换为", next: "下一处", previous: "上一处", all: "全选匹配",
   "match case": "区分大小写", regexp: "正则表达式", "by word": "全词匹配",
   replace: "替换", "replace all": "全部替换", close: "关闭查找",
   "current match": "当前匹配", "on line": "位于行", "Go to line": "前往行", go: "前往",
@@ -478,6 +478,7 @@ function open(text, options = {}) {
         interactionState,
         history(),
         search({ top: true, literal: true }),
+        EditorState.allowMultipleSelections.of(true),
         EditorState.phrases.of(options.language === "zh-Hans" ? searchPhrases : {}),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         mode.of(modeExtension()),
@@ -538,7 +539,15 @@ function open(text, options = {}) {
   view.dom.addEventListener("click", event => {
     const control = event.target.closest?.("button, input[type='checkbox']");
     const panel = control?.closest(".cm-search");
-    if (panel && !panel.contains(view.root.activeElement) && !composing(view)) {
+    if (!panel || composing(view)) return;
+    // Select Matches switches from finding to editing. Keep Find open, but
+    // send the next keystroke to all selected matches, not the query field.
+    if (control.matches('button[name="select"]')) {
+      event.stopPropagation();
+      if (selectMatches(view)) view.focus();
+      return;
+    }
+    if (!panel.contains(view.root.activeElement)) {
       control.focus({ preventScroll: true });
     }
   }, { capture: true, signal });
