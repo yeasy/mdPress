@@ -78,6 +78,31 @@ struct RecentBook: Codable, Equatable, Identifiable {
         URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent
     }
 
+    /// Use the shortest distinct parent suffix for books sharing a name.
+    /// Include the root when this entire parent path is a suffix of another.
+    func distinguishingLocation(among books: [RecentBook]) -> String? {
+        let others = books.filter { $0.id != id && $0.name == name }
+        guard !others.isEmpty else { return nil }
+        let parts = parentComponents
+        let competingPaths = others.map(\.parentComponents)
+        for index in parts.indices {
+            let depth = index + 1
+            let suffix = parts.suffix(depth)
+            if !competingPaths.contains(where: { $0.suffix(depth).elementsEqual(suffix) }) {
+                return suffix.joined(separator: "/")
+            }
+        }
+        return revealURL.deletingLastPathComponent().path
+    }
+
+    private var parentComponents: [String] {
+        revealURL.deletingLastPathComponent().pathComponents.filter { $0 != "/" }
+    }
+
+    func reopenLabel(among books: [RecentBook]) -> String {
+        distinguishingLocation(among: books).map { "\(name) (\($0))" } ?? name
+    }
+
     var revealURL: URL {
         URL(fileURLWithPath: path, isDirectory: true)
     }

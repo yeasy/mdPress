@@ -4,12 +4,41 @@ import Foundation
 @main
 struct AuthorWorkflows {
     @MainActor
+    static func verifyRecentBookLabels(in root: URL) throws {
+        let suite = "io.github.yeasy.mdpress.open-recent.tests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let history = ReadingHistory(defaults: defaults)
+
+        func record(_ path: String) throws -> RecentBook {
+            let folder = root.appendingPathComponent(path, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return history.recordOpening(folder)
+        }
+
+        let published = try record("Published/Drafts/Guide")
+        let working = try record("Working/Drafts/Guide")
+        let moved = try record("Reviews/Guide")
+        let unique = try record("Drafts/Notes")
+        let books = history.books
+
+        precondition(published.reopenLabel(among: books) == "Guide (Published/Drafts)")
+        precondition(working.reopenLabel(among: books) == "Guide (Working/Drafts)")
+        precondition(moved.reopenLabel(among: books) == "Guide (Reviews)")
+        precondition(unique.distinguishingLocation(among: books) == nil)
+        precondition(unique.reopenLabel(among: books) == "Notes")
+        precondition(Set(books.map { $0.reopenLabel(among: books) }).count == books.count)
+        precondition(history.resolve(published) != history.resolve(working))
+    }
+
+    @MainActor
     static func main() async throws {
         await verifyUntitledMarkdownWorkflow()
         let files = FileManager.default
         let root = try DesktopExport.scratchFolder()
         defer { try? files.removeItem(at: root) }
         try await verifyWelcomeHistoryScroll(in: root.appendingPathComponent("welcome", isDirectory: true))
+        try verifyRecentBookLabels(in: root.appendingPathComponent("recent", isDirectory: true))
         try verifyQuickOpen(in: root)
         // NLTokenizer can yield both "6.6.2" and its nested "6.2" in Chinese prose.
         let entry = [["f": "cache.html", "t": "显存管理", "x": "6.6.2 节讲解了 KV Cache 的显存管理。显存管理是指分配和回收显存。"]]

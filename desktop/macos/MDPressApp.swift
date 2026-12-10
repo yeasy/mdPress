@@ -5109,8 +5109,9 @@ private struct WorkspaceView: View {
     @State private var showsAllRecentOnWelcome = false
 
     private var welcomeView: some View {
-        let primary = workspace.recentBooks.first
-        let others = Array(workspace.recentBooks.dropFirst())
+        let books = workspace.recentBooks
+        let primary = books.first
+        let others = Array(books.dropFirst())
         let kbRecords = (try? KnowledgeBaseStore().allRecords()) ?? []
         let isKB: (RecentBook) -> Bool = { book in
             guard let id = book.identity else { return false }
@@ -5135,6 +5136,14 @@ private struct WorkspaceView: View {
                     if let book = primary {
                         heading(book.name)
                             .lineLimit(2)
+                        if let location = book.distinguishingLocation(among: books) {
+                            Text(verbatim: location)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(location)
+                        }
                         if let subtitle = book.lastLocationLabel {
                             Text(subtitle)
                                 .font(.subheadline)
@@ -5187,6 +5196,7 @@ private struct WorkspaceView: View {
                         ForEach(visibleOthers) { book in
                             WelcomeRecentRow(
                                 book: book,
+                                location: book.distinguishingLocation(among: books),
                                 isKnowledgeBase: isKB(book),
                                 isMissing: workspace.missingBook?.id == book.id,
                                 open: { workspace.openRecent(book) },
@@ -5209,6 +5219,7 @@ private struct WorkspaceView: View {
 
     private struct WelcomeRecentRow: View {
         let book: RecentBook
+        let location: String?
         let isKnowledgeBase: Bool
         let isMissing: Bool
         let open: () -> Void
@@ -5238,6 +5249,14 @@ private struct WorkspaceView: View {
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+                            if let location {
+                                Text(verbatim: location)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(location)
+                            }
                             if let subtitle = book.lastLocationLabel {
                                 Text(subtitle)
                                     .font(.caption)
@@ -5249,7 +5268,7 @@ private struct WorkspaceView: View {
 
                         Spacer(minLength: 8)
 
-                        if !hovering, !book.parentName.isEmpty {
+                        if location == nil, !hovering, !book.parentName.isEmpty {
                             Text(book.parentName)
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
@@ -5402,11 +5421,6 @@ private struct WorkspaceView: View {
         }
     }
 
-}
-
-private func recentBookLabel(_ book: RecentBook, among books: [RecentBook]) -> String {
-    books.contains { $0.id != book.id && $0.name == book.name }
-        ? "\(book.name) (\(book.parentName))" : book.name
 }
 
 private struct DesktopUpdateBanner: View {
@@ -5646,7 +5660,7 @@ private struct ReaderCommands: Commands {
             if let recentBooks = menuState?.recentBooks, !recentBooks.isEmpty {
                 Menu(words("Open Recent", "最近打开")) {
                     ForEach(recentBooks) { book in
-                        Button(recentBookLabel(book, among: recentBooks)) {
+                        Button(book.reopenLabel(among: recentBooks)) {
                             workspace.openRecent(book)
                         }
                     }
