@@ -27,6 +27,8 @@ struct BookAssistantHistory {
         let sources: [Source]
         let cited: [Int]
         let endedEarly: String?
+        /// Optional so conversations saved by older versions still decode.
+        let knowledgeUsedAI: Bool?
     }
 
     enum Scope: Codable, Equatable {
@@ -41,6 +43,7 @@ struct BookAssistantHistory {
         let chapterTitle: String
         let anchor: String?
         let heading: String?
+        let page: Int?
         let text: String
         let quote: String
         /// The book it came from, when several books were searched together.
@@ -116,7 +119,7 @@ extension BookAssistantHistory.Turn {
         self.init(id: turn.id, question: turn.question, scope: .init(turn.scope), answer: turn.answer,
                   notFound: turn.state == .notFound,
                   sources: kept.map { BookAssistantHistory.Source($0, bookID: bookID) },
-                  cited: turn.cited, endedEarly: turn.endedEarly)
+                  cited: turn.cited, endedEarly: turn.endedEarly, knowledgeUsedAI: turn.knowledgeUsedAI)
     }
 }
 
@@ -145,7 +148,7 @@ extension BookAssistantHistory.Source {
     init(_ source: BookAssistant.Source, bookID: UUID) {
         let passage = source.match.passage
         self.init(number: source.number, chapter: passage.chapter, chapterTitle: passage.chapterTitle,
-                  anchor: passage.anchor, heading: passage.heading, text: passage.text, quote: source.match.quote,
+                  anchor: passage.anchor, heading: passage.heading, page: passage.page, text: passage.text, quote: source.match.quote,
                   bookTitle: passage.book?.title, bookIdentity: passage.book?.identity,
                   isOtherBook: passage.book.map { $0.id != bookID } ?? false)
     }

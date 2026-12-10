@@ -124,6 +124,7 @@ final class KnowledgeBaseController: ObservableObject {
 
     func beginSetup() {
         guard let folder else { return }
+        issue = nil
         showsSetupSheet = true
         preflight = nil
         isScanningPreflight = true
@@ -155,8 +156,10 @@ final class KnowledgeBaseController: ObservableObject {
                 dailyTokenLimit: dailyTokenLimit,
                 reconcileConcepts: reconcileConcepts
             )
-            showsSetupSheet = false
             startCoordinator(for: folder, record: saved, executable: executable)
+            guard isEnabled else { return }
+            showsSetupSheet = false
+            showsAssistant = true
             onStateChanged?()
         } catch {
             issue = error.localizedDescription
@@ -833,7 +836,7 @@ struct KnowledgeSidebarBanner: View {
                     .foregroundStyle(.secondary)
                 Text(controller.hasExistingArtifacts
                      ? words("Use Existing Knowledge Base", "使用已有知识库")
-                     : words("Set Up as Knowledge Base", "把这个文件夹设为知识库"))
+                     : words("Set Up Local Search", "启用资料搜索"))
                     .font(.caption)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -909,6 +912,20 @@ struct KnowledgeSidebarBanner: View {
             }
 
             HStack(spacing: 6) {
+                Button(action: controller.toggleAssistant) {
+                    Label(words("Search", "搜索资料"), systemImage: "magnifyingglass")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .background(controller.showsAssistant ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(words("Search passages in this folder's indexed files", "搜索此文件夹已索引的段落"))
+                .accessibilityValue(controller.showsAssistant ? words("Open", "已打开") : words("Closed", "已关闭"))
                 if record.mode == .autoOrganize || !controller.snapshot.cards.isEmpty {
                     Button(action: controller.toggleKnowledgeHome) {
                         HStack(spacing: 4) {
@@ -937,7 +954,15 @@ struct KnowledgeSidebarBanner: View {
         if p.isPaused {
             return words("Paused · \(p.indexedCount)/\(p.totalCount)", "已暂停 · \(p.indexedCount)/\(p.totalCount)")
         }
-        var parts = [words("Indexed \(p.indexedCount)/\(p.totalCount)", "已吸收 \(p.indexedCount)/\(p.totalCount)")]
+        let availability: String
+        if p.isIngesting && p.totalCount == 0 {
+            availability = words("Scanning files…", "正在扫描文件…")
+        } else if p.totalCount == 0 {
+            availability = words("No searchable files", "没有可搜索的文件")
+        } else {
+            availability = words("Indexed \(p.indexedCount)/\(p.totalCount)", "已索引 \(p.indexedCount)/\(p.totalCount)")
+        }
+        var parts = [availability]
         if c.isCompiling && c.pendingCount > 0 {
             parts.append(words("Compiling \(c.pendingCount)", "正在整理 \(c.pendingCount)"))
         }
@@ -980,7 +1005,7 @@ func knowledgeBudgetOptions(including extra: [Int], recommended: Int = 0,
 /// Preflight confirmation sheet shown before enabling a folder knowledge base.
 struct KnowledgeSetupSheet: View {
     @ObservedObject var controller: KnowledgeBaseController
-    @State private var selectedMode: KnowledgeBaseMode = .ask
+    @State private var selectedMode: KnowledgeBaseMode = .searchOnly
     @State private var providerOverride: AIProvider? = nil
     @State private var dailyTokenLimit: Int = 0 // 0 = unlimited
     @State private var choseBudget = false
@@ -1138,11 +1163,18 @@ struct KnowledgeSetupSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 } else {
-                    Text(words("No AI provider configured yet. You can still index now and connect one in Settings later.",
-                               "尚未配置 AI 服务商。仍可先建索引，稍后在设置中连接服务商。"))
+                    Text(words("Local search will work now. Connect an AI provider later to use the AI features.",
+                               "可以先使用本地搜索。连接 AI 服务商后再使用 AI 功能。"))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+            }
+
+            if let issue = controller.issue {
+                Label(issue, systemImage: "exclamationmark.circle")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
             }
 
             HStack {
@@ -1151,7 +1183,8 @@ struct KnowledgeSetupSheet: View {
                     controller.showsSetupSheet = false
                 }
                 .keyboardShortcut(.cancelAction)
-                Button(words("Enable Knowledge Base", "开启知识库")) {
+                Button(selectedMode == .searchOnly ? words("Start Local Search", "启用本地搜索")
+                                                  : words("Enable Knowledge Base", "开启知识库")) {
                     controller.enable(
                         mode: selectedMode,
                         providerOverride: providerOverride,

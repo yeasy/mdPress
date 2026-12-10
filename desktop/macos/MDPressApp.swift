@@ -1464,8 +1464,7 @@ private final class Workspace: ObservableObject {
 
     /// The AI model chosen in Settings, to write about the open book.
     private func knowledgeModel() -> BookQuizKeeper.Model? {
-        bookAssistant.refreshConfiguration()
-        guard let configuration = bookAssistant.configuration else { return nil }
+        guard let configuration = bookAssistant.bookToolConfiguration() else { return nil }
         return BookQuizKeeper.Model(name: configuration.model,
                                     bookTitle: bookAssistant.bookTitle.isEmpty ? manuscriptName : bookAssistant.bookTitle) {
             instructions, input, limit in
@@ -1981,8 +1980,7 @@ private final class Workspace: ObservableObject {
         // Questions already answered need no reminder.
         if let chapter, bookQuiz.quiz(for: chapter)?.isFinished == true { return }
         if chapter.flatMap(bookQuiz.quiz(for:)) == nil {
-            bookAssistant.refreshConfiguration()
-            guard bookAssistant.configuration != nil else { return }
+            guard bookAssistant.bookToolConfiguration() != nil else { return }
         }
         suggestedChecks.insert(position.chapter)
         // The reader knows which chapter they are in; a title would only crowd out the button.
@@ -4827,7 +4825,8 @@ private struct WorkspaceView: View {
                                        currentPosition: { nil },
                                        open: workspace.openKnowledgePassage,
                                        close: { workspace.knowledgeBase.showsAssistant = false },
-                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote)
+                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote,
+                                       knowledgeProgress: workspace.knowledgeBase.progress)
                 }
             }
         } else if workspace.showsFileDocument, let folder = workspace.folder {
@@ -4842,7 +4841,8 @@ private struct WorkspaceView: View {
                                        currentPosition: { nil },
                                        open: workspace.openKnowledgePassage,
                                        close: { workspace.knowledgeBase.showsAssistant = false },
-                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote)
+                                       saveAsNote: workspace.knowledgeBase.saveAnswerAsNote,
+                                       knowledgeProgress: workspace.knowledgeBase.progress)
                 }
             }
         } else if let preview = workspace.preview {
@@ -4925,7 +4925,9 @@ private struct WorkspaceView: View {
                                        close: {
                                            if workspace.showsBookAssistant { workspace.toggleBookAssistant() }
                                            workspace.knowledgeBase.showsAssistant = false
-                                       })
+                                       },
+                                       knowledgeProgress: workspace.knowledgeBase.isEnabled
+                                           ? workspace.knowledgeBase.progress : nil)
                 } else if workspace.showsSectionRelations {
                     Divider()
                     AIModelReader(assistant: workspace.bookAssistant) { model in

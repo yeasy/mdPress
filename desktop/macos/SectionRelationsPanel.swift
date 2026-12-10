@@ -425,11 +425,17 @@ struct AIModelReader<Content: View>: View {
     @ObservedObject var assistant: BookAssistant
     @ViewBuilder let content: (String?) -> Content
     @StateObject private var settings = AISettingsWatcher()
+    @State private var routeLabel: String?
 
     var body: some View {
-        content(assistant.configuration.map { "\($0.providerTitle) · \($0.model)" })
-            .onAppear(perform: assistant.refreshConfiguration)
-            .onChange(of: settings.revision) { _ in assistant.refreshConfiguration() }
+        content(routeLabel)
+            .onAppear(perform: refreshRouteLabel)
+            .onChange(of: settings.revision) { _ in refreshRouteLabel() }
+            .onChange(of: assistant.knowledgeMode) { _ in refreshRouteLabel() }
+    }
+
+    private func refreshRouteLabel() {
+        routeLabel = assistant.bookToolConfiguration().map { "\($0.providerTitle) · \($0.model)" }
     }
 }
 

@@ -18,8 +18,10 @@ struct BookAssistantWorkflows {
         let history = BookAssistantHistory(file: root.appendingPathComponent("AssistantConversations.json"))
 
         try verifySavedTurns()
+        try verifyKnowledgeIndexMessages()
         try verifyStore(history, book: book, other: other)
         try verifyReopening(history, book: book)
+        try await verifyLocalKnowledgeSearch(history, folder: other, indexURL: root.appendingPathComponent("knowledge.sqlite"))
         print("Book Assistant workflows passed")
     }
 
@@ -110,6 +112,74 @@ struct BookAssistantWorkflows {
         try require(assistant.conversations.isEmpty, "Closing the book stops listing its conversations")
         assistant.keepConversations(for: nil)
         try require(assistant.conversations.isEmpty, "A book opened without being remembered lists none")
+    }
+
+    @MainActor
+    private static func verifyKnowledgeIndexMessages() throws {
+        typealias Progress = KnowledgeIngestCoordinator.Progress
+        let empty = BookAssistantPanel.knowledgeIndexStatus(Progress())
+        let scanning = BookAssistantPanel.knowledgeIndexStatus(Progress(isIngesting: true))
+        let stalled = BookAssistantPanel.knowledgeIndexStatus(Progress(totalCount: 2, failedCount: 2))
+        let paused = BookAssistantPanel.knowledgeIndexStatus(Progress(isPaused: true))
+        let distinct = Set([empty, scanning, stalled, paused].compactMap { $0 })
+        try require(distinct.count == 4, "An empty, scanning, stalled, and paused index give distinct guidance")
+        let ready = BookAssistantPanel.knowledgeIndexStatus(Progress(indexedCount: 2, totalCount: 2))
+        try require(ready == nil, "A usable index needs no onboarding warning")
+    }
+
+    /// AI-capable folders, including an existing organized folder, start with local search.
+    /// A reopened result keeps its relative PDF path and page.
+    @MainActor
+    private static func verifyLocalKnowledgeSearch(_ history: BookAssistantHistory, folder: URL,
+                                                   indexURL: URL) async throws {
+        let index = try KnowledgeIndex(databaseURL: indexURL)
+        let fixture = """
+        <!-- page 3 -->
+        The orchid index contains a reference to blue pottery.
+        """
+        try index.upsert(source: .init(id: "fixture", path: "Notes.pdf", title: "Notes",
+                                      contentHash: "fixture-hash", kind: "pdf", language: "en"), text: fixture)
+        let assistant = BookAssistant(bookID: UUID(), history: history)
+        assistant.attachKnowledgeBase(index: index, mode: .autoOrganize, title: "Other", folder: folder)
+        try require(assistant.canAskKnowledgeAI && assistant.isLocalSearchOnly,
+                    "An AI-capable folder starts with the on-device index")
+        try require(assistant.configuration == nil && assistant.setupIssue == nil,
+                    "Local search doesn't load a provider or require credentials")
+        assistant.ask("orchid index")
+        try await waitForAssistant(assistant)
+        let found = try unwrap(assistant.turns.last, "Local search should produce a turn")
+        try require(found.isLocalSearch && found.state == .answered, "Search returns actual local results")
+        try require(found.citedSources.first?.match.passage.chapter == "Notes.pdf"
+                    && found.citedSources.first?.match.passage.page == 3, "Result points to the original PDF page")
+
+        assistant.ask("zqxjm")
+        try await waitForAssistant(assistant)
+        try require(assistant.turns.last?.state == .notFound && assistant.turns.last?.isLocalSearch == true,
+                    "Without a match, report no result locally")
+        let reopened = BookAssistant(bookID: UUID(), history: history)
+        reopened.attachKnowledgeBase(index: index, mode: .ask, title: "Other", folder: folder)
+        let saved = try unwrap(reopened.conversations.first, "Local search can be revisited from disk")
+        reopened.open(saved)
+        let reopenedPassage = reopened.turns.first?.citedSources.first?.match.passage
+        try require(reopened.turns.first?.isLocalSearch == true
+                    && reopenedPassage?.chapter == "Notes.pdf" && reopenedPassage?.page == 3,
+                    "History preserves local provenance, relative source path, and original PDF page")
+        reopened.attachKnowledgeBase(index: index, mode: .searchOnly, title: "Other", folder: folder)
+        reopened.chooseKnowledgeAI(true)
+        try require(!reopened.canAskKnowledgeAI && reopened.isLocalSearchOnly,
+                    "A search-only folder cannot enable provider calls")
+        try require(reopened.configuration == nil && reopened.setupIssue == nil,
+                    "Returning to local-only clears any prior provider state")
+    }
+
+    @MainActor
+    private static func waitForAssistant(_ assistant: BookAssistant) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while assistant.isBusy && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try require(!assistant.isBusy, "Synthetic local search completes")
     }
 
     private static func unwrap<Value>(_ value: Value?, _ message: String) throws -> Value {

@@ -51,6 +51,9 @@ final class BookAssistant: ObservableObject {
         var endedEarly: String?
         /// Whether the answer ended early from an error, so asking again may help.
         var canRetry = false
+        /// Nil for reader turns and old history whose knowledge route was not recorded.
+        var knowledgeUsedAI: Bool?
+        var isLocalSearch: Bool { knowledgeUsedAI == false }
 
         var citedSources: [Source] { cited.compactMap { number in sources.first { $0.number == number } } }
         var isFinished: Bool { state != .searching && state != .answering }
@@ -64,6 +67,7 @@ final class BookAssistant: ObservableObject {
     @Published private(set) var setupIssue: String?
     /// Non-nil when attached to a folder knowledge base rather than a built book site.
     @Published private(set) var knowledgeMode: KnowledgeBaseMode?
+    @Published private(set) var asksKnowledgeAI = false
     /// The books open in other tabs.
     @Published private(set) var otherBooks: [OpenBook] = []
     /// Whether questions search every open book rather than this one.
@@ -102,8 +106,16 @@ final class BookAssistant: ObservableObject {
     /// Whether the assistant is currently serving a folder knowledge base.
     var isKnowledgeBase: Bool { knowledgeIndex != nil }
 
-    /// Whether the assistant is restricted to local full-text search without AI calls.
-    var isLocalSearchOnly: Bool { knowledgeIndex != nil && knowledgeMode == .searchOnly }
+    /// AI is an explicit composer action, independent of background organization.
+    var canAskKnowledgeAI: Bool { isKnowledgeBase && knowledgeMode != nil && knowledgeMode != .searchOnly }
+    var isLocalSearchOnly: Bool { isKnowledgeBase && (!canAskKnowledgeAI || !asksKnowledgeAI) }
+
+    func chooseKnowledgeAI(_ enabled: Bool) {
+        guard !isBusy, !enabled || canAskKnowledgeAI else { return }
+        guard asksKnowledgeAI != enabled else { return }
+        asksKnowledgeAI = enabled
+        refreshConfiguration()
+    }
 
     /// Whether the next question searches every open book.
     var asksOpenBooks: Bool { !isKnowledgeBase && searchesOpenBooks && !otherBooks.isEmpty }
@@ -126,8 +138,12 @@ final class BookAssistant: ObservableObject {
                              providerOverride: AIProvider? = nil,
                              modelOverride: String? = nil,
                              title: String, folder: URL?) {
+        if knowledgeIndex !== index || (asksKnowledgeAI && mode != .ask && mode != .autoOrganize) {
+            stop()
+            asksKnowledgeAI = false
+        }
         knowledgeIndex = index
-        knowledgeMode = mode
+        if knowledgeMode != mode { knowledgeMode = mode }
         knowledgeGuide = guide
         knowledgeVectors = vectors
         knowledgeProviderOverride = providerOverride
@@ -169,6 +185,7 @@ final class BookAssistant: ObservableObject {
         knowledgeProviderOverride = nil
         knowledgeModelOverride = nil
         knowledgeMode = nil
+        asksKnowledgeAI = false
         searchesOpenBooks = false
         historyFolder = nil
         conversations = []
@@ -255,7 +272,7 @@ final class BookAssistant: ObservableObject {
             }
             let passage = BookPassageIndex.Passage(id: source.number, chapter: source.chapter,
                                                    chapterTitle: source.chapterTitle, anchor: source.anchor,
-                                                   heading: source.heading, text: source.text, book: book)
+                                                   heading: source.heading, text: source.text, book: book, page: source.page)
             return Source(number: source.number, match: BookPassageIndex.Match(passage: passage, quote: source.quote))
         }
         var turn = Turn(id: saved.id, question: saved.question, scope: saved.scope.assistantScope,
@@ -264,11 +281,22 @@ final class BookAssistant: ObservableObject {
         turn.sources = sources
         turn.cited = saved.cited
         turn.endedEarly = saved.endedEarly
+        turn.knowledgeUsedAI = saved.knowledgeUsedAI
         return turn
+    }
+
+    /// Explicit reader actions (quizzes, relations, writing knowledge pages) are independent
+    /// of whether the folder search composer is in offline search or AI mode.
+    func bookToolConfiguration() -> AIConfiguration? {
+        try? AIConfiguration.configured(
+            providerOverride: canAskKnowledgeAI ? knowledgeProviderOverride : nil,
+            modelOverride: canAskKnowledgeAI ? knowledgeModelOverride : nil
+        )
     }
 
     func refreshConfiguration() {
         if isLocalSearchOnly {
+            if configuration != nil { configuration = nil }
             if setupIssue != nil { setupIssue = nil }
             return
         }
@@ -295,7 +323,7 @@ final class BookAssistant: ObservableObject {
             if isLocalSearchOnly {
                 if earlier == nil { draft = "" }
                 if let earlier { turns.removeAll { $0.id == earlier } }
-                let turn = Turn(question: question, scope: .book, state: .searching)
+                let turn = Turn(question: question, scope: .book, state: .searching, knowledgeUsedAI: false)
                 turns.append(turn)
                 activeTurn = turn.id
                 isBusy = true
@@ -320,8 +348,10 @@ final class BookAssistant: ObservableObject {
             }
             if earlier == nil { draft = "" }
             if let earlier { turns.removeAll { $0.id == earlier } }
-            let history = turns.filter { $0.state == .answered }.suffix(3).map { (question: $0.question, answer: $0.answer) }
-            let turn = Turn(question: question, scope: .book, state: .searching)
+            // A local search must not silently become part of a later provider request.
+            let history = turns.filter { $0.state == .answered && $0.knowledgeUsedAI == true }.suffix(3)
+                .map { (question: $0.question, answer: $0.answer) }
+            let turn = Turn(question: question, scope: .book, state: .searching, knowledgeUsedAI: true)
             turns.append(turn)
             activeTurn = turn.id
             isBusy = true
@@ -403,6 +433,12 @@ final class BookAssistant: ObservableObject {
     /// Asks a question again in place of its answer, leaving what the reader is typing alone.
     func retry(_ turn: Turn) {
         guard !isBusy, turns.last?.id == turn.id else { return }
+        if isKnowledgeBase {
+            // A local retry must stay local even when the composer is now in AI mode.
+            let useAI = turn.knowledgeUsedAI == true
+            guard !useAI || canAskKnowledgeAI else { return }
+            chooseKnowledgeAI(useAI)
+        }
         ask(turn.question, scope: turn.scope, replacing: turn.id)
     }
 
@@ -940,6 +976,7 @@ struct BookAssistantPanel: View {
     let open: (BookPassageIndex.Match) -> Void
     let close: () -> Void
     var saveAsNote: ((BookAssistant.Turn) -> String?)? = nil
+    var knowledgeProgress: KnowledgeIngestCoordinator.Progress? = nil
 
     @State private var showsSettings = false
     @State private var showsHistory = false
@@ -1020,8 +1057,8 @@ struct BookAssistantPanel: View {
                 .accessibilityLabel(words("New Conversation", "新对话"))
                 .disabled(assistant.turns.isEmpty)
             Button(action: close) { Image(systemName: "xmark") }
-                .help(words("Close Book Assistant", "关闭读书助手"))
-                .accessibilityLabel(words("Close Book Assistant", "关闭读书助手"))
+                .help(closeLabel)
+                .accessibilityLabel(closeLabel)
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 14)
@@ -1031,21 +1068,34 @@ struct BookAssistantPanel: View {
     private var introduction: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(assistant.asksOpenBooks
-                     ? words("Ask about the \(assistant.otherBooks.count + 1) open books.", "就打开的 \(assistant.otherBooks.count + 1) 本书提问。")
-                     : words("Ask about “\(bookTitle)”.", "就《\(bookTitle)》提问。"))
-                    .font(.title3.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(words("Answers draw on passages from this book and cite them by number. Click a number to read the passage.",
-                           "回答依据书中的段落，并用编号标出出处。点击编号即可阅读原文。"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 6) {
-                    suggestion(words("Summarize this chapter", "总结本章"), symbol: "text.alignleft")
-                    suggestion(words("List the key terms in this chapter", "列出本章的关键概念"), symbol: "list.bullet")
+                if assistant.isKnowledgeBase {
+                    Text(assistant.isLocalSearchOnly ? words("Find a passage", "查找原文") : words("Ask about these sources", "就这些资料提问"))
+                        .font(.title3.weight(.semibold))
+                    Text(assistant.isLocalSearchOnly
+                         ? words("Enter a term, name, or phrase. Select a result to open its source.",
+                                 "输入术语、人名或短语，再点选结果阅读原文。")
+                         : words("Ask a question about this folder. Open a cited passage to check the answer.",
+                                 "输入关于这个文件夹的问题。点开引用的原文，可核对回答。"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(assistant.asksOpenBooks
+                         ? words("Ask about the \(assistant.otherBooks.count + 1) open books.", "就打开的 \(assistant.otherBooks.count + 1) 本书提问。")
+                         : words("Ask about “\(bookTitle)”.", "就《\(bookTitle)》提问。"))
+                        .font(.title3.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(words("Answers draw on passages from this book and cite them by number. Click a number to read the passage.",
+                               "回答依据书中的段落，并用编号标出出处。点击编号即可阅读原文。"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        suggestion(words("Summarize this chapter", "总结本章"), symbol: "text.alignleft")
+                        suggestion(words("List the key terms in this chapter", "列出本章的关键概念"), symbol: "list.bullet")
+                    }
+                    .disabled(assistant.setupIssue != nil || assistant.isBusy)
                 }
-                .disabled(assistant.setupIssue != nil || assistant.isBusy)
                 if !assistant.conversations.isEmpty {
                     recentConversations
                 }
@@ -1053,6 +1103,35 @@ struct BookAssistantPanel: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var closeLabel: String {
+        assistant.isKnowledgeBase ? words("Close Knowledge Search", "关闭知识库面板")
+                                  : words("Close Book Assistant", "关闭读书助手")
+    }
+
+    private var submitLabel: String {
+        assistant.isLocalSearchOnly ? words("Search", "搜索") : words("Ask", "提问")
+    }
+
+    /// Only describe an empty index when the indexed count actually is zero.
+    static func knowledgeIndexStatus(_ progress: KnowledgeIngestCoordinator.Progress) -> String? {
+        if progress.isPaused {
+            return words("Indexing paused · \(progress.indexedCount) searchable", "索引已暂停 · \(progress.indexedCount) 份可搜索")
+        }
+        if progress.isIngesting {
+            return progress.indexedCount == 0
+                ? words("Building the local index…", "正在建立本地索引…")
+                : words("\(progress.indexedCount) searchable · still indexing", "\(progress.indexedCount) 份可搜索 · 正在继续索引")
+        }
+        if progress.indexedCount == 0 {
+            return progress.totalCount == 0
+                ? words("No supported files yet. Add a Markdown, PDF, or text file to this folder.",
+                        "还没有可搜索的文件。把 Markdown、PDF 或文本文件加入此文件夹。")
+                : words("No files are indexed yet. Check the indexing status in the sidebar.",
+                        "尚无已索引文件，请在侧边栏查看索引状态。")
+        }
+        return nil
     }
 
     /// The latest conversations, so earlier answers are a click away.
@@ -1137,7 +1216,8 @@ struct BookAssistantPanel: View {
                     ForEach(assistant.turns) { turn in
                         BookAssistantTurnView(turn: turn, isLast: turn.id == assistant.turns.last?.id,
                                               open: open, retry: { assistant.retry(turn) },
-                                              saveAsNote: saveAsNote)
+                                              saveAsNote: saveAsNote,
+                                              isKnowledgeBase: assistant.isKnowledgeBase)
                             .id(turn.id)
                     }
                 }
@@ -1153,6 +1233,23 @@ struct BookAssistantPanel: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if assistant.canAskKnowledgeAI {
+                Picker(words("Knowledge action", "知识库操作"),
+                       selection: Binding(get: { assistant.asksKnowledgeAI }, set: assistant.chooseKnowledgeAI)) {
+                    Text(words("Local Search", "本地搜索")).tag(false)
+                    Text(words("Ask AI", "AI 问答")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(assistant.isBusy)
+            }
+            if assistant.isKnowledgeBase, let knowledgeProgress,
+               let status = Self.knowledgeIndexStatus(knowledgeProgress) {
+                Label(status, systemImage: "tray")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let issue = assistant.setupIssue {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label(issue, systemImage: "exclamationmark.circle")
@@ -1180,7 +1277,8 @@ struct BookAssistantPanel: View {
                     .padding(.horizontal, 9)
                     .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary) }
-                    .accessibilityLabel(words("Question", "问题"))
+                    .accessibilityLabel(assistant.isLocalSearchOnly ? words("Search terms", "搜索关键词")
+                                                                   : words("Question", "问题"))
                 if assistant.isBusy {
                     Button(action: assistant.stop) {
                         Image(systemName: "stop.circle.fill").font(.title2)
@@ -1189,10 +1287,11 @@ struct BookAssistantPanel: View {
                     .accessibilityLabel(words("Stop", "停止"))
                 } else {
                     Button(action: send) {
-                        Image(systemName: "arrow.up.circle.fill").font(.title2)
+                        Image(systemName: assistant.isLocalSearchOnly ? "magnifyingglass.circle.fill" : "arrow.up.circle.fill").font(.title2)
                     }
-                    .help(words("Ask (Return)", "提问（Return）"))
-                    .accessibilityLabel(words("Ask", "提问"))
+                    .help(assistant.isLocalSearchOnly ? words("Search (Return)", "搜索（Return）")
+                                                       : words("Ask (Return)", "提问（Return）"))
+                    .accessibilityLabel(submitLabel)
                     .disabled(!canSend)
                 }
             }
@@ -1229,7 +1328,9 @@ struct BookAssistantPanel: View {
     }
 
     private var canSend: Bool {
-        assistant.setupIssue == nil && !assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        assistant.setupIssue == nil
+            && (!assistant.isKnowledgeBase || knowledgeProgress?.indexedCount != 0)
+            && !assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {
@@ -1260,6 +1361,7 @@ private struct BookAssistantTurnView: View {
     let open: (BookPassageIndex.Match) -> Void
     let retry: () -> Void
     var saveAsNote: ((BookAssistant.Turn) -> String?)? = nil
+    var isKnowledgeBase = false
 
     @State private var copied = false
     @State private var savedNotePath: String?
@@ -1298,7 +1400,10 @@ private struct BookAssistantTurnView: View {
                 answer
                     .transition(.appearing)
             case .notFound:
-                Label(words("No passages in this book seem to match. Try other words.", "书中似乎没有相关段落，请换个说法试试。"),
+                Label(isKnowledgeBase
+                      ? words("No matches in the indexed files. Try a shorter phrase or a different term.",
+                              "已索引的文件中没有匹配结果。试试更短的短语或其他关键词。")
+                      : words("No passages in this book seem to match. Try other words.", "书中似乎没有相关段落，请换个说法试试。"),
                       systemImage: "magnifyingglass")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -1328,6 +1433,9 @@ private struct BookAssistantTurnView: View {
         if case .openBooks(let titles) = turn.scope {
             return words("Searching \(titles.count) books…", "正在检索 \(titles.count) 本书…")
         }
+        if isKnowledgeBase {
+            return words("Searching indexed files…", "正在搜索已索引的文件…")
+        }
         return words("Searching the book…", "正在检索全书…")
     }
 
@@ -1349,10 +1457,12 @@ private struct BookAssistantTurnView: View {
 
     @ViewBuilder
     private var answerContents: some View {
-        Text(BookAssistant.attributed(turn.answer, turn: turn.id, count: turn.sources.count))
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .lineSpacing(2)
+        if !turn.isLocalSearch {
+            Text(BookAssistant.attributed(turn.answer, turn: turn.id, count: turn.sources.count))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(2)
+        }
         if turn.state == .answering {
             ProgressView()
                 .controlSize(.small)
@@ -1382,7 +1492,8 @@ private struct BookAssistantTurnView: View {
         let cited = turn.citedSources
         if !cited.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(words("Sources", "出处"))
+                Text(turn.isLocalSearch ? words("\(cited.count) matching passages", "\(cited.count) 条匹配段落")
+                                        : words("Sources", "出处"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(cited) { source in
@@ -1423,14 +1534,17 @@ private struct BookAssistantTurnView: View {
                         withAnimation(.easeOut(duration: 0.15)) { savedNotePath = path }
                     }
                 } label: {
-                    Label(savedNotePath != nil ? words("Saved as Note", "已存为笔记") : words("Save as Note", "存为笔记"),
+                    Label(savedNotePath != nil ? words("Saved as Note", "已存为笔记")
+                          : turn.isLocalSearch ? words("Save Results", "保存搜索结果") : words("Save as Note", "存为笔记"),
                           systemImage: savedNotePath != nil ? "checkmark.circle" : "note.text.badge.plus")
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
                 .foregroundStyle(savedNotePath != nil ? Color.accentColor : Color.secondary)
                 .disabled(savedNotePath != nil)
-                .help(savedNotePath ?? words("Save this answer into the folder as a Markdown note", "将此回答存为文件夹中的 Markdown 笔记"))
+                .help(savedNotePath ?? (turn.isLocalSearch
+                           ? words("Save these local results as a Markdown note", "将搜索结果存为 Markdown 笔记")
+                           : words("Save this answer into the folder as a Markdown note", "将此回答存为文件夹中的 Markdown 笔记")))
             }
         }
     }
