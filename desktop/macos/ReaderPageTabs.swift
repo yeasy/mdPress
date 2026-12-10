@@ -352,7 +352,7 @@ struct ReaderPageTabBar: View {
     private func graphTab(_ graph: GraphTab) -> some View {
         let active = graph.isActive
         let id = Self.graphID
-        let title = words("Graph", "图谱")
+        let title = words("Project Graph", "项目图谱")
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return HStack(spacing: 4) {
             Label(title, systemImage: "point.3.connected.trianglepath.dotted")

@@ -174,7 +174,7 @@ struct KnowledgeSemanticPreview: View {
         let passageLabel = passageCount == 1 ? "passage" : "passages"
         let files = fileCount == 1 ? "file" : "files"
         VStack(alignment: .leading, spacing: 13) {
-            Text(words("Extract AI Relationships", "提取 AI 关系"))
+            Text(words("Find Relationships", "发现关系"))
                 .font(.title2.weight(.semibold))
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(context.configuration.providerTitle) · \(context.configuration.model)")

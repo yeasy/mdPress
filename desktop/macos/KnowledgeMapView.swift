@@ -77,8 +77,8 @@ struct KnowledgeMapView: View {
             Text(error).font(.caption).foregroundStyle(.red).lineLimit(1).help(error)
         } else if let result = semanticAnalysis.result {
             let text = result.suggestionCount == 0
-                ? words("No supported relationships were found.", "未找到有原文支持的关系。")
-                : "\(result.provider) · \(result.model)"
+                ? words("No relationships with source evidence found.", "未找到有原文依据的关系。")
+                : words("Found \(result.suggestionCount) relationships", "找到 \(result.suggestionCount) 条关系")
             Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(text)
         }
         if case .ready(let map) = state, map.isPartial {
@@ -280,7 +280,7 @@ struct KnowledgeMapView: View {
             Button(words("Cancel", "取消"), action: semanticAnalysis.cancel)
         } else {
             Button { prepareRelationshipPreview(map) } label: {
-                Label(words("AI Relationships…", "AI 关系…"), systemImage: "sparkles")
+                Label(words("Find Relationships…", "发现关系…"), systemImage: "point.3.connected.trianglepath.dotted")
             }
         }
     }
@@ -330,7 +330,8 @@ struct KnowledgeMapView: View {
                                  merge: { presentation.merge = $0 }, separate: semanticAnalysis.separate,
                                  conceptPages: Dictionary(wiki.concepts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                                  openStatement: { statement in if let match = wiki.match(for: statement) { openMatch(match) } },
-                                 openPage: { openPage(.concept($0)) }, focus: $graphFocus, selection: graphSelection,
+                                 openPage: { openPage(.concept($0)) }, currentDocument: currentDocument,
+                                 focus: $graphFocus, selection: graphSelection,
                                  keep: { graphSelection = $0 })
         case .ready:
             VStack(alignment: .center, spacing: 8) {
@@ -393,7 +394,7 @@ struct KnowledgeGraphConnection {
         case .contains: words("Text mention", "原文提及")
         case .ontology(.partOf): words("Glossary grouping", "术语表归类")
         case .ontology: words("Text-supported relationship", "原文关系")
-        case .semantic: words("AI inference", "AI 推断")
+        case .semantic: words("Inferred relationship", "推断的关系")
         }
     }
 
@@ -432,7 +433,7 @@ private struct KnowledgeMapExplorer: View {
             case .all: words("All Nodes", "全部节点")
             case .documents: words("File Links", "文件链接")
             case .concepts: words("Knowledge", "概念知识")
-            case .semantic: words("AI Relationships", "AI 关系")
+            case .semantic: words("Inferred Relationships", "推断的关系")
             }
         }
 
@@ -475,7 +476,8 @@ private struct KnowledgeMapExplorer: View {
          merge: @escaping (BookKnowledgeMap.Concept) -> Void,
          separate: @escaping (String) -> Void, conceptPages: [String: BookWiki.ConceptPage] = [:],
          openStatement: @escaping (BookWiki.Statement) -> Void = { _ in }, openPage: @escaping (String) -> Void = { _ in },
-         focus: Binding<String?> = .constant(nil), selection: Selection? = nil, keep: @escaping (Selection) -> Void = { _ in }) {
+         currentDocument: String? = nil, focus: Binding<String?> = .constant(nil),
+         selection: Selection? = nil, keep: @escaping (Selection) -> Void = { _ in }) {
         self.map = map
         self.tint = tint
         self.openSource = openSource
@@ -489,7 +491,14 @@ private struct KnowledgeMapExplorer: View {
         _focusRequest = focus
         self.keep = keep
         let defaultFilter: Filter = map.concepts.contains { $0.kind == .concept } ? .concepts : .documents
-        _selection = StateObject(wrappedValue: selection ?? Selection(filter: defaultFilter))
+        let initial = Selection(filter: defaultFilter)
+        // Only the first visit is contextual. Refreshes and tab switches keep the reader’s choices.
+        if selection == nil, let id = map.initialDocumentFocus(for: currentDocument) {
+            initial.focus = id
+            initial.scope = .local
+            initial.filter = .all
+        }
+        _selection = StateObject(wrappedValue: selection ?? initial)
     }
 
     private var hasSemanticRelations: Bool { map.edges.contains { $0.kind.semanticPredicate != nil } }
@@ -683,8 +692,8 @@ private struct KnowledgeMapExplorer: View {
         return VStack(spacing: 0) {
             HStack {
                 Picker(words("Map scope", "图谱范围"), selection: $selection.scope) {
-                    Text(words("Overview", "全局")).tag(Scope.overview)
-                    Text(words("Near Selection", "邻近节点")).tag(Scope.local)
+                    Text(words("Whole Project", "整个项目")).tag(Scope.overview)
+                    Text(words("Around Selection", "只看相关")).tag(Scope.local)
                         .disabled(selection.focus == nil)
                 }
                 .pickerStyle(.segmented)
@@ -717,7 +726,7 @@ private struct KnowledgeMapExplorer: View {
                     legendItem("arrow.right", words("Concept Relationship", "概念关系"))
                 }
                 if edges.contains(where: { $0.kind.semanticPredicate != nil }) {
-                    legendItem("sparkles", words("AI Relationship", "AI 关系"))
+                    legendItem("line.diagonal", words("Inferred", "推断"))
                         .foregroundStyle(.purple)
                 }
                 if nodes.contains(where: \.isTopic) {
@@ -812,7 +821,7 @@ private struct KnowledgeMapExplorer: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        detailTitle(words("Related nodes", "相关节点"))
+                        detailTitle(words("Connections and evidence", "关系与出处"))
                         if edges.isEmpty {
                             Text(words("No connections in this view", "当前视图没有关联"))
                                 .font(.callout)
@@ -841,10 +850,10 @@ private struct KnowledgeMapExplorer: View {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(.title2)
                     .accessibilityHidden(true)
-                Text(words("Select a term or document", "点选术语或文稿"))
+                Text(words("Where should we start?", "从哪里开始？"))
                     .font(.callout)
-                Text(words("Choose a node on the map or in the list to see what it connects to and read the original sources.",
-                           "从图中或列表选择节点，即可查看相关节点及原文依据。"))
+                Text(words("Search or choose a term or document to see what it connects to and open its sources.",
+                           "搜索或选中一个文稿、概念，就能看相关内容和原文出处。"))
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

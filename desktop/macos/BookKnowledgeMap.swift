@@ -98,6 +98,16 @@ struct BookKnowledgeMap: Sendable {
         self.neighbors = neighbors
     }
 
+    /// Start with the current document only if its exact path has useful connections.
+    /// Never guess from a title or basename; different folders may use the same filename.
+    func initialDocumentFocus(for path: String?) -> String? {
+        guard let path, !path.isEmpty else { return nil }
+        let candidates = concepts.filter { $0.kind == .document && $0.sources.contains { $0.chapter == path } }
+        guard candidates.count == 1, let candidate = candidates.first,
+              !connections(for: candidate.id).isEmpty else { return nil }
+        return candidate.id
+    }
+
     static func projected(concepts: [Concept], edges: [Edge], isPartial: Bool = false) -> BookKnowledgeMap {
         BookKnowledgeMap(concepts: concepts, edges: edges, isPartial: isPartial, analysisPassages: [])
     }

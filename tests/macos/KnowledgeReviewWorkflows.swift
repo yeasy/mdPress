@@ -28,6 +28,12 @@ struct KnowledgeReviewWorkflows {
         let storeURL = workspace.appendingPathComponent("KnowledgeReviews.json")
         let store = KnowledgeReviewStore(file: storeURL)
         let before = try await engine.makeProjectKnowledgeMap(project: root)
+        precondition(before.initialDocumentFocus(for: "Terms.md") == "document:Terms.md")
+        precondition(before.initialDocumentFocus(for: "unrelated/Terms.md") == nil)
+        precondition(before.initialDocumentFocus(for: nil) == nil)
+        // A matching file without connections would be an empty local view.
+        let onlyDocuments = BookKnowledgeMap.projected(concepts: before.concepts.filter { $0.kind == .document }, edges: [])
+        precondition(onlyDocuments.initialDocumentFocus(for: "Terms.md") == nil)
         let required = relationship(in: before, predicate: .requires, object: "codebook", quote: firstQuote)
         let suggested = relationship(in: before, predicate: .enables, object: "approximate search", quote: secondQuote)
         let initial = KnowledgeReviewSnapshot(map: before, review: KnowledgeReview(), suggestions: [required, suggested])
