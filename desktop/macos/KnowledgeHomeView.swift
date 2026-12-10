@@ -21,6 +21,16 @@ enum KnowledgeHomeSearch {
     }
 }
 
+/// Distinguishes an empty collection from a filter that hides existing items.
+enum KnowledgeHomeFilter {
+    enum EmptyState: Equatable { case noItems, noMatches }
+
+    static func emptyState(total: Int, visible: Int) -> EmptyState? {
+        guard visible == 0 else { return nil }
+        return total == 0 ? .noItems : .noMatches
+    }
+}
+
 /// Search original files first; organized material and maintenance remain separate views.
 struct KnowledgeHomeView: View {
     enum SectionTab: String, CaseIterable, Identifiable {
@@ -61,7 +71,8 @@ struct KnowledgeHomeView: View {
                             progress: controller.progress)
     }
     @State private var navigation = KnowledgeHomeNavigation()
-    @State private var searchFilter = ""
+    @State private var topicFilter = ""
+    @State private var recentFilter = ""
 
     private var selectedConcept: KnowledgeConceptPage? {
         guard case .concept(let slug) = navigation.destination else { return nil }
@@ -137,10 +148,26 @@ struct KnowledgeHomeView: View {
     }
 
     private var organizedFilter: some View {
-        TextField(words("Filter…", "筛选…"), text: $searchFilter)
-            .textFieldStyle(.roundedBorder)
-            .frame(width: 180)
-            .controlSize(.small)
+        let filter = tab == .topics ? $topicFilter : $recentFilter
+        let label = tab == .topics
+            ? words("Filter topics…", "筛选主题…")
+            : words("Filter sources…", "筛选资料…")
+
+        return HStack(spacing: 6) {
+            TextField(label, text: filter)
+                .textFieldStyle(.roundedBorder)
+            if !filter.wrappedValue.isEmpty {
+                Button { filter.wrappedValue = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(words("Clear filter", "清除筛选"))
+            }
+        }
+        .id(tab)
+        .frame(width: 180)
+        .controlSize(.small)
     }
 
     private var titleRow: some View {
@@ -322,7 +349,7 @@ struct KnowledgeHomeView: View {
 
     @ViewBuilder
     private var topicsContent: some View {
-        let query = searchFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = topicFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let topics = controller.snapshot.topics.filter { topic in
             guard !query.isEmpty else { return true }
             return topic.name.lowercased().contains(query)
@@ -330,20 +357,21 @@ struct KnowledgeHomeView: View {
         }
         let conceptBySlug = Dictionary(uniqueKeysWithValues: controller.snapshot.concepts.map { ($0.slug, $0) })
 
-        if topics.isEmpty, !controller.snapshot.topics.isEmpty {
+        switch KnowledgeHomeFilter.emptyState(total: controller.snapshot.topics.count, visible: topics.count) {
+        case .noMatches:
             emptyState(
                 icon: "magnifyingglass",
                 title: words("No matching topics", "没有匹配的主题"),
                 detail: words("Try a different topic or concept name.", "试试其他主题或概念名称。")
             )
-        } else if topics.isEmpty {
+        case .noItems:
             emptyState(
                 icon: "square.grid.2x2",
                 title: words("No topics yet", "还没有生成的主题"),
                 detail: words("Switch to Auto-organize mode and click Compile to build source cards, concepts, and topics automatically.",
                               "开启「自动整理」模式并点击「整理」，系统会在后台自动归纳主题与概念。")
             )
-        } else {
+        case nil:
             ForEach(topics) { topic in
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline) {
@@ -401,7 +429,7 @@ struct KnowledgeHomeView: View {
 
     @ViewBuilder
     private var recentCardsContent: some View {
-        let query = searchFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = recentFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let cards = controller.snapshot.cards.filter { card in
             guard !query.isEmpty else { return true }
             return card.title.lowercased().contains(query)
@@ -409,14 +437,21 @@ struct KnowledgeHomeView: View {
                 || card.summary.contains { $0.text.lowercased().contains(query) }
         }
 
-        if cards.isEmpty {
+        switch KnowledgeHomeFilter.emptyState(total: controller.snapshot.cards.count, visible: cards.count) {
+        case .noMatches:
+            emptyState(
+                icon: "magnifyingglass",
+                title: words("No matching sources", "没有匹配的资料"),
+                detail: words("Clear the filter or try a different term.", "清除筛选，或换一个词试试。")
+            )
+        case .noItems:
             emptyState(
                 icon: "doc.text.magnifyingglass",
                 title: words("No compiled source cards yet", "还没有编译好的资料卡"),
                 detail: words("Compiled cards will appear here as background compilation completes.",
                               "后台自动编译完成后，每份资料的摘要与要点卡会出现在这里。")
             )
-        } else {
+        case nil:
             ForEach(cards) { card in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {

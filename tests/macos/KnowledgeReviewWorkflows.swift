@@ -4,6 +4,10 @@ import Foundation
 struct KnowledgeReviewWorkflows {
     @MainActor
     static func main() async throws {
+        precondition(KnowledgeHomeFilter.emptyState(total: 0, visible: 0) == .noItems)
+        precondition(KnowledgeHomeFilter.emptyState(total: 1, visible: 0) == .noMatches)
+        precondition(KnowledgeHomeFilter.emptyState(total: 2, visible: 1) == nil)
+
         let files = FileManager.default
         let workspace = try DesktopExport.scratchFolder()
         defer { try? files.removeItem(at: workspace) }
