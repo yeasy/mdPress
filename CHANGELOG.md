@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- The local browser reading assistant supports ChatGPT plan sign-in, OpenRouter sign-in, and API keys. Ollama is the default.
 - In a local `mdpress serve --edit` preview, click text to edit it in place. The passage saves after a typing pause or when you move away. The caret stays in place during a pause. Double-click to select a word or triple-click to select a paragraph for editing. Typing over a selection across adjacent paragraphs replaces the selected text. Backspace at the start or Delete at the end joins adjacent paragraphs. Clearing a paragraph also removes its extra blank space. The **Markdown source** icon switches the reading area to the whole chapter’s editable Markdown, saves changes automatically, and restores your reading position when you switch back.
 - In an editable Mac book, click a link in the text to edit its Markdown in place, or Command-click to follow it.
 - Local website previews refresh quietly as the source changes. Rebuild status is in **Dev**, and build failures appear in a compact notification.
