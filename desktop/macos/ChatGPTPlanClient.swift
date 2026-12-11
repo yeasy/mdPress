@@ -202,8 +202,8 @@ struct ChatGPTPlanClient: Sendable {
 
         let (bytes, response) = try await checkedBytes(request)
         defer { bytes.task.cancel() }
-        // The plan endpoint can label its event stream as plain text.
-        guard response.mimeType == "text/event-stream" || response.mimeType == "text/plain" else {
+        // The plan endpoint can label its event stream as plain text or omit the header.
+        if let mimeType = response.mimeType, mimeType != "text/event-stream", mimeType != "text/plain" {
             throw ChatGPTPlanIssue.invalidResponse
         }
         // This route omits max_output_tokens. Bound accumulated client output instead.
