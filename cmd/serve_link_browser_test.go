@@ -163,6 +163,14 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 
 	t.Run("double click the first letter after the link editor mounts", func(t *testing.T) {
 		ctx, _, _ := start(t, true)
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+			const link = document.querySelector('#main-content a[href="#here"]');
+			const left = link.getBoundingClientRect().left;
+			link.style.position = 'relative';
+			link.style.left = (Math.floor(left) + .25 - left) + 'px';
+		})()`)); err != nil {
+			t.Fatalf("position the link on a fractional pixel: %v", err)
+		}
 		point := linkTextPoint(t, ctx, `#main-content a[href="#here"]`, 0)
 		if err := chromedp.Do(ctx, point.click(1, 0), readyToEdit("[Lantern](#here)"),
 			point.click(2, 0), chromedp.KeyEvent("Replacement"),
@@ -172,38 +180,82 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		waitForLinkTestSource(t, ctx, strings.Replace(original, "Lantern", "Replacement", 1))
 	})
 
-	t.Run("editable links preview only when requested", func(t *testing.T) {
+	const crossLink = `#main-content a[href="other.html#there"]`
+	focusLink := chromedp.Focus(chromedp.CSS(crossLink))
+	previewLoaded := chromedp.Poll[chromedp.Void](`document.querySelector('#reader-preview:not([hidden])')?.textContent.includes('Cross-chapter destination.')`,
+		chromedp.WithPollingTimeout(5*time.Second))
+	t.Run("editing the previewed link dismisses its card", func(t *testing.T) {
 		ctx, address, _ := start(t, true)
-		point := linkTextPoint(t, ctx, `#main-content a[href="other.html#there"]`, 4)
-		// Let a real mouse pointer linger longer than the normal preview delay.
-		if err := chromedp.Do(ctx, chromedp.MouseEvent(chromedp.MouseMoved, point.X, point.Y)); err != nil {
-			t.Fatalf("hover over the authored link: %v", err)
+		point := linkTextPoint(t, ctx, crossLink, 4)
+		if err := chromedp.Do(ctx, chromedp.MouseEvent(chromedp.MouseMoved, point.X, point.Y), previewLoaded,
+			assertPage(address+"/chapter.html")); err != nil {
+			t.Fatalf("preview the editable link on hover before clicking to edit: %v", err)
 		}
-		showsOnHover, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`new Promise(resolve => setTimeout(() => resolve(
-			document.querySelector('#reader-preview')?.hidden === false
-		), 750))`, chromedp.EvalAwaitPromise))
-		if err != nil || showsOnHover {
-			t.Fatalf("hovering the editable link should leave its preview closed: visible=%t, error=%v", showsOnHover, err)
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.Click(chromedp.CSS(`#main-content a[href="other.html#there"] + .reader-preview-toggle`)),
-			chromedp.Poll[chromedp.Void](`document.querySelector('#reader-preview:not([hidden])')?.textContent.includes('Cross-chapter destination.')`,
-				chromedp.WithPollingTimeout(5*time.Second)),
-			chromedp.Click(chromedp.CSS("#reader-preview .reader-preview-open")),
-			assertPage(address+"/other.html#there"),
+		// Keep focus inside the card on mouse-down, as some browsers do for links.
+		// Hold the source response so mounting the editor cannot dismiss the card for us.
+		if err := chromedp.Do(ctx, focusLink, chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Enter),
+			previewLoaded, holdSource("GET"),
+			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.querySelector(%q)
+				.addEventListener('mousedown', event => event.preventDefault(), {once:true})`, crossLink)),
+			point.click(1, 0), waitForHeldSource, assertPage(address+"/chapter.html"),
 		); err != nil {
-			t.Fatalf("open the card with its button, then navigate with Open passage: %v", err)
+			t.Fatalf("click the previewed link to start editing: %v", err)
+		}
+		cardClosed, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector('#reader-preview').hidden`))
+		if err != nil || !cardClosed {
+			t.Fatalf("the click must dismiss the preview before the editor mounts: hidden=%t, error=%v", cardClosed, err)
+		}
+		if err := chromedp.Do(ctx, chromedp.MouseEvent(chromedp.MouseMoved, 4, 4),
+			chromedp.MouseEvent(chromedp.MouseMoved, point.X, point.Y)); err != nil {
+			t.Fatalf("return the mouse to the link while the editor loads: %v", err)
+		}
+		cardClosed, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`new Promise(resolve => setTimeout(() =>
+			resolve(document.querySelector('#reader-preview').hidden), 1200))`, chromedp.EvalAwaitPromise))
+		if err != nil || !cardClosed {
+			t.Fatalf("the preview must stay closed while the editor loads: hidden=%t, error=%v", cardClosed, err)
+		}
+		if err := chromedp.Do(ctx, releaseHeldSource, readyToEdit("[Compass](other.md#there)"),
+			assertPage(address+"/chapter.html"),
+		); err != nil {
+			t.Fatalf("open the link editor in the current chapter: %v", err)
 		}
 	})
 
-	t.Run("read-only links still preview and navigate", func(t *testing.T) {
-		ctx, address, _ := start(t, false)
-		point := linkTextPoint(t, ctx, `#main-content a[href="other.html#there"]`, 4)
-		if err := chromedp.Do(ctx, chromedp.MouseEvent(chromedp.MouseMoved, point.X, point.Y),
-			chromedp.WaitVisible(chromedp.CSS("#reader-preview")),
-			point.click(1, 0), assertPage(address+"/other.html#there"),
+	t.Run("the preview title navigates to the referenced section", func(t *testing.T) {
+		ctx, address, _ := start(t, true)
+		if err := chromedp.Do(ctx, focusLink, chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Enter), previewLoaded,
+			chromedp.Click(chromedp.CSS("#reader-preview h3 .reader-preview-open")),
+			assertPage(address+"/other.html#there"),
 		); err != nil {
-			t.Fatalf("hover and follow a read-only link: %v", err)
+			t.Fatalf("open the card with its button, then follow the preview title: %v", err)
+		}
+	})
+
+	t.Run("read-only links preview after dwelling and navigate on click", func(t *testing.T) {
+		ctx, address, _ := start(t, false)
+		point := linkTextPoint(t, ctx, crossLink, 4)
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+			const card = document.querySelector('#reader-preview');
+			document.querySelector(%q).addEventListener('pointerover', () => {
+				const started = performance.now();
+				const observer = new MutationObserver(() => {
+					if (card.hidden) return;
+					window.previewWait = performance.now() - started;
+					observer.disconnect();
+				});
+				observer.observe(card, {attributes:true, attributeFilter:['hidden']});
+			}, {once:true});
+		})()`, crossLink)), chromedp.MouseEvent(chromedp.MouseMoved, point.X, point.Y),
+			chromedp.WaitVisible(chromedp.CSS("#reader-preview")), assertPage(address+"/chapter.html"),
+		); err != nil {
+			t.Fatalf("hover and preview a read-only link without navigating: %v", err)
+		}
+		dwell, err := chromedp.Run(ctx, chromedp.Evaluate[float64](`window.previewWait`))
+		if err != nil || dwell < 900 {
+			t.Fatalf("the preview should wait about one second: dwell=%.0f ms, error=%v", dwell, err)
+		}
+		if err := chromedp.Do(ctx, point.click(1, 0), assertPage(address+"/other.html#there")); err != nil {
+			t.Fatalf("follow the read-only link directly: %v", err)
 		}
 	})
 
