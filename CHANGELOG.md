@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
-- In a local `mdpress serve --edit` preview, click text to edit it in place. Passages save to Markdown after a typing pause or when you move to another paragraph. The caret stays in place during a pause. Arrow keys can cross paragraphs, including after deleting a passage’s text. **Edit chapter** still opens the whole file.
+- In a local `mdpress serve --edit` preview, click text to edit it in place. The passage saves after a typing pause or when you move away. The caret stays in place during a pause. Backspace at the start or Delete at the end joins adjacent paragraphs. Clearing a paragraph also removes its extra blank space. **Edit chapter** opens the whole file.
 - In an editable Mac book, click a link in the text to edit its Markdown in place, or Command-click to follow it.
 - Local website previews refresh quietly as the source changes. Rebuild status is in **Dev**, and build failures appear in a compact notification.
 
