@@ -100,7 +100,7 @@ func init() {
 	serveCmd.Flags().IntVar(&servePort, "port", defaultServePort, "HTTP server port")
 	serveCmd.Flags().StringVar(&serveHost, "host", defaultServeHost, "HTTP listen address")
 	serveCmd.Flags().StringVarP(&serveDir, "output", "o", "", "Directory to write the generated site (default _book)")
-	serveCmd.Flags().BoolVar(&serveEdit, "edit", false, "Edit local Markdown from the preview (loopback only)")
+	serveCmd.Flags().BoolVar(&serveEdit, "edit", false, "Click text to edit local Markdown in the preview (loopback only)")
 	serveCmd.Flags().BoolVar(&serveOpen, "open", false, "Open the browser automatically (default false)")
 	serveCmd.Flags().StringSliceVar(&serveAllowedHosts, "allowed-host", nil, "Extra host name the preview answers to, e.g. a tunnel or reverse proxy (repeatable; localhost and the --host address are always allowed)")
 	serveCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
@@ -401,7 +401,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 	// Ensure plugin cleanup runs when the build finishes, matching the build command.
 	defer orchestrator.cleanupPlugins()
 
-	book, err := assembleBook(ctx, orchestrator)
+	book, err := assembleBookWith(ctx, orchestrator, buildResources{ReaderEditRanges: editor != nil})
 	if err != nil {
 		return previewBuild{}, fmt.Errorf("failed to process chapters: %w", err)
 	}

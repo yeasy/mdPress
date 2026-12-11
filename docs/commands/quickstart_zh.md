@@ -58,7 +58,7 @@ cd my-book
 mdpress serve --edit --open
 ```
 
-示例书可以从 `preface.md` 开始编辑，空白书稿则从 `chapter.md` 开始写。按 Ctrl+C 停止预览。发布前运行 `mdpress validate --strict` 可检查是否遗漏章节。
+在预览页点击示例书的序言或空白书稿的第一章正文，即可原地编辑。按 Ctrl+C 停止预览。发布前运行 `mdpress validate --strict` 可检查是否遗漏章节。
 
 ## 注意事项
 

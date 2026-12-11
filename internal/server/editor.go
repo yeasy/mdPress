@@ -17,10 +17,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
+	livepreview "github.com/yeasy/mdpress/desktop/macos/live-preview"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -31,11 +33,11 @@ var editorScript string
 var editorStyles string
 
 const editorPath = "/__mdpress_edit"
-const editorAssets = `<link rel="stylesheet" href="/__mdpress_edit.css"><script src="/__mdpress_edit.js"></script>`
+const editorAssets = `<link rel="stylesheet" href="/__mdpress_edit.css"><script src="/__mdpress_edit.passage.js"></script><script src="/__mdpress_edit.js"></script>`
 const maxEditorSource = 4 << 20
 
 // SourceEditor restricts access to files that produced chapters in the last
-// preview build. The browser selects a page and section, never a disk path.
+// preview build. The browser selects a page and an optional section or block.
 type SourceEditor struct {
 	mu    sync.Mutex
 	dir   string
@@ -107,6 +109,7 @@ func (e *SourceEditor) register(mux *http.ServeMux) {
 	mux.HandleFunc(editorPath, e.serveSource)
 	for _, asset := range []struct{ suffix, kind, body string }{
 		{".js", "text/javascript; charset=utf-8", editorScript},
+		{".passage.js", "text/javascript; charset=utf-8", livepreview.Script()},
 		{".css", "text/css; charset=utf-8", editorStyles},
 	} {
 		mux.HandleFunc("GET "+editorPath+asset.suffix, func(w http.ResponseWriter, r *http.Request) {
@@ -153,9 +156,15 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	query := r.URL.Query()
+	id, block := query.Get("section"), query.Get("block")
+	if query.Has("block") && (id != "" || block == "") {
+		fail(http.StatusBadRequest, "Choose a section or a block.")
+		return
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	rel := e.pages[r.URL.Query().Get("page")]
+	rel := e.pages[query.Get("page")]
 	if rel == "" || !filepath.IsLocal(rel) || !strings.EqualFold(filepath.Ext(rel), ".md") {
 		fail(http.StatusNotFound, "This page has no editable Markdown source.")
 		return
@@ -178,16 +187,32 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnprocessableEntity, "The chapter must be a regular UTF-8 Markdown file under 4 MiB.")
 		return
 	}
-	id := r.URL.Query().Get("section")
-	start, end, ok := editorSection(src, id)
 	digest := revision(src)
 	v := sourceResponse{Revision: digest, Project: revision([]byte(e.dir)), File: filepath.ToSlash(rel)}
+	const changed = "The source changed on disk. Your draft is safe."
+	stale := r.Method == http.MethodPut && digest != edit.Revision
+	var start, end int
+	var ok bool
+	if block == "" {
+		start, end, ok = editorSection(src, id)
+	} else {
+		start, end, err = editorBlock(src, block)
+		if stale || errors.Is(err, errEditorChanged) {
+			fail(http.StatusConflict, changed)
+			return
+		}
+		if err != nil {
+			fail(http.StatusBadRequest, "Invalid source block.")
+			return
+		}
+		ok = true
+	}
 	if ok {
 		selected := string(src[start:end])
 		v.Text = &selected
 	}
-	if r.Method == http.MethodPut && digest != edit.Revision {
-		v.Error = "The source changed on disk. Your draft is safe."
+	if stale {
+		v.Error = changed
 		reply(http.StatusConflict, v)
 		return
 	}
@@ -199,18 +224,23 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusOK, v)
 		return
 	}
-	replacement := editorLineEndings(*v.Text, *edit.Text)
-	if replacement == *v.Text {
+	selected := *v.Text
+	replacement := editorLineEndings(selected, *edit.Text)
+	if block != "" && !strings.ContainsAny(selected, "\r\n") && strings.Contains(replacement, "\n") {
+		replacement = strings.ReplaceAll(replacement, "\r\n", "\n")
+		replacement = strings.ReplaceAll(replacement, "\n", editorNearbyLineEnding(src, start, end))
+	}
+	if replacement == selected {
 		reply(http.StatusOK, sourceResponse{Revision: digest})
 		return
 	}
 	// Keep the following heading on its own line even if the final newline
 	// was removed while editing this section.
-	if end < len(src) && replacement != "" && !strings.HasSuffix(replacement, "\n") && !strings.HasSuffix(replacement, "\r") {
+	if block == "" && end < len(src) && replacement != "" && !strings.HasSuffix(replacement, "\n") && !strings.HasSuffix(replacement, "\r") {
 		newline := "\n"
-		if strings.HasSuffix(*v.Text, "\r\n") {
+		if strings.HasSuffix(selected, "\r\n") {
 			newline = "\r\n"
-		} else if strings.HasSuffix(*v.Text, "\r") {
+		} else if strings.HasSuffix(selected, "\r") {
 			newline = "\r"
 		}
 		replacement += newline
@@ -233,6 +263,72 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(http.StatusOK, sourceResponse{Revision: revision(updated.Bytes()), Changed: true})
+}
+
+var errEditorBlock = errors.New("invalid source block range")
+
+// The reader's marker counts UTF-16 units in the normalized chapter without
+// its BOM. Convert those positions to byte offsets in the original file.
+func editorBlock(src []byte, marker string) (start, end int, err error) {
+	digest, coords, _ := strings.Cut(marker, ":")
+	offsetText, lengthText, _ := strings.Cut(coords, ":")
+	offset, offsetErr := strconv.Atoi(offsetText)
+	length, lengthErr := strconv.Atoi(lengthText)
+	if len(digest) != sha256.Size*2 || offsetErr != nil || lengthErr != nil || offset < 0 ||
+		offset > len(src) || length <= 0 || length > 8<<10 {
+		return 0, 0, errEditorBlock
+	}
+	raw := bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
+	normalized := raw
+	if bytes.IndexByte(raw, '\r') >= 0 {
+		normalized = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+		normalized = bytes.ReplaceAll(normalized, []byte("\r"), []byte("\n"))
+	}
+	if digest != revision(normalized) {
+		return 0, 0, errEditorChanged
+	}
+	targets := [2]int{offset, offset + length}
+	var indexes [2]int
+	bom := len(src) - len(raw)
+	for i, pos, units := 0, 0, 0; i < len(targets); {
+		if units == targets[i] {
+			indexes[i] = bom + pos
+			i++
+			continue
+		}
+		if units > targets[i] || pos == len(raw) {
+			return 0, 0, errEditorBlock
+		}
+		r, width := utf8.DecodeRune(raw[pos:])
+		if r == '\r' && pos+1 < len(raw) && raw[pos+1] == '\n' {
+			width = 2
+		}
+		if r > 0xffff {
+			units++ // A supplementary character occupies two UTF-16 units.
+		}
+		units++
+		pos += width
+	}
+	return indexes[0], indexes[1], nil
+}
+
+func editorNearbyLineEnding(src []byte, start, end int) string {
+	next := bytes.IndexAny(src[end:], "\r\n")
+	if next >= 0 {
+		line := src[end+next:]
+		if bytes.HasPrefix(line, []byte("\r\n")) {
+			return "\r\n"
+		}
+		return string(line[:1])
+	}
+	prev := bytes.LastIndexAny(src[:start], "\r\n")
+	if prev >= 1 && src[prev] == '\n' && src[prev-1] == '\r' {
+		return "\r\n"
+	}
+	if prev >= 0 {
+		return string(src[prev : prev+1])
+	}
+	return "\n"
 }
 
 func readEditorSource(dir *os.Root, name string) ([]byte, os.FileInfo, error) {
