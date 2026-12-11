@@ -278,6 +278,28 @@ func TestChatGPTModelCatalogAndResponses(t *testing.T) {
 	}
 }
 
+func TestChatGPTPlainTextEventStream(t *testing.T) {
+	const delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}\n\n"
+	for _, sample := range []struct {
+		name, body, want string
+	}{
+		{"completed stream", delta + "data: {\"type\":\"response.completed\"}\n\n", "answer"},
+		{"unfinished stream", delta, ""},
+		{"plain text without events", "OpenAI returned a text message", ""},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			credentials := &ChatGPTCredentials{AccessToken: "oauth-reader-token", ExpiresAt: time.Now().Add(time.Hour), Scope: chatGPTScopes}
+			client := NewChatGPT(&http.Client{Transport: chatGPTRoundTrip(func(*http.Request) (*http.Response, error) {
+				return testChatGPTResponse(http.StatusOK, "text/plain; charset=utf-8", sample.body), nil
+			})})
+			answer, err := client.Answer(t.Context(), credentials, "reader-model", Question{Text: "What is a fix?", Language: "en"})
+			if answer != sample.want || (err != nil) != (sample.want == "") {
+				t.Fatalf("answer = %q, error = %v, want %q", answer, err, sample.want)
+			}
+		})
+	}
+}
+
 func TestChatGPTRefusesIncompleteAndUnconsentedResponses(t *testing.T) {
 	input := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"
 	if answer, err := readChatGPTStream(t.Context(), strings.NewReader(input)); err == nil || answer != "" {
