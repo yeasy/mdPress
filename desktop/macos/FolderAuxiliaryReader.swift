@@ -96,7 +96,8 @@ struct FolderPDFReader: NSViewRepresentable {
             let clip = scroll.contentView
             self.clip = clip
             if let jump = pendingJump {
-                applyJump(jump, in: view)
+                pendingJump = nil
+                navigate(to: jump, in: view)
             } else if let position = startingPosition, position.x.isFinite, position.y.isFinite,
                       let document = view.document, (0..<document.pageCount).contains(position.page),
                       let page = document.page(at: position.page) {
@@ -110,12 +111,17 @@ struct FolderPDFReader: NSViewRepresentable {
 
         func applyJump(_ jump: FolderPDFJump, in targetView: PDFView?) {
             guard jump.id != lastJumpID else { return }
-            pendingJump = jump
-            guard let view = targetView ?? self.view, let document = view.document,
+            // A jump may work before we can observe the scroll view. Keep it
+            // for the first layout so restoring the saved position cannot override it.
+            if clip == nil { pendingJump = jump }
+            if let view = targetView ?? self.view { navigate(to: jump, in: view) }
+        }
+
+        private func navigate(to jump: FolderPDFJump, in view: PDFView) {
+            guard let document = view.document,
                   (0..<document.pageCount).contains(jump.page),
                   let page = document.page(at: jump.page) else { return }
             lastJumpID = jump.id
-            pendingJump = nil
             if let quote = jump.quote?.trimmingCharacters(in: .whitespacesAndNewlines), quote.count >= 4 {
                 let needle = String(quote.prefix(36))
                 let hits = document.findString(needle, withOptions: .caseInsensitive)

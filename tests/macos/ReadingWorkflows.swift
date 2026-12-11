@@ -202,6 +202,7 @@ struct ReadingWorkflows {
         context.closePDF()
 
         let pdf = PDFDocument(data: bytes as Data)!
+        verifyPDFCitationJumpBeforeLayout(pdf)
         let view = PDFView()
         view.document = pdf
         let search = FolderPDFSearch()
@@ -241,6 +242,40 @@ struct ReadingWorkflows {
         search.close()
         precondition(search.presentation == nil && search.count == 0 && search.query.isEmpty)
         search.disconnect(from: view)
+    }
+
+    @MainActor
+    private static func verifyPDFCitationJumpBeforeLayout(_ pdf: PDFDocument) {
+        let view = PDFView()
+        view.displayMode = .singlePageContinuous
+        view.autoScales = true
+        view.document = pdf
+        let oldPosition = FolderPDFPosition(page: 0, x: 0, y: 220)
+        let citation = FolderPDFJump(page: 1)
+        let coordinator = FolderPDFReader.Coordinator(position: oldPosition, search: FolderPDFSearch(),
+                                                      jump: citation, onPositionChange: { _ in })
+        coordinator.attachSearch(to: view)
+
+        // SwiftUI can deliver the citation in updateNSView before the first layout.
+        coordinator.applyJump(citation, in: view)
+        precondition(view.currentPage === pdf.page(at: 1), "A citation must work before scroll observation is attached")
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 320, height: 240),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer {
+            coordinator.stopObserving(nil)
+            window.contentView = nil
+            window.close()
+        }
+        view.layoutSubtreeIfNeeded()
+        coordinator.connect(to: view)
+
+        precondition(view.currentPage === pdf.page(at: 1), "The first PDF citation must take precedence over the saved reading position")
+        coordinator.applyJump(FolderPDFJump(page: 0), in: view)
+        precondition(view.currentPage === pdf.page(at: 0), "A later citation must jump without remounting the reader")
     }
 
     @MainActor
