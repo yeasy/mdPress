@@ -11,7 +11,8 @@
   var serveInfo = __MDPRESS_SERVE_INFO__;
   var serveStatusKey = 'mdpress-serve-flash';
   var serveUI = null;
-  var serveState = { ws: 'connecting', last: 'Waiting for changes', error: '' };
+  var serveState = { ws: 'connecting', last: 'Waiting for changes' };
+  var pendingReload;
 
   function ensureServeUI() {
     if (serveUI) return serveUI;
@@ -19,45 +20,47 @@
     style.textContent = __MDPRESS_CSS__;
     document.head.appendChild(style);
 
+    var tools = document.createElement('div');
+    tools.id = 'mdpress-serve-tools';
+
     var status = document.createElement('div');
     status.id = 'mdpress-serve-status';
-    status.innerHTML = '<div class="row"><span class="text"></span><span class="meta"></span><div class="actions"><button type="button" class="details">Details</button><button type="button" class="dismiss">Dismiss</button></div></div><pre></pre>';
-    document.body.appendChild(status);
+    status.hidden = true;
+    status.innerHTML = '<div class="row"><span class="text" role="alert"></span><button type="button" class="dismiss">Dismiss</button></div>' +
+      '<details><summary>Details</summary><pre tabindex="0"></pre></details>';
 
     var toggle = document.createElement('button');
     toggle.id = 'mdpress-serve-panel-toggle';
     toggle.type = 'button';
     toggle.textContent = 'Dev';
-    document.body.appendChild(toggle);
+    toggle.setAttribute('aria-controls', 'mdpress-serve-panel');
+    toggle.setAttribute('aria-expanded', 'false');
 
     var panel = document.createElement('section');
     panel.id = 'mdpress-serve-panel';
+    panel.hidden = true;
     panel.innerHTML = '<h2>Live Preview</h2>' +
-      '<div class="line"><span class="label">Status</span><span class="value" data-field="status"></span></div>' +
+      '<div class="line"><span class="label">Status</span><span class="value" data-field="status" role="status"></span></div>' +
       '<div class="line"><span class="label">Page</span><span class="value" data-field="page"></span></div>' +
       '<div class="line"><span class="label">WebSocket</span><span class="value" data-field="ws"></span></div>' +
-      '<div class="line"><span class="label">Address</span><span class="value" data-field="address"></span></div>' +
-      '<div class="hint">Serve-only tools and rebuild state live here. Static site output is unchanged.</div>';
-    document.body.appendChild(panel);
+      '<div class="line"><span class="label">Address</span><span class="value" data-field="address"></span></div>';
+    tools.append(status, panel, toggle);
+    document.body.appendChild(tools);
 
     toggle.addEventListener('click', function() {
-      panel.classList.toggle('open');
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute('aria-expanded', String(!panel.hidden));
     });
     status.querySelector('.dismiss').addEventListener('click', function() {
-      status.style.display = 'none';
-      status.classList.remove('show-details');
-    });
-    status.querySelector('.details').addEventListener('click', function() {
-      status.classList.toggle('show-details');
+      if (status.contains(document.activeElement)) toggle.focus({ preventScroll: true });
+      status.hidden = true;
     });
 
     serveUI = {
       status: status,
       text: status.querySelector('.text'),
-      meta: status.querySelector('.meta'),
       detail: status.querySelector('pre'),
-      detailsBtn: status.querySelector('.details'),
-      panel: panel,
+      details: status.querySelector('details'),
       statusField: panel.querySelector('[data-field="status"]'),
       addressField: panel.querySelector('[data-field="address"]'),
       pageField: panel.querySelector('[data-field="page"]'),
@@ -77,31 +80,23 @@
   }
   window.__mdpressRefreshServePanel = refreshServePanel;
 
-  function setServeStatus(kind, text, detail, sticky) {
+  function setServeStatus(text, error) {
     var ui = ensureServeUI();
+    pendingReload = null;
     serveState.last = text;
-    if (detail) serveState.error = detail;
-    ui.status.dataset.kind = kind;
-    ui.text.textContent = text;
-    ui.meta.textContent = new Date().toLocaleTimeString();
-    ui.detail.textContent = detail || '';
-    ui.detailsBtn.style.display = detail ? '' : 'none';
-    ui.status.classList.toggle('show-details', !!detail && kind === 'error');
-    ui.status.style.display = 'block';
-    refreshServePanel();
-    if (!sticky) {
-      window.setTimeout(function() {
-        if (ui.status.dataset.kind === kind) {
-          ui.status.style.display = 'none';
-          ui.status.classList.remove('show-details');
-        }
-      }, 2200);
+    ui.status.hidden = typeof error !== 'string';
+    if (!ui.status.hidden) {
+      ui.text.textContent = text;
+      ui.detail.textContent = error;
+      ui.details.hidden = !error;
+      ui.details.open = false;
     }
+    refreshServePanel();
   }
 
-  function rememberServeFlash(kind, text) {
+  function rememberServeFlash(text) {
     try {
-      sessionStorage.setItem(serveStatusKey, JSON.stringify({ kind: kind, text: text, ts: Date.now() }));
+      sessionStorage.setItem(serveStatusKey, JSON.stringify({ text: text, ts: Date.now() }));
     } catch (e) {}
   }
 
@@ -112,7 +107,7 @@
       sessionStorage.removeItem(serveStatusKey);
       var payload = JSON.parse(raw);
       if (!payload || (Date.now() - payload.ts) > 5000) return;
-      setServeStatus(payload.kind || 'success', payload.text || 'Updated', '', false);
+      setServeStatus(payload.text || 'Updated');
     } catch (e) {}
   }
 
@@ -128,20 +123,24 @@
 
   function doReload() {
     if (editorPreviewEvent('reload')) {
-      setServeStatus('success', 'Content updated', '', false);
+      setServeStatus('Rebuild complete');
       return;
     }
     if (typeof window.__mdpressLiveReload === 'function') {
-      window.__mdpressLiveReload();
-      setServeStatus('success', 'Content updated', '', false);
+      setServeStatus('Refreshing preview…');
+      var reload = pendingReload = Promise.resolve(window.__mdpressLiveReload());
+      reload.then(function() {
+        if (reload === pendingReload) setServeStatus('Content updated');
+      }, function() {
+        if (reload === pendingReload) fullReload('Rebuild complete');
+      });
     } else {
-      rememberServeFlash('success', 'Rebuild complete');
-      location.reload();
+      fullReload('Rebuild complete');
     }
   }
 
   function fullReload(text) {
-    rememberServeFlash('success', text);
+    rememberServeFlash(text);
     location.reload();
   }
 
@@ -183,7 +182,7 @@
             return;
           }
           old.forEach(function(el) { el.remove(); });
-          setServeStatus('success', 'Styles updated', '', false);
+          setServeStatus('Styles updated');
         };
         if (anchor && anchor.parentNode) {
           anchor.parentNode.insertBefore(link, anchor.nextSibling);
@@ -228,14 +227,14 @@
       try {
         var msg = JSON.parse(data);
         if (msg.type === __MDPRESS_MSG_BUILD_START__) {
-          setServeStatus('building', 'Rebuilding…', '', true);
+          setServeStatus('Rebuilding…');
         } else if (msg.type === 'reload') {
           doReload();
         } else if (msg.type === 'css-update') {
           refreshStylesheets();
         } else if (msg.type === 'build-error') {
           console.error('[mdpress] Build error:', msg.error);
-          setServeStatus('error', 'Build failed', msg.error, true);
+          setServeStatus('Build failed', msg.error ?? '');
           editorPreviewEvent('error', msg.error);
         }
       } catch(err) {

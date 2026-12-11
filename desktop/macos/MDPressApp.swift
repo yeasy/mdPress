@@ -2851,6 +2851,11 @@ private final class Workspace: ObservableObject {
         enterProjectFiles(folder, item: item, heading: target.heading, editing: true, sourceMode: false, editTarget: target)
     }
 
+    func chapterForReadingLink(_ path: String, from source: String) -> String? {
+        guard let item = folder?.snapshot?.resolveLink(path, from: source) else { return nil }
+        return bookChapters[item.relativePath]?.chapter
+    }
+
     private func enterProjectFiles(_ folder: FolderSession, item: FolderProjectItem? = nil,
                                    heading: String? = nil, hit: FolderSearchHit? = nil, editing: Bool = false,
                                    sourceMode: Bool? = nil, editTarget: ReaderEditTarget? = nil,
@@ -4926,6 +4931,7 @@ private struct WorkspaceView: View {
         let reader = LocalBookReader(directory: preview, actions: workspace.readerActions,
                                      position: workspace.readingPosition, notes: workspace.readerNotes,
                                      onEdit: editText, inlineEdits: workspace.inlineEdits,
+                                     chapterForLink: workspace.chapterForReadingLink,
                                      offersSampleCopy: workspace.isUsingSample,
                                      onPositionChange: { workspace.rememberPosition($0, in: preview) })
         return VStack(spacing: 0) {

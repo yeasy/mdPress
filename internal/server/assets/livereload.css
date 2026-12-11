@@ -1,24 +1,40 @@
-/* Styles for the mdpress serve status bar and dev panel. Injected by livereload.js. */
-#mdpress-serve-status{position:fixed;top:0;left:0;right:0;z-index:99997;display:none;padding:10px 16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.16)}
-#mdpress-serve-status[data-kind="building"]{background:#1d4ed8}
-#mdpress-serve-status[data-kind="success"]{background:#15803d}
-#mdpress-serve-status[data-kind="error"]{background:#b91c1c}
-#mdpress-serve-status[data-kind="warning"]{background:#92400e}
-#mdpress-serve-status .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+/* Styles for the build error and Dev panel. Injected by livereload.js. */
+#mdpress-serve-tools {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 99996;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  width: min(360px, calc(100% - 36px));
+  pointer-events: none;
+}
+#mdpress-serve-tools > * {pointer-events: auto}
+#mdpress-serve-tools > [hidden], #mdpress-serve-status details[hidden] {display: none}
+#mdpress-serve-status {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #ef4444;
+  border-radius: 12px;
+  background: #7f1d1d;
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18);
+  font: 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+#mdpress-serve-status .row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #mdpress-serve-status .text{font-weight:600}
-#mdpress-serve-status .meta{opacity:.85;font-size:12px}
-#mdpress-serve-status .actions{margin-left:auto;display:flex;gap:8px}
 #mdpress-serve-status button{border:0;background:rgba(255,255,255,.18);color:inherit;padding:4px 10px;border-radius:999px;cursor:pointer;font:inherit}
-#mdpress-serve-status pre{display:none;width:100%;margin:10px 0 0;padding:10px 12px;border:0;border-radius:10px;background:rgba(0,0,0,.18);color:#fff;white-space:pre-wrap;overflow:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-#mdpress-serve-status.show-details pre{display:block}
-#mdpress-serve-panel-toggle{position:fixed;right:18px;bottom:18px;z-index:99996;border:1px solid rgba(0,0,0,.06);border-radius:999px;background:rgba(255,255,255,.82);color:#6b7280;padding:7px 10px;cursor:pointer;font:600 10px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.10);opacity:.32;transition:opacity .15s ease, transform .15s ease, background .15s ease}
-#mdpress-serve-panel-toggle:hover,#mdpress-serve-panel-toggle:focus-visible{opacity:.92;transform:translateY(-1px);background:rgba(255,255,255,.96);outline:none}
-#mdpress-serve-panel{position:fixed;right:18px;bottom:56px;z-index:99996;width:min(320px,calc(100vw - 24px));background:rgba(255,255,255,.96);color:#374151;border:1px solid rgba(0,0,0,.08);border-radius:14px;padding:12px 13px;box-shadow:0 18px 40px rgba(0,0,0,.18);backdrop-filter:blur(14px);display:none;font:12px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-#mdpress-serve-panel.open{display:block}
+#mdpress-serve-status summary{margin-top:6px;cursor:pointer}
+#mdpress-serve-status pre{max-height:min(12rem,24vh);margin:6px 0 0;padding:8px;border:0;border-radius:6px;background:rgba(0,0,0,.18);color:#fff;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+#mdpress-serve-status :focus-visible{outline:2px solid #fff;outline-offset:2px}
+#mdpress-serve-panel-toggle{border:1px solid rgba(0,0,0,.06);border-radius:999px;background:rgba(255,255,255,.82);color:#6b7280;padding:7px 10px;cursor:pointer;font:600 10px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.10);opacity:.32;transition:opacity .15s ease, transform .15s ease, background .15s ease}
+#mdpress-serve-panel-toggle:hover,#mdpress-serve-panel-toggle:focus-visible,#mdpress-serve-panel-toggle[aria-expanded="true"]{opacity:.92;background:rgba(255,255,255,.96)}
+#mdpress-serve-panel-toggle:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+#mdpress-serve-panel{box-sizing:border-box;width:min(320px,100%);background:rgba(255,255,255,.96);color:#374151;border:1px solid rgba(0,0,0,.08);border-radius:14px;padding:12px 13px;box-shadow:0 18px 40px rgba(0,0,0,.18);backdrop-filter:blur(14px);font:12px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 #mdpress-serve-panel h2{margin:0 0 8px;font-size:12px;color:#111827}
 #mdpress-serve-panel .line{margin:6px 0}
 #mdpress-serve-panel .label{display:block;color:#6b7280;font-size:10px;text-transform:uppercase;letter-spacing:.05em}
 #mdpress-serve-panel .value{display:block;color:#111827;word-break:break-word}
-#mdpress-serve-panel details{margin-top:8px}
-#mdpress-serve-panel summary{cursor:pointer;color:#4b5563;font-weight:600}
-#mdpress-serve-panel .hint{margin-top:8px;color:#6b7280;font-size:11px}
