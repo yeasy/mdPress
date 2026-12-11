@@ -28,8 +28,8 @@ func appendReaderSourceShift(shifts []readerSourceShift, from, to, width int) []
 }
 
 // Map a rendered block to its original Markdown, including inline syntax.
-// Only put revisioned UTF-16 coordinates in the desktop preview. The native
-// reader validates them against the file before exposing any editable source.
+// Editable previews verify the revision and UTF-16 range against the file
+// before returning source text.
 func markReaderEditRanges(document ast.Node, original, processed []byte, prefix int, shifts []readerSourceShift) {
 	if !utf8.Valid(original) || len(original) > 8<<20 {
 		return

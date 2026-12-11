@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/markdown"
 )
 
 func TestSourceEditorRoundTrip(t *testing.T) {
@@ -66,6 +70,81 @@ func TestSourceEditorRoundTrip(t *testing.T) {
 	status, conflict := call(http.MethodPut, "chapter.html", "preview", "http://127.0.0.1:9000", payload)
 	if status != 409 || conflict.Text == nil || !strings.Contains(*conflict.Text, "错字") || conflict.Revision != saved.Revision {
 		t.Fatalf("stale save status=%d body=%+v", status, conflict)
+	}
+}
+
+func TestSourceEditorBlockRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "chapter.md")
+	original := "\ufeff# 交付 🚀\r\n\r\n校正 **错子**。📚\r\n\r\n## 发布\r\n\r\n表格   |  原样\r\n"
+	if err := os.WriteFile(file, []byte(original), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	parser := markdown.NewParser(markdown.WithReaderEditRanges())
+	rendered, _, err := parser.Parse([]byte(strings.ReplaceAll(original, "\r\n", "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`<p data-mdpress-inline="([^"]+)">校正`).FindStringSubmatch(rendered)
+	if match == nil {
+		t.Fatalf("parser did not mark the paragraph: %s", rendered)
+	}
+
+	editor := new(SourceEditor)
+	editor.SetPages(dir, map[string]string{"chapter.html": "chapter.md"})
+	call := func(method string, params url.Values, body []byte) (int, sourceResponse) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:9000"+editorPath+"?"+params.Encode(), bytes.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:9123"
+		req.Header.Set("X-Mdpress-Editor", "1")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://127.0.0.1:9000")
+		w := httptest.NewRecorder()
+		editor.serveSource(w, req)
+		var result sourceResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return w.Code, result
+	}
+	params := url.Values{"page": {"chapter.html"}, "block": {match[1]}}
+	status, source := call(http.MethodGet, params, nil)
+	if status != http.StatusOK || source.Text == nil || *source.Text != "校正 **错子**。📚" {
+		t.Fatalf("read status=%d body=%+v", status, source)
+	}
+	params.Set("section", "发布")
+	if status, _ := call(http.MethodGet, params, nil); status != http.StatusBadRequest {
+		t.Fatalf("mixed targeting status=%d", status)
+	}
+	params.Del("section")
+	params.Set("block", "")
+	if status, _ := call(http.MethodGet, params, nil); status != http.StatusBadRequest {
+		t.Fatalf("empty block status=%d", status)
+	}
+	params.Set("block", match[1])
+
+	payload := func(value, revision string) []byte {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"text": value, "revision": revision})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	const edit = "校正 **错字**。📚\n新增第二行。"
+	status, saved := call(http.MethodPut, params, payload(edit, source.Revision))
+	if status != http.StatusOK || !saved.Changed || saved.Revision == source.Revision {
+		t.Fatalf("save status=%d body=%+v", status, saved)
+	}
+	want := strings.Replace(original, *source.Text, strings.ReplaceAll(edit, "\n", "\r\n"), 1)
+	if actual, err := os.ReadFile(file); err != nil || string(actual) != want {
+		t.Fatalf("saved %q, want %q: %v", actual, want, err)
+	}
+	if status, stale := call(http.MethodGet, params, nil); status != http.StatusConflict || stale.Text != nil {
+		t.Fatalf("stale read status=%d body=%+v", status, stale)
+	}
+	if status, stale := call(http.MethodPut, params, payload(edit, saved.Revision)); status != http.StatusConflict || stale.Text != nil {
+		t.Fatalf("stale block save status=%d body=%+v", status, stale)
 	}
 }
 

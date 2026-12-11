@@ -589,7 +589,7 @@ function open(text, options = {}) {
 // Finds text the reader selected in the page among the editor's visible
 // text, every mark folded, and returns its source range. Whitespace is
 // ignored: the page and the editor break lines differently.
-function visibleRange(view, text, near) {
+function visibleRange(view, text, near, includeMarks) {
   const wanted = text.replace(/\s+/g, "");
   if (!wanted) return null;
   const places = [];
@@ -611,6 +611,7 @@ function visibleRange(view, text, near) {
   const [last, end] = places[best + wanted.length - 1];
   let from = view.posAtDOM(first, start);
   let to = view.posAtDOM(last, end + 1);
+  if (!includeMarks) return { anchor: from, head: to };
   // A styled span selected whole goes with its marks, so none is left behind.
   for (let grown = true; grown;) {
     grown = false;
@@ -632,14 +633,14 @@ function visibleRange(view, text, near) {
   return { anchor: from, head: to };
 }
 
-function createPassageEditor(parent, markdownSource, { caret, select, label, compactSoftBreaks, onChange, onKeyDown }) {
+function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, onChange, onKeyDown }) {
   const editable = new Compartment();
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
       selection: { anchor: caret },
       extensions: [
-        interactionState.init(() => ({ focused: !select, dragging: false, composing: false })),
+        interactionState.init(() => ({ focused: !select && !hit, dragging: false, composing: false })),
         history(),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         passagePresentation(compactSoftBreaks),
@@ -681,9 +682,18 @@ function createPassageEditor(parent, markdownSource, { caret, select, label, com
     }),
     parent,
   });
-  if (select) {
-    const range = visibleRange(view, select.text ?? "", select.near ?? 0);
-    view.dispatch({ ...(range && range.anchor < range.head ? { selection: range } : {}), effects: interaction.of({ focused: true }) });
+  if (select || hit) {
+    const target = select ?? hit;
+    const range = visibleRange(view, target.text ?? "", target.near ?? 0, !!select);
+    const effects = interaction.of({ focused: true });
+    if (range && range.anchor < range.head) {
+      if (typeof select?.replacement === "string") {
+        view.dispatch({ changes: { from: range.anchor, to: range.head, insert: select.replacement },
+          selection: { anchor: range.anchor + select.replacement.length }, effects, userEvent: "input.type" });
+      } else {
+        view.dispatch({ selection: select ? range : { anchor: hit.after ? range.head : range.anchor }, effects });
+      }
+    } else view.dispatch({ effects });
   }
   const pointer = new AbortController();
   watchPointerRelease(() => {

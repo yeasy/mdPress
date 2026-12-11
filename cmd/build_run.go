@@ -206,12 +206,12 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	return executeBuildWithResources(ctx, cfg, formats, baseOutput, siteDir, logger, buildResources{})
 }
 
-// buildResources are expensive helpers a caller building several books in a
-// row (one per language) shares between them. The zero value shares nothing.
+// buildResources holds caller-supplied build resources and preview settings.
 type buildResources struct {
 	// PDFBrowser, when set, is the Chrome every PDF is printed in instead of
 	// one started per PDF. The caller owns it.
-	PDFBrowser *pdf.Browser
+	PDFBrowser       *pdf.Browser
+	ReaderEditRanges bool
 }
 
 // executeBuildWithResources is executeBuildForConfig with shared resources.
@@ -424,7 +424,7 @@ func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shar
 	result, err := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{
 		ImageOptions:     &imageOptions,
 		Browser:          shared.PDFBrowser,
-		ReaderEditRanges: buildReadingPreview && buildReadingFile == "",
+		ReaderEditRanges: shared.ReaderEditRanges || (buildReadingPreview && buildReadingFile == ""),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("process chapters: %w", err)

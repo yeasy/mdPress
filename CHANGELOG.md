@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- In a local `mdpress serve --edit` preview, click text to edit it in place. Saving writes to the Markdown file and returns to the same reading position. **Edit chapter** still opens the whole file.
+
 ## [0.18.0] - 2026-12-10
 
 ### Added

@@ -31,20 +31,21 @@ When previewing a GitHub repository, `--branch` selects the branch:
 mdpress serve https://github.com/yeasy/agentic_ai_guide --branch main
 ```
 
-## Edit a section in the preview
+## Edit in the preview
 
-From the folder containing your book, start the preview with editing enabled.
+From the folder containing your book, start the preview with editing enabled and open the address it prints. Add `--open` to open the browser automatically.
 
 ```bash
-mdpress serve --edit --open
+mdpress serve --edit
 ```
 
-1. Choose **Edit section** beside a heading to open its Markdown, including the heading and any subsections up to the next heading of the same or higher level. **Edit chapter** opens the entire chapter file. **Alt+Shift+E** opens the editor at your current reading position.
-2. Choose **Save source** or press **Ctrl+S** (**⌘S** on macOS) to write your changes to the chapter’s `.md` file. mdPress reports the rebuild result in the preview. To set the work aside, press **Esc**. Reopen the same editor in this tab to resume your draft. Save to disk before closing the tab if you need to keep it.
+Click the text you want to change. The editor opens in place with the reading typography and reveals Markdown syntax at the caret. Choose **Save** or press **Ctrl+S** (**⌘S** on macOS) to write the change to the chapter’s Markdown file. The preview refreshes at the same reading position. Press **Esc** to close the editor and keep an unfinished draft in the tab. Save to disk before closing the tab if you need to keep the draft.
 
-If the chapter file changes in another tab or text editor, the revision check covers the whole file. Compare the current source shown in the editor with your draft, merge the changes you want to keep, then choose **I have reviewed the current source** and **Save source**. If the section can no longer be found, choose **Copy draft** and use **Edit chapter** to apply the changes.
+Choose **Edit chapter** at the top to open the whole file, or **Edit section** beside a heading to edit the section and its subsections. **Alt+Shift+E** opens the editor at your current reading position.
 
-Use **Edit chapter** if mdPress cannot match a rendered heading to the source, for example in a chapter that expands template variables. For files larger than 4 MiB, use your usual text editor and keep the preview open.
+If another tab or text editor changes the same file, the editor keeps your draft and prompts you to review the change. For an inline passage that no longer matches the preview, copy the draft and apply it to the current source with **Edit chapter**.
+
+Chapters that expand template variables may require **Edit chapter**. For files larger than 4 MiB, use your usual text editor and keep the preview open.
 
 Editing requires a trusted local copy of a single-language book. Open the loopback address printed at startup. Clone a remote book before editing it. For a multilingual project with an `en/` edition, run `mdpress serve --edit --subdir en --open` from the directory containing `LANGS.md`.
 
