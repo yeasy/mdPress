@@ -70,12 +70,14 @@ func (e *SourceEditor) markPage(page string) (string, bool) {
 }
 
 type sourceResponse struct {
-	Text     *string `json:"text,omitempty"`
-	Revision string  `json:"revision,omitempty"`
-	Project  string  `json:"project,omitempty"`
-	File     string  `json:"file,omitempty"`
-	Changed  bool    `json:"changed"`
-	Error    string  `json:"error,omitempty"`
+	Text            *string `json:"text,omitempty"`
+	Revision        string  `json:"revision,omitempty"`
+	Block           string  `json:"block,omitempty"`
+	PreviewRevision string  `json:"previewRevision,omitempty"`
+	Project         string  `json:"project,omitempty"`
+	File            string  `json:"file,omitempty"`
+	Changed         bool    `json:"changed"`
+	Error           string  `json:"error,omitempty"`
 }
 
 func revision(src []byte) string {
@@ -196,7 +198,7 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 	if block == "" {
 		start, end, ok = editorSection(src, id)
 	} else {
-		start, end, err = editorBlock(src, block)
+		start, end, err = editorBlock(src, block, digest)
 		if stale || errors.Is(err, errEditorChanged) {
 			fail(http.StatusConflict, changed)
 			return
@@ -231,7 +233,11 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		replacement = strings.ReplaceAll(replacement, "\n", editorNearbyLineEnding(src, start, end))
 	}
 	if replacement == selected {
-		reply(http.StatusOK, sourceResponse{Revision: digest})
+		saved := sourceResponse{Revision: digest, Block: block}
+		if block != "" {
+			saved.PreviewRevision = revision(editorPreviewSource(src))
+		}
+		reply(http.StatusOK, saved)
 		return
 	}
 	// Keep the following heading on its own line even if the final newline
@@ -262,31 +268,57 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusInternalServerError, "Could not write the chapter. Your draft is safe.")
 		return
 	}
-	reply(http.StatusOK, sourceResponse{Revision: revision(updated.Bytes()), Changed: true})
+	saved := sourceResponse{Revision: revision(updated.Bytes()), Changed: true}
+	if block != "" {
+		saved.Block = fmt.Sprintf("raw:%s:%d:%d", saved.Revision, start, len(replacement))
+		saved.PreviewRevision = revision(editorPreviewSource(updated.Bytes()))
+	}
+	reply(http.StatusOK, saved)
 }
 
 var errEditorBlock = errors.New("invalid source block range")
 
-// The reader's marker counts UTF-16 units in the normalized chapter without
-// its BOM. Convert those positions to byte offsets in the original file.
-func editorBlock(src []byte, marker string) (start, end int, err error) {
+const editorBOM = "\xef\xbb\xbf"
+
+func editorPreviewSource(src []byte) []byte {
+	src = bytes.TrimPrefix(src, []byte(editorBOM))
+	if bytes.IndexByte(src, '\r') < 0 {
+		return src
+	}
+	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(src, []byte("\r"), []byte("\n"))
+}
+
+// Rendered markers count UTF-16 units in normalized Markdown. An ongoing
+// edit receives exact byte offsets in the saved file, even for an empty block
+// or a file with mixed line endings.
+func editorBlock(src []byte, marker, rawRevision string) (start, end int, err error) {
+	marker, continuation := strings.CutPrefix(marker, "raw:")
 	digest, coords, _ := strings.Cut(marker, ":")
 	offsetText, lengthText, _ := strings.Cut(coords, ":")
 	offset, offsetErr := strconv.Atoi(offsetText)
 	length, lengthErr := strconv.Atoi(lengthText)
 	if len(digest) != sha256.Size*2 || offsetErr != nil || lengthErr != nil || offset < 0 ||
-		offset > len(src) || length <= 0 || length > 8<<10 {
+		offset > maxEditorSource || length < 0 || length > maxEditorSource-offset {
 		return 0, 0, errEditorBlock
 	}
-	raw := bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
-	normalized := raw
-	if bytes.IndexByte(raw, '\r') >= 0 {
-		normalized = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
-		normalized = bytes.ReplaceAll(normalized, []byte("\r"), []byte("\n"))
+	if continuation {
+		if digest != rawRevision {
+			return 0, 0, errEditorChanged
+		}
+		limit := offset + length
+		if limit > len(src) || (offset < len(src) && !utf8.RuneStart(src[offset])) || (limit < len(src) && !utf8.RuneStart(src[limit])) {
+			return 0, 0, errEditorBlock
+		}
+		return offset, limit, nil
 	}
-	if digest != revision(normalized) {
+	if length == 0 || length > 8<<10 {
+		return 0, 0, errEditorBlock
+	}
+	if digest != revision(editorPreviewSource(src)) {
 		return 0, 0, errEditorChanged
 	}
+	raw := bytes.TrimPrefix(src, []byte(editorBOM))
 	targets := [2]int{offset, offset + length}
 	var indexes [2]int
 	bom := len(src) - len(raw)

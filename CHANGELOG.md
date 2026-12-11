@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
-- In a local `mdpress serve --edit` preview, click text to edit it in place. Saving writes to the Markdown file and returns to the same reading position. **Edit chapter** still opens the whole file.
+- In a local `mdpress serve --edit` preview, click text to edit it in place. Passages save to Markdown after a typing pause or when you move to another paragraph. The caret stays in place during a pause. Arrow keys can cross paragraphs, including after deleting a passage’s text. **Edit chapter** still opens the whole file.
 
 ## [0.18.0] - 2026-12-10
 
