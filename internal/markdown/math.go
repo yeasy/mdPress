@@ -50,9 +50,8 @@ const (
 // mathPreprocessor stores extracted math formulas so they can be restored after
 // goldmark has finished processing the Markdown source.
 type mathPreprocessor struct {
-	blocks        []string // display math formula contents (without $$ delimiters)
-	inlines       []string // inline math formula contents (without $ delimiters)
-	chunkStart    int
+	blocks        []string             // display math formula contents (without $$ delimiters)
+	inlines       []string             // inline math formula contents (without $ delimiters)
 	onMultiline   func(start, end int) // optional source mapping for an editor
 	onReplacement func(start, end, width int)
 }
@@ -71,6 +70,27 @@ func newMathPreprocessor() *mathPreprocessor {
 //	MDPMATHBLOCK000000   for display math
 //	MDPMATHINLINE000000  for inline math
 func (m *mathPreprocessor) preprocess(md string) string {
+	scanner := mathScanner{add: m.add, onMultiline: m.onMultiline, onReplacement: m.onReplacement}
+	return scanner.replace(md)
+}
+
+// ReplaceMath scans Markdown using the same delimiter and code-span rules as
+// the HTML renderer. For each formula, add writes pending text followed by
+// its placeholder and returns true. To leave a delimiter literal (for example,
+// when placeholder indices run out), add returns false without writing.
+func ReplaceMath(md string, add func(b *strings.Builder, display bool, content, pending string) bool) string {
+	scanner := mathScanner{add: add}
+	return scanner.replace(md)
+}
+
+type mathScanner struct {
+	add           func(b *strings.Builder, display bool, content, pending string) bool
+	chunkStart    int
+	onMultiline   func(start, end int)
+	onReplacement func(start, end, width int)
+}
+
+func (m *mathScanner) replace(md string) string {
 	// Math substitution is never applied inside code blocks, fenced or
 	// indented. Code samples routinely contain '$' characters (shell "$HOME",
 	// "$$" for a PID, Makefile/awk "$$", etc.) that must not be mangled into
@@ -189,7 +209,7 @@ func isBlankLineAt(text string, i int) bool {
 // them precedence over every other inline construct — and delimiters are then
 // matched left to right within each code-free segment, so neither a $ nor a
 // $$ inside `...` can open or close a formula.
-func (m *mathPreprocessor) substituteMath(src string) string {
+func (m *mathScanner) substituteMath(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
 	last := 0
@@ -205,7 +225,7 @@ func (m *mathPreprocessor) substituteMath(src string) string {
 // substituteSegment writes src[start:end] to b with its formulas replaced by
 // placeholders. src is the whole chunk so that a $$...$$ can be classified by
 // the rest of its line, which may lie outside this segment.
-func (m *mathPreprocessor) substituteSegment(b *strings.Builder, src string, start, end int) {
+func (m *mathScanner) substituteSegment(b *strings.Builder, src string, start, end int) {
 	emitted := start
 	i := start
 	for i < end {

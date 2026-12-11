@@ -44,8 +44,7 @@ var mathDelimCorpus = []string{
 var mathSpanPattern = regexp.MustCompile(`(?s)<span class="math math-(inline|display)">(.*?)</span>`)
 
 // TestMathDelimitersMatchHTML checks that the Typst converter finds exactly
-// the formulas the HTML pipeline renders, in the same order: the delimiter
-// rules are mirrored from internal/markdown, and must not drift.
+// the formulas the HTML pipeline renders, in the same order and display mode.
 func TestMathDelimitersMatchHTML(t *testing.T) {
 	parser := markdown.NewParser()
 	for _, md := range mathDelimCorpus {

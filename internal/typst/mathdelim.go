@@ -7,24 +7,10 @@ import (
 	"github.com/yeasy/mdpress/internal/markdown"
 )
 
-// mathdelim.go finds the formulas of a Markdown document with exactly the
-// delimiter rules of the HTML pipeline (internal/markdown/math.go), so that a
-// dollar sign is math in the PDF precisely when it is math on the site:
-//
-//   - $$…$$ is display math when it stands on its own line(s), and inline
-//     math when it shares its line with other text (GitBook's convention);
-//   - $…$ is inline math when the opening $ is not followed by whitespace,
-//     the closing $ is not preceded by whitespace and not followed by a
-//     digit, and both are on one line (Pandoc's tex_math_dollars, so
-//     "$5 and $10" stays two prices);
-//   - \$ is a literal dollar; code blocks and code spans are opaque.
-//
-// Like the HTML pipeline, each formula is replaced with an alphanumeric
-// placeholder before the Markdown is parsed, so that "_" and "*" inside a
-// formula are not read as emphasis; the renderer turns each placeholder back
-// into the formula when it writes text. The rules are mirrored here rather
-// than shared because the HTML side keeps them unexported;
-// TestMathDelimitersMatchHTML keeps the two in step.
+// markdown.ReplaceMath applies the HTML pipeline's delimiter rules before
+// Markdown parsing, so emphasis markers inside formulas stay literal. Typst
+// uses one ordered list for both display and inline formulas and restores
+// each placeholder when it writes the surrounding text.
 
 const (
 	// mathPlaceholderPrefix starts every placeholder; a fixed-width index
@@ -54,68 +40,8 @@ func extractMath(md []byte) ([]byte, []mathFormula) {
 		return md, nil
 	}
 	m := &mathExtractor{}
-	out := markdown.ProcessOutsideCode(string(md), m.substituteMath)
+	out := markdown.ReplaceMath(string(md), m.add)
 	return []byte(out), m.formulas
-}
-
-// substituteMath replaces the formulas in a chunk of Markdown that contains
-// no code block. Code spans are copied verbatim.
-func (m *mathExtractor) substituteMath(src string) string {
-	var b strings.Builder
-	b.Grow(len(src))
-	last := 0
-	for _, sp := range codeSpanRanges(src) {
-		m.substituteSegment(&b, src, last, sp[0])
-		b.WriteString(src[sp[0]:sp[1]])
-		last = sp[1]
-	}
-	m.substituteSegment(&b, src, last, len(src))
-	return b.String()
-}
-
-// substituteSegment writes src[start:end] to b with its formulas replaced. src
-// is the whole chunk, so a $$…$$ can be classified by the rest of its line.
-func (m *mathExtractor) substituteSegment(b *strings.Builder, src string, start, end int) {
-	emitted := start
-	i := start
-	for i < end {
-		switch src[i] {
-		case '\\':
-			i += 2
-		case '$':
-			if i+1 < end && src[i+1] == '$' {
-				closeAt := findDisplayMathClose(src, i+2, end)
-				if closeAt < 0 {
-					i++
-					continue
-				}
-				content := src[i+2 : closeAt]
-				display := blockMathStandsAlone(src, i, closeAt+2)
-				if !display {
-					content = strings.TrimSpace(content)
-				}
-				if !m.add(b, display, content, src[emitted:i]) {
-					i++
-					continue
-				}
-				i = closeAt + 2
-				emitted = i
-				continue
-			}
-			closeAt := findInlineMathClose(src, i, end)
-			if closeAt < 0 || !m.add(b, false, src[i+1:closeAt], src[emitted:i]) {
-				i++
-				continue
-			}
-			i = closeAt + 1
-			emitted = i
-		default:
-			i++
-		}
-	}
-	if emitted < end {
-		b.WriteString(src[emitted:end])
-	}
 }
 
 // add writes pending text followed by a placeholder for one formula. It
@@ -127,145 +53,6 @@ func (m *mathExtractor) add(b *strings.Builder, display bool, content, pending s
 	b.WriteString(pending)
 	fmt.Fprintf(b, "%s%0*d", mathPlaceholderPrefix, mathPlaceholderDigits, len(m.formulas))
 	m.formulas = append(m.formulas, mathFormula{src: content, display: display})
-	return true
-}
-
-// findDisplayMathClose returns the index of the $$ closing a display formula
-// whose content starts at from, or -1.
-func findDisplayMathClose(src string, from, end int) int {
-	for j := from; j < end; j++ {
-		switch src[j] {
-		case '\\':
-			j++
-		case '$':
-			if j+1 < end && src[j+1] == '$' {
-				return j
-			}
-		}
-	}
-	return -1
-}
-
-// findInlineMathClose returns the index of the $ closing the inline formula
-// opened at src[open], or -1 if that $ does not open one.
-func findInlineMathClose(src string, open, end int) int {
-	j := open + 1
-	if j >= end || isMathSpace(src[j]) || src[j] == '$' {
-		return -1
-	}
-	afterSpace := false
-	for j < end {
-		switch c := src[j]; c {
-		case '\n':
-			return -1
-		case '\\':
-			if j+1 < end && src[j+1] == '\n' {
-				return -1
-			}
-			afterSpace = false
-			j += 2
-		case '$':
-			if afterSpace || (j+1 < len(src) && src[j+1] >= '0' && src[j+1] <= '9') {
-				return -1
-			}
-			return j
-		default:
-			afterSpace = isMathSpace(c)
-			j++
-		}
-	}
-	return -1
-}
-
-func isMathSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
-// blockMathStandsAlone reports whether the $$…$$ at src[start:end] is display
-// math: only indentation or blockquote markers precede it on its line, and
-// only whitespace follows it.
-func blockMathStandsAlone(src string, start, end int) bool {
-	lineStart := strings.LastIndexByte(src[:start], '\n') + 1
-	if strings.Trim(src[lineStart:start], " \t>") != "" {
-		return false
-	}
-	lineEnd := strings.IndexByte(src[end:], '\n')
-	if lineEnd < 0 {
-		lineEnd = len(src) - end
-	}
-	return strings.TrimSpace(src[end:end+lineEnd]) == ""
-}
-
-// codeSpanRanges returns the [start, end) byte ranges of the inline code spans
-// in text, following CommonMark: a run of n backticks opens a span that the
-// next run of exactly n backticks closes, an escaped backtick opens nothing,
-// and a span never crosses a blank line.
-func codeSpanRanges(text string) [][2]int {
-	var spans [][2]int
-	i := 0
-	for i < len(text) {
-		switch text[i] {
-		case '\\':
-			i += 2
-		case '`':
-			n := byteRunLen(text, i, '`')
-			closeAt := findBacktickRun(text, i+n, n)
-			if closeAt < 0 {
-				i += n
-				continue
-			}
-			spans = append(spans, [2]int{i, closeAt + n})
-			i = closeAt + n
-		default:
-			i++
-		}
-	}
-	return spans
-}
-
-// findBacktickRun returns the index of the next run of exactly n backticks at
-// or after from, or -1 when a blank line or the end of text comes first.
-func findBacktickRun(text string, from, n int) int {
-	j := from
-	for j < len(text) {
-		switch text[j] {
-		case '`':
-			run := byteRunLen(text, j, '`')
-			if run == n {
-				return j
-			}
-			j += run
-		case '\n':
-			if isBlankLineAt(text, j+1) {
-				return -1
-			}
-			j++
-		default:
-			j++
-		}
-	}
-	return -1
-}
-
-func byteRunLen(text string, i int, c byte) int {
-	n := 0
-	for i+n < len(text) && text[i+n] == c {
-		n++
-	}
-	return n
-}
-
-func isBlankLineAt(text string, i int) bool {
-	for i < len(text) {
-		switch text[i] {
-		case ' ', '\t', '\r':
-			i++
-		case '\n':
-			return true
-		default:
-			return false
-		}
-	}
 	return true
 }
 

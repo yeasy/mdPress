@@ -137,3 +137,19 @@ func BenchmarkMathRestore(b *testing.B) {
 		_ = m.postprocess(html)
 	}
 }
+
+// A renderer can run out of placeholders for one kind of formula while the
+// other kind still fits. Rejected formulas must survive as literal source.
+func TestReplaceMathPreservesRejectedFormulas(t *testing.T) {
+	const src = "Price $5 and $10. Keep $x$.\n$$y$$\n`$code$`"
+	got := ReplaceMath(src, func(b *strings.Builder, display bool, content, pending string) bool {
+		if !display {
+			return false
+		}
+		b.WriteString(pending + "[" + content + "]")
+		return true
+	})
+	if want := "Price $5 and $10. Keep $x$.\n[y]\n`$code$`"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
