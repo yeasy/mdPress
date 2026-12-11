@@ -86,23 +86,17 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 
 	waitForSource := func(t *testing.T, ctx context.Context, want string) {
 		t.Helper()
-		deadline, cancel := context.WithTimeout(ctx, 6*time.Second)
-		defer cancel()
-		ticker := time.NewTicker(25 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			got, err := os.ReadFile(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) == want {
-				return
-			}
-			select {
-			case <-deadline.Done():
-				t.Fatalf("Markdown did not match after autosave")
-			case <-ticker.C:
-			}
+		// The source endpoint reads the file under the same lock as autosave.
+		// Polling the file directly can race its replacement on Windows.
+		if err := chromedp.Do(ctx, chromedp.PollFunction[chromedp.Void](`async (want) => {
+			const response = await fetch('/__mdpress_edit?page=chapter.html', {
+				headers: {'X-Mdpress-Editor': '1'}, cache: 'no-store',
+			});
+			if (!response.ok) throw new Error('Could not read the chapter: HTTP ' + response.status);
+			return (await response.json()).text === want;
+		}`, chromedp.WithPollingArgs(want), chromedp.WithPollingInterval(25*time.Millisecond),
+			chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+			t.Fatalf("Markdown did not match after autosave: %v", err)
 		}
 	}
 	hasCaret := func(t *testing.T, ctx context.Context, selector string) {
