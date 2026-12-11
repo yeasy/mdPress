@@ -74,6 +74,8 @@ type sourceResponse struct {
 	Revision        string  `json:"revision,omitempty"`
 	Block           string  `json:"block,omitempty"`
 	PreviewRevision string  `json:"previewRevision,omitempty"`
+	Anchor          string  `json:"anchor,omitempty"`
+	Caret           *int    `json:"caret,omitempty"`
 	Project         string  `json:"project,omitempty"`
 	File            string  `json:"file,omitempty"`
 	Changed         bool    `json:"changed"`
@@ -143,8 +145,9 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var edit struct {
-		Text     *string
-		Revision string
+		Text      *string
+		Revision  string
+		Structure *editorStructure
 	}
 	if r.Method == http.MethodPut {
 		if status, message := validateEditorWriteHeaders(r); status != 0 {
@@ -162,6 +165,10 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 	id, block := query.Get("section"), query.Get("block")
 	if query.Has("block") && (id != "" || block == "") {
 		fail(http.StatusBadRequest, "Choose a section or a block.")
+		return
+	}
+	if edit.Structure != nil && block == "" {
+		fail(http.StatusBadRequest, "Choose a paragraph to edit.")
 		return
 	}
 	e.mu.Lock()
@@ -232,7 +239,15 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		replacement = strings.ReplaceAll(replacement, "\r\n", "\n")
 		replacement = strings.ReplaceAll(replacement, "\n", editorNearbyLineEnding(src, start, end))
 	}
-	if replacement == selected {
+	patch := editorPatch{start: start, end: end, text: replacement}
+	if edit.Structure != nil {
+		patch, err = edit.Structure.apply(src, block, patch)
+		if err != nil {
+			fail(http.StatusBadRequest, "The paragraphs could not be matched in the Markdown source.")
+			return
+		}
+	}
+	if patch.text == string(src[patch.start:patch.end]) {
 		saved := sourceResponse{Revision: digest, Block: block}
 		if block != "" {
 			saved.PreviewRevision = revision(editorPreviewSource(src))
@@ -249,13 +264,13 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		} else if strings.HasSuffix(selected, "\r") {
 			newline = "\r"
 		}
-		replacement += newline
+		patch.text += newline
 	}
 	var updated bytes.Buffer
-	updated.Grow(start + len(replacement) + len(src) - end)
-	updated.Write(src[:start])
-	updated.WriteString(replacement)
-	updated.Write(src[end:])
+	updated.Grow(patch.start + len(patch.text) + len(src) - patch.end)
+	updated.Write(src[:patch.start])
+	updated.WriteString(patch.text)
+	updated.Write(src[patch.end:])
 	if updated.Len() > maxEditorSource {
 		fail(http.StatusBadRequest, "The chapter exceeds 4 MiB.")
 		return
@@ -270,8 +285,15 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 	}
 	saved := sourceResponse{Revision: revision(updated.Bytes()), Changed: true}
 	if block != "" {
-		saved.Block = fmt.Sprintf("raw:%s:%d:%d", saved.Revision, start, len(replacement))
+		saved.Block = fmt.Sprintf("raw:%s:%d:%d", saved.Revision, patch.start, len(patch.text))
 		saved.PreviewRevision = revision(editorPreviewSource(updated.Bytes()))
+	}
+	if patch.caret != nil {
+		joined := string(editorNormalizeLineEndings([]byte(patch.text)))
+		offset := editorUTF16Length(editorPreviewSource(src[:patch.start]))
+		length := editorUTF16Length([]byte(joined))
+		saved.Anchor = fmt.Sprintf("%s:%d:%d", saved.PreviewRevision, offset, length)
+		saved.Caret, saved.Text = patch.caret, &joined
 	}
 	reply(http.StatusOK, saved)
 }
@@ -281,7 +303,10 @@ var errEditorBlock = errors.New("invalid source block range")
 const editorBOM = "\xef\xbb\xbf"
 
 func editorPreviewSource(src []byte) []byte {
-	src = bytes.TrimPrefix(src, []byte(editorBOM))
+	return editorNormalizeLineEndings(bytes.TrimPrefix(src, []byte(editorBOM)))
+}
+
+func editorNormalizeLineEndings(src []byte) []byte {
 	if bytes.IndexByte(src, '\r') < 0 {
 		return src
 	}
@@ -292,7 +317,13 @@ func editorPreviewSource(src []byte) []byte {
 // Rendered markers count UTF-16 units in normalized Markdown. An ongoing
 // edit receives exact byte offsets in the saved file, even for an empty block
 // or a file with mixed line endings.
-func editorBlock(src []byte, marker, rawRevision string) (start, end int, err error) {
+type editorBlockMarker struct {
+	digest         string
+	offset, length int
+	continuation   bool
+}
+
+func parseEditorBlock(marker string) (editorBlockMarker, error) {
 	marker, continuation := strings.CutPrefix(marker, "raw:")
 	digest, coords, _ := strings.Cut(marker, ":")
 	offsetText, lengthText, _ := strings.Cut(coords, ":")
@@ -300,26 +331,41 @@ func editorBlock(src []byte, marker, rawRevision string) (start, end int, err er
 	length, lengthErr := strconv.Atoi(lengthText)
 	if len(digest) != sha256.Size*2 || offsetErr != nil || lengthErr != nil || offset < 0 ||
 		offset > maxEditorSource || length < 0 || length > maxEditorSource-offset {
-		return 0, 0, errEditorBlock
+		return editorBlockMarker{}, errEditorBlock
 	}
-	if continuation {
-		if digest != rawRevision {
+	if _, err := hex.DecodeString(digest); err != nil {
+		return editorBlockMarker{}, errEditorBlock
+	}
+	if !continuation && (length == 0 || length > 8<<10) {
+		return editorBlockMarker{}, errEditorBlock
+	}
+	return editorBlockMarker{digest, offset, length, continuation}, nil
+}
+
+func editorBlock(src []byte, marker, rawRevision string) (start, end int, err error) {
+	parsed, err := parseEditorBlock(marker)
+	if err != nil {
+		return 0, 0, err
+	}
+	limit := parsed.offset + parsed.length
+	if parsed.continuation {
+		if parsed.digest != rawRevision {
 			return 0, 0, errEditorChanged
 		}
-		limit := offset + length
-		if limit > len(src) || (offset < len(src) && !utf8.RuneStart(src[offset])) || (limit < len(src) && !utf8.RuneStart(src[limit])) {
+		if limit > len(src) || (parsed.offset < len(src) && !utf8.RuneStart(src[parsed.offset])) || (limit < len(src) && !utf8.RuneStart(src[limit])) {
 			return 0, 0, errEditorBlock
 		}
-		return offset, limit, nil
+		return parsed.offset, limit, nil
 	}
-	if length == 0 || length > 8<<10 {
-		return 0, 0, errEditorBlock
-	}
-	if digest != revision(editorPreviewSource(src)) {
+	if parsed.digest != revision(editorPreviewSource(src)) {
 		return 0, 0, errEditorChanged
 	}
+	return editorUTF16Range(src, parsed.offset, limit)
+}
+
+func editorUTF16Range(src []byte, from, to int) (start, end int, err error) {
 	raw := bytes.TrimPrefix(src, []byte(editorBOM))
-	targets := [2]int{offset, offset + length}
+	targets := [2]int{from, to}
 	var indexes [2]int
 	bom := len(src) - len(raw)
 	for i, pos, units := 0, 0, 0; i < len(targets); {

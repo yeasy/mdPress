@@ -131,13 +131,11 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			t.Fatalf("locate passage text: %v", err)
 		}
 		openPassage := chromedp.MouseClickXY(point.X, point.Y)
-		save := chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(chromedp.ModifierCtrl))
 		if mobile {
 			if point.ScrollY < 1000 {
 				t.Fatalf("target passage must be deep in the chapter, scrollY = %.1f", point.ScrollY)
 			}
 			openPassage = chromedp.TapXY(point.X, point.Y)
-			save = chromedp.Tap(chromedp.CSS(".mdpress-inline-save"))
 		}
 		if err := chromedp.Do(ctx, openPassage,
 			chromedp.Poll[chromedp.Void](`document.activeElement?.matches('.mdpress-inline-edit .cm-content')`),
@@ -157,15 +155,22 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				t.Errorf("first tap moved the passage from %.1f to %.1f pixels", point.Top, top)
 			}
 		}
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(" do"), save); err != nil {
-			t.Fatalf("edit at clicked caret and save: %v", err)
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(" do")); err != nil {
+			t.Fatalf("edit at clicked caret: %v", err)
 		}
-		if err := chromedp.Do(ctx,
-			chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit') &&
-				document.querySelector('#main-content #passage + p[data-mdpress-inline]')?.textContent === 'Please do keep this intact.' &&
-				document.querySelector('#main-content #passage + p strong')?.textContent === 'keep'`),
-		); err != nil {
-			t.Fatalf("show the saved and formatted passage: %v", err)
+		if mobile {
+			waitForSource(t, ctx, strings.Replace(original, before, after, 1))
+			hasCaret(t, ctx, passage)
+		} else {
+			if err := chromedp.Do(ctx,
+				chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(chromedp.ModifierCtrl)),
+				chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit') &&
+					document.querySelector('#main-content #passage + p[data-mdpress-inline]')?.textContent === 'Please do keep this intact.' &&
+					document.querySelector('#main-content #passage + p strong')?.textContent === 'keep'`),
+			); err != nil {
+				t.Fatalf("show the saved and formatted passage: %v", err)
+			}
+			waitForSource(t, ctx, strings.Replace(original, before, after, 1))
 		}
 		top, err := chromedp.Run(ctx, chromedp.Evaluate[float64](`document.querySelector('#main-content #passage + p').getBoundingClientRect().top`))
 		if err != nil {
@@ -173,13 +178,6 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		}
 		if math.Abs(top-point.Top) > 3 {
 			t.Errorf("passage moved from %.1f to %.1f pixels after saving", point.Top, top)
-		}
-		saved, err := os.ReadFile(source)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := strings.Replace(original, before, after, 1); string(saved) != want {
-			t.Fatalf("save did not replace just the clicked Markdown passage")
 		}
 		if mobile {
 			return
@@ -217,6 +215,15 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 
 		waitForSource(t, ctx, strings.Replace(original, before, after, 1))
 		hasCaret(t, ctx, passage)
+		toolbarVisible, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(
+			document.querySelector('.mdpress-inline-tools')?.getClientRects().length
+		)`))
+		if err != nil {
+			t.Fatalf("inspect inline editing controls: %v", err)
+		}
+		if toolbarVisible {
+			t.Error("normal inline editing opened a visible toolbar")
+		}
 		if err := chromedp.Do(ctx, chromedp.KeyEvent(" still")); err != nil {
 			t.Fatalf("continue typing after autosave: %v", err)
 		}
@@ -268,6 +275,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		{"arrow down", kb.ArrowDown, followingText},
 		{"backspace", kb.Backspace, "Please keep this intact."},
 		{"delete", kb.Delete, followingText},
+		{"idle cleanup", "", followingText},
 	} {
 		t.Run("move from an empty paragraph with "+navigation.name, func(t *testing.T) {
 			writeTestFile(t, source, original)
@@ -293,16 +301,53 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			); err != nil {
 				t.Fatalf("clear the paragraph: %v", err)
 			}
-			want := strings.Replace(original, middleText, "", 1)
+			if navigation.key != "" {
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(navigation.key)); err != nil {
+					t.Fatalf("press %s in the cleared paragraph: %v", navigation.name, err)
+				}
+			}
+			want := strings.Replace(original, middleText+"\n\n", "", 1)
 			waitForSource(t, ctx, want)
 			if err := chromedp.Do(ctx,
-				chromedp.KeyEvent(navigation.key),
 				chromedp.Poll[chromedp.Void](fmt.Sprintf(
 					`document.activeElement?.matches('.mdpress-inline-edit .cm-content') && document.activeElement.textContent === %q`, navigation.text,
-				)),
+				), chromedp.WithPollingTimeout(6*time.Second)),
 			); err != nil {
 				t.Fatalf("move from the cleared paragraph: %v", err)
 			}
+			waitForSource(t, ctx, want)
+		})
+	}
+
+	for _, boundary := range []struct{ name, start, edge, key string }{
+		{"backspace at the start", passage + " + p", kb.Home, kb.Backspace},
+		{"delete at the end", passage, kb.End, kb.Delete},
+	} {
+		t.Run("join paragraphs with "+boundary.name, func(t *testing.T) {
+			writeTestFile(t, source, original)
+			address := startBrowserPreview(t, root, true)
+			ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+			defer cancel()
+			if err := openChapter(ctx, address, false); err != nil {
+				t.Fatalf("open chapter: %v", err)
+			}
+			point, err := locateText(ctx, boundary.start, 3)
+			if err != nil {
+				t.Fatalf("locate paragraph to join: %v", err)
+			}
+			if err := chromedp.Do(ctx,
+				chromedp.MouseClickXY(point.X, point.Y),
+				chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, boundary.start+" .cm-content")),
+				chromedp.KeyEvent(boundary.edge),
+				chromedp.KeyEvent(boundary.key),
+				chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p .cm-content') &&
+					document.activeElement.textContent.includes('this intact.The next paragraph')`,
+					chromedp.WithPollingTimeout(6*time.Second)),
+				chromedp.KeyEvent("joined"),
+			); err != nil {
+				t.Fatalf("join paragraphs and type at their junction: %v", err)
+			}
+			want := strings.Replace(original, before+"\n\n"+middleText, before+"joined"+middleText, 1)
 			waitForSource(t, ctx, want)
 		})
 	}

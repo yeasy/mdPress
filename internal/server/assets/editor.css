@@ -89,6 +89,7 @@
   background: var(--reader-paper); color: var(--reader-ink); box-shadow: 0 3px 12px #0002;
   font: 500 .8125rem/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
 }
+.mdpress-inline-tools[hidden] { display: none; }
 .mdpress-inline-tools button {
   min-height: 28px; padding: .2rem .45rem; border: 0; border-radius: .3rem;
   background: transparent; color: inherit; cursor: pointer; font: inherit;
@@ -96,7 +97,6 @@
 .mdpress-inline-tools button:enabled:hover { background: var(--reader-soft); }
 .mdpress-inline-tools button:focus-visible { outline: 2px solid var(--reader-link); }
 .mdpress-inline-tools button:disabled { opacity: .55; cursor: default; }
-.mdpress-inline-tools .mdpress-inline-save { color: var(--reader-link); font-weight: 650; }
 .mdpress-inline-status:not(:empty) { flex-basis: 100%; padding: .1rem .45rem .2rem; overflow-wrap: anywhere; }
 .mdpress-inline-status.is-error { font-weight: 650; }
 .mdpress-inline-copy {
