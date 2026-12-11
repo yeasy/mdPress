@@ -25,6 +25,7 @@
   let deferredReload = false;
   let selectionInput = null;
   let selectionPointer = null;
+  let passageDrag = null;
   let touchSelection = false;
   let restoredSelection = null;
   let followingLink = false;
@@ -319,6 +320,11 @@
 
   function resumePassage(next) {
     if (next.page !== page()) return;
+    if (next.dragSelection) {
+      const [anchor, focus] = next.dragSelection.map(restoreDragPoint);
+      if (selectDrag(anchor, focus)) armSelectionInput();
+      return;
+    }
     if (next.section !== undefined) {
       const trigger = next.section === '' ? chapterToggle
         : [...article.querySelectorAll('.mdpress-edit-trigger')].find(el => el.dataset.section === next.section);
@@ -673,11 +679,14 @@
     return target.closest(nonEditable) || (target.closest('a') && !editableLink(target));
   }
 
-  function hitText(block, x, y) {
+  function pointAt(x, y) {
     // Firefox exposes a caret position instead of WebKit's range API.
     const caret = document.caretPositionFromPoint?.(x, y) || document.caretRangeFromPoint?.(x, y);
-    const node = caret?.offsetNode ?? caret?.startContainer;
-    const offset = caret?.offset ?? caret?.startOffset;
+    return {node:caret?.offsetNode ?? caret?.startContainer, offset:caret?.offset ?? caret?.startOffset};
+  }
+
+  function hitText(block, x, y) {
+    const {node, offset} = pointAt(x, y);
     if (node?.nodeType !== Node.TEXT_NODE || !block.contains(node) || excludedFromEdit(node.parentElement)) return null;
     const range = document.createRange();
     const segments = graphemes.segment(node.data);
@@ -743,6 +752,14 @@
     return {block:start, text, near, span};
   }
 
+  function paragraphHasMedia(block) {
+    const selector = 'img, svg, math';
+    const rendered = current?.block === block && current.rendered;
+    return rendered
+      ? rendered.some(node => node.nodeType === Node.ELEMENT_NODE && (node.matches(selector) || node.querySelector(selector)))
+      : !!block.querySelector(selector);
+  }
+
   function spanParagraphs(first, last) {
     if (first.parentElement !== last.parentElement) return null;
     const [revision, from, size] = first.dataset.mdpressInline.split(':');
@@ -752,7 +769,7 @@
     const gaps = [];
     for (let block = first; block !== last;) {
       block = block.nextElementSibling;
-      if (!proseParagraph(block) || block.hidden || block.querySelector('img, svg, math')) return null;
+      if (!proseParagraph(block) || block.hidden || paragraphHasMedia(block)) return null;
       const [nextRevision, nextFrom, nextSize] = block.dataset.mdpressInline.split(':');
       const next = Number(nextFrom);
       if (revision !== nextRevision || !(next >= end + 2)) return null;
@@ -760,8 +777,101 @@
       end = next + Number(nextSize);
       covered.push(block);
     }
-    if (!(end - start <= 8192) || first.querySelector('img, svg, math')) return null;
+    if (!(end - start <= 8192) || paragraphHasMedia(first)) return null;
     return {marker:`${revision}:${start}:${end - start}`, covered, gaps};
+  }
+
+  function dragPoint(event) {
+    const {clientX, clientY} = event;
+    const range = document.caretRangeFromPoint?.(clientX, clientY);
+    const {node, offset} = range ? {node:range.startContainer, offset:range.startOffset} : pointAt(clientX, clientY);
+    const target = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    const block = target?.closest(blockSelector);
+    if (!proseParagraph(block)) return null;
+    return {block, node, offset};
+  }
+
+  function dragBookmark({block, node, offset}) {
+    const target = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const content = target.closest('.cm-content') || block;
+    const text = range => {
+      const contents = range.cloneContents();
+      contents.querySelectorAll('.md-syntax, .cm-widgetBuffer').forEach(mark => mark.remove());
+      return contents.textContent;
+    };
+    const range = document.createRange();
+    range.selectNodeContents(content);
+    const visible = text(range).replace(/\s/g, '');
+    range.setEnd(node, offset);
+    const prefix = text(range);
+    return {index:[...article.querySelectorAll(blockSelector)].indexOf(block), visible,
+      before:prefix.replace(/\s/g, '').length, spaces:prefix.length - prefix.trimEnd().length};
+  }
+
+  function restoreDragPoint({index, visible, before, spaces}) {
+    const block = article.querySelectorAll(blockSelector)[index];
+    if (!proseParagraph(block) || block.textContent.replace(/\s/g, '') !== visible) return null;
+    const text = block.textContent;
+    let offset = 0;
+    while (before && offset < text.length) {
+      if (!/\s/.test(text[offset++])) before--;
+    }
+    while (spaces && /\s/.test(text[offset] || '')) {
+      offset++;
+      spaces--;
+    }
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (offset <= node.length) return {block, node, offset};
+      offset -= node.length;
+    }
+    return null;
+  }
+
+  function selectDrag(anchor, focus) {
+    if (!anchor?.node.isConnected || !focus?.node.isConnected) return false;
+    window.getSelection().setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    return true;
+  }
+
+  function dragAcrossPassage(event) {
+    const drag = passageDrag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    if (drag.editor) {
+      drag.focus = null;
+      CSS.highlights?.delete('mdpress-selection');
+    }
+    const focus = dragPoint(event);
+    if (!focus) return;
+    if (!drag.editor) {
+      if (selectDrag(drag.anchor, focus)) event.preventDefault();
+      return;
+    }
+    const {editor, anchor} = drag;
+    if (editor !== current || anchor.block === focus.block || editor.passage.composing()) return;
+    const forward = anchor.block.compareDocumentPosition(focus.block) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const [start, end] = forward ? [anchor, focus] : [focus, anchor];
+    const span = spanParagraphs(start.block, end.block);
+    if (!span || (editor.block !== start.block && !span.covered.includes(editor.block))) return;
+    drag.focus = focus;
+    if (editor.writing || editor.wrote || deferredReload || editor.value() !== editor.original) {
+      // Keep this view while autosave and the preview refresh replace it.
+      if (event.type === 'pointermove' && start.node.isConnected && end.node.isConnected && CSS.highlights && window.Highlight) {
+        const range = document.createRange();
+        range.setStart(start.node, start.offset);
+        range.setEnd(end.node, end.offset);
+        CSS.highlights.set('mdpress-selection', new Highlight(range));
+      }
+      return;
+    }
+
+    // A contenteditable selection is clipped to its editing host. Remove the
+    // pristine host once the drag crosses it, and continue with a page range.
+    const bookmarks = [drag.origin, dragBookmark(focus)];
+    closeEditor(editor, false);
+    [drag.anchor, drag.focus] = bookmarks.map(restoreDragPoint);
+    drag.editor = null;
+    if (selectDrag(drag.anchor, drag.focus)) event.preventDefault();
   }
 
   function wordAt(block, hit) {
@@ -1227,6 +1337,7 @@
     else rebuilt(current, detail);
   });
   document.addEventListener('reader-page-change', () => {
+    passageDrag = null;
     releaseSelectionInput();
     restoredSelection = null;
     if (current) {
@@ -1288,14 +1399,32 @@
     // Some engines confirm the unfinished preedit on blur. A click away
     // cancels this pending replacement before focus leaves the input.
     if (!event.target.closest('.reader-selection-tools')) releaseSelectionInput();
+    passageDrag = null;
+    const editor = current;
+    if (touchSelection || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey ||
+        !editor?.passage || editor.saved || editor.structuring || editor.conflict || editor.span ||
+        !proseParagraph(editor.block) || !article.contains(event.target)) return;
+    const anchor = dragPoint(event);
+    if (anchor) passageDrag = {editor, anchor, origin:dragBookmark(anchor), pointer:event.pointerId};
   }, true);
+  document.addEventListener('pointermove', dragAcrossPassage, true);
   document.addEventListener('pointerup', event => {
     if (event.pointerId !== selectionPointer) return;
+    dragAcrossPassage(event);
+    const drag = passageDrag;
+    passageDrag = null;
     selectionPointer = null;
+    if (drag?.editor && drag.editor === current && drag.focus) {
+      finishPassage(current, {page:page(), dragSelection:[drag.origin, dragBookmark(drag.focus)]});
+      return;
+    }
     armSelectionInput();
   });
   document.addEventListener('pointercancel', event => {
-    if (event.pointerId === selectionPointer) selectionPointer = null;
+    if (event.pointerId !== selectionPointer) return;
+    selectionPointer = null;
+    if (passageDrag?.editor) CSS.highlights?.delete('mdpress-selection');
+    passageDrag = null;
   });
   document.addEventListener('contextmenu', () => releaseSelectionInput(true), true);
   // Preserve keystrokes sent while the selected passage is opening. Once

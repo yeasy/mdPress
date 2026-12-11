@@ -408,7 +408,8 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, want)
 	})
 
-	t.Run("compose Chinese over a selection across paragraphs", func(t *testing.T) {
+	composeAcrossParagraphs := func(t *testing.T, active, reverse bool, prefix string) {
+		t.Helper()
 		const left = "Please **keep this** intact."
 		const right = "The **next paragraph** stays put."
 		draft := strings.Replace(original, before+"\n\n"+middleText, left+"\n\n"+right, 1)
@@ -420,7 +421,45 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			t.Fatalf("open chapter: %v", err)
 		}
 
-		// Start with a real drag in rendered prose, without focusing an editor.
+		if active {
+			selector := passage
+			if reverse {
+				selector += " + p"
+			}
+			point, err := locateText(ctx, selector, 2)
+			if err != nil {
+				t.Fatalf("locate the first click inside a paragraph: %v", err)
+			}
+			if err := chromedp.Do(ctx, chromedp.MouseClickXY(point.X, point.Y),
+				chromedp.Poll[chromedp.Void](`document.activeElement.matches('.mdpress-inline-edit .cm-content')`,
+					chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+				t.Fatalf("activate the editor before dragging: %v", err)
+			}
+		}
+
+		if prefix != "" {
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => {
+					const fetchSource = window.fetch;
+					let paused = false;
+					window.fetch = async (...args) => {
+						const url = new URL(args[0], location.href);
+						if (!paused && url.pathname === '/__mdpress_edit' && args[1]?.method === 'PUT') {
+							paused = true;
+							await new Promise(resolve => { window.releaseDragWrite = resolve; });
+						}
+						return fetchSource(...args);
+					};
+				})()`),
+				chromedp.KeyEvent(kb.Home), chromedp.KeyEvent(prefix),
+				chromedp.Poll[chromedp.Void](`typeof window.releaseDragWrite === 'function'`, chromedp.WithPollingTimeout(3*time.Second)),
+			); err != nil {
+				t.Fatalf("hold the prior autosave in flight before dragging: %v", err)
+			}
+			draft = strings.Replace(draft, left, prefix+left, 1)
+		}
+
+		// Use the exact rendered boundaries, including inside bold text.
 		endpoints, err := chromedp.Run(ctx, chromedp.Evaluate[[2]textPoint](`(() => {
 			const article = document.querySelector('#main-content');
 			const first = article.querySelector('#passage + p');
@@ -431,7 +470,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			}
 			return [[first, 'keep'.length], [second, 'next '.length]].map(([paragraph, offset]) => {
 				const range = document.createRange();
-				range.setStart(paragraph.querySelector('strong').firstChild, offset);
+				range.setStart(paragraph.querySelector('strong, .md-strong').firstChild, offset);
 				range.collapse(true);
 				const rect = range.getBoundingClientRect();
 				return {x: rect.x, y: (rect.top + rect.bottom) / 2, top: paragraph.getBoundingClientRect().top};
@@ -439,6 +478,10 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		})()`))
 		if err != nil {
 			t.Fatalf("locate selection boundaries: %v", err)
+		}
+		from, to := endpoints[0], endpoints[1]
+		if reverse {
+			from, to = to, from
 		}
 		leftButton := func(event *input.DispatchMouseEventParams) {
 			event.Button = input.MouseButtonLeft
@@ -461,30 +504,37 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				!document.querySelector('.mdpress-inline-edit, .mdpress-source-mode')`,
 				chromedp.WithPollingArgs(value), chromedp.WithPollingTimeout(3*time.Second))
 		}
-		if err := chromedp.Do(ctx,
-			chromedp.MouseEvent(chromedp.MouseMoved, endpoints[0].X, endpoints[0].Y),
-			chromedp.MouseEvent(chromedp.MousePressed, endpoints[0].X, endpoints[0].Y, leftButton, singleClick),
+		drag := []chromedp.Action[chromedp.Void]{
+			chromedp.MouseEvent(chromedp.MouseMoved, from.X, from.Y),
+			chromedp.MouseEvent(chromedp.MousePressed, from.X, from.Y, leftButton, singleClick),
 			chromedp.MouseEvent(chromedp.MouseMoved,
-				(endpoints[0].X+endpoints[1].X)/2, (endpoints[0].Y+endpoints[1].Y)/2, leftButton),
-			chromedp.MouseEvent(chromedp.MouseMoved, endpoints[1].X, endpoints[1].Y, leftButton),
-			chromedp.Poll[chromedp.Void](`(() => {
+				(from.X+to.X)/2, (from.Y+to.Y)/2, leftButton),
+			chromedp.MouseEvent(chromedp.MouseMoved, to.X, to.Y, leftButton),
+		}
+		if prefix == "" {
+			drag = append(drag, chromedp.Poll[chromedp.Void](`(() => {
 				const selection = getSelection();
 				if (selection.isCollapsed) return false;
 				const range = selection.getRangeAt(0);
 				return range.toString().replace(/\s/g, '') === 'thisintact.Thenext' &&
 					range.startOffset === 'keep'.length && range.endOffset === 'next '.length;
-			})()`, chromedp.WithPollingTimeout(3*time.Second)),
-		); err != nil {
+			})()`, chromedp.WithPollingTimeout(3*time.Second)))
+		}
+		if err := chromedp.Do(ctx, drag...); err != nil {
 			selection, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({
 				text:getSelection().toString(), from:getSelection().anchorOffset, to:getSelection().focusOffset
 			})`))
 			t.Fatalf("drag across the intended rendered text: %v (%s)", err, selection)
 		}
-		if err := chromedp.Do(ctx, chromedp.MouseEvent(chromedp.MouseReleased, endpoints[1].X, endpoints[1].Y,
-			chromedp.ButtonLeft, singleClick),
-			chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
-				chromedp.WithPollingTimeout(3*time.Second)),
-		); err != nil {
+		release := []chromedp.Action[chromedp.Void]{
+			chromedp.MouseEvent(chromedp.MouseReleased, to.X, to.Y, chromedp.ButtonLeft, singleClick),
+		}
+		if prefix != "" {
+			release = append(release, chromedp.Evaluate[chromedp.Void](`window.releaseDragWrite()`))
+		}
+		release = append(release, chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+			chromedp.WithPollingTimeout(3*time.Second)))
+		if err := chromedp.Do(ctx, release...); err != nil {
 			tag, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.outerHTML.slice(0, 200)`))
 			t.Fatalf("prepare native composition after the drag: %v (%s)", err, tag)
 		}
@@ -510,11 +560,11 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		stable, err := chromedp.Run(ctx, chromedp.Evaluate[bool](fmt.Sprintf(`(() => {
 			const first = document.querySelector('#main-content #passage + p');
 			const second = first.nextElementSibling;
-			return first.textContent === 'Please keep this intact.' &&
+			return first.textContent === %q &&
 				second.textContent === 'The next paragraph stays put.' &&
 				Math.abs(first.getBoundingClientRect().top - %f) <= 2 &&
 				Math.abs(second.getBoundingClientRect().top - %f) <= 2;
-		})()`, endpoints[0].Top, endpoints[1].Top)))
+		})()`, prefix+"Please keep this intact.", endpoints[0].Top, endpoints[1].Top)))
 		if err != nil || !stable {
 			t.Fatalf("unconfirmed preedit disturbed the rendered selection: %v", err)
 		}
@@ -537,6 +587,18 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		}
 		want := strings.Replace(draft, left+"\n\n"+right, "Please **keep**改成中文**paragraph** stays put.", 1)
 		waitForSource(t, ctx, want)
+	}
+	t.Run("compose Chinese over a selection across paragraphs", func(t *testing.T) {
+		composeAcrossParagraphs(t, false, false, "")
+	})
+	t.Run("drag into the next paragraph from the active editor", func(t *testing.T) {
+		composeAcrossParagraphs(t, true, false, "")
+	})
+	t.Run("drag into the previous paragraph from the active editor", func(t *testing.T) {
+		composeAcrossParagraphs(t, true, true, "")
+	})
+	t.Run("drag into the next paragraph during an autosave", func(t *testing.T) {
+		composeAcrossParagraphs(t, true, false, "Prefix ")
 	})
 
 	for _, navigation := range []struct{ name, key, text string }{
