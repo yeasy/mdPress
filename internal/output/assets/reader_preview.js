@@ -84,7 +84,11 @@
       const item = id ? content.querySelector('#'+CSS.escape(id)) : content.querySelector('h1,h2');
       if (id && !item) throw Error();
       const heading = item?.matches('h1,h2,h3,h4,h5,h6') ? item : null;
-      if (heading) label.data = heading.textContent.replace(/#\s*$/,'').trim();
+      if (heading) {
+        const copy = heading.cloneNode(true);
+        copy.querySelector('.header-anchor')?.remove();
+        label.data = copy.textContent.trim();
+      }
       const blocks = [];
       for (const el of content.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,blockquote,li')) {
         if (el.closest('aside,nav,.build-meta,.page-meta')) continue;
