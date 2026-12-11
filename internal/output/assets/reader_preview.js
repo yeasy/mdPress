@@ -37,34 +37,39 @@
   }
   function position() {
     if (card.hidden || !anchor) return;
-    const r = (trigger || anchor).getBoundingClientRect();
+    const r = anchor.getBoundingClientRect();
     card.style.left = Math.max(12,Math.min(innerWidth-card.offsetWidth-12,r.left))+'px';
     const top = r.bottom+8+card.offsetHeight <= innerHeight ? r.bottom+8 : r.top-8-card.offsetHeight;
     card.style.top = Math.max(12,Math.min(innerHeight-card.offsetHeight-12,top))+'px';
   }
   async function open(a, button) {
     const u = target(a);
-    if (!u) return;
+    if (!u || (!button && window.__mdpressEditableLink?.(a))) return;
     close(); const token = generation;
     anchor = a; trigger = button || a.nextElementSibling?.closest('.reader-preview-toggle');
     pinned = !!button;
     trigger?.setAttribute('aria-expanded','true');
-    const title = part('h3','title',a.textContent.trim());
+    const title = part('h3','title','');
+    const label = document.createTextNode(a.textContent.trim());
+    const jump = part('a','open',''); jump.href = a.href;
+    jump.setAttribute('aria-description',t('Jump to this passage','跳转到本节'));
+    const arrow = part('span','arrow','→');
+    arrow.setAttribute('aria-hidden','true');
+    jump.append(label,arrow);
+    title.append(jump);
     const header = part('div','head','');
     const dismiss = part('button','close','×');
     dismiss.type = 'button'; dismiss.setAttribute('aria-label',t('Close preview','关闭预览'));
     dismiss.onclick = ()=>close(true);
     header.append(title,dismiss);
     const summary = part('p','summary',t('Loading passage…','正在读取原文…'));
-    const jump = part('a','open',t('Open passage','打开原文')); jump.href = a.href;
     jump.addEventListener('click',e=>{
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       e.preventDefault(); close();
       if (!window.__mdpressFollowEditableLink?.(a)) a.click();
     });
-    const actions = part('div','actions',''); actions.append(jump);
-    card.replaceChildren(header,summary,actions); card.hidden = false; position();
-    if (button) dismiss.focus({preventScroll:true});
+    card.replaceChildren(header,summary); card.hidden = false; position();
+    if (button) jump.focus({preventScroll:true});
     try {
       const same = u.pathname === location.pathname || u.pathname === new URL(reader.chapterUrl).pathname;
       let content = article;
@@ -79,7 +84,7 @@
       const item = id ? content.querySelector('#'+CSS.escape(id)) : content.querySelector('h1,h2');
       if (id && !item) throw Error();
       const heading = item?.matches('h1,h2,h3,h4,h5,h6') ? item : null;
-      if (heading) title.textContent = heading.textContent.replace(/#\s*$/,'').trim();
+      if (heading) label.data = heading.textContent.replace(/#\s*$/,'').trim();
       const blocks = [];
       for (const el of content.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,blockquote,li')) {
         if (el.closest('aside,nav,.build-meta,.page-meta')) continue;
@@ -89,7 +94,7 @@
         if (blocks.length === 5) break;
       }
       const quote = a.matches('.reader-ask-citation') && a.previousElementSibling?.matches('blockquote') ? a.previousElementSibling.textContent : '';
-      const desc = quote || (a.matches('.glossary-term') && a.title) || (!heading && item?.textContent) || blocks[0]?.textContent || title.textContent;
+      const desc = quote || (a.matches('.glossary-term') && a.title) || (!heading && item?.textContent) || blocks[0]?.textContent || label.data;
       summary.textContent = desc.trim().slice(0,320);
       const example = blocks.find(el=>el.matches('pre,blockquote') && el!==blocks[0]);
       if (example && !quote) {
@@ -107,7 +112,7 @@
       }
     } catch {
       if (generation !== token) return;
-      summary.textContent = a.matches('.glossary-term') && a.title || t('Open the passage to read it in context.','打开原文即可阅读此处内容。');
+      summary.textContent = a.matches('.glossary-term') && a.title || t('Follow the title link to read the passage in context.','点击标题可跳转到本节。');
     }
     position();
   }
@@ -127,6 +132,7 @@
       if (!target(a) || a.nextElementSibling?.matches('.reader-preview-toggle') || a.parentElement?.closest('button')) continue;
       const b = part('button','toggle','');
       b.type = 'button'; b.title = t('Preview','预览');
+      b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2" width="9" height="12" rx="1.25"/><path d="M6 6h4M6 9h4"/></svg>';
       b.setAttribute('aria-label',b.title+' · '+a.textContent.trim());
       b.setAttribute('aria-controls',card.id); b.setAttribute('aria-expanded','false');
       b.onclick = ()=>{ if (!card.hidden && anchor===a && pinned) close(true); else open(a,b); };
@@ -141,12 +147,16 @@
     if (e.pointerType!=='mouse' || pinned) return;
     const a = e.target.closest('a[href]');
     if (!target(a) || a.contains(e.relatedTarget) || window.__mdpressEditableLink?.(a)) return;
-    clearTimeout(hoverTimer); clearTimeout(hideTimer); hoverTimer=setTimeout(()=>open(a),400);
+    clearTimeout(hoverTimer); clearTimeout(hideTimer); hoverTimer=setTimeout(()=>open(a),1000);
   });
-  document.addEventListener('pointerout',e=>{ if(e.target.closest('a[href]') && !e.target.closest('a[href]').contains(e.relatedTarget)) leave(); });
+  document.addEventListener('pointerout',e=>{
+    const a = e.target.closest('a[href]');
+    if (target(a) && !a.contains(e.relatedTarget)) leave();
+  });
   card.onpointerenter = ()=>clearTimeout(hideTimer);
   card.onpointerleave = leave;
-  document.addEventListener('pointerdown',e=>{ if (!card.hidden && !card.contains(e.target) && e.target!==trigger && !anchor?.contains(e.target)) close(); });
+  document.addEventListener('pointerdown',e=>{ if (!card.hidden && !card.contains(e.target) && !trigger?.contains(e.target) && !anchor?.contains(e.target)) close(); });
+  document.addEventListener('click',e=>{ if (target(e.target.closest('a[href]'))) close(); },true);
   document.addEventListener('keydown',e=>{ if (!card.hidden && e.key==='Escape') {e.preventDefault();e.stopImmediatePropagation();close(pinned);} },true);
   card.addEventListener('focusout',e=>{if(pinned && e.relatedTarget && !card.contains(e.relatedTarget)) close();});
   window.addEventListener('resize',position);
