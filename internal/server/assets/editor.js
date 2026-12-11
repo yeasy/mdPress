@@ -24,6 +24,7 @@
   let nextAfterReload = null;
   let deferredReload = false;
   let selectionInput = null;
+  let selectionBackdrop = null;
   let selectionPointer = null;
   let passageDrag = null;
   let touchSelection = false;
@@ -837,37 +838,40 @@
   function dragAcrossPassage(event) {
     const drag = passageDrag;
     if (!drag || drag.pointer !== event.pointerId) return;
-    if (drag.editor) {
-      drag.focus = null;
-      CSS.highlights?.delete('mdpress-selection');
-    }
     const focus = dragPoint(event);
-    if (!focus) return;
     if (!drag.editor) {
       if (selectDrag(drag.anchor, focus)) event.preventDefault();
       return;
     }
     const {editor, anchor} = drag;
-    if (editor !== current || anchor.block === focus.block || editor.passage.composing()) return;
+    drag.focus = null;
+    if (!focus || editor !== current || anchor.block === focus.block || editor.passage.composing()) {
+      clearSelectionBackdrop();
+      return;
+    }
     const forward = anchor.block.compareDocumentPosition(focus.block) & Node.DOCUMENT_POSITION_FOLLOWING;
     const [start, end] = forward ? [anchor, focus] : [focus, anchor];
     const span = spanParagraphs(start.block, end.block);
-    if (!span || (editor.block !== start.block && !span.covered.includes(editor.block))) return;
+    if (!span || (editor.block !== start.block && !span.covered.includes(editor.block))) {
+      clearSelectionBackdrop();
+      return;
+    }
     drag.focus = focus;
     if (editor.writing || editor.wrote || deferredReload || editor.value() !== editor.original) {
       // Keep this view while autosave and the preview refresh replace it.
-      if (event.type === 'pointermove' && start.node.isConnected && end.node.isConnected && CSS.highlights && window.Highlight) {
+      if (event.type === 'pointermove' && start.node.isConnected && end.node.isConnected) {
         const range = document.createRange();
         range.setStart(start.node, start.offset);
         range.setEnd(end.node, end.offset);
-        CSS.highlights.set('mdpress-selection', new Highlight(range));
-      }
+        paintSelectionBackdrop(range, [start.block, ...span.covered]);
+      } else clearSelectionBackdrop();
       return;
     }
 
     // A contenteditable selection is clipped to its editing host. Remove the
     // pristine host once the drag crosses it, and continue with a page range.
     const bookmarks = [drag.origin, dragBookmark(focus)];
+    clearSelectionBackdrop();
     closeEditor(editor, false);
     [drag.anchor, drag.focus] = bookmarks.map(restoreDragPoint);
     drag.editor = null;
@@ -884,6 +888,55 @@
     return null;
   }
 
+  function drawSelectionBackdrop() {
+    if (!selectionBackdrop) return;
+    const {layer, range, blocks} = selectionBackdrop;
+    const scale = window.devicePixelRatio;
+    const pixel = value => Math.round(value * scale) / scale;
+    const shapes = [];
+    for (const block of blocks) {
+      const lineHeight = parseFloat(getComputedStyle(block).lineHeight);
+      const bounds = block.getBoundingClientRect();
+      const part = document.createRange();
+      part.selectNodeContents(block);
+      if (block.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+      if (block.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
+      for (const rect of part.getClientRects()) {
+        if (!rect.width || !rect.height) continue;
+        const padding = Math.max(0, ((lineHeight || rect.height) - rect.height) / 2);
+        const top = pixel(Math.max(bounds.top, rect.top - padding));
+        const bottom = pixel(Math.min(bounds.bottom, rect.bottom + padding));
+        const left = pixel(rect.left);
+        const right = pixel(rect.right);
+        if (bottom > top && right > left) shapes.push(`M ${left} ${top} H ${right} V ${bottom} H ${left} Z`);
+      }
+    }
+    // Fill the union once so overlapping fragments have the same opacity.
+    layer.style.clipPath = shapes.length ? `path("${shapes.join(' ')}")` : 'inset(50%)';
+  }
+
+  function paintSelectionBackdrop(range, blocks) {
+    if (!selectionBackdrop) {
+      const layer = element('span', 'mdpress-selection-backdrop');
+      layer.setAttribute('aria-hidden', 'true');
+      article.classList.add('mdpress-selection-painted');
+      article.append(layer);
+      selectionBackdrop = {layer};
+    }
+    selectionBackdrop.range = range;
+    selectionBackdrop.blocks = blocks;
+    if (CSS.highlights && window.Highlight) CSS.highlights.set('mdpress-selection', new Highlight(range));
+    drawSelectionBackdrop();
+  }
+
+  function clearSelectionBackdrop() {
+    if (!selectionBackdrop) return;
+    selectionBackdrop.layer.remove();
+    selectionBackdrop = null;
+    article.classList.remove('mdpress-selection-painted');
+    CSS.highlights?.delete('mdpress-selection');
+  }
+
   function positionSelectionInput() {
     if (!selectionInput) return;
     const {field, caret, range} = selectionInput;
@@ -898,7 +951,7 @@
     if (!selectionInput) return;
     const {field, range, anchor, focus, composing} = selectionInput;
     selectionInput = null;
-    CSS.highlights.delete('mdpress-selection');
+    clearSelectionBackdrop();
     field.remove();
     if (restore && article.contains(anchor.node) && article.contains(focus.node)) {
       restoredSelection = range;
@@ -947,7 +1000,7 @@
     field.spellcheck = false;
     field.setAttribute('aria-label', passageLabel);
     const state = selectionInput = {field, range, caret, anchor, focus, selected, text, composing:false};
-    CSS.highlights.set('mdpress-selection', new Highlight(state.range));
+    paintSelectionBackdrop(range, [selected.block, ...(selected.span?.covered ?? [])]);
     field.addEventListener('compositionstart', () => { state.composing = true; });
     field.addEventListener('compositionend', event => {
       state.composing = false;
@@ -1338,6 +1391,7 @@
   });
   document.addEventListener('reader-page-change', () => {
     passageDrag = null;
+    clearSelectionBackdrop();
     releaseSelectionInput();
     restoredSelection = null;
     if (current) {
@@ -1399,6 +1453,7 @@
     // Some engines confirm the unfinished preedit on blur. A click away
     // cancels this pending replacement before focus leaves the input.
     if (!event.target.closest('.reader-selection-tools')) releaseSelectionInput();
+    if (passageDrag?.editor) clearSelectionBackdrop();
     passageDrag = null;
     const editor = current;
     if (touchSelection || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey ||
@@ -1423,7 +1478,7 @@
   document.addEventListener('pointercancel', event => {
     if (event.pointerId !== selectionPointer) return;
     selectionPointer = null;
-    if (passageDrag?.editor) CSS.highlights?.delete('mdpress-selection');
+    if (passageDrag?.editor) clearSelectionBackdrop();
     passageDrag = null;
   });
   document.addEventListener('contextmenu', () => releaseSelectionInput(true), true);
@@ -1506,6 +1561,7 @@
     positionFrame = requestAnimationFrame(() => {
       positionFrame = null;
       positionSelectionInput();
+      drawSelectionBackdrop();
       if (current?.block && current.form) positionInlineTools(current);
     });
   }

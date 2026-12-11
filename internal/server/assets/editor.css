@@ -101,8 +101,19 @@
   .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
 }
 
-::highlight(mdpress-selection) {
-  background-color: Highlight; color: HighlightText;
+#main-content.mdpress-selection-painted { isolation: isolate; }
+.mdpress-selection-backdrop {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-color: Highlight; forced-color-adjust: none;
+}
+.mdpress-selection-painted .mdpress-inline-edit .cm-selectionBackground {
+  background: transparent !important;
+}
+@media (forced-colors: active) {
+  ::highlight(mdpress-selection) { color: HighlightText; }
+}
+@media print {
+  .mdpress-selection-backdrop { display: none; }
 }
 .mdpress-selection-input {
   position: fixed; inline-size: 2px; margin: 0; padding: 0; border: 0;

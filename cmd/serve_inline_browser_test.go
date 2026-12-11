@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"math"
 	"net"
@@ -79,7 +82,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		)
 	}
 
-	type textPoint struct{ X, Y, Top, ScrollY float64 }
+	type textPoint struct{ X, Y, Top, Bottom, ScrollY float64 }
 	locateText := func(ctx context.Context, selector string, offset int) (textPoint, error) {
 		return chromedp.Run(ctx, chromedp.Evaluate[textPoint](fmt.Sprintf(`(() => {
 			const paragraph = document.querySelector(%q);
@@ -459,6 +462,19 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			draft = strings.Replace(draft, left, prefix+left, 1)
 		}
 
+		screenshot := func() image.Image {
+			t.Helper()
+			data, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+			if err != nil {
+				t.Fatalf("capture the selection: %v", err)
+			}
+			screen, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatalf("decode the selection screenshot: %v", err)
+			}
+			return screen
+		}
+
 		// Use the exact rendered boundaries, including inside bold text.
 		endpoints, err := chromedp.Run(ctx, chromedp.Evaluate[[2]textPoint](`(() => {
 			const article = document.querySelector('#main-content');
@@ -473,7 +489,8 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				range.setStart(paragraph.querySelector('strong, .md-strong').firstChild, offset);
 				range.collapse(true);
 				const rect = range.getBoundingClientRect();
-				return {x: rect.x, y: (rect.top + rect.bottom) / 2, top: paragraph.getBoundingClientRect().top};
+				const line = paragraph.getBoundingClientRect();
+				return {x: rect.x, y: (rect.top + rect.bottom) / 2, top: line.top, bottom: line.bottom};
 			});
 		})()`))
 		if err != nil {
@@ -504,6 +521,10 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				!document.querySelector('.mdpress-inline-edit, .mdpress-source-mode')`,
 				chromedp.WithPollingArgs(value), chromedp.WithPollingTimeout(3*time.Second))
 		}
+		var unselected, dragging image.Image
+		if !active {
+			unselected = screenshot()
+		}
 		drag := []chromedp.Action[chromedp.Void]{
 			chromedp.MouseEvent(chromedp.MouseMoved, from.X, from.Y),
 			chromedp.MouseEvent(chromedp.MousePressed, from.X, from.Y, leftButton, singleClick),
@@ -526,6 +547,9 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			})`))
 			t.Fatalf("drag across the intended rendered text: %v (%s)", err, selection)
 		}
+		if !active {
+			dragging = screenshot()
+		}
 		release := []chromedp.Action[chromedp.Void]{
 			chromedp.MouseEvent(chromedp.MouseReleased, to.X, to.Y, chromedp.ButtonLeft, singleClick),
 		}
@@ -537,6 +561,32 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err := chromedp.Do(ctx, release...); err != nil {
 			tag, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.outerHTML.slice(0, 200)`))
 			t.Fatalf("prepare native composition after the drag: %v (%s)", err, tag)
+		}
+		if !active {
+			released := screenshot()
+			for row, point := range endpoints {
+				// Sample inside the selection, away from its left and right edges.
+				x := int(point.X) + 4
+				if row == 1 {
+					x = int(point.X) - 12
+				}
+				paintedHeight := func(screen image.Image) int {
+					rows := 0
+					for y := int(math.Ceil(point.Top)); y < int(math.Floor(point.Bottom)); y++ {
+						for sampleX := x; sampleX < x+8; sampleX++ {
+							if screen.At(sampleX, y) != unselected.At(sampleX, y) {
+								rows++
+								break
+							}
+						}
+					}
+					return rows
+				}
+				held, after := paintedHeight(dragging), paintedHeight(released)
+				if held < 10 || math.Abs(float64(held-after)) > 2 {
+					t.Errorf("selection highlight changed height on line %d: %d pixels while dragging, %d after release", row+1, held, after)
+				}
+			}
 		}
 		copied, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => {
 			const clipboardData = new DataTransfer();
