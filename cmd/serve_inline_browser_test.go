@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 	"github.com/yeasy/mdpress/internal/pdf"
@@ -481,6 +482,132 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		})
 	}
 
+	clickCount := func(point textPoint, count int64) chromedp.Action[chromedp.Void] {
+		return chromedp.MouseClickXY(point.X, point.Y, func(event *input.DispatchMouseEventParams) {
+			event.ClickCount = count
+		})
+	}
+	const wrappedParagraph = "First **soft line**.\nSecond [line](https://example.com)."
+	for _, selection := range []struct {
+		name, paragraph, replacement, renderedText string
+		clicks                                     int64
+		delay                                      bool
+		edits                                      []chromedp.Action[chromedp.Void]
+	}{
+		{"double click selects a formatted word during loading", before, "Please **hold** this intact.", passage + " strong", 2, true,
+			[]chromedp.Action[chromedp.Void]{chromedp.KeyEvent("hold")}},
+		{"triple click selects the paragraph during loading", wrappedParagraph, "Replacement.", passage, 3, true,
+			[]chromedp.Action[chromedp.Void]{chromedp.KeyEvent(kb.Delete), chromedp.KeyEvent("Replacement.")}},
+		{"triple click selects the mounted paragraph", wrappedParagraph, "Pasted paragraph.", passage, 3, false,
+			[]chromedp.Action[chromedp.Void]{chromedp.Evaluate[chromedp.Void](`(() => {
+				const clipboardData = new DataTransfer();
+				clipboardData.setData('text/plain', 'Pasted paragraph.');
+				document.activeElement.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData}));
+			})()`)}},
+	} {
+		t.Run(selection.name, func(t *testing.T) {
+			chapter := strings.Replace(original, before, selection.paragraph, 1)
+			writeTestFile(t, source, chapter)
+			address := startBrowserPreview(t, root, true)
+			ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+			defer cancel()
+			if err := openChapter(ctx, address, false); err != nil {
+				t.Fatalf("open chapter: %v", err)
+			}
+			point, err := locateText(ctx, selection.renderedText, 3)
+			if err != nil {
+				t.Fatalf("locate passage text: %v", err)
+			}
+			if selection.delay {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+					const fetchSource = window.fetch;
+					window.fetch = async (...args) => {
+						const url = new URL(args[0], location.href);
+						if (url.pathname === '/__mdpress_edit' && url.searchParams.has('block') &&
+							(!args[1]?.method || args[1].method === 'GET')) {
+							await new Promise(resolve => { window.releasePassageSource = resolve; });
+						}
+						return fetchSource(...args);
+					};
+				})()`), clickCount(point, 1),
+					chromedp.Poll[chromedp.Void](`typeof window.releasePassageSource === 'function'`, chromedp.WithPollingTimeout(6*time.Second)),
+				); err != nil {
+					t.Fatalf("hold the first click's Markdown request: %v", err)
+				}
+			} else {
+				if err := chromedp.Do(ctx, clickCount(point, 1),
+					chromedp.Poll[chromedp.Void](`document.activeElement?.matches('.mdpress-inline-edit .cm-content')`, chromedp.WithPollingTimeout(6*time.Second)),
+				); err != nil {
+					t.Fatalf("mount the inline editor: %v", err)
+				}
+				point, err = locateText(ctx, passage+" .cm-line", 3)
+				if err != nil {
+					t.Fatalf("locate mounted passage text: %v", err)
+				}
+			}
+			clicks := []chromedp.Action[chromedp.Void]{clickCount(point, 2)}
+			if selection.clicks == 3 {
+				clicks = append(clicks, clickCount(point, 3))
+			}
+			if selection.delay {
+				clicks = append(clicks, chromedp.Poll[chromedp.Void](`
+					document.querySelector('.reader-selection-tools')?.hidden &&
+					!document.activeElement?.matches('#main-content #passage + p') &&
+					window.getSelection()?.isCollapsed`, chromedp.WithPollingTimeout(6*time.Second)),
+					chromedp.Evaluate[chromedp.Void](`window.releasePassageSource()`))
+			}
+			clicks = append(clicks, chromedp.Poll[chromedp.Void](`
+				document.activeElement?.matches('#main-content #passage + p .cm-content') &&
+				Boolean(document.activeElement.closest('.cm-editor').querySelector('.cm-selectionBackground')) &&
+				document.querySelector('.reader-selection-tools')?.hidden`, chromedp.WithPollingTimeout(6*time.Second)))
+			if err := chromedp.Do(ctx, append(clicks, selection.edits...)...); err != nil {
+				t.Fatalf("select and replace text in CodeMirror: %v", err)
+			}
+			waitForSource(t, ctx, strings.Replace(chapter, selection.paragraph, selection.replacement, 1))
+		})
+	}
+
+	t.Run("drag selection keeps reader annotation actions", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		from, err := locateText(ctx, passage, 1)
+		if err != nil {
+			t.Fatalf("locate drag start: %v", err)
+		}
+		to, err := locateText(ctx, passage, 6)
+		if err != nil {
+			t.Fatalf("locate drag end: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseEvent(chromedp.MouseMoved, from.X, from.Y),
+			chromedp.MouseEvent(chromedp.MousePressed, from.X, from.Y, func(event *input.DispatchMouseEventParams) {
+				event.Button, event.Buttons, event.ClickCount, event.Force = input.MouseButtonLeft, 1, 1, .5
+			}),
+			chromedp.MouseEvent(chromedp.MouseMoved, (from.X+to.X)/2, from.Y, func(event *input.DispatchMouseEventParams) {
+				event.Button, event.Buttons, event.Force = input.MouseButtonLeft, 1, .5
+			}),
+			chromedp.MouseEvent(chromedp.MouseMoved, to.X, to.Y, func(event *input.DispatchMouseEventParams) {
+				event.Button, event.Buttons, event.Force = input.MouseButtonLeft, 1, .5
+			}),
+			chromedp.MouseEvent(chromedp.MouseReleased, to.X, to.Y, func(event *input.DispatchMouseEventParams) {
+				event.Button, event.ClickCount = input.MouseButtonLeft, 1
+			}),
+			chromedp.Poll[chromedp.Void](`document.querySelector('.reader-selection-tools')?.hidden === false &&
+				window.getSelection()?.toString().trim() && !document.querySelector('.mdpress-inline-edit')`, chromedp.WithPollingTimeout(6*time.Second)),
+		); err != nil {
+			state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({
+				selected: window.getSelection()?.toString(), toolsHidden: document.querySelector('.reader-selection-tools')?.hidden,
+				active: document.activeElement?.className, inlineEditor: !!document.querySelector('.mdpress-inline-edit'),
+			})`))
+			t.Fatalf("drag text for a reading annotation: %v, page state %s", err, state)
+		}
+	})
+
 	t.Run("ordinary preview", func(t *testing.T) {
 		address := startBrowserPreview(t, root, false)
 		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
@@ -488,8 +615,15 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err := openChapter(ctx, address, false); err != nil {
 			t.Fatalf("open chapter: %v", err)
 		}
-		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(passage))); err != nil {
-			t.Fatalf("click paragraph in ordinary preview: %v", err)
+		point, err := locateText(ctx, passage, 3)
+		if err != nil {
+			t.Fatalf("locate ordinary preview text: %v", err)
+		}
+		if err := chromedp.Do(ctx, clickCount(point, 1), clickCount(point, 2),
+			chromedp.Poll[chromedp.Void](`window.getSelection()?.toString() === 'Please' &&
+				document.querySelector('.reader-selection-tools')?.hidden === false`, chromedp.WithPollingTimeout(6*time.Second)),
+		); err != nil {
+			t.Fatalf("double click for a reading annotation in ordinary preview: %v", err)
 		}
 		hasEditor, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('[data-mdpress-inline], .mdpress-edit-chapter, .mdpress-inline-edit, .mdpress-source-toggle'))`))
 		if err != nil {
