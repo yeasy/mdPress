@@ -18,7 +18,7 @@ func TestLiveReloadScriptFillsPlaceholders(t *testing.T) {
 	for _, want := range []string{
 		`var serveInfo = {"address":"http://127.0.0.1:9123"};`,
 		`msg.type === "` + msgTypeBuildStart + `"`,
-		`#mdpress-serve-status{position:fixed`,
+		`#mdpress-serve-tools`,
 		"/__mdpress_ws",
 	} {
 		if !strings.Contains(script, want) {

@@ -31,6 +31,8 @@ Click the text in an editable book or Markdown file to edit it in place. The tex
 
 The Markdown editor uses a wider text column on wide screens. In a file with headings, **Outline** opens on the right. Drag its header to move it as close as the text column, or drag the lower-left handle to change its width and height. Long outlines open taller by default. Use the toolbar outline button to show or hide it without changing the text layout. In a narrow window, the button opens a temporary outline that you can also resize.
 
+In an editable book, click a link in the text to edit its Markdown in place. Hold ⌘ while clicking to follow the link. If automatic saving is off and the current edit has changes, choose whether to save, keep the draft, or cancel the jump.
+
 Markdown saves to the original file shortly after you stop typing. To change this, open **Settings → General → Automatically Save Markdown**. Press ⌘S to save immediately, or choose **File → Save All Chapters** to save every open chapter.
 
 If another app changes the file you're viewing, mdPress offers to reload it. Choose **View Changes** or **Compare Versions** to review changes to a text file. If your Markdown tab has an unsaved draft, automatic saving pauses. Reloading discards that tab's draft. Overwriting replaces the saved file with the draft and asks again if the file changed after you reviewed it. You can also save the draft as a new file.

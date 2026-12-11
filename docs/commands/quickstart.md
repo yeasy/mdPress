@@ -58,7 +58,7 @@ cd my-book
 mdpress serve --edit --open
 ```
 
-Edit `preface.md` in the sample book, or `chapter.md` in a blank manuscript. Press Ctrl+C to stop the preview. Run `mdpress validate --strict` before publishing to check for unlisted chapters.
+Click the text in the preface of the sample book, or in the first chapter of a blank manuscript, to edit it in place. Press Ctrl+C to stop the preview. Run `mdpress validate --strict` before publishing to check for unlisted chapters.
 
 ## Notes
 

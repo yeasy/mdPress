@@ -288,12 +288,12 @@ enum ReaderInlineEditBridge {
                 return covered;
             }
 
-            window.__mdpressInlineChoose = (clickedBlock, node, edit, offset, position, replace = null, span = null) => {
+            window.__mdpressInlineChoose = (clickedBlock, node, edit, offset, position, replace = null, span = null, hit = null) => {
                 if (!settings) return false;
                 if (editor) {
                     if (!isComposing(editor)) {
                         nextChoice = { token: editor.token, open: () =>
-                            window.__mdpressInlineChoose(clickedBlock, node, edit, offset, position, replace, span) };
+                            window.__mdpressInlineChoose(clickedBlock, node, edit, offset, position, replace, span, hit) };
                         if (!editor.switching) {
                             editor.switching = true;
                             send("switch");
@@ -304,7 +304,7 @@ enum ReaderInlineEditBridge {
                 dismissNotice();
                 const block = node.parentElement?.closest("[data-mdpress-inline]");
                 const token = "edit-" + (++nextToken);
-                candidate = { token, block: block ?? clickedBlock, node, offset, edit, replace, span };
+                candidate = { token, block: block ?? clickedBlock, node, offset, edit, replace, span, hit };
                 if (settings.sampleMessage) return showNotice(settings.sampleMessage);
                 if (!block || !block.contains(node) || (span && !span.last.isConnected)) return true;
                 post({ inlineRequest: { token, source: edit.source, marker: span?.marker ?? block.dataset.mdpressInline,
@@ -347,7 +347,7 @@ enum ReaderInlineEditBridge {
                 if (settings?.sampleMessage || editor || candidate?.token !== token || !candidate.node.isConnected ||
                     !candidate.block.contains(candidate.node)) return false;
                 introduceStyle();
-                const { block, node, offset, replace, span } = candidate;
+                const { block, node, offset, replace, span, hit } = candidate;
                 const rendered = document.createDocumentFragment();
                 const wrapper = document.createElement("span");
                 wrapper.className = "mdpress-inline-edit";
@@ -405,7 +405,7 @@ enum ReaderInlineEditBridge {
                     return true;
                 };
                 const live = (prose || diagram) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
-                    caret, select: replace, label: settings.label, compactSoftBreaks: !diagram && block.matches("p, span, li"),
+                    caret, hit, select: replace, label: settings.label, compactSoftBreaks: !diagram && block.matches("p, span, li"),
                     onChange: () => send("input", field), onKeyDown: keyDown,
                 });
                 if (live) {
@@ -554,6 +554,7 @@ enum ReaderInlineEditBridge {
     static var labels: [String: Any] {
         [
             "label": words("Edit Markdown in this block", "编辑此处 Markdown"),
+            "linkHint": words("Command-click to open link", "按住 ⌘ 点击打开链接"),
             "open": words("Open Markdown Editor", "打开 Markdown 编辑器"),
             "dismiss": words("Dismiss", "关闭提示"),
             "done": words("Done", "完成"),

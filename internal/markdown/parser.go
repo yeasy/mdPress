@@ -43,7 +43,7 @@ type Parser struct {
 	diagramsAsCode bool
 }
 
-// WithReaderEditRanges records exact positions of plain text in desktop reading previews.
+// WithReaderEditRanges records the source positions of editable preview blocks.
 func WithReaderEditRanges() ParserOption {
 	return func(p *Parser) { p.readerRanges = true }
 }
