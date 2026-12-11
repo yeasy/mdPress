@@ -686,7 +686,16 @@
     return {node:caret?.offsetNode ?? caret?.startContainer, offset:caret?.offset ?? caret?.startOffset};
   }
 
-  function hitText(block, x, y) {
+  function hitText(block, x, y, link = null) {
+    if (link) {
+      // Mouse events can round down the coordinates of a hit on a fractional link edge.
+      const box = [...link.getClientRects()].find(rect =>
+        x >= rect.left - 1 && x < rect.right && y >= rect.top - 1 && y < rect.bottom);
+      if (box) {
+        x = Math.max(x, box.left + .5);
+        y = Math.max(y, box.top + .5);
+      }
+    }
     const {node, offset} = pointAt(x, y);
     if (node?.nodeType !== Node.TEXT_NODE || !block.contains(node) || excludedFromEdit(node.parentElement)) return null;
     const range = document.createRange();
@@ -1315,7 +1324,7 @@
     if (excludedFromEdit(event.target)) return;
     const block = event.target.closest(blockSelector);
     if (!proseParagraph(block)) return;
-    const hit = hitText(block, event.clientX, event.clientY);
+    const hit = hitText(block, event.clientX, event.clientY, editableLink(event.target));
     if (!hit) return;
     const select = event.detail === 3 ? {whole:true} : wordAt(block, hit);
     if (!select) return;
@@ -1344,7 +1353,7 @@
     if (event.detail !== 1 || selectionInput || window.getSelection()?.isCollapsed === false ||
         excludedFromEdit(event.target)) return;
     const block = event.target.closest(blockSelector);
-    const hit = block && hitText(block, event.clientX, event.clientY);
+    const hit = block && hitText(block, event.clientX, event.clientY, link);
     if (hit) openPassage(block, hit);
     else if (current?.passage && !current.host.contains(event.target) && !current.block.contains(event.target)) {
       finishPassage(current);

@@ -163,6 +163,14 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 
 	t.Run("double click the first letter after the link editor mounts", func(t *testing.T) {
 		ctx, _, _ := start(t, true)
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+			const link = document.querySelector('#main-content a[href="#here"]');
+			const left = link.getBoundingClientRect().left;
+			link.style.position = 'relative';
+			link.style.left = (Math.floor(left) + .25 - left) + 'px';
+		})()`)); err != nil {
+			t.Fatalf("position the link on a fractional pixel: %v", err)
+		}
 		point := linkTextPoint(t, ctx, `#main-content a[href="#here"]`, 0)
 		if err := chromedp.Do(ctx, point.click(1, 0), readyToEdit("[Lantern](#here)"),
 			point.click(2, 0), chromedp.KeyEvent("Replacement"),
