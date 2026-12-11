@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -44,8 +45,10 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 	source := filepath.Join(root, "chapter.md")
 	const before = "Please **keep** this intact."
 	const after = "Please do **keep** this intact."
+	const middleText = "The next paragraph stays put."
+	const followingText = "The following paragraph stays visible."
 	original := "# Chapter\n\n" + strings.Repeat("A preceding paragraph.\n\n", 54) +
-		"## Passage\n\n" + before + "\n\nThe next paragraph stays put.\n\n" +
+		"## Passage\n\n" + before + "\n\n" + middleText + "\n\n" + followingText + "\n\n" +
 		strings.Repeat("Another paragraph.\n\n", 34)
 	writeTestFile(t, source, original)
 	writeTestFile(t, filepath.Join(root, "intro.md"), "# Introduction\n\nWelcome to the book.\n")
@@ -68,6 +71,53 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		)
 	}
 
+	type textPoint struct{ X, Y, Top, ScrollY float64 }
+	locateText := func(ctx context.Context, selector string, offset int) (textPoint, error) {
+		return chromedp.Run(ctx, chromedp.Evaluate[textPoint](fmt.Sprintf(`(() => {
+			const paragraph = document.querySelector(%q);
+			paragraph.scrollIntoView({block:'center', behavior:'instant'});
+			const range = document.createRange();
+			range.setStart(paragraph.firstChild, %d);
+			range.setEnd(paragraph.firstChild, %d);
+			const letter = range.getBoundingClientRect();
+			return {x: letter.right - 0.5, y: (letter.top + letter.bottom) / 2, top: paragraph.getBoundingClientRect().top, scrollY};
+		})()`, selector, offset-1, offset)))
+	}
+
+	waitForSource := func(t *testing.T, ctx context.Context, want string) {
+		t.Helper()
+		deadline, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			got, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) == want {
+				return
+			}
+			select {
+			case <-deadline.Done():
+				t.Fatalf("Markdown did not match after autosave")
+			case <-ticker.C:
+			}
+		}
+	}
+	hasCaret := func(t *testing.T, ctx context.Context, selector string) {
+		t.Helper()
+		active, err := chromedp.Run(ctx, chromedp.Evaluate[bool](fmt.Sprintf(
+			`document.activeElement.matches(%q)`, selector+" .cm-content",
+		)))
+		if err != nil {
+			t.Fatalf("inspect active paragraph: %v", err)
+		}
+		if !active {
+			t.Fatalf("editor lost its caret in %s", selector)
+		}
+	}
+
 	editPassage := func(t *testing.T, mobile bool) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)
@@ -76,15 +126,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err := openChapter(ctx, address, mobile); err != nil {
 			t.Fatalf("open chapter: %v", err)
 		}
-		point, err := chromedp.Run(ctx, chromedp.Evaluate[struct{ X, Y, Top, ScrollY float64 }](`(() => {
-			const paragraph = document.querySelector('#main-content #passage + p');
-			paragraph.scrollIntoView({block:'center', behavior:'instant'});
-			const range = document.createRange();
-			range.setStart(paragraph.firstChild, 5);
-			range.setEnd(paragraph.firstChild, 6);
-			const letter = range.getBoundingClientRect();
-			return {x: letter.right - 0.5, y: (letter.top + letter.bottom) / 2, top: paragraph.getBoundingClientRect().top, scrollY};
-		})()`))
+		point, err := locateText(ctx, passage, 6)
 		if err != nil {
 			t.Fatalf("locate passage text: %v", err)
 		}
@@ -152,6 +194,118 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 	}
 	t.Run("edit and keep reading", func(t *testing.T) { editPassage(t, false) })
 	t.Run("touch and keep reading", func(t *testing.T) { editPassage(t, true) })
+
+	t.Run("autosave and move between paragraphs", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		point, err := locateText(ctx, passage, 6)
+		if err != nil {
+			t.Fatalf("locate initial paragraph: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(point.X, point.Y),
+			chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p .cm-content')`),
+			chromedp.KeyEvent(" do"),
+		); err != nil {
+			t.Fatalf("edit paragraph: %v", err)
+		}
+
+		waitForSource(t, ctx, strings.Replace(original, before, after, 1))
+		hasCaret(t, ctx, passage)
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(" still")); err != nil {
+			t.Fatalf("continue typing after autosave: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, before, "Please do still **keep** this intact.", 1))
+		hasCaret(t, ctx, passage)
+
+		const nextPassage = passage + " + p"
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(" really")); err != nil {
+			t.Fatalf("type before switching paragraphs: %v", err)
+		}
+		next, err := locateText(ctx, nextPassage, 3)
+		if err != nil {
+			t.Fatalf("locate next paragraph: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(next.X, next.Y),
+			chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p + p .cm-content')`,
+				chromedp.WithPollingTimeout(6*time.Second)),
+			chromedp.KeyEvent(" amended"),
+		); err != nil {
+			state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](
+				`JSON.stringify({active:document.activeElement?.className, tools:document.querySelector('.mdpress-inline-tools')?.textContent})`,
+			))
+			t.Fatalf("switch paragraphs while an edit needs saving: %v (%s)", err, state)
+		}
+		want := strings.Replace(original, before, "Please do still really **keep** this intact.", 1)
+		want = strings.Replace(want, "The next paragraph", "The amended next paragraph", 1)
+		waitForSource(t, ctx, want)
+		hasCaret(t, ctx, nextPassage)
+
+		external := strings.Replace(want, "Another paragraph.", "An external edit.", 1)
+		writeTestFile(t, source, external)
+		if err := chromedp.Do(ctx,
+			chromedp.KeyEvent(" local"),
+			chromedp.Poll[chromedp.Void](`document.querySelector('.mdpress-inline-tools')?.textContent.includes('Copy draft')`),
+		); err != nil {
+			t.Fatalf("show the autosave conflict: %v", err)
+		}
+		draft, err := chromedp.Run(ctx, chromedp.Evaluate[string](
+			`document.querySelector('#main-content #passage + p + p .cm-content')?.textContent`,
+		))
+		if err != nil || !strings.Contains(draft, "The amended local next paragraph") {
+			t.Fatalf("expected the unsaved draft to remain in place, got %q: %v", draft, err)
+		}
+		waitForSource(t, ctx, external)
+	})
+
+	for _, navigation := range []struct{ name, key, text string }{
+		{"arrow down", kb.ArrowDown, followingText},
+		{"backspace", kb.Backspace, "Please keep this intact."},
+		{"delete", kb.Delete, followingText},
+	} {
+		t.Run("move from an empty paragraph with "+navigation.name, func(t *testing.T) {
+			writeTestFile(t, source, original)
+			address := startBrowserPreview(t, root, true)
+			ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+			defer cancel()
+			if err := openChapter(ctx, address, false); err != nil {
+				t.Fatalf("open chapter: %v", err)
+			}
+			const middle = passage + " + p"
+			point, err := locateText(ctx, middle, 3)
+			if err != nil {
+				t.Fatalf("locate paragraph to clear: %v", err)
+			}
+			if err := chromedp.Do(ctx,
+				chromedp.MouseClickXY(point.X, point.Y),
+				chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p + p .cm-content')`),
+				chromedp.KeyEvent(kb.Home),
+				chromedp.KeyEvent(kb.End, chromedp.KeyModifiers(chromedp.ModifierShift)),
+				chromedp.KeyEvent(kb.Backspace),
+				chromedp.Poll[chromedp.Void](`document.activeElement?.matches('.mdpress-inline-edit .cm-content') &&
+					document.activeElement.textContent.trim() === ''`),
+			); err != nil {
+				t.Fatalf("clear the paragraph: %v", err)
+			}
+			want := strings.Replace(original, middleText, "", 1)
+			waitForSource(t, ctx, want)
+			if err := chromedp.Do(ctx,
+				chromedp.KeyEvent(navigation.key),
+				chromedp.Poll[chromedp.Void](fmt.Sprintf(
+					`document.activeElement?.matches('.mdpress-inline-edit .cm-content') && document.activeElement.textContent === %q`, navigation.text,
+				)),
+			); err != nil {
+				t.Fatalf("move from the cleared paragraph: %v", err)
+			}
+			waitForSource(t, ctx, want)
+		})
+	}
 
 	t.Run("ordinary preview", func(t *testing.T) {
 		address := startBrowserPreview(t, root, false)

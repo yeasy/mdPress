@@ -39,7 +39,7 @@ From the folder containing your book, start the preview with editing enabled and
 mdpress serve --edit
 ```
 
-Click the text you want to change. The editor opens in place with the reading typography and reveals Markdown syntax at the caret. Choose **Save** or press **Ctrl+S** (**⌘S** on macOS) to write the change to the chapter’s Markdown file. The preview refreshes at the same reading position. Press **Esc** to close the editor and keep an unfinished draft in the tab. Save to disk before closing the tab if you need to keep the draft.
+Click the text you want to change. The editor keeps the reading typography and reveals Markdown syntax at the caret. It saves to the chapter’s Markdown file shortly after you stop typing or when you move to another passage. The caret stays in place while you pause. Use the arrow keys to move across paragraphs. In an empty paragraph, Backspace moves to the previous passage and Delete moves to the next. Press **Ctrl+S** (**⌘S** on macOS) to save immediately. **Esc** closes the editor and keeps any unfinished draft in the tab.
 
 Choose **Edit chapter** at the top to open the whole file, or **Edit section** beside a heading to edit the section and its subsections. **Alt+Shift+E** opens the editor at your current reading position.
 

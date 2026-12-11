@@ -133,7 +133,7 @@ func TestSourceEditorBlockRoundTrip(t *testing.T) {
 	}
 	const edit = "校正 **错字**。📚\n新增第二行。"
 	status, saved := call(http.MethodPut, params, payload(edit, source.Revision))
-	if status != http.StatusOK || !saved.Changed || saved.Revision == source.Revision {
+	if status != http.StatusOK || !saved.Changed || saved.Revision == source.Revision || saved.Block == "" {
 		t.Fatalf("save status=%d body=%+v", status, saved)
 	}
 	want := strings.Replace(original, *source.Text, strings.ReplaceAll(edit, "\n", "\r\n"), 1)
@@ -145,6 +145,34 @@ func TestSourceEditorBlockRoundTrip(t *testing.T) {
 	}
 	if status, stale := call(http.MethodPut, params, payload(edit, saved.Revision)); status != http.StatusConflict || stale.Text != nil {
 		t.Fatalf("stale block save status=%d body=%+v", status, stale)
+	}
+	params.Set("block", saved.Block)
+	if status, unchanged := call(http.MethodPut, params, payload(edit, saved.Revision)); status != http.StatusOK ||
+		unchanged.Changed || unchanged.Revision != saved.Revision || unchanged.Block != saved.Block ||
+		unchanged.PreviewRevision != saved.PreviewRevision {
+		t.Fatalf("no-op status=%d body=%+v", status, unchanged)
+	}
+	for _, next := range []string{strings.Repeat("字", 8193), "", "重新写入。🚀\n再写一行。"} {
+		block, rev := saved.Block, saved.Revision
+		status, saved = call(http.MethodPut, params, payload(next, rev))
+		if status != http.StatusOK || !saved.Changed || saved.Block == "" || saved.Block == block || saved.Revision == rev {
+			t.Fatalf("continuation save status=%d body=%+v", status, saved)
+		}
+		want := strings.Replace(original, *source.Text, strings.ReplaceAll(next, "\n", "\r\n"), 1)
+		if actual, err := os.ReadFile(file); err != nil || string(actual) != want {
+			t.Fatalf("continuation save did not replace just the original block, read error = %v", err)
+		}
+		if normalized := strings.ReplaceAll(strings.TrimPrefix(want, "\ufeff"), "\r\n", "\n"); saved.PreviewRevision != revision([]byte(normalized)) {
+			t.Fatalf("preview revision %q does not match the normalized source", saved.PreviewRevision)
+		}
+		if status, _ := call(http.MethodPut, params, payload(next, saved.Revision)); status != http.StatusConflict {
+			t.Fatalf("stale continuation status=%d", status)
+		}
+		params.Set("block", saved.Block)
+		if status, reread := call(http.MethodGet, params, nil); status != http.StatusOK || reread.Text == nil ||
+			*reread.Text != strings.ReplaceAll(next, "\n", "\r\n") {
+			t.Fatalf("continuation read status=%d text present=%t", status, reread.Text != nil)
+		}
 	}
 }
 
