@@ -5,7 +5,8 @@
   if (!article) return;
   const chinese = /^zh\b/i.test(document.documentElement.lang);
   const t = (en, zh) => chinese ? zh : en;
-  const chapterLabel = t('Edit chapter', '编辑整章');
+  const chapterLabel = t('Markdown source', 'Markdown 源码');
+  const previewLabel = t('Return to preview', '返回预览');
   const sectionLabel = t('Edit section', '编辑本节');
   const passageLabel = t('Edit this passage', '编辑此处正文');
   const blockSelector = '[data-mdpress-inline]';
@@ -15,6 +16,7 @@
   const editablePage = () => article.querySelector('[data-reader-chapter][data-mdpress-editable]');
   const page = () => article.querySelector('[data-reader-chapter]')?.dataset.readerChapter;
   let current = null;
+  let chapterToggle = null;
   let settled = null;
   let focusAfterReload = null;
   let nextAfterReload = null;
@@ -73,6 +75,7 @@
   function restoreBlock(s) {
     s.passage?.destroy();
     if (!s.host) return;
+    for (const block of s.span?.covered ?? []) block.hidden = false;
     if (s.rendered) s.block.replaceChildren(...s.rendered);
     else {
       s.block.hidden = false;
@@ -94,6 +97,14 @@
       if (keepPassage) settled = s;
       else restoreBlock(s);
       if (restoreFocus && !keepPassage && s.block.isConnected) focusBlock(s.block);
+    } else if (s.chapter) {
+      article.classList.remove('mdpress-source-mode');
+      setChapterToggle(false);
+      if (restoreFocus) {
+        s.trigger.focus({preventScroll:true});
+        restoreReadingPosition(s.reading);
+        if (s.wrote || deferredReload) focusAfterReload = {page:s.page, reading:s.reading};
+      }
     } else {
       s.trigger.setAttribute('aria-expanded', 'false');
       s.trigger.removeAttribute('aria-controls');
@@ -104,7 +115,7 @@
     }
     if (deferredReload && restoreFocus) {
       deferredReload = false;
-      focusAfterReload = {page:s.page, section:s.section, block:!!s.block, index:s.index, top:s.top};
+      if (!s.chapter) focusAfterReload = {page:s.page, section:s.section, block:!!s.block, index:s.index, top:s.top};
       window.__mdpressLiveReload?.();
     }
   }
@@ -112,6 +123,7 @@
     if (!s.status) return;
     s.status.textContent = message;
     s.status.classList.toggle('is-error', error);
+    if (s.chapter) s.status.hidden = !error;
     if (s.block) {
       s.form.hidden = !error && s.copy.hidden && s.wholeChapter.hidden;
       positionInlineTools(s);
@@ -121,6 +133,11 @@
     if (s.block) {
       if (s.host) s.host.inert = !!(s.saved || s.structuring);
       if (s.cancel) s.cancel.disabled = s.busy || !!(s.waiting && !s.slowBuild);
+      return;
+    }
+    if (s.chapter) {
+      s.input.readOnly = !s.revision;
+      s.review.disabled = !!s.writing;
       return;
     }
     const locked = s.busy || !s.revision || (s.waiting && !s.slowBuild);
@@ -169,6 +186,7 @@
   }
 
   function rebuilt(s, event) {
+    if (s.chapter) return; // The source stays in place as the rendered book rebuilds.
     if (event.type === 'error') {
       clearTimeout(s.waitTimer);
       const message = s.waiting ? t('Source saved. Preview build failed. ', '源文件已保存，预览构建失败。') : t('Preview build failed. ', '预览构建失败。');
@@ -186,6 +204,7 @@
   async function save(s) {
     if (s !== current || s.passage?.composing()) return;
     if (s.block) { finishPassage(s); return; }
+    if (s.chapter) { writeChapter(s); return; }
     if (!s.save || s.save.disabled) return;
     const text = s.value();
     s.busy = true;
@@ -293,7 +312,8 @@
   function resumePassage(next) {
     if (next.page !== page()) return;
     if (next.section !== undefined) {
-      const trigger = [...article.querySelectorAll('.mdpress-edit-trigger')].find(el => el.dataset.section === next.section);
+      const trigger = next.section === '' ? chapterToggle
+        : [...article.querySelectorAll('.mdpress-edit-trigger')].find(el => el.dataset.section === next.section);
       if (trigger) edit(trigger);
       return;
     }
@@ -374,9 +394,13 @@
   }
 
   function emptyDestination(s, back = false) {
-    const preferred = nearbyPassage(s.block, back);
-    const target = preferred ?? nearbyPassage(s.block, !back);
+    const preferred = nearbyPassage(passageEdge(s, back), back);
+    const target = preferred ?? nearbyPassage(passageEdge(s, !back), !back);
     return target ? blockDestination(target, null, null, (preferred ? back : !back) ? 'end' : 'start') : null;
+  }
+
+  function passageEdge(s, back) {
+    return back ? s.block : s.span?.covered.at(-1) ?? s.block;
   }
 
   async function changeParagraph(s, structure, next = null) {
@@ -386,7 +410,7 @@
     syncControls(s);
     try {
       if (s.writing && !await s.writing) return;
-      const result = await writePassage(s, {...structure, anchor:s.block.dataset.mdpressInline});
+      const result = await writePassage(s, {...structure, anchor:s.span?.marker ?? s.block.dataset.mdpressInline});
       if (!result || s !== current) return;
       if (result.anchor) next = {page:s.page, anchor:result.anchor, caret:result.caret};
       s.exit = {next};
@@ -400,7 +424,98 @@
     }
   }
 
+  function readingPosition() {
+    const headerBottom = document.querySelector('.page-header')?.getBoundingClientRect().bottom ?? 0;
+    const heading = [...article.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]')]
+      .filter(node => node.getBoundingClientRect().top <= headerBottom).at(-1);
+    return {scroll:window.scrollY, heading:heading?.id, top:heading?.getBoundingClientRect().top};
+  }
+
+  function restoreReadingPosition(position) {
+    const heading = position.heading && document.getElementById(position.heading);
+    const top = heading && article.contains(heading)
+      ? window.scrollY + heading.getBoundingClientRect().top - position.top : position.scroll;
+    window.scrollTo({top, behavior:'instant'});
+  }
+
+  function setChapterToggle(active) {
+    const label = active ? previewLabel : chapterLabel;
+    chapterToggle.setAttribute('aria-label', label);
+    chapterToggle.setAttribute('aria-pressed', String(active));
+    chapterToggle.title = label;
+    chapterToggle.innerHTML = active
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M3 4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v15h-4a5 5 0 0 0-5 2 5 5 0 0 0-5-2H3z"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>';
+  }
+
+  function autosaveChapter(s) {
+    clearTimeout(s.autosaveTimer);
+    if (s === current && s.touched && !s.exiting && !s.conflict && s.value() !== s.original) {
+      s.autosaveTimer = setTimeout(() => { writeChapter(s); }, 650);
+    }
+  }
+
+  function writeChapter(s) {
+    if (s.writing) return s.writing;
+    if (!s.revision || s.conflict || s.composing) return false;
+    clearTimeout(s.autosaveTimer);
+    const text = s.closedText ?? s.value();
+    if (text === s.original) return true;
+    s.writing = source(s, {method:'PUT', body:JSON.stringify({text, revision:s.revision})})
+      .then(({data, code}) => {
+        if (code === 409) {
+          if (s === current) showConflict(s, data);
+          else remember(s);
+          return false;
+        }
+        if (!data.revision || typeof data.changed !== 'boolean') throw Error(t('Unexpected save response.', '保存响应异常。'));
+        s.revision = data.revision;
+        s.original = text;
+        s.wrote ||= data.changed;
+        s.failed = false;
+        remember(s);
+        if (s === current) status(s, '');
+        return true;
+      })
+      .catch(error => {
+        s.failed = true;
+        if (s === current) status(s, error.message, true);
+        return false;
+      })
+      .then(ok => {
+        s.writing = null;
+        if (s === current) {
+          syncControls(s);
+          if (ok) autosaveChapter(s);
+        }
+        return ok;
+      });
+    return s.writing;
+  }
+
+  async function flushChapter(s) {
+    while (s.writing || (s.closedText ?? s.value()) !== s.original) {
+      if (!await writeChapter(s)) return false;
+    }
+    return true;
+  }
+
+  async function finishChapter(s) {
+    if (s.exiting) return;
+    if (s.composing) { s.afterComposition = true; return; }
+    s.exiting = true;
+    try {
+      // An already reported conflict or error can be left with its draft intact.
+      if (s.revision && !s.conflict && !s.failed && (s.touched || s.writing) && !await flushChapter(s)) return;
+      if (s === current) closeEditor(s);
+    } finally {
+      s.exiting = false;
+    }
+  }
+
   async function edit(trigger) {
+    const chapter = trigger === chapterToggle;
+    if (chapter && current?.chapter) { finishChapter(current); return; }
     if (current?.passage && !current.conflict) {
       finishPassage(current, {page:page(), section:trigger.dataset.section});
       return;
@@ -408,19 +523,20 @@
     if (current?.trigger === trigger) { current.input.focus(); return; }
     if (current?.busy || current?.saved && current.waiting || settled) return;
     if (current) closeEditor(current, false);
-    const s = {trigger, page:page(), section:trigger.dataset.section, scroll:window.scrollY, top:trigger.getBoundingClientRect().top,
+    const s = {trigger, chapter, page:page(), section:trigger.dataset.section, scroll:window.scrollY, top:trigger.getBoundingClientRect().top,
       index:Array.from(article.querySelectorAll('.mdpress-edit-trigger')).indexOf(trigger), original:'', revision:''};
+    if (chapter) s.reading = readingPosition();
     current = s;
-    const form = s.form = element('section','mdpress-editor');
+    const form = s.form = element('section', chapter ? 'mdpress-chapter-source' : 'mdpress-editor');
     form.id = 'mdpress-inline-editor';
     form.setAttribute('aria-label', s.section ? sectionLabel : chapterLabel);
     const head = element('header','mdpress-editor-head');
     const title = element('strong','', trigger.dataset.heading || (s.section ? sectionLabel : chapterLabel));
     const file = element('span','mdpress-editor-file');
     head.append(title, file);
-    const input = s.input = element('textarea','mdpress-editor-source');
+    const input = s.input = element('textarea', chapter ? 'mdpress-chapter-source-input' : 'mdpress-editor-source');
     s.value = () => input.value;
-    input.setAttribute('aria-label', t('Markdown source', 'Markdown 源码'));
+    input.setAttribute('aria-label', chapterLabel);
     input.spellcheck = false;
     const compare = s.compare = element('div','mdpress-editor-conflict');
     compare.hidden = true;
@@ -428,7 +544,9 @@
     disk.readOnly = true;
     s.diskLabel = element('label','', t('Current source on disk', '磁盘上的当前原文'));
     s.diskLabel.append(disk);
-    const review = s.review = button(t('I have reviewed the current source', '已核对当前原文'), '', () => {
+    const reviewLabel = chapter ? t('Save reviewed draft', '保存已核对的草稿')
+      : t('I have reviewed the current source', '已核对当前原文');
+    const review = s.review = button(reviewLabel, '', () => {
       if (!s.latest) return;
       s.original = s.latest.text;
       s.revision = s.latest.revision;
@@ -436,39 +554,67 @@
       compare.hidden = true;
       remember(s);
       syncControls(s);
-      status(s, t('Review your draft, then save.', '请确认草稿内容，然后保存。'));
-      input.focus();
+      if (chapter) {
+        s.touched = true;
+        writeChapter(s);
+      } else status(s, t('Review your draft, then save.', '请确认草稿内容，然后保存。'));
+      input.focus({preventScroll:true});
     });
     const copy = button(t('Copy draft', '复制草稿'), '', async () => {
       try { await navigator.clipboard.writeText(input.value); status(s,t('Draft copied.', '草稿已复制。')); }
       catch (_) { input.focus(); input.select(); status(s,t('Draft selected. Use your browser’s Copy command.', '已选中草稿，请使用浏览器的复制命令。')); }
     });
     compare.append(s.diskLabel, review, copy);
-    const state = s.status = element('div','mdpress-editor-status');
+    const state = s.status = element('div', chapter ? 'mdpress-chapter-source-status mdpress-editor-status' : 'mdpress-editor-status');
+    state.hidden = chapter;
     state.setAttribute('role', 'status');
     const actions = element('div','mdpress-editor-actions');
     s.save = button(t('Save source', '保存源文件'), 'mdpress-editor-save', () => save(s));
     s.save.setAttribute('aria-keyshortcuts','Control+s Meta+s Control+Enter Meta+Enter');
     s.cancel = button(t('Close', '关闭'), '', () => closeEditor(s));
-    s.wholeChapter = button(chapterLabel, '', () => article.querySelector('.mdpress-edit-chapter')?.click());
+    s.wholeChapter = button(chapterLabel, '', () => chapterToggle?.click());
     s.wholeChapter.hidden = true;
     const recovery = button(t('Copy passage draft', '复制正文草稿'), '', () => {
       const draft = readDraft(recoveryKey(s));
       if (draft) copyPassageDraft(s, draft.text);
     });
     recovery.hidden = true;
-    actions.append(s.save, s.wholeChapter, s.cancel, recovery);
-    form.append(head, input, compare, state, actions);
-    (trigger.closest('h1,h2,h3,h4,h5,h6') || trigger).after(form);
-    trigger.setAttribute('aria-expanded','true');
-    trigger.setAttribute('aria-controls',form.id);
+    if (chapter) {
+      actions.hidden = true;
+      actions.append(recovery);
+      form.append(compare, state, input, actions);
+      article.append(form);
+      article.classList.add('mdpress-source-mode');
+      setChapterToggle(true);
+      window.scrollTo({top:0, behavior:'instant'});
+      input.addEventListener('compositionstart', () => { s.composing = true; });
+      input.addEventListener('compositionend', () => requestAnimationFrame(() => {
+        s.composing = false;
+        if (s !== current) return;
+        if (s.afterComposition) {
+          s.afterComposition = false;
+          finishChapter(s);
+        } else autosaveChapter(s);
+      }));
+    } else {
+      actions.append(s.save, s.wholeChapter, s.cancel, recovery);
+      form.append(head, input, compare, state, actions);
+      (trigger.closest('h1,h2,h3,h4,h5,h6') || trigger).after(form);
+      trigger.setAttribute('aria-expanded','true');
+      trigger.setAttribute('aria-controls',form.id);
+    }
     syncControls(s);
     status(s, t('Loading source…', '正在载入源文件…'));
-    input.focus();
+    input.focus({preventScroll:true});
     input.addEventListener('input', () => {
       s.waiting = false;
       clearTimeout(s.timer);
       s.timer = setTimeout(() => remember(s), 300);
+      if (chapter) {
+        s.touched = true;
+        s.failed = false;
+        autosaveChapter(s);
+      }
       syncControls(s);
     });
     try {
@@ -478,7 +624,8 @@
       s.file = data.file;
       file.textContent = data.file;
       s.project = data.project;
-      recovery.hidden = !!s.section || !readDraft(recoveryKey(s));
+      recovery.hidden = !chapter || !readDraft(recoveryKey(s));
+      if (chapter) actions.hidden = recovery.hidden;
       s.original = data.text;
       s.revision = data.revision;
       const draft = readDraft(draftKey(s));
@@ -496,7 +643,7 @@
       input.hidden = s.save.hidden = true;
       s.wholeChapter.hidden = !s.section;
       status(s, error.message, true);
-      (s.section ? s.wholeChapter : s.cancel).focus({preventScroll:true});
+      (chapter ? trigger : s.wholeChapter).focus({preventScroll:true});
     }
   }
 
@@ -535,11 +682,67 @@
     const range = selection.getRangeAt(0);
     const container = range.commonAncestorContainer;
     const target = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
-    if (target.closest(nonEditable)) return null;
+    if (!target || !article.contains(target) || target.closest(nonEditable)) return null;
     const block = target.closest(blockSelector);
     const text = range.toString();
-    if (!block || !article.contains(block) || !text.trim()) return null;
-    return {block, text, near:precedingText(block, range.startContainer, range.startOffset)};
+    if (!text.trim()) return null;
+    if (block) return {block, text, near:precedingText(block, range.startContainer, range.startOffset)};
+
+    // A browser range can end at the next paragraph's start without
+    // selecting any of its text. Find the actual first and last blocks.
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    let first, last;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      const from = node === range.startContainer ? range.startOffset : 0;
+      const to = node === range.endContainer ? range.endOffset : node.length;
+      if (!node.data.slice(from, to).trim()) continue;
+      const paragraph = node.parentElement.closest(blockSelector);
+      if (!proseParagraph(paragraph) || node.parentElement.closest(nonEditable)) return null;
+      first ??= {paragraph, node, from};
+      last = paragraph;
+    }
+    if (!first) return null;
+    const start = first.paragraph;
+    const near = precedingText(start, first.node, first.from);
+    if (start === last) return {block:start, text, near};
+    const span = spanParagraphs(start, last);
+    if (!span) return null;
+    // Count whitespace selected inside the boundary paragraphs, excluding
+    // whatever HTML whitespace the browser puts between blocks.
+    const edge = document.createRange();
+    if (start.contains(range.startContainer)) {
+      edge.selectNodeContents(start);
+      edge.setStart(range.startContainer, range.startOffset);
+      span.leading = edge.toString().match(/^\s*/)[0].length;
+    }
+    if (last.contains(range.endContainer)) {
+      edge.selectNodeContents(last);
+      edge.setEnd(range.endContainer, range.endOffset);
+      span.trailing = edge.toString().match(/\s*$/)[0].length;
+    }
+    return {block:start, text, near, span};
+  }
+
+  function spanParagraphs(first, last) {
+    if (first.parentElement !== last.parentElement) return null;
+    const [revision, from, size] = first.dataset.mdpressInline.split(':');
+    const start = Number(from);
+    let end = start + Number(size);
+    const covered = [];
+    const gaps = [];
+    for (let block = first; block !== last;) {
+      block = block.nextElementSibling;
+      if (!proseParagraph(block) || block.hidden || block.querySelector('img, svg, math')) return null;
+      const [nextRevision, nextFrom, nextSize] = block.dataset.mdpressInline.split(':');
+      const next = Number(nextFrom);
+      if (revision !== nextRevision || !(next >= end + 2)) return null;
+      gaps.push([end - start, next - start]);
+      end = next + Number(nextSize);
+      covered.push(block);
+    }
+    if (!(end - start <= 8192) || first.querySelector('img, svg, math')) return null;
+    return {marker:`${revision}:${start}:${end - start}`, covered, gaps};
   }
 
   function positionInlineTools(s) {
@@ -580,9 +783,8 @@
     s.copy = button(t('Copy draft', '复制草稿'), '', () => copyPassageDraft(s, s.value()));
     s.copy.hidden = true;
     s.wholeChapter = button(chapterLabel, '', () => {
-      // When editing the title, its button is temporarily in the saved HTML.
       closeEditor(s, false);
-      article.querySelector('.mdpress-edit-chapter')?.click();
+      chapterToggle?.click();
     });
     s.wholeChapter.hidden = true;
     s.status = element('span', 'mdpress-inline-status');
@@ -599,6 +801,10 @@
       const select = s.selection;
       if (!select && window.getSelection()?.isCollapsed === false) { closeEditor(s, false); return; }
       if (!data.file || !data.revision || typeof data.text !== 'string') throw Error(t('Unexpected source response.', '源文件响应异常。'));
+      if (s.span && !s.span.gaps.every(([from, to]) => {
+        const gap = data.text.slice(from, to);
+        return /^[ \t\n]*$/.test(gap) && gap.split('\n').length >= 3;
+      })) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
       s.file = data.file;
       s.project = data.project;
       s.original = data.text;
@@ -617,10 +823,11 @@
         s.rendered = [...s.block.childNodes];
         s.block.replaceChildren(host);
       }
+      for (const block of s.span?.covered ?? []) block.hidden = true;
       s.startTop = host.getBoundingClientRect().top;
       s.passage = window.__mdpressCreatePassageEditor(host, value, {
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
-        hit, select, label:passageLabel,
+        hit, select: draft && s.span ? null : select, label:passageLabel,
         compactSoftBreaks:s.block.matches('p, span'),
         onChange() {
           if (!s.passage) return;
@@ -640,6 +847,7 @@
           return false;
         },
       });
+      if (s.span && !draft && !s.passage.matched) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
       s.value = s.passage.value;
       host.addEventListener('compositionend', () => requestAnimationFrame(() => {
         if (s !== current) return;
@@ -656,6 +864,7 @@
       if (s !== current || !s.block.isConnected) return;
       if (s.host) restoreBlock(s);
       s.host = null;
+      s.passage = null;
       s.revision = '';
       if (!s.form) inlineTools(s);
       s.copy.hidden = true;
@@ -682,11 +891,12 @@
       finishPassage(current, blockDestination(block, hit, select, edge));
       return true;
     }
-    if (current?.busy) return false;
+    if (current?.busy || current?.chapter) return false;
     if (current) closeEditor(current, false);
     const top = block.getBoundingClientRect().top;
-    const marker = block.dataset.mdpressInline;
-    const s = current = {block, page:page(), marker, top, startTop:top, selection:select,
+    const span = select?.span;
+    const marker = span?.marker ?? block.dataset.mdpressInline;
+    const s = current = {block, page:page(), marker, span, top, startTop:top, selection:select,
       previewRevision:marker.split(':')[0], staleRevisions:new Set(),
       index:[...article.querySelectorAll(blockSelector)].indexOf(block)};
     mountPassage(s, hit, edge);
@@ -701,7 +911,8 @@
         changeParagraph(s, {kind:'remove'}, emptyDestination(s, back));
         return true;
       }
-      const adjacent = back ? s.block.previousElementSibling : s.block.nextElementSibling;
+      const edge = passageEdge(s, back);
+      const adjacent = back ? edge.previousElementSibling : edge.nextElementSibling;
       if (!proseParagraph(adjacent)) return false;
       changeParagraph(s, {
         kind:back ? 'previous' : 'next',
@@ -710,7 +921,7 @@
       return true;
     }
     if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(key) || !s.passage.atEdge(key)) return false;
-    const adjacent = nearbyPassage(s.block, back);
+    const adjacent = nearbyPassage(passageEdge(s, back), back);
     return adjacent ? openPassage(adjacent, null, null, back ? 'end' : 'start') : false;
   }
 
@@ -727,25 +938,29 @@
 
   function install() {
     const meta = editablePage();
+    if (meta && !chapterToggle) {
+      const header = document.querySelector('.page-header .header-right');
+      if (header) {
+        chapterToggle = button('', 'mdpress-source-toggle', () => edit(chapterToggle));
+        chapterToggle.dataset.section = '';
+        chapterToggle.setAttribute('aria-controls', article.id);
+        setChapterToggle(false);
+        header.append(chapterToggle);
+      }
+    }
+    if (chapterToggle) chapterToggle.hidden = !meta;
     if (!meta || article.querySelector('.mdpress-edit-trigger')) return;
     const headings = [...article.querySelectorAll('h2[id],h3[id],h4[id],h5[id],h6[id]')]
       .filter(h => !h.closest('nav, aside, .reader-backlinks'));
-    const first = article.querySelector('h1') || meta;
-    for (const h of [first, ...headings]) {
-      const chapter = h === first;
-      const section = chapter ? '' : h.id;
-      const label = chapter ? chapterLabel : sectionLabel;
+    for (const h of headings) {
       const trigger = button('', 'mdpress-edit-trigger', () => edit(trigger));
-      trigger.dataset.section = section;
-      trigger.dataset.label = label;
-      trigger.dataset.heading = chapter ? meta.dataset.readerTitle : h.textContent.replace(/^#/, '').trim();
-      trigger.setAttribute('aria-label', label + ' · ' + trigger.dataset.heading);
+      trigger.dataset.section = h.id;
+      trigger.dataset.heading = h.textContent.replace(/^#/, '').trim();
+      trigger.setAttribute('aria-label', sectionLabel + ' · ' + trigger.dataset.heading);
       trigger.setAttribute('aria-expanded','false');
-      trigger.title = label + ' (Alt+Shift+E)';
-      if (chapter) trigger.classList.add('mdpress-edit-chapter');
+      trigger.title = sectionLabel + ' (Alt+Shift+E)';
       trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/></svg>';
-      if (first === meta && chapter) meta.after(trigger);
-      else h.append(trigger);
+      h.append(trigger);
     }
   }
   document.addEventListener('editor-preview-reload', event => {
@@ -753,11 +968,15 @@
     const detail = event.detail || {};
     if (detail.type !== 'reload' && detail.type !== 'error') return;
     if (detail.type === 'reload') deferredReload = true;
-    if (current.busy && !current.block) current.eventDuringSave = detail;
+    if (current.busy && !current.block && !current.chapter) current.eventDuringSave = detail;
     else rebuilt(current, detail);
   });
   document.addEventListener('reader-page-change', () => {
     if (current) {
+      if (current.chapter && current.revision && !current.composing && (current.touched || current.writing)) {
+        current.closedText = current.value();
+        flushChapter(current);
+      }
       if (current.passage) {
         if (!current.saved) writePassage(current);
         current.closedText = current.value();
@@ -784,7 +1003,10 @@
       }
       focusAfterReload = null;
     }
-    if (focusAfterReload?.page === page() && document.activeElement === document.body) {
+    if (focusAfterReload?.page === page() && focusAfterReload.reading) {
+      const position = focusAfterReload.reading;
+      requestAnimationFrame(() => { if (!current) restoreReadingPosition(position); });
+    } else if (focusAfterReload?.page === page() && document.activeElement === document.body) {
       const {block, section, index, top} = focusAfterReload;
       const elements = [...article.querySelectorAll(block ? blockSelector : '.mdpress-edit-trigger')];
       const target = block ? elements[Math.min(index, elements.length - 1)]
@@ -814,7 +1036,7 @@
       pending.replacement = erase ? [...previous].slice(0, -1).join('') : previous + replacement;
     } else {
       const selected = selectedPassage();
-      if (!selected || !openPassage(selected.block, null, {text:selected.text, near:selected.near, replacement})) return;
+      if (!selected || !openPassage(selected.block, null, {...selected, replacement})) return;
     }
     event.preventDefault();
     event.stopPropagation();
@@ -827,20 +1049,21 @@
     if (current && event.key === 'Escape' && (current.form?.contains(event.target) ||
         current.host?.contains(event.target) || event.target === document.body)) {
       event.preventDefault();
-      if (!current.busy && !current.cancel?.disabled && !current.passage?.composing()) closeEditor(current);
+      if (current.chapter) finishChapter(current);
+      else if (!current.busy && !current.cancel?.disabled && !current.passage?.composing()) closeEditor(current);
       return;
     }
     if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const shortcut = event.altKey && event.shiftKey && event.code === 'KeyE';
     if (!shortcut) return;
     const selected = selectedPassage();
-    if (selected && openPassage(selected.block, null, {text:selected.text, near:selected.near})) { event.preventDefault(); return; }
+    if (selected && openPassage(selected.block, null, selected)) { event.preventDefault(); return; }
     const blocks = [...article.querySelectorAll(blockSelector)];
     const block = event.target.closest(blockSelector) || blocks.find(b => b.getBoundingClientRect().bottom > innerHeight / 3);
     if (block && openPassage(block)) { event.preventDefault(); return; }
     const buttons = Array.from(article.querySelectorAll('.mdpress-edit-trigger'));
     const target = event.target.closest('h1,h2,h3,h4,h5,h6')?.querySelector('.mdpress-edit-trigger') ||
-      buttons.filter(b => b.getBoundingClientRect().top <= innerHeight / 3).pop() || buttons[0];
+      buttons.filter(b => b.getBoundingClientRect().top <= innerHeight / 3).pop() || buttons[0] || chapterToggle;
     if (target) { event.preventDefault(); edit(target); }
   });
   let positionFrame;

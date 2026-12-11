@@ -26,7 +26,7 @@ mdpress serve [source] [flags]
 | `--port <number>` | `9000` | HTTP server port. If not explicitly set, mdpress starts at `9000` and finds the next available port. |
 | `-o, --output <dir>` | `<project>/_book` | Output directory for the preview site. |
 | `--open` | off | Open the preview in your browser. |
-| `--edit` | off | Click rendered text to edit it in place and save to Markdown. Requires a local book and a loopback address. Incompatible with `--allowed-host`. |
+| `--edit` | off | Edit Markdown in the browser, either inline or in whole-chapter source mode. Requires a local book and a loopback address. Incompatible with `--allowed-host`. |
 | `--allowed-host <name>` | none | Extra host name the preview answers to, such as a tunnel or reverse proxy you control (repeatable). `localhost`, loopback addresses and the `--host` address are always allowed. |
 | `--summary <path>` | auto-detect | Explicit path to a `SUMMARY.md` file. Overrides chapters from `book.yaml` or auto-discovery. |
 | `--branch <name>` | repository default branch | GitHub branch name. Only applies to remote repository inputs. |
@@ -42,7 +42,7 @@ mdpress serve [source] [flags]
 
 ### What Gets Previewed
 
-Run `mdpress serve --edit` in a local book directory and open the printed address. Click rendered text to edit it in place or choose **Edit chapter** for the whole file. Add `--open` to open the browser automatically. For a multilingual book, select one edition with `--subdir`, for example `mdpress serve --subdir en --edit --open`. Press Ctrl+C in the terminal to stop the server.
+Run `mdpress serve --edit` in a local book directory and open the printed address. Click rendered text to edit it in place. To edit the whole chapter, choose the **Markdown source** icon in the upper-right corner. Add `--open` to open the browser automatically. For a multilingual book, select one edition with `--subdir`, for example `mdpress serve --subdir en --edit --open`. Press Ctrl+C in the terminal to stop the server.
 
 ### Auto-Discovery Scope
 

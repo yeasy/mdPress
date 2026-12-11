@@ -174,18 +174,125 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			t.Errorf("passage moved from %.1f to %.1f pixels after saving", point.Top, top)
 		}
 		if mobile {
-			return
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.Click(chromedp.CSS(".mdpress-edit-chapter")),
-			chromedp.Poll[chromedp.Void](`document.querySelector('textarea.mdpress-editor-source')?.value.includes('# Chapter') &&
-				document.querySelector('textarea.mdpress-editor-source')?.value.includes('Please do **keep** this intact.')`),
-		); err != nil {
-			t.Fatalf("open the full chapter source: %v", err)
+			fits, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
+				const icon = document.querySelector('.page-header .mdpress-source-toggle');
+				const bounds = icon?.getBoundingClientRect();
+				return Boolean(bounds && bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth + 1);
+			})()`))
+			if err != nil || !fits {
+				t.Fatalf("source toggle is outside the mobile header: %v", err)
+			}
 		}
 	}
 	t.Run("edit and keep reading", func(t *testing.T) { editPassage(t, false) })
 	t.Run("touch and keep reading", func(t *testing.T) { editPassage(t, true) })
+
+	const sourceToggle = ".page-header .mdpress-source-toggle"
+	const sourceInput = ".mdpress-chapter-source-input"
+	openSource := func(t *testing.T, ctx context.Context, want string) {
+		t.Helper()
+		if err := chromedp.Do(ctx,
+			chromedp.Poll[chromedp.Void](`Boolean(document.querySelector('.page-header .mdpress-source-toggle[aria-label="Markdown source"][aria-pressed="false"]')) &&
+				!document.querySelector('#main-content .mdpress-edit-chapter')`),
+			chromedp.Click(chromedp.CSS(sourceToggle)),
+			chromedp.PollFunction[chromedp.Void](`(want) => {
+				const input = document.querySelector('#main-content.mdpress-source-mode .mdpress-chapter-source .mdpress-chapter-source-input');
+				const preview = document.querySelector('#main-content #passage + p');
+				return input?.value === want && !input.readOnly && document.activeElement === input &&
+					!preview?.getClientRects().length && Boolean(document.querySelector(
+						'.page-header .mdpress-source-toggle[aria-pressed="true"][aria-label="Return to preview"]'
+					));
+			}`, chromedp.WithPollingArgs(want), chromedp.WithPollingTimeout(6*time.Second)),
+		); err != nil {
+			t.Fatalf("open editable chapter Markdown from the header: %v", err)
+		}
+	}
+	moveToEndOfSource := chromedp.Evaluate[chromedp.Void](`(() => {
+		const input = document.querySelector('.mdpress-chapter-source-input');
+		input.setSelectionRange(input.value.length, input.value.length);
+	})()`)
+
+	t.Run("chapter source mode autosaves and restores reading position", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		point, err := locateText(ctx, passage, 6)
+		if err != nil || point.ScrollY < 1000 {
+			t.Fatalf("locate a reading position deep in the chapter: %+v, %v", point, err)
+		}
+		openSource(t, ctx, original)
+		if err := chromedp.Do(ctx, moveToEndOfSource,
+			chromedp.KeyEvent(kb.Enter),
+			chromedp.KeyEvent("First source edit."),
+		); err != nil {
+			t.Fatalf("type in the complete chapter source: %v", err)
+		}
+		firstDraft := original + "\nFirst source edit."
+		waitForSource(t, ctx, firstDraft)
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`
+			document.activeElement?.matches('#main-content.mdpress-source-mode .mdpress-chapter-source-input') &&
+			document.querySelector('.mdpress-source-toggle').getAttribute('aria-pressed') === 'true' &&
+			!document.querySelector('.mdpress-chapter-source-status')?.getClientRects().length &&
+			!document.querySelector('#mdpress-serve-status')?.getClientRects().length
+		`, chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+			t.Fatalf("autosave must leave the source editor active and quiet: %v", err)
+		}
+
+		// Type and select the preview toggle in one task to test an immediate
+		// exit, before the normal pause-based autosave can write the draft.
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+			const input = document.querySelector('.mdpress-chapter-source-input');
+			input.setRangeText(' More source text.', input.value.length, input.value.length, 'end');
+			input.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText'}));
+			document.querySelector('.page-header .mdpress-source-toggle').click();
+		})()`)); err != nil {
+			t.Fatalf("edit again and immediately return to preview: %v", err)
+		}
+		waitForSource(t, ctx, firstDraft+" More source text.")
+		if err := chromedp.Do(ctx, chromedp.PollFunction[chromedp.Void](`(top) => {
+			const paragraph = document.querySelector('#main-content #passage + p');
+			const toggle = document.querySelector('.page-header .mdpress-source-toggle');
+			return !document.querySelector('#main-content.mdpress-source-mode') &&
+				!document.querySelector('.mdpress-chapter-source') &&
+				toggle?.getAttribute('aria-pressed') === 'false' &&
+				toggle.getAttribute('aria-label') === 'Markdown source' &&
+				paragraph && Math.abs(paragraph.getBoundingClientRect().top-top) <= 3 &&
+				[...document.querySelectorAll('#main-content p')].some(p => p.textContent === 'First source edit. More source text.');
+		}`, chromedp.WithPollingArgs(point.Top), chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+			t.Fatalf("return to the same reading position with the latest Markdown rendered: %v", err)
+		}
+	})
+
+	t.Run("chapter source conflict preserves both edits", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		openSource(t, ctx, original)
+		external := strings.Replace(original, before, "An external revision.", 1)
+		writeTestFile(t, source, external)
+		if err := chromedp.Do(ctx, moveToEndOfSource,
+			chromedp.KeyEvent(kb.Enter),
+			chromedp.KeyEvent("An unsaved browser draft."),
+			chromedp.Poll[chromedp.Void](`Boolean(
+				document.querySelector('#main-content.mdpress-source-mode .mdpress-chapter-source .mdpress-editor-conflict')?.getClientRects().length
+			)`, chromedp.WithPollingTimeout(6*time.Second)),
+		); err != nil {
+			t.Fatalf("show the conflicting source changes without switching away: %v", err)
+		}
+		value, err := chromedp.Run(ctx, chromedp.Value(chromedp.CSS(sourceInput)))
+		if err != nil || value != original+"\nAn unsaved browser draft." {
+			t.Fatalf("source editor lost the browser draft: %v", err)
+		}
+		waitForSource(t, ctx, external)
+	})
 
 	t.Run("autosave and move between paragraphs", func(t *testing.T) {
 		writeTestFile(t, source, original)
@@ -263,6 +370,34 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			t.Fatalf("expected the unsaved draft to remain in place, got %q: %v", draft, err)
 		}
 		waitForSource(t, ctx, external)
+	})
+
+	t.Run("replace a selection across paragraphs", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const first = document.querySelector('#main-content #passage + p');
+				const second = first.nextElementSibling;
+				first.scrollIntoView({block:'center', behavior:'instant'});
+				const range = document.createRange();
+				range.setStart(first.lastChild, ' this'.length);
+				range.setEnd(second.firstChild, 'The next'.length);
+				const selection = window.getSelection();
+				selection.removeAllRanges();
+				selection.addRange(range);
+			})()`),
+			chromedp.KeyEvent(" joined"),
+		); err != nil {
+			t.Fatalf("replace a selection spanning two paragraphs with typed text: %v", err)
+		}
+		want := strings.Replace(original, before+"\n\n"+middleText, "Please **keep** this joined paragraph stays put.", 1)
+		waitForSource(t, ctx, want)
 	})
 
 	for _, navigation := range []struct{ name, key, text string }{
@@ -356,7 +491,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(passage))); err != nil {
 			t.Fatalf("click paragraph in ordinary preview: %v", err)
 		}
-		hasEditor, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('[data-mdpress-inline], .mdpress-edit-chapter, .mdpress-inline-edit'))`))
+		hasEditor, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('[data-mdpress-inline], .mdpress-edit-chapter, .mdpress-inline-edit, .mdpress-source-toggle'))`))
 		if err != nil {
 			t.Fatalf("inspect ordinary preview: %v", err)
 		}
