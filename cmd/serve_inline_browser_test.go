@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -401,6 +402,137 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, want)
 	})
 
+	t.Run("compose Chinese over a selection across paragraphs", func(t *testing.T) {
+		const left = "Please **keep this** intact."
+		const right = "The **next paragraph** stays put."
+		draft := strings.Replace(original, before+"\n\n"+middleText, left+"\n\n"+right, 1)
+		writeTestFile(t, source, draft)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+
+		// Start with a real drag in rendered prose, without focusing an editor.
+		endpoints, err := chromedp.Run(ctx, chromedp.Evaluate[[2]textPoint](`(() => {
+			const article = document.querySelector('#main-content');
+			const first = article.querySelector('#passage + p');
+			const second = first.nextElementSibling;
+			first.scrollIntoView({block:'center', behavior:'instant'});
+			for (const name of ['compositionupdate', 'compositionend']) {
+				document.addEventListener(name, e => article.setAttribute('data-test-' + name, e.data), true);
+			}
+			return [[first, 'keep'.length], [second, 'next '.length]].map(([paragraph, offset]) => {
+				const range = document.createRange();
+				range.setStart(paragraph.querySelector('strong').firstChild, offset);
+				range.collapse(true);
+				const rect = range.getBoundingClientRect();
+				return {x: rect.x, y: (rect.top + rect.bottom) / 2, top: paragraph.getBoundingClientRect().top};
+			});
+		})()`))
+		if err != nil {
+			t.Fatalf("locate selection boundaries: %v", err)
+		}
+		leftButton := func(event *input.DispatchMouseEventParams) {
+			event.Button = input.MouseButtonLeft
+			event.Buttons = 1
+			event.Force = 0.5
+		}
+		singleClick := func(event *input.DispatchMouseEventParams) { event.ClickCount = 1 }
+		setComposition := func(value string) chromedp.Action[chromedp.Void] {
+			return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				length := int64(len(value)) // The preedit spellings used here are ASCII.
+				_, err := cdp.Call(ctx, target, input.ImeSetComposition, input.ImeSetCompositionParams{
+					Text: value, SelectionStart: length, SelectionEnd: length,
+				})
+				return err
+			})
+		}
+		waitForPreedit := func(value string) chromedp.Action[chromedp.Void] {
+			return chromedp.PollFunction[chromedp.Void](`(value) =>
+				document.querySelector('#main-content').getAttribute('data-test-compositionupdate') === value &&
+				!document.querySelector('.mdpress-inline-edit, .mdpress-source-mode')`,
+				chromedp.WithPollingArgs(value), chromedp.WithPollingTimeout(3*time.Second))
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseEvent(chromedp.MouseMoved, endpoints[0].X, endpoints[0].Y),
+			chromedp.MouseEvent(chromedp.MousePressed, endpoints[0].X, endpoints[0].Y, leftButton, singleClick),
+			chromedp.MouseEvent(chromedp.MouseMoved,
+				(endpoints[0].X+endpoints[1].X)/2, (endpoints[0].Y+endpoints[1].Y)/2, leftButton),
+			chromedp.MouseEvent(chromedp.MouseMoved, endpoints[1].X, endpoints[1].Y, leftButton),
+			chromedp.Poll[chromedp.Void](`(() => {
+				const selection = getSelection();
+				if (selection.isCollapsed) return false;
+				const range = selection.getRangeAt(0);
+				return range.toString().replace(/\s/g, '') === 'thisintact.Thenext' &&
+					range.startOffset === 'keep'.length && range.endOffset === 'next '.length;
+			})()`, chromedp.WithPollingTimeout(3*time.Second)),
+		); err != nil {
+			selection, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({
+				text:getSelection().toString(), from:getSelection().anchorOffset, to:getSelection().focusOffset
+			})`))
+			t.Fatalf("drag across the intended rendered text: %v (%s)", err, selection)
+		}
+		if err := chromedp.Do(ctx, chromedp.MouseEvent(chromedp.MouseReleased, endpoints[1].X, endpoints[1].Y,
+			chromedp.ButtonLeft, singleClick),
+			chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+		); err != nil {
+			tag, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.activeElement.outerHTML.slice(0, 200)`))
+			t.Fatalf("prepare native composition after the drag: %v (%s)", err, tag)
+		}
+		copied, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => {
+			const clipboardData = new DataTransfer();
+			document.activeElement.dispatchEvent(new ClipboardEvent('copy', {bubbles: true, cancelable: true, clipboardData}));
+			return clipboardData.getData('text/plain').replace(/\s/g, '');
+		})()`))
+		if err != nil || copied != "thisintact.Thenext" {
+			t.Fatalf("copy the selected reading text before composing: %q, %v", copied, err)
+		}
+		if err := chromedp.Do(ctx, setComposition("gai"),
+			waitForPreedit("gai"),
+		); err != nil {
+			t.Fatalf("start native composition immediately after dragging across rendered paragraphs: %v", err)
+		}
+
+		// Give any incorrectly scheduled autosave time to write the preedit.
+		if err := chromedp.Do(ctx, chromedp.Sleep(800*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		waitForSource(t, ctx, draft)
+		stable, err := chromedp.Run(ctx, chromedp.Evaluate[bool](fmt.Sprintf(`(() => {
+			const first = document.querySelector('#main-content #passage + p');
+			const second = first.nextElementSibling;
+			return first.textContent === 'Please keep this intact.' &&
+				second.textContent === 'The next paragraph stays put.' &&
+				Math.abs(first.getBoundingClientRect().top - %f) <= 2 &&
+				Math.abs(second.getBoundingClientRect().top - %f) <= 2;
+		})()`, endpoints[0].Top, endpoints[1].Top)))
+		if err != nil || !stable {
+			t.Fatalf("unconfirmed preedit disturbed the rendered selection: %v", err)
+		}
+
+		if err := chromedp.Do(ctx, setComposition(""),
+			chromedp.Poll[chromedp.Void](`document.querySelector('#main-content').getAttribute('data-test-compositionend') === ''`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.Sleep(800*time.Millisecond),
+		); err != nil {
+			t.Fatalf("cancel native composition: %v", err)
+		}
+		waitForSource(t, ctx, draft)
+		if err := chromedp.Do(ctx, setComposition("gaichengzhongwen"), waitForPreedit("gaichengzhongwen"),
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "改成中文"})
+				return err
+			}),
+		); err != nil {
+			t.Fatalf("confirm Chinese text without reselecting or switching editor modes: %v", err)
+		}
+		want := strings.Replace(draft, left+"\n\n"+right, "Please **keep**改成中文**paragraph** stays put.", 1)
+		waitForSource(t, ctx, want)
+	})
+
 	for _, navigation := range []struct{ name, key, text string }{
 		{"arrow down", kb.ArrowDown, followingText},
 		{"backspace", kb.Backspace, "Please keep this intact."},
@@ -598,7 +730,10 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				event.Button, event.ClickCount = input.MouseButtonLeft, 1
 			}),
 			chromedp.Poll[chromedp.Void](`document.querySelector('.reader-selection-tools')?.hidden === false &&
-				window.getSelection()?.toString().trim() && !document.querySelector('.mdpress-inline-edit')`, chromedp.WithPollingTimeout(6*time.Second)),
+				!document.querySelector('.mdpress-inline-edit')`, chromedp.WithPollingTimeout(6*time.Second)),
+			chromedp.Click(chromedp.CSS(`.reader-selection-tools [data-action="highlight"]`)),
+			chromedp.Poll[chromedp.Void](`document.querySelector('#main-content #passage + p mark.reader-mark')?.textContent.trim() &&
+				!document.querySelector('.mdpress-inline-edit, .mdpress-selection-input')`, chromedp.WithPollingTimeout(6*time.Second)),
 		); err != nil {
 			state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({
 				selected: window.getSelection()?.toString(), toolsHidden: document.querySelector('.reader-selection-tools')?.hidden,

@@ -22,7 +22,12 @@
   let focusAfterReload = null;
   let nextAfterReload = null;
   let deferredReload = false;
-  window.__mdpressEditorActive = () => !!current;
+  let selectionInput = null;
+  let selectionPointer = null;
+  let touchSelection = false;
+  let restoredSelection = null;
+  window.__mdpressEditorActive = () => !!current || !!selectionInput?.composing;
+  window.__mdpressSelectionRange = () => selectionInput?.range;
 
   function element(tag, cls, text) {
     const node = document.createElement(tag);
@@ -756,6 +761,98 @@
     return null;
   }
 
+  function positionSelectionInput() {
+    if (!selectionInput) return;
+    const {field, caret, range} = selectionInput;
+    const caretRect = caret.getBoundingClientRect();
+    const rect = caretRect.height ? caretRect : range.getBoundingClientRect();
+    field.style.left = `${Math.max(0, Math.min(innerWidth - 2, rect.left))}px`;
+    field.style.top = `${Math.max(0, Math.min(innerHeight - 1, rect.top))}px`;
+    field.style.height = `${Math.max(1, rect.height)}px`;
+  }
+
+  function releaseSelectionInput(restore = false) {
+    if (!selectionInput) return;
+    const {field, range, anchor, focus, composing} = selectionInput;
+    selectionInput = null;
+    CSS.highlights.delete('mdpress-selection');
+    field.remove();
+    if (restore && article.contains(anchor.node) && article.contains(focus.node)) {
+      restoredSelection = range;
+      window.getSelection().setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    }
+    if (composing && deferredReload) queueMicrotask(reloadAfterSelection);
+  }
+
+  function reloadAfterSelection() {
+    if (!deferredReload || current || selectionInput?.composing) return;
+    deferredReload = false;
+    window.__mdpressLiveReload?.();
+  }
+
+  function commitSelectionInput(state, replacement) {
+    if (selectionInput !== state) return;
+    const {selected} = state;
+    releaseSelectionInput();
+    openPassage(selected.block, null, {...selected, replacement});
+  }
+
+  // Native IMEs need an editable focus before the first keystroke. Keep
+  // rendering the prose selection until the input method confirms its text.
+  function armSelectionInput() {
+    if (selectionPointer !== null || touchSelection || current || settled || !editablePage() ||
+        !CSS.highlights || !window.Highlight ||
+        (document.activeElement !== selectionInput?.field && document.activeElement?.closest(nonEditable))) return;
+    const native = window.getSelection();
+    if (!native?.rangeCount || native.isCollapsed) return;
+    const range = native.getRangeAt(0).cloneRange();
+    if (restoredSelection && range.compareBoundaryPoints(Range.START_TO_START, restoredSelection) === 0 &&
+        range.compareBoundaryPoints(Range.END_TO_END, restoredSelection) === 0) return;
+    const selected = selectedPassage();
+    if (!selected || !proseParagraph(selected.block)) return;
+    const anchor = {node:native.anchorNode, offset:native.anchorOffset};
+    const focus = {node:native.focusNode, offset:native.focusOffset};
+    const text = native.toString();
+    const caret = range.cloneRange();
+    caret.setStart(focus.node, focus.offset);
+    caret.collapse(true);
+    releaseSelectionInput();
+    const field = element('textarea', 'mdpress-selection-input');
+    field.tabIndex = -1;
+    field.rows = 1;
+    field.spellcheck = false;
+    field.setAttribute('aria-label', passageLabel);
+    const state = selectionInput = {field, range, caret, anchor, focus, selected, text, composing:false};
+    CSS.highlights.set('mdpress-selection', new Highlight(state.range));
+    field.addEventListener('compositionstart', () => { state.composing = true; });
+    field.addEventListener('compositionend', event => {
+      state.composing = false;
+      if (selectionInput !== state) return;
+      if (event.data) commitSelectionInput(state, event.data);
+      else {
+        field.value = '';
+        reloadAfterSelection();
+      }
+    });
+    field.addEventListener('input', event => {
+      if (!state.composing && !event.isComposing && field.value) commitSelectionInput(state, field.value);
+    });
+    field.addEventListener('copy', event => {
+      if (selectionInput !== state || !event.clipboardData) return;
+      const contents = element('div');
+      contents.append(state.range.cloneContents());
+      event.clipboardData.setData('text/plain', state.text);
+      event.clipboardData.setData('text/html', contents.innerHTML);
+      event.preventDefault();
+    });
+    field.addEventListener('blur', () => {
+      if (selectionInput === state) releaseSelectionInput();
+    });
+    document.body.append(field);
+    positionSelectionInput();
+    field.focus({preventScroll:true});
+  }
+
   function positionInlineTools(s) {
     if (s.form.hidden) return;
     const bounds = (s.host || s.block).getBoundingClientRect();
@@ -967,7 +1064,8 @@
 
   article.addEventListener('click', event => {
     if (event.defaultPrevented || event.button !== 0 || event.detail !== 1 || event.metaKey || event.ctrlKey ||
-        event.shiftKey || event.altKey || window.getSelection()?.isCollapsed === false || event.target.closest(nonEditable)) return;
+        event.shiftKey || event.altKey || selectionInput || window.getSelection()?.isCollapsed === false ||
+        event.target.closest(nonEditable)) return;
     const block = event.target.closest(blockSelector);
     const hit = block && hitText(block, event.clientX, event.clientY);
     if (hit) openPassage(block, hit);
@@ -1004,14 +1102,16 @@
     }
   }
   document.addEventListener('editor-preview-reload', event => {
-    if (!current) return;
     const detail = event.detail || {};
     if (detail.type !== 'reload' && detail.type !== 'error') return;
     if (detail.type === 'reload') deferredReload = true;
+    if (!current) return;
     if (current.busy && !current.block && !current.chapter) current.eventDuringSave = detail;
     else rebuilt(current, detail);
   });
   document.addEventListener('reader-page-change', () => {
+    releaseSelectionInput();
+    restoredSelection = null;
     if (current) {
       if (current.chapter && current.revision && !current.composing && (current.touched || current.writing)) {
         current.closedText = current.value();
@@ -1061,13 +1161,35 @@
     }
     focusAfterReload = null;
   });
+  document.addEventListener('selectionchange', armSelectionInput);
+  document.addEventListener('reader-selection-clear', () => releaseSelectionInput());
+  document.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    selectionPointer = event.pointerId;
+    touchSelection = event.pointerType === 'touch';
+    restoredSelection = null;
+    // Some engines confirm the unfinished preedit on blur. A click away
+    // cancels this pending replacement before focus leaves the input.
+    if (!event.target.closest('.reader-selection-tools')) releaseSelectionInput();
+  }, true);
+  document.addEventListener('pointerup', event => {
+    if (event.pointerId !== selectionPointer) return;
+    selectionPointer = null;
+    armSelectionInput();
+  });
+  document.addEventListener('pointercancel', event => {
+    if (event.pointerId === selectionPointer) selectionPointer = null;
+  });
+  document.addEventListener('contextmenu', () => releaseSelectionInput(true), true);
   // Preserve keystrokes sent while the selected passage is opening. Once
   // mounted, CodeMirror handles input and composition normally.
   document.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
-        event.target.closest('input,textarea,select,[contenteditable="true"]') ||
+    if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
+        (event.target !== selectionInput?.field && event.target.closest('input,textarea,select,[contenteditable="true"]')) ||
         document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), #search-overlay.open')) return;
     const erase = event.key === 'Backspace' || event.key === 'Delete';
+    // Let the focused textarea and the platform handle printable input.
+    if (event.target === selectionInput?.field && !erase && event.key !== 'Enter') return;
     const replacement = erase ? '' : event.key === 'Enter' ? '\n' : [...event.key].length === 1 ? event.key : null;
     if (replacement === null) return;
     const pending = current?.selection;
@@ -1075,8 +1197,9 @@
       const previous = pending.replacement ?? '';
       pending.replacement = erase ? [...previous].slice(0, -1).join('') : previous + replacement;
     } else {
-      const selected = selectedPassage();
+      const selected = selectionInput?.selected ?? selectedPassage();
       if (!selected || !openPassage(selected.block, null, {...selected, replacement})) return;
+      releaseSelectionInput();
     }
     event.preventDefault();
     event.stopPropagation();
@@ -1091,7 +1214,7 @@
     event.stopPropagation();
   }, true);
   document.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), #search-overlay.open')) return;
+    if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), #search-overlay.open')) return;
     if (current && (event.metaKey || event.ctrlKey) && (event.key.toLowerCase() === 's' || event.key === 'Enter')) {
       event.preventDefault(); save(current); return;
     }
@@ -1102,11 +1225,27 @@
       else if (!current.busy && !current.cancel?.disabled && !current.passage?.composing()) closeEditor(current);
       return;
     }
-    if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.target === selectionInput?.field) {
+      if (event.key === 'Escape') {
+        releaseSelectionInput(true);
+        event.preventDefault();
+        return;
+      }
+      if (event.key === 'Tab' || /^(?:Arrow|Home|End|Page)/.test(event.key)) {
+        const block = selectionInput.selected.block;
+        releaseSelectionInput();
+        focusBlock(block);
+        return;
+      }
+    } else if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const shortcut = event.altKey && event.shiftKey && event.code === 'KeyE';
     if (!shortcut) return;
-    const selected = selectedPassage();
-    if (selected && openPassage(selected.block, null, selected)) { event.preventDefault(); return; }
+    const selected = selectionInput?.selected ?? selectedPassage();
+    if (selected && openPassage(selected.block, null, selected)) {
+      releaseSelectionInput();
+      event.preventDefault();
+      return;
+    }
     const blocks = [...article.querySelectorAll(blockSelector)];
     const block = event.target.closest(blockSelector) || blocks.find(b => b.getBoundingClientRect().bottom > innerHeight / 3);
     if (block && openPassage(block)) { event.preventDefault(); return; }
@@ -1117,9 +1256,10 @@
   });
   let positionFrame;
   function reposition() {
-    if (positionFrame || !current?.block || !current.form) return;
+    if (positionFrame || (!selectionInput && (!current?.block || !current.form))) return;
     positionFrame = requestAnimationFrame(() => {
       positionFrame = null;
+      positionSelectionInput();
       if (current?.block && current.form) positionInlineTools(current);
     });
   }

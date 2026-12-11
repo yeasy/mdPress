@@ -157,11 +157,15 @@
     function aiChanged() { askButton.hidden = !reader.aiEnabled(); }
     aiChanged(); document.body.append(tools);
     function hide() { tools.hidden = true; selected = null; }
-    function clear() { hide(); window.getSelection()?.removeAllRanges(); }
+    function clear() {
+      hide();
+      document.dispatchEvent(new Event('reader-selection-clear'));
+      window.getSelection()?.removeAllRanges();
+    }
     function capture() {
       const sel = window.getSelection();
-      if (!sel?.rangeCount || sel.isCollapsed) { if (!tools.contains(document.activeElement)) hide(); return; }
-      const range = sel.getRangeAt(0);
+      const range = sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : window.__mdpressSelectionRange?.();
+      if (!range) { if (!tools.contains(document.activeElement)) hide(); return; }
       const element = n => n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
       const start = element(range.startContainer), finish = element(range.endContainer);
       if (start?.closest('[contenteditable="true"]') || finish?.closest('[contenteditable="true"]')) {
@@ -402,6 +406,7 @@
       if (mark && !window.getSelection()?.toString()) { const i = items.get(mark.dataset.readerNote); if (i) detail(i); }
     });
     document.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;
       const p = e.target, sel = window.getSelection();
       if (p.matches?.('p[data-reader-paragraph]') && !e.shiftKey && ['ArrowUp','ArrowDown'].includes(e.key)) {
         const index = paragraphs.indexOf(p), neighbor = paragraphs[index + (e.key === 'ArrowDown' ? 1 : -1)];
