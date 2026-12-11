@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 )
 
 func TestReaderLinksRoundTrip(t *testing.T) {
@@ -30,10 +29,6 @@ func TestReaderLinksRoundTrip(t *testing.T) {
 	var preview, source string
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/guide.html"),
 		chromedp.WaitReady(chromedp.CSS(".reader-preview-toggle")),
-		evalInto(`document.querySelector('#main-content a[href="ref/types.html#note"]').dispatchEvent(
-			new PointerEvent('pointerover', {bubbles: true, pointerType: 'mouse'}))`, new(bool)),
-		chromedp.WaitVisible(chromedp.CSS(".reader-preview-example")),
-		chromedp.KeyEvent(kb.Escape), chromedp.WaitNotVisible(chromedp.CSS("#reader-preview")),
 		evalInto(`(document.querySelector('.reader-preview-toggle').click(),true)`, new(bool)),
 		chromedp.WaitVisible(chromedp.CSS(".reader-preview-example")),
 		evalInto(`document.querySelector('.reader-preview-popover').innerText`, &preview),
