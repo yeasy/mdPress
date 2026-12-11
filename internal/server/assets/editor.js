@@ -674,7 +674,7 @@
     return link && article.contains(link) && editablePage() && link.closest(blockSelector) &&
       !target.closest(nonEditable) && link.textContent.trim() ? link : null;
   }
-  window.__mdpressEditableLink = editableLink;
+  window.__mdpressEditingPassage = link => current?.block?.contains(link);
 
   function excludedFromEdit(target) {
     return target.closest(nonEditable) || (target.closest('a') && !editableLink(target));

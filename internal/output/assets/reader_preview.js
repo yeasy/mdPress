@@ -44,7 +44,7 @@
   }
   async function open(a, button) {
     const u = target(a);
-    if (!u || (!button && window.__mdpressEditableLink?.(a))) return;
+    if (!u || window.__mdpressEditingPassage?.(a)) return;
     close(); const token = generation;
     anchor = a; trigger = button || a.nextElementSibling?.closest('.reader-preview-toggle');
     pinned = !!button;
@@ -150,7 +150,7 @@
   document.addEventListener('pointerover',e=>{
     if (e.pointerType!=='mouse' || pinned) return;
     const a = e.target.closest('a[href]');
-    if (!target(a) || a.contains(e.relatedTarget) || window.__mdpressEditableLink?.(a)) return;
+    if (!target(a) || a.contains(e.relatedTarget) || window.__mdpressEditingPassage?.(a)) return;
     clearTimeout(hoverTimer); clearTimeout(hideTimer); hoverTimer=setTimeout(()=>open(a),1000);
   });
   document.addEventListener('pointerout',e=>{
