@@ -36,6 +36,28 @@ func TestRewriteMarkdownLinksInHTML(t *testing.T) {
 	}
 }
 
+func TestChapterLinkTargetsByFormat(t *testing.T) {
+	const link = `<a href="../setup.md?os=mac#start">Setup</a>`
+	chapters := []renderer.ChapterHTML{{ID: "intro", Content: link}, {ID: "install"}}
+	files := []string{"guide/intro.md", "setup.md"}
+	pages := []string{"guide/index.html", "install/index.html"}
+	for _, tc := range []struct {
+		out  []renderer.ChapterHTML
+		href string
+	}{
+		{rewriteChapterLinks(chapters, files), "#start"},
+		{rewriteChapterLinksForEpub(chapters, files), "install.xhtml#start"},
+		{rewriteChapterLinksForSite(chapters, files, pages), "../install/index.html?os=mac#start"},
+	} {
+		if !strings.Contains(tc.out[0].Content, `href="`+tc.href+`"`) {
+			t.Errorf("expected link to %q, got %s", tc.href, tc.out[0].Content)
+		}
+	}
+	if chapters[0].Content != link {
+		t.Fatal("rewriting one output format changed the input for the others")
+	}
+}
+
 func TestRewriteChapterLinksLenMismatch(t *testing.T) {
 	chapters := []renderer.ChapterHTML{
 		{Title: "Only", ID: "only", Content: `<a href="other.md">Other</a>`},

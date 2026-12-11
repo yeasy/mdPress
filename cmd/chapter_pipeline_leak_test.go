@@ -28,10 +28,8 @@ func (panicOnChapterHandler) Handle(_ context.Context, r slog.Record) error {
 func (h panicOnChapterHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h panicOnChapterHandler) WithGroup(string) slog.Handler      { return h }
 
-// TestParseChaptersParallelDoesNotLeakProducer checks that the job producer
-// exits when every worker has died. It used to block forever on the job
-// channel, so each failed build leaked a goroutine.
-func TestParseChaptersParallelDoesNotLeakProducer(t *testing.T) {
+// All workers panic with chapters still pending. The build must join every goroutine.
+func TestParseChaptersParallelJoinsWorkersAfterPanic(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.BookConfig{}
 	cfg.SetBaseDir(dir)

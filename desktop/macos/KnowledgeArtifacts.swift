@@ -546,11 +546,6 @@ struct KnowledgeArtifactStore: Sendable {
         return map
     }
 
-    func removeSourceArtifacts(sourceID: String) {
-        try? FileManager.default.removeItem(at: sourceCardURL(for: sourceID))
-        try? FileManager.default.removeItem(at: extractedTextURL(for: sourceID))
-    }
-
     // MARK: - Concept & Topic Pages
 
     func conceptPageURL(for slug: String) -> URL {

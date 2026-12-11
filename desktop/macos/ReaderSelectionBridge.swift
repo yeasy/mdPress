@@ -137,7 +137,6 @@ enum ReaderSelectionBridge {
                     window.getSelection()?.removeAllRanges();
                 }
             });
-            window.__mdpressClearSelection = () => window.getSelection()?.removeAllRanges();
         })()
         """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: ReaderPositionBridge.world)
 }

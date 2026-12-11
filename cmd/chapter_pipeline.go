@@ -39,17 +39,14 @@ type chapterPipelineOptions struct {
 
 // parsedChapterData holds the parsed output of a single chapter.
 type parsedChapterData struct {
-	index            int
-	chDef            config.ChapterDef
-	chapterPath      string
-	htmlContent      string
-	headings         []markdown.HeadingInfo
-	diagnostics      []markdown.Diagnostic
-	expandedContent  string
-	unknownVars      []string
-	depth            int
-	flatChapterIndex int
-	err              error
+	index           int
+	chDef           config.ChapterDef
+	htmlContent     string
+	headings        []markdown.HeadingInfo
+	diagnostics     []markdown.Diagnostic
+	expandedContent string
+	unknownVars     []string
+	err             error
 }
 
 // ChapterPipelineResult encapsulates the output of chapter processing.
@@ -101,44 +98,32 @@ const maxConcurrency = 8
 // computeMaxConcurrency determines the number of worker goroutines to use.
 // Returns at least 1 (sequential), at most maxConcurrency.
 func computeMaxConcurrency(requested int) int {
-	if requested < 0 {
-		return 1 // Sequential processing
+	if requested == 0 {
+		requested = runtime.NumCPU()
 	}
-	if requested > 0 {
-		if requested > maxConcurrency {
-			return maxConcurrency
-		}
-		return requested
-	}
-	// Default: use number of CPUs, capped at maxConcurrency
-	numCPU := runtime.NumCPU()
-	if numCPU <= 0 {
-		numCPU = 1
-	}
-	if numCPU > maxConcurrency {
-		numCPU = maxConcurrency
-	}
-	return numCPU
+	return min(max(requested, 1), maxConcurrency)
 }
 
-// parseChaptersParallel parses chapters in parallel using a worker pool.
-// It maintains chapter order by accepting results indexed by their position.
-// If any chapter fails, it returns the first error immediately.
+// parseChaptersParallel lets each worker claim a chapter and write directly
+// into its own result slot. On failure, stop assigning work and join the
+// workers already running. No producer can be stranded if a worker panics.
 func (p *chapterPipeline) parseChaptersParallel(
 	ctx context.Context,
 	flatChapters []flattenedChapter,
 	imageOptions utils.ImageProcessingOptions,
 	maxConcurrency int,
 ) ([]parsedChapterData, error) {
-	maxConcurrency = computeMaxConcurrency(maxConcurrency)
-
 	results := make([]parsedChapterData, len(flatChapters))
-	resultsChan := make(chan *parsedChapterData, maxConcurrency)
-	jobsChan := make(chan *parsedChapterData, maxConcurrency)
-
-	// Shared state
 	var mu sync.Mutex
+	var next int
 	var firstErr error
+	fail := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 
 	// Launch workers. They share one parser: building a goldmark instance
 	// with its extensions is not free, and nothing in it is per-document —
@@ -148,102 +133,43 @@ func (p *chapterPipeline) parseChaptersParallel(
 	// the stack. TestSharedChapterParserIsConcurrencySafe guards this.
 	chapters := newChapterParserWithReaderRanges(p.Config, p.Theme, p.Logger, p.readerEditRanges)
 	var wg sync.WaitGroup
-	for i := 0; i < maxConcurrency; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range min(computeMaxConcurrency(maxConcurrency), len(flatChapters)) {
+		wg.Go(func() {
 			defer func() {
 				if r := recover(); r != nil {
 					slog.Error("chapter parsing worker panicked", slog.Any("panic", r))
-					mu.Lock()
-					if firstErr == nil {
-						if err, ok := r.(error); ok {
-							firstErr = fmt.Errorf("worker panic: %w", err)
-						} else {
-							firstErr = fmt.Errorf("worker panic: %v", r)
-						}
+					if err, ok := r.(error); ok {
+						fail(fmt.Errorf("worker panic: %w", err))
+					} else {
+						fail(fmt.Errorf("worker panic: %v", r))
 					}
-					mu.Unlock()
 				}
 			}()
-			for job := range jobsChan {
-				// Check context cancellation
-				if err := ctx.Err(); err != nil {
-					job.err = err
-					resultsChan <- job
-					continue
-				}
-
-				// Check if an earlier job failed
+			for ctx.Err() == nil {
 				mu.Lock()
-				if firstErr != nil {
+				if firstErr != nil || next == len(flatChapters) {
 					mu.Unlock()
-					job.err = firstErr
-					resultsChan <- job
-					continue
+					return
 				}
+				i := next
+				next++
 				mu.Unlock()
 
+				job := &results[i]
+				job.index = i
+				job.chDef = flatChapters[i].Def
 				p.parseChapterWorker(job, imageOptions, chapters)
 				p.renderPlantUML(ctx, job)
 				p.renderMermaid(ctx, job)
-				resultsChan <- job
+				if job.err != nil {
+					fail(job.err)
+					return
+				}
 			}
-		}()
+		})
 	}
+	wg.Wait()
 
-	// workersDone is closed once every worker has returned, normally or by
-	// panicking.
-	workersDone := make(chan struct{})
-
-	// Send jobs to workers. The send gives up when the workers are gone or the
-	// build is canceled: a bare `jobsChan <- job` blocked forever once every
-	// worker had panicked, leaking the producer goroutine for the life of the
-	// process (a long-running `serve` leaked one per failed rebuild).
-	producerDone := make(chan struct{})
-	go func() {
-		defer close(producerDone)
-		defer close(jobsChan)
-		for i, flatChapter := range flatChapters {
-			chDef := flatChapter.Def
-			job := &parsedChapterData{
-				flatChapterIndex: i,
-				index:            i,
-				chDef:            chDef,
-				chapterPath:      p.Config.ResolvePath(chDef.File),
-				depth:            flatChapter.Depth,
-			}
-			select {
-			case jobsChan <- job:
-			case <-workersDone:
-				return
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-
-	// Collect results
-	go func() {
-		wg.Wait()
-		close(workersDone)
-		close(resultsChan)
-	}()
-
-	for result := range resultsChan {
-		if result.err != nil {
-			mu.Lock()
-			if firstErr == nil {
-				firstErr = result.err
-			}
-			mu.Unlock()
-		}
-		results[result.index] = *result
-	}
-	// workersDone is closed by now, so the producer is on its way out.
-	<-producerDone
-
-	// Check for context cancellation or errors
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -262,9 +188,9 @@ func (p *chapterPipeline) parseChapterWorker(
 	chapters *chapterParser,
 ) {
 	chDef := job.chDef
-	chapterPath := job.chapterPath
+	chapterPath := p.Config.ResolvePath(chDef.File)
 
-	p.Logger.Debug("Processing chapter", slog.Int("index", job.flatChapterIndex+1), slog.String("file", chDef.File))
+	p.Logger.Debug("Processing chapter", slog.Int("index", job.index+1), slog.String("file", chDef.File))
 
 	doc, err := chapters.Load(chapterPath, chDef.File)
 	if err != nil {

@@ -23,12 +23,6 @@ type DocumentMetadata struct {
 	Creator  string
 }
 
-// IsZero reports whether no metadata field is set.
-func (m DocumentMetadata) IsZero() bool {
-	return m.Title == "" && m.Author == "" && m.Subject == "" &&
-		m.Keywords == "" && m.Creator == ""
-}
-
 // buildTime returns the timestamp to stamp into generated documents.
 //
 // SOURCE_DATE_EPOCH (https://reproducible-builds.org/specs/source-date-epoch/)

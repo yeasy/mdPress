@@ -100,11 +100,6 @@ final class ReaderSourceMonitor {
         lastRevision = revision
     }
 
-    func acknowledgeCurrentRevision(for url: URL) {
-        guard source == url.standardizedFileURL else { return }
-        lastRevision = Revision.read(at: url)
-    }
-
     func checkForChanges() {
         pendingCheck?.cancel()
         pendingCheck = nil

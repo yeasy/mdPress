@@ -249,14 +249,6 @@ struct KnowledgeBaseStore: Sendable {
         let text = dir.appendingPathComponent("text", isDirectory: true)
         return FileManager.default.fileExists(atPath: sources.path) || FileManager.default.fileExists(atPath: text.path)
     }
-
-    static func sourcesDirectory(in folder: URL) -> URL {
-        artifactsDirectory(in: folder).appendingPathComponent("sources", isDirectory: true)
-    }
-
-    static func extractedTextDirectory(in folder: URL) -> URL {
-        artifactsDirectory(in: folder).appendingPathComponent("text", isDirectory: true)
-    }
 }
 
 /// Exclusion rules: hidden/build directories, sensitive filenames, size/page caps, and `.mdpressignore`.

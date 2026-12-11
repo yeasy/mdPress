@@ -1,29 +1,23 @@
 package tests
 
 import (
-	"context"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 const realBooksDirEnv = "MDPRESS_REAL_BOOKS_DIR"
 
 func TestRealSample_DockerPracticeHTMLBuild(t *testing.T) {
-	src := requireRealSampleDir(t, "docker_practice")
-	workDir := mirrorSampleTree(t, src)
-	outputBase := filepath.Join(t.TempDir(), "docker.html")
-
-	runMdpressBuild(t, workDir, "html", outputBase)
-
-	outputPath := strings.TrimSuffix(outputBase, filepath.Ext(outputBase)) + ".html"
-	html := readTextFile(t, outputPath)
+	workDir := copyRealBook(t, "docker_practice")
+	output := filepath.Join(t.TempDir(), "docker.html")
+	buildFormatIn(t, workDir, "html", "--output", output, "--no-plugins")
+	html := readTextFile(t, output)
 
 	if !strings.Contains(html, "Docker 简介") {
-		t.Fatalf("output HTML missing expected book title content: %s", outputPath)
+		t.Fatalf("output HTML missing expected book title content: %s", output)
 	}
 
 	for _, disallowed := range []string{
@@ -39,62 +33,37 @@ func TestRealSample_DockerPracticeHTMLBuild(t *testing.T) {
 }
 
 func TestRealSample_LearningPickleballLangsIndependentOutputs(t *testing.T) {
-	src := requireRealSampleDir(t, "learning_pickleball")
-	workDir := mirrorSampleTree(t, src)
-	outputBase := filepath.Join(t.TempDir(), "learning.html")
-
-	runMdpressBuild(t, workDir, "html", outputBase)
-
-	landingPath := filepath.Join(filepath.Dir(outputBase), "learning-index.html")
-	landingHTML := readTextFile(t, landingPath)
-	if !strings.Contains(landingHTML, "Language Variants") {
-		t.Fatalf("multilingual landing page missing expected title: %s", landingPath)
+	workDir := copyRealBook(t, "learning_pickleball")
+	// The book normally publishes both languages together. Exercise the
+	// separate-language layout without changing the author's project.
+	if err := os.WriteFile(filepath.Join(workDir, "LANGS.md"), []byte("* [中文](cn/)\n* [English](en/)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "learning")
+	buildFormatIn(t, workDir, "html", "--output", root+".html", "--no-plugins")
+	landing, err := url.PathUnescape(readTextFile(t, filepath.Join(root, "index.html")))
+	if err != nil || !strings.Contains(landing, "Language Variants") {
+		t.Fatalf("invalid language landing page in %s (URL decoding error: %v)", root, err)
 	}
 
-	htmlFiles := collectHTMLFiles(t, filepath.Dir(outputBase))
-	if len(htmlFiles) < 2 {
-		t.Fatalf("expected separate HTML outputs for multilingual build, found %d file(s): %v", len(htmlFiles), htmlFiles)
-	}
-
-	var zhFile, enFile string
-	var zhHTML, enHTML string
-
-	for _, path := range htmlFiles {
-		content := readTextFile(t, path)
-		if zhFile == "" && strings.Contains(content, "第 1 章 - 背景知识") {
-			zhFile = path
-			zhHTML = content
+	const zh, en = "第 1 章 背景知识", "Chapter 1 Background Knowledge"
+	for _, lang := range []struct{ dir, want, other string }{{"cn", zh, en}, {"en", en, zh}} {
+		files, err := filepath.Glob(filepath.Join(root, lang.dir, "*.html"))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected one %s book, found %v (glob error: %v)", lang.dir, files, err)
 		}
-		if enFile == "" && strings.Contains(content, "Chapter 1 - Background Knowledge") {
-			enFile = path
-			enHTML = content
+		html := readTextFile(t, files[0])
+		if !strings.Contains(html, lang.want) || strings.Contains(html, lang.other) {
+			t.Errorf("%s must contain %q and exclude %q", files[0], lang.want, lang.other)
 		}
-	}
-
-	if zhFile == "" {
-		t.Fatalf("did not find a dedicated Chinese HTML output under %s", workDir)
-	}
-	if enFile == "" {
-		t.Fatalf("did not find a dedicated English HTML output under %s", workDir)
-	}
-	if zhFile == enFile {
-		t.Fatalf("Chinese and English outputs resolved to the same file: %s", zhFile)
-	}
-
-	if strings.Contains(zhHTML, "Chapter 1 - Background Knowledge") {
-		t.Fatalf("Chinese output %s still contains English chapter content", zhFile)
-	}
-	if strings.Contains(enHTML, "第 1 章 - 背景知识") {
-		t.Fatalf("English output %s still contains Chinese chapter content", enFile)
-	}
-	if !strings.Contains(landingHTML, filepath.Base(zhFile)) || !strings.Contains(landingHTML, filepath.Base(enFile)) {
-		t.Fatalf("multilingual landing page does not link to both language outputs: %s", landingPath)
+		if !strings.Contains(landing, `href="`+lang.dir+"/"+filepath.Base(files[0])+`"`) {
+			t.Errorf("landing page does not link to %s", files[0])
+		}
 	}
 }
 
-func requireRealSampleDir(t *testing.T, name string) string {
+func copyRealBook(t *testing.T, name string) string {
 	t.Helper()
-
 	base := os.Getenv(realBooksDirEnv)
 	if base == "" {
 		t.Skipf("skipping real sample regression: set %s to the books directory containing %s", realBooksDirEnv, name)
@@ -111,85 +80,12 @@ func requireRealSampleDir(t *testing.T, name string) string {
 		t.Skipf("skipping real sample regression: sample directory not found: %s", sampleDir)
 	}
 
-	return sampleDir
-}
-
-func mirrorSampleTree(t *testing.T, src string) string {
-	t.Helper()
-
-	dstRoot := t.TempDir()
-	dst := filepath.Join(dstRoot, filepath.Base(src))
-	if err := os.MkdirAll(dst, 0o755); err != nil {
-		t.Fatalf("create temp mirror dir failed: %v", err)
+	// Symlinks to the original chapters would escape the temporary book root.
+	dst := t.TempDir()
+	if err := os.CopyFS(dst, os.DirFS(sampleDir)); err != nil {
+		t.Fatalf("copy %s: %v", name, err)
 	}
-
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		t.Fatalf("read sample dir failed: %v", err)
-	}
-
-	for _, entry := range entries {
-		srcPath := filepath.Join(src, entry.Name())
-		dstPath := filepath.Join(dst, entry.Name())
-		if err := os.Symlink(srcPath, dstPath); err != nil {
-			t.Fatalf("mirror entry %s failed: %v", entry.Name(), err)
-		}
-	}
-
 	return dst
-}
-
-func runMdpressBuild(t *testing.T, sourceDir string, format string, outputPath string) string {
-	t.Helper()
-
-	repoRoot, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatalf("resolve repo root failed: %v", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-
-	args := []string{"run", ".", "build", "--format", format}
-	if outputPath != "" {
-		args = append(args, "--output", outputPath)
-	}
-	args = append(args, sourceDir)
-	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Dir = repoRoot
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("mdpress build failed: %v\noutput:\n%s", err, string(output))
-	}
-
-	return string(output)
-}
-
-func collectHTMLFiles(t *testing.T, root string) []string {
-	t.Helper()
-
-	var files []string
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			base := filepath.Base(path)
-			if base == ".git" || base == "node_modules" || base == "_book" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasSuffix(strings.ToLower(d.Name()), ".html") {
-			files = append(files, path)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("collect HTML files failed: %v", err)
-	}
-
-	return files
 }
 
 func readTextFile(t *testing.T, path string) string {

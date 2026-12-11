@@ -316,16 +316,6 @@ var ErrCompileTimeout = errors.New("typst compile timed out")
 // timeoutConfigKey is the book.yaml setting that bounds typst compilation.
 const timeoutConfigKey = "output.pdf_timeout"
 
-// GenerateFromFile reads a Markdown file and generates a PDF.
-func (g *Generator) GenerateFromFile(ctx context.Context, markdownFilePath string, outputPath string) error {
-	content, err := utils.ReadFile(markdownFilePath)
-	if err != nil {
-		return fmt.Errorf("failed to read markdown file: %w", err)
-	}
-
-	return g.Generate(ctx, string(content), outputPath)
-}
-
 // compileToPDF runs 'typst compile' to convert .typ to PDF.
 func (g *Generator) compileToPDF(ctx context.Context, typFilePath, outputPath string) error {
 	absTypPath, err := filepath.Abs(typFilePath)
