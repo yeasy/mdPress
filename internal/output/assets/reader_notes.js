@@ -162,8 +162,13 @@
       const sel = window.getSelection();
       if (!sel?.rangeCount || sel.isCollapsed) { if (!tools.contains(document.activeElement)) hide(); return; }
       const range = sel.getRangeAt(0);
-      const block = n => (n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement)?.closest('p');
-      const p = block(range.startContainer), end = block(range.endContainer);
+      const element = n => n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
+      const start = element(range.startContainer), finish = element(range.endContainer);
+      if (start?.closest('[contenteditable="true"]') || finish?.closest('[contenteditable="true"]')) {
+        hide();
+        return;
+      }
+      const p = start?.closest('p'), end = finish?.closest('p');
       if (!p || !end || !paragraphs.includes(p) || !paragraphs.includes(end)) { hide(); return; }
       const rect = range.getBoundingClientRect();
       if (!rect.height || rect.bottom < 0 || rect.top > innerHeight) { hide(); return; }

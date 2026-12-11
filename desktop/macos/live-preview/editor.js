@@ -735,7 +735,8 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
   let matched = false;
   if (select || hit) {
     const target = select ?? hit;
-    const range = visibleRange(view, target.text ?? "", target.near ?? 0, !!select, select?.span);
+    const range = select?.whole ? { anchor: 0, head: view.state.doc.length }
+      : visibleRange(view, target.text ?? "", target.near ?? 0, !!select && !select.preserveMarks, select?.span);
     const effects = interaction.of({ focused: true });
     if (range && range.anchor < range.head) {
       matched = true;
@@ -760,6 +761,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),
+    selectAll: () => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }),
     // Whether an arrow key would leave the passage: the caret is at its
     // start or end, or on its first or last line. Up and Down give the
     // caret's distance from the left, to keep it in the next block.

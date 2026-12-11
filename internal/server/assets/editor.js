@@ -12,6 +12,7 @@
   const blockSelector = '[data-mdpress-inline]';
   const nonEditable = 'a, button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-properties, .build-meta, mark.reader-mark';
   const graphemes = new Intl.Segmenter();
+  const words = new Intl.Segmenter(undefined, {granularity:'word'});
   const drafts = new Map();
   const editablePage = () => article.querySelector('[data-reader-chapter][data-mdpress-editable]');
   const page = () => article.querySelector('[data-reader-chapter]')?.dataset.readerChapter;
@@ -745,6 +746,16 @@
     return {marker:`${revision}:${start}:${end - start}`, covered, gaps};
   }
 
+  function wordAt(block, hit) {
+    let near = 0;
+    for (const {segment} of words.segment(block.textContent)) {
+      const length = segment.replace(/\s/g, '').length;
+      if (hit.near < near + length) return {text:segment, near, preserveMarks:true};
+      near += length;
+    }
+    return null;
+  }
+
   function positionInlineTools(s) {
     if (s.form.hidden) return;
     const bounds = (s.host || s.block).getBoundingClientRect();
@@ -925,6 +936,35 @@
     return adjacent ? openPassage(adjacent, null, null, back ? 'end' : 'start') : false;
   }
 
+  article.addEventListener('mousedown', event => {
+    if (!editablePage() || event.defaultPrevented || event.button !== 0 || ![2, 3].includes(event.detail) ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (current?.host?.contains(event.target)) {
+      // CodeMirror selects a word itself. Its triple click selects a line,
+      // whereas the inline editing unit here is the complete paragraph.
+      if (event.detail === 3 && proseParagraph(current.block) && !current.host.inert) {
+        event.preventDefault();
+        event.stopPropagation();
+        current.passage.selectAll();
+      }
+      return;
+    }
+    if (event.target.closest(nonEditable)) return;
+    const block = event.target.closest(blockSelector);
+    if (!proseParagraph(block)) return;
+    const hit = hitText(block, event.clientX, event.clientY);
+    if (!hit) return;
+    const select = event.detail === 3 ? {whole:true} : wordAt(block, hit);
+    if (!select) return;
+    // If the first click is still fetching Markdown, update its pending
+    // selection before the browser can select or focus the rendered text.
+    if (current?.block === block && !current.passage && !current.form) current.selection = select;
+    else if (!openPassage(block, null, select)) return;
+    event.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    if (document.activeElement === block) block.blur();
+  }, true);
+
   article.addEventListener('click', event => {
     if (event.defaultPrevented || event.button !== 0 || event.detail !== 1 || event.metaKey || event.ctrlKey ||
         event.shiftKey || event.altKey || window.getSelection()?.isCollapsed === false || event.target.closest(nonEditable)) return;
@@ -1038,6 +1078,15 @@
       const selected = selectedPassage();
       if (!selected || !openPassage(selected.block, null, {...selected, replacement})) return;
     }
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  document.addEventListener('paste', event => {
+    if (event.defaultPrevented || !current?.selection || current.passage ||
+        event.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    const text = event.clipboardData?.getData('text/plain');
+    if (!text) return;
+    current.selection.replacement = (current.selection.replacement ?? '') + text;
     event.preventDefault();
     event.stopPropagation();
   }, true);
