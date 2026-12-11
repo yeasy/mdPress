@@ -7,12 +7,12 @@ import (
 )
 
 // liveReloadJS is the browser client: it connects to /__mdpress_ws, reloads
-// or hot-swaps CSS on rebuild, and draws the status bar and dev panel.
+// or hot-swaps CSS on rebuild, and draws the build error and Dev panel.
 //
 //go:embed assets/livereload.js
 var liveReloadJS string
 
-// liveReloadCSS styles the status bar and dev panel the client draws.
+// liveReloadCSS styles the build error and Dev panel the client draws.
 //
 //go:embed assets/livereload.css
 var liveReloadCSS string

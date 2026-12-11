@@ -82,6 +82,7 @@ enum ReaderPositionBridge {
             let editBlocks = "p, li, pre, blockquote, th, td, dt, dd, figcaption, h1, h2, h3, h4, h5, h6";
             let editDelay = 0;
             let pendingEdit;
+            let manuscriptLinkHint;
             const readingInset = () => (document.querySelector(".page-header")?.offsetHeight ?? 0) + 12;
             const maxScroll = () => document.scrollingElement.scrollHeight - window.innerHeight;
 
@@ -161,9 +162,42 @@ enum ReaderPositionBridge {
             }
 
             const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta";
-            // Words of a link can be selected and replaced like any others;
-            // only a click on a link follows it rather than editing.
             const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .reader-backlinks, .page-properties, .build-meta";
+            const renderedLink = "a[href]:not(.header-anchor, .footnote-ref, .footnote-backref, [download])";
+
+            function manuscriptLink(target) {
+                if (!manuscriptLinkHint || target.closest?.(notSelectable + ", aside")) return null;
+                const link = target.closest?.(renderedLink);
+                return link?.closest("#main-content [data-mdpress-inline]") && link.textContent.trim() ? link : null;
+            }
+
+            function followLink(href) {
+                // Use the reader's main frame and its normal navigation and draft handling.
+                const link = document.createElement("a");
+                link.href = href;
+                link.target = "_self";
+                link.click();
+            }
+
+            function handleLinkClick(event) {
+                if (!manuscriptLinkHint || !event.isTrusted || event.defaultPrevented || event.button !== 0 ||
+                    event.detail === 0 || event.altKey || event.ctrlKey || event.shiftKey) return;
+                const link = manuscriptLink(event.target);
+                if (link) {
+                    if (!event.metaKey) editAtClick(event, link);
+                    else if (event.detail === 1) followLink(link.href);
+                    event.preventDefault();
+                } else if (event.metaKey && event.detail === 1) {
+                    const active = event.target.closest?.(".mdpress-inline-edit [contenteditable='true'] [data-link-target]");
+                    const position = active && capture();
+                    if (position) {
+                        event.preventDefault();
+                        window.webkit.messageHandlers.mdpressReadingPosition.postMessage({
+                            ...position, inlineLink: active.dataset.linkTarget
+                        });
+                    }
+                }
+            }
 
             // The passage around a point in the text, for the editor to find
             // in the Markdown source.
@@ -214,19 +248,19 @@ enum ReaderPositionBridge {
                 return { edit: { source, heading: headingBefore(article, block), text: "mermaid", before: "", after: "", offset: 0 }, position };
             }
 
-            function openEdit(block, node, request, offset) {
-                if (window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position)) return;
+            function openEdit(block, node, request, offset, hit = null) {
+                if (window.__mdpressInlineChoose?.(block, node, request.edit, offset, request.position, null, null, hit)) return;
                 window.webkit.messageHandlers.mdpressReadingPosition.postMessage({
                     ...request.position, edit: request.edit
                 });
             }
 
-            function editAtClick(event) {
+            function editAtClick(event, link = null) {
                 if (!editDelay || !event.isTrusted || event.defaultPrevented || event.button !== 0 || event.detail !== 1 ||
                     event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
                     window.getSelection()?.isCollapsed === false) return;
                 const target = event.target;
-                if (target.closest?.(notEditable)) return;
+                if (!link && target.closest?.(notEditable)) return;
                 const diagram = target.closest?.(".mermaid-diagram, .mermaid");
                 if (diagram) {
                     const request = editDiagram(diagram);
@@ -247,20 +281,27 @@ enum ReaderPositionBridge {
                 const segments = graphemes.segment(node.data);
                 // Probe inside a surrogate pair rather than at its boundary in WebKit.
                 const next = node.data.codePointAt(offset) > 0xffff ? offset + 1 : offset;
-                if (![offset - 1, next].some(index => {
-                    const glyph = segments.containing(index);
+                const glyph = [offset - 1, next].map(index => segments.containing(index)).find(glyph => {
                     if (!glyph?.segment.trim()) return false;
                     textRange.setStart(node, glyph.index);
                     textRange.setEnd(node, glyph.index + glyph.segment.length);
                     return Array.from(textRange.getClientRects()).some(rect =>
                         rect.width > 0 && event.clientX >= rect.left && event.clientX <= rect.right &&
                         event.clientY >= rect.top && event.clientY <= rect.bottom);
-                })) return;
+                });
+                if (!glyph) return;
                 const request = editAt(block, node, offset);
                 if (!request) return;
+                let hit = null;
+                if (link) {
+                    textRange.selectNodeContents(link.closest("[data-mdpress-inline]"));
+                    textRange.setEnd(node, glyph.index);
+                    hit = { text: glyph.segment, near: textRange.toString().replace(/\s/g, "").length,
+                            after: offset >= glyph.index + glyph.segment.length };
+                }
                 // Recheck selection after the browser processes the click.
                 pendingEdit = setTimeout(() => {
-                    if (window.getSelection()?.isCollapsed !== false) openEdit(block, node, request, offset);
+                    if (window.getSelection()?.isCollapsed !== false) openEdit(block, node, request, offset, hit);
                 }, editDelay);
             }
 
@@ -500,11 +541,15 @@ enum ReaderPositionBridge {
             window.__mdpressCapturePosition = capture;
             window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0, inline = null) => {
                 window.__mdpressConfigureInline?.(inline);
+                manuscriptLinkHint = inline?.linkHint;
                 if (saved) restore(saved);
                 if (hit) revealSearch(hit);
                 session = id;
                 editDelay = clickDelay;
                 return report();
+            };
+            window.__mdpressFollowInlineLink = (id, href) => {
+                if (session === id) followLink(href);
             };
             window.__mdpressJumpPosition = (id, saved) => {
                 if (session !== id) return false;
@@ -521,7 +566,12 @@ enum ReaderPositionBridge {
             document.addEventListener("mousedown", event => {
                 if (event.isTrusted) clearTimeout(pendingEdit);
             }, true);
-            document.addEventListener("click", editAtClick);
+            document.addEventListener("click", handleLinkClick, true);
+            document.addEventListener("click", event => editAtClick(event));
+            document.addEventListener("mouseover", event => {
+                const link = manuscriptLink(event.target);
+                if (link && !link.title) link.title = manuscriptLinkHint;
+            });
             window.addEventListener("keydown", typeOverSelection, true);
             window.addEventListener("pagehide", report);
             document.addEventListener("reader-page-change", scheduleReport);

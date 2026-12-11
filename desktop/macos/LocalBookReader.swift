@@ -195,6 +195,8 @@ struct LocalBookReader: NSViewRepresentable {
     private let onProjectLink: ((String, String?) -> Void)?
     private let onEdit: ((ReaderEditTarget) -> Void)?
     private let inlineEdits: ReaderInlineEditSession?
+    private let chapterForLink: ((String, String) -> String?)?
+    private let openExternalLink: (URL) -> Void
     private let offersSampleCopy: Bool
     private let onPositionChange: (ReadingPosition) -> Void
     @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
@@ -207,6 +209,8 @@ struct LocalBookReader: NSViewRepresentable {
          onProjectLink: ((String, String?) -> Void)? = nil,
          onEdit: ((ReaderEditTarget) -> Void)? = nil,
          inlineEdits: ReaderInlineEditSession? = nil,
+         chapterForLink: ((String, String) -> String?)? = nil,
+         openExternalLink: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          offersSampleCopy: Bool = false,
          onPositionChange: @escaping (ReadingPosition) -> Void = { _ in }) {
         self.directory = directory
@@ -217,6 +221,8 @@ struct LocalBookReader: NSViewRepresentable {
         self.onProjectLink = onProjectLink
         self.onEdit = onEdit
         self.inlineEdits = inlineEdits
+        self.chapterForLink = chapterForLink
+        self.openExternalLink = openExternalLink
         self.offersSampleCopy = offersSampleCopy
         self.onPositionChange = onPositionChange
     }
@@ -288,6 +294,8 @@ struct LocalBookReader: NSViewRepresentable {
         private let onProjectLink: ((String, String?) -> Void)?
         private let onEdit: ((ReaderEditTarget) -> Void)?
         private let inlineEdits: ReaderInlineEditSession?
+        private let chapterForLink: ((String, String) -> String?)?
+        private let openExternalLink: (URL) -> Void
         private let offersSampleCopy: Bool
         private let onPositionChange: (ReadingPosition) -> Void
         private var destination: Destination?
@@ -319,6 +327,8 @@ struct LocalBookReader: NSViewRepresentable {
             onProjectLink = reader.onProjectLink
             onEdit = reader.onEdit
             inlineEdits = reader.inlineEdits
+            chapterForLink = reader.chapterForLink
+            openExternalLink = reader.openExternalLink
             offersSampleCopy = reader.offersSampleCopy
             onPositionChange = reader.onPositionChange
         }
@@ -596,7 +606,7 @@ struct LocalBookReader: NSViewRepresentable {
             } else {
                 decisionHandler(.cancel)
                 if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(target.scheme ?? "") {
-                    NSWorkspace.shared.open(target)
+                    openExternalLink(target)
                 }
             }
         }
@@ -639,12 +649,34 @@ struct LocalBookReader: NSViewRepresentable {
             } else if let data = body["inlineEvent"] as? [String: Any] {
                 guard !view.isLoading else { return }
                 handleInline(data)
+            } else if let target = body["inlineLink"] as? String {
+                guard !view.isLoading else { return }
+                followInlineLink(target, in: view)
             } else if let data = body["edit"] as? [String: Any] {
                 guard !view.isLoading, let target = ReaderEditTarget(data) else { return }
                 onEdit?(target)
             } else {
                 onPositionChange(position)
             }
+        }
+
+        private func followInlineLink(_ target: String, in view: WKWebView) {
+            guard let source = inlineEdits?.activeSource, let session = positionSession,
+                  let link = URLComponents(string: target), !target.isEmpty, link.host == nil || link.scheme != nil else { return }
+            let href: URL?
+            if link.scheme != nil {
+                href = link.url
+            } else {
+                let page = link.path.isEmpty ? view.url : chapterForLink?(link.path, source).flatMap(chapterURL)
+                guard let page, var address = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return }
+                address.percentEncodedQuery = link.percentEncodedQuery
+                address.percentEncodedFragment = link.percentEncodedFragment
+                href = address.url
+            }
+            guard let href, contains(href) || ["http", "https", "mailto"].contains(href.scheme ?? "") else { return }
+            view.callAsyncJavaScript("window.__mdpressFollowInlineLink?.(session, href)",
+                                     arguments: ["session": session, "href": href.absoluteString], in: nil,
+                                     in: ReaderPositionBridge.world, completionHandler: nil)
         }
 
         func setInlineAutosave(_ enabled: Bool) {
