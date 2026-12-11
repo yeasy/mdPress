@@ -499,13 +499,9 @@ chapter.md (原始 Markdown)
 
 ### 4.3 并行章节处理
 
-章节解析（`chapterPipeline`）使用 worker pool 并发处理多个章节：
+`parseChaptersParallel()` 默认按 CPU 核心数分配工作协程，最多 8 个，也不会超过章节数。将 `MaxConcurrency` 设为负数可改为顺序解析。
 
-- `computeMaxConcurrency()` 确定 worker 数量：默认使用 `runtime.NumCPU()`（上限为 8），或遵循配置中的明确 `MaxConcurrency` 设置。
-- `parseChaptersParallel()` 通过 job 和 result 通道将章节分配给 worker 处理。
-- 每个 worker 运行自己的 `markdown.Parser` 实例（Goldmark 的状态非线程安全）。
-- 结果按顺序收集，确保章节序列保持一致，用于目录和组装。
-- 第一个错误会停止所有 worker；panic 会被捕获并转换为错误返回。
+工作协程共享解析器，各章的解析状态彼此独立。每个协程在锁内领取下一个章节序号，直接将结果写入对应位置，保留目录和正文的原始顺序。首次报错或捕获 panic 后，协程停止领取新章节。等正在执行的任务结束后，如果构建已取消，优先返回取消错误。
 
 ### 4.4 增量构建
 

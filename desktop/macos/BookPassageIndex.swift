@@ -210,10 +210,6 @@ struct BookPassageIndex: Sendable {
         Match(passage: passage, quote: Self.quote(in: passage.text, for: []))
     }
 
-    func title(ofChapter chapter: String) -> String? {
-        passages.first { $0.chapter == chapter }?.chapterTitle
-    }
-
     // MARK: - Passages
 
     private struct Entry: Decodable {

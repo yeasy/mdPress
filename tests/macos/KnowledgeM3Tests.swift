@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 @main
 struct KnowledgeM3Tests {
@@ -75,13 +76,43 @@ struct KnowledgeM3Tests {
         try store.upsert(entityID: "card-ai-2", kind: .card, model: "bge-m3", contentHash: "h2", vector: [0.98, 0.15, 0, 0])
         try store.upsert(entityID: "card-db", kind: .card, model: "bge-m3", contentHash: "h3", vector: [0, 0, 1, 0])
 
-        let hits = try store.search(queryVector: [0.99, 0.05, 0, 0], kind: .card, model: "bge-m3", limit: 5)
+        func matchingCards() throws -> [KnowledgeVectorStore.SearchHit] {
+            try store.search(queryVector: [0.99, 0.05, 0, 0], kind: .card, model: "bge-m3", limit: 5)
+        }
+        let hits = try matchingCards()
         precondition(hits.count == 2 && hits[0].entityID == "card-ai" && hits[1].entityID == "card-ai-2",
                      "Unexpected vector hits: \(hits)")
 
         let nearDups = try store.nearDuplicatePairs(kind: .card, model: "bge-m3", threshold: 0.90)
         precondition(nearDups.count == 1 && nearDups[0].firstID == "card-ai" && nearDups[0].secondID == "card-ai-2",
                      "Expected near-duplicate vector pair: \(nearDups)")
+
+        // Fail the last deletion regardless of row order, after the search cache is warm.
+        var db: OpaquePointer?
+        precondition(sqlite3_open(store.databaseURL.path, &db) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let trigger = """
+            CREATE TRIGGER fail_last BEFORE DELETE ON embeddings
+            WHEN (SELECT count(*) FROM embeddings) = 1
+            BEGIN SELECT RAISE(ABORT, 'forced prune failure'); END;
+            """
+        precondition(sqlite3_exec(db, trigger, nil, nil, nil) == SQLITE_OK)
+        do {
+            try store.prune(kind: .card, keeping: [])
+            preconditionFailure("Expected the last deletion to fail")
+        } catch KnowledgeVectorStore.Issue.sqlFailed(let message) {
+            precondition(message.contains("forced prune failure"))
+        }
+        for (id, hash) in [("card-ai", "h1"), ("card-ai-2", "h2"), ("card-db", "h3")] {
+            let stored = try store.existingHash(entityID: id, kind: .card, model: "bge-m3")
+            precondition(stored == hash, "Failed prune must roll back all deletions")
+        }
+        let afterFailure = try matchingCards()
+        precondition(afterFailure == hits, "Failed prune must preserve search results")
+        precondition(sqlite3_exec(db, "DROP TRIGGER fail_last", nil, nil, nil) == SQLITE_OK)
+        try store.prune(kind: .card, keeping: ["card-ai"])
+        let afterRetry = try matchingCards()
+        precondition(afterRetry == [hits[0]], "Successful prune must invalidate cached search results")
 
         // RRF hybrid fusion boosts items ranked by both BM25 and vector search; gracefully passes BM25 when vectors empty.
         let fused = KnowledgeHybridFusion.fuse(bm25IDs: ["card-db", "card-ai-2"], vectorIDs: ["card-ai", "card-ai-2"], limit: 3)
