@@ -505,13 +505,9 @@ chapter.md (raw Markdown)
 
 ### 4.3 Parallel Chapter Processing
 
-Chapter parsing (`chapterPipeline`) uses worker pools to process chapters concurrently:
+`parseChaptersParallel()` starts at most eight workers, bounded by the chapter count. By default it uses the CPU count. A negative `MaxConcurrency` selects sequential parsing.
 
-- `computeMaxConcurrency()` determines worker count: uses `runtime.NumCPU()` (capped at 8) by default, or respects explicit `MaxConcurrency` config.
-- `parseChaptersParallel()` distributes chapters to workers via job and result channels.
-- Each worker runs its own `markdown.Parser` instance (goldmark state is not thread-safe).
-- Results are collected in order, maintaining chapter sequence for TOC and assembly.
-- First error halts all workers; panics are recovered and returned as errors.
+Workers share a parser but keep per-document state separate. Each worker claims the next index under a lock and writes directly to that slot, preserving chapter order for the table of contents and assembly. After the first error or recovered panic, workers stop claiming chapters. The pipeline waits for active workers and returns a cancellation error first if the context was canceled.
 
 ### 4.4 Incremental Builds
 

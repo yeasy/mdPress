@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -401,32 +402,20 @@ func onlySiteFormat(formats []string) bool {
 }
 
 func rewriteChapterLinks(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	if len(chapters) == 0 || len(chapters) != len(chapterFiles) {
-		return chapters
-	}
-
-	targets := make(map[string]linkrewrite.Target, len(chapters))
-	for i, ch := range chapters {
-		if chapterFiles[i] == "" || ch.ID == "" {
-			continue
-		}
-		targets[linkrewrite.NormalizePath(chapterFiles[i])] = linkrewrite.Target{ChapterID: ch.ID}
-	}
-
-	rewritten := make([]renderer.ChapterHTML, len(chapters))
-	for i, ch := range chapters {
-		rewritten[i] = ch
-		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, linkrewrite.ModeSingle)
-	}
-
-	return rewritten
+	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeSingle)
 }
 
 // rewriteChapterLinksForEpub points cross-chapter Markdown links at the flat
 // <chapterID>.xhtml documents that make up an ePub, mirroring what the single
 // page and site paths already do for their own layouts.
 func rewriteChapterLinksForEpub(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	if len(chapters) == 0 || len(chapters) != len(chapterFiles) {
+	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeEpub)
+}
+
+// Each format uses the same chapter index. Only the site also needs a page
+// filename per chapter to resolve relative links between nested pages.
+func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, pages []string, mode linkrewrite.Mode) []renderer.ChapterHTML {
+	if len(chapters) == 0 || len(chapters) != len(chapterFiles) || (mode == linkrewrite.ModeSite && len(chapters) != len(pages)) {
 		return chapters
 	}
 
@@ -435,15 +424,17 @@ func rewriteChapterLinksForEpub(chapters []renderer.ChapterHTML, chapterFiles []
 		if chapterFiles[i] == "" || ch.ID == "" {
 			continue
 		}
-		targets[linkrewrite.NormalizePath(chapterFiles[i])] = linkrewrite.Target{ChapterID: ch.ID}
+		target := linkrewrite.Target{ChapterID: ch.ID}
+		if mode == linkrewrite.ModeSite {
+			target.PageFilename = pages[i]
+		}
+		targets[linkrewrite.NormalizePath(chapterFiles[i])] = target
 	}
 
-	rewritten := make([]renderer.ChapterHTML, len(chapters))
+	rewritten := slices.Clone(chapters)
 	for i, ch := range chapters {
-		rewritten[i] = ch
-		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, linkrewrite.ModeEpub)
+		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, mode)
 	}
-
 	return rewritten
 }
 

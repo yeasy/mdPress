@@ -83,12 +83,6 @@ final class ReaderActions: ObservableObject {
         selectionState.request = action
     }
 
-    func clearTextSelection() {
-        selectionChanged(nil)
-        webView?.callAsyncJavaScript("window.__mdpressClearSelection?.()", arguments: [:], in: nil,
-                                     in: ReaderPositionBridge.world, completionHandler: nil)
-    }
-
     /// Shows the system dictionary panel for the selection, as Force Click does.
     func lookUp(_ selection: ReaderTextSelection) {
         guard let webView else { return }
@@ -228,11 +222,12 @@ struct LocalBookReader: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Navigation {
-        Navigation(directory: directory, appearance: appearance, accent: accent,
-                   actions: actions, searchRequest: searchRequest, notes: notes,
-                   onProjectLink: onProjectLink, onEdit: onEdit, inlineEdits: inlineEdits,
-                   offersSampleCopy: offersSampleCopy, onPositionChange: onPositionChange)
+        Navigation(self)
     }
+
+    private static let messageNames = [
+        ReaderDiagnosticsBridge.messageName, ReaderPositionBridge.messageName, ReaderSelectionBridge.messageName
+    ]
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -251,12 +246,9 @@ struct LocalBookReader: NSViewRepresentable {
         if notes != nil { configuration.userContentController.addUserScript(ReaderNoteBridge.script) }
         configuration.userContentController.addUserScript(ReaderSelectionBridge.script)
         configuration.userContentController.addUserScript(ReaderDiagnosticsBridge.script)
-        configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
-                                                name: ReaderDiagnosticsBridge.messageName)
-        configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
-                                                name: ReaderPositionBridge.messageName)
-        configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world,
-                                                name: ReaderSelectionBridge.messageName)
+        for name in Self.messageNames {
+            configuration.userContentController.add(context.coordinator, contentWorld: ReaderPositionBridge.world, name: name)
+        }
         let view = FileDropWebView(frame: .zero, configuration: configuration)
         actions.webView = view
         actions.navigation = context.coordinator
@@ -271,9 +263,9 @@ struct LocalBookReader: NSViewRepresentable {
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Navigation) {
         let controller = view.configuration.userContentController
-        controller.removeScriptMessageHandler(forName: ReaderPositionBridge.messageName, contentWorld: ReaderPositionBridge.world)
-        controller.removeScriptMessageHandler(forName: ReaderSelectionBridge.messageName, contentWorld: ReaderPositionBridge.world)
-        controller.removeScriptMessageHandler(forName: ReaderDiagnosticsBridge.messageName, contentWorld: ReaderPositionBridge.world)
+        for name in messageNames {
+            controller.removeScriptMessageHandler(forName: name, contentWorld: ReaderPositionBridge.world)
+        }
         controller.removeScriptMessageHandler(forName: "mdpressSearchIndex", contentWorld: .page)
         coordinator.detach(from: view)
         coordinator.stopRevealing()
@@ -317,24 +309,18 @@ struct LocalBookReader: NSViewRepresentable {
             let completion: ((Bool) -> Void)?
         }
 
-        init(directory: URL, appearance: ReaderAppearance, accent: ReaderAccent,
-             actions: ReaderActions, searchRequest: FolderSearchRequest?, notes: [ReaderNote]?,
-             onProjectLink: ((String, String?) -> Void)?,
-             onEdit: ((ReaderEditTarget) -> Void)?,
-             inlineEdits: ReaderInlineEditSession?,
-             offersSampleCopy: Bool,
-             onPositionChange: @escaping (ReadingPosition) -> Void) {
-            self.directory = directory.resolvingSymlinksInPath()
-            self.appearance = appearance
-            self.accent = accent
-            self.actions = actions
-            self.searchRequest = searchRequest
-            self.notes = notes
-            self.onProjectLink = onProjectLink
-            self.onEdit = onEdit
-            self.inlineEdits = inlineEdits
-            self.offersSampleCopy = offersSampleCopy
-            self.onPositionChange = onPositionChange
+        init(_ reader: LocalBookReader) {
+            directory = reader.directory.resolvingSymlinksInPath()
+            appearance = reader.appearance
+            accent = reader.accent
+            actions = reader.actions
+            searchRequest = reader.searchRequest
+            notes = reader.notes
+            onProjectLink = reader.onProjectLink
+            onEdit = reader.onEdit
+            inlineEdits = reader.inlineEdits
+            offersSampleCopy = reader.offersSampleCopy
+            onPositionChange = reader.onPositionChange
         }
 
         func revealWhenReady(_ view: WKWebView) {

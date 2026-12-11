@@ -78,7 +78,7 @@ final class ReaderInlineEditSession {
     }
 
     let root: URL
-    private var snapshot: FolderProjectSnapshot
+    private let snapshot: FolderProjectSnapshot
     private let recovery: MarkdownDraftRecovery
     private let didSave: (String, ReaderSourceMonitor.Revision?) -> Void
     private let didDetectDiskChange: (String) -> Void
@@ -108,10 +108,6 @@ final class ReaderInlineEditSession {
     var token: String? { active?.request.token }
     var activeSource: String? { active?.request.source }
     var hasPending: Bool { active?.draft.isDirty == true }
-
-    func updateSnapshot(_ snapshot: FolderProjectSnapshot) {
-        if snapshot.root == self.snapshot.root { self.snapshot = snapshot }
-    }
 
     func setAutosave(_ value: Bool) { autosaveEnabled = value }
 

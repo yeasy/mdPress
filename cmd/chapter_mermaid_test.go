@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -94,7 +95,7 @@ func mermaidIssuesOf(issues []projectIssue) []projectIssue {
 
 func TestPipelineRendersMermaid(t *testing.T) {
 	calls := installFakeMermaid(t, nil)
-	tag := "render"
+	tag := rand.Text() // Keep repeated runs independent of the process-wide cache.
 	result, err := mermaidBook(t, tag, "sequenceDiagram\n  X"+tag+"->>Y: a < b").Process(context.Background())
 	if err != nil {
 		t.Fatal(err)
