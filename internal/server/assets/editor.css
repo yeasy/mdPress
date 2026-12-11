@@ -100,6 +100,14 @@
   .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
 }
 
+::highlight(mdpress-selection) {
+  background-color: Highlight; color: HighlightText;
+}
+.mdpress-selection-input {
+  position: fixed; inline-size: 2px; margin: 0; padding: 0; border: 0;
+  opacity: 0; pointer-events: none; resize: none; overflow: hidden;
+}
+
 .mdpress-inline-edit { display: block; min-width: 0; }
 .mdpress-inline-edit :is(.cm-editor, .cm-scroller, .cm-content) {
   margin: 0; padding: 0; border: 0; outline: none;
