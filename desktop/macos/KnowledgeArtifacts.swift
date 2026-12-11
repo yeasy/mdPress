@@ -519,18 +519,20 @@ struct KnowledgeArtifactStore: Sendable {
         return Self.parseSourceCard(raw)
     }
 
-    func loadAllSourceCards() -> [KnowledgeSourceCard] {
-        cleanupConflictCopies(in: sourcesDirectory)
+    private func loadMarkdownFiles<T>(in directory: URL, parse: (String) -> T?) -> [T] {
+        cleanupConflictCopies(in: directory)
         let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: sourcesDirectory, includingPropertiesForKeys: nil) else {
-            return []
-        }
+        guard let urls = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
         return urls
             .filter { $0.pathExtension == "md" && !Self.isConflictCopyName($0.lastPathComponent) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
             .compactMap { url in
-                (try? String(contentsOf: url, encoding: .utf8)).flatMap(Self.parseSourceCard)
+                (try? String(contentsOf: url, encoding: .utf8)).flatMap(parse)
             }
+    }
+
+    func loadAllSourceCards() -> [KnowledgeSourceCard] {
+        loadMarkdownFiles(in: sourcesDirectory, parse: Self.parseSourceCard)
     }
 
     /// Scans existing source cards' frontmatter `paths` so a second Mac adopts existing stable `source_id`s.
@@ -562,17 +564,7 @@ struct KnowledgeArtifactStore: Sendable {
     }
 
     func loadAllConceptPages() -> [KnowledgeConceptPage] {
-        cleanupConflictCopies(in: conceptsDirectory)
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: conceptsDirectory, includingPropertiesForKeys: nil) else {
-            return []
-        }
-        return urls
-            .filter { $0.pathExtension == "md" && !Self.isConflictCopyName($0.lastPathComponent) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .compactMap { url in
-                (try? String(contentsOf: url, encoding: .utf8)).flatMap(Self.parseConceptPage)
-            }
+        loadMarkdownFiles(in: conceptsDirectory, parse: Self.parseConceptPage)
     }
 
     func pruneConceptPages(keeping validSlugs: Set<String>) {
@@ -609,17 +601,7 @@ struct KnowledgeArtifactStore: Sendable {
     }
 
     func loadAllTopicPages() -> [KnowledgeTopicPage] {
-        cleanupConflictCopies(in: topicsDirectory)
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: topicsDirectory, includingPropertiesForKeys: nil) else {
-            return []
-        }
-        return urls
-            .filter { $0.pathExtension == "md" && !Self.isConflictCopyName($0.lastPathComponent) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .compactMap { url in
-                (try? String(contentsOf: url, encoding: .utf8)).flatMap(Self.parseTopicPage)
-            }
+        loadMarkdownFiles(in: topicsDirectory, parse: Self.parseTopicPage)
     }
 
     func pruneTopicPages(keeping validTopicIDs: Set<String>) {

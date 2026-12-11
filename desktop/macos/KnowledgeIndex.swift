@@ -272,38 +272,6 @@ final class KnowledgeIndex: @unchecked Sendable {
         }
     }
 
-    func source(atPath path: String) throws -> SourceSummary? {
-        try readerQueue.sync {
-            guard let db = readerDB else { throw Issue.openFailed("database closed") }
-            var found: SourceSummary?
-            try Self.query(db, """
-                SELECT id, path, title, content_hash, kind, status, language, indexed_at
-                FROM sources WHERE path = ? LIMIT 1;
-                """) { stmt in
-                Self.bindText(stmt, 1, path)
-            } row: { stmt in
-                found = Self.decodeSummary(stmt)
-            }
-            return found
-        }
-    }
-
-    func source(withContentHash hash: String) throws -> SourceSummary? {
-        try readerQueue.sync {
-            guard let db = readerDB else { throw Issue.openFailed("database closed") }
-            var found: SourceSummary?
-            try Self.query(db, """
-                SELECT id, path, title, content_hash, kind, status, language, indexed_at
-                FROM sources WHERE content_hash = ? LIMIT 1;
-                """) { stmt in
-                Self.bindText(stmt, 1, hash)
-            } row: { stmt in
-                found = Self.decodeSummary(stmt)
-            }
-            return found
-        }
-    }
-
     func allSources() throws -> [SourceSummary] {
         try readerQueue.sync {
             guard let db = readerDB else { throw Issue.openFailed("database closed") }
