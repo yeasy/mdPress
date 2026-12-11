@@ -7,14 +7,51 @@
   font: 500 .75rem/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 .mdpress-edit-trigger svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.mdpress-edit-chapter { border-color: var(--reader-line); color: var(--reader-link); }
-.mdpress-edit-chapter::after { content: attr(data-label); }
 .mdpress-edit-trigger:hover, .mdpress-edit-trigger[aria-expanded="true"] { color: var(--reader-link); background: var(--reader-soft); border-color: var(--reader-line); }
 @media (hover: hover) and (pointer: fine) {
-  .mdpress-edit-trigger:not(.mdpress-edit-chapter) { opacity: 0; }
+  .mdpress-edit-trigger { opacity: 0; }
   :is(h2,h3,h4,h5,h6):is(:hover,:focus-within) .mdpress-edit-trigger,
-  .mdpress-edit-trigger[aria-expanded="true"]:not(.mdpress-edit-chapter) { opacity: 1; }
+  .mdpress-edit-trigger[aria-expanded="true"] { opacity: 1; }
 }
+.mdpress-source-toggle {
+  display: inline-grid; place-items: center; flex: none;
+  inline-size: 32px; block-size: 32px;
+  padding: 0; border: 1px solid var(--reader-line); border-radius: 6px;
+  color: var(--reader-link); background: var(--reader-paper); cursor: pointer;
+}
+.mdpress-source-toggle[hidden] { display: none; }
+.mdpress-source-toggle:hover, .mdpress-source-toggle[aria-pressed="true"] {
+  border-color: var(--reader-link); background: var(--reader-soft);
+}
+.mdpress-source-toggle svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+@media screen {
+  .mdpress-source-mode > :not(.mdpress-chapter-source),
+  .mdpress-source-mode ~ .page-toc { display: none; }
+  .main-body:has(> .mdpress-source-mode) { grid-template-columns: minmax(0, 1fr); }
+}
+.content.mdpress-source-mode {
+  --source-padding: clamp(.75rem, 2vw, 1.5rem);
+  width: 100%; margin-inline: auto; padding-block: var(--source-padding);
+}
+.mdpress-chapter-source-input {
+  display: block; width: 100%; min-width: 0; min-height: 12rem;
+  height: calc(100dvh - var(--header-h, 64px) - 2 * var(--source-padding));
+  padding: .25rem .6rem; border: 0; border-inline-start: 2px solid transparent;
+  background: transparent; color: var(--reader-ink); caret-color: var(--reader-link);
+  font: .9rem/1.65 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  tab-size: 4; resize: none; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.mdpress-chapter-source-input:focus-visible {
+  outline: none; border-inline-start-color: var(--reader-line);
+}
+.mdpress-chapter-source-status:not(:empty) {
+  margin-block: .5rem; color: var(--reader-muted); font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.mdpress-chapter-source-status.is-error { color: var(--reader-ink); }
 .mdpress-editor {
   margin: .65rem 0 1.25rem; padding: clamp(.8rem, 2vw, 1.15rem); min-width: 0;
   color: var(--reader-ink); background: var(--reader-paper); border: 1px solid var(--reader-line);
@@ -24,7 +61,7 @@
 .mdpress-editor-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem .7rem; margin-bottom: .65rem; line-height: 1.4; }
 .mdpress-editor-head strong { font-size: .96rem; }
 .mdpress-editor-file { color: var(--reader-muted); font-size: .76rem; overflow-wrap: anywhere; }
-.mdpress-editor textarea {
+.mdpress-editor textarea, .mdpress-chapter-source .mdpress-editor-conflict textarea {
   display: block; box-sizing: border-box; width: 100%; min-height: 7rem; max-height: 65vh;
   padding: .7rem .8rem; border: 1px solid var(--reader-line); border-radius: 5px; resize: vertical;
   background: var(--reader-paper); color: var(--reader-ink); tab-size: 4;
@@ -34,30 +71,34 @@
 .mdpress-editor-status { margin: .6rem 0 .7rem; color: var(--reader-muted); line-height: 1.45; font-size: .81rem; }
 .mdpress-editor-status.is-error { font-weight: 600; color: var(--reader-ink); }
 .mdpress-editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
-.mdpress-editor button {
+:is(.mdpress-editor,.mdpress-chapter-source) button {
   min-height: 32px; padding: .25rem .65rem; border: 1px solid var(--reader-line); border-radius: 5px;
   font: 550 .84rem/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--reader-link); background: var(--reader-paper); cursor: pointer;
 }
 .mdpress-editor .mdpress-editor-save { color: var(--reader-on-link); border-color: var(--reader-link); background: var(--reader-link); }
-.mdpress-editor button:enabled:hover { border-color: var(--reader-link); }
-.mdpress-editor button:disabled { opacity: .56; cursor: default; }
+:is(.mdpress-editor,.mdpress-chapter-source) button:enabled:hover { border-color: var(--reader-link); }
+:is(.mdpress-editor,.mdpress-chapter-source) button:disabled { opacity: .56; cursor: default; }
 .mdpress-editor-conflict {
   margin-top: .7rem; padding: .65rem; color: var(--reader-ink); background: var(--reader-soft);
   border: 1px solid var(--reader-line); border-radius: 5px;
 }
 .mdpress-editor-conflict textarea { height: 8rem; margin: .3rem 0 .5rem; }
 .mdpress-editor-conflict button { margin: .18rem .3rem .1rem 0; }
-.mdpress-editor [hidden] { display: none; }
-:is(.mdpress-edit-trigger,.mdpress-editor :is(button,textarea)):focus-visible {
+:is(.mdpress-editor,.mdpress-chapter-source) [hidden] { display: none; }
+:is(.mdpress-source-toggle,.mdpress-edit-trigger,.mdpress-editor :is(button,textarea),.mdpress-chapter-source button):focus-visible {
   outline: 2px solid var(--reader-link); outline-offset: 2px;
 }
 @media (max-width: 600px) {
-  .mdpress-edit-trigger, .mdpress-editor button { min-height: 36px; }
+  .mdpress-source-toggle { inline-size: 36px; block-size: 36px; }
+  .mdpress-edit-trigger, :is(.mdpress-editor,.mdpress-chapter-source) button { min-height: 36px; }
   .mdpress-edit-trigger { min-width: 36px; }
-  .mdpress-editor textarea { font-size: 1rem; }
+  :is(.mdpress-editor textarea,.mdpress-chapter-source-input,.mdpress-chapter-source .mdpress-editor-conflict textarea) { font-size: 1rem; }
+  .content.mdpress-source-mode { padding-inline: .65rem; }
 }
-@media print { .mdpress-edit-trigger, .mdpress-editor { display: none !important; } }
+@media print {
+  .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
+}
 
 .mdpress-inline-edit { display: block; min-width: 0; }
 .mdpress-inline-edit :is(.cm-editor, .cm-scroller, .cm-content) {

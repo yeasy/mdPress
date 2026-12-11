@@ -589,7 +589,9 @@ function open(text, options = {}) {
 // Finds text the reader selected in the page among the editor's visible
 // text, every mark folded, and returns its source range. Whitespace is
 // ignored: the page and the editor break lines differently.
-function visibleRange(view, text, near, includeMarks) {
+const inlineMarks = /^(?:Emphasis|StrongEmphasis|Strikethrough|InlineCode)$/;
+
+function visibleRange(view, text, near, includeMarks, span = null) {
   const wanted = text.replace(/\s+/g, "");
   if (!wanted) return null;
   const places = [];
@@ -603,14 +605,26 @@ function visibleRange(view, text, near, includeMarks) {
     }
   }
   let best = -1;
-  for (let index = visible.indexOf(wanted); index >= 0; index = visible.indexOf(wanted, index + 1)) {
-    if (best < 0 || Math.abs(index - near) < Math.abs(best - near)) best = index;
+  if (span) {
+    if (visible.startsWith(wanted, near)) best = near;
+  } else {
+    for (let index = visible.indexOf(wanted); index >= 0; index = visible.indexOf(wanted, index + 1)) {
+      if (best < 0 || Math.abs(index - near) < Math.abs(best - near)) best = index;
+    }
   }
   if (best < 0) return null;
   const [first, start] = places[best];
   const [last, end] = places[best + wanted.length - 1];
   let from = view.posAtDOM(first, start);
   let to = view.posAtDOM(last, end + 1);
+  if (span) {
+    const leading = span.leading ?? 0;
+    const trailing = span.trailing ?? 0;
+    if (from < leading || to + trailing > view.state.doc.length ||
+        /\S/.test(view.state.sliceDoc(from - leading, from) + view.state.sliceDoc(to, to + trailing))) return null;
+    from -= leading;
+    to += trailing;
+  }
   if (!includeMarks) return { anchor: from, head: to };
   // A styled span selected whole goes with its marks, so none is left behind.
   for (let grown = true; grown;) {
@@ -618,7 +632,7 @@ function visibleRange(view, text, near, includeMarks) {
     syntaxTree(view.state).iterate({
       from, to,
       enter(node) {
-        if (!/^(?:Emphasis|StrongEmphasis|Strikethrough|InlineCode)$/.test(node.name)) return;
+        if (!inlineMarks.test(node.name)) return;
         const open = node.node.firstChild;
         const close = node.node.lastChild;
         if (!open || !close || open === close || (node.from >= from && node.to <= to)) return;
@@ -631,6 +645,42 @@ function visibleRange(view, text, near, includeMarks) {
     });
   }
   return { anchor: from, head: to };
+}
+
+// When the selection cuts across a formatting boundary, keep the marks
+// around the text left on either side. The replacement itself is plain text.
+function replaceAcrossPassages(state, { anchor, head }, replacement) {
+  const closing = [];
+  const opening = [];
+  syntaxTree(state).iterate({
+    from: anchor, to: head,
+    enter({ node }) {
+      if (!inlineMarks.test(node.name)) return;
+      const open = node.firstChild;
+      const close = node.lastChild;
+      if (!open || !close || open.from === close.from) return;
+      if (open.to < anchor && anchor <= close.from && node.to <= head) closing.push(state.sliceDoc(close.from, close.to));
+      if (anchor <= node.from && open.to <= head && head < close.from) opening.push(state.sliceDoc(open.from, open.to));
+    },
+  });
+  let leading = "";
+  let trailing = "";
+  if (closing.length) {
+    leading = state.sliceDoc(state.doc.lineAt(anchor).from, anchor).match(/[ \t]*$/)[0];
+    anchor -= leading.length;
+  }
+  if (opening.length) {
+    trailing = state.sliceDoc(head, state.doc.lineAt(head).to).match(/^[ \t]*/)[0];
+    head += trailing.length;
+  }
+  if (!leading && !replacement && !trailing) {
+    while (closing.length && closing[0] === opening[0]) {
+      closing.shift();
+      opening.shift();
+    }
+  }
+  const prefix = closing.reverse().join("") + leading + replacement;
+  return { from: anchor, to: head, insert: prefix + trailing + opening.join(""), caret: anchor + prefix.length };
 }
 
 function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, onChange, onKeyDown }) {
@@ -682,14 +732,17 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     }),
     parent,
   });
+  let matched = false;
   if (select || hit) {
     const target = select ?? hit;
-    const range = visibleRange(view, target.text ?? "", target.near ?? 0, !!select);
+    const range = visibleRange(view, target.text ?? "", target.near ?? 0, !!select, select?.span);
     const effects = interaction.of({ focused: true });
     if (range && range.anchor < range.head) {
+      matched = true;
       if (typeof select?.replacement === "string") {
-        view.dispatch({ changes: { from: range.anchor, to: range.head, insert: select.replacement },
-          selection: { anchor: range.anchor + select.replacement.length }, effects, userEvent: "input.type" });
+        const { caret, ...changes } = select.span ? replaceAcrossPassages(view.state, range, select.replacement) :
+          { from: range.anchor, to: range.head, insert: select.replacement, caret: range.anchor + select.replacement.length };
+        view.dispatch({ changes, selection: { anchor: caret }, effects, userEvent: "input.type" });
       } else {
         view.dispatch({ selection: select ? range : { anchor: hit.after ? range.head : range.anchor }, effects });
       }
@@ -703,6 +756,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
   }, pointer.signal);
   return {
     element: view.contentDOM,
+    matched,
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),

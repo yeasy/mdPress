@@ -54,7 +54,7 @@ Key flags:
 - `--host` sets the listen address (default `127.0.0.1`). `--allowed-host` adds a host name, for example for a reverse proxy.
 - `--port` selects a port. By default, mdPress tries `9000` and then the next available port.
 - `-o, --output` sets the preview output directory (default `_book/`).
-- `--open` opens the browser. Add `--edit` to edit a local book in place by clicking its text. Editing requires a loopback address and cannot be combined with `--allowed-host`. Press Ctrl+C to stop the server.
+- `--open` opens the browser. Add `--edit` to edit a local book in the browser. Click its text to edit in place or choose **Markdown source** to edit the whole chapter. Editing requires a loopback address and cannot be combined with `--allowed-host`. Press Ctrl+C to stop the server.
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--branch` selects the branch of a GitHub source; it is rejected without one.
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.

@@ -39,13 +39,13 @@ From the folder containing your book, start the preview with editing enabled and
 mdpress serve --edit
 ```
 
-Click the text you want to change. The editor keeps the reading typography and reveals Markdown syntax at the caret. It saves to the chapter’s Markdown file shortly after you stop typing or when you move to another passage. The caret stays in place while you pause. Use the arrow keys to move across paragraphs. Backspace at the start of a paragraph joins it to the previous paragraph, and Delete at the end joins it to the next. The preview removes a paragraph and its extra blank space when you clear its text and pause or move away. Press **Ctrl+S** (**⌘S** on macOS) to save immediately. **Esc** closes the editor and keeps any unfinished draft in the tab.
+Click the text you want to change. The editor keeps the reading typography and reveals Markdown syntax at the caret. It saves to the chapter’s Markdown file shortly after you stop typing or when you move to another passage. The caret stays in place while you pause. Use the arrow keys to move across paragraphs. Select text across adjacent paragraphs and type to replace it. Backspace at the start of a paragraph joins it to the previous paragraph, and Delete at the end joins it to the next. The preview removes a paragraph and its extra blank space when you clear its text and pause or move away. Press **Ctrl+S** (**⌘S** on macOS) to save immediately. **Esc** closes the editor and keeps any unfinished draft in the tab.
 
-Choose **Edit chapter** at the top to open the whole file, or **Edit section** beside a heading to edit the section and its subsections. **Alt+Shift+E** opens the editor at your current reading position.
+Choose the **Markdown source** icon in the upper-right corner to edit the whole chapter’s Markdown in the reading area. Changes save shortly after you stop typing. Choose **Return to preview** in the same spot to go back to where you were reading. To edit just one section and its subsections, choose **Edit section** beside its heading. **Alt+Shift+E** opens the editor at your current reading position.
 
-If another tab or text editor changes the same file, the editor keeps your draft and prompts you to review the change. For an inline passage that no longer matches the preview, copy the draft and apply it to the current source with **Edit chapter**.
+If another tab or text editor changes the same file, mdPress keeps your draft so you can compare it with the file on disk. If an inline passage no longer matches the preview, copy its draft and open **Markdown source** to merge it into the current file.
 
-Chapters that expand template variables may require **Edit chapter**. For files larger than 4 MiB, use your usual text editor and keep the preview open.
+Chapters that expand template variables may require **Markdown source**. For files larger than 4 MiB, use your usual text editor and keep the preview open.
 
 Editing requires a trusted local copy of a single-language book. Open the loopback address printed at startup. Clone a remote book before editing it. For a multilingual project with an `en/` edition, run `mdpress serve --edit --subdir en --open` from the directory containing `LANGS.md`.
 

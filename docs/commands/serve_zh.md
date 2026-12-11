@@ -26,7 +26,7 @@ mdpress serve [source] [flags]
 | `--port <number>` | `9000` | HTTP 服务端口。未显式指定时，会从 `9000` 开始自动寻找可用端口。 |
 | `-o, --output <dir>` | `<project>/_book` | 预览站点输出目录。 |
 | `--open` | 关闭 | 启动后在浏览器中打开预览。 |
-| `--edit` | 关闭 | 点击正文原地编辑并保存到 Markdown 文件。仅适用于本地书稿和回环地址，不能与 `--allowed-host` 同用。 |
+| `--edit` | 关闭 | 在浏览器中原地编辑正文或编辑整章 Markdown 源码。仅适用于本地书稿和回环地址，不能与 `--allowed-host` 同用。 |
 | `--allowed-host <name>` | 无 | 预览服务器额外接受的主机名，例如你自己控制的隧道或反向代理（可重复）。`localhost`、回环地址和 `--host` 地址总是允许。 |
 | `--summary <path>` | 自动检测 | 显式指定 `SUMMARY.md` 文件路径。会覆盖 `book.yaml` 中的章节定义或自动发现结果。 |
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
@@ -42,7 +42,7 @@ mdpress serve [source] [flags]
 
 ### 预览内容
 
-在本地书稿目录运行 `mdpress serve --edit`，打开终端显示的地址。点击正文即可原地编辑，也可选择 **编辑整章**。加上 `--open` 可自动打开浏览器。编辑多语言书时，先用 `--subdir` 选择一种语言，例如 `mdpress serve --subdir zh --edit --open`。回到终端按 Ctrl+C 可停止预览。
+在本地书稿目录运行 `mdpress serve --edit`，打开终端显示的地址。点击正文即可原地编辑。要修改整章，可以点击右上角的 **Markdown 源码** 图标。加上 `--open` 可自动打开浏览器。编辑多语言书时，先用 `--subdir` 选择一种语言，例如 `mdpress serve --subdir zh --edit --open`。回到终端按 Ctrl+C 可停止预览。
 
 ### 自动发现范围
 
