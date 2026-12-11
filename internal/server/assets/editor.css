@@ -58,3 +58,50 @@
   .mdpress-editor textarea { font-size: 1rem; }
 }
 @media print { .mdpress-edit-trigger, .mdpress-editor { display: none !important; } }
+
+.mdpress-inline-edit { display: block; min-width: 0; }
+.mdpress-inline-edit :is(.cm-editor, .cm-scroller, .cm-content) {
+  margin: 0; padding: 0; border: 0; outline: none;
+  background: transparent; color: inherit; font: inherit; letter-spacing: inherit;
+}
+/* Keep CodeMirror's own scroll container so its first layout does not move the reading page on mobile. */
+.mdpress-inline-edit .cm-scroller { overflow: auto; }
+.mdpress-inline-edit .cm-content {
+  flex: 1 1 100%; min-width: 0; text-align: inherit; overflow-wrap: inherit;
+  caret-color: var(--reader-link);
+}
+.mdpress-inline-edit .cm-line { padding: 0; }
+.mdpress-inline-edit .cm-cursor { border-left: 2px solid var(--reader-link); margin-left: -1px; }
+.mdpress-inline-edit .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--reader-link) 29%, transparent);
+}
+.mdpress-inline-edit .md-strong { font-weight: bolder; }
+.mdpress-inline-edit .md-emphasis { font-style: italic; }
+.mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
+.mdpress-inline-edit .md-link { color: var(--color-link, LinkText); }
+.mdpress-inline-edit :is(.md-code, .md-code-line) { font-family: ui-monospace, monospace; }
+.mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 58%, transparent); text-decoration: none; }
+.mdpress-inline-tools {
+  position: fixed; z-index: 1300; box-sizing: border-box;
+  display: flex; align-items: center; flex-wrap: wrap; gap: .15rem;
+  max-width: min(28rem, calc(100vw - 16px)); padding: .2rem;
+  border: 1px solid var(--reader-line); border-radius: .5rem;
+  background: var(--reader-paper); color: var(--reader-ink); box-shadow: 0 3px 12px #0002;
+  font: 500 .8125rem/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.mdpress-inline-tools button {
+  min-height: 28px; padding: .2rem .45rem; border: 0; border-radius: .3rem;
+  background: transparent; color: inherit; cursor: pointer; font: inherit;
+}
+.mdpress-inline-tools button:enabled:hover { background: var(--reader-soft); }
+.mdpress-inline-tools button:focus-visible { outline: 2px solid var(--reader-link); }
+.mdpress-inline-tools button:disabled { opacity: .55; cursor: default; }
+.mdpress-inline-tools .mdpress-inline-save { color: var(--reader-link); font-weight: 650; }
+.mdpress-inline-status:not(:empty) { flex-basis: 100%; padding: .1rem .45rem .2rem; overflow-wrap: anywhere; }
+.mdpress-inline-status.is-error { font-weight: 650; }
+.mdpress-inline-copy {
+  box-sizing: border-box; width: 100%; height: 5rem; resize: vertical;
+  background: var(--reader-paper); color: var(--reader-ink); border: 1px solid var(--reader-line);
+}
+@media (pointer: coarse) { .mdpress-inline-tools button { min-height: 44px; } }
+@media print { .mdpress-inline-tools { display: none !important; } }
