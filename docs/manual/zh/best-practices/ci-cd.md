@@ -33,7 +33,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.26'
+          go-version: '~1.26.12'
           cache: false
 
       - name: Install mdPress
@@ -86,7 +86,7 @@ jobs:
 
 ```yaml
 default:
-  image: golang:1.26
+  image: golang:1.26.12
   before_script:
     - go install github.com/yeasy/mdpress@latest
 

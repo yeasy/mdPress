@@ -42,7 +42,7 @@ lint:
 
 test:go-1.26:
   stage: test
-  image: golang:1.26
+  image: golang:1.26.12
   <<: *go-cache
   script:
     - go mod download
@@ -58,7 +58,7 @@ test:go-1.26:
 
 build:
   stage: build
-  image: golang:1.26
+  image: golang:1.26.12
   <<: *go-cache
   needs:
     - test:go-1.26

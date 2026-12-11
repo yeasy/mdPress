@@ -33,7 +33,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
 
       - name: Tag must match cmd/root.go defaultVersion
         run: |
@@ -64,7 +64,7 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
 
       - name: Build and verify the desktop ZIP
         run: |
@@ -114,7 +114,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
 
       # goreleaser shells out to these; without them the sboms:/signs: blocks
       # in .goreleaser.yml fail the run.

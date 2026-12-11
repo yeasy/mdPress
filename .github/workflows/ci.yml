@@ -34,6 +34,7 @@ jobs:
           - ubuntu-latest
           - ${{ inputs.macos_runner || 'macos-latest' }}
           - windows-latest
+        # Preserve the required check names. setup-go reads the patch version from go.mod.
         go-version: ['1.26']
 
     steps:
@@ -43,7 +44,7 @@ jobs:
     - name: Set up Go ${{ matrix.go-version }}
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: ${{ matrix.go-version }}
+        go-version-file: go.mod
 
     - name: Download dependencies
       run: go mod download
@@ -124,7 +125,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version-file: go.mod
 
     - name: Build binary
       run: go build -v -o mdpress .
@@ -226,7 +227,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version-file: go.mod
 
     - name: golangci-lint
       uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
@@ -244,7 +245,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version-file: go.mod
 
     # golangci-lint does not check CVEs and CodeQL only analyses this repo's own
     # code, so nothing here used to fail on a known vulnerability in the

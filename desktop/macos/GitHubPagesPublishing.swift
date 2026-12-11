@@ -320,7 +320,7 @@ enum GitHubPagesPublishing {
               - name: Set up Go
                 uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
                 with:
-                  go-version: '1.26.x'
+                  go-version: '~1.26.12'
                   cache: false
               - name: Install mdPress
                 run: go install github.com/yeasy/mdpress@\#(buildVersion)
