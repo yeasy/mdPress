@@ -45,8 +45,6 @@ final class ReaderPageTabs: ObservableObject {
         UserDefaults.standard.object(forKey: previewPreference) as? Bool ?? true
     }
 
-    var canReopenClosed: Bool { !closed.isEmpty }
-
     /// The documents closed most recently, newest first.
     var recentlyClosed: [ReaderPage] { Array(closed.reversed().prefix(5)) }
 

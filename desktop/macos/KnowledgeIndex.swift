@@ -8,7 +8,7 @@ import SQLite3
 /// indexing and queries with `BookPassageIndex.queryTerms(_:)`, so Chinese
 /// and Japanese character-pair matching stays identical to `BookPassageIndex`
 /// while index memory stays bounded by SQLite's page cache.
-final class KnowledgeIndex: @unchecked Sendable {
+final class KnowledgeIndex: KnowledgeSQLiteStore, @unchecked Sendable {
     enum StorageMode: String, Codable, Sendable {
         /// Standard FTS5 table storing pre-tokenized term strings for fast updates and deletes.
         case standard
@@ -67,7 +67,7 @@ final class KnowledgeIndex: @unchecked Sendable {
         let storageMode: StorageMode
     }
 
-    enum Issue: LocalizedError {
+    enum Issue: LocalizedError, KnowledgeSQLiteIssue {
         case openFailed(String)
         case sqlFailed(String)
         case compressionFailed
@@ -82,7 +82,6 @@ final class KnowledgeIndex: @unchecked Sendable {
     }
 
     private static let schemaVersion: Int32 = 1
-    private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let maxQueryTerms = 24
     private static let candidateLimit = 200
     private static let textCacheLimit = 64
@@ -148,13 +147,8 @@ final class KnowledgeIndex: @unchecked Sendable {
         let prepared = Self.prepare(source: source, text: text, passages: passages)
         try writerQueue.sync {
             guard let db = writerDB else { throw Issue.openFailed("database closed") }
-            try Self.exec(db, "BEGIN IMMEDIATE;")
-            do {
+            try Self.transaction(db) {
                 try upsertPrepared(prepared, in: db)
-                try Self.exec(db, "COMMIT;")
-            } catch {
-                try? Self.exec(db, "ROLLBACK;")
-                throw error
             }
         }
         invalidateCache(for: [source.id])
@@ -165,15 +159,10 @@ final class KnowledgeIndex: @unchecked Sendable {
         let prepared = items.map { Self.prepare(source: $0.source, text: $0.text, passages: nil) }
         try writerQueue.sync {
             guard let db = writerDB else { throw Issue.openFailed("database closed") }
-            try Self.exec(db, "BEGIN IMMEDIATE;")
-            do {
+            try Self.transaction(db) {
                 for item in prepared {
                     try upsertPrepared(item, in: db)
                 }
-                try Self.exec(db, "COMMIT;")
-            } catch {
-                try? Self.exec(db, "ROLLBACK;")
-                throw error
             }
         }
         invalidateCache(for: items.map(\.source.id))
@@ -182,8 +171,7 @@ final class KnowledgeIndex: @unchecked Sendable {
     func remove(sourceID: String) throws {
         try writerQueue.sync {
             guard let db = writerDB else { throw Issue.openFailed("database closed") }
-            try Self.exec(db, "BEGIN IMMEDIATE;")
-            do {
+            try Self.transaction(db) {
                 try deleteSourcePassages(sourceID: sourceID, in: db)
                 try Self.run(db, "DELETE FROM artifact_refs WHERE source_id = ?;") { stmt in
                     Self.bindText(stmt, 1, sourceID)
@@ -191,10 +179,6 @@ final class KnowledgeIndex: @unchecked Sendable {
                 try Self.run(db, "DELETE FROM sources WHERE id = ?;") { stmt in
                     Self.bindText(stmt, 1, sourceID)
                 }
-                try Self.exec(db, "COMMIT;")
-            } catch {
-                try? Self.exec(db, "ROLLBACK;")
-                throw error
             }
         }
         invalidateCache(for: [sourceID])
@@ -222,8 +206,7 @@ final class KnowledgeIndex: @unchecked Sendable {
         let unique = Array(Set(sourceIDs)).sorted()
         try writerQueue.sync {
             guard let db = writerDB else { throw Issue.openFailed("database closed") }
-            try Self.exec(db, "BEGIN IMMEDIATE;")
-            do {
+            try Self.transaction(db) {
                 try Self.run(db, "DELETE FROM artifact_refs WHERE artifact_path = ?;") { stmt in
                     Self.bindText(stmt, 1, artifactPath)
                 }
@@ -233,10 +216,6 @@ final class KnowledgeIndex: @unchecked Sendable {
                         Self.bindText(stmt, 2, sourceID)
                     }
                 }
-                try Self.exec(db, "COMMIT;")
-            } catch {
-                try? Self.exec(db, "ROLLBACK;")
-                throw error
             }
         }
     }
@@ -816,8 +795,7 @@ final class KnowledgeIndex: @unchecked Sendable {
             return requestedMode
         }
 
-        try exec(db, "BEGIN IMMEDIATE;")
-        do {
+        try transaction(db) {
             try exec(db, """
                 CREATE TABLE IF NOT EXISTS meta (
                     key TEXT PRIMARY KEY,
@@ -867,12 +845,8 @@ final class KnowledgeIndex: @unchecked Sendable {
                 bindText(stmt, 1, requestedMode.rawValue)
             }
             try exec(db, "PRAGMA user_version = \(schemaVersion);")
-            try exec(db, "COMMIT;")
-            return requestedMode
-        } catch {
-            try? exec(db, "ROLLBACK;")
-            throw error
         }
+        return requestedMode
     }
 
     // MARK: - Query & Encoding Utilities
@@ -966,8 +940,33 @@ final class KnowledgeIndex: @unchecked Sendable {
         guard decoded == expectedSize else { throw Issue.compressionFailed }
         return output
     }
+}
 
-    private static func exec(_ db: OpaquePointer, _ sql: String) throws {
+// MARK: - SQLite Helpers
+
+protocol KnowledgeSQLiteIssue: Error {
+    static func sqlFailed(_ message: String) -> Self
+}
+
+protocol KnowledgeSQLiteStore {
+    associatedtype Issue: KnowledgeSQLiteIssue
+}
+
+private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+extension KnowledgeSQLiteStore {
+    static func transaction(_ db: OpaquePointer, _ body: () throws -> Void) throws {
+        try exec(db, "BEGIN IMMEDIATE;")
+        do {
+            try body()
+            try exec(db, "COMMIT;")
+        } catch {
+            try? exec(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    static func exec(_ db: OpaquePointer, _ sql: String) throws {
         var errmsg: UnsafeMutablePointer<CChar>?
         guard sqlite3_exec(db, sql, nil, nil, &errmsg) == SQLITE_OK else {
             let message = errmsg.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(db))
@@ -976,7 +975,7 @@ final class KnowledgeIndex: @unchecked Sendable {
         }
     }
 
-    private static func run(_ db: OpaquePointer, _ sql: String, bind: (OpaquePointer) -> Void) throws {
+    static func run(_ db: OpaquePointer, _ sql: String, bind: (OpaquePointer) -> Void) throws {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw Issue.sqlFailed(String(cString: sqlite3_errmsg(db)))
@@ -988,8 +987,8 @@ final class KnowledgeIndex: @unchecked Sendable {
         }
     }
 
-    private static func query(_ db: OpaquePointer, _ sql: String,
-                              bind: (OpaquePointer) -> Void, row: (OpaquePointer) -> Void) throws {
+    static func query(_ db: OpaquePointer, _ sql: String,
+                      bind: (OpaquePointer) -> Void, row: (OpaquePointer) -> Void) throws {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw Issue.sqlFailed(String(cString: sqlite3_errmsg(db)))
@@ -1008,17 +1007,17 @@ final class KnowledgeIndex: @unchecked Sendable {
         }
     }
 
-    private static func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) {
+    static func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) {
         _ = value.withCString { cstr in
             sqlite3_bind_text(stmt, index, cstr, -1, sqliteTransient)
         }
     }
 
-    private static func bindOptionalText(_ stmt: OpaquePointer, _ index: Int32, _ value: String?) {
+    static func bindOptionalText(_ stmt: OpaquePointer, _ index: Int32, _ value: String?) {
         if let value { bindText(stmt, index, value) } else { sqlite3_bind_null(stmt, index) }
     }
 
-    private static func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ data: Data) {
+    static func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ data: Data) {
         if data.isEmpty {
             sqlite3_bind_blob(stmt, index, nil, 0, sqliteTransient)
         } else {
@@ -1028,12 +1027,12 @@ final class KnowledgeIndex: @unchecked Sendable {
         }
     }
 
-    private static func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
+    static func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
         guard let cstr = sqlite3_column_text(stmt, index) else { return nil }
         return String(cString: cstr)
     }
 
-    private static func columnBlob(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
+    static func columnBlob(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
         let count = Int(sqlite3_column_bytes(stmt, index))
         guard count > 0, let bytes = sqlite3_column_blob(stmt, index) else { return nil }
         return Data(bytes: bytes, count: count)

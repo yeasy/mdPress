@@ -104,27 +104,7 @@ func sanitizeSitePathSegment(segment string) string {
 }
 
 func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []string, pageFilenames []string) []renderer.ChapterHTML {
-	if len(chapters) == 0 || len(chapters) != len(chapterFiles) || len(chapters) != len(pageFilenames) {
-		return chapters
-	}
-
-	targets := make(map[string]linkrewrite.Target, len(chapters))
-	for i, ch := range chapters {
-		if chapterFiles[i] == "" || ch.ID == "" {
-			continue
-		}
-		targets[linkrewrite.NormalizePath(chapterFiles[i])] = linkrewrite.Target{
-			ChapterID:    ch.ID,
-			PageFilename: pageFilenames[i],
-		}
-	}
-
-	rewritten := make([]renderer.ChapterHTML, len(chapters))
-	for i, ch := range chapters {
-		rewritten[i] = ch
-		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, linkrewrite.ModeSite)
-	}
-	return rewritten
+	return rewriteChapterLinksForMode(chapters, chapterFiles, pageFilenames, linkrewrite.ModeSite)
 }
 
 type siteOutputMode struct {

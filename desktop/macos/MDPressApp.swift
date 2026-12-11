@@ -1561,29 +1561,14 @@ private final class Workspace: ObservableObject {
             }
             return
         }
-        guard canUseBookmarks, let directory = preview else { return }
-        let passage = match.passage
-        let position = ReadingPosition(chapter: passage.chapter, anchor: passage.anchor, offset: passage.anchor == nil ? 0 : 1,
-                                       chapterTitle: passage.chapterTitle, sectionTitle: passage.heading)
-        let target = ReaderNoteTarget(position: position, source: nil, quote: match.quote, before: "", after: "",
-                                      paragraph: -1, start: -1)
-        dismissBookmarkFeedback()
-        bookmarkInProgress = true
-        Task { [self] in
-            let origin = await readerActions.captureBookmarkPosition()
-            guard preview == directory else { bookmarkInProgress = false; return }
-            readerActions.navigate(to: target) { [weak self] opened, _ in
-                guard let self else { return }
-                bookmarkInProgress = false
-                guard preview == directory else { return }
-                if opened, let origin, !origin.isSameLocation(as: position) {
-                    previousReadingPosition = origin
-                }
-                if !opened {
-                    showBookmarkFeedback(words("Couldn’t open this passage.", "无法打开这段原文。"), isError: true)
-                }
-            }
-        }
+        let target = ReaderNoteTarget(position: passagePosition(match.passage), source: nil, quote: match.quote,
+                                      before: "", after: "", paragraph: -1, start: -1)
+        reveal(target, forSavedNote: false)
+    }
+
+    private func passagePosition(_ passage: BookPassageIndex.Passage) -> ReadingPosition {
+        ReadingPosition(chapter: passage.chapter, anchor: passage.anchor, offset: passage.anchor == nil ? 0 : 1,
+                        chapterTitle: passage.chapterTitle, sectionTitle: passage.heading)
     }
 
     func annotateSelection(addNote: Bool) {
@@ -1669,22 +1654,29 @@ private final class Workspace: ObservableObject {
 
     func openReaderNote(_ note: ReaderNote) {
         returnsToGraph = false
+        reveal(note.target, forSavedNote: true)
+    }
+
+    private func reveal(_ target: ReaderNoteTarget, forSavedNote: Bool) {
         guard canUseBookmarks, let directory = preview else { return }
         dismissBookmarkFeedback()
         bookmarkInProgress = true
         Task { [self] in
             let origin = await readerActions.captureBookmarkPosition()
             guard preview == directory else { bookmarkInProgress = false; return }
-            readerActions.navigate(to: note.target) { [weak self] opened, found in
+            readerActions.navigate(to: target) { [weak self] opened, found in
                 guard let self else { return }
                 bookmarkInProgress = false
                 guard preview == directory else { return }
-                if opened, let origin, !origin.isSameLocation(as: note.target.position) {
+                if opened, let origin, !origin.isSameLocation(as: target.position) {
                     previousReadingPosition = origin
                 }
                 if !opened {
-                    showBookmarkFeedback(words("Couldn’t find the annotated chapter.", "找不到标记所在的章节。"), isError: true)
-                } else if !found {
+                    let message = forSavedNote
+                        ? words("Couldn’t find the annotated chapter.", "找不到标记所在的章节。")
+                        : words("Couldn’t open this passage.", "无法打开这段原文。")
+                    showBookmarkFeedback(message, isError: true)
+                } else if forSavedNote && !found {
                     showBookmarkFeedback(words("The passage changed. The original quotation is saved in your notes.", "原文已变动，摘录仍保存在阅读笔记中。"), isError: true)
                 }
             }
@@ -2051,17 +2043,24 @@ private final class Workspace: ObservableObject {
 
     /// Opens a passage the Graph's matrix or a knowledge page points at, leaving the Graph for the reader.
     func openGraphPassage(_ match: BookPassageIndex.Match) {
-        let passage = match.passage
+        openFromGraph(at: passagePosition(match.passage)) { openBookPassage(match) }
+    }
+
+    /// Opens a note from the Graph's notes map, leaving the Graph for the reader.
+    func openGraphNote(_ note: ReaderNote) {
+        openFromGraph(at: note.target.position) { openReaderNote(note) }
+    }
+
+    private func openFromGraph(at position: ReadingPosition, open: () -> Void) {
         // The reader sits behind the Graph; come back to it to open the sentence itself.
         let leavesGraph = showsKnowledgeMap && !showsFileDocument && preview != nil && !previewNeedsRefresh
         if leavesGraph { showsKnowledgeMap = false }
         guard canUseBookmarks, !previewNeedsRefresh else {
             // The reader isn't ready for a passage; open its section instead.
-            openIndexedChapter(ReadingPosition(chapter: passage.chapter, anchor: passage.anchor, offset: passage.anchor == nil ? 0 : 1,
-                                               chapterTitle: passage.chapterTitle, sectionTitle: passage.heading))
+            openIndexedChapter(position)
             return
         }
-        openBookPassage(match)
+        open()
         if leavesGraph { offerReturnToGraph() }
     }
 
@@ -2098,19 +2097,6 @@ private final class Workspace: ObservableObject {
         // The book's own title, as its home page shows it, rather than the folder's name.
         let title = bookContents?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return ReaderNotesMap(title: title.isEmpty ? manuscriptName : title, notes: readerNotes, chapterOrder: order)
-    }
-
-    /// Opens a note from the Graph's notes map, leaving the Graph for the reader.
-    func openGraphNote(_ note: ReaderNote) {
-        let leavesGraph = showsKnowledgeMap && !showsFileDocument && preview != nil && !previewNeedsRefresh
-        if leavesGraph { showsKnowledgeMap = false }
-        guard canUseBookmarks, !previewNeedsRefresh else {
-            // The reader isn't ready for the passage; open its section instead.
-            openIndexedChapter(note.target.position)
-            return
-        }
-        openReaderNote(note)
-        if leavesGraph { offerReturnToGraph() }
     }
 
     func returnToPreviousReadingPosition() {

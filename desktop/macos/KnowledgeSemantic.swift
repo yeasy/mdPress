@@ -88,7 +88,7 @@ enum KnowledgeVectorCodec {
 ///
 /// Only cards and concepts are embedded (~10k–20k vectors for 5,000 sources), so
 /// linear SIMD dot products via `vDSP_dotpr` complete in < 5 ms with zero third-party deps.
-final class KnowledgeVectorStore: @unchecked Sendable {
+final class KnowledgeVectorStore: KnowledgeSQLiteStore, @unchecked Sendable {
     enum EntityKind: String, Codable, Sendable {
         case card
         case concept
@@ -105,7 +105,7 @@ final class KnowledgeVectorStore: @unchecked Sendable {
         let score: Float
     }
 
-    enum Issue: LocalizedError {
+    enum Issue: LocalizedError, KnowledgeSQLiteIssue {
         case openFailed(String)
         case sqlFailed(String)
 
@@ -116,8 +116,6 @@ final class KnowledgeVectorStore: @unchecked Sendable {
             }
         }
     }
-
-    private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     let databaseURL: URL
     private let queue = DispatchQueue(label: "io.github.yeasy.mdpress.kb.vectors", qos: .userInitiated)
@@ -228,20 +226,15 @@ final class KnowledgeVectorStore: @unchecked Sendable {
             }
             let stale = stored.filter { !validIDs.contains($0) }
             guard !stale.isEmpty else { return }
-            try Self.exec(db, "BEGIN IMMEDIATE;")
-            do {
+            try Self.transaction(db) {
                 for id in stale {
                     try Self.run(db, "DELETE FROM embeddings WHERE entity_id = ? AND entity_kind = ?;") { stmt in
                         Self.bindText(stmt, 1, id)
                         Self.bindText(stmt, 2, kind.rawValue)
                     }
                 }
-                try Self.exec(db, "COMMIT;")
-                cache = cache.filter { $0.key.kind != kind }
-            } catch {
-                try? Self.exec(db, "ROLLBACK;")
-                throw error
             }
+            cache = cache.filter { $0.key.kind != kind }
         }
     }
 
@@ -327,65 +320,6 @@ final class KnowledgeVectorStore: @unchecked Sendable {
         let matrix = CachedMatrix(dim: expectedDim, ids: ids, vectors: vectors)
         cache[key] = matrix
         return matrix
-    }
-
-    // MARK: - SQLite Helpers
-
-    private static func exec(_ db: OpaquePointer, _ sql: String) throws {
-        var errmsg: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db, sql, nil, nil, &errmsg) == SQLITE_OK else {
-            let msg = errmsg.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(db))
-            if let errmsg { sqlite3_free(errmsg) }
-            throw Issue.sqlFailed(msg)
-        }
-    }
-
-    private static func run(_ db: OpaquePointer, _ sql: String, bind: (OpaquePointer) -> Void) throws {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw Issue.sqlFailed(String(cString: sqlite3_errmsg(db)))
-        }
-        defer { sqlite3_finalize(stmt) }
-        bind(stmt)
-        guard sqlite3_step(stmt) == SQLITE_DONE else {
-            throw Issue.sqlFailed(String(cString: sqlite3_errmsg(db)))
-        }
-    }
-
-    private static func query(_ db: OpaquePointer, _ sql: String,
-                              bind: (OpaquePointer) -> Void, row: (OpaquePointer) -> Void) throws {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw Issue.sqlFailed(String(cString: sqlite3_errmsg(db)))
-        }
-        defer { sqlite3_finalize(stmt) }
-        bind(stmt)
-        while true {
-            let step = sqlite3_step(stmt)
-            if step == SQLITE_ROW { row(stmt) }
-            else if step == SQLITE_DONE { break }
-            else { throw Issue.sqlFailed(String(cString: sqlite3_errmsg(db))) }
-        }
-    }
-
-    private static func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) {
-        _ = value.withCString { sqlite3_bind_text(stmt, index, $0, -1, sqliteTransient) }
-    }
-
-    private static func bindBlob(_ stmt: OpaquePointer, _ index: Int32, _ data: Data) {
-        _ = data.withUnsafeBytes { raw in
-            sqlite3_bind_blob(stmt, index, raw.baseAddress, Int32(data.count), sqliteTransient)
-        }
-    }
-
-    private static func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
-        sqlite3_column_text(stmt, index).map { String(cString: $0) }
-    }
-
-    private static func columnBlob(_ stmt: OpaquePointer, _ index: Int32) -> Data? {
-        let count = Int(sqlite3_column_bytes(stmt, index))
-        guard count > 0, let bytes = sqlite3_column_blob(stmt, index) else { return nil }
-        return Data(bytes: bytes, count: count)
     }
 }
 
