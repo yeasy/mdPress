@@ -4,9 +4,12 @@
   background: transparent; color: var(--reader-muted); font: inherit;
   font-size: .75em; line-height: 1.25; cursor: pointer;
 }
-.reader-preview-toggle svg {
-  width: 1em; height: 1em; vertical-align: -.15em;
-  fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round;
+.reader-preview-toggle::before {
+  content: ""; display: inline-block; box-sizing: border-box;
+  width: .72em; height: .92em; vertical-align: -.13em;
+  border: 1px solid currentColor; border-radius: 2px;
+  background: linear-gradient(currentColor, currentColor) center 33% / 62% 1px no-repeat,
+    linear-gradient(currentColor, currentColor) center 66% / 62% 1px no-repeat;
 }
 a:hover + .reader-preview-toggle, .reader-preview-toggle:hover, .reader-preview-toggle[aria-expanded="true"] {
   color: var(--reader-link); background: var(--reader-soft);

@@ -872,11 +872,13 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err != nil {
 			t.Fatalf("locate ordinary preview text: %v", err)
 		}
+		// Chromium on Windows includes trailing whitespace in a double-click selection.
 		if err := chromedp.Do(ctx, clickCount(point, 1), clickCount(point, 2),
-			chromedp.Poll[chromedp.Void](`window.getSelection()?.toString() === 'Please' &&
+			chromedp.Poll[chromedp.Void](`window.getSelection()?.toString().trimEnd() === 'Please' &&
 				document.querySelector('.reader-selection-tools')?.hidden === false`, chromedp.WithPollingTimeout(6*time.Second)),
 		); err != nil {
-			t.Fatalf("double click for a reading annotation in ordinary preview: %v", err)
+			selected, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`window.getSelection()?.toString() || ''`))
+			t.Fatalf("double click for a reading annotation in ordinary preview: selected %q: %v", selected, err)
 		}
 		hasEditor, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('[data-mdpress-inline], .mdpress-edit-chapter, .mdpress-inline-edit, .mdpress-source-toggle'))`))
 		if err != nil {

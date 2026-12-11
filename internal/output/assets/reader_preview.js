@@ -136,7 +136,6 @@
       if (!target(a) || a.nextElementSibling?.matches('.reader-preview-toggle') || a.parentElement?.closest('button')) continue;
       const b = part('button','toggle','');
       b.type = 'button'; b.title = t('Preview','预览');
-      b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2" width="9" height="12" rx="1.25"/><path d="M6 6h4M6 9h4"/></svg>';
       b.setAttribute('aria-label',b.title+' · '+a.textContent.trim());
       b.setAttribute('aria-controls',card.id); b.setAttribute('aria-expanded','false');
       b.onclick = ()=>{ if (!card.hidden && anchor===a && pinned) close(true); else open(a,b); };
