@@ -30,8 +30,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"html"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,6 +37,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yeasy/mdpress/internal/diagramcache"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/webkit"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -73,8 +72,6 @@ const (
 	// maxMemoryEntries bounds the in-process cache; it is dropped wholesale
 	// when exceeded, which only costs a disk-cache read or a re-render.
 	maxMemoryEntries = 4096
-	// cacheMaxAge is how long an unused disk cache entry is kept.
-	cacheMaxAge = 30 * 24 * time.Hour
 )
 
 // configFingerprint identifies the render settings (see setupJS); it is part
@@ -330,7 +327,7 @@ func (r *Renderer) RenderSVG(ctx context.Context, source, id string) (string, er
 	if msg, ok := failedLoad(key); ok {
 		return "", &DiagramError{Message: msg}
 	}
-	if raw, ok := r.loadDisk(key); ok {
+	if raw, ok := diskCache.Load(r.opts.CacheDir, key); ok {
 		if svg, err := finishSVG(raw, canonical); err == nil {
 			memStore(key, svg)
 			return instantiate(svg, canonical, id), nil
@@ -384,7 +381,7 @@ func (r *Renderer) draw(ctx context.Context, canonical, source, key string) (str
 			rememberFailure(key, err)
 			return "", err
 		}
-		r.storeDisk(key, svg)
+		diskCache.Store(r.opts.CacheDir, key, svg)
 		memStore(key, svg)
 		return svg, nil
 	}
@@ -434,11 +431,11 @@ func seedFor(key string) uint32 {
 	return h.Sum32() | 1
 }
 
-// The in-memory cache is shared by every Renderer in the process, so the
-// rebuilds of a long-running `mdpress serve` reuse it.
+// Renderers share caches across rebuilds of a long-running `mdpress serve`.
 var (
-	memCache sync.Map // cache key -> finished SVG with the canonical id
-	memCount atomic.Int64
+	diskCache diagramcache.Cache
+	memCache  sync.Map // cache key -> finished SVG with the canonical id
+	memCount  atomic.Int64
 )
 
 func memLoad(key string) (string, bool) {
@@ -478,70 +475,4 @@ func memStore(key, svg string) {
 		memCount.Store(1)
 	}
 	memCache.Store(key, svg)
-}
-
-// cachePath returns the disk cache file for key, or "" without a cache.
-func (r *Renderer) cachePath(key string) string {
-	if r.opts.CacheDir == "" {
-		return ""
-	}
-	return filepath.Join(r.opts.CacheDir, key[:2], key+".svg")
-}
-
-// loadDisk reads a cached rendering. Entries are sanitized again on load (by
-// finishSVG), so a tampered cache cannot inject script.
-func (r *Renderer) loadDisk(key string) (string, bool) {
-	path := r.cachePath(key)
-	if path == "" {
-		return "", false
-	}
-	sweepOnce(r.opts.CacheDir)
-	data, err := utils.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	now := time.Now()
-	_ = os.Chtimes(path, now, now) // keep recently used entries out of the sweep
-	return string(data), true
-}
-
-func (r *Renderer) storeDisk(key, svg string) {
-	path := r.cachePath(key)
-	if path == "" {
-		return
-	}
-	if err := utils.EnsureDir(filepath.Dir(path)); err != nil {
-		return
-	}
-	_ = utils.WriteFileAtomic(path, []byte(svg), 0o644)
-}
-
-var sweptDirs sync.Map // cache dir -> struct{}
-
-// sweepOnce deletes disk cache entries unused for cacheMaxAge, at most once
-// per directory per process. Best-effort: errors are ignored.
-func sweepOnce(dir string) {
-	if _, done := sweptDirs.LoadOrStore(dir, struct{}{}); done {
-		return
-	}
-	cutoff := time.Now().Add(-cacheMaxAge)
-	shards, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, shard := range shards {
-		if !shard.IsDir() {
-			continue
-		}
-		shardDir := filepath.Join(dir, shard.Name())
-		files, err := os.ReadDir(shardDir)
-		if err != nil {
-			continue
-		}
-		for _, f := range files {
-			if info, err := f.Info(); err == nil && !info.IsDir() && info.ModTime().Before(cutoff) {
-				_ = os.Remove(filepath.Join(shardDir, f.Name()))
-			}
-		}
-	}
 }

@@ -35,6 +35,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yeasy/mdpress/internal/diagramcache"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -124,6 +125,8 @@ type Renderer struct {
 	mem      sync.Map // cache key -> rendered <div class="plantuml-diagram">
 	memCount atomic.Int64
 }
+
+var diskCache diagramcache.Cache
 
 // shared holds one Renderer per backend identity so the in-memory cache
 // survives across the builds of a long-running `mdpress serve`.
@@ -364,7 +367,7 @@ func (r *Renderer) renderParts(ctx context.Context, code string) (wrapped, svg s
 		}
 	}
 
-	raw, fromDisk := r.loadDisk(key)
+	raw, fromDisk := diskCache.Load(r.cacheDir, key)
 	if !fromDisk {
 		raw, err = r.renderBackend(ctx, source)
 		if err != nil {
@@ -376,7 +379,7 @@ func (r *Renderer) renderParts(ctx context.Context, code string) (wrapped, svg s
 		return "", "", err
 	}
 	if !fromDisk {
-		r.storeDisk(key, raw)
+		diskCache.Store(r.cacheDir, key, raw)
 	}
 	if r.memCount.Add(1) > maxMemoryEntries {
 		r.mem.Clear()
@@ -408,75 +411,6 @@ func (r *Renderer) renderBackend(ctx context.Context, source string) (string, er
 		return r.renderServer(ctx, source)
 	}
 	return r.renderLocal(ctx, source)
-}
-
-// cachePath returns the disk cache file for key, or "" without a cache.
-func (r *Renderer) cachePath(key string) string {
-	if r.cacheDir == "" {
-		return ""
-	}
-	return filepath.Join(r.cacheDir, key[:2], key+".svg")
-}
-
-// loadDisk reads a cached rendering. Entries are sanitized again on load, so
-// a tampered cache cannot inject script.
-func (r *Renderer) loadDisk(key string) (string, bool) {
-	path := r.cachePath(key)
-	if path == "" {
-		return "", false
-	}
-	sweepOnce(r.cacheDir)
-	data, err := utils.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	now := time.Now()
-	_ = os.Chtimes(path, now, now) // keep recently used entries out of the sweep
-	return string(data), true
-}
-
-func (r *Renderer) storeDisk(key, raw string) {
-	path := r.cachePath(key)
-	if path == "" {
-		return
-	}
-	if err := utils.EnsureDir(filepath.Dir(path)); err != nil {
-		return
-	}
-	_ = utils.WriteFileAtomic(path, []byte(raw), 0o644)
-}
-
-// cacheMaxAge is how long an unused disk cache entry is kept.
-const cacheMaxAge = 30 * 24 * time.Hour
-
-var sweptDirs sync.Map // cache dir -> struct{}
-
-// sweepOnce deletes disk cache entries unused for cacheMaxAge, at most once
-// per directory per process. Best-effort: errors are ignored.
-func sweepOnce(dir string) {
-	if _, done := sweptDirs.LoadOrStore(dir, struct{}{}); done {
-		return
-	}
-	cutoff := time.Now().Add(-cacheMaxAge)
-	shards, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, shard := range shards {
-		if !shard.IsDir() {
-			continue
-		}
-		shardDir := filepath.Join(dir, shard.Name())
-		files, err := os.ReadDir(shardDir)
-		if err != nil {
-			continue
-		}
-		for _, f := range files {
-			if info, err := f.Info(); err == nil && !info.IsDir() && info.ModTime().Before(cutoff) {
-				_ = os.Remove(filepath.Join(shardDir, f.Name()))
-			}
-		}
-	}
 }
 
 // renderServer renders PlantUML using the configured server.
