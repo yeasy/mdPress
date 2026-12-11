@@ -1,4 +1,5 @@
 /* These controls are added only to the author's local editing preview. */
+.mdpress-editable-link { cursor: text; }
 .mdpress-edit-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: .28rem;
   vertical-align: middle; min-width: 28px; min-height: 28px; margin-inline-start: .5rem;

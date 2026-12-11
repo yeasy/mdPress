@@ -59,7 +59,8 @@
     const jump = part('a','open',t('Open passage','打开原文')); jump.href = a.href;
     jump.addEventListener('click',e=>{
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      e.preventDefault(); close(); a.click();
+      e.preventDefault(); close();
+      if (!window.__mdpressFollowEditableLink?.(a)) a.click();
     });
     const actions = part('div','actions',''); actions.append(jump);
     card.replaceChildren(header,summary,actions); card.hidden = false; position();
@@ -139,7 +140,7 @@
   document.addEventListener('pointerover',e=>{
     if (e.pointerType!=='mouse' || pinned) return;
     const a = e.target.closest('a[href]');
-    if (!target(a) || a.contains(e.relatedTarget)) return;
+    if (!target(a) || a.contains(e.relatedTarget) || window.__mdpressEditableLink?.(a)) return;
     clearTimeout(hoverTimer); clearTimeout(hideTimer); hoverTimer=setTimeout(()=>open(a),400);
   });
   document.addEventListener('pointerout',e=>{ if(e.target.closest('a[href]') && !e.target.closest('a[href]').contains(e.relatedTarget)) leave(); });

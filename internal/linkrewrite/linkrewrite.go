@@ -67,6 +67,13 @@ func RewriteLinks(htmlContent string, currentFile string, targets map[string]Tar
 	return rewriteLinks(htmlContent, currentFile, targets, mode, "")
 }
 
+// SiteDestination resolves an authored Markdown link relative to its source
+// file and returns the destination relative to the generated page.
+func SiteDestination(href, currentSource, currentPage string, targets map[string]Target) (string, bool) {
+	result := rewriteHref(href, currentPage, filepath.Dir(NormalizePath(currentSource)), targets, ModeSite)
+	return result.href, result.ok
+}
+
 // RewriteProjectFileLinks routes ordinary Markdown links in a folder preview
 // to the desktop reader. Other links keep their authored destinations.
 func RewriteProjectFileLinks(htmlContent, currentFile, projectRoot string) string {

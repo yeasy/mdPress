@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	livepreview "github.com/yeasy/mdpress/desktop/macos/live-preview"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -39,15 +40,20 @@ const maxEditorSource = 4 << 20
 // SourceEditor restricts access to files that produced chapters in the last
 // preview build. The browser selects a page and an optional section or block.
 type SourceEditor struct {
-	mu    sync.Mutex
-	dir   string
-	pages map[string]string
+	mu      sync.Mutex
+	dir     string
+	pages   map[string]string
+	targets map[string]linkrewrite.Target
 }
 
 func (e *SourceEditor) SetPages(dir string, pages map[string]string) {
+	targets := make(map[string]linkrewrite.Target, len(pages))
+	for page, file := range pages {
+		targets[linkrewrite.NormalizePath(file)] = linkrewrite.Target{PageFilename: page}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.dir, e.pages = dir, pages
+	e.dir, e.pages, e.targets = dir, pages, targets
 }
 
 var editorChapterMarker = regexp.MustCompile(`<span hidden data-reader-chapter="([^"]+)"`)
@@ -111,6 +117,7 @@ func validateEditorWriteHeaders(r *http.Request) (int, string) {
 
 func (e *SourceEditor) register(mux *http.ServeMux) {
 	mux.HandleFunc(editorPath, e.serveSource)
+	mux.HandleFunc("GET "+editorPath+".link", e.serveLink)
 	for _, asset := range []struct{ suffix, kind, body string }{
 		{".js", "text/javascript; charset=utf-8", editorScript},
 		{".passage.js", "text/javascript; charset=utf-8", livepreview.Script()},
@@ -127,6 +134,28 @@ func (e *SourceEditor) register(mux *http.ServeMux) {
 			_, _ = io.WriteString(w, asset.body)
 		})
 	}
+}
+
+func (e *SourceEditor) serveLink(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !editorPageRequest(r) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	page, target := r.URL.Query().Get("page"), r.URL.Query().Get("target")
+	e.mu.Lock()
+	from := e.pages[page]
+	dest, ok := linkrewrite.SiteDestination(target, from, page, e.targets)
+	e.mu.Unlock()
+	if from == "" || !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Href string `json:"href"`
+	}{dest})
 }
 
 func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {

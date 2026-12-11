@@ -20,7 +20,8 @@ import (
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
-func TestServeInlineEditingBrowser(t *testing.T) {
+func newServeBrowser(t *testing.T) context.Context {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("browser test skipped in short mode")
 	}
@@ -34,12 +35,17 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		opts = append(opts, chromedp.ExecPath(executable))
 	}
 	allocator, closeAllocator := chromedp.NewExecAllocator(t.Context(), opts...)
-	defer closeAllocator()
+	t.Cleanup(closeAllocator)
 	browser, closeBrowser := chromedp.NewContext(allocator)
-	defer closeBrowser()
+	t.Cleanup(closeBrowser)
 	if err := chromedp.Do(browser); err != nil {
 		t.Skipf("Chrome/Chromium failed to start: %v", err)
 	}
+	return browser
+}
+
+func TestServeInlineEditingBrowser(t *testing.T) {
+	browser := newServeBrowser(t)
 
 	restoreGlobalFlags(t)
 	quiet = true

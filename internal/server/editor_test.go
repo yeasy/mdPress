@@ -16,6 +16,41 @@ import (
 	"github.com/yeasy/mdpress/internal/markdown"
 )
 
+func TestSourceEditorResolvesLinksFromTheSourceDirectory(t *testing.T) {
+	editor := new(SourceEditor)
+	editor.SetPages(t.TempDir(), map[string]string{
+		"preview/current.html": "notes/first.md",
+		"reference/index.html": "reference/a guide.md",
+	})
+	query := url.Values{"page": {"preview/current.html"}, "target": {"../reference/a%20guide.md?mode=full#start"}}
+	mux := http.NewServeMux()
+	editor.register(mux)
+	call := func(header bool) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:9000"+editorPath+".link?"+query.Encode(), nil)
+		req.RemoteAddr = "127.0.0.1:9123"
+		if header {
+			req.Header.Set("X-Mdpress-Editor", "1")
+		}
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res
+	}
+	if res := call(false); res.Code != http.StatusForbidden {
+		t.Fatalf("request without editor header: %d", res.Code)
+	}
+	res := call(true)
+	var result struct{ Href string }
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &result) != nil ||
+		result.Href != "../reference/index.html?mode=full#start" {
+		t.Fatalf("generated destination: %d %s", res.Code, res.Body)
+	}
+	query.Set("target", "../unpublished.md")
+	if res := call(true); res.Code != http.StatusNotFound {
+		t.Fatalf("unpublished target: %d", res.Code)
+	}
+}
+
 func TestSourceEditorRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "chapter.md")

@@ -41,7 +41,7 @@ a:hover + .reader-preview-toggle, .reader-preview-toggle:hover, .reader-preview-
 }
 .reader-preview-toggle::before { content: "⌕"; }
 @media (hover: hover) and (pointer: fine) {
-  .reader-preview-toggle:not(:focus-visible):not([aria-expanded="true"]) { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+  .reader-preview-toggle:not(.mdpress-editable-link + *):not(:focus-visible):not([aria-expanded="true"]) { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 }
 .content .reader-backlinks { margin: 2rem 0 1rem; border-top: 1px solid var(--reader-line); padding-top: .8rem; color: var(--reader-muted); font-size: .88rem; }
 .reader-backlinks summary { cursor: pointer; width: fit-content; }
