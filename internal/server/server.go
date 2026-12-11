@@ -121,6 +121,8 @@ type Server struct {
 
 	// Editor adds authoring routes to an explicitly enabled local preview.
 	Editor *SourceEditor
+	// ReaderAI is available for loopback previews of trusted local books.
+	ReaderAI *ReaderAI
 
 	// PublishCheck reads the saved project and reports publishing issues.
 	// Configure it before starting the server to enable the local preview tool.
@@ -289,6 +291,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
 		s.Port = tcpAddr.Port
 	}
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); !ok || !tcpAddr.IP.IsLoopback() || len(s.AllowedHosts) != 0 {
+		s.ReaderAI = nil
+	}
 
 	// Create the router.
 	mux := http.NewServeMux()
@@ -304,6 +309,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	if s.Editor != nil {
 		s.Editor.register(mux)
+	}
+	if s.ReaderAI != nil {
+		s.ReaderAI.register(ctx, mux)
 	}
 	if s.PublishCheck != nil {
 		s.registerPublishCheck(mux)
@@ -654,6 +662,9 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 		// Inject the reload script before </body>.
 		html := string(content)
 		scripts := reloadScript
+		if s.ReaderAI != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
+			html = strings.Replace(html, "<html ", "<html data-mdpress-reader-cloud ", 1)
+		}
 		if s.Editor != nil && editorLocalRequest(r) {
 			var chapter bool
 			html, chapter = s.Editor.markPage(html)

@@ -96,6 +96,7 @@ html[data-theme="dark"] {
 .reader-note-input { margin-bottom: .55rem; }
 .reader-ask-citation { min-height: 26px; padding: .15rem .4rem; background: var(--reader-soft); }
 .reader-ask-sources { margin-block: .65rem; }
+.reader-ask-review:not(:empty) { margin-block: .65rem; }
 #reader-panel-body summary { cursor: pointer; color: var(--reader-link); }
 
 .content mark.reader-mark { color: var(--reader-mark-ink); background: var(--reader-mark); border-radius: 2px; cursor: pointer; }

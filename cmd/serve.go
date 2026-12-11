@@ -179,6 +179,9 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	srv := server.NewServer(opts.Host, opts.Port, workDir, outputDir, logger)
 	srv.AutoOpen = opts.AutoOpen
 	srv.AllowedHosts = opts.AllowedHosts
+	if !proj.Remote {
+		srv.ReaderAI = server.NewReaderAI(workDir)
+	}
 	if opts.Edit {
 		srv.Editor = &server.SourceEditor{}
 	}

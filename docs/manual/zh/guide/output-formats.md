@@ -104,6 +104,8 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 2. 下载文本模型，例如运行 `ollama pull gemma3:1b`。打开**阅读设置**，点击**查找本地模型**，选中已下载的模型，再点击**启用本机问答**。Ollama 版本需支持 `:local` 本地模型选择器。[示例模型说明](https://ollama.com/library/gemma3:1b)
 3. 针对全书提问，或选中一段原文后提问。浏览器会把问题及相关原文片段发送给 Ollama。点击回答中的引用可核对上下文，再返回回答继续阅读。
 
+用 `mdpress serve` 预览可信书稿并打开本机地址时，「阅读助手设置」还可选 **ChatGPT 套餐**、**OpenRouter** 或 **API 密钥**。用符合条件的 ChatGPT 账号登录并授权套餐额度，或用 OpenRouter 账号登录并使用该账号余额，也可填入支持的服务商 API 密钥。选好模型后为本书启用。当前阅读会话首次向云端提问时，可先核对接收方和要发送的原文片段。凭据保存在本机用户配置中。静态网站和通过网络共享的预览使用本机 Ollama。
+
 全书提问使用站点搜索索引，每章最多收录前 50,000 个字符。阅读较长章节时，也可以直接选中后面的原文提问。
 
 如果 Ollama 已运行，但浏览器拦截了来自已部署站点的连接，可在 Ollama 的环境变量 `OLLAMA_ORIGINS` 中添加阅读站的确切来源，例如 `https://docs.example.org`，然后重启 Ollama。来源包含协议和端口，部分浏览器还需允许访问本地网络。[Ollama 配置说明](https://docs.ollama.com/faq#how-can-i-allow-additional-web-origins-to-access-ollama)
