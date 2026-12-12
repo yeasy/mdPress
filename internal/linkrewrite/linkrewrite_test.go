@@ -115,6 +115,7 @@ func TestRewriteLinks_SingleMode(t *testing.T) {
 func TestRewriteLinks_SiteMode(t *testing.T) {
 	targets := map[string]Target{
 		"chapter01/README.md": {ChapterID: "ch01", PageFilename: "chapter01/index.html"},
+		"chapter01/index.md":  {ChapterID: "other", PageFilename: "ch_001.html"},
 		"chapter02/README.md": {ChapterID: "ch02", PageFilename: "chapter02/index.html"},
 	}
 
@@ -141,6 +142,12 @@ func TestRewriteLinks_SiteMode(t *testing.T) {
 			html:        `<a href="../chapter02/README.md">Chapter 2</a>`,
 			currentFile: "chapter01/README.md",
 			want:        `<a href="../chapter02/index.html">Chapter 2</a>`,
+		},
+		{
+			name:        "chapter moved to a fallback page at the site root",
+			html:        `<a href="README.md#intro">Intro</a>`,
+			currentFile: "chapter01/index.md",
+			want:        `<a href="chapter01/index.html#intro">Intro</a>`,
 		},
 	}
 

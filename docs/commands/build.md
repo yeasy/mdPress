@@ -73,7 +73,7 @@ With `--output`, there are two patterns:
 mdpress build --format html --output ./dist/
 ```
 
-File formats are written into that directory (e.g. `./dist/<Title>.pdf`, `./dist/<Title>.html`). The `site` pages are written directly into that directory (in place — stale files already there are not pruned).
+File formats are written into that directory (e.g. `./dist/<Title>.pdf`, `./dist/<Title>.html`). If you also request `site`, its pages go into the same directory and existing files are not pruned.
 
 2. Pass a file path or filename base
 
@@ -99,12 +99,12 @@ This does not depend on whether `./dist` already exists. Earlier versions
 appended `_site` to a path that did not exist yet, so a clean CI checkout
 produced `dist_site/` while a second local run produced `dist/`.
 
+The site reserves `index.html` for the first chapter, `404.html` for missing pages, and `standalone.html` for the preview download. Chapters that would share a filename get a separate numbered page. Link to the Markdown source in your book so mdPress can update the link when it builds the site.
+
 ### Site output safety
 
-There are two site-writing paths, and only one of them prunes:
-
-- **Swap (the default `_book/`, and any `--output` that does not share a directory with the other formats)**: the site is built into a temporary directory and then atomically swapped into place, so the target never holds a half-written site and stale pages from renamed or removed chapters are pruned. As a safeguard, a non-empty target directory that does not look generated (no `index.html`/`search-index.json`) is refused instead of being overwritten.
-- **In place (`--output <dir>` when other formats are written into the same directory)**: pages are written directly into the directory, because the other format builders write there concurrently. **Nothing is pruned** — pages from chapters you have since removed or renamed stay on disk and will be deployed with the rest. Delete the directory before building if that matters.
+- **Dedicated site directory.** By default mdPress builds the site in a temporary directory and replaces `_book/` when the build succeeds. This removes pages for renamed or deleted chapters. The same applies to a separate site directory specified with `--output`. A nonempty directory must be recognizable as a dedicated mdPress site. An `index.html` or `search-index.json` filename alone is insufficient.
+- **Shared output directory.** When you put the site and other formats in the same directory, mdPress writes the pages in place and keeps older files. To publish just the site later, use a separate directory such as `--output ./website`. This keeps existing downloads safe and leaves obsolete pages out of the new site.
 
 If a legacy `<name>_site/` directory from an older mdPress version sits next to a default `_book/` build, a hint is logged.
 

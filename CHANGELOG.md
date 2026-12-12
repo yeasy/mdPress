@@ -6,6 +6,21 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- `mdpress quickstart` prints one command to open the book for editing. In a blank chapter, choose **Start writing** to enter the first paragraph.
+- Site search opens the matching section without repeating the same passage under its chapter. Chinese phrases rank ahead of scattered characters. Use straight or curly double quotes for an exact phrase.
+- Narrow phones keep the chapter menu in the toolbar and the appearance controls in the sidebar. Short chapters use the full reading column.
+
+### Fixed
+
+- Switching chapters during autosave keeps the latest edits. If a save fails, recover the unsaved text without interrupting the new chapter.
+- Notes and text selections keep their keyboard shortcuts. Choosing the current chapter in the sidebar closes the drawer and returns to the chapter start.
+- Chapters that share a name with a generated page now have distinct URLs. Their links and search results open the right chapter.
+- `quickstart --force` checks for conflicting book files first. Site builds and previews reject unrelated home pages and mixed export folders before replacing a site. Choose an empty output folder for the site if prompted.
+
+---
+
 ## [0.19.0] - 2026-12-11
 
 ### Added

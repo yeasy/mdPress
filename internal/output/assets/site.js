@@ -397,6 +397,15 @@
     requestAnimationFrame(function() { root.style.scrollBehavior = ''; });
   }
 
+  function goToChapterStart() {
+    cancelNavigation();
+    if (usesSidebarDrawer()) toggleSidebar(false);
+    if (location.hash) {
+      history.pushState({ path: location.pathname }, '', location.pathname + location.search);
+    }
+    scrollToTopImmediate();
+  }
+
   document.querySelectorAll('.nav-group').forEach(function(group) {
     var toggle = group.querySelector('.nav-toggle');
     var chapterLink = group.querySelector('.nav-chapter[data-group-link="true"]');
@@ -411,6 +420,7 @@
 
     if (chapterLink) {
       chapterLink.addEventListener('click', function(e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         if (group.classList.contains('expanded')) {
           toggleGroup(group);
         } else {
@@ -419,8 +429,7 @@
         rememberInternalNavigation(chapterLink.href);
         if (chapterLink.getAttribute('data-file') === currentFile) {
           e.preventDefault();
-          cancelNavigation();
-          scrollToTopImmediate();
+          goToChapterStart();
         }
       });
     }
@@ -1082,18 +1091,19 @@
     rememberInternalNavigation(link.href);
 
     if (target.file === currentFile) {
-      cancelNavigation();
       if (target.hash) {
+        cancelNavigation();
         var samePageTarget = hashTarget(target.hash);
         if (samePageTarget) {
           e.preventDefault();
+          if (usesSidebarDrawer()) toggleSidebar(false);
           expandGroupChain(link.closest('.nav-group'));
           scrollToHashTarget(target.hash, true);
           scheduleNavigationUpdate();
         }
       } else if (target.url.pathname === window.location.pathname) {
         e.preventDefault();
-        scrollToTopImmediate();
+        goToChapterStart();
       }
       return;
     }
@@ -1134,24 +1144,21 @@
     });
   }, { passive: true });
 
-  // Keyboard navigation: Arrow Left/Right for prev/next, "/" for search
-  document.addEventListener('keydown', function(e) {
-    var navLinks = document.querySelectorAll('.page-nav a');
-    var prevLink = null;
-    var nextLink = null;
-    for (var i = 0; i < navLinks.length; i++) {
-      if (navLinks[i].classList.contains('prev')) prevLink = navLinks[i];
-      if (navLinks[i].classList.contains('next')) nextLink = navLinks[i];
-    }
+  // Panel controls, text selection and input methods own their keystrokes.
+  function readerOwnsKey(e) {
+    return e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target.isContentEditable ||
+      e.target.closest?.('input, textarea, select, #reader-panel, .reader-selection-tools');
+  }
 
-    var inEditable = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
-    if (e.key === 'ArrowLeft' && prevLink && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable) {
+  document.addEventListener('keydown', function(e) {
+    if (body.classList.contains('sidebar-open')) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || readerOwnsKey(e)) return;
+      var link = document.querySelector(e.key === 'ArrowLeft' ? '.page-nav a.prev' : '.page-nav a.next');
+      if (!link) return;
       e.preventDefault();
-      prevLink.click();
-    } else if (e.key === 'ArrowRight' && nextLink && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable) {
-      e.preventDefault();
-      nextLink.click();
-    } else if ((e.key === '/' || (e.key === 'k' && (e.metaKey || e.ctrlKey))) && !inEditable) {
+      link.click();
+    } else if ((e.key === '/' || (e.key === 'k' && (e.metaKey || e.ctrlKey))) && !readerOwnsKey(e)) {
       e.preventDefault();
       openSearch('');
     }
@@ -1172,12 +1179,26 @@
   var mobileSidebar = window.matchMedia('(max-width: 768px)');
   function usesSidebarDrawer() { return !readingPreview && mobileSidebar.matches; }
 
+  // Make room for the chapter outline and editing tools without a second header row.
+  var themeSwitch = document.querySelector('.header-right .theme-toggle');
+  if (sidebar && themeSwitch && !readingPreview) {
+    var compactHeader = window.matchMedia('(max-width: 480px)');
+    var headerSearch = document.getElementById('header-search-btn');
+    function placeThemeSwitch() {
+      if (compactHeader.matches) sidebar.querySelector('.sidebar-nav').before(themeSwitch);
+      else headerSearch.after(themeSwitch);
+    }
+    placeThemeSwitch();
+    compactHeader.addEventListener('change', placeThemeSwitch);
+  }
+
   function syncSidebarState() {
     if (!sidebar) return;
     var drawer = usesSidebarDrawer();
     var open = drawer && sidebar.classList.contains('open');
     var expanded = !(readingPreview && !desktopBook) && (drawer ? open : !body.classList.contains('sidebar-collapsed'));
     body.classList.toggle('sidebar-open', open);
+    document.querySelector('.main').inert = open;
     if (!expanded && sidebar.contains(document.activeElement)) {
       var returnFocus = readingPreview ? document.getElementById('main-content') : sidebarToggle;
       if (returnFocus) returnFocus.focus({ preventScroll: true });
@@ -1214,6 +1235,7 @@
       try { window.localStorage.setItem(sidebarCollapsedKey, shouldCollapse ? '1' : '0'); } catch (e) {}
     }
     syncSidebarState();
+    if (drawer && open) sidebarClose?.focus({ preventScroll: true });
   }
 
   if (sidebarToggle) {
@@ -1230,11 +1252,10 @@
     });
   }
 
-  // Close sidebar on escape key (skip when search overlay is open)
+  // Escape dismisses only the frontmost control.
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && sidebar) {
-      var searchOverlay = document.getElementById('search-overlay');
-      if (searchOverlay && searchOverlay.open) return;
+      if (readerOwnsKey(e) || document.querySelector('dialog[open], #reader-panel:not([hidden])')) return;
       if (desktopBook) {
         if (sidebar.contains(document.activeElement)) toggleSidebar(false);
       } else if (usesSidebarDrawer()) {
@@ -1260,7 +1281,7 @@
       if (link.matches('.nav-chapter')) {
         e.preventDefault();
         e.stopPropagation();
-        scrollToTopImmediate();
+        goToChapterStart();
       }
     }, true);
   }
@@ -1325,6 +1346,7 @@
     var recentPagesKey = siteStorageKey('mdpress-recent-pages');
     var searchJumpKey = siteStorageKey('mdpress-search-jump');
     var searchIndexRequest = null;
+    var indexFailed = false;
     var activeIdx = -1;
     var searchFrame;
 
@@ -1376,10 +1398,13 @@
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
         });
-      searchIndexRequest = request.then(expandSearchIndex).catch(function(err) {
+      indexFailed = false;
+      var shared = request.then(expandSearchIndex).catch(function(err) {
+        if (searchIndexRequest === shared) indexFailed = true;
         console.warn('[mdpress] Failed to load search index:', err);
         throw err;
       });
+      searchIndexRequest = shared;
       return searchIndexRequest;
     }
 
@@ -1505,7 +1530,11 @@
     }
 
     window.openSearch = function(initialQuery) {
-      if (!overlay.open) overlay.showModal();
+      if (!overlay.open) {
+        // A new search can recover from a transient outage without reloading the book.
+        if (indexFailed) searchIndexRequest = null;
+        overlay.showModal();
+      }
       modalInput.value = initialQuery || '';
       activeIdx = -1;
       loadIndex().catch(function() {});
@@ -1601,11 +1630,12 @@
     // quotes are dropped rather than left to poison the term.
     function parseSearchTerms(raw) {
       var terms = [];
+      raw = raw.replace(/[“”]/g, '"');
       var re = /"([^"]*)"|(\S+)/g;
       var m;
       while ((m = re.exec(raw)) !== null) {
         var t = (m[1] !== undefined ? m[1] : m[2]).replace(/"/g, '').trim();
-        if (t) { terms.push(t); }
+        if (t) terms.push({ text: t, split: m[1] === undefined && cjkChar.test(t) && !/[a-z0-9]/.test(t) });
       }
       return terms;
     }
@@ -1613,21 +1643,15 @@
     // Han, kana and Hangul - the scripts written without spaces between words.
     var cjkChar = /[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]/;
 
-    // termMatches reports whether one query term is present in a haystack.
-    // A CJK reader types 数据库索引 as one unbroken run, because the script has
-    // no spaces to type; requiring that run to appear contiguously returned
-    // nothing even when both words were plainly on the page, and there was no
-    // way for the reader to guess that inserting ASCII spaces would help. So a
-    // term made only of CJK characters also matches when every one of its
-    // characters is present - the per-character behavior the manual promises.
+    // Rank intact terms ahead of scattered CJK characters. Quoted terms
+    // always require a contiguous match, even without word separators.
     function termMatches(haystack, term) {
-      if (haystack.indexOf(term) >= 0) { return true; }
-      if (/[a-z0-9]/.test(term) || !cjkChar.test(term)) { return false; }
-      for (var i = 0; i < term.length; i++) {
-        var c = term.charAt(i);
-        if (c !== ' ' && haystack.indexOf(c) < 0) { return false; }
+      if (haystack.indexOf(term.text) >= 0) return 2;
+      if (!term.split) return 0;
+      for (var i = 0; i < term.text.length; i++) {
+        if (haystack.indexOf(term.text.charAt(i)) < 0) return 0;
       }
-      return true;
+      return 1;
     }
 
     function buildSnippet(text, query, terms) {
@@ -1638,9 +1662,9 @@
       var needle = query.toLowerCase();
       var idx = lower.indexOf(needle);
       for (var n = 0; idx < 0 && terms && n < terms.length; n++) {
-        needle = terms[n];
+        needle = terms[n].text;
         idx = lower.indexOf(needle);
-        if (idx < 0 && cjkChar.test(needle)) {
+        if (idx < 0 && terms[n].split) {
           needle = needle.charAt(0);
           idx = lower.indexOf(needle);
         }
@@ -1670,30 +1694,46 @@
         // whole query meant any multi-word search ("plugin hooks") returned
         // nothing, because the words never appear adjacent.
         var terms = parseSearchTerms(qLower);
-        if (!terms.length) { terms = [qLower]; }
-        function hasAll(haystack) {
-          if (!haystack) { return false; }
+        if (!terms.length) terms = [{ text: qLower }];
+        function matchQuality(haystack) {
+          if (!haystack) return 0;
           var h = haystack.toLowerCase();
-          for (var t = 0; t < terms.length; t++) {
-            if (!termMatches(h, terms[t])) { return false; }
+          var quality = 2;
+          for (var t = 0; quality && t < terms.length; t++) {
+            quality = Math.min(quality, termMatches(h, terms[t]));
           }
-          return true;
+          return quality;
         }
-        // Three ranking flags give eight scores. Keep only the first 20
-        // entries per score in document order, but count every match.
-        var ranked = Array.from({ length: 8 }, function() { return []; });
+        // Within each match quality, prefer titles, paths, then sections.
+        // Keep the first 20 per score in book order, but count every match.
+        var ranked = Array.from({ length: 16 }, function() { return []; });
         var totalMatches = 0;
-        for (var i = 0; i < index.length; i++) {
-          var entry = index[i];
-          var titleMatch = hasAll(entry.t);
-          var pathMatch = hasAll(entry.p);
-          var textMatch = (entry.h || (!titleMatch && !pathMatch)) && hasAll(entry.x);
-          if (!titleMatch && !pathMatch && !textMatch) continue;
+        function rank(entry, sectionQuality) {
+          var title = matchQuality(entry.t);
+          // A heading's path is its chapter title. Matching on that path
+          // would repeat every heading for a single chapter hit.
+          var path = entry.h ? 0 : matchQuality(entry.p);
+          var body = Math.max(title, path, sectionQuality) < 2 ? matchQuality(entry.x) : 0;
+          if (body <= sectionQuality) body = 0;
+          var best = Math.max(title, path, body);
+          if (!best) return 0;
           totalMatches++;
-          // Prefer a matching section over its page for a body hit.
-          var score = (titleMatch ? 4 : 0) + (pathMatch ? 2 : 0) + (textMatch && entry.h ? 1 : 0);
-          var group = ranked[7 - score];
+          var titleMatch = title === best;
+          var pathMatch = path === best;
+          var score = (best === 2 ? 8 : 0) + (titleMatch ? 4 : 0) + (pathMatch ? 2 : 0) + (entry.h ? 1 : 0);
+          var group = ranked[15 - score];
           if (group.length < 20) group.push({ entry: entry, titleMatch: titleMatch, pathMatch: pathMatch });
+          return best;
+        }
+        // A page is followed by its headings. Prefer a direct link to the
+        // passage, keeping a page hit when the terms span several sections.
+        for (var i = 0; i < index.length; i++) {
+          var page = i;
+          var sectionQuality = 0;
+          while (index[i + 1]?.i === page) {
+            sectionQuality = Math.max(sectionQuality, rank(index[++i], 0));
+          }
+          rank(index[page], sectionQuality);
         }
         var matches = ranked.flat().slice(0, 20);
         resultsBox.inert = false;

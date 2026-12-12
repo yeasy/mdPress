@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/chromedp/cdproto/runtime"
@@ -32,6 +33,66 @@ type siteSnippet struct {
 	Href    string `json:"href"`
 	Title   string `json:"title"`
 	Snippet string `json:"snippet"`
+}
+
+func TestSiteSearchRanksExactChinesePhrases(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "手册", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{Title: "数据库与索引", Filename: "intro.html", Content: "<p>数据库有多种索引。</p>"})
+	gen.AddChapter(SiteChapter{Title: "手册", Filename: "guide.html",
+		Content:  `<h2 id="first">概述</h2><p>准备工作。</p><h2 id="second">原理</h2><p>如何建立数据库索引。</p>`,
+		Headings: []SiteNavHeading{{Title: "概述", ID: "first"}, {Title: "原理", ID: "second"}},
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	for _, query := range []string{"数据库索引", `"数据库索引"`, "“数据库索引”"} {
+		results := runSearch(t, ctx, srv.URL+"/index.html", query)
+		want := "原理"
+		if query == "数据库索引" {
+			want += ",数据库与索引"
+		}
+		if got := strings.Join(results.Titles, ","); got != want {
+			t.Errorf("%q ranked %q, want %q", query, got, want)
+		}
+	}
+	// The page is still useful when no single section covers all terms.
+	for _, query := range []string{"准备工作 数据库索引", "手册"} {
+		if got := runSearch(t, ctx, srv.URL+"/index.html", query); strings.Join(got.Titles, ",") != "手册" {
+			t.Errorf("%q should find the chapter once, got %v", query, got.Titles)
+		}
+	}
+}
+
+func TestSiteSearchRecoversOnReopen(t *testing.T) {
+	ctx := newBrowser(t)
+	files := http.FileServer(http.Dir(browserTestSite(t)))
+	var loads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search-index.json" && loads.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/intro.html"),
+		chromedp.Click(chromedp.CSS("#header-search-btn")),
+		browsertest.Keys("z"),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#search-results').textContent.includes('Search unavailable')`),
+		browsertest.Keys("or"),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('#search-results').inert`),
+		chromedp.Click(chromedp.CSS(".search-esc")),
+		chromedp.Click(chromedp.CSS("#header-search-btn")),
+		browsertest.Keys("zorbulax"),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#search-results:not([inert]) mark')?.textContent === 'zorbulax'`),
+	); err != nil || loads.Load() != 2 {
+		t.Fatalf("want one index load per opening, got %d: %v", loads.Load(), err)
+	}
 }
 
 // TestSiteSearchHighlightKeepsEntities: the site highlighted matches in the
@@ -128,8 +189,15 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		chromedp.WaitReady(chromedp.CSS(".sidebar[inert]")),
 		chromedp.Click(chromedp.CSS(".sidebar-toggle")),
 		chromedp.WaitReady(chromedp.CSS(".sidebar.open:not([inert])")),
-		chromedp.Click(chromedp.CSS(".sidebar-toggle")),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			if (!document.activeElement.matches('.sidebar-close') || !document.querySelector('main').inert ||
+				getComputedStyle(document.querySelector('.sidebar-toggle')).visibility !== 'hidden' ||
+				!document.querySelector('.sidebar .theme-toggle')) throw Error("drawer obscured or unfocused");
+		})()`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.sidebar').getBoundingClientRect().left === 0`),
+		chromedp.Click(chromedp.CSS(".sidebar-close")),
 		chromedp.WaitReady(chromedp.CSS(".sidebar[inert]")),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.sidebar-toggle') && !document.querySelector('main').inert`),
 		chromedp.Click(chromedp.CSS("#header-search-btn")),
 		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && !!document.querySelector('#search-overlay:modal')`),
 		browsertest.Keys("\t"),

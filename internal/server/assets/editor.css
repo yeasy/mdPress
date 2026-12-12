@@ -98,7 +98,7 @@
   .content.mdpress-source-mode { padding-inline: .65rem; }
 }
 @media print {
-  .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
+  .mdpress-start-writing, .mdpress-source-toggle, .mdpress-edit-trigger, .mdpress-editor, .mdpress-chapter-source { display: none !important; }
 }
 
 #main-content.mdpress-selection-painted { isolation: isolate; }

@@ -2,35 +2,28 @@
 
 下面用命令行做一本中文样书。如果你刚解压下载包，终端还找不到 `mdpress`，请先按[安装指南](installation.md)中对应系统的步骤操作。想在 Mac 窗口中编辑和导出，可以看[桌面版指南](../guide/desktop.md)。
 
-## 创建样书，打开成品
+## 创建样书，直接试写
 
 在准备存放书稿的文件夹中运行以下命令。如果已有名为 `my-book` 的非空文件夹，请换一个项目名。
 
 ```sh
 mdpress quickstart my-book --lang zh-CN
-cd my-book
-mdpress build --format html
+mdpress serve --edit --open my-book
 ```
 
-用浏览器打开当前文件夹里的 `my-book.html`。这一个文件就包含整本书，可以直接发给别人。要改正文，编辑项目里的 Markdown 文件即可。
+让终端保持运行。如果浏览器没有自动打开，访问终端里显示的网址。点击前言中的一句话，试着改写。停笔片刻，改动会自动保存到 `preface.md`。
 
-## 改一句话，看看效果
+想从空白书稿开始，可以在第一条命令末尾加上 `--blank`。打开书稿后，点击 **开始写作**，在标题下面输入正文。文字会自动保存到 `chapter.md`。点击 **返回预览** 即可查看排版。
 
-```sh
-mdpress serve --open
-```
-
-让终端保持运行。在编辑器中打开 `preface.md`，改一句话并保存，再到浏览器中打开前言查看变化。如果浏览器没有自动打开，访问终端里显示的网址即可。
-
-要添加章节，先新建一个 Markdown 文件，再把路径加入 `book.yaml` 现有的 `chapters` 列表。项目生成的 README 中有可复制的例子。书名和作者也在 `book.yaml` 中设置。
+要添加章节，在 `book.yaml` 同级目录新建一个 Markdown 文件。打开[发布检查](../guide/live-preview.md)，点击新文件旁的 **加入目录…**，选择位置并确认。书名和作者可在 `book.yaml` 中修改。
 
 ## 导出改好的书
 
 回到终端，按 Ctrl+C 停止预览，然后运行以下命令。
 
 ```sh
-mdpress validate --strict
-mdpress build --format html
+mdpress validate my-book --strict
+mdpress build my-book --format html
 ```
 
-重新打开 `my-book.html` 就能检查修改后的成品。要发布为网站，运行 `mdpress build --format site`，把生成的 `_book/` 目录中的文件上传到静态网站托管平台。导出 PDF 和 EPUB 的方法见[输出格式](../guide/output-formats.md)。
+用浏览器打开 `my-book/my-book.html` 即可阅读。这一个文件就包含整本书，可以直接发给别人。要发布为网站，运行 `mdpress build my-book --format site`，把生成的 `my-book/_book/` 目录中的文件上传到静态网站托管平台。导出 PDF 和 EPUB 的方法见[输出格式](../guide/output-formats.md)。

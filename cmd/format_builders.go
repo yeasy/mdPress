@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -496,9 +497,10 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		}
 	}
 
+	shared := bc.SharesOutputDir && filepath.Clean(outputDir) == filepath.Dir(baseName)
 	generate := func(dir string) error {
 		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown,
-			siteOutputMode{readingPreview: bc.ReadingPreview, readingFile: bc.Config.IsFilePreview()})
+			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, readingFile: bc.Config.IsFilePreview()})
 		return err
 	}
 
@@ -510,16 +512,12 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// dist` -- where nothing else writes to dist -- never replaced the
 	// directory, so a chapter deleted from book.yaml kept its published page
 	// at the old URL indefinitely.
-	if bc.SharesOutputDir && filepath.Clean(outputDir) == filepath.Dir(baseName) {
+	if shared {
 		if err := generate(outputDir); err != nil {
 			return fmt.Errorf("failed to generate HTML site: %w", err)
 		}
 		bc.Logger.Info("Output ready", slog.String("format", "site"), slog.String("path", outputDir))
 		return nil
-	}
-
-	if err := ensureReplaceableSiteDir(outputDir); err != nil {
-		return err
 	}
 
 	// Build into a temp dir next to the target, then atomically swap it in
@@ -536,6 +534,10 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		staging.Discard(bc.Logger)
 		return fmt.Errorf("failed to generate HTML site: %w", err)
 	}
+	if err := ensureReplaceableSiteDir(outputDir, bc.Config); err != nil {
+		staging.Discard(bc.Logger)
+		return err
+	}
 	if err := swapSiteDir(staging, outputDir, bc.Logger); err != nil {
 		// Rename can fail across devices; fall back to building in place.
 		bc.Logger.Debug("atomic site swap failed, rebuilding in place", slog.Any("error", err))
@@ -547,12 +549,10 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	return nil
 }
 
-// ensureReplaceableSiteDir refuses to replace a non-empty directory that does
-// not look like a previously generated site, so the atomic swap can never
-// wipe user data. A generated site always contains index.html and
-// search-index.json.
-func ensureReplaceableSiteDir(dir string) error {
-	info, err := os.Stat(dir)
+// A directory swap discards every old file. Common names such as index.html
+// alone cannot tell us whether the directory belongs exclusively to mdPress.
+func ensureReplaceableSiteDir(dir string, cfg *config.BookConfig) error {
+	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -560,7 +560,7 @@ func ensureReplaceableSiteDir(dir string) error {
 		return fmt.Errorf("stat site output directory: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("site output path %s already exists as a file; remove it or choose another --output", dir)
+		return fmt.Errorf("site output path %s is a file or symbolic link; choose a different --output directory", dir)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -569,10 +569,79 @@ func ensureReplaceableSiteDir(dir string) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	if utils.FileExists(filepath.Join(dir, "index.html")) || utils.FileExists(filepath.Join(dir, "search-index.json")) {
+	home := sitePagePrefix(filepath.Join(dir, "index.html"), 64<<10)
+	owned := dedicatedSite(dir, home) || (cfg.LangsFile != "" && dedicatedMultilingualSite(dir, cfg, home))
+	if owned && !hasBookExports(dir, cfg.BaseDir(), entries) {
 		return nil
 	}
-	return fmt.Errorf("refusing to replace %s: the directory is not empty and does not look like a generated site (no index.html or search-index.json); remove it or choose another --output", dir)
+	return fmt.Errorf("refusing to replace %s: this directory may contain other files or exports; choose an empty --output directory for the site", dir)
+}
+
+const siteGenerator = `<meta name="generator" content="mdPress">`
+
+// In-place builds also write index.html. Check all destinations before the
+// first language or a sibling file format can publish anything.
+func checkExistingHome(path, marker string) error {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if !strings.Contains(sitePagePrefix(path, 64<<10), marker) {
+		return fmt.Errorf("refusing to replace %s: choose a separate --output directory for this site", path)
+	}
+	return nil
+}
+
+func dedicatedSite(dir, home string) bool {
+	head, _, _ := strings.Cut(home, "</head>")
+	if !strings.Contains(head, siteGenerator) || strings.Contains(head, " data-mdpress-shared>") {
+		return false
+	}
+	index, err := os.Lstat(filepath.Join(dir, "search-index.json"))
+	return err == nil && index.Mode().IsRegular()
+}
+
+// Other exports can arrive after the site was built or under a different
+// book title. Files supplied by static/ are copied back by site generation.
+func hasBookExports(dir, source string, entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || name == "index.html" || name == "404.html" || name == "standalone.html" {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".html":
+			// Only sample the header. The standalone template puts the author
+			// directly after the viewport, ahead of even a long book description.
+			if !strings.Contains(sitePagePrefix(filepath.Join(dir, name), 512), `  <meta name="author" content="`) {
+				continue
+			}
+		case ".epub", ".pdf":
+		default:
+			continue
+		}
+		if src, err := os.Lstat(filepath.Join(source, "static", name)); err == nil && src.Mode().IsRegular() {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func sitePagePrefix(path string, limit int64) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 // siteStaging is the scratch area one site build stages into, created next to

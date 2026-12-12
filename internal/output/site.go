@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"html"
 	"html/template"
 	"io"
 	"log/slog"
@@ -19,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
@@ -27,12 +25,8 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-const (
-	// maxSearchTextLength limits how much text is included per page in the search index.
-	maxSearchTextLength = 50000
-	// searchSnippetExtraRunes is the number of runes after a heading title to include in the search snippet.
-	searchSnippetExtraRunes = 500
-)
+// maxSearchTextLength limits how much text is included per page in the search index.
+const maxSearchTextLength = 50000
 
 // SiteChapter stores rendered chapter data for site output.
 type SiteChapter struct {
@@ -122,6 +116,8 @@ type SiteGenerator struct {
 	// static/ directory whose contents are copied into the site root. Empty
 	// disables that copy.
 	BookRoot string
+	// SharedOutputDir marks the home page when other exports live beside it.
+	SharedOutputDir bool
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
 	ReadingPreview bool
 	// NativeSidebar is set only by the desktop reader, which has its own navigation.
@@ -471,6 +467,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			idxSitemapLink = "sitemap.xml"
 		}
 		idxData := pageData{
+			SharedOutputDir:  g.SharedOutputDir,
 			SiteTitle:        g.Meta.Title,
 			BookVersion:      g.Meta.Version,
 			SiteSubtitle:     g.Meta.Subtitle,
@@ -660,6 +657,7 @@ type breadcrumb struct {
 // pageData contains all the information needed to render a single page of the site,
 // including site metadata, page content, navigation elements, and styling.
 type pageData struct {
+	SharedOutputDir  bool
 	ReadingShare     bool
 	ReadingPreview   bool
 	NativeSidebar    bool
@@ -740,7 +738,7 @@ func readerSourcePath(source string) string {
 //
 // A page record carries the page's text (t, f, x, p). A heading record only
 // points into its page's record: i is that record's index, h the heading's
-// fragment, and o/e the UTF-16 offsets of its snippet in the page text (the
+// fragment, and o/e the UTF-16 offsets of its section in the page text (the
 // unit JavaScript strings are indexed in). The browser rebuilds f, p and x
 // from them when the index loads. Heading records used to repeat up to 500
 // characters of page text each, which made them 62% of the file.
@@ -765,15 +763,21 @@ type searchEntry struct {
 }
 
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
-	plainText := utils.ReplaceHTMLTags(utils.StripNonTextElements(body), " ")
-	plainText = html.UnescapeString(plainText)
-	plainText = strings.Join(strings.Fields(plainText), " ")
-	if utf8.RuneCountInString(plainText) > maxSearchTextLength {
-		plainText = string([]rune(plainText)[:maxSearchTextLength])
-	}
-	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Text: plainText, Path: path, Links: links,
+	pageIndex := len(entries)
+	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Path: path, Links: links,
 		GlossaryTerm: page.Glossary})
-	return append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
+	var walk func([]SiteNavHeading)
+	walk = func(items []SiteNavHeading) {
+		for _, item := range items {
+			if item.ID != "" {
+				entries = append(entries, searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID, GlossaryTerm: item.GlossaryTerm})
+			}
+			walk(item.Children)
+		}
+	}
+	walk(page.Headings)
+	entries[pageIndex].Text = searchText(body, entries[pageIndex+1:])
+	return entries
 }
 
 // Filter rendered fenced and indented examples while retaining inline code
@@ -875,63 +879,6 @@ func uniquePageFiles(pages []SiteChapter) bool {
 		seen[name] = true
 	}
 	return true
-}
-
-// searchEntriesForHeadings returns one compact record per heading of page,
-// whose own record sits at pageIndex in the index and carries plainText.
-//
-// Headings are located in document order, each search starting where the
-// previous heading was found, so a heading whose title also appears earlier
-// in the prose (an introduction that names every section, say) gets the
-// snippet under the heading rather than the mention above it.
-func searchEntriesForHeadings(page SiteChapter, plainText string, pageIndex int) []searchEntry {
-	entries := make([]searchEntry, 0)
-	cursor := 0 // byte offset in plainText
-	var walk func([]SiteNavHeading)
-	walk = func(items []SiteNavHeading) {
-		for _, item := range items {
-			if item.ID != "" {
-				entry := searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID, GlossaryTerm: item.GlossaryTerm}
-				idx := -1
-				if item.Title != "" {
-					if rel := strings.Index(plainText[cursor:], item.Title); rel >= 0 {
-						idx = cursor + rel
-					} else {
-						idx = strings.Index(plainText, item.Title)
-					}
-				}
-				if idx >= 0 {
-					// Include only a short snippet after the heading.
-					end := idx + len(item.Title)
-					for n := 0; n < searchSnippetExtraRunes && end < len(plainText); n++ {
-						_, size := utf8.DecodeRuneInString(plainText[end:])
-						end += size
-					}
-					entry.Start = utf16Len(plainText[:idx])
-					entry.End = entry.Start + utf16Len(plainText[idx:end])
-					cursor = idx + len(item.Title)
-				}
-				entries = append(entries, entry)
-			}
-			walk(item.Children)
-		}
-	}
-	walk(page.Headings)
-	return entries
-}
-
-// utf16Len is the length of s in UTF-16 code units, the unit JavaScript's
-// String.prototype.slice counts in.
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
 }
 
 func firstNonEmpty(values ...string) string {

@@ -12,6 +12,38 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 )
 
+func TestServeReservedChapterPaths(t *testing.T) {
+	book, out := t.TempDir(), t.TempDir()
+	writeProject(t, book, map[string]string{
+		"SUMMARY.md":    "# Summary\n\n* [Start](part/first.md)\n* [One](index.md)\n* [Two](404.md)\n* [Three](standalone.md)\n",
+		"part/first.md": "# Start\n\n[One](../index.md#top) [Two](../404.md#top) [Three](../standalone.md#top)\n",
+		"index.md":      "# One\n\n## Top\n\nIndex passage.\n",
+		"404.md":        "# Two\n\n## Top\n\nError passage.\n",
+		"standalone.md": "# Three\n\n## Top\n\nDownload passage.\n",
+	})
+	cfg, err := config.Discover(t.Context(), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := readProjectFile(t, out, "index.html")
+	search := readProjectFile(t, out, "search-index.json")
+	for stem, text := range map[string]string{"index": "Index passage", "404": "Error passage", "standalone": "Download passage"} {
+		page := built.pages[stem+".md"]
+		if page == "" || page == stem+".html" {
+			t.Errorf("%s.md must have a distinct chapter page, got %q", stem, page)
+			continue
+		}
+		if !strings.Contains(home, `href="`+page+`#top"`) || !strings.Contains(search, `"f":"`+page+`"`) ||
+			!strings.Contains(readProjectFile(t, out, page), text) {
+			t.Errorf("the home link, search and preview for %s.md must all reach %q", stem, page)
+		}
+	}
+}
+
 // TestServeSitePublishesTheGlossaryPage pins the preview to the build's
 // chapter assembly. serve ran its own chapter loop without the glossary
 // appendix, so the preview had no glossary page and every highlighted term

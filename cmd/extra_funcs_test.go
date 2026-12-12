@@ -829,10 +829,11 @@ func TestExpandPDFTemplateTokens(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestEnsureReplaceableSiteDir(t *testing.T) {
+	cfg := config.DefaultConfig()
 	root := t.TempDir()
 
 	t.Run("missing directory is fine", func(t *testing.T) {
-		if err := ensureReplaceableSiteDir(filepath.Join(root, "missing")); err != nil {
+		if err := ensureReplaceableSiteDir(filepath.Join(root, "missing"), cfg); err != nil {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})
@@ -842,21 +843,43 @@ func TestEnsureReplaceableSiteDir(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := ensureReplaceableSiteDir(dir); err != nil {
+		if err := ensureReplaceableSiteDir(dir, cfg); err != nil {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})
 
-	t.Run("previously generated site is fine", func(t *testing.T) {
-		dir := filepath.Join(root, "generated")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := ensureReplaceableSiteDir(dir); err != nil {
-			t.Errorf("unexpected error: %v", err)
+	for _, tc := range []struct{ name, home, index string }{
+		{"ordinary home page", "<title>My website</title>", ""},
+		{"search index alone", "", "[]"},
+		{"unrelated indexed site", "<title>My website</title>", "[]"},
+		{"missing search index", `<meta name="generator" content="mdPress">`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.home != "" {
+				writeTestFile(t, filepath.Join(dir, "index.html"), tc.home)
+			}
+			if tc.index != "" {
+				writeTestFile(t, filepath.Join(dir, "search-index.json"), tc.index)
+			}
+			if err := ensureReplaceableSiteDir(dir, cfg); err == nil {
+				t.Fatal("must not replace a site based on common filenames alone")
+			}
+		})
+	}
+
+	t.Run("older site with other exports", func(t *testing.T) {
+		for _, name := range []string{"notes.pdf", "manual-typst.pdf", "notes.epub"} {
+			dir := t.TempDir()
+			bc := newSiteBuildContext(t, dir, discardLogger())
+			bc.Config.Output.Filename = "manual.pdf"
+			if err := (&siteBuilder{}).Build(context.Background(), bc, filepath.Join(dir, "manual")); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(dir, name), "older book export")
+			if err := ensureReplaceableSiteDir(dir, bc.Config); err == nil {
+				t.Errorf("a site swap would remove %s", name)
+			}
 		}
 	})
 
@@ -868,7 +891,7 @@ func TestEnsureReplaceableSiteDir(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep me"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := ensureReplaceableSiteDir(dir); err == nil {
+		if err := ensureReplaceableSiteDir(dir, cfg); err == nil {
 			t.Error("expected refusal for a non-empty non-generated directory")
 		}
 	})
@@ -878,7 +901,7 @@ func TestEnsureReplaceableSiteDir(t *testing.T) {
 		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := ensureReplaceableSiteDir(path); err == nil {
+		if err := ensureReplaceableSiteDir(path, cfg); err == nil {
 			t.Error("expected refusal when the site output path is a file")
 		}
 	})
@@ -1044,6 +1067,7 @@ func TestSiteBuilderRefusesForeignDirectory(t *testing.T) {
 	if err := os.MkdirAll(siteDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeTestFile(t, filepath.Join(siteDir, "index.html"), "<title>Existing site</title>")
 	userFile := filepath.Join(siteDir, "notes.txt")
 	if err := os.WriteFile(userFile, []byte("keep me"), 0o644); err != nil {
 		t.Fatal(err)

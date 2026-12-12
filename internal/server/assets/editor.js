@@ -66,14 +66,15 @@
       else sessionStorage.removeItem(key);
     } catch (_) { /* The in-memory copy survives section and chapter navigation. */ }
   }
-  function remember(s) {
+  function remember(s, pendingWrite = false) {
     if (!s.file || !s.revision) return;
     const text = s.closedText ?? s.value();
-    const value = text !== s.original ? {text, revision: s.revision} : null;
+    // When leaving, a write may have reached disk without its revision reaching us.
+    const value = pendingWrite || text !== s.original ? {text, revision: s.revision} : null;
     storeDraft(draftKey(s), value);
     // The range may be gone after a rebuild. Make its draft accessible from
     // the chapter editor without applying it to an unverified range.
-    if (s.block && (s.conflict || deferredReload || s.wrote) && value) {
+    if (s.block && (pendingWrite || s.conflict || deferredReload || s.wrote) && value) {
       storeDraft(recoveryKey(s), {...value, marker:s.marker});
     }
   }
@@ -97,11 +98,13 @@
 
   function closeEditor(s, restoreFocus = true, keepPassage = false) {
     if (s !== current) return;
-    if (s.pending && s.pending === pendingPassages[0]) recoverPassages();
+    if (s.selection?.replacement || (s.pending && s.pending === pendingPassages[0])) {
+      recoverPassages(s.selection?.replacement);
+    }
     clearTimeout(s.timer);
     clearTimeout(s.waitTimer);
     clearTimeout(s.autosaveTimer);
-    remember(s);
+    remember(s, !!s.writing);
     current = null;
     s.form?.remove();
     if (s.block) {
@@ -267,7 +270,7 @@
 
   function writePassage(s, structure = null) {
     if (s.writing) return s.writing;
-    if (s !== current || !s.revision || s.conflict || s.passage.composing()) return false;
+    if (!s.revision || s.conflict || (s.closedText === undefined && (s !== current || s.passage.composing()))) return false;
     clearTimeout(s.autosaveTimer);
     const text = s.value();
     if (text === s.original && !structure) return true;
@@ -318,6 +321,24 @@
     return s.writing;
   }
 
+  async function flushPassage(s) {
+    while (s.writing || s.value() !== s.original) {
+      if (s.writing) {
+        if (!await s.writing) return false;
+      } else if (emptyParagraph(s)) {
+        s.structuring = true;
+        syncControls(s);
+        try {
+          return !!await writePassage(s, {kind:'remove', anchor:s.span?.marker ?? s.block.dataset.mdpressInline});
+        } finally {
+          s.structuring = false;
+          syncControls(s);
+        }
+      } else if (!await writePassage(s)) return false;
+    }
+    return true;
+  }
+
   function blockDestination(block, hit = null, select = null, edge = null) {
     const text = block.textContent;
     const peers = [...article.querySelectorAll(blockSelector)].filter(el => el.tagName === block.tagName && el.textContent === text);
@@ -343,11 +364,15 @@
     field.focus({preventScroll:true});
   }
 
-  function recoverPassages() {
-    const text = pendingPassages.splice(0).map(({field}) => {
+  function recoverPassages(replacement) {
+    const early = pendingPassages.splice(0).map(({field}) => {
       field.remove();
       return field.value;
-    }).filter(Boolean).join('\n\n');
+    });
+    keepUnsaved([replacement, ...early].filter(Boolean).join('\n\n'));
+  }
+
+  function keepUnsaved(text) {
     if (!text) return;
     const previous = readDraft(pendingKey)?.text;
     storeDraft(pendingKey, {text:previous ? previous + '\n\n' + text : text, revision:''});
@@ -363,8 +388,8 @@
     draft.value = text;
     draft.readOnly = true;
     draft.setAttribute('aria-label', passageLabel);
-    const message = element('span', 'mdpress-inline-status', t('The passage could not be verified. Copy your unsaved text.',
-      '无法确认目标段落，请复制尚未保存的文字。'));
+    const message = element('span', 'mdpress-inline-status', t('This text was not saved. Copy it before closing.',
+      '这段文字尚未保存，请在关闭前复制。'));
     message.setAttribute('role', 'status');
     const tools = {form:panel, status:message, copyField:draft};
     panel.append(message, draft, button(t('Copy draft', '复制草稿'), '', () => copyPassageDraft(tools, text)),
@@ -373,7 +398,7 @@
         panel.remove();
       }));
     document.body.append(panel);
-    draft.select();
+    if (!current && document.activeElement === document.body) draft.select();
   }
 
   function resumePassage(next) {
@@ -432,7 +457,7 @@
     try {
       while (s === current && s.passage && (s.writing || s.value() !== s.original)) {
         if (!await writePassage(s)) {
-          if (!s.passage.composing()) { s.exit = null; recoverPassages(); }
+          if (s === current && !s.passage.composing()) { s.exit = null; recoverPassages(); }
           return;
         }
       }
@@ -1218,7 +1243,8 @@
         },
       });
       if (s.span && !draft && !s.passage.matched) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
-      s.value = s.passage.value;
+      if (select?.replacement && !s.passage.matched) keepUnsaved(select.replacement);
+      s.value = () => s.closedText ?? s.passage.value();
       host.addEventListener('compositionend', () => requestAnimationFrame(() => {
         if (s !== current) return;
         if (s.exit) finishPassage(s, s.exit.next);
@@ -1241,7 +1267,7 @@
       remember(s);
     } catch (error) {
       if (s !== current || !s.block.isConnected) return;
-      recoverPassages();
+      recoverPassages(s.selection?.replacement);
       if (s.host) restoreBlock(s);
       s.host = null;
       s.passage = null;
@@ -1338,23 +1364,7 @@
     if (s.conflict || s.structuring || s.finishing || s.passage?.composing() || s.composing) return false;
     if (s.block && !s.passage) return s.selection?.replacement === undefined;
     if (!s.revision) return false;
-    if (s.passage) {
-      while (s === current && (s.writing || s.value() !== s.original)) {
-        if (s.writing) {
-          if (!await s.writing) return false;
-        } else if (emptyParagraph(s)) {
-          s.structuring = true;
-          syncControls(s);
-          try {
-            return !!await writePassage(s, {kind:'remove', anchor:s.span?.marker ?? s.block.dataset.mdpressInline});
-          } finally {
-            s.structuring = false;
-            syncControls(s);
-          }
-        } else if (!await writePassage(s)) return false;
-      }
-      return s === current;
-    }
+    if (s.passage) return await flushPassage(s) && s === current;
     if (s.chapter) return flushChapter(s);
     if (s.busy) return false;
     if (s.value() !== s.original) await save(s);
@@ -1465,6 +1475,13 @@
     }
     if (chapterToggle) chapterToggle.hidden = !meta;
     if (!meta || article.querySelector('.mdpress-edit-trigger')) return;
+    // A title-only chapter has no inline passage to click. Reuse the source
+    // editor and keep the prompt out of the manuscript and published book.
+    const empty = article.querySelector(':scope > .reader-bookmark-slot + h1 + .page-nav');
+    if (empty && chapterToggle) {
+      const start = button(t('Start writing', '开始写作'), 'mdpress-start-writing reader-primary', () => edit(chapterToggle));
+      empty.before(start);
+    }
     for (const link of article.querySelectorAll(authoredLink)) {
       if (editableLink(link)) link.classList.add('mdpress-editable-link');
     }
@@ -1500,8 +1517,13 @@
         flushChapter(current);
       }
       if (current.passage) {
-        if (!current.saved) writePassage(current);
-        current.closedText = current.value();
+        // The router has already replaced this chapter. Freeze the last input
+        // before releasing CodeMirror, then finish any writes in revision order.
+        const s = current;
+        s.closedText = s.value();
+        if (!s.saved && !s.conflict && !s.passage.composing()) {
+          flushPassage(s).then(ok => { if (!ok) keepUnsaved(s.closedText); });
+        }
       }
       closeEditor(current, false);
     }
@@ -1523,8 +1545,9 @@
       if (revision === next.previewRevision || !next.staleRevisions.has(revision)) {
         nextAfterReload = null;
         requestAnimationFrame(() => {
+          if (next.page !== page()) return;
           if (!current) resumePassage(next);
-          else recoverPassages();
+          else if (next === pendingPassages[0]) recoverPassages();
         });
       }
       focusAfterReload = null;
@@ -1675,10 +1698,10 @@
   window.addEventListener('scroll', reposition, {passive:true});
   window.addEventListener('resize', reposition);
   window.visualViewport?.addEventListener('resize', reposition);
-  document.addEventListener('editor-preview-reset', recoverPassages);
+  document.addEventListener('editor-preview-reset', () => recoverPassages());
   window.addEventListener('pagehide', () => {
-    recoverPassages();
-    if (current) remember(current);
+    recoverPassages(current?.selection?.replacement);
+    if (current) remember(current, !!current.writing);
   });
   install();
   showUnsaved();

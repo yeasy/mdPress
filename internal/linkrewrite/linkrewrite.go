@@ -85,13 +85,18 @@ func rewriteLinks(htmlContent, currentFile string, targets map[string]Target, mo
 		return htmlContent
 	}
 
-	normalizedCurrent := NormalizePath(currentFile)
-	currentDir := filepath.Dir(normalizedCurrent)
+	// Resolve the author's link from the source directory, then emit the
+	// result relative to the page actually assigned after name collisions.
+	currentPage := NormalizePath(currentFile)
+	currentDir := filepath.Dir(currentPage)
+	if page := targets[currentPage].PageFilename; mode == ModeSite && page != "" {
+		currentPage = page
+	}
 	return rewriteHTMLHrefs(htmlContent, projectRoot != "", func(href string) hrefResult {
 		if projectRoot != "" {
 			return rewriteProjectFileHref(href, currentFile, projectRoot)
 		}
-		return rewriteHref(href, normalizedCurrent, currentDir, targets, mode)
+		return rewriteHref(href, currentPage, currentDir, targets, mode)
 	})
 }
 
