@@ -4,7 +4,7 @@ The multi-page site, the live preview, and single-file HTML follow the reader’
 
 ## Choose an appearance
 
-On the site or in `mdpress serve`, use the three buttons in the header to select **Light**, **System**, or **Dark**. Single-file HTML has one theme button in the toolbar. Click it to cycle through the three choices. The browser remembers the choice when storage is available. In System mode the page also responds when the operating system changes appearance.
+On the site or in `mdpress serve`, choose **Light**, **System**, or **Dark** in the header. On narrow phones, open the sidebar to find these buttons. Single-file HTML has one theme button in the toolbar. Click it to cycle through the three choices. The browser remembers the choice when storage is available. In System mode the page also responds when the operating system changes appearance.
 
 ## Use the reader’s choice in your stylesheet
 

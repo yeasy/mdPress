@@ -423,7 +423,7 @@
         sel.modify(e.shiftKey ? 'extend' : 'move', e.key === 'ArrowRight' ? 'right' : 'left', e.ctrlKey || e.altKey ? 'word' : 'character');
         schedule(); return;
       }
-      if (e.key === 'Escape' && !tools.hidden) { clear(); return; }
+      if (e.key === 'Escape' && !tools.hidden) { e.preventDefault(); clear(); return; }
       if (e.key === 'Tab' && !e.shiftKey && !tools.contains(document.activeElement)) {
         if (frame) capture();
         if (selected && !tools.hidden) { e.preventDefault(); tools.querySelector('button').focus(); return; }

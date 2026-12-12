@@ -4,9 +4,9 @@ On a published site, open **Search** or press ⌘K on Mac or Ctrl+K on Windows o
 
 ## Find a passage on a site
 
-- Enter several words, such as `plugin hooks`, to find a title, chapter path, or passage containing all the words. They can appear apart. For an exact English phrase, use double quotes, as in `"command line"`.
-- Use words in the language of the text. A Chinese query such as `数据库索引` can also match a passage containing all those characters in different positions. To search mixed text, separate the terms, for example `API 文档`.
-- Results favor matching titles and chapter paths. For a match in the body, a section result takes you closer to the passage. Copy the address after opening the result to share the link to that heading.
+- Enter several words, such as `plugin hooks`, to find a title, chapter path, or passage containing all the words. They can appear apart. Use double quotes for an exact phrase, such as `"command line"` or `“数据库索引”`.
+- Without quotes, a Chinese query such as `数据库索引` finds the full phrase first, then passages containing all those characters in different positions. To search mixed text, separate the terms, for example `API 文档`.
+- For equally close matches, titles and chapter paths come first. A body match links to the section that contains it. When your words span multiple sections, the result links to the chapter. Copy the address after opening the result to share the link to that heading.
 
 ## Search online or offline
 
@@ -16,7 +16,7 @@ On a published site, open **Search** or press ⌘K on Mac or Ctrl+K on Windows o
 | Single HTML file (`html`) | The search box looks for the text you type in the open document. Results take you to the corresponding section. You can send just the HTML file. |
 | PDF or EPUB | Use the Find or Search command in the PDF viewer or e-reader. |
 
-If site search stops working after deployment, open `search-index.json` next to the site's `index.html` to check that the host serves it. If search fails in a copy opened from disk, check for `search-index.js` in that folder. If either file is missing, rebuild with `mdpress build --format site` and copy the whole website.
+If the index fails to load, close and reopen Search to try again. If the problem persists on a published site, open `search-index.json` next to the site's `index.html` to check that the host serves it. If search fails in a copy opened from disk, check for `search-index.js` in that folder. If either file is missing, rebuild with `mdpress build --format site` and copy the whole website.
 
 ## Help web search engines find a published site
 

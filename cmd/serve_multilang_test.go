@@ -48,12 +48,21 @@ func TestBuildServeOutputHonorsLangsFile(t *testing.T) {
 		t.Fatalf("buildServeOutput: %v", err)
 	}
 
+	write("LANGS.md", "# Languages\n\n- [English](en/)\n- [中文](zh/)\n- [Français](fr/)\n")
+	write("fr/README.md", "# Manuel\n")
+	if err := ensureReplaceableSiteDir(out, cfg); err != nil {
+		t.Fatalf("preview should reopen its own multilingual site: %v", err)
+	}
+	if _, err := buildServeOutput(context.Background(), cfg, out, logger, nil); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+
 	landing, err := os.ReadFile(filepath.Join(out, "index.html"))
 	if err != nil {
 		t.Fatalf("no landing page at the preview root: %v", err)
 	}
-	if !strings.Contains(string(landing), "English") || !strings.Contains(string(landing), "中文") {
-		t.Errorf("landing page should offer both languages:\n%s", landing)
+	if !strings.Contains(string(landing), "English") || !strings.Contains(string(landing), "中文") || !strings.Contains(string(landing), "Français") {
+		t.Errorf("landing page should offer all languages:\n%s", landing)
 	}
 
 	en, err := os.ReadFile(filepath.Join(out, "en", "index.html"))
@@ -68,5 +77,13 @@ func TestBuildServeOutputHonorsLangsFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(out, "zh", "index.html")); err != nil {
 		t.Errorf("no zh variant: %v", err)
+	}
+	writeTestFile(t, filepath.Join(out, "en", "notes.epub"), "older export")
+	if err := ensureReplaceableSiteDir(out, cfg); err == nil {
+		t.Error("a multilingual preview would discard the English download")
+	}
+	write("LANGS.md", "- [中文](zh/)\n- [Français](fr/)\n")
+	if err := ensureReplaceableSiteDir(out, cfg); err == nil {
+		t.Error("removing a language from LANGS.md would discard its download")
 	}
 }

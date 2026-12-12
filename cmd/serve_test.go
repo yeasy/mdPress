@@ -26,6 +26,7 @@ func TestExecuteServe_RefusesNonSiteOutputDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(outDir, "photos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeTestFile(t, filepath.Join(outDir, "index.html"), "<title>Personal site</title>")
 	keep := filepath.Join(outDir, "IMPORTANT.txt")
 	if err := os.WriteFile(keep, []byte("do not delete"), 0o600); err != nil {
 		t.Fatal(err)

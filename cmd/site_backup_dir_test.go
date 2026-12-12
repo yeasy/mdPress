@@ -4,10 +4,14 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // discardLogger returns a logger that swallows output, for tests that only
@@ -144,5 +148,177 @@ func TestExecuteServe_RefusedRunTouchesNothing(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(outDir, "README.txt")); statErr != nil {
 		t.Errorf("a refused serve run touched the output directory: %v", statErr)
+	}
+}
+
+func TestSiteOnlyBuildProtectsMixedExports(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book, output := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n")
+	build := func(formats string) error {
+		rootCmd.SetArgs([]string{"build", book, "-o", output, "-f", formats})
+		return rootCmd.Execute()
+	}
+	for range 2 {
+		if err := build("site,html,epub"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A new book title changes the expected filenames but the other editions
+	// still belong to the user.
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Second edition\n")
+	if err := build("site"); err == nil || !strings.Contains(err.Error(), "--output") {
+		t.Errorf("expected guidance to select a separate site directory, got %v", err)
+	}
+	for _, name := range []string{"Handbook.html", "Handbook.epub", "index.html"} {
+		if info, err := os.Stat(filepath.Join(output, name)); err != nil || info.Size() == 0 {
+			t.Errorf("lost %s: %v", name, err)
+		}
+	}
+}
+
+func TestSiteRebuildAllowsChapterNamedAfterBook(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	source := filepath.Join(t.TempDir(), "Handbook.md")
+	writeTestFile(t, source, "# Handbook\n")
+	out := t.TempDir()
+	for range 2 {
+		rootCmd.SetArgs([]string{"build", source, "-o", out, "-f", "site"})
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSiteRebuildDistinguishesStaticFilesFromDownloads(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book, out := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n")
+	if err := os.Mkdir(filepath.Join(book, "static"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(book, "static", "Handbook.pdf"), "static download")
+	build := func(format, dst string) error {
+		rootCmd.SetArgs([]string{"build", book, "-f", format, "-o", dst})
+		return rootCmd.Execute()
+	}
+	for range 2 {
+		if err := build("site", out); err != nil {
+			t.Fatalf("site with a static attachment: %v", err)
+		}
+	}
+	download := filepath.Join(out, "earlier-title.html")
+	if err := build("html", download); err != nil {
+		t.Fatal(err)
+	}
+	if err := build("site", out); err == nil {
+		t.Fatal("a standalone HTML book must survive even when its name differs from the current title")
+	}
+	if _, err := os.Stat(download); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildProtectsExistingHomeBeforeWriting(t *testing.T) {
+	for _, tc := range []struct{ name, formats, dir string }{
+		{"shared directory", "site,html,epub", ""},
+		{"language picker", "site", ""},
+		{"language site", "site,html", "zh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			book, out := t.TempDir(), t.TempDir()
+			if tc.name == "shared directory" {
+				writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n")
+			} else {
+				book, _ = writeTwoLanguageProject(t)
+			}
+			dir := filepath.Join(out, tc.dir)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			index := filepath.Join(dir, "index.html")
+			writeTestFile(t, index, "Existing website")
+			rootCmd.SetArgs([]string{"build", book, "-f", tc.formats, "-o", out})
+			if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "--output") {
+				t.Errorf("expected guidance to choose a separate site directory, got %v", err)
+			}
+			if entries, err := os.ReadDir(out); err != nil || len(entries) != 1 {
+				t.Errorf("refused build should create no files: %v, %v", entries, err)
+			}
+			if data, err := os.ReadFile(index); err != nil || string(data) != "Existing website" {
+				t.Errorf("existing site changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestServeRejectsTrailingSlashOnSymlink(t *testing.T) {
+	restoreGlobalFlags(t)
+	book, target := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n")
+	link := filepath.Join(book, "output")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := executeServe(ctx, book, serveOptions{Host: "127.0.0.1", OutputDir: link + string(os.PathSeparator), PortChanged: true})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("serve should reject the symlink before building: %v", err)
+	}
+}
+
+func TestServeRechecksDirectoryOnRebuild(t *testing.T) {
+	restoreGlobalFlags(t)
+	book := t.TempDir()
+	config := filepath.Join(book, "book.yaml")
+	writeTestFile(t, config, "book:\n  title: Handbook\nchapters:\n  - file: README.md\n")
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n\nFirst.\n")
+	writeTestFile(t, filepath.Join(book, "index.md"), "# Handbook\n\nSecond.\n")
+	address := startBrowserPreview(t, book, true)
+	ws, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(address, "http")+"/__mdpress_ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close() //nolint:errcheck
+	if err := ws.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	download := filepath.Join(book, "_book", "notes.epub")
+	writeTestFile(t, download, "new download")
+	writeTestFile(t, config, "book:\n  title: Handbook\nchapters:\n  - file: index.md\n")
+	for {
+		_, msg, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(msg), "refusing to replace") {
+			break
+		}
+		if strings.Contains(string(msg), "reload") {
+			t.Fatal("serve replaced a directory containing a new download")
+		}
+	}
+	if data, err := os.ReadFile(download); err != nil || string(data) != "new download" {
+		t.Fatalf("lost the new download: %v", err)
+	}
+	// The editor must still point to the chapter visible in the old preview.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address+"/__mdpress_edit?page=index.html", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Mdpress-Editor", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if data, err := io.ReadAll(resp.Body); err != nil || !strings.Contains(string(data), `"file":"README.md"`) {
+		t.Fatalf("the editor no longer matches the published page: %s, %v", data, err)
 	}
 }

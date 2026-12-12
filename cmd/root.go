@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -124,8 +125,8 @@ Features:
   - Build directly from a GitHub repository URL
 
 Quick start:
-  mdpress quickstart my-book   Create a sample project
-  cd my-book && mdpress serve  Preview the sample book
+  mdpress quickstart my-book           Create a sample project
+  mdpress serve --edit --open my-book  Open the sample book for editing
 
 Common commands:
   mdpress build                Build documents (PDF by default)
@@ -356,4 +357,27 @@ func configureRuntimeCacheEnv() {
 			slog.Debug("Failed to set MDPRESS_DISABLE_CACHE environment variable", slog.Any("error", err))
 		}
 	}
+}
+
+// Keep the invocation location so users can also paste the command straight
+// from an unpacked release, without installing mdpress on PATH.
+func bookCommand(action, dir string) string {
+	exe := shellQuote(os.Args[0])
+	if runtime.GOOS == "windows" && strings.HasPrefix(exe, "'") {
+		exe = "& " + exe // PowerShell call operator for quoted paths.
+	}
+	if strings.HasPrefix(dir, "-") {
+		action += " --"
+	}
+	return exe + " " + action + " " + shellQuote(dir)
+}
+
+func shellQuote(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
+		return value
+	}
+	if runtime.GOOS == "windows" {
+		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	}
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

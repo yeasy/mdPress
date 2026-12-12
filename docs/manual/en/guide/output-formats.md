@@ -52,7 +52,7 @@ For file formats, `--output` sets the base path and mdPress adds the format suff
 - `book.epub`
 - `book-typst.pdf` (typst format)
 
-If you pass a directory — an existing one, or any path with a trailing slash — the files are written inside that directory, and site pages are written directly into it (in place, without pruning existing files there). Any other path is treated as a filename base: `--output release/manual.html` produces `release/manual.html`, `release/manual.pdf`, and the site at `release/manual_site/`.
+If you pass a directory — an existing one, or any path with a trailing slash — the files are written inside that directory. If you request `site` together with a file format, mdPress writes pages there without pruning existing files. Any other path is treated as a filename base: `--output release/manual.html` produces `release/manual.html`, `release/manual.pdf`, and the site at `release/manual_site/`.
 
 When `site` is the **only** requested format, `--output <path>` is the site directory itself — no `_site` suffix and no guessing about whether the path exists yet:
 
@@ -62,12 +62,7 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 The `_site` suffix only appears when `site` is requested alongside a file format, because then the two share one base name.
 
-The `site` format produces a directory rather than a single file. By default it is
-written to `_book/` under the project directory — the same location `mdpress serve`
-uses, and the directory the deployment examples assume. The default site build is
-staged in a temporary directory and atomically swapped into `_book/`, so pages left
-over from renamed or removed chapters are pruned; a non-empty target that does not
-look generated (no `index.html`/`search-index.json`) is refused as a safety measure.
+The default site directory is `_book/`, which `mdpress serve` also uses. After a successful build, mdPress replaces the whole site directory to remove pages for renamed or deleted chapters. Keep your own files elsewhere. If mdPress cannot identify a dedicated site or finds other exports there, choose a new directory with `--output ./website`.
 
 **Multi-language exception:** projects with a `LANGS.md` build one tree per language
 under the output root — `<output>/en/`, `<output>/zh/` — with the language switcher at

@@ -30,7 +30,7 @@ mdpress import novel.epub -o novel
 mdpress import guide.epub notes.html https://example.com/faq -o reading
 ```
 
-Then read, edit, or build the result like any other book:
+Preview the book or export it. For a trusted local copy, add `--edit` to the preview command to edit the Markdown in your browser.
 
 ```sh
 mdpress serve novel

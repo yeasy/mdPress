@@ -52,7 +52,7 @@ mdpress build --format html,epub,site --output release/manual --plan
 - `book.epub`
 - `book-typst.pdf`（typst 格式）
 
-如果传入的是一个目录——已存在的目录，或任何以斜杠结尾的路径——文件会被写入该目录内，站点页面也会直接写入其中（就地写入，不会清理目录中已有的文件）。其他路径会被当作文件名基名处理：`--output release/manual.html` 会生成 `release/manual.html`、`release/manual.pdf`，站点则在 `release/manual_site/`。
+如果传入的是一个目录——已存在的目录，或任何以斜杠结尾的路径——文件会写入该目录。若同时请求 `site` 和文件类格式，站点页面会就地写入，不清理已有文件。其他路径会被当作文件名基名处理：`--output release/manual.html` 会生成 `release/manual.html`、`release/manual.pdf`，站点则在 `release/manual_site/`。
 
 当 `site` 是**唯一**请求的格式时，`--output <路径>` 就是站点目录本身——没有 `_site` 后缀，也不去猜这个路径是否已经存在：
 
@@ -62,11 +62,7 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 只有在 `site` 与文件类格式一起请求时才会出现 `_site` 后缀，因为那时两者共用同一个基名。
 
-`site` 格式产出的是一个目录而非单个文件。默认写入项目目录下的 `_book/`——与
-`mdpress serve` 使用的位置相同，也是各部署示例默认假设的目录。默认站点构建会先在
-临时目录中完成，再原子地替换 `_book/`，因此改名或删除章节留下的旧页面会被清理；
-如果目标目录非空且看起来不是生成产物（没有 `index.html`/`search-index.json`），
-出于安全考虑会拒绝覆盖。
+站点默认输出到项目下的 `_book/`，`mdpress serve` 也使用这个目录。构建成功后，mdPress 会整体替换独立站点目录，清理改名或删除章节留下的旧页面。请把自己的文件另存到别处。如果 mdPress 无法识别独立站点，或发现目录里还有其他格式的成品，请用 `--output ./website` 指定新目录。
 
 **多语言例外：**含 `LANGS.md` 的项目会在输出根目录下为每种语言构建一棵树——
 `<输出目录>/en/`、`<输出目录>/zh/`——语言切换页位于 `<输出目录>/index.html`。

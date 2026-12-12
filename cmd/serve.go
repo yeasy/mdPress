@@ -147,8 +147,8 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	}
 
 	// Resolve the output directory.
-	outputDir := opts.OutputDir
-	if outputDir == "" {
+	outputDir := filepath.Clean(opts.OutputDir)
+	if opts.OutputDir == "" {
 		outputDir = filepath.Join(cfg.BaseDir(), "_book")
 	}
 
@@ -160,7 +160,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// This runs before any cleanup: a refused run must leave the filesystem
 	// exactly as it found it. The sweep below used to run first, so `serve`
 	// deleted scratch next to the output and only then bailed out.
-	if err := ensureReplaceableSiteDir(outputDir); err != nil {
+	if err := ensureReplaceableSiteDir(outputDir, cfg); err != nil {
 		return err
 	}
 
@@ -211,6 +211,14 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	defer standalone.Cancel()
 
 	var publishedPages atomic.Value // holds the immutable chapter URLs from the last successful build
+	publish := func(cfg *config.BookConfig, built previewBuild) {
+		// The editor must keep using the visible site's sources if a swap fails.
+		if srv.Editor != nil {
+			srv.Editor.SetPages(cfg.BaseDir(), built.editablePages)
+		}
+		publishedPages.Store(built.pages)
+		standalone.Start(ctx, built.standalone, outputDir)
+	}
 
 	// Register the rebuild callback with atomic directory swap for safety.
 	srv.BuildFunc = func() error {
@@ -232,6 +240,11 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			staging.Discard(logger)
 			return buildErr
 		}
+		// Downloads may have been added since the preview started.
+		if err := ensureReplaceableSiteDir(outputDir, newCfg); err != nil {
+			staging.Discard(logger)
+			return err
+		}
 		// Swap the temp build into the final output directory. Shared with
 		// `build --format site` so both park the previous output inside the
 		// staging area rather than in the user's "<outputDir>.old" sibling.
@@ -242,8 +255,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 				return err
 			}
 		}
-		publishedPages.Store(built.pages)
-		standalone.Start(ctx, built.standalone, outputDir)
+		publish(newCfg, built)
 		return nil
 	}
 
@@ -253,8 +265,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
-	publishedPages.Store(built.pages)
-	standalone.Start(ctx, built.standalone, outputDir)
+	publish(cfg, built)
 	if localPreview && !proj.Remote && built.pages != nil {
 		if opts.Edit {
 			srv.ReadOutline = func(ctx context.Context) (*config.EditableOutline, error) {
@@ -376,8 +387,9 @@ type standaloneRender func(ctx context.Context) ([]byte, error)
 // previewBuild records the chapter routes and deferred HTML export produced by
 // a successful single-volume build. A multilingual tree has neither here.
 type previewBuild struct {
-	standalone standaloneRender
-	pages      previewPages
+	standalone    standaloneRender
+	pages         previewPages
+	editablePages map[string]string
 }
 
 // previewPages maps a normalized source path to its escaped preview URL path.
@@ -425,9 +437,6 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 			}
 		}
 	}
-	if editor != nil {
-		editor.SetPages(cfg.BaseDir(), editablePages)
-	}
 	logger.Info("Site build completed", slog.String("output", outputDir))
 
 	render := func(ctx context.Context) ([]byte, error) {
@@ -449,7 +458,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 		}
 		return []byte(html), nil
 	}
-	return previewBuild{standalone: render, pages: pages}, nil
+	return previewBuild{standalone: render, pages: pages, editablePages: editablePages}, nil
 }
 
 // standaloneWriter produces the preview's standalone.html in the background,

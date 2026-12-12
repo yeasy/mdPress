@@ -32,18 +32,25 @@ import (
 // (ch_NNN.html) is used instead.
 func sitePageFilenames(chapterFiles []string) []string {
 	files := make([]string, len(chapterFiles))
-	seen := make(map[string]bool)
+	// The home page repeats the first chapter. Keep all other chapters
+	// clear of it, the error page and the preview's standalone download,
+	// including when the site is copied onto a case-insensitive disk.
+	seen := map[string]bool{"index.html": true, "404.html": true, "standalone.html": true}
 
 	for i, src := range chapterFiles {
 		name := mdFileToHTMLName(src)
-		if name == "" || seen[name] {
+		if i == 0 && strings.EqualFold(name, "index.html") {
+			files[i] = "index.html"
+			continue
+		}
+		if name == "" || seen[strings.ToLower(name)] {
 			// Fallback to sequential naming on collision or empty source.
 			name = fmt.Sprintf("ch_%03d.html", i)
 			for suffix := 2; seen[name]; suffix++ {
 				name = fmt.Sprintf("ch_%03d_%d.html", i, suffix)
 			}
 		}
-		seen[name] = true
+		seen[strings.ToLower(name)] = true
 		files[i] = name
 	}
 	return files
@@ -109,9 +116,10 @@ func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []
 }
 
 type siteOutputMode struct {
-	live           bool
-	readingPreview bool
-	readingFile    bool
+	sharedOutputDir bool
+	live            bool
+	readingPreview  bool
+	readingFile     bool
 }
 
 // generateBookSite writes the multi-page site for a book's chapters into
@@ -155,6 +163,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	})
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()
+	siteGen.SharedOutputDir = mode.sharedOutputDir
 	siteGen.ReadingPreview = mode.readingPreview
 	siteGen.ReadingFile = mode.readingFile
 	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport()

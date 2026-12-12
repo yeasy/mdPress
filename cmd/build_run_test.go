@@ -759,6 +759,16 @@ func TestSitePageFilenames(t *testing.T) {
 			files:    []string{"README.md", "chapter01/README.md"},
 			expected: []string{"index.html", "chapter01/index.html"},
 		},
+		{
+			name:     "only the first chapter may use the site index",
+			files:    []string{"index.md", "README.md", "part/404.md", "part/standalone.md"},
+			expected: []string{"index.html", "ch_001.html", "part/404.html", "part/standalone.html"},
+		},
+		{
+			name:     "generated pages and fallback names also collide on case-insensitive disks",
+			files:    []string{"CH_001.md", "Index.md", "Standalone.md", "404.md"},
+			expected: []string{"CH_001.html", "ch_001_2.html", "ch_002.html", "ch_003.html"},
+		},
 	}
 
 	for _, tt := range tests {

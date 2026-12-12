@@ -117,7 +117,7 @@ func TestSiteSearchJSKeepsHelpers(t *testing.T) {
 	if !strings.Contains(js, "var terms = parseSearchTerms(qLower);") {
 		t.Error("doSearch should build its terms with parseSearchTerms")
 	}
-	if !strings.Contains(js, "if (!termMatches(h, terms[t])) { return false; }") {
+	if !strings.Contains(js, "termMatches(h, terms[t])") {
 		t.Error("doSearch should test each term with termMatches, not a raw indexOf")
 	}
 	if strings.Contains(js, `var terms = qLower.split(/\s+/)`) {

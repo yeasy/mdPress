@@ -219,7 +219,7 @@ body.sidebar-resizing .main { transition: none; }
   grid-template-columns: minmax(0, 1fr);
 }
 .content {
-  max-width: min(860px, 100%); margin: 0 auto; padding: 40px 50px 80px;
+  width: 100%; max-width: min(860px, 100%); margin: 0 auto; padding: 40px 50px 80px;
   overflow-wrap: anywhere; min-width: 0;
 }
 /* Keep a readable prose measure on wide screens while giving tables,
@@ -512,6 +512,8 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
   padding-top: 2em;
   border-top: 1px solid #e8e8e8;
 }
+.page-nav:not(:has(a)),
+.page-nav:not(:has(a)) + .page-meta:not(:has(a)) { display: none; }
 .page-nav > span {
   /* Placeholder for empty nav slots */
 }
@@ -698,10 +700,11 @@ body.sidebar-collapsed .page-header { padding-left: 56px; }
 }
 
 @media (max-width: 768px) {
-  .sidebar { transform: translateX(-100%); }
+  .sidebar { transform: translateX(-100%); max-width: calc(100vw - 56px); }
   .sidebar:not(.open) { pointer-events: none; }
   .sidebar.open { transform: translateX(0); box-shadow: 2px 0 12px rgba(0,0,0,.2); }
   .sidebar-toggle { opacity: 1; pointer-events: auto; }
+  body.sidebar-open .sidebar-toggle { visibility: hidden; }
   .sidebar-resize-handle { display: none; }
   /* Enter the phone layout immediately. Animating the desktop margin
      temporarily moves the chapter button outside the viewport. */
@@ -1094,6 +1097,9 @@ html[data-theme="dark"] .theme-toggle button.active { background: #89b4fa; color
 }
 .theme-toggle button:hover { background: #e0e0e0; color: #333; }
 .theme-toggle button.active { background: #245cab; color: #fff; box-shadow: 0 1px 3px rgba(66,133,244,0.3); }
+.sidebar > .theme-toggle { display: flex; margin: 10px 16px 14px; }
+.sidebar > .theme-toggle button { flex: 1; min-height: 36px; }
+.sidebar > .theme-toggle svg { vertical-align: middle; }
 
 /* ===== Print Styles ===== */
 @media print {

@@ -83,6 +83,9 @@ type languageBuild struct {
 }
 
 func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string) ([]languageBuild, error) {
+	if err := checkExistingHome(multilingualLandingPath(outputRoot), multilingualLandingIntro); err != nil {
+		return nil, err
+	}
 	variants := make([]languageBuild, 0, len(langs))
 	for _, lang := range langs {
 		langDir := filepath.Join(rootDir, lang.Dir)
@@ -186,6 +189,45 @@ func multilingualLandingPath(outputRoot string) string {
 	return filepath.Join(outputRoot, "index.html")
 }
 
+const multilingualLandingIntro = "Select a language output generated from this multi-language project."
+
+// A multilingual preview has a language picker and one site per language.
+// Older pickers also list the downloads in a shared output directory.
+func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) bool {
+	if !strings.Contains(home, multilingualLandingIntro) || !strings.Contains(home, ">SITE</a>") {
+		return false
+	}
+	for _, format := range []string{"HTML", "PDF", "EPUB"} {
+		if strings.Contains(home, ">"+format+"</a>") {
+			return false
+		}
+	}
+	// Inspect the published tree, not LANGS.md: languages may have been
+	// added or removed since the last preview. Stop at each site's root.
+	found := false
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == dir || !entry.IsDir() {
+			return err
+		}
+		index := filepath.Join(path, "index.html")
+		if _, err := os.Lstat(index); errors.Is(err, fs.ErrNotExist) {
+			return nil // Language paths may be nested.
+		}
+		lang, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(path)
+		if err != nil || !dedicatedSite(path, sitePagePrefix(index, 64<<10)) ||
+			hasBookExports(path, filepath.Join(cfg.BaseDir(), lang), entries) {
+			return fs.ErrInvalid
+		}
+		found = true
+		return fs.SkipDir
+	})
+	return err == nil && found
+}
+
 func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSummary) error {
 	if len(summaries) == 0 {
 		return nil
@@ -210,7 +252,7 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	b.WriteString(".card h2{margin:0 0 4px;font-size:1.1rem;} .meta{color:#6b7280;font-size:.9rem;margin-bottom:12px;} ")
 	b.WriteString("ul{list-style:none;padding:0;margin:0;} li+li{margin-top:8px;} a{color:#2563eb;text-decoration:none;} a:hover{text-decoration:underline;}\n")
 	b.WriteString("</style>\n</head>\n<body>\n<div class=\"wrap\">\n<h1>Language Variants</h1>\n")
-	b.WriteString("<p>Select a language output generated from this multi-language project.</p>\n<div class=\"grid\">\n")
+	b.WriteString("<p>" + multilingualLandingIntro + "</p>\n<div class=\"grid\">\n")
 	if defaultTarget != "" {
 		fmt.Fprintf(&b, "<div class=\"notice\">Redirecting to the default language in a moment. If you prefer, choose a language below. <a href=\"%s\">Open default now</a>.</div>\n", utils.EscapeHTML(defaultTarget))
 	}

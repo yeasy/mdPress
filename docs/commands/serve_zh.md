@@ -64,7 +64,7 @@ mdpress serve --config ./docs/book.yaml ./docs
 
 ### 输出目录
 
-如果没有传 `--output`，默认输出到项目目录下的 `_book/`。
+预览站点默认写入项目下的 `_book/`。重新构建时会整体替换这个目录。如果里面已有其他格式的成品或别的网站，请用 `--output ./preview` 指定单独的预览目录。
 
 ```bash
 mdpress serve

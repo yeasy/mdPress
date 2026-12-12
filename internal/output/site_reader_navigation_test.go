@@ -7,6 +7,8 @@ import (
 
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 // The home page and first chapter share annotations. Subsequent SPA swaps must
@@ -65,6 +67,15 @@ document.querySelector(".page-breadcrumb a").pathname === "/book/index.html" &&
 document.getElementById(document.querySelector(".sidebar-toggle").getAttribute("aria-controls")).matches(".sidebar")`, &menu),
 		chromedp.Click(chromedp.CSS("#chapter-menu #page-toc a")),
 		chromedp.Poll[chromedp.Void](`location.hash === "#linux" && document.activeElement.id === "linux"`),
+		chromedp.Click(chromedp.CSS(".sidebar-toggle")),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			document.querySelector('.sidebar.open .nav-chapter[aria-current="page"]').click();
+			if (location.hash || document.querySelector('.sidebar.open') || !document.querySelector('.sidebar').inert) {
+				throw Error("choosing the current chapter left a stale fragment or drawer");
+			}
+			history.back();
+		})()`),
+		chromedp.Poll[chromedp.Void](`location.hash === "#linux"`),
 		chromedp.Click(chromedp.CSS("#reader-notes")),
 		evalInto(`document.querySelector("#reader-panel").getAttribute("aria-modal") === "true" &&
 document.getElementById("main-content").inert && document.documentElement.scrollWidth <= window.innerWidth`, &small),
@@ -76,6 +87,39 @@ document.getElementById("main-content").inert && document.documentElement.scroll
 	}
 	if !initial || !next || !small {
 		t.Fatalf("reader states: home=%v, nested=%v, mobile=%v", initial, next, small)
+	}
+}
+
+func TestSiteReaderPanelOwnsShortcuts(t *testing.T) {
+	ctx := newBrowser(t)
+	srv := httptest.NewServer(http.FileServer(http.Dir(browserTestSite(t))))
+	defer srv.Close()
+	for _, width := range []int64{390, 1400} {
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(width, 800),
+			chromedp.Navigate(srv.URL+"/intro.html"),
+			chromedp.Click(chromedp.CSS("#reader-notes")),
+			// Observe even a navigation that has not finished loading yet.
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('.page-nav .next').onclick = e => {
+				e.preventDefault(); document.body.dataset.turned = 'yes';
+			}`),
+			browsertest.Keys(kb.ArrowRight+"/"),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				if (document.body.dataset.turned || document.querySelector('dialog[open]')) {
+					throw Error("a shortcut escaped the notes panel");
+				}
+			})()`),
+			browsertest.Keys(kb.Escape),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				if (!document.getElementById('reader-panel').hidden || document.activeElement.id !== 'reader-notes' ||
+					document.body.classList.contains('sidebar-collapsed')) throw Error("Escape did not dismiss just the panel");
+				document.querySelector('.page-nav .next').onclick = null;
+			})()`),
+			browsertest.Keys(kb.ArrowRight),
+			chromedp.Poll[chromedp.Void](`location.pathname === '/cjk.html'`),
+		); err != nil {
+			t.Fatalf("reader shortcuts at width %d: %v", width, err)
+		}
 	}
 }
 

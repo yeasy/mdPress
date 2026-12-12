@@ -1984,16 +1984,13 @@ func TestSearchEntriesForHeadingsHTMLEntities(t *testing.T) {
 			{Title: "C++ & Go", ID: "cpp-go"},
 		},
 	}
-	plainText := "Introduction C++ & Go are popular languages for systems programming"
-	entries := searchEntriesForHeadings(page, plainText, 0)
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 entry, got %d", len(entries))
+	body := `<p>Introduction</p><h2 id="cpp-go">C++ &amp; Go</h2><p>are popular languages for systems programming</p>`
+	entries := appendSearchEntries(nil, page, body, "", nil)
+	if len(entries) != 2 {
+		t.Fatalf("expected a page and a section, got %d entries", len(entries))
 	}
-	if !strings.Contains(jsSnippet(plainText, entries[0]), "C++ & Go") {
-		t.Errorf("snippet should contain heading text, got %q", jsSnippet(plainText, entries[0]))
-	}
-	if jsSnippet(plainText, entries[0]) == "C++ & Go" {
-		t.Errorf("snippet should include context beyond the heading title")
+	if got := jsSnippet(entries[0].Text, entries[1]); !strings.HasPrefix(got, "C++ & Go are popular") {
+		t.Errorf("snippet should include the decoded title and its context, got %q", got)
 	}
 }
 

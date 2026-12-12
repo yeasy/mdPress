@@ -64,7 +64,7 @@ Or provide an explicit `book.yaml` or `SUMMARY.md` in the target directory so ch
 
 ### Output Directory
 
-If `--output` is omitted, the preview site is written to `_book/` under the project directory.
+The preview defaults to `_book/` under the project directory. Rebuilds replace this directory. If it contains other exports or an unrelated website, use a separate preview directory such as `--output ./preview`.
 
 ```bash
 mdpress serve

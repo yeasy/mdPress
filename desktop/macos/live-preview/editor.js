@@ -685,6 +685,7 @@ function replaceAcrossPassages(state, { anchor, head }, replacement) {
 
 function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, onChange, onKeyDown }) {
   const editable = new Compartment();
+  let openingHit;
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
@@ -723,9 +724,26 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
             });
           },
         }),
-        EditorView.domEventHandlers({ keydown: onKeyDown }),
+        EditorView.domEventHandlers({
+          keydown: onKeyDown,
+          mousedown(event, view) {
+            // Revealing Markdown between clicks can move the word under the
+            // pointer. Only the second click of the opening gesture needs it.
+            const first = openingHit;
+            openingHit = null;
+            if (!first || event.detail !== 2 || event.button !== 0 ||
+                event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
+            const word = view.state.wordAt(first.anchor);
+            if (!word || word.to < first.head) return false;
+            view.dispatch({ selection: word, userEvent: "select.pointer" });
+            return true;
+          },
+        }),
         EditorView.updateListener.of(update => {
-          if (update.docChanged) onChange();
+          if (update.docChanged) {
+            openingHit = null;
+            onChange();
+          }
         }),
         keymap.of([...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
@@ -740,6 +758,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     const effects = interaction.of({ focused: true });
     if (range && range.anchor < range.head) {
       matched = true;
+      if (hit && !select) openingHit = range;
       if (typeof select?.replacement === "string") {
         const { caret, ...changes } = select.span ? replaceAcrossPassages(view.state, range, select.replacement) :
           { from: range.anchor, to: range.head, insert: select.replacement, caret: range.anchor + select.replacement.length };

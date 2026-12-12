@@ -400,7 +400,133 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		hasCaret(t, ctx, passage+" + p + p")
 	})
 
-	t.Run("keep early input when the target changed on disk", func(t *testing.T) {
+	holdRead := chromedp.Evaluate[chromedp.Void](`(() => {
+		const send = window.fetch;
+		window.fetch = async (...args) => {
+			if (new URL(args[0], location.href).searchParams.has('block')) {
+				window.fetch = send;
+				await new Promise(resolve => { window.resumeRead = resolve; });
+			}
+			return send(...args);
+		};
+	})()`)
+	for _, outcome := range []string{"saved", "conflict", "offline", "reload", "new editor"} {
+		t.Run("leave chapter during an autosave/"+outcome, func(t *testing.T) {
+			writeTestFile(t, source, original)
+			ctx, cancel := context.WithTimeout(browser, 20*time.Second)
+			defer cancel()
+			if err := openChapter(ctx, startBrowserPreview(t, root, true), false); err != nil {
+				t.Fatal(err)
+			}
+			point, err := locateText(ctx, passage, 6)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome == "reload" {
+				// Reload before either the save response or the preview update arrives.
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
+					window.addEventListener('editor-preview-reload', e => e.stopPropagation(), true)`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The server has saved the first edit, but the browser has not yet
+			// received the new revision when the author types more and leaves.
+			if err := chromedp.Do(ctx,
+				chromedp.MouseClickXY(point.X, point.Y),
+				chromedp.Poll[chromedp.Void](`document.activeElement.matches('.cm-content')`),
+				chromedp.Evaluate[chromedp.Void](`(() => {
+					const send = window.fetch;
+					window.fetch = async (...args) => {
+						if (args[1]?.method !== 'PUT') return send(...args);
+						window.fetch = send;
+						const response = await send(...args);
+						await new Promise((resolve, reject) => { window.resumeWrite = resolve; window.failWrite = reject; });
+						return response;
+					};
+				})()`),
+				browsertest.Keys(" do"),
+				chromedp.Poll[chromedp.Void](`typeof window.resumeWrite === 'function'`),
+				browsertest.Keys(" still"),
+			); err != nil {
+				t.Fatalf("type during an autosave: %v", err)
+			}
+			const latest = "Please do still **keep** this intact."
+			want := strings.Replace(original, before, after, 1)
+			if outcome == "reload" {
+				if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
+					t.Fatal(err)
+				}
+				openSource(t, ctx, want)
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
+					Object.defineProperty(navigator, 'clipboard', {value:{writeText: async text => window.copiedDraft = text}})`),
+					chromedp.Click(chromedp.CSS(".mdpress-chapter-source .mdpress-editor-actions button")),
+					chromedp.PollFunction[chromedp.Void](`text => window.copiedDraft === text`, chromedp.WithPollingArgs(latest)),
+				); err != nil {
+					t.Fatalf("recover the latest passage from the source editor after reload: %v", err)
+				}
+				return
+			}
+			if outcome == "new editor" {
+				if err := chromedp.Do(ctx, browsertest.Keys("s", chromedp.ModifierCtrl)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.CSS(`.sidebar-nav a[data-file="intro.html"]`)),
+				chromedp.Poll[chromedp.Void](`location.pathname === '/intro.html' && !document.querySelector('.cm-content')`),
+			); err != nil {
+				t.Fatalf("leave with an edit still in flight: %v", err)
+			}
+			switch outcome {
+			case "new editor":
+				// Fail the previous chapter's explicit save while the next
+				// chapter is still collecting input for its pending source read.
+				point, err := locateText(ctx, "#main-content p[data-mdpress-inline]", 7)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := chromedp.Do(ctx, holdRead, chromedp.MouseClickXY(point.X, point.Y),
+					browsertest.Keys(" back"), chromedp.Evaluate[chromedp.Void](`window.failWrite(Error('offline'))`),
+					chromedp.PollFunction[chromedp.Void](`text => document.activeElement.value === ' back' &&
+						document.querySelector('.mdpress-unsaved textarea')?.value === text`,
+						chromedp.WithPollingArgs(latest), chromedp.WithPollingTimeout(3*time.Second)),
+					chromedp.Evaluate[chromedp.Void](`window.resumeRead()`),
+					chromedp.Poll[chromedp.Void](`document.activeElement.matches('.cm-content') &&
+						document.activeElement.textContent === 'Welcome back to the book.'`),
+				); err != nil {
+					t.Fatalf("keep typing in the new chapter after a late save failure: %v", err)
+				}
+				waitForSource(t, ctx, want)
+				return
+			case "saved":
+				want = strings.Replace(original, before, latest, 1)
+			case "conflict":
+				want = strings.Replace(original, before, "Changed elsewhere.", 1)
+				writeTestFile(t, source, want)
+			case "offline":
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+					const send = window.fetch;
+					window.fetch = (...args) => args[1]?.method === 'PUT' ? Promise.reject(Error('offline')) : send(...args);
+				})()`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.resumeWrite()`)); err != nil {
+				t.Fatal(err)
+			}
+			if outcome != "saved" {
+				draft := chromedp.PollFunction[chromedp.Void](`(text) =>
+					document.querySelector('.mdpress-unsaved textarea')?.value === text`,
+					chromedp.WithPollingArgs(latest), chromedp.WithPollingTimeout(4*time.Second))
+				if err := chromedp.Do(ctx, draft, chromedp.Reload(), draft); err != nil {
+					t.Fatalf("recover only the last edit after a failed save and reload: %v", err)
+				}
+			}
+			waitForSource(t, ctx, want)
+		})
+	}
+
+	keepEarlyInput := func(t *testing.T, replace bool) {
 		writeTestFile(t, source, original)
 		ctx, cancel := context.WithTimeout(browser, 20*time.Second)
 		defer cancel()
@@ -411,19 +537,15 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		start := chromedp.MouseClickXY(point.X, point.Y)
+		if replace {
+			start = chromedp.Evaluate[chromedp.Void](`(() => {
+				const text = document.querySelector('#passage + p strong').firstChild;
+				getSelection().setBaseAndExtent(text, 0, text, text.length);
+			})()`)
+		}
 		if err := chromedp.Do(ctx,
-			chromedp.Evaluate[chromedp.Void](`(() => {
-				const send = window.fetch;
-				window.fetch = async (...args) => {
-					if (new URL(args[0], location.href).searchParams.has('block')) {
-						window.fetch = send;
-						await new Promise(resolve => { window.resumeRead = resolve; });
-					}
-					return send(...args);
-				};
-			})()`),
-			chromedp.MouseClickXY(point.X, point.Y),
-			browsertest.Keys("draft"),
+			holdRead, start, browsertest.Keys("draft"),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -436,7 +558,9 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			t.Fatalf("recover input across a stale source request and page reload: %v", err)
 		}
 		waitForSource(t, ctx, external)
-	})
+	}
+	t.Run("keep early input when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, false) })
+	t.Run("keep replacement text when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, true) })
 
 	t.Run("autosave and move between paragraphs", func(t *testing.T) {
 		writeTestFile(t, source, original)

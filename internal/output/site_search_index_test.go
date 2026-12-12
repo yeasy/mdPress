@@ -21,6 +21,31 @@ func jsSnippet(pageText string, e searchEntry) string {
 	return string(utf16.Decode(units[e.Start:e.End]))
 }
 
+func TestSearchIndexUsesRenderedSectionBoundaries(t *testing.T) {
+	page := SiteChapter{Title: "Guide", Filename: "guide.html", Headings: []SiteNavHeading{
+		{Title: "Setup", ID: "setup", Children: []SiteNavHeading{{Title: "Usage", ID: "usage"}}},
+		{Title: "Usage", ID: "usage-2"},
+	}}
+	body := `<p>🚀 Setup and Usage</p><h2 id="setup">Setup</h2><p>Install it.</p>` +
+		`<h3 id="usage">Usage</h3><p>Run it.</p><h2 id="usage-2">Usage</h2><p>Next steps.</p>`
+	entries := appendSearchEntries(nil, page, body, "", nil)
+	for i, want := range []string{"Setup Install it.", "Usage Run it.", "Usage Next steps."} {
+		if got := jsSnippet(entries[0].Text, entries[i+1]); got != want {
+			t.Errorf("section %q includes another passage: got %q, want %q", entries[i+1].Fragment, got, want)
+		}
+	}
+}
+
+func TestSearchIndexLongSection(t *testing.T) {
+	page := SiteChapter{Headings: []SiteNavHeading{{Title: "A", ID: "a"}, {Title: "B", ID: "b"}}}
+	body := `<h2 id="a">A</h2>` + strings.Repeat("🚀", maxSearchTextLength) + `<h2 id="b">B</h2>`
+	entries := appendSearchEntries(nil, page, body, "", nil)
+	want := "A " + strings.Repeat("🚀", maxSearchTextLength-2)
+	if entries[0].Text != want || jsSnippet(entries[0].Text, entries[1]) != want || entries[2].End != 0 {
+		t.Error("a long section should cover its entire indexed text and stop at the page limit")
+	}
+}
+
 // TestSearchIndexHeadingRecordsAreCompact pins the size fix: a heading record
 // used to repeat up to 500 characters of its page's text, which made heading
 // records 62% of the manual's search index. It now points into the page.
@@ -78,9 +103,9 @@ func TestSearchIndexHeadingRecordsAreCompact(t *testing.T) {
 // on the heading, not two characters past it per emoji.
 func TestSearchEntriesForHeadingsUTF16Offsets(t *testing.T) {
 	page := SiteChapter{Title: "P", Filename: "p.html", Headings: []SiteNavHeading{{Title: "数据库", ID: "db"}}}
-	text := "🚀🚀 intro 数据库 索引 text"
-	entries := searchEntriesForHeadings(page, text, 0)
-	if got := jsSnippet(text, entries[0]); !strings.HasPrefix(got, "数据库 索引") {
+	body := `<p>🚀🚀 intro</p><h2 id="db">数据库</h2><p>索引 text</p>`
+	entries := appendSearchEntries(nil, page, body, "", nil)
+	if got := jsSnippet(entries[0].Text, entries[1]); !strings.HasPrefix(got, "数据库 索引") {
 		t.Errorf("snippet = %q", got)
 	}
 }
@@ -121,9 +146,10 @@ func TestSearchEntriesForHeadingsDocumentOrder(t *testing.T) {
 	page := SiteChapter{Title: "P", Filename: "p.html", Headings: []SiteNavHeading{
 		{Title: "Setup", ID: "setup"}, {Title: "Usage", ID: "usage"},
 	}}
-	text := "This page covers Usage and Setup. Setup install it first. Usage run the tool."
-	entries := searchEntriesForHeadings(page, text, 0)
-	if got := jsSnippet(text, entries[1]); !strings.HasPrefix(got, "Usage run the tool") {
+	body := `<p>This page covers Usage and Setup.</p><h2 id="setup">Setup</h2><p>install it first.</p>` +
+		`<h2 id="usage">Usage</h2><p>run the tool.</p>`
+	entries := appendSearchEntries(nil, page, body, "", nil)
+	if got := jsSnippet(entries[0].Text, entries[2]); !strings.HasPrefix(got, "Usage run the tool") {
 		t.Errorf("Usage snippet should come from under the heading, got %q", got)
 	}
 }
