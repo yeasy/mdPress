@@ -475,6 +475,9 @@
         white-space: break-spaces;
         box-decoration-break: clone;
       }
+      .chapter-content > :last-child {
+        margin-bottom: 0;
+      }
       pre.chroma .line {
         display: inline;
       }
