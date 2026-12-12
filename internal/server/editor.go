@@ -44,6 +44,8 @@ type SourceEditor struct {
 	dir     string
 	pages   map[string]string
 	targets map[string]linkrewrite.Target
+	onSave  func(string)
+	saves   map[string]string // source path to last revision already scheduled for preview
 }
 
 func (e *SourceEditor) SetPages(dir string, pages map[string]string) {
@@ -54,6 +56,35 @@ func (e *SourceEditor) SetPages(dir string, pages map[string]string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.dir, e.pages, e.targets = dir, pages, targets
+	for path := range e.saves {
+		rel, err := filepath.Rel(dir, path)
+		if _, present := targets[linkrewrite.NormalizePath(rel)]; err != nil || !present {
+			delete(e.saves, path)
+		}
+	}
+}
+
+// An atomic replacement can generate multiple notifications, including a
+// removal. Ignore them only while the file still contains our exact save.
+// The source lock spans replacement and registration of its revision.
+func (e *SourceEditor) savedRevision(path string) bool {
+	if e == nil || !strings.EqualFold(filepath.Ext(path), ".md") {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	digest, ok := e.saves[path]
+	if !ok {
+		return false
+	}
+	if folder, err := os.OpenRoot(filepath.Dir(path)); err == nil {
+		defer folder.Close() //nolint:errcheck
+		if data, _, err := readEditorSource(folder, filepath.Base(path)); err == nil && revision(data) == digest {
+			return true
+		}
+	}
+	delete(e.saves, path)
+	return false
 }
 
 var editorChapterMarker = regexp.MustCompile(`<span hidden data-reader-chapter="([^"]+)"`)
@@ -67,12 +98,14 @@ func (e *SourceEditor) markPage(page string) (string, bool) {
 	}
 	e.mu.Lock()
 	editable := e.pages[html.UnescapeString(page[match[2]:match[3]])] != ""
+	project := revision([]byte(e.dir))
 	e.mu.Unlock()
+	attributes := ` data-mdpress-project="` + project + `"`
 	if editable {
-		pos := match[1]
-		page = page[:pos] + " data-mdpress-editable" + page[pos:]
+		attributes += " data-mdpress-editable"
 	}
-	return page, true
+	pos := match[1]
+	return page[:pos] + attributes + page[pos:], true
 }
 
 type sourceResponse struct {
@@ -80,6 +113,7 @@ type sourceResponse struct {
 	Revision        string  `json:"revision,omitempty"`
 	Block           string  `json:"block,omitempty"`
 	PreviewRevision string  `json:"previewRevision,omitempty"`
+	PreviewDelta    int     `json:"previewDelta,omitempty"`
 	Anchor          string  `json:"anchor,omitempty"`
 	Caret           *int    `json:"caret,omitempty"`
 	Project         string  `json:"project,omitempty"`
@@ -313,9 +347,19 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved := sourceResponse{Revision: revision(updated.Bytes()), Changed: true}
+	if e.onSave != nil {
+		path := filepath.Join(e.dir, rel)
+		if e.saves == nil {
+			e.saves = make(map[string]string)
+		}
+		e.saves[path] = saved.Revision
+		e.onSave(path)
+	}
 	if block != "" {
 		saved.Block = fmt.Sprintf("raw:%s:%d:%d", saved.Revision, patch.start, len(patch.text))
 		saved.PreviewRevision = revision(editorPreviewSource(updated.Bytes()))
+		saved.PreviewDelta = editorUTF16Length(editorNormalizeLineEndings([]byte(patch.text))) -
+			editorUTF16Length(editorNormalizeLineEndings(src[patch.start:patch.end]))
 	}
 	if patch.caret != nil {
 		joined := string(editorNormalizeLineEndings([]byte(patch.text)))

@@ -305,6 +305,110 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, external)
 	})
 
+	t.Run("type during consecutive paragraph saves", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 25*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatal(err)
+		}
+		click := func(selector string, offset int) {
+			t.Helper()
+			point, err := locateText(ctx, selector, offset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, chromedp.MouseClickXY(point.X, point.Y)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		click(passage, 6)
+		if err := chromedp.Do(ctx,
+			chromedp.Poll[chromedp.Void](`document.activeElement.matches('.cm-content')`),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				window.previewUpdates = 0;
+				document.addEventListener('reader-page-change', () => window.previewUpdates++);
+				const send = window.fetch;
+				window.fetch = async (...args) => {
+					if (args[1]?.method === 'PUT') {
+						window.fetch = send;
+						await new Promise(resolve => { window.resumeWrite = resolve; });
+					}
+					return send(...args);
+				};
+			})()`), chromedp.KeyEvent(" do"),
+		); err != nil {
+			t.Fatal(err)
+		}
+		click(passage+" + p", 3)
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(" amended")); err != nil {
+			t.Fatal(err)
+		}
+		click(passage+" + p + p", 3)
+		// Keep an IME composition alive across both previous saves. Only
+		// committed text belongs in the source, never its preedit spelling.
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(" last"),
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				_, err := cdp.Call(ctx, target, input.ImeSetComposition, input.ImeSetCompositionParams{
+					Text: "zhongwen", SelectionStart: 8, SelectionEnd: 8,
+				})
+				return err
+			}),
+			chromedp.Evaluate[chromedp.Void](`window.resumeWrite()`),
+			chromedp.Poll[chromedp.Void](`window.previewUpdates >= 2`, chromedp.WithPollingTimeout(6*time.Second)),
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "中文"})
+				return err
+			}),
+		); err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Replace(original, before, after, 1)
+		want = strings.Replace(want, "The next paragraph", "The amended next paragraph", 1)
+		want = strings.Replace(want, "The following paragraph", "The last中文 following paragraph", 1)
+		waitForSource(t, ctx, want)
+		hasCaret(t, ctx, passage+" + p + p")
+	})
+
+	t.Run("keep early input when the target changed on disk", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		ctx, cancel := context.WithTimeout(browser, 20*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, startBrowserPreview(t, root, true), false); err != nil {
+			t.Fatal(err)
+		}
+		point, err := locateText(ctx, passage, 6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const send = window.fetch;
+				window.fetch = async (...args) => {
+					if (new URL(args[0], location.href).searchParams.has('block')) {
+						window.fetch = send;
+						await new Promise(resolve => { window.resumeRead = resolve; });
+					}
+					return send(...args);
+				};
+			})()`),
+			chromedp.MouseClickXY(point.X, point.Y),
+			chromedp.KeyEvent("draft"),
+		); err != nil {
+			t.Fatal(err)
+		}
+		external := strings.Replace(original, before, "Replaced externally.", 1)
+		writeTestFile(t, source, external)
+		const draft = `document.querySelector('.mdpress-unsaved textarea')?.value === 'draft'`
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.resumeRead()`),
+			chromedp.Poll[chromedp.Void](draft), chromedp.Reload(), chromedp.Poll[chromedp.Void](draft),
+		); err != nil {
+			t.Fatalf("recover input across a stale source request and page reload: %v", err)
+		}
+		waitForSource(t, ctx, external)
+	})
+
 	t.Run("autosave and move between paragraphs", func(t *testing.T) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)
@@ -720,15 +824,13 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, boundary.start+" .cm-content")),
 				chromedp.KeyEvent(boundary.edge),
 				chromedp.KeyEvent(boundary.key),
-				chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p .cm-content') &&
-					document.activeElement.textContent.includes('this intact.The next paragraph')`,
-					chromedp.WithPollingTimeout(6*time.Second)),
 				chromedp.KeyEvent("joined"),
 			); err != nil {
 				t.Fatalf("join paragraphs and type at their junction: %v", err)
 			}
 			want := strings.Replace(original, before+"\n\n"+middleText, before+"joined"+middleText, 1)
 			waitForSource(t, ctx, want)
+			hasCaret(t, ctx, passage)
 		})
 	}
 

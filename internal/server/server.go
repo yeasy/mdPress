@@ -308,6 +308,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	mux.HandleFunc("/__mdpress_ws", s.handleWebSocket)
 
 	if s.Editor != nil {
+		// A successful editor PUT has already replaced the file atomically.
+		// Only external writers need the quiet period for partial writes.
+		s.Editor.onSave = func(path string) { s.scheduleRebuild(ctx, path, ".md", 0) }
 		s.Editor.register(mux)
 	}
 	if s.ReaderAI != nil {
@@ -373,6 +376,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	err := server.Serve(ln)
 	if err != nil && errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
+		// Do not let a rebuild swap output after the caller begins cleanup.
+		s.buildMu.Lock()
+		defer s.buildMu.Unlock()
 		// The reader pressed Ctrl+C; the banner promised that would stop the
 		// server, so say it happened rather than dying mid-sentence.
 		fmt.Printf("\n  ✓ Server stopped\n")
@@ -812,6 +818,7 @@ func (s *Server) networkURLs() []string {
 func (s *Server) stopDebounceTimer() {
 	if s.debounceTimer != nil {
 		s.debounceTimer.Stop()
+		s.debounceTimer = nil
 	}
 }
 
@@ -821,8 +828,12 @@ func (s *Server) stopDebounceTimer() {
 // "" for a directory). Only when every change in the window is a stylesheet is
 // a CSS-only update sent; any other change makes it a full page reload.
 func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) {
+	s.scheduleRebuild(ctx, triggerFile, ext, debounceInterval)
+}
+
+func (s *Server) scheduleRebuild(ctx context.Context, triggerFile, ext string, delay time.Duration) {
 	s.debounceMu.Lock()
-	s.stopDebounceTimer()
+	defer s.debounceMu.Unlock()
 
 	// A non-CSS change escalates the window to a full reload, and nothing
 	// later in the window de-escalates it. An explicit flag is needed because
@@ -832,25 +843,29 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 		s.pendingFullReload = true
 	}
 
-	s.debounceTimer = time.AfterFunc(debounceInterval, func() {
-		if ctx.Err() != nil {
-			return
-		}
+	// An editor save can join a pending batch but must not interrupt
+	// an external writer's quiet period.
+	if delay == 0 && s.debounceTimer != nil {
+		return
+	}
+	s.stopDebounceTimer()
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		s.buildMu.Lock()
+		defer s.buildMu.Unlock()
 		// Snapshot and reset the batched extension at fire time under the
 		// debounce mutex, so escalations that arrived during the window are
 		// honored and the next cycle starts clean even on build failure.
 		s.debounceMu.Lock()
+		// Stop cannot revoke a callback already waiting for a slow build.
+		if s.debounceTimer != timer || ctx.Err() != nil {
+			s.debounceMu.Unlock()
+			return
+		}
+		s.debounceTimer = nil
 		fullReload := s.pendingFullReload
 		s.pendingFullReload = false
 		s.debounceMu.Unlock()
-
-		// Serialize the actual build so a callback scheduled while a slow
-		// build is still running cannot race on the output-dir swap.
-		s.buildMu.Lock()
-		defer s.buildMu.Unlock()
-		if ctx.Err() != nil {
-			return
-		}
 
 		s.logger.Info("File change detected, rebuilding...", slog.String("trigger", filepath.Base(triggerFile)))
 		s.notifyBuildStart()
@@ -880,7 +895,7 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 			s.notifyCSSUpdate()
 		}
 	})
-	s.debounceMu.Unlock()
+	s.debounceTimer = timer
 }
 
 // isIgnoredDirName reports whether a single directory name should be excluded
@@ -1070,7 +1085,7 @@ func (s *Server) watchFilesWithFsnotify(ctx context.Context) {
 			// directories inside the watched root; reacting to those (e.g. by
 			// watching or rebuilding) would make every rebuild re-trigger the
 			// watcher in an infinite loop.
-			if s.isIgnoredPath(event.Name) {
+			if s.isIgnoredPath(event.Name) || s.Editor.savedRevision(event.Name) {
 				continue
 			}
 			// Handle newly created directories BEFORE the extension filter:
@@ -1190,6 +1205,9 @@ func (s *Server) checkForChanges(modTimes map[string]time.Time) (bool, string) {
 	// A stylesheet update only refreshes CSS in the browser. Prefer a full
 	// reload when the same poll also sees a chapter or an attachment change.
 	recordChange := func(path string) {
+		if s.Editor.savedRevision(path) {
+			return
+		}
 		if changedFile == "" || strings.EqualFold(filepath.Ext(changedFile), ".css") {
 			changedFile = path
 		}
