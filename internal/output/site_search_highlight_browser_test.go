@@ -9,6 +9,8 @@ import (
 
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 // siteSnippetProbeJS returns the rendered snippet HTML and href of every result.
@@ -130,15 +132,16 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		chromedp.WaitReady(chromedp.CSS(".sidebar[inert]")),
 		chromedp.Click(chromedp.CSS("#header-search-btn")),
 		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && !!document.querySelector('#search-overlay:modal')`),
-		chromedp.KeyEvent("\t"),
+		browsertest.Keys("\t"),
 		chromedp.Poll[chromedp.Void](`document.activeElement.classList.contains('search-esc')`),
-		chromedp.KeyEvent("\t"),
+		browsertest.Keys("\t"),
 		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input'`),
 		chromedp.Click(chromedp.CSS(".search-esc")),
 		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
 		chromedp.Click(chromedp.CSS("#header-search-btn")),
-		chromedp.SendKeys(chromedp.CSS("#search-input"), "发布前检查"),
-		// SendKeys can span several frames. Only the completed query is clickable.
+		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input'`),
+		browsertest.Keys("发布前检查"),
+		// Typing can span several frames. Only the completed query is clickable.
 		chromedp.Click(chromedp.CSS("#search-results:not([inert]) .search-result[href*='#']")),
 		chromedp.WaitVisible(chromedp.CSS(".search-jump-notice")),
 		chromedp.Poll[chromedp.Void](`(() => {
@@ -170,7 +173,7 @@ func TestDesktopSearchToolbarTogglesSearch(t *testing.T) {
 		chromedp.Navigate(srv.URL+"/index.html"),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
 		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && !!document.querySelector('#search-overlay:modal')`),
-		chromedp.SendKeys(chromedp.CSS("#search-input"), "chapter"),
+		browsertest.Keys("chapter"),
 		chromedp.Click(chromedp.CSS(".search-status")),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(false)`),
 		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && document.activeElement.value === 'chapter'`),
@@ -178,7 +181,7 @@ func TestDesktopSearchToolbarTogglesSearch(t *testing.T) {
 		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
 		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input'`),
-		chromedp.KeyEvent("\x1b"),
+		browsertest.Keys("\x1b"),
 		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
 	); err != nil {
 		t.Fatal(err)

@@ -20,6 +20,7 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+	"github.com/yeasy/mdpress/internal/browsertest"
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
@@ -45,6 +46,34 @@ func newServeBrowser(t *testing.T) context.Context {
 		t.Skipf("Chrome/Chromium failed to start: %v", err)
 	}
 	return browser
+}
+
+func TestTypingAcrossFocusChange(t *testing.T) {
+	ctx := newServeBrowser(t)
+	// The preview consumes the opening key before the editor takes focus.
+	// Only subsequent keystrokes should reach the new field.
+	setup := chromedp.Evaluate[chromedp.Void](`(() => {
+		document.body.innerHTML = '<input><textarea></textarea>';
+		const opener = document.querySelector('input');
+		opener.onkeydown = e => {
+			e.preventDefault();
+			queueMicrotask(() => document.querySelector('textarea').focus());
+		};
+		opener.focus();
+	})()`)
+	const rest = "B.中"
+	for _, first := range []string{"a", kb.Enter} {
+		if err := chromedp.Do(ctx, setup, browsertest.Keys(first+rest)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('textarea').value`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != rest {
+			t.Fatalf("after consuming %q, new editor received %q, want %q", first, got, rest)
+		}
+	}
 }
 
 func TestServeInlineEditingBrowser(t *testing.T) {
@@ -160,7 +189,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				t.Errorf("first tap moved the passage from %.1f to %.1f pixels", point.Top, top)
 			}
 		}
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(" do")); err != nil {
+		if err := chromedp.Do(ctx, browsertest.Keys(" do")); err != nil {
 			t.Fatalf("edit at clicked caret: %v", err)
 		}
 		if mobile {
@@ -168,7 +197,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			hasCaret(t, ctx, passage)
 		} else {
 			if err := chromedp.Do(ctx,
-				chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(chromedp.ModifierCtrl)),
+				browsertest.Keys(kb.Enter, chromedp.ModifierCtrl),
 				chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit') &&
 					document.querySelector('#main-content #passage + p[data-mdpress-inline]')?.textContent === 'Please do keep this intact.' &&
 					document.querySelector('#main-content #passage + p strong')?.textContent === 'keep'`),
@@ -237,8 +266,8 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		}
 		openSource(t, ctx, original)
 		if err := chromedp.Do(ctx, moveToEndOfSource,
-			chromedp.KeyEvent(kb.Enter),
-			chromedp.KeyEvent("First source edit."),
+			browsertest.Keys(kb.Enter),
+			browsertest.Keys("First source edit."),
 		); err != nil {
 			t.Fatalf("type in the complete chapter source: %v", err)
 		}
@@ -290,8 +319,8 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		external := strings.Replace(original, before, "An external revision.", 1)
 		writeTestFile(t, source, external)
 		if err := chromedp.Do(ctx, moveToEndOfSource,
-			chromedp.KeyEvent(kb.Enter),
-			chromedp.KeyEvent("An unsaved browser draft."),
+			browsertest.Keys(kb.Enter),
+			browsertest.Keys("An unsaved browser draft."),
 			chromedp.Poll[chromedp.Void](`Boolean(
 				document.querySelector('#main-content.mdpress-source-mode .mdpress-chapter-source .mdpress-editor-conflict')?.getClientRects().length
 			)`, chromedp.WithPollingTimeout(6*time.Second)),
@@ -337,18 +366,18 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 					}
 					return send(...args);
 				};
-			})()`), chromedp.KeyEvent(" do"),
+			})()`), browsertest.Keys(" do"),
 		); err != nil {
 			t.Fatal(err)
 		}
 		click(passage+" + p", 3)
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(" amended")); err != nil {
+		if err := chromedp.Do(ctx, browsertest.Keys(" amended")); err != nil {
 			t.Fatal(err)
 		}
 		click(passage+" + p + p", 3)
 		// Keep an IME composition alive across both previous saves. Only
 		// committed text belongs in the source, never its preedit spelling.
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(" last"),
+		if err := chromedp.Do(ctx, browsertest.Keys(" last"),
 			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, input.ImeSetComposition, input.ImeSetCompositionParams{
 					Text: "zhongwen", SelectionStart: 8, SelectionEnd: 8,
@@ -394,7 +423,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				};
 			})()`),
 			chromedp.MouseClickXY(point.X, point.Y),
-			chromedp.KeyEvent("draft"),
+			browsertest.Keys("draft"),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -424,7 +453,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err := chromedp.Do(ctx,
 			chromedp.MouseClickXY(point.X, point.Y),
 			chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p .cm-content')`),
-			chromedp.KeyEvent(" do"),
+			browsertest.Keys(" do"),
 		); err != nil {
 			t.Fatalf("edit paragraph: %v", err)
 		}
@@ -440,14 +469,14 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if toolbarVisible {
 			t.Error("normal inline editing opened a visible toolbar")
 		}
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(" still")); err != nil {
+		if err := chromedp.Do(ctx, browsertest.Keys(" still")); err != nil {
 			t.Fatalf("continue typing after autosave: %v", err)
 		}
 		waitForSource(t, ctx, strings.Replace(original, before, "Please do still **keep** this intact.", 1))
 		hasCaret(t, ctx, passage)
 
 		const nextPassage = passage + " + p"
-		if err := chromedp.Do(ctx, chromedp.KeyEvent(" really")); err != nil {
+		if err := chromedp.Do(ctx, browsertest.Keys(" really")); err != nil {
 			t.Fatalf("type before switching paragraphs: %v", err)
 		}
 		next, err := locateText(ctx, nextPassage, 3)
@@ -458,7 +487,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			chromedp.MouseClickXY(next.X, next.Y),
 			chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p + p .cm-content')`,
 				chromedp.WithPollingTimeout(6*time.Second)),
-			chromedp.KeyEvent(" amended"),
+			browsertest.Keys(" amended"),
 		); err != nil {
 			state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](
 				`JSON.stringify({active:document.activeElement?.className, tools:document.querySelector('.mdpress-inline-tools')?.textContent})`,
@@ -473,7 +502,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		external := strings.Replace(want, "Another paragraph.", "An external edit.", 1)
 		writeTestFile(t, source, external)
 		if err := chromedp.Do(ctx,
-			chromedp.KeyEvent(" local"),
+			browsertest.Keys(" local"),
 			chromedp.Poll[chromedp.Void](`document.querySelector('.mdpress-inline-tools')?.textContent.includes('Copy draft')`),
 		); err != nil {
 			t.Fatalf("show the autosave conflict: %v", err)
@@ -507,7 +536,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				selection.removeAllRanges();
 				selection.addRange(range);
 			})()`),
-			chromedp.KeyEvent(" joined"),
+			browsertest.Keys(" joined"),
 		); err != nil {
 			t.Fatalf("replace a selection spanning two paragraphs with typed text: %v", err)
 		}
@@ -558,7 +587,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 						return fetchSource(...args);
 					};
 				})()`),
-				chromedp.KeyEvent(kb.Home), chromedp.KeyEvent(prefix),
+				browsertest.Keys(kb.Home), browsertest.Keys(prefix),
 				chromedp.Poll[chromedp.Void](`typeof window.releaseDragWrite === 'function'`, chromedp.WithPollingTimeout(3*time.Second)),
 			); err != nil {
 				t.Fatalf("hold the prior autosave in flight before dragging: %v", err)
@@ -777,16 +806,16 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx,
 				chromedp.MouseClickXY(point.X, point.Y),
 				chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage + p + p .cm-content')`),
-				chromedp.KeyEvent(kb.Home),
-				chromedp.KeyEvent(kb.End, chromedp.KeyModifiers(chromedp.ModifierShift)),
-				chromedp.KeyEvent(kb.Backspace),
+				browsertest.Keys(kb.Home),
+				browsertest.Keys(kb.End, chromedp.ModifierShift),
+				browsertest.Keys(kb.Backspace),
 				chromedp.Poll[chromedp.Void](`document.activeElement?.matches('.mdpress-inline-edit .cm-content') &&
 					document.activeElement.textContent.trim() === ''`),
 			); err != nil {
 				t.Fatalf("clear the paragraph: %v", err)
 			}
 			if navigation.key != "" {
-				if err := chromedp.Do(ctx, chromedp.KeyEvent(navigation.key)); err != nil {
+				if err := chromedp.Do(ctx, browsertest.Keys(navigation.key)); err != nil {
 					t.Fatalf("press %s in the cleared paragraph: %v", navigation.name, err)
 				}
 			}
@@ -822,9 +851,9 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx,
 				chromedp.MouseClickXY(point.X, point.Y),
 				chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, boundary.start+" .cm-content")),
-				chromedp.KeyEvent(boundary.edge),
-				chromedp.KeyEvent(boundary.key),
-				chromedp.KeyEvent("joined"),
+				browsertest.Keys(boundary.edge),
+				browsertest.Keys(boundary.key),
+				browsertest.Keys("joined"),
 			); err != nil {
 				t.Fatalf("join paragraphs and type at their junction: %v", err)
 			}
@@ -847,9 +876,9 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		edits                                      []chromedp.Action[chromedp.Void]
 	}{
 		{"double click selects a formatted word during loading", before, "Please **hold** this intact.", passage + " strong", 2, true,
-			[]chromedp.Action[chromedp.Void]{chromedp.KeyEvent("hold")}},
+			[]chromedp.Action[chromedp.Void]{browsertest.Keys("hold")}},
 		{"triple click selects the paragraph during loading", wrappedParagraph, "Replacement.", passage, 3, true,
-			[]chromedp.Action[chromedp.Void]{chromedp.KeyEvent(kb.Delete), chromedp.KeyEvent("Replacement.")}},
+			[]chromedp.Action[chromedp.Void]{browsertest.Keys(kb.Delete), browsertest.Keys("Replacement.")}},
 		{"triple click selects the mounted paragraph", wrappedParagraph, "Pasted paragraph.", passage, 3, false,
 			[]chromedp.Action[chromedp.Void]{chromedp.Evaluate[chromedp.Void](`(() => {
 				const clipboardData = new DataTransfer();

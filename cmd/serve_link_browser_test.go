@@ -14,6 +14,8 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+
+	"github.com/yeasy/mdpress/internal/browsertest"
 )
 
 func TestServeEditableLinksBrowser(t *testing.T) {
@@ -111,7 +113,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 			markdown := "[" + link.label + "](" + link.raw + ")"
 			if err := chromedp.Do(ctx, point.click(1, 0), readyToEdit(markdown),
 				assertPage(address+"/chapter.html"),
-				chromedp.KeyEvent("X"),
+				browsertest.Keys("X"),
 			); err != nil {
 				t.Fatalf("edit the clicked link without navigating: %v", err)
 			}
@@ -153,7 +155,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 				chromedp.Poll[chromedp.Void](editorFocused+` &&
 					Boolean(document.activeElement.closest('.cm-editor').querySelector('.cm-selectionBackground')) &&
 					document.querySelector('.reader-selection-tools')?.hidden`, chromedp.WithPollingTimeout(5*time.Second)),
-				chromedp.KeyEvent("Replacement"),
+				browsertest.Keys("Replacement"),
 			); err != nil {
 				t.Fatalf("type into the focused selection without opening the notes toolbar: %v", err)
 			}
@@ -173,7 +175,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		}
 		point := linkTextPoint(t, ctx, `#main-content a[href="#here"]`, 0)
 		if err := chromedp.Do(ctx, point.click(1, 0), readyToEdit("[Lantern](#here)"),
-			point.click(2, 0), chromedp.KeyEvent("Replacement"),
+			point.click(2, 0), browsertest.Keys("Replacement"),
 		); err != nil {
 			t.Fatalf("double click the original first-letter position after the editor opens: %v", err)
 		}
@@ -193,7 +195,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		}
 		// Keep focus inside the card on mouse-down, as some browsers do for links.
 		// Hold the source response so mounting the editor cannot dismiss the card for us.
-		if err := chromedp.Do(ctx, focusLink, chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Enter),
+		if err := chromedp.Do(ctx, focusLink, browsertest.Keys(kb.Tab), browsertest.Keys(kb.Enter),
 			previewLoaded, holdSource("GET"),
 			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.querySelector(%q)
 				.addEventListener('mousedown', event => event.preventDefault(), {once:true})`, crossLink)),
@@ -223,7 +225,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 
 	t.Run("the preview title navigates to the referenced section", func(t *testing.T) {
 		ctx, address, _ := start(t, true)
-		if err := chromedp.Do(ctx, focusLink, chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Enter), previewLoaded,
+		if err := chromedp.Do(ctx, focusLink, browsertest.Keys(kb.Tab), browsertest.Keys(kb.Enter), previewLoaded,
 			chromedp.Click(chromedp.CSS("#reader-preview h3 .reader-preview-open")),
 			assertPage(address+"/other.html#there"),
 		); err != nil {
@@ -269,7 +271,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 			// Edit between the letters so the link target remains in an active editor.
 			from := linkTextPoint(t, ctx, fmt.Sprintf(`#main-content a[href=%q]`, link.href), 4)
 			if err := chromedp.Do(ctx, holdSource("PUT"), from.click(1, 0), readyToEdit("["+link.label+"]("+link.raw+")"),
-				chromedp.KeyEvent("X"),
+				browsertest.Keys("X"),
 			); err != nil {
 				t.Fatalf("leave a draft in the same paragraph as the link: %v", err)
 			}
@@ -298,7 +300,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		ctx, address, _ := start(t, true)
 		from := linkTextPoint(t, ctx, `#main-content a[href="#here"]`, 4)
 		if err := chromedp.Do(ctx, from.click(1, 0), readyToEdit("[Lantern](#here)"),
-			chromedp.KeyEvent("X"), chromedp.KeyEvent(kb.Escape),
+			browsertest.Keys("X"), browsertest.Keys(kb.Escape),
 			chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit')`, chromedp.WithPollingTimeout(4*time.Second)),
 		); err != nil {
 			t.Fatalf("leave a draft in this tab without saving: %v", err)
@@ -321,7 +323,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		ctx, address, source := start(t, true)
 		from := linkTextPoint(t, ctx, `#main-content a[href="#here"]`, 4)
 		if err := chromedp.Do(ctx, holdSource("PUT"), from.click(1, 0), readyToEdit("[Lantern](#here)"),
-			chromedp.KeyEvent("X"),
+			browsertest.Keys("X"),
 		); err != nil {
 			t.Fatalf("start an unsaved link edit: %v", err)
 		}
