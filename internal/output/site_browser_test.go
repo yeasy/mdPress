@@ -20,6 +20,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
+	"github.com/yeasy/mdpress/internal/browsertest"
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
@@ -854,7 +855,7 @@ func TestSiteCopyButtonKeyboardAndFallback(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		var onButton bool
 		if err := chromedp.Do(ctx,
-			chromedp.KeyEvent("\t"),
+			browsertest.Keys("\t"),
 			evalInto(`document.activeElement !== null && document.activeElement.classList.contains('copy-btn')`, &onButton),
 		); err != nil {
 			t.Fatalf("tabbing failed: %v", err)

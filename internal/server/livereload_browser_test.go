@@ -14,6 +14,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+	"github.com/yeasy/mdpress/internal/browsertest"
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
@@ -173,7 +174,7 @@ func TestLiveReloadKeepsRoutineRebuildsInDevPanel(t *testing.T) {
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('#mdpress-serve-status summary').focus()`),
-		chromedp.KeyEvent(kb.Enter),
+		browsertest.Keys(kb.Enter),
 		chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-status details').open &&
 			document.querySelector('#mdpress-serve-status pre').innerText.includes('chapter.md')`)); err != nil {
 		t.Fatalf("open error details with the keyboard: %v", err)

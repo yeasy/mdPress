@@ -8,6 +8,7 @@ run:
 linters:
   enable:
     - errcheck
+    - forbidigo
     - govet
     - staticcheck
     - ineffassign
@@ -33,6 +34,12 @@ linters:
         - os.RemoveAll
         - os.Unsetenv
         - os.Setenv
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^chromedp\.(KeyEvent(Node)?|SendKeys)$'
+          pkg: '^github\.com/chromedp/chromedp$'
+          msg: 'Use browsertest.Keys so a focus change cannot deliver a second character'
     gocritic:
       disabled-checks:
         - ifElseChain
