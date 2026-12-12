@@ -1,39 +1,16 @@
 package output
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/yeasy/mdpress/internal/browsertest"
 )
-
-// siteSnippetProbeJS returns the rendered snippet HTML and href of every result.
-const siteSnippetProbeJS = `(async function() {
-  var input = document.querySelector('.search-input');
-  window.openSearch();
-  input.value = %s;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  await new Promise(function(r) { setTimeout(r, 600); });
-  return JSON.stringify(Array.prototype.map.call(
-    document.querySelectorAll('.search-results .search-result'),
-    function(el) {
-      var s = el.querySelector('.search-result-snippet');
-      return { href: el.getAttribute('href'), title: el.querySelector('.search-result-title').textContent, snippet: s ? s.innerHTML : '' };
-    }));
-})()`
-
-type siteSnippet struct {
-	Href    string `json:"href"`
-	Title   string `json:"title"`
-	Snippet string `json:"snippet"`
-}
 
 func TestSiteSearchRanksExactChinesePhrases(t *testing.T) {
 	ctx := newBrowser(t)
@@ -115,25 +92,8 @@ func TestSiteSearchHighlightKeepsEntities(t *testing.T) {
 	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
 	defer srv.Close()
 
-	probe := func(query string) []siteSnippet {
-		quoted, _ := json.Marshal(query)
-		var raw string
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(srv.URL+"/kitchen.html"),
-			chromedp.WaitReady(chromedp.CSS(".search-input")),
-			evalInto(strings.Replace(siteSnippetProbeJS, "%s", string(quoted), 1), &raw,
-				func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
-		); err != nil {
-			t.Fatalf("search %q: %v", query, err)
-		}
-		var out []siteSnippet
-		if err := json.Unmarshal([]byte(raw), &out); err != nil {
-			t.Fatalf("decode %q: %v", raw, err)
-		}
-		return out
-	}
-
-	results := probe("amp")
+	pageURL := srv.URL + "/kitchen.html"
+	results := runSearch(t, ctx, pageURL, "amp").Hits
 	if len(results) == 0 {
 		t.Fatal("want results for amp")
 	}
@@ -147,7 +107,7 @@ func TestSiteSearchHighlightKeepsEntities(t *testing.T) {
 	}
 
 	var heading *siteSnippet
-	hits := probe("quixotically")
+	hits := runSearch(t, ctx, pageURL, "quixotically").Hits
 	for i := range hits {
 		if hits[i].Title == "Spices" {
 			heading = &hits[i]

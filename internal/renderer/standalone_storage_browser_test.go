@@ -27,6 +27,9 @@ func writeLongTOCStandalone(t *testing.T) string {
 		id := fmt.Sprintf("ch%d", i)
 		chapters = append(chapters, ChapterHTML{Title: "Chapter " + id, ID: id, Content: "<p>Text.</p>"})
 	}
+	// Opening the active group above the viewport used to shift the saved offset.
+	chapters[0].Content = `<h2 id="topic">Topic</h2><p>Text.</p>`
+	chapters[0].Headings = []NavHeading{{Title: "Topic", ID: "topic"}}
 	document, err := renderer.Render(&RenderParts{ChaptersHTML: chapters})
 	if err != nil {
 		t.Fatal(err)
@@ -52,20 +55,21 @@ func TestStandaloneSidebarScrollSurvivesReload(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`localStorage.getItem('mdpress-sidebar-scroll-current') === '300'`),
 		chromedp.Reload(),
 		chromedp.WaitReady(chromedp.CSS("#left-sidebar")),
-		// The scroll spy marks the first chapter active once the page has
-		// laid out; that used to scroll its link into view, undoing the
-		// restore a moment later. Read the position after it has run and
-		// any smooth scroll it started has had time to finish.
-		chromedp.Poll[chromedp.Void](`document.querySelector('#sidebar-nav .toc-link.active') !== null`,
-			chromedp.WithPollingTimeout(5*time.Second)),
+		// Another layout pass can change the visible chapter without moving
+		// the reading pane. Keep the restored position through both passes.
+		chromedp.WaitReady(chromedp.CSS(`[data-group-id="ch0"] .toc-link.active`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ch0').hidden = true`),
+		chromedp.WaitReady(chromedp.CSS(`.toc-link.active[data-target="ch1"]`)),
 		chromedp.Sleep(800*time.Millisecond),
 		evalInto(`document.getElementById('left-sidebar').scrollTop`, &restored),
+		// Once the reader moves, the active chapter should follow again.
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ch60').scrollIntoView()`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('left-sidebar').scrollTop > 1000`),
 		chromedp.EmulateViewport(0, 0),
 	); err != nil {
 		t.Fatal(err)
 	}
-	// Layout on load may nudge it by a few pixels; before the fix it was 0.
-	if restored < 250 {
+	if restored < 295 || restored > 305 {
 		t.Errorf("sidebar scrollTop after reload = %v, want about 300", restored)
 	}
 }
@@ -104,7 +108,7 @@ func TestStandaloneSidebarScrollBeforeLayoutIsKept(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if position < 250 || saved != fmt.Sprint(position) {
+	if position < 295 || position > 305 || saved != fmt.Sprint(position) {
 		t.Errorf("sidebar scrollTop = %v, saved %q; want the reader's 300 kept and saved", position, saved)
 	}
 	if active != 1 {

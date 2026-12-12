@@ -233,6 +233,8 @@
       background-color: var(--color-bg-sidebar);
       border-right: 1px solid var(--color-border);
       overflow-y: auto;
+      /* Expanding the current chapter must not add its height to the saved offset on every reload. */
+      overflow-anchor: none;
       padding: 1rem 0;
       max-height: calc(100vh - 60px);
       transition: transform 0.25s ease, left 0.25s ease;
