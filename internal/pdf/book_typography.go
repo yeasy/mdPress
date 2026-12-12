@@ -50,11 +50,7 @@ func BookFontCSS() string {
   font-family: var(--mdpress-print-sans);
 }
 
-.chapter-content :is(th, td) {
-  vertical-align: top;
-}
-
-.toc-pageno, .chapter-content :is(th, td) {
+.toc-pageno {
   font-variant-numeric: lining-nums tabular-nums;
 }
 

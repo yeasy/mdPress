@@ -23,7 +23,9 @@ func TestUseDefaultPDFTypography(t *testing.T) {
 	}{
 		{"implicit default", config.StyleConfig{}, true},
 		{"technical", config.StyleConfig{Theme: "technical"}, true},
-		{"elegant", config.StyleConfig{Theme: "elegant"}, false},
+		{"elegant", config.StyleConfig{Theme: "elegant"}, true},
+		{"minimal", config.StyleConfig{Theme: "minimal"}, false},
+		{"custom elegant font", config.StyleConfig{Theme: "elegant", FontFamily: "Georgia, serif"}, false},
 		{"custom theme", config.StyleConfig{Theme: "custom.yml"}, false},
 		{"custom font", config.StyleConfig{FontFamily: "Georgia, serif"}, false},
 		{"custom CSS", config.StyleConfig{CustomCSS: "print.css"}, false},

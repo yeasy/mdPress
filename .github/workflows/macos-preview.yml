@@ -96,7 +96,14 @@ jobs:
           # The bundled WebKit helper draws Mermaid diagrams into the book without Chrome.
           diagram_book="$verified/Diagram Book"
           mkdir "$diagram_book"
-          printf '# Diagram\n\n```mermaid\nflowchart TD\n  A[Start] --> B[End]\n```\n' > "$diagram_book/README.md"
+          cat > "$diagram_book/README.md" <<'MARKDOWN'
+          # Diagram
+
+          ```mermaid
+          flowchart TD
+            A[Start] --> B[End]
+          ```
+          MARKDOWN
           MDPRESS_CHROME_PATH=/nonexistent MDPRESS_DISABLE_CACHE=1 "$engine" build "$diagram_book" --format site \
             --output "$verified/Diagram" --quiet --no-plugins
           grep -q 'class="mermaid-diagram"><svg' "$verified/Diagram/index.html"
@@ -105,9 +112,19 @@ jobs:
             --output "$verified/Sample.pdf" --verbose --no-plugins 2>&1 | grep -iE 'webkit|bookmark|metadata|error|warn' || true
           head -c 5 "$verified/Sample.pdf" | grep -q '%PDF-' || { echo "::error::Sample.pdf is not a PDF"; exit 1; }
           grep -aq '/Outlines' "$verified/Sample.pdf" || { echo "::error::Sample.pdf has no bookmarks"; exit 1; }
-          # PDFKit may break a dictionary between a key and its value.
+          # The PDF writer may break a dictionary between a key and its value.
           LC_ALL=C tr '\r\n' '  ' < "$verified/Sample.pdf" | grep -aq '/Subtype */Link' ||
             { echo "::error::Sample.pdf has no links"; exit 1; }
+          # Check real link targets and running heads on fractional-point A5 paper.
+          a5="$verified/A5"
+          mkdir -p "$a5"
+          printf '%s\n' 'book: {title: "Small book", language: en}' \
+            'style: {page_size: A5, footer: {center: "folio {page}/{pages}"}}' \
+            'chapters:' '  - {title: First, file: first.md}' '  - {title: Second, file: second.md}' > "$a5/book.yaml"
+          printf '# First\n\n[Second](second.md) and [outside](https://example.com/).\n' > "$a5/first.md"
+          printf '# Second\n\n[First](first.md)\n' > "$a5/second.md"
+          MDPRESS_PDF_ENGINE=webkit "$engine" build "$a5" --format pdf --output "$verified/A5.pdf" --no-plugins --no-cache
+          xcrun swift "$GITHUB_WORKSPACE/tests/macos/BookPDFTests.swift" "$verified/A5.pdf"
           python3 "$GITHUB_WORKSPACE/tests/macos/reading_share_package.py" "$app"
 
       - name: Upload the WebKit PDF for diagnosis

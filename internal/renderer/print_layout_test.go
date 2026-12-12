@@ -162,3 +162,37 @@ func TestPrintDiagramsFitOnePage(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintExampleKeepsItsIntroduction(t *testing.T) {
+	// The Mac helper reads break-after before WebKit switches to print media.
+	shared, _, _ := strings.Cut(pdfCSS, "@media print")
+	_, rule, found := strings.Cut(shared, ".chapter-content > p:has(+ pre)")
+	rule, _, _ = strings.Cut(rule, "}")
+	if !found || !strings.Contains(rule, "break-after: avoid") {
+		t.Error("keep the paragraph with its code example outside @media print so WebKit can group them")
+	}
+}
+
+func TestPrintBodyLeading(t *testing.T) {
+	thm := newTestTheme(t)
+	thm.LineHeight = 1.45
+	r, err := NewHTMLRenderer(newTestConfig(), thm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{{Content: "<p>Body</p><ul><li>List</li></ul>"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, "--line-height: 1.45;") {
+		t.Fatal("the selected line height must reach the PDF")
+	}
+	for _, selector := range []string{".chapter-content", "ul, ol", "p"} {
+		rules := regexp.MustCompile("(?m)^ +"+regexp.QuoteMeta(selector)+" \\{[^}]+\\}").FindAllString(html, -1)
+		for _, rule := range rules {
+			if strings.Contains(rule, "line-height:") {
+				t.Errorf("%s must inherit the author's line height from body: %s", selector, rule)
+			}
+		}
+	}
+}

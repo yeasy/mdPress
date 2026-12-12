@@ -132,7 +132,7 @@ both via `style.header`/`style.footer` (see the
 option defaults to `true` (accessible tagged PDF); set it to `false` for noticeably
 smaller files.
 
-With the built-in `technical` theme, Chromium PDF uses offline print fonts by default.
+With the built-in `technical` or `elegant` theme, Chromium PDF uses offline print fonts by default.
 Chapter titles and prose use Source Serif 4 and, for Simplified Chinese, Noto Serif SC.
 Chapter numbers, contents page references, and tables use Source Sans 3, paired with Noto Sans SC for Simplified Chinese.
 Code keeps its monospace Latin characters. The PDF embeds the glyphs it uses.

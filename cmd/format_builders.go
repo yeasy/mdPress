@@ -242,11 +242,11 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	return nil
 }
 
-// useDefaultPDFTypography reserves the bundled faces for the built-in print
-// default, where they cannot replace typography chosen by an author.
+// useDefaultPDFTypography limits bundled type to the two built-in serif
+// print designs. Author fonts, stylesheets and project themes take priority.
 func useDefaultPDFTypography(cfg *config.BookConfig) bool {
 	style := cfg.Style
-	return (style.Theme == "" || style.Theme == defaultThemeName) &&
+	return (style.Theme == "" || style.Theme == defaultThemeName || style.Theme == "elegant") &&
 		style.FontFamily == "" && style.CustomCSS == "" && customThemePath(cfg) == ""
 }
 

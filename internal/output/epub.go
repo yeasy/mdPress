@@ -25,7 +25,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/yeasy/mdpress/internal/attachment"
-	"github.com/yeasy/mdpress/internal/colorutil"
+	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
@@ -895,22 +895,12 @@ func (g *EpubGenerator) wrapXHTML(title, body string) (string, map[string]string
 	return b.String(), renamedIDs
 }
 
-// generateCoverPage emits a generated title page for EPUB readers, styled to
-// match the premium default book cover: a deep navy background (or the
-// configured book.cover.background) with text colors adapted to it.
+// generateCoverPage uses the library cover palette with reflowable text.
 func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
 	// Reading apps can override the page palette. Pair the panel's ink and
 	// background and let its text inherit the same ink.
-	bg := epubCoverBackground(g.meta.CoverBackground)
-	// Light text on dark backgrounds, deep navy ink on light ones — the same
-	// adaptive logic internal/cover applies to the PDF/HTML cover.
-	titleColor := "#f6f8fc"
-	imageShadow := "0 18px 50px rgba(0, 0, 0, 0.45)"
-	if colorutil.IsLight(bg) {
-		titleColor = "#14304a"
-		imageShadow = "0 18px 50px rgba(15, 23, 42, 0.22)"
-	}
-
+	style := cover.ResolveStyle(g.thm, g.meta.CoverBackground, false)
+	_, versionLabel, _ := cover.Labels(g.meta.Language)
 	lang := languageOrDefault(g.meta.Language)
 	var b strings.Builder
 	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
@@ -920,49 +910,54 @@ func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
   <title>%s</title>
   <meta charset="UTF-8" />
   <style>
-    html, body { height: 100%%; margin: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 1em;
-      box-sizing: border-box;
-    }
+    html, body { min-height: 100%%; margin: 0; }
     .cover {
       background-color: %s;
       color: %s;
+      font-family: %s;
       box-sizing: border-box;
-      width: 100%%;
-      max-width: 34rem;
-      margin: auto;
-      padding: 2.4em 1.5em;
-      text-align: center;
+      min-height: 100vh;
+      padding: 6vh 8%%;
+      display: flex;
+      flex-direction: column;
       overflow-wrap: break-word;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
+      text-align: left;
     }
-    .cover-image-wrap { margin-bottom: 2rem; }`,
-		utils.EscapeXML(lang), utils.EscapeXML(i18n.UIFor(lang).BookCover), bg, titleColor)
-	b.WriteString(`
+    .cover::before {
+      content: "";
+      width: 14%%;
+      border-top: 0.2em solid;
+      opacity: 0.55;
+      margin-bottom: auto;
+    }
+    .cover-image-wrap { margin: 1em auto 0; }
     .cover-image {
       display: block;
-      max-width: min(100%, 24rem);
-      max-height: 70vh;
+      max-width: 100%%;
+      max-width: min(100%%, 24rem);
+      max-height: 36vh;
       margin: 0 auto;
-`)
-	fmt.Fprintf(&b, "      box-shadow: %s;\n", imageShadow)
-	b.WriteString(`      border-radius: 0.4rem;
-      background: #fff;
     }
-    .title { font-size: 2.2rem; font-weight: 700; line-height: 1.2; margin: 0; letter-spacing: 0.02em; }
-    .subtitle { font-size: 1.1rem; margin: 1rem 0 0; opacity: 0.88; }
-    .meta { margin-top: 2rem; }
-    .meta div + div { margin-top: 0.45rem; }
-    .version { font-size: 0.86em; opacity: 0.84; }
+    .title {
+      font-size: 2em;
+      font-size: clamp(1.35em, 8vw, 2.6em);
+      font-weight: 700;
+      line-height: 1.25;
+      margin: 1em 0 0;
+      letter-spacing: 0.01em;
+      text-wrap: balance;
+    }
+    .subtitle { font-size: 1.05em; margin: 0.85em 0 0; opacity: 0.88; text-wrap: balance; }
+    .meta { margin-top: auto; padding-top: 1.5em; font-weight: 600; }
+    .meta div + div { margin-top: 0.45em; }
+    .version { font-size: 0.86em; font-weight: 400; opacity: 0.84; }
   </style>
 </head>
 <body>
   <section class="cover" epub:type="cover">
-`)
+`, utils.EscapeXML(lang), utils.EscapeXML(i18n.UIFor(lang).BookCover), style.Background, style.Ink, utils.EscapeXML(style.FontFamily))
 	// A generated cover carries the same title, subtitle and author this page
 	// renders as text, so showing it here would print everything twice.
 	if coverAsset != nil && !coverAsset.Synthesized {
@@ -981,7 +976,7 @@ func (g *EpubGenerator) generateCoverPage(coverAsset *epubAsset) string {
 			fmt.Fprintf(&b, "      <div>%s</div>\n", utils.EscapeXML(g.meta.Author))
 		}
 		if g.meta.Version != "" {
-			fmt.Fprintf(&b, "      <div class=\"version\">Version %s</div>\n", utils.EscapeXML(g.meta.Version))
+			fmt.Fprintf(&b, "      <div class=\"version\">%s %s</div>\n", versionLabel, utils.EscapeXML(g.meta.Version))
 		}
 		b.WriteString("    </div>\n")
 	}
@@ -1096,20 +1091,6 @@ func epubBodyStartsWithH1(body string) bool {
 	return false
 }
 
-// epubDefaultCoverBg mirrors internal/cover's premium deep-navy default cover
-// background.
-const epubDefaultCoverBg = "#102a43"
-
-// epubCoverBackground returns the configured cover background when it is a
-// safe CSS color value, otherwise the default navy.
-func epubCoverBackground(configured string) string {
-	configured = strings.TrimSpace(configured)
-	if colorutil.IsSafeColor(configured) {
-		return configured
-	}
-	return epubDefaultCoverBg
-}
-
 // epubMonoFontFamily is the monospace stack used for code in EPUB output.
 const epubMonoFontFamily = "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace"
 
@@ -1118,19 +1099,53 @@ const epubMonoFontFamily = "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'L
 // absolute sizes, links underlined so they stay distinguishable without color.
 const epubMinimalCSS = `/* mdpress EPUB stylesheet (minimal fallback). */
 a { text-decoration: underline; }
-img { max-width: 100%; height: auto; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-table { border-collapse: collapse; width: 100%; }
-table th, table td { border: 1px solid #cccccc; padding: 0.55em 0.85em; text-align: left; }
+table th, table td { border: 1px solid #cccccc; }
 blockquote { border-left: 3px solid #cccccc; margin: 1.2em 0; padding: 0.2em 0 0.2em 1.1em; }
 `
 
-// epubBaseCSS keeps images inside the page and centers figures and their
-// captions. It used to be an identical inline <style> in every chapter.
-const epubBaseCSS = `/* Images and figures. */
-img { max-width: 100%; height: auto; }
-figure { margin: 1rem 0; text-align: center; }
-figcaption { text-align: center; font-size: 0.9em; margin-top: 0.5rem; font-style: italic; }
+// epubBaseCSS keeps chapters reflowable, including in paginated readers
+// where overflowing a column can make text unreachable.
+const epubBaseCSS = `/* Chapter rhythm and pagination. */
+body { overflow-wrap: break-word; overflow-wrap: anywhere; }
+h1, h2, h3, h4, h5, h6 {
+  line-height: 1.35;
+  margin: 1.2em 0 0.45em;
+  text-wrap: balance;
+  page-break-after: avoid;
+  page-break-inside: avoid;
+  break-after: avoid;
+  break-inside: avoid;
+}
+h1:first-child { margin: 0 0 0.85em; }
+p, li, blockquote, pre { orphans: 2; widows: 2; }
+p { margin: 0.75em 0; }
+ul, ol { margin: 0.8em 0; padding-left: 1.6em; }
+li + li { margin-top: 0.3em; }
+li > p { margin: 0.25em 0; }
+blockquote > :first-child { margin-top: 0; }
+blockquote > :last-child { margin-bottom: 0; }
+a, code, pre { word-wrap: break-word; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; white-space: break-spaces; }
+pre code { color: inherit; white-space: inherit; }
+table { border-collapse: collapse; width: 100%; margin: 1.1em 0; line-height: 1.45; }
+table th, table td {
+  padding: 0.42em 0.48em;
+  padding-inline: min(0.48em, 2vw);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+/* Give short values such as 06:20 room to stay on one line in narrow
+   columns. Wider tables still need to shrink all the way to a glyph. */
+tr:has(> :last-child:nth-child(-n+3)) > * { min-width: min(5ch, 20vw); }
+tr, figure { page-break-inside: avoid; break-inside: avoid; }
+
+/* Images and figures. */
+img, video { max-width: 100%; height: auto; }
+audio { max-width: 100%; }
+figure { margin: 1em 0; text-align: center; }
+figcaption { text-align: center; font-size: 0.9em; margin-top: 0.5em; font-style: italic; }
 
 `
 
@@ -1159,12 +1174,19 @@ func (g *EpubGenerator) stylesheet() string {
 	// only when a chapter uses one; reading systems apply their own night mode.
 	if g.hasContentComponents() {
 		css += "\n/* Callouts and diagrams */\n" + webassets.ContentLightCSS()
+		// Keep the type and page colors paired in reader night modes. The
+		// colored edge and bold label still identify each kind of callout.
+		css += `
+.alert { color: inherit; background: transparent; padding: 0.25em 0 0.25em 0.9em; }
+.alert .alert-title { color: inherit; page-break-after: avoid; break-after: avoid; }
+`
 	}
-	// Chapters carry chroma class markup, so without these rules every code
-	// block in the book renders as undifferentiated plain text. Only the light
-	// palette is packaged: reading systems apply their own night mode over it.
+	// Use the author's code theme. Reading systems control night mode.
 	if highlight := markdown.HighlightCSSLight(g.codeTheme()); strings.TrimSpace(highlight) != "" {
 		css += "\n/* Syntax highlighting */\n" + highlight
+		// Chroma preserves newlines in the text. Its flex rows prevent a
+		// long code line from wrapping naturally across reader columns.
+		css += "\n.chroma .line { display: inline; }\n"
 	}
 	if strings.TrimSpace(g.css) != "" {
 		css += "\n/* Custom user CSS */\n" + g.css
@@ -1238,9 +1260,9 @@ func (g *EpubGenerator) epubThemeCSS() string {
 
 	// Headings with a modest relative scale — no renderer-level CSS layer
 	// exists for EPUB, so the scale lives here.
-	b.WriteString("h1, h2, h3, h4, h5, h6 {\n  font-weight: 600;\n  line-height: 1.35;\n}\n\n")
-	b.WriteString("h1 { font-size: 1.8em; }\n")
-	b.WriteString("h2 { font-size: 1.45em; }\n")
+	b.WriteString("h1, h2, h3, h4, h5, h6 {\n  font-weight: 600;\n}\n\n")
+	b.WriteString("h1 { font-size: 1.85em; font-weight: 700; }\n")
+	b.WriteString("h2 { font-size: 1.4em; }\n")
 	b.WriteString("h3 { font-size: 1.2em; }\n")
 	b.WriteString("h4, h5, h6 { font-size: 1em; }\n\n")
 
@@ -1250,17 +1272,15 @@ func (g *EpubGenerator) epubThemeCSS() string {
 
 	// Inline code chip; reset inside pre (avoids :not(), which some older
 	// EPUB engines do not support).
-	b.WriteString("code {\n  padding: 0.12em 0.36em;\n  border-radius: 4px;\n  font-size: 0.88em;\n}\n\n")
-	fmt.Fprintf(&b, "pre {\n  padding: 0.9em 1.1em;\n  font-size: 0.82em;\n  line-height: 1.55;\n  border: 1px solid %s;\n  border-radius: 6px;\n  overflow-x: auto;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n", border)
+	b.WriteString("code {\n  padding: 0.1em 0;\n  border-radius: 4px;\n  font-size: 0.88em;\n}\n\n")
+	fmt.Fprintf(&b, "pre {\n  padding: 0.75em 0.85em;\n  font-size: 0.82em;\n  line-height: 1.55;\n  border: 1px solid %s;\n  border-radius: 6px;\n}\n\n", border)
 	b.WriteString("pre code {\n  background: none;\n  padding: 0;\n  border-radius: 0;\n  font-size: 1em;\n}\n\n")
 
 	fmt.Fprintf(&b, "blockquote {\n  border-left: 3px solid %s;\n  margin: 1.2em 0;\n  padding: 0.2em 0 0.2em 1.1em;\n}\n\n", accent)
 
-	b.WriteString("table {\n  border-collapse: collapse;\n  width: 100%;\n  margin: 1.2em 0;\n  font-size: 0.96em;\n}\n\n")
-	fmt.Fprintf(&b, "table th, table td {\n  border: 1px solid %s;\n  padding: 0.55em 0.85em;\n  text-align: left;\n  overflow-wrap: anywhere;\n  word-break: break-word;\n}\n\n", border)
+	b.WriteString("table { font-size: 0.94em; }\n\n")
+	fmt.Fprintf(&b, "table th, table td {\n  border: 1px solid %s;\n}\n\n", border)
 	fmt.Fprintf(&b, "table th {\n  font-weight: 600;\n  border-bottom: 2px solid %s;\n}\n\n", accent)
-
-	b.WriteString("img {\n  max-width: 100%;\n  height: auto;\n}\n")
 
 	return b.String()
 }

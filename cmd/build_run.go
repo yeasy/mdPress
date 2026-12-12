@@ -279,7 +279,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	progress.Start("Generating cover and TOC")
 	var coverHTML string
 	if cfg.Output.Cover {
-		coverHTML = cover.NewCoverGenerator(cfg.Book, orchestrator.Theme).RenderHTML()
+		coverHTML = cover.NewCoverGenerator(cfg.Book, orchestrator.Theme).RenderFragment()
 	}
 	tocHTML := renderBookTOC(cfg, book.AllHeadings, book.HasGlossary, logger)
 	warnTOCSettingsIgnored(cfg, formats, logger)

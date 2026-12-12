@@ -1333,7 +1333,7 @@ func TestEpubCoverPageHonorsConfiguredBackground(t *testing.T) {
 
 // TestEpubCoverPageLightNamedAndRGBBackgrounds pins the fix for the ePub cover
 // luminance check: it used to understand only #hex and classify every other
-// value as dark, so a light named or rgb() background (which epubCoverBackground
+// value as dark, so a light named or rgb() background (which the cover
 // accepts) rendered near-white ink on a near-white cover. The shared
 // colorutil.IsLight now classifies these correctly.
 func TestEpubCoverPageLightNamedAndRGBBackgrounds(t *testing.T) {
@@ -1385,8 +1385,10 @@ func TestEpubCoverBackgroundValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := epubCoverBackground(tt.input); got != tt.expected {
-				t.Errorf("epubCoverBackground(%q) = %q, want %q", tt.input, got, tt.expected)
+			g := NewEpubGenerator(EpubMeta{CoverBackground: tt.input})
+			if !strings.Contains(g.generateCoverPage(nil), "background-color: "+tt.expected+";") ||
+				!strings.Contains(g.renderCoverSVG(), `fill="`+tt.expected+`"`) {
+				t.Errorf("both covers must resolve %q to %q", tt.input, tt.expected)
 			}
 		})
 	}
@@ -1810,6 +1812,16 @@ func TestNormalizeISBNRejectsTypos(t *testing.T) {
 		if got := normalizeISBN(in); got != want {
 			t.Errorf("normalizeISBN(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestCoverFontSize(t *testing.T) {
+	if got := coverFontSize(132, "潮汐手记", "A Short Title"); got != 132 {
+		t.Errorf("short titles should retain the display size, got %d", got)
+	}
+	wide := strings.Repeat("W", 15)
+	if got := coverFontSize(132, wide, "Part II"); got*len(wide) > coverWidth-2*coverPadding {
+		t.Errorf("the widest line must fit between the cover margins, got %d", got)
 	}
 }
 
@@ -2325,5 +2337,27 @@ func TestAssetForSourceReusesCachedAsset(t *testing.T) {
 	again, created, err := c.assetForSource("./pic.png", dir, dir, "")
 	if err != nil || again != first || created {
 		t.Fatalf("repeat reference: %v, %v, %v; want the cached asset", again, created, err)
+	}
+}
+
+func TestEpubThemeCover(t *testing.T) {
+	for _, tt := range []struct{ name, background, paper, ink string }{
+		{"elegant", "", "#33261D", "#F5EDDF"},
+		{"minimal", "", "#FAFAFA", "#111111"},
+		{"elegant", "white", "white", "#3E2723"},
+	} {
+		thm, err := theme.NewThemeManager().Get(tt.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := NewEpubGenerator(EpubMeta{Title: "春江", Language: "zh-Hans", Version: "2", CoverBackground: tt.background})
+		g.SetTheme(thm)
+		for kind, doc := range map[string]string{"library": g.renderCoverSVG(), "page": g.generateCoverPage(nil)} {
+			for _, want := range []string{tt.paper, tt.ink, "版本 2", strings.Trim(strings.Split(thm.FontFamily, ",")[0], "'")} {
+				if !strings.Contains(doc, want) {
+					t.Errorf("%s %s cover with background %q lacks %q", tt.name, kind, tt.background, want)
+				}
+			}
+		}
 	}
 }
