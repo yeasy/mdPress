@@ -182,6 +182,22 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		waitForLinkTestSource(t, ctx, strings.Replace(original, "Lantern", "Replacement", 1))
 	})
 
+	t.Run("a later double click selects the new word", func(t *testing.T) {
+		ctx, _, _ := start(t, true)
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(410, 800)); err != nil {
+			t.Fatal(err)
+		}
+		link := linkTextPoint(t, ctx, `#main-content a[href="#here"]`, 0)
+		if err := chromedp.Do(ctx, link.click(1, 0), readyToEdit("[Lantern](#here)")); err != nil {
+			t.Fatal(err)
+		}
+		word := linkTextPoint(t, ctx, ".mdpress-inline-edit .cm-line", 3)
+		if err := chromedp.Do(ctx, word.click(1, 0), word.click(2, 0), browsertest.Keys("Try")); err != nil {
+			t.Fatal(err)
+		}
+		waitForLinkTestSource(t, ctx, strings.Replace(original, "Please", "Try", 1))
+	})
+
 	const crossLink = `#main-content a[href="other.html#there"]`
 	focusLink := chromedp.Focus(chromedp.CSS(crossLink))
 	previewLoaded := chromedp.Poll[chromedp.Void](`document.querySelector('#reader-preview:not([hidden])')?.textContent.includes('Cross-chapter destination.')`,

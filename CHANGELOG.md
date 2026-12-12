@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- Double-clicking the start of a link selects the word even when the first click reveals Markdown brackets.
 - Switching chapters during autosave keeps the latest edits. If a save fails, recover the unsaved text without interrupting the new chapter.
 - Notes and text selections keep their keyboard shortcuts. Choosing the current chapter in the sidebar closes the drawer and returns to the chapter start.
 - Chapters that share a name with a generated page now have distinct URLs. Their links and search results open the right chapter.
