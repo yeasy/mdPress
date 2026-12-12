@@ -25,11 +25,12 @@ type HTMLRenderer struct {
 
 // ChapterHTML represents the HTML content of a single chapter.
 type ChapterHTML struct {
-	Title    string       // Chapter title
-	ID       string       // Chapter unique identifier
-	Content  string       // Chapter HTML content
-	Depth    int          // Chapter depth in book structure (0-based)
-	Headings []NavHeading // Heading tree within the chapter, used for navigation
+	Title       string       // Chapter title
+	ID          string       // Chapter unique identifier
+	TitleAnchor string       // Source heading ID replaced by the rendered chapter title.
+	Content     string       // Chapter HTML content
+	Depth       int          // Chapter depth in book structure (0-based)
+	Headings    []NavHeading // Heading tree within the chapter, used for navigation
 	// Section is the group label this chapter starts (SUMMARY.md "## Heading"
 	// lines, or book.yaml `section:`). The site sidebar has always rendered
 	// it; ePub and PDF dropped it, flattening a grouped book into one list.
@@ -112,7 +113,7 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// Make the ids unique document-wide and remap the TOC to match.
 	namespacer := newAnchorNamespacer()
 	for _, ch := range parts.ChaptersHTML {
-		namespacer.Reserve(ch.ID)
+		namespacer.ReserveChapter(ch.ID, ch.TitleAnchor)
 	}
 
 	// Convert chapter data.

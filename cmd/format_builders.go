@@ -765,26 +765,24 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// Remote images are downloaded while packaging; an interrupted build
 	// must not keep waiting on them.
 	epubGen.SetContext(ctx)
-	// Cross-chapter .md links must point at the packaged .xhtml documents;
-	// the raw chapter HTML still carries the Markdown hrefs.
-	epubChapters := rewriteChapterLinksForEpub(bc.ChaptersHTML, bc.ChapterFiles)
-	// Glossary term links are same-document "#glossary-<term>" anchors that only
-	// exist in glossary.xhtml; in a per-file ePub they must be re-pointed there
-	// or every highlighted term is a dead link.
-	epubChapters = rewriteEpubGlossaryLinks(epubChapters, bc.ChapterFiles)
-	for i, ch := range epubChapters {
-		sourceDir := ""
+	// Keep source paths until the EPUB writer knows the final archive names.
+	for i, ch := range bc.ChaptersHTML {
+		var sourceFile, sourceDir string
 		if i < len(bc.ChapterFiles) && bc.ChapterFiles[i] != "" {
-			sourceDir = filepath.Dir(bc.Config.ResolvePath(bc.ChapterFiles[i]))
+			sourceFile = bc.ChapterFiles[i]
+			sourceDir = filepath.Dir(bc.Config.ResolvePath(sourceFile))
 		}
 		epubGen.AddChapter(output.EpubChapter{
-			Depth:     ch.Depth,
-			Title:     ch.Title,
-			ID:        ch.ID,
-			Filename:  ch.ID + ".xhtml",
-			HTML:      ch.Content,
-			SourceDir: sourceDir,
-			Section:   ch.Section,
+			Depth:       ch.Depth,
+			Title:       ch.Title,
+			TitleAnchor: ch.TitleAnchor,
+			ID:          ch.ID,
+			Filename:    ch.ID + ".xhtml",
+			HTML:        ch.Content,
+			SourceFile:  sourceFile,
+			SourceDir:   sourceDir,
+			Glossary:    sourceFile == "" && ch.ID == glossaryChapterID,
+			Section:     ch.Section,
 		})
 	}
 	if err := epubGen.Generate(outputPath); err != nil {

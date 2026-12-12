@@ -16,13 +16,13 @@ import (
 
 // siteSnippetProbeJS returns the rendered snippet HTML and href of every result.
 const siteSnippetProbeJS = `(async function() {
-  var input = document.getElementById('search-input');
+  var input = document.querySelector('.search-input');
   window.openSearch();
   input.value = %s;
   input.dispatchEvent(new Event('input', { bubbles: true }));
   await new Promise(function(r) { setTimeout(r, 600); });
   return JSON.stringify(Array.prototype.map.call(
-    document.querySelectorAll('#search-results .search-result'),
+    document.querySelectorAll('.search-results .search-result'),
     function(el) {
       var s = el.querySelector('.search-result-snippet');
       return { href: el.getAttribute('href'), title: el.querySelector('.search-result-title').textContent, snippet: s ? s.innerHTML : '' };
@@ -81,15 +81,15 @@ func TestSiteSearchRecoversOnReopen(t *testing.T) {
 	defer srv.Close()
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/intro.html"),
-		chromedp.Click(chromedp.CSS("#header-search-btn")),
+		chromedp.Click(chromedp.CSS(".header-search-btn")),
 		browsertest.Keys("z"),
-		chromedp.Poll[chromedp.Void](`document.querySelector('#search-results').textContent.includes('Search unavailable')`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.search-results').textContent.includes('Search unavailable')`),
 		browsertest.Keys("or"),
-		chromedp.Poll[chromedp.Void](`!document.querySelector('#search-results').inert`),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('.search-results').inert`),
 		chromedp.Click(chromedp.CSS(".search-esc")),
-		chromedp.Click(chromedp.CSS("#header-search-btn")),
+		chromedp.Click(chromedp.CSS(".header-search-btn")),
 		browsertest.Keys("zorbulax"),
-		chromedp.Poll[chromedp.Void](`document.querySelector('#search-results:not([inert]) mark')?.textContent === 'zorbulax'`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.search-results:not([inert]) mark')?.textContent === 'zorbulax'`),
 	); err != nil || loads.Load() != 2 {
 		t.Fatalf("want one index load per opening, got %d: %v", loads.Load(), err)
 	}
@@ -120,7 +120,7 @@ func TestSiteSearchHighlightKeepsEntities(t *testing.T) {
 		var raw string
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+"/kitchen.html"),
-			chromedp.WaitReady(chromedp.CSS("#search-input")),
+			chromedp.WaitReady(chromedp.CSS(".search-input")),
 			evalInto(strings.Replace(siteSnippetProbeJS, "%s", string(quoted), 1), &raw,
 				func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
 		); err != nil {
@@ -198,19 +198,19 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		chromedp.Click(chromedp.CSS(".sidebar-close")),
 		chromedp.WaitReady(chromedp.CSS(".sidebar[inert]")),
 		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.sidebar-toggle') && !document.querySelector('main').inert`),
-		chromedp.Click(chromedp.CSS("#header-search-btn")),
-		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && !!document.querySelector('#search-overlay:modal')`),
+		chromedp.Click(chromedp.CSS(".header-search-btn")),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.search-input') && !!document.querySelector('dialog.search-inline:modal')`),
 		browsertest.Keys("\t"),
 		chromedp.Poll[chromedp.Void](`document.activeElement.classList.contains('search-esc')`),
 		browsertest.Keys("\t"),
-		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input'`),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.search-input')`),
 		chromedp.Click(chromedp.CSS(".search-esc")),
-		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
-		chromedp.Click(chromedp.CSS("#header-search-btn")),
-		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input'`),
+		chromedp.WaitNotPresent(chromedp.CSS("dialog.search-inline[open]")),
+		chromedp.Click(chromedp.CSS(".header-search-btn")),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.search-input')`),
 		browsertest.Keys("发布前检查"),
 		// Typing can span several frames. Only the completed query is clickable.
-		chromedp.Click(chromedp.CSS("#search-results:not([inert]) .search-result[href*='#']")),
+		chromedp.Click(chromedp.CSS(".search-results:not([inert]) .search-result[href*='#']")),
 		chromedp.WaitVisible(chromedp.CSS(".search-jump-notice")),
 		chromedp.Poll[chromedp.Void](`(() => {
 		  const heading = document.getElementById("发布前检查");
@@ -220,7 +220,7 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		})()`),
 	); err != nil {
 		var state string
-		_ = chromedp.Do(ctx, evalInto(`JSON.stringify({href:location.href,focus:document.activeElement.id||document.activeElement.className,modal:document.querySelector("#search-overlay").open,query:document.querySelector("#search-input").value,heading:document.getElementById("发布前检查")?.getBoundingClientRect().top})`, &state))
+		_ = chromedp.Do(ctx, evalInto(`JSON.stringify({href:location.href,focus:document.activeElement.id||document.activeElement.className,modal:document.querySelector("dialog.search-inline").open,query:document.querySelector(".search-input").value,heading:document.getElementById("发布前检查")?.getBoundingClientRect().top})`, &state))
 		t.Fatalf("%v (state %s)", err, state)
 	}
 }
@@ -240,17 +240,17 @@ func TestDesktopSearchToolbarTogglesSearch(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/index.html"),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
-		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && !!document.querySelector('#search-overlay:modal')`),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.search-input') && !!document.querySelector('dialog.search-inline:modal')`),
 		browsertest.Keys("chapter"),
 		chromedp.Click(chromedp.CSS(".search-status")),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(false)`),
-		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input' && document.activeElement.value === 'chapter'`),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.search-input') && document.activeElement.value === 'chapter'`),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
-		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
+		chromedp.WaitNotPresent(chromedp.CSS("dialog.search-inline[open]")),
 		chromedp.Evaluate[chromedp.Void](`window.__mdpressFindInBook(true)`),
-		chromedp.Poll[chromedp.Void](`document.activeElement.id === 'search-input'`),
+		chromedp.Poll[chromedp.Void](`document.activeElement.matches('.search-input')`),
 		browsertest.Keys("\x1b"),
-		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
+		chromedp.WaitNotPresent(chromedp.CSS("dialog.search-inline[open]")),
 	); err != nil {
 		t.Fatal(err)
 	}

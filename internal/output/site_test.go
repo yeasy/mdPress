@@ -733,7 +733,7 @@ func TestSiteGeneratorMarkdownAndLLMSOutputs(t *testing.T) {
 	if !strings.Contains(html, `class="sidebar-home-link"`) {
 		t.Error("sidebar title should be a home link")
 	}
-	if !strings.Contains(html, `id="search-status"`) {
+	if !strings.Contains(html, `class="search-status"`) {
 		t.Error("search modal should include a result status element")
 	}
 	if !strings.Contains(html, "mdpress-recent-pages") {

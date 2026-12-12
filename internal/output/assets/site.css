@@ -659,7 +659,7 @@ body.sidebar-open::before {
 /* Reserve a readable column before giving the outline its own rail. */
 body:not([data-reading-preview]) .main { container: reading / inline-size; }
 .chapter-location { display: none; }
-#chapter-menu { display: contents; }
+.chapter-menu { display: contents; }
 body.sidebar-collapsed .page-header { padding-left: 56px; }
 @container reading (width < 960px) {
   .main-body { grid-template-columns: minmax(0, 1fr); }
@@ -676,27 +676,27 @@ body.sidebar-collapsed .page-header { padding-left: 56px; }
     border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
   }
   .chapter-location[aria-expanded=true]::after { transform: rotate(225deg); }
-  #chapter-menu {
+  .chapter-menu {
     display: none; position: absolute; top: 100%; inset-inline: 8px;
     max-width: 32rem; max-height: 65dvh; overflow: auto; overscroll-behavior: contain;
     padding: .8rem; border: 1px solid var(--reader-line); border-radius: 10px;
     background: var(--reader-paper); box-shadow: 0 8px 24px #0002;
   }
-  .chapter-location[aria-expanded=true] + #chapter-menu { display: block; }
-  #chapter-menu .page-breadcrumb { flex-wrap: wrap; white-space: normal; overflow: visible; gap: 4px; }
-  #chapter-menu .page-breadcrumb a, #chapter-menu .page-toc-nav a {
+  .chapter-location[aria-expanded=true] + .chapter-menu { display: block; }
+  .chapter-menu .page-breadcrumb { flex-wrap: wrap; white-space: normal; overflow: visible; gap: 4px; }
+  .chapter-menu .page-breadcrumb a, .chapter-menu .page-toc-nav a {
     white-space: normal; overflow-wrap: anywhere; overflow: visible; min-width: 0;
     line-height: 1.5; padding-block: .35rem;
   }
-  #chapter-menu .page-toc {
+  .chapter-menu .page-toc {
     position: static; border: 0; padding: .6rem 0 0; overflow: visible; max-height: none;
   }
-  #chapter-menu .page-toc-header { padding-left: 0; margin-bottom: .3rem; }
+  .chapter-menu .page-toc-header { padding-left: 0; margin-bottom: .3rem; }
 }
 
 @media (scripting: none) {
   .chapter-location, .reader-bookmark-slot { display: none; }
-  #chapter-menu { display: contents; }
+  .chapter-menu { display: contents; }
 }
 
 @media (max-width: 768px) {

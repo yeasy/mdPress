@@ -4,11 +4,14 @@
 package linkrewrite
 
 import (
+	"bytes"
 	"html"
+	"iter"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -23,7 +26,7 @@ const (
 	ModeSingle Mode = "single"
 	// ModeSite rewrites .md links to separate page filenames.
 	ModeSite Mode = "site"
-	// ModeEpub rewrites .md links to the flat <chapterID>.xhtml documents an
+	// ModeEpub rewrites .md links to the flat chapter documents an
 	// ePub's OEBPS directory is made of. Without it a cross-chapter link ships
 	// as a dead .md href, which epubcheck reports as RSC-007 and readers
 	// silently ignore.
@@ -52,6 +55,9 @@ const unresolvedMarker = ` data-mdpress-link="unresolved-markdown"`
 // The single-document renderers resolve it against the chapter's namespaced
 // ids and remove it; the plain "#fragment" href is the fallback.
 const SingleTargetAttr = "data-mdpress-target"
+
+// GlossaryChapterID identifies the generated appendix in single-document output.
+const GlossaryChapterID = "glossary"
 
 // unresolvedTitle explains the marker on hover, unless the author already gave
 // the link a title of their own.
@@ -92,7 +98,7 @@ func rewriteLinks(htmlContent, currentFile string, targets map[string]Target, mo
 	if page := targets[currentPage].PageFilename; mode == ModeSite && page != "" {
 		currentPage = page
 	}
-	return rewriteHTMLHrefs(htmlContent, projectRoot != "", func(href string) hrefResult {
+	return rewriteHTMLHrefs(htmlContent, projectRoot != "", func(href string, _ *nethtml.Tokenizer) hrefResult {
 		if projectRoot != "" {
 			return rewriteProjectFileHref(href, currentFile, projectRoot)
 		}
@@ -107,7 +113,7 @@ func RebaseSitePageLinks(content, fromPage, toPage string) string {
 	if fromDir == filepath.Dir(filepath.FromSlash(toPage)) {
 		return content
 	}
-	return rewriteHTMLHrefs(content, true, func(href string) hrefResult {
+	return rewriteHTMLHrefs(content, true, func(href string, _ *nethtml.Tokenizer) hrefResult {
 		ref, err := url.Parse(html.UnescapeString(href))
 		if err != nil || ref.IsAbs() || ref.Host != "" || strings.HasPrefix(ref.Path, "/") ||
 			!strings.EqualFold(filepath.Ext(ref.Path), ".html") {
@@ -120,7 +126,92 @@ func RebaseSitePageLinks(content, fromPage, toPage string) string {
 	})
 }
 
-func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string) hrefResult) string {
+// HasAnchor reports whether an element still owns id after a chapter's
+// leading heading was removed. Most chapters no longer contain it at all.
+func HasAnchor(content, id string) bool {
+	if id == "" || !strings.Contains(content, "=") || (!strings.Contains(content, id) && !strings.Contains(content, "&")) {
+		return false
+	}
+	for candidate := range anchorIDs(content, id) {
+		if candidate == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Only real ID attributes and legacy <a name> targets count. The tokenizer
+// decodes character references, so an escaped spelling may match as well.
+func anchorIDs(content, prefix string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		marker := []byte(prefix)
+		z := nethtml.NewTokenizer(strings.NewReader(content))
+		for kind := z.Next(); kind != nethtml.ErrorToken; kind = z.Next() {
+			if kind != nethtml.StartTagToken && kind != nethtml.SelfClosingTagToken {
+				continue
+			}
+			if !bytes.Contains(z.Raw(), marker) && bytes.IndexByte(z.Raw(), '&') < 0 {
+				continue
+			}
+			tag, more := z.TagName()
+			for more {
+				key, value, next := z.TagAttr()
+				more = next
+				anchor := string(key) == "id" || string(tag) == "a" && string(key) == "name"
+				if anchor && bytes.HasPrefix(value, marker) && !yield(string(value)) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// RewriteGlossaryLinks points terms at the generated appendix. An empty page
+// marks the destination for the single-document renderer. Ordinary links to
+// the chapter's own title or headings keep their local meaning.
+func RewriteGlossaryLinks(content, glossaryPage, titleAnchor string) string {
+	if !strings.Contains(content, "#glossary-") {
+		return content
+	}
+	var local map[string]bool
+	page := html.EscapeString((&url.URL{Path: glossaryPage}).EscapedPath())
+	return rewriteHTMLHrefs(content, true, func(href string, tag *nethtml.Tokenizer) hrefResult {
+		if !strings.HasPrefix(href, "#glossary-") {
+			return hrefResult{}
+		}
+		generated := false
+		for more := true; more; {
+			key, value, next := tag.TagAttr()
+			switch string(key) {
+			case SingleTargetAttr:
+				return hrefResult{} // Already points at a specific source file.
+			case "class":
+				generated = slices.Contains(strings.Fields(string(value)), "glossary-term")
+			}
+			more = next
+		}
+		if !generated {
+			// Most books have only generated term links. Look for competing
+			// local anchors once, only if the author wrote a glossary link.
+			if local == nil {
+				local = map[string]bool{titleAnchor: true}
+				for id := range anchorIDs(content, "glossary-") {
+					local[id] = true
+				}
+			}
+			fragment, err := url.PathUnescape(html.UnescapeString(href[1:]))
+			if err != nil || local[fragment] {
+				return hrefResult{}
+			}
+		}
+		if page == "" {
+			return hrefResult{href: href, ok: true, singleTarget: GlossaryChapterID + html.UnescapeString(href)}
+		}
+		return hrefResult{href: page + href, ok: true}
+	})
+}
+
+func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string, *nethtml.Tokenizer) hrefResult) string {
 	var out strings.Builder
 	out.Grow(len(htmlContent))
 	last := 0
@@ -154,7 +245,7 @@ func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string)
 		if closing || codeDepth > 0 || (anchorsOnly && name != "a") {
 			continue
 		}
-		rewritten := rewriteTag(tag, rewrite)
+		rewritten := rewriteTag(tag, func(href string) hrefResult { return rewrite(href, tokenizer) })
 		if rewritten == tag {
 			continue
 		}
@@ -289,12 +380,13 @@ func rewriteHref(href string, currentFile string, currentDir string, targets map
 		// so a query would just be noise appended to a local resource name.
 		return hrefResult{href: withSuffix(relativeSiteTarget(currentFile, target.PageFilename), query, fragment), ok: true}
 	case ModeEpub:
-		// ePub chapters are flat siblings in OEBPS/, so the target is just the
-		// chapter's own document name regardless of the source directory.
-		if target.ChapterID == "" {
+		// The EPUB writer assigns final filenames after reserving the cover,
+		// navigation document and attachments. Chapters are flat siblings.
+		if target.PageFilename == "" {
 			return hrefResult{unresolved: true}
 		}
-		return hrefResult{href: withSuffix(target.ChapterID+".xhtml", "", fragment), ok: true}
+		page := html.EscapeString((&url.URL{Path: target.PageFilename}).EscapedPath())
+		return hrefResult{href: withSuffix(page, "", fragment), ok: true}
 	case ModeSingle: // also handles unknown modes via default
 		fallthrough
 	default:

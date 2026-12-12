@@ -30,7 +30,7 @@ var tagNamePattern = regexp.MustCompile(`<[a-zA-Z][a-zA-Z0-9:-]*\b`)
 
 // idAttrPattern matches an element's id attribute inside one tag. The leading
 // whitespace keeps it from matching data-id or aria-describedby.
-var idAttrPattern = regexp.MustCompile(`(?i)(\sid=")([^"]+)(")`)
+var idAttrPattern = regexp.MustCompile(`(?i)\sid\s*=\s*(?:"([^"]+)"|'([^']+)')`)
 
 // inPageHrefPattern matches a same-document link inside one tag, in either
 // quote style, including SVG's xlink:href.
@@ -72,12 +72,29 @@ func newAnchorNamespacer() *anchorNamespacer {
 	return &anchorNamespacer{used: map[string]bool{}, chapters: map[string]map[string]string{}}
 }
 
-// Reserve claims an id verbatim (used for chapter ids, which the pipeline has
-// already de-duplicated across the book).
+// Reserve claims an id used by the document template.
 func (a *anchorNamespacer) Reserve(id string) {
 	if id != "" {
 		a.used[id] = true
 	}
+}
+
+// ReserveChapter keeps links to a removed title heading pointing at the
+// chapter itself. The empty fragment represents a link to the file alone.
+func (a *anchorNamespacer) ReserveChapter(id, titleAnchor string) string {
+	if id == "" {
+		return ""
+	}
+	dest := a.claim("chapter", id)
+	refs := make(map[string]string)
+	if dest != id {
+		refs[""] = dest
+	}
+	if titleAnchor != "" && titleAnchor != dest {
+		refs[anchorKey(titleAnchor)] = dest
+	}
+	a.chapters[id] = refs
+	return dest
 }
 
 // MarkChapter records the chapter's own anchor — the id on its <div>, which is
@@ -106,19 +123,26 @@ func (a *anchorNamespacer) MarkChapter(id string) {
 // ResolveLinks, which must run after every chapter has been through Rewrite.
 func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]string) {
 	mapping := map[string]string{}
-	decoded := map[string]string{}
+	decoded := a.chapters[chapterID]
+	if decoded == nil {
+		decoded = make(map[string]string)
+	}
 
-	rewritten := replaceTags(html, `="`, func(tag, name string) string {
+	rewritten := replaceTags(html, "=", func(tag, name string) string {
 		m := idAttrPattern.FindStringSubmatchIndex(tag)
 		if m == nil {
 			return tag
 		}
-		original := tag[m[4]:m[5]]
+		start, end := m[2], m[3]
+		if start < 0 {
+			start, end = m[4], m[5]
+		}
+		original := tag[start:end]
 		unique, ok := mapping[original]
 		if !ok {
 			unique = a.claim(chapterID, original)
 			mapping[original] = unique
-			decoded[anchorKey(original)] = unique
+			decoded[anchorKey(original)] = stdhtml.UnescapeString(unique)
 			if level := headingLevel(name); level > 0 {
 				a.anchors = append(a.anchors, documentAnchor{original: original, unique: unique, level: level})
 			}
@@ -126,7 +150,7 @@ func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]s
 		if unique == original {
 			return tag
 		}
-		return tag[:m[4]] + unique + tag[m[5]:]
+		return tag[:start] + unique + tag[end:]
 	})
 	a.chapters[chapterID] = decoded
 
@@ -167,9 +191,9 @@ func (a *anchorNamespacer) ResolveLinks(html string) string {
 		dest := chapter
 		if hasFragment {
 			dest = fragment
-			if unique, ok := a.chapters[chapter][anchorKey(fragment)]; ok {
-				dest = unique
-			}
+		}
+		if unique, ok := a.chapters[chapter][anchorKey(fragment)]; ok {
+			dest = unique
 		}
 		h := inPageHrefPattern.FindStringSubmatchIndex(tag)
 		if h == nil {
@@ -203,7 +227,7 @@ func remapTagRefs(tag string, decoded map[string]string) string {
 	return urlRefPattern.ReplaceAllStringFunc(tag, func(ref string) string {
 		id := ref[len("url(#") : len(ref)-1]
 		if unique, ok := decoded[anchorKey(id)]; ok {
-			return "url(#" + unique + ")"
+			return "url(#" + stdhtml.EscapeString(unique) + ")"
 		}
 		return ref
 	})
@@ -325,7 +349,7 @@ func (a *anchorNamespacer) RemapTOC(tocHTML string, maxDepth int) string {
 		if source := tocSourcePattern.FindStringSubmatch(parts[3]); len(source) == 3 {
 			if source[1] == toc.SubheadingTargetAttr {
 				if renamed, ok := a.chapters[stdhtml.UnescapeString(source[2])][anchorKey(original)]; ok {
-					unique = renamed
+					unique = stdhtml.EscapeString(renamed)
 				}
 			}
 		} else {

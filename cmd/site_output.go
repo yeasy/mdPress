@@ -7,7 +7,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -208,16 +207,17 @@ func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterH
 	byFile := make(map[string]siteChapterData, len(chapters))
 	toSiteChapter := func(data siteChapterData, def config.ChapterDef, children []output.SiteChapter) output.SiteChapter {
 		return output.SiteChapter{
-			Title:      data.html.Title,
-			ID:         data.html.ID,
-			Filename:   data.filename,
-			SourcePath: def.File,
-			Content:    data.html.Content,
-			Markdown:   data.markdown,
-			Section:    def.Section,
-			Depth:      data.html.Depth,
-			Headings:   rendererHeadingsToSiteHeadings(data.html.Headings),
-			Children:   children,
+			Title:       data.html.Title,
+			TitleAnchor: data.html.TitleAnchor,
+			ID:          data.html.ID,
+			Filename:    data.filename,
+			SourcePath:  def.File,
+			Content:     data.html.Content,
+			Markdown:    data.markdown,
+			Section:     def.Section,
+			Depth:       data.html.Depth,
+			Headings:    rendererHeadingsToSiteHeadings(data.html.Headings),
+			Children:    children,
 		}
 	}
 	for i, ch := range chapters {
@@ -289,12 +289,6 @@ func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterH
 // opaque "ch_007.html".
 const siteGlossaryPageName = "glossary.html"
 
-// glossarySelfLinkPattern matches the same-document links Glossary.ProcessHTML
-// injects into every chapter. They are correct for the PDF and the single-file
-// HTML, where the glossary shares the document, but on a site each chapter is
-// its own page.
-var glossarySelfLinkPattern = regexp.MustCompile(`href="#glossary-`)
-
 // resolveSiteGlossaryPage gives the synthesized glossary a readable page name
 // and re-points the glossary term links at it. Left alone, every linked term
 // on a published site was a link to nowhere: the anchor it names lives on the
@@ -325,8 +319,8 @@ func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, page
 		if i == glossaryIdx || i >= len(pages) {
 			continue
 		}
-		href := `href="` + relativeSitePage(pages[i], pages[glossaryIdx]) + `#glossary-`
-		rewritten[i].Content = glossarySelfLinkPattern.ReplaceAllLiteralString(rewritten[i].Content, href)
+		page := relativeSitePage(pages[i], pages[glossaryIdx])
+		rewritten[i].Content = linkrewrite.RewriteGlossaryLinks(chapters[i].Content, page, chapters[i].TitleAnchor)
 	}
 	return rewritten, pages
 }

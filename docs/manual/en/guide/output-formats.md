@@ -95,7 +95,9 @@ In a reading site, hover over an internal link for about a second to preview the
 
 Open the generated site over HTTP, for example with `mdpress serve --open`. Select text within a paragraph to highlight it or add a note. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown.
 
-These records are kept in this browser for this book and version. Export them before clearing the site's browser storage.
+The browser keeps saved notes and bookmarks for this book and version. Export them before clearing site data. You can continue a draft note as you move between chapters in the same tab. Choose **Save note** before reloading or closing the tab.
+
+After following a link to another chapter or section, use the browser’s Back and Forward buttons to return to the passage you were reading.
 
 **Ask the book** is optional. Each reader can connect a local Ollama model. The author's publishing machine needs no model. To try it:
 

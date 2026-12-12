@@ -18,6 +18,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -30,7 +31,7 @@ import (
 // heading list has to be told about it explicitly.
 const (
 	glossaryChapterTitle = "Glossary"
-	glossaryChapterID    = "glossary"
+	glossaryChapterID    = linkrewrite.GlossaryChapterID
 )
 
 func loadCustomCSS(cfg *config.BookConfig, logger *slog.Logger) string {

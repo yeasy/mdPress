@@ -12,6 +12,63 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 )
 
+func TestServeKeepsSourceTitleAnchors(t *testing.T) {
+	book, out := t.TempDir(), t.TempDir()
+	writeProject(t, book, map[string]string{
+		"SUMMARY.md":    "# Summary\n\n* [Overview](part/first.md)\n* [Overview](second.md)\n* [回程](end.md)\n",
+		"part/first.md": "# Overview\n\n[Next](../second.md#overview)\n",
+		"second.md":     "# Overview\n\n[Home](part/first.md#overview)\n",
+		"end.md":        "# 回程\n\n[再次出发](#回程)\n",
+	})
+	cfg, err := config.Discover(t.Context(), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
+		t.Fatal(err)
+	}
+	for file, id := range map[string]string{"index.html": "overview", "part/first.html": "overview", "second.html": "overview", "end.html": "回程"} {
+		html := readProjectFile(t, out, file)
+		if strings.Count(html, ` id="`+id+`"`) != 1 {
+			t.Errorf("%s must retain a single target for the original title #%s", file, id)
+		}
+	}
+}
+
+func TestSiteTitlesDoNotDuplicateReadingControlsOrExistingTargets(t *testing.T) {
+	book, out := t.TempDir(), t.TempDir()
+	headings := []string{
+		"Page TOC", "Page TOC Nav", "Search Input", "Search Results", "Search Status", "Search Overlay",
+		"Header Search Btn", "Chapter Menu", "Sidebar Nav", "Sidebar Resize Handle", "Route Progress",
+	}
+	writeProject(t, book, map[string]string{
+		"SUMMARY.md":      "# Summary\n\n* [Page TOC](reader.md)\n* [Manual](manual.md)\n* [Legacy](legacy.md)\n* [Main Content](main-content.md)\n",
+		"reader.md":       "# " + strings.Join(headings, "\n\n## ") + "\n",
+		"manual.md":       "# Manual\n\n<h2 id='manual'>More</h2>\n",
+		"legacy.md":       "# Legacy\n\n<a name=\"legacy\"></a>\n",
+		"main-content.md": "# Main Content\n",
+	})
+	cfg, err := config.Discover(t.Context(), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
+		t.Fatal(err)
+	}
+	home := readProjectFile(t, out, "index.html")
+	for _, heading := range headings {
+		id := strings.ToLower(strings.ReplaceAll(heading, " ", "-"))
+		if strings.Count(home, ` id="`+id+`"`) != 1 {
+			t.Errorf("reader controls must not claim the heading #%s", id)
+		}
+	}
+	for _, id := range []string{"manual", "legacy", "main-content"} {
+		if strings.Contains(readProjectFile(t, out, id+".html"), `<h1 id="`+id+`"`) {
+			t.Errorf("the chapter title must not claim the existing anchor #%s", id)
+		}
+	}
+}
+
 func TestServeReservedChapterPaths(t *testing.T) {
 	book, out := t.TempDir(), t.TempDir()
 	writeProject(t, book, map[string]string{

@@ -109,13 +109,13 @@ func TestSiteRecentPagesRejectScriptURLs(t *testing.T) {
 	var hrefs string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/intro.html"),
-		chromedp.WaitReady(chromedp.CSS("#search-input")),
+		chromedp.WaitReady(chromedp.CSS(".search-input")),
 		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('mdpress-recent-pages:/', JSON.stringify([
 			{title: 'bad', href: 'javascript:alert(1)'},
 			{title: 'data', href: 'data:text/html,x'},
 			{title: 'ok', href: 'cjk.html'}])); window.openSearch()`),
-		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#search-results .search-result').length === 3`),
-		evalInto(`Array.from(document.querySelectorAll('#search-results .search-result')).map(a => a.getAttribute('href')).join(' ')`, &hrefs),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('.search-results .search-result').length === 3`),
+		evalInto(`Array.from(document.querySelectorAll('.search-results .search-result')).map(a => a.getAttribute('href')).join(' ')`, &hrefs),
 	); err != nil {
 		t.Fatal(err)
 	}

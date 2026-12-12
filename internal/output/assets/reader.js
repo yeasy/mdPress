@@ -71,7 +71,7 @@
   panel.append(head,body);
   document.querySelector('.main-body').append(panel);
   document.body.append(scrim,status);
-  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar-toggle'),document.querySelector('#page-toc')].filter(Boolean);
+  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar-toggle'),document.querySelector('aside.page-toc')].filter(Boolean);
   let opener, timer;
   function syncModal() {
     const modal = !panel.hidden && narrow.matches;
@@ -113,18 +113,21 @@
     if (e.shiftKey && (document.activeElement === first || document.activeElement === title)) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
+  const headingSelector = 'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]';
   function headingFor(el) {
     let heading;
-    for (const h of article.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]')) {
+    for (const h of article.querySelectorAll(headingSelector)) {
       if (h === el || h.contains(el) || (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) heading = h;
       else break;
     }
     const id = heading?.id || '';
-    const label = heading?.textContent.replace(/#\s*$/,'').trim() || meta().readerTitle;
+    const title = heading?.cloneNode(true);
+    title?.querySelector('.header-anchor')?.remove();
+    const label = title?.textContent.trim() || meta().readerTitle;
     return {id, label, url:chapterUrl() + (id ? '#' + encodeURIComponent(id) : '')};
   }
   window.mdpressReader = {
-    root, article, t, openPanel, closePanel, headingFor,
+    root, article, t, openPanel, closePanel, headingSelector, headingFor,
     bookId: JSON.stringify([root, book]),
     get version() { return meta().readerVersion; },
     get chapterId() { return meta().readerChapter; },

@@ -768,7 +768,7 @@
         save();
         announce('reader-answer-change');
         reader().closePanel();
-        location.assign(url.href);
+        if (!window.__mdpressNavigate?.(url.href)) location.assign(url.href);
         requestAnimationFrame(locateCitation);
       });
       if (c.text && c.text !== c.quote) section.append(node('p', c.text));

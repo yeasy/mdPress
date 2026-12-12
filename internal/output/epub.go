@@ -21,14 +21,17 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/yeasy/mdpress/internal/webassets"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/colorutil"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/katex"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/theme"
+	"github.com/yeasy/mdpress/internal/webassets"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -65,11 +68,14 @@ type EpubMeta struct {
 
 // EpubChapter stores one EPUB chapter.
 type EpubChapter struct {
-	Title     string
-	ID        string
-	Filename  string
-	HTML      string // XHTML body content.
-	SourceDir string // Source directory used to resolve relative asset paths.
+	Title       string
+	TitleAnchor string // ID of the source heading replaced by the chapter title.
+	ID          string
+	Filename    string
+	HTML        string // XHTML body content.
+	SourceFile  string // Markdown path in the book, used to resolve chapter links.
+	SourceDir   string // Source directory used to resolve relative asset paths.
+	Glossary    bool   // Synthesized glossary appendix.
 	// Section is the group label this chapter starts. Groups render in the
 	// navigation document as non-linking span headings over a nested list.
 	Section string
@@ -173,6 +179,7 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 		return fmt.Errorf("collect chapter assets: %w", err)
 	}
 	chapters = g.resolveNameCollisions(chapters, coverAsset, chapterAssets)
+	rewriteEpubLinks(chapters)
 
 	// Formulas are turned into finished markup before anything else looks at a
 	// chapter, so the manifest, the stylesheet link, the asset list and the
@@ -315,6 +322,11 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 		if strings.Contains(ch.Filename, "..") || filepath.IsAbs(ch.Filename) {
 			return fmt.Errorf("invalid chapter filename: %s", ch.Filename)
 		}
+		// Restore only a removed heading. Normalizing it with the body keeps
+		// numeric IDs XML-safe and updates both local and incoming links.
+		if ch.TitleAnchor != "" {
+			ch.HTML = fmt.Sprintf("<h1 id=\"%s\">%s</h1>\n", utils.EscapeXML(ch.TitleAnchor), utils.EscapeXML(ch.Title)) + ch.HTML
+		}
 		docs[ch.Filename], renamedIDs[ch.Filename] = g.wrapXHTML(ch.Title, ch.HTML)
 	}
 	docs = repairDanglingFragments(docs, renamedIDs)
@@ -352,6 +364,28 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 	return nil
 }
 
+// rewriteEpubLinks uses the filenames actually published in the navigation
+// document. A chapter named "Nav", for example, cannot own nav.xhtml.
+func rewriteEpubLinks(chapters []EpubChapter) {
+	targets := make(map[string]linkrewrite.Target, len(chapters))
+	var glossary string
+	for _, ch := range chapters {
+		if ch.SourceFile != "" {
+			targets[linkrewrite.NormalizePath(ch.SourceFile)] = linkrewrite.Target{PageFilename: ch.Filename}
+		}
+		if ch.Glossary {
+			glossary = ch.Filename
+		}
+	}
+	for i := range chapters {
+		ch := &chapters[i]
+		ch.HTML = linkrewrite.RewriteLinks(ch.HTML, ch.SourceFile, targets, linkrewrite.ModeEpub)
+		if glossary != "" && !ch.Glossary {
+			ch.HTML = linkrewrite.RewriteGlossaryLinks(ch.HTML, glossary, ch.TitleAnchor)
+		}
+	}
+}
+
 // resolveNameCollisions gives every chapter an archive name and a navigation id
 // that nothing else in the package already uses.
 //
@@ -365,6 +399,10 @@ func (g *EpubGenerator) Generate(outputPath string) error {
 // hand-written Glossary chapter next to a GLOSSARY.md then produced two NCX
 // navPoints with the same id.
 func (g *EpubGenerator) resolveNameCollisions(chapters []EpubChapter, coverAsset *epubAsset, chapterAssets []*epubAsset) []EpubChapter {
+	// OCF compares archive names with Unicode normalization and full case
+	// folding (EPUBCheck OPF-060). XML navigation IDs remain case sensitive.
+	fold := cases.Fold()
+	key := func(name string) string { return norm.NFD.String(fold.String(name)) }
 	takenNames := map[string]bool{
 		"content.opf": true,
 		"nav.xhtml":   true,
@@ -375,10 +413,10 @@ func (g *EpubGenerator) resolveNameCollisions(chapters []EpubChapter, coverAsset
 		takenNames["cover.xhtml"] = true
 	}
 	if coverAsset != nil {
-		takenNames[coverAsset.Filename] = true
+		takenNames[key(coverAsset.Filename)] = true
 	}
 	for _, asset := range chapterAssets {
-		takenNames[asset.Filename] = true
+		takenNames[key(asset.Filename)] = true
 	}
 
 	takenIDs := make(map[string]bool, len(chapters))
@@ -389,9 +427,11 @@ func (g *EpubGenerator) resolveNameCollisions(chapters []EpubChapter, coverAsset
 
 	resolved := make([]EpubChapter, len(chapters))
 	copy(resolved, chapters)
+	nameTaken := func(name string) bool { return takenNames[key(name)] }
+	idTaken := func(id string) bool { return takenIDs[id] }
 	for i := range resolved {
 		ext := path.Ext(resolved[i].Filename)
-		name := uniqueEpubName(takenNames, strings.TrimSuffix(resolved[i].Filename, ext), ext)
+		name := uniqueEpubName(strings.TrimSuffix(resolved[i].Filename, ext), ext, nameTaken)
 		if name != resolved[i].Filename {
 			slog.Warn("Renamed ePub chapter document to avoid a duplicate archive entry",
 				slog.String("chapter", resolved[i].Title),
@@ -399,7 +439,7 @@ func (g *EpubGenerator) resolveNameCollisions(chapters []EpubChapter, coverAsset
 				slog.String("to", name))
 			resolved[i].Filename = name
 		}
-		takenNames[name] = true
+		takenNames[key(name)] = true
 
 		// An id-less chapter would emit <navPoint id="nav-">, which repeats for
 		// every such chapter; the manifest's own ch<N> scheme is unique by
@@ -408,7 +448,7 @@ func (g *EpubGenerator) resolveNameCollisions(chapters []EpubChapter, coverAsset
 		if strings.TrimSpace(id) == "" {
 			id = fmt.Sprintf("ch%d", i)
 		}
-		id = uniqueEpubName(takenIDs, id, "")
+		id = uniqueEpubName(id, "", idTaken)
 		resolved[i].ID = id
 		takenIDs[id] = true
 	}
@@ -417,13 +457,13 @@ func (g *EpubGenerator) resolveNameCollisions(chapters []EpubChapter, coverAsset
 
 // uniqueEpubName returns stem+ext, or the first stem-N+ext variant that is not
 // already in taken.
-func uniqueEpubName(taken map[string]bool, stem, ext string) string {
-	if name := stem + ext; !taken[name] {
+func uniqueEpubName(stem, ext string, taken func(string) bool) string {
+	if name := stem + ext; !taken(name) {
 		return name
 	}
 	for n := 2; ; n++ {
 		candidate := fmt.Sprintf("%s-%d%s", stem, n, ext)
-		if !taken[candidate] {
+		if !taken(candidate) {
 			return candidate
 		}
 	}

@@ -1935,6 +1935,31 @@ func TestEpubDuplicateChapterIDsGetDistinctNavPoints(t *testing.T) {
 	}
 }
 
+func TestEpubGlossaryLinksKeepAuthoredAnchors(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "terms.epub")
+	gen := NewEpubGenerator(EpubMeta{Title: "Terms"})
+	const links = `<a href="#glossary-api">Top</a><a href="#glossary-api" class="glossary-term">API</a><a href="#glossary-doc">Doc</a>`
+	gen.AddChapter(EpubChapter{Title: "Intro", TitleAnchor: "glossary-api", Filename: "intro.xhtml", HTML: links})
+	rewriteEpubLinks(gen.chapters)
+	if gen.chapters[0].HTML != links {
+		t.Fatal("a book without a glossary must keep its local links")
+	}
+	gen.AddChapter(EpubChapter{Title: "Glossary", Filename: "terms.xhtml", Glossary: true,
+		HTML: `<p id="glossary-api">API</p><p id="glossary-doc">Doc</p><a href="#glossary-api">See API</a>`})
+	if err := gen.Generate(out); err != nil {
+		t.Fatal(err)
+	}
+	intro := readEpubFile(t, out, "OEBPS/intro.xhtml")
+	for _, want := range []string{`href="#glossary-api">Top`, `href="terms.xhtml#glossary-api"`, `href="terms.xhtml#glossary-doc"`} {
+		if !strings.Contains(intro, want) {
+			t.Errorf("missing %s:\n%s", want, intro)
+		}
+	}
+	if !strings.Contains(readEpubFile(t, out, "OEBPS/terms.xhtml"), `href="#glossary-api"`) || gen.chapters[0].HTML != links {
+		t.Error("rewriting changed the glossary's local links or the input chapter")
+	}
+}
+
 // TestEpubNavKeepsChaptersWhoseParentWasDropped covers a book whose
 // part-introduction file is still empty: the pipeline drops the parent but
 // keeps its children at depth 1, and both nav writers used to skip every entry

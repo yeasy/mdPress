@@ -428,12 +428,9 @@ func isEPUBAttribute(doc string, start int) bool {
 	return start > 0 && strings.IndexByte(" \t\n\r\f", doc[start-1]) >= 0
 }
 
-// repairDanglingFragments rewrites links whose #fragment does not exist in
-// the target document to point at the document itself. A chapter's leading
-// heading is replaced by the book's own chapter title, so a link written as
-// [intro](README.md#introduction) names an id the ePub does not carry, and
-// epubcheck rejects the book (RSC-012). Landing at the top of the right
-// chapter is what the reader wanted in almost every such case.
+// repairDanglingFragments resolves links against the final XHTML IDs,
+// including any renamed for XML. Only missing fragments fall back to the
+// target document itself, so stale anchors do not fail EPUBCheck (RSC-012).
 //
 // docs maps each document's archive name (relative to OEBPS) to its XHTML.
 func repairDanglingFragments(docs map[string]string, renamedIDs map[string]map[string]string) map[string]string {

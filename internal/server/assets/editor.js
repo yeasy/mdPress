@@ -1614,7 +1614,7 @@
   document.addEventListener('keydown', event => {
     if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
         (event.target !== selectionInput?.field && event.target.closest('input,textarea,select,[contenteditable="true"]')) ||
-        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), #search-overlay.open')) return;
+        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
     const erase = event.key === 'Backspace' || event.key === 'Delete';
     // Let the focused textarea and the platform handle printable input.
     if (event.target === selectionInput?.field && !erase && event.key !== 'Enter') return;
@@ -1642,7 +1642,7 @@
     event.stopPropagation();
   }, true);
   document.addEventListener('keydown', event => {
-    if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), #search-overlay.open')) return;
+    if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
     if ((current || pendingPassages.length) && (event.metaKey || event.ctrlKey) && (event.key.toLowerCase() === 's' || event.key === 'Enter')) {
       event.preventDefault();
       if (pendingPassages.length) pendingPassages.at(-1).save = true;
