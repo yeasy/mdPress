@@ -1130,11 +1130,15 @@ pre code { color: inherit; white-space: inherit; }
 table { border-collapse: collapse; width: 100%; margin: 1.1em 0; line-height: 1.45; }
 table th, table td {
   padding: 0.42em 0.48em;
+  padding-inline: min(0.48em, 2vw);
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+/* Give short values such as 06:20 room to stay on one line in narrow
+   columns. Wider tables still need to shrink all the way to a glyph. */
+tr:has(> :last-child:nth-child(-n+3)) > * { min-width: min(5ch, 20vw); }
 tr, figure { page-break-inside: avoid; break-inside: avoid; }
 
 /* Images and figures. */

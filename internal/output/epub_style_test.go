@@ -34,6 +34,7 @@ func TestEpubReadingFlow(t *testing.T) {
 		"page-break-after: avoid", "orphans:", "overflow-wrap: anywhere",
 		"white-space: break-spaces", "vertical-align: top", "pre code { color: inherit",
 		".chroma .line { display: inline; }", "audio { max-width: 100%",
+		"tr:has(> :last-child:nth-child(-n+3)) > * { min-width: min(5ch, 20vw)",
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("reading systems need %q even without a theme", rule)
