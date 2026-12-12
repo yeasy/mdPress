@@ -232,7 +232,14 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		NeedsMermaid: chaptersNeedMermaid(parts.ChaptersHTML),
 	}
 
+	// Avoid copying the entire embedded book as the buffer grows. Leave
+	// a little room for the navigation and template around the chapters.
+	size := len(data.CSS) + len(data.SidebarHTML) + len(data.CoverImage)
+	for _, ch := range chapters {
+		size += len(ch.Content)
+	}
 	var result strings.Builder
+	result.Grow(size + size/16)
 	if err := r.tmpl.Execute(&result, data); err != nil {
 		return "", fmt.Errorf("failed to render standalone HTML: %w", err)
 	}

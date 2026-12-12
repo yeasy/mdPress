@@ -507,7 +507,6 @@ func writeBuildOutputs(ctx context.Context, buildCtx *buildContext, baseOutput s
 	registry := newFormatBuilderRegistry()
 
 	before := snapshotBuildOutputs(baseOutput, buildCtx.SiteDir, formats)
-	// Build formats in parallel (but not PDF with others, as PDF generation is memory-intensive)
 	outcomes, buildErr := buildFormatsInParallel(ctx, registry, buildCtx, baseName, formats, logger)
 	// An interrupt during this stage takes priority over whatever the format
 	// builders reported: some of them were skipped because the build was
@@ -577,21 +576,11 @@ type formatOutcome struct {
 	Err    error
 }
 
-// buildFormatsInParallel builds multiple output formats in parallel.
-// PDF formats are built sequentially (they're memory-intensive), while other formats build in parallel.
+// A standalone page embeds every image. Keep its final assembly out of the
+// site's parallel page writes, and keep print jobs last as before.
 func buildFormatsInParallel(ctx context.Context, registry *formatBuilderRegistry, buildCtx *buildContext, baseName string, formats []string, logger *slog.Logger) ([]formatOutcome, error) {
-	// Separate PDF from other formats
-	var pdfFormats []string
-	var otherFormats []string
-
-	for _, format := range formats {
-		lower := strings.ToLower(strings.TrimSpace(format))
-		if lower == "pdf" || lower == "typst" {
-			pdfFormats = append(pdfFormats, format)
-		} else {
-			otherFormats = append(otherFormats, format)
-		}
-	}
+	var standalone, printJobs []string
+	hasSite := containsBuildFormat(formats, "site")
 
 	// Every requested format is attempted, and each outcome recorded. Aborting
 	// on the first failure meant a build that produced three good artifacts
@@ -602,43 +591,39 @@ func buildFormatsInParallel(ctx context.Context, registry *formatBuilderRegistry
 	record := func(format string, err error) {
 		mu.Lock()
 		defer mu.Unlock()
-		outcomes = append(outcomes, formatOutcome{Format: strings.ToLower(strings.TrimSpace(format)), Err: err})
+		outcomes = append(outcomes, formatOutcome{Format: format, Err: err})
 	}
 
-	// Build non-PDF formats in parallel, respecting context cancellation.
-	if len(otherFormats) > 0 {
-		var wg sync.WaitGroup
-		for _, format := range otherFormats {
-			wg.Add(1)
-			go func(format string) {
-				defer wg.Done()
-				if err := ctx.Err(); err != nil {
-					record(format, fmt.Errorf("build canceled: %w", err))
-					return
-				}
-				builder := registry.Get(strings.ToLower(format))
-				if builder == nil {
-					logger.Warn("unsupported output format, skipping", slog.String("format", format))
-					return
-				}
-				record(format, builder.Build(ctx, buildCtx, baseName))
-			}(format)
-		}
-		wg.Wait()
-	}
-
-	// Build PDF formats sequentially (they're resource-intensive)
-	for _, format := range pdfFormats {
+	build := func(format string) {
 		if err := ctx.Err(); err != nil {
 			record(format, fmt.Errorf("build canceled: %w", err))
-			continue
+			return
 		}
-		builder := registry.Get(strings.ToLower(format))
+		builder := registry.Get(format)
 		if builder == nil {
 			logger.Warn("unsupported output format, skipping", slog.String("format", format))
-			continue
+			return
 		}
 		record(format, builder.Build(ctx, buildCtx, baseName))
+	}
+	var wg sync.WaitGroup
+	for _, name := range formats {
+		format := strings.ToLower(strings.TrimSpace(name))
+		switch {
+		case format == "pdf" || format == "typst":
+			printJobs = append(printJobs, format)
+		case hasSite && format == "html":
+			standalone = append(standalone, format)
+		default:
+			wg.Go(func() { build(format) })
+		}
+	}
+	wg.Wait()
+	for _, format := range standalone {
+		build(format)
+	}
+	for _, format := range printJobs {
+		build(format)
 	}
 
 	var failures []error
