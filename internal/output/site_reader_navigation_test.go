@@ -36,9 +36,23 @@ mdpressReader.headingFor(document.querySelector("#linux + p")).url === location.
 		evalInto(`parseInt(getComputedStyle(document.querySelector(".main-body")).gridTemplateColumns)`, &before),
 		chromedp.EmulateViewport(961, 800),
 		evalInto(`parseInt(getComputedStyle(document.querySelector(".main-body")).gridTemplateColumns)`, &after),
+		// Resize and click in one task, before ResizeObserver is delivered.
+		chromedp.EmulateViewport(1280, 800),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector(".main-body > #page-toc")`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const main = document.querySelector(".main");
+			const button = document.querySelector(".chapter-location");
+			main.style.maxWidth = "500px";
+			button.click();
+			if (!document.querySelector("#chapter-menu #page-toc a")?.getClientRects().length) {
+				throw new Error("the first click after resizing lost the outline");
+			}
+			button.click();
+			main.style.maxWidth = "";
+		})()`),
 		chromedp.EmulateViewport(320, 800),
 		chromedp.Click(chromedp.CSS(".chapter-location")),
-		chromedp.WaitVisible(chromedp.CSS("#chapter-menu #page-toc a")),
+		chromedp.Poll[chromedp.Void](`document.querySelector("#chapter-menu #page-toc a")?.getClientRects().length > 0`),
 		evalInto(`document.querySelector(".chapter-location span").textContent === "Install" &&
 document.querySelector(".page-breadcrumb a").pathname === "/book/index.html" &&
 document.getElementById(document.querySelector(".sidebar-toggle").getAttribute("aria-controls")).matches(".sidebar")`, &menu),

@@ -692,6 +692,11 @@ body.sidebar-collapsed .page-header { padding-left: 56px; }
   #chapter-menu .page-toc-header { padding-left: 0; margin-bottom: .3rem; }
 }
 
+@media (scripting: none) {
+  .chapter-location, .reader-bookmark-slot { display: none; }
+  #chapter-menu { display: contents; }
+}
+
 @media (max-width: 768px) {
   .sidebar { transform: translateX(-100%); }
   .sidebar.open { transform: translateX(0); box-shadow: 2px 0 12px rgba(0,0,0,.2); }
@@ -985,8 +990,7 @@ html[data-theme="dark"] .search-result-snippet { color: #a6adc8; }
 html[data-theme="dark"] .search-result-path { color: #9399b2; }
 html[data-theme="dark"] .search-result-snippet mark { background: #45475a; color: #f9e2af; }
 html[data-theme="dark"] .search-empty { color: #9399b2; }
-html[data-theme="dark"] .chapter-location, .page-breadcrumb { position: relative; }
-.search-jump-notice { background: #262637; color: #bac2de; }
+html[data-theme="dark"] .search-jump-notice { background: #262637; color: #bac2de; }
 html[data-theme="dark"] .search-status { color: #9399b2; }
 html[data-theme="dark"] .search-footer { border-top-color: #313244; color: #9399b2; }
 html[data-theme="dark"] .search-footer kbd { background: #313244; border-color: #45475a; }

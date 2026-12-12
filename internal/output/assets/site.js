@@ -534,6 +534,8 @@
     if (window.ResizeObserver) new ResizeObserver(placeChapterMenu).observe(chapterLocation);
     else window.addEventListener('resize', placeChapterMenu);
     chapterLocation.addEventListener('click', function() {
+      // A click can arrive before ResizeObserver moves the outline.
+      placeChapterMenu();
       var open = chapterLocation.getAttribute('aria-expanded') === 'true';
       chapterLocation.setAttribute('aria-expanded', String(!open));
     });
