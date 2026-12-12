@@ -51,10 +51,14 @@ func runTOCPasses(t *testing.T, g *Generator, cachePath string, firstPDF, reprin
 	t.Helper()
 	src, fd := tocTestSource(t)
 	firstHTML := g.prefillTOCPages(src, cachePath)
-	out = g.printWithTOCPageNumbers(src, firstPDF, firstHTML, cachePath, namedDestinationPages, func() ([]byte, error) {
+	var err error
+	out, err = g.printWithTOCPageNumbers(src, firstPDF, firstHTML, cachePath, namedDestinationPages, func() ([]byte, error) {
 		reprints++
 		return reprintPDF, nil
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return out, fd, reprints
 }
 
@@ -148,4 +152,28 @@ func TestLoadTOCPagesIgnoresBadFiles(t *testing.T) {
 		t.Errorf("empty path should be ignored, got %v", got)
 	}
 	saveTOCPages("", map[string]int{"a": 1}) // must not panic
+}
+
+func TestTOCPageCacheFollowsBookAcrossStagingDirectories(t *testing.T) {
+	t.Setenv("MDPRESS_CACHE_DIR", t.TempDir())
+	root := t.TempDir()
+	book := WithTOCSource(root, "en", []string{"one.md", "two.md"})
+	g := NewGenerator(book)
+	first, second := g.tocPageCachePath("first/book.pdf"), g.tocPageCachePath("second/Book.pdf")
+	if first == "" || first != second {
+		t.Fatalf("same source should share its verified page hints across destinations: %q, %q", first, second)
+	}
+	for _, other := range []*Generator{
+		NewGenerator(WithTOCSource(root, "fr", []string{"one.md", "two.md"})),
+		NewGenerator(WithTOCSource(t.TempDir(), "en", []string{"one.md", "two.md"})),
+		NewGenerator(WithTOCSource(root, "en", []string{"one.md"})),
+		NewGenerator(book, WithPageSize(148, 210)),
+	} {
+		if first == other.tocPageCachePath("first/book.pdf") {
+			t.Error("unrelated books, languages, selections and page sizes must not share a cache")
+		}
+	}
+	if NewGenerator(book, WithTOCPageCache(false)).tocPageCachePath("first/book.pdf") != "" {
+		t.Error("book identity must not bypass a disabled cache")
+	}
 }

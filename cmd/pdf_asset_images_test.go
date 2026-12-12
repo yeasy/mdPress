@@ -16,6 +16,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/pdf"
+	"github.com/yeasy/mdpress/internal/renderer"
 )
 
 // writePDFImageBook writes a book with a PNG shared by two chapters (one of
@@ -63,12 +64,21 @@ func TestPDFDocumentChaptersServeLocalImages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pdfChapters, err := book.pdfDocumentChapters(context.Background(), cfg, nil)
+	book.Chapters[0].Content += `<a href="part/two.md">Next</a>`
+	htmlParts, pdfParts, err := book.documentParts(t.Context(), cfg, nil, []string{"html", "pdf"}, renderer.RenderParts{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(book.Chapters[0].Content, `href="part/two.md"`) {
+		t.Error("document assembly modified the source chapters")
+	}
+	for _, parts := range []*renderer.RenderParts{htmlParts, pdfParts} {
+		if !strings.Contains(parts.ChaptersHTML[0].Content, `href="#`+book.Chapters[1].ID+`"`) {
+			t.Error("both formats must resolve links within the book")
+		}
+	}
 	var pdfHTML strings.Builder
-	for _, ch := range pdfChapters {
+	for _, ch := range pdfParts.ChaptersHTML {
 		pdfHTML.WriteString(ch.Content)
 	}
 	got := pdfHTML.String()
@@ -94,12 +104,8 @@ func TestPDFDocumentChaptersServeLocalImages(t *testing.T) {
 		t.Errorf("CJK SVG should be inlined into the PDF chapters:\n%s", got)
 	}
 
-	htmlChapters, err := book.singleDocumentChapters(context.Background(), cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var standalone strings.Builder
-	for _, ch := range htmlChapters {
+	for _, ch := range htmlParts.ChaptersHTML {
 		standalone.WriteString(ch.Content)
 	}
 	if strings.Contains(standalone.String(), pdf.AssetURLPrefix) {

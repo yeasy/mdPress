@@ -23,10 +23,10 @@ import (
 	"github.com/yeasy/mdpress/internal/toc"
 )
 
-// tagPattern matches one start tag. Text the Markdown renderer emitted as
+// tagNamePattern matches the name at the start of a tag. Text the Markdown renderer emitted as
 // content, code samples included, has its "<" escaped, so it never matches:
 // ids and links are only ever rewritten in real markup.
-var tagPattern = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9:-]*)\b[^>]*>`)
+var tagNamePattern = regexp.MustCompile(`<[a-zA-Z][a-zA-Z0-9:-]*\b`)
 
 // idAttrPattern matches an element's id attribute inside one tag. The leading
 // whitespace keeps it from matching data-id or aria-describedby.
@@ -108,7 +108,7 @@ func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]s
 	mapping := map[string]string{}
 	decoded := map[string]string{}
 
-	rewritten := replaceTags(html, func(tag, name string) string {
+	rewritten := replaceTags(html, `="`, func(tag, name string) string {
 		m := idAttrPattern.FindStringSubmatchIndex(tag)
 		if m == nil {
 			return tag
@@ -132,8 +132,11 @@ func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]s
 
 	// Links inside the chapter must follow its own ids, footnote references
 	// and SVG paint servers included.
-	rewritten = replaceTags(rewritten, func(tag, _ string) string {
-		if targetAttrPattern.MatchString(tag) {
+	if len(decoded) == 0 {
+		return rewritten, mapping
+	}
+	rewritten = replaceTags(rewritten, "#", func(tag, _ string) string {
+		if strings.Contains(tag, linkrewrite.SingleTargetAttr) && targetAttrPattern.MatchString(tag) {
 			return tag
 		}
 		return remapTagRefs(tag, decoded)
@@ -153,10 +156,7 @@ func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]s
 // Call it once every chapter has been through Rewrite: a link may point
 // forward into a chapter that has not been namespaced yet.
 func (a *anchorNamespacer) ResolveLinks(html string) string {
-	if !strings.Contains(html, linkrewrite.SingleTargetAttr) {
-		return html
-	}
-	return replaceTags(html, func(tag, _ string) string {
+	return replaceTags(html, linkrewrite.SingleTargetAttr, func(tag, _ string) string {
 		m := targetAttrPattern.FindStringSubmatchIndex(tag)
 		if m == nil {
 			return tag
@@ -186,18 +186,20 @@ func (a *anchorNamespacer) ResolveLinks(html string) string {
 // remapTagRefs rewrites the same-document references inside one tag through
 // the chapter's decoded id mapping.
 func remapTagRefs(tag string, decoded map[string]string) string {
-	if len(decoded) == 0 {
+	if strings.Contains(tag, `"#`) || strings.Contains(tag, `'#`) {
+		tag = inPageHrefPattern.ReplaceAllStringFunc(tag, func(attr string) string {
+			quote := attr[len(attr)-1:]
+			prefix, _, _ := strings.Cut(attr, "#")
+			ref := attr[len(prefix)+1 : len(attr)-1]
+			if unique, ok := decoded[anchorKey(ref)]; ok {
+				return prefix + "#" + stdhtml.EscapeString(unique) + quote
+			}
+			return attr
+		})
+	}
+	if !strings.Contains(tag, "url(#") {
 		return tag
 	}
-	tag = inPageHrefPattern.ReplaceAllStringFunc(tag, func(attr string) string {
-		quote := attr[len(attr)-1:]
-		prefix, _, _ := strings.Cut(attr, "#")
-		ref := attr[len(prefix)+1 : len(attr)-1]
-		if unique, ok := decoded[anchorKey(ref)]; ok {
-			return prefix + "#" + stdhtml.EscapeString(unique) + quote
-		}
-		return attr
-	})
 	return urlRefPattern.ReplaceAllStringFunc(tag, func(ref string) string {
 		id := ref[len("url(#") : len(ref)-1]
 		if unique, ok := decoded[anchorKey(id)]; ok {
@@ -207,22 +209,39 @@ func remapTagRefs(tag string, decoded map[string]string) string {
 	})
 }
 
-// replaceTags runs fn over every start tag in html and splices in the result.
-func replaceTags(html string, fn func(tag, name string) string) string {
+// replaceTags visits only start tags containing the attribute marker for
+// this pass. Stream the tag boundaries so a chapter with thousands of tags
+// needs no match list or regex scans over long values such as data URIs.
+func replaceTags(html, marker string, fn func(tag, name string) string) string {
+	if !strings.Contains(html, marker) {
+		return html
+	}
 	var out strings.Builder
 	last := 0
-	for _, loc := range tagPattern.FindAllStringSubmatchIndex(html, -1) {
-		tag := html[loc[0]:loc[1]]
-		replaced := fn(tag, html[loc[2]:loc[3]])
+	pos := 0
+	// As in the original <name...> pattern, the first valid name starts
+	// a tag and the next '>' ends it. Check the marker before matching.
+	for part := range strings.SplitAfterSeq(html, ">") {
+		pos += len(part)
+		if !strings.HasSuffix(part, ">") || !strings.Contains(part, marker) {
+			continue
+		}
+		name := tagNamePattern.FindStringIndex(part)
+		if name == nil {
+			continue
+		}
+		start := pos - len(part) + name[0]
+		tag := html[start:pos]
+		replaced := fn(tag, part[name[0]+1:name[1]])
 		if replaced == tag {
 			continue
 		}
 		if last == 0 {
 			out.Grow(len(html))
 		}
-		out.WriteString(html[last:loc[0]])
+		out.WriteString(html[last:start])
 		out.WriteString(replaced)
-		last = loc[1]
+		last = pos
 	}
 	if last == 0 {
 		return html

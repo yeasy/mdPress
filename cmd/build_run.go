@@ -294,34 +294,14 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	// assembled, and what it returns is the cover every format uses.
 	coverHTML = hook(plugin.HookContext{Phase: plugin.PhaseBeforeRender, Content: coverHTML})
 
-	// The PDF and the standalone HTML are single documents: cross-chapter
-	// links point inside the document. The standalone HTML embeds its local
-	// images; the PDF has Chrome load them from the book root. The other
-	// formats take the chapters as processed.
-	var singlePageParts, pdfParts *renderer.RenderParts
-	singleDocParts := func(chapters []renderer.ChapterHTML) *renderer.RenderParts {
-		return &renderer.RenderParts{
-			CoverHTML:    coverHTML,
-			TOCHTML:      tocHTML,
-			ChaptersHTML: chapters,
-			CustomCSS:    customCSS,
-		}
-	}
-	if containsBuildFormat(formats, "html") {
-		chapters, err := book.singleDocumentChapters(ctx, cfg, logger)
-		if err != nil {
-			progress.Fail()
-			return buildCanceledOr(ctx, err)
-		}
-		singlePageParts = singleDocParts(chapters)
-	}
-	if containsBuildFormat(formats, "pdf") {
-		chapters, err := book.pdfDocumentChapters(ctx, cfg, logger)
-		if err != nil {
-			progress.Fail()
-			return buildCanceledOr(ctx, err)
-		}
-		pdfParts = singleDocParts(chapters)
+	singlePageParts, pdfParts, err := book.documentParts(ctx, cfg, logger, formats, renderer.RenderParts{
+		CoverHTML: coverHTML,
+		TOCHTML:   tocHTML,
+		CustomCSS: customCSS,
+	})
+	if err != nil {
+		progress.Fail()
+		return buildCanceledOr(ctx, err)
 	}
 
 	progress.Done()
@@ -383,7 +363,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 // builtBook is the processed book every output format is generated from: the
 // authored chapters in reading order followed by the synthesized glossary
 // appendix. Local images are still file references; see
-// singleDocumentChapters for the self-contained form.
+// documentParts for the self-contained form.
 type builtBook struct {
 	// Chapters, ChapterFiles and ChapterMarkdown are aligned by index. The
 	// glossary appendix has no source file, so its ChapterFiles entry is "".
@@ -408,7 +388,7 @@ type builtBook struct {
 // another format — with image options identical to the first pass — which
 // doubled the chapter stage and fired every plugin's AfterParse hook twice.
 // Only image embedding differs between formats, and that is a cheap
-// post-processing step (singleDocumentChapters).
+// post-processing step (documentParts).
 func assembleBook(ctx context.Context, orchestrator *buildOrchestrator) (*builtBook, error) {
 	return assembleBookWith(ctx, orchestrator, buildResources{})
 }
@@ -466,19 +446,33 @@ func (b *builtBook) appendGlossary(glossaryHTML, glossaryMarkdown string) {
 	b.HasGlossary = true
 }
 
-// singleDocumentChapters returns the chapters as one self-contained document
-// (the standalone HTML) needs them: cross-chapter links point inside the
-// document and local images are embedded as data URIs.
-func (b *builtBook) singleDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
-	return embedChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
-}
-
-// pdfDocumentChapters returns the chapters as the PDF's single document needs
-// them: cross-chapter links point inside the document and local images are
-// URLs on the PDF generator's local server, which serves the book root (see
-// pdfAssetChapterImages).
-func (b *builtBook) pdfDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
-	return pdfAssetChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
+// documentParts rewrites cross-chapter links once for both single-document
+// formats. Each image pass works on its own copy, leaving the original
+// chapters untouched for site and EPUB. Standalone HTML embeds local images
+// while the PDF loads them from the book root.
+func (b *builtBook) documentParts(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger, formats []string, base renderer.RenderParts) (standalone, pdf *renderer.RenderParts, err error) {
+	wantHTML, wantPDF := containsBuildFormat(formats, "html"), containsBuildFormat(formats, "pdf")
+	if !wantHTML && !wantPDF {
+		return nil, nil, nil
+	}
+	linked := rewriteChapterLinks(b.Chapters, b.ChapterFiles)
+	if wantHTML {
+		parts := base
+		parts.ChaptersHTML, err = embedChapterImages(ctx, cfg, linked, b.ChapterFiles, logger)
+		if err != nil {
+			return nil, nil, err
+		}
+		standalone = &parts
+	}
+	if wantPDF {
+		parts := base
+		parts.ChaptersHTML, err = pdfAssetChapterImages(ctx, cfg, linked, b.ChapterFiles, logger)
+		if err != nil {
+			return nil, nil, err
+		}
+		pdf = &parts
+	}
+	return standalone, pdf, nil
 }
 
 // buildCanceledOr reports the cancellation when ctx is done, and err otherwise:

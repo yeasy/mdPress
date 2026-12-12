@@ -173,6 +173,7 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		pdf.WithPageSize(pageWidth, pageHeight),
 		pdf.WithPrintBackground(true),
 		pdf.WithMetadata(pdfDocumentMetadata(bc.Config)),
+		pdf.WithTOCSource(bc.Config.BaseDir(), bc.Config.Book.Language, bc.ChapterFiles),
 		// Local images are served from the book root (see PDFParts).
 		pdf.WithAssetRoot(bc.Config.BaseDir()),
 	}
