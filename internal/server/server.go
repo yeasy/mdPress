@@ -162,6 +162,10 @@ type Server struct {
 	// RemoveAll/Rename swap) never runs concurrently with itself.
 	buildMu sync.Mutex
 
+	// outputMu protects the gap between parking the old output directory
+	// and installing its replacement. Readers only hold it for file lookups.
+	outputMu sync.RWMutex
+
 	// lastBuildErr remembers the most recent failed rebuild so a browser that
 	// connects (or refreshes) after the failure still learns about it. Without
 	// it a refresh silently shows the last good build with a "Waiting for
@@ -301,7 +305,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	// Static file server with injected live reload support. Wrap the injection
 	// handler itself with securityHeaders so directly written HTML pages (which
 	// bypass the inner fileServer) also carry the security headers.
-	fileServer := http.FileServer(http.Dir(s.OutputDir))
+	fileServer := http.FileServer(previewFiles{s})
 	mux.Handle("/", securityHeaders(s.injectLiveReload(fileServer)))
 
 	// WebSocket endpoint for reload notifications.
@@ -565,6 +569,21 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// SwapOutput publishes a staged preview without exposing the gap between renames.
+func (s *Server) SwapOutput(swap func() error) error {
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	return swap()
+}
+
+type previewFiles struct{ *Server }
+
+func (p previewFiles) Open(name string) (http.File, error) {
+	p.outputMu.RLock()
+	defer p.outputMu.RUnlock()
+	return http.Dir(p.OutputDir).Open(name)
+}
+
 // injectLiveReload injects live-reload JavaScript into HTML responses.
 func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 	reloadScript := s.liveReloadScript()
@@ -610,6 +629,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 		// both stay in the same namespace.  When the file does not exist,
 		// EvalSymlinks fails and the output dir may resolve differently (e.g.
 		// /tmp → /private/tmp on macOS), causing a false path-traversal block.
+		s.outputMu.RLock()
 		fileSymlinksResolved := false
 		if resolved, err := filepath.EvalSymlinks(absFilePath); err == nil {
 			absFilePath = resolved
@@ -630,6 +650,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			strings.HasPrefix(caseInsensitiveCheck, caseInsensitiveOutputDir+string(filepath.Separator))
 
 		if !isWithinOutputDir {
+			s.outputMu.RUnlock()
 			s.logger.Warn("Blocked path traversal attempt", slog.String("path", r.URL.Path))
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
@@ -637,6 +658,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 
 		// Use os.Open + Fstat + LimitReader to avoid TOCTOU between stat and read.
 		f, openErr := os.Open(absFilePath)
+		s.outputMu.RUnlock()
 		if openErr != nil {
 			if errors.Is(openErr, fs.ErrNotExist) && r.URL.Path != "/" && isPageRequest(r.URL.Path) {
 				s.serveNotFound(w, r, reloadScript)
@@ -723,6 +745,8 @@ func (s *Server) outputPathExists(urlPath string) bool {
 	if s.OutputDir == "" {
 		return false
 	}
+	s.outputMu.RLock()
+	defer s.outputMu.RUnlock()
 	_, err := os.Stat(filepath.Join(s.OutputDir, filepath.Clean("/"+urlPath)))
 	return err == nil
 }
@@ -734,7 +758,9 @@ func (s *Server) outputPathExists(urlPath string) bool {
 // directory has no 404.html (for example a partially built site).
 func (s *Server) serveNotFound(w http.ResponseWriter, r *http.Request, reloadScript string) {
 	s.logger.Debug("Page not found", slog.String("path", r.URL.Path))
+	s.outputMu.RLock()
 	body, err := os.ReadFile(filepath.Join(s.OutputDir, "404.html"))
+	s.outputMu.RUnlock()
 	if err != nil {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")

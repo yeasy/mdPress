@@ -152,7 +152,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		outputDir = filepath.Join(cfg.BaseDir(), "_book")
 	}
 
-	// Every rebuild replaces outputDir wholesale via an atomic swap, so a
+	// Every rebuild replaces outputDir wholesale, so a
 	// directory holding anything other than a previously generated site would
 	// lose its contents on the first save. Refuse it up front, exactly like
 	// `mdpress build --format site` does.
@@ -165,7 +165,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	}
 
 	// A serve process killed mid-rebuild (Ctrl-C at the wrong moment, or
-	// SIGKILL) leaves the atomic-swap scratch behind. Sweep it now so the
+	// SIGKILL) leaves the staging directory behind. Sweep it now so the
 	// project does not accumulate mdpress-serve-*.tmp copies.
 	cleanupServeLeftovers(outputDir, logger)
 
@@ -220,7 +220,6 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		standalone.Start(ctx, built.standalone, outputDir)
 	}
 
-	// Register the rebuild callback with atomic directory swap for safety.
 	srv.BuildFunc = func() error {
 		// Nothing may write into the output directory while it is swapped.
 		standalone.Cancel()
@@ -234,23 +233,20 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		if err != nil {
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
+		defer staging.Discard(logger)
 		built, buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger, srv.Editor)
 		if buildErr != nil {
-			// Clean up the failed temp build, keep the previous good output.
-			staging.Discard(logger)
 			return buildErr
 		}
 		// Downloads may have been added since the preview started.
 		if err := ensureReplaceableSiteDir(outputDir, newCfg); err != nil {
-			staging.Discard(logger)
 			return err
 		}
-		// Swap the temp build into the final output directory. Shared with
-		// `build --format site` so both park the previous output inside the
-		// staging area rather than in the user's "<outputDir>.old" sibling.
-		if err := swapSiteDir(staging, outputDir, logger); err != nil {
+		if err := srv.SwapOutput(func() error {
+			return staging.install(outputDir, logger)
+		}); err != nil {
 			// Rename can fail across devices; fall back to building in place.
-			logger.Debug("Atomic site swap failed, rebuilding in place", slog.Any("error", err))
+			logger.Debug("Site swap failed, rebuilding in place", slog.Any("error", err))
 			if built, err = buildServeOutput(ctx, newCfg, outputDir, logger, srv.Editor); err != nil {
 				return err
 			}
