@@ -37,7 +37,7 @@ mdpressReader.headingFor(document.querySelector("#linux + p")).url === location.
 		chromedp.EmulateViewport(961, 800),
 		evalInto(`parseInt(getComputedStyle(document.querySelector(".main-body")).gridTemplateColumns)`, &after),
 		// Resize and click in one task, before ResizeObserver is delivered.
-		chromedp.EmulateViewport(1280, 800),
+		chromedp.EmulateViewport(1440, 800),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector(".main-body > #page-toc")`),
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			const main = document.querySelector(".main");
@@ -51,6 +51,13 @@ mdpressReader.headingFor(document.querySelector("#linux + p")).url === location.
 			main.style.maxWidth = "";
 		})()`),
 		chromedp.EmulateViewport(320, 800),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+            const rect = document.querySelector(".chapter-location").getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            if (!rect.width || rect.right > innerWidth || !hit?.closest(".chapter-location")) {
+                throw new Error("chapter button not reachable after resize");
+            }
+        })()`),
 		chromedp.Click(chromedp.CSS(".chapter-location")),
 		chromedp.Poll[chromedp.Void](`document.querySelector("#chapter-menu #page-toc a")?.getClientRects().length > 0`),
 		evalInto(`document.querySelector(".chapter-location span").textContent === "Install" &&

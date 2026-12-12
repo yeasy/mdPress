@@ -1465,6 +1465,7 @@
     }
 
     function renderRecentPages() {
+      resultsBox.inert = false;
       if (readingShare) {
         var prompt = document.createElement('div');
         prompt.className = 'search-empty';
@@ -1513,7 +1514,7 @@
       } else {
         renderRecentPages();
       }
-      requestAnimationFrame(function() { modalInput.focus(); });
+      modalInput.focus({ preventScroll: true });
     };
 
     function closeSearch() {
@@ -1544,7 +1545,7 @@
         closeSearch();
       }
       if (e.key === 'Tab') {
-        const last = resultsBox.querySelector('.search-result:last-child') || overlay.querySelector('.search-esc');
+        const last = (!resultsBox.inert && resultsBox.querySelector('.search-result:last-child')) || overlay.querySelector('.search-esc');
         if ((e.shiftKey && e.target === modalInput) || (!e.shiftKey && e.target === last)) {
           e.preventDefault();
           (e.shiftKey ? last : modalInput).focus();
@@ -1580,6 +1581,9 @@
     }
 
     function scheduleSearch(event) {
+      // Do not let a click select a previous partial query while the
+      // next frame or the index is pending.
+      resultsBox.inert = true;
       cancelAnimationFrame(searchFrame);
       activeIdx = -1;
       if (!event?.isComposing) searchFrame = requestAnimationFrame(doSearch);
@@ -1692,6 +1696,7 @@
           if (group.length < 20) group.push({ entry: entry, titleMatch: titleMatch, pathMatch: pathMatch });
         }
         var matches = ranked.flat().slice(0, 20);
+        resultsBox.inert = false;
         updateSearchStatus(totalMatches);
         if (searchStatus && totalMatches > matches.length) {
           searchStatus.textContent = '1–' + matches.length + ' / ' + searchStatus.textContent;
@@ -1731,6 +1736,7 @@
         updateActive(resultsBox.querySelectorAll('.search-result'));
       }).catch(function() {
         if (!stillCurrent()) return;
+        resultsBox.inert = false;
         resultsBox.innerHTML = '<div class="search-empty">' + __ui.searchUnavailable + '</div>';
         updateSearchStatus(-1);
       });
