@@ -6,13 +6,28 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-11
+
+### Added
+
+- Run `mdpress serve --edit` to edit a book in the local browser preview. Click text to edit it, double-click a word or triple-click a paragraph. Changes save when you pause or move away. Switch to **Markdown source** to edit the whole chapter and return to the same reading position.
+- Replace a selection across adjacent paragraphs, including with an input method such as Pinyin. Use Backspace or Delete at a paragraph boundary to join the paragraphs. Clearing a paragraph removes the extra blank space.
+- The local browser reading assistant supports ChatGPT plan sign-in, OpenRouter sign-in, and API keys. Ollama remains the default.
+
 ### Changed
 
-- The local browser reading assistant supports ChatGPT plan sign-in, OpenRouter sign-in, and API keys. Ollama is the default.
-- In a local `mdpress serve --edit` preview, click text to edit it in place. The passage saves after a typing pause or when you move away. The caret stays in place during a pause. Double-click to select a word or triple-click to select a paragraph for editing. Typing over a selection across adjacent paragraphs replaces the selected text, including text entered with an input method such as Pinyin. Backspace at the start or Delete at the end joins adjacent paragraphs. Clearing a paragraph also removes its extra blank space. The **Markdown source** icon switches the reading area to the whole chapter’s editable Markdown, saves changes automatically, and restores your reading position when you switch back.
-- In an editable Mac book, click a link in the text to edit its Markdown in place, or Command-click to follow it.
-- In an editable browser preview, click a manuscript link to edit it in place. Command-click on macOS or Ctrl-click on Windows and Linux follows the link. Use the button beside a book link to open its preview.
-- Local website previews refresh quietly as the source changes. Rebuild status is in **Dev**, and build failures appear in a compact notification.
+- In editable Mac books and browser previews, click a manuscript link to edit its Markdown. Command-click on macOS or Ctrl-click on Windows and Linux to follow it. In the browser, the button beside a book link opens its preview.
+- Local previews refresh after saving without interrupting typing. Check **Dev** for build status. A compact notification appears if a build fails.
+- Readers can open the chapter outline on narrow screens. Search shows matching results sooner and refreshes them when the book changes.
+- Mac previews reuse unchanged files where supported. Repeated builds reuse rendered formulas and check cached PDF page numbers against the new document.
+
+### Fixed
+
+- Switching passages keeps the first keystrokes while the editor loads. If a save fails or conflicts with an external edit, you can recover the draft after reloading.
+- Rapid chapter changes and browser history navigation now keep the displayed chapter in sync with the address bar.
+- A failed PDF export preserves the previous PDF. The first PDF citation remains available after layout.
+
+---
 
 ## [0.18.0] - 2026-12-10
 
@@ -1843,7 +1858,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/yeasy/mdpress/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/yeasy/mdpress/compare/v0.17.17...v0.18.0
 [0.17.17]: https://github.com/yeasy/mdpress/compare/v0.17.16...v0.17.17
 [0.17.16]: https://github.com/yeasy/mdpress/compare/v0.17.15...v0.17.16
