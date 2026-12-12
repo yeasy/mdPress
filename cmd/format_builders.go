@@ -520,7 +520,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		return nil
 	}
 
-	// Build into a temp dir next to the target, then atomically swap it in
+	// Build into a temp dir next to the target, then swap it in
 	// (mirroring `mdpress serve`), so the target never holds a half-written
 	// site and stale pages from previous builds are removed.
 	if err := utils.EnsureDir(filepath.Dir(outputDir)); err != nil {
@@ -540,7 +540,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	}
 	if err := swapSiteDir(staging, outputDir, bc.Logger); err != nil {
 		// Rename can fail across devices; fall back to building in place.
-		bc.Logger.Debug("atomic site swap failed, rebuilding in place", slog.Any("error", err))
+		bc.Logger.Debug("site swap failed, rebuilding in place", slog.Any("error", err))
 		if genErr := generate(outputDir); genErr != nil {
 			return fmt.Errorf("failed to generate HTML site: %w", genErr)
 		}
@@ -701,7 +701,7 @@ func (s *siteStaging) Discard(logger *slog.Logger) {
 	}
 }
 
-// swapSiteDir atomically replaces outputDir with the freshly staged site: the
+// swapSiteDir replaces outputDir with the freshly staged site: the
 // previous output is parked inside the staging area, the fresh build is
 // renamed in, and the staging area is removed. On failure the previous output
 // is restored and an error is returned.
@@ -710,7 +710,11 @@ func (s *siteStaging) Discard(logger *slog.Logger) {
 // must rebuild in place rather than retry the swap.
 func swapSiteDir(staging *siteStaging, outputDir string, logger *slog.Logger) error {
 	defer staging.Discard(logger)
+	return staging.install(outputDir, logger)
+}
 
+// install leaves cleanup to the caller so preview requests only wait for renames.
+func (staging *siteStaging) install(outputDir string, logger *slog.Logger) error {
 	prevDir := filepath.Join(staging.Root, "prev")
 	if err := os.Rename(outputDir, prevDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		logger.Debug("failed to move previous site output aside", slog.Any("error", err))

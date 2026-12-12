@@ -122,6 +122,58 @@ func injectedScript(t *testing.T) string {
 	return rec.Body.String()
 }
 
+func TestPreviewRequestsDuringOutputSwap(t *testing.T) {
+	parent := t.TempDir()
+	site, next := filepath.Join(parent, "site"), filepath.Join(parent, "next")
+	for _, dir := range []string{site, next} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"index.html", "intro.html", "style.css", "404.html", "chapter"} {
+		writeTestFile(t, site, file, "old")
+		writeTestFile(t, next, file, "new "+file)
+	}
+	s := NewServer("127.0.0.1", 0, parent, site, discardLogger())
+	handler := s.injectLiveReload(http.FileServer(previewFiles{s}))
+	want := map[string]string{"/": "index.html", "/intro.html": "intro.html", "/style.css": "style.css", "/missing": "404.html", "/chapter": "chapter"}
+	done := make(chan string, len(want))
+	err := s.SwapOutput(func() error {
+		if err := os.Rename(site, filepath.Join(parent, "previous")); err != nil {
+			return err
+		}
+		// Pause between the two renames so every request lands in the gap.
+		for path, file := range want {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+			go func() {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				code := http.StatusOK
+				if file == "404.html" {
+					code = http.StatusNotFound
+				}
+				if rec.Code != code || rec.Body.String() != "new "+file {
+					t.Errorf("GET %s during swap returned %d %q, want %d and the new %s", path, rec.Code, rec.Body.String(), code, file)
+				}
+				done <- path
+			}()
+		}
+		select {
+		case path := <-done:
+			t.Errorf("GET %s saw an incomplete preview", path)
+			done <- path
+		case <-time.After(50 * time.Millisecond):
+		}
+		return os.Rename(next, site)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range want {
+		<-done
+	}
+}
+
 // writeTestFile writes name inside dir, failing the test on error.
 func writeTestFile(t *testing.T, dir, name, content string) {
 	t.Helper()

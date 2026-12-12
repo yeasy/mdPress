@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file. The format 
 - Links to chapter titles, footnotes and glossary terms reach their intended destinations when chapters share a title or a name with a built-in page. EPUB links follow the filenames in the finished book.
 - Double-clicking the start of a link selects the word even when the first click reveals Markdown brackets.
 - Switching chapters during autosave keeps the latest edits. If a save fails, recover the unsaved text without interrupting the new chapter.
+- Opening a chapter just as the local preview refreshes no longer briefly shows a missing page or forces a reload.
 - Notes and text selections keep their keyboard shortcuts. Choosing the current chapter in the sidebar closes the drawer and returns to the chapter start.
 - Chapters that share a name with a generated page now have distinct URLs. Their links and search results open the right chapter.
 - `quickstart --force` checks for conflicting book files first. Site builds and previews reject unrelated home pages and mixed export folders before replacing a site. Choose an empty output folder for the site if prompted.
