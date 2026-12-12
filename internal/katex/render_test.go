@@ -114,3 +114,15 @@ func TestRenderMathSpansIsConcurrencySafe(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDocumentReusesOnlySuccessfulFormulas(t *testing.T) {
+	var doc Document
+	const inline = `<span class="math math-inline">$x$</span>`
+	const display = `<span class="math math-display">$$x$$</span>`
+	const bad = `<span class="math math-inline">$\nosuchcommand$</span>`
+	first, errs := doc.RenderMathSpans(inline + inline + display + bad + bad)
+	second, again := doc.RenderMathSpans(inline + inline + display + bad + bad)
+	if first != second || len(errs) != 2 || len(again) != 2 || strings.Count(first, "<math") != 5 || strings.Count(first, `class="katex-display"`) != 1 || len(doc.formulas) != 2 {
+		t.Fatalf("cached %d formulas, errors %v / %v, markup %s", len(doc.formulas), errs, again, first)
+	}
+}

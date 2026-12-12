@@ -21,7 +21,11 @@ const standaloneSearchProbeJS = `(async function() {
   document.getElementById('btn-search').click();
   input.value = %s;
   input.dispatchEvent(new Event('input', { bubbles: true }));
-  await new Promise(function(r) { setTimeout(r, 500); });
+  await new Promise(requestAnimationFrame);
+  input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, isComposing:true}));
+  if (!document.getElementById('search-overlay').classList.contains('visible')) {
+    throw new Error('IME confirmation opened a result');
+  }
   return JSON.stringify(Array.prototype.map.call(
     document.querySelectorAll('#search-results-list .search-result'),
     function(el) {

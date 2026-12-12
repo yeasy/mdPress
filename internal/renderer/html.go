@@ -45,10 +45,11 @@ type NavHeading struct {
 
 // RenderParts contains the individual parts to be rendered.
 type RenderParts struct {
-	CoverHTML    string        // Cover page HTML
-	TOCHTML      string        // Table of contents HTML
-	ChaptersHTML []ChapterHTML // All chapters
-	CustomCSS    string        // Custom CSS
+	MathCache    katex.SpanCache // Optional reuse for the live preview download.
+	CoverHTML    string          // Cover page HTML
+	TOCHTML      string          // Table of contents HTML
+	ChaptersHTML []ChapterHTML   // All chapters
+	CustomCSS    string          // Custom CSS
 }
 
 // Template data structure.
@@ -123,7 +124,8 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// Cross-chapter links can only be resolved once every chapter's ids are
 	// known: a link may point forward into a chapter not yet namespaced.
 	chapters := make([]templateChapter, len(parts.ChaptersHTML))
-	var mathMarkup strings.Builder
+	var mathMarkup []string
+	mathDoc := katex.Document{Cache: parts.MathCache}
 	for i, ch := range parts.ChaptersHTML {
 		content := namespacer.ResolveLinks(contents[i])
 		// Typeset math now, in Go, the way the ePub and single-file HTML do.
@@ -131,13 +133,13 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 		// integrity check, and Chrome was never told to wait for it: a slow
 		// network printed raw LaTeX with no warning at all.
 		if strings.Contains(content, `class="math math-`) {
-			rendered, mathErrs := katex.RenderMathSpans(content)
+			rendered, mathErrs := mathDoc.RenderMathSpans(content)
 			for _, mathErr := range mathErrs {
 				slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			mathMarkup.WriteString(content)
+			mathMarkup = append(mathMarkup, content)
 		}
 		chapters[i] = templateChapter{
 			Title:   ch.Title,
@@ -147,8 +149,8 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 	// The KaTeX stylesheet carries its fonts as data URIs, so only a book
 	// with a formula pays for it.
-	if mathMarkup.Len() > 0 {
-		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
+	if len(mathMarkup) > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup...)
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}

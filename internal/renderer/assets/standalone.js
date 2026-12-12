@@ -759,6 +759,7 @@
   });
 
   document.addEventListener('keydown', function(e) {
+    if (e.isComposing || e.keyCode === 229) return;
     if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
       e.preventDefault();
       searchOverlay.classList.contains('visible') ? closeSearch() : openSearch();
@@ -780,10 +781,12 @@
     if (!items.length) return;
     searchFocusIdx = Math.max(0, Math.min(items.length - 1, searchFocusIdx + delta));
     items.forEach(function(item, i) { item.classList.toggle('focused', i === searchFocusIdx); });
+    items[searchFocusIdx].scrollIntoView({block: 'nearest'});
   }
 
   function activateFocused() {
-    var item = searchResultsList.querySelector('.search-result.focused');
+    if (searchFrame) { cancelAnimationFrame(searchFrame); doSearch(); }
+    var item = searchResultsList.querySelector('.search-result.focused') || searchResultsList.querySelector('.search-result');
     if (item) {
       scrollToId(item.getAttribute('data-target'));
       closeSearch();
@@ -804,14 +807,17 @@
   var escapeText = mdpress.escapeHTML;
   var highlightText = mdpress.highlightText;
 
-  var searchTimer = null;
-  searchInput.addEventListener('input', function() {
+  var searchFrame;
+  function scheduleSearch(event) {
     searchFocusIdx = -1;
-    if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(doSearch, 200);
-  });
+    cancelAnimationFrame(searchFrame);
+    if (!event.isComposing) searchFrame = requestAnimationFrame(doSearch);
+  }
+  searchInput.addEventListener('input', scheduleSearch);
+  searchInput.addEventListener('compositionend', scheduleSearch);
 
   function doSearch() {
+    searchFrame = null;
     var query = searchInput.value.trim();
     searchResultsList.innerHTML = '';
     if (!query) { searchCountLabel.textContent = ''; return; }
@@ -824,13 +830,12 @@
       var content = chapter.querySelector('.chapter-content');
       if (!content) return;
 
-      var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
-        acceptNode: function(node) {
-          var tag = node.parentElement ? node.parentElement.tagName : '';
-          if (tag === 'SCRIPT' || tag === 'STYLE') return NodeFilter.FILTER_REJECT;
-          return NodeFilter.FILTER_ACCEPT;
-        }
-      });
+      // Reject whole chapters in the browser before walking individual
+      // nodes. The node pass still decides exact excerpts and heading IDs.
+      re.lastIndex = 0;
+      if (!re.test(content.textContent)) return;
+      re.lastIndex = 0;
+      var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
 
       // The result for a body-text match is the section it sits in: the
       // nearest heading at or before it in document order. closest() only
@@ -841,6 +846,11 @@
       var seen = new Set();
       var node;
       while ((node = walker.nextNode()) && results.length < 50) {
+        var text = node.textContent;
+        if (!re.test(text)) continue;
+        re.lastIndex = 0;
+        var tag = node.parentElement?.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE') continue;
         while (headingIdx + 1 < headings.length) {
           var nextH = headings[headingIdx + 1];
           if (nextH.contains(node) || (nextH.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
@@ -849,10 +859,6 @@
             break;
           }
         }
-        var text = node.textContent;
-        if (!re.test(text)) { re.lastIndex = 0; continue; }
-        re.lastIndex = 0;
-
         var match;
         while ((match = re.exec(text)) !== null && results.length < 50) {
           var s = Math.max(0, match.index - 40);

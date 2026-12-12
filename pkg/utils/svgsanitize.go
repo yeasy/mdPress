@@ -65,7 +65,7 @@ var svgCSSDangerPatterns = []string{
 // references and non-fragment URL references; <style> blocks containing
 // @import or script URLs are dropped.
 func SanitizeSVG(markup string) (string, error) {
-	root, err := sanitizeSVGTree(markup)
+	root, err := SanitizeSVGTree(markup)
 	if err != nil {
 		return "", err
 	}
@@ -76,9 +76,9 @@ func SanitizeSVG(markup string) (string, error) {
 	return b.String(), nil
 }
 
-// sanitizeSVGTree parses markup and returns the sanitized, detached root <svg>
+// SanitizeSVGTree parses markup and returns the sanitized, detached root <svg>
 // node.
-func sanitizeSVGTree(markup string) (*html.Node, error) {
+func SanitizeSVGTree(markup string) (*html.Node, error) {
 	context := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
 	nodes, err := html.ParseFragment(strings.NewReader(markup), context)
 	if err != nil {

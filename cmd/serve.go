@@ -411,7 +411,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{})
+	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true})
 	if err != nil {
 		return previewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
 	}
@@ -437,6 +437,11 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		// The background download shares the preview's typeset formulas even
+		// when the surrounding links and image URLs differ.
+		if !utils.CacheDisabled() {
+			parts.MathCache = &previewMathCache{}
 		}
 		html, err := renderStandaloneHTML(cfg, thm, parts, book.ChapterFiles)
 		if err != nil {

@@ -23,7 +23,6 @@ var (
 	fontFaceFamily      = regexp.MustCompile(`font-family:\s*"?(KaTeX_[A-Za-z0-9]+)`)
 	styleRulePattern    = regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
 	declFamilyPattern   = regexp.MustCompile(`font(?:-family)?:[^;}]*?(KaTeX_[A-Za-z0-9]+)`)
-	classAttrPattern    = regexp.MustCompile(`class="([^"]*)"`)
 	selectorClass       = regexp.MustCompile(`\.([A-Za-z0-9_-]+)`)
 	fontFileFamily      = regexp.MustCompile(`^fonts/(KaTeX_[A-Za-z0-9]+)-`)
 )
@@ -88,15 +87,26 @@ func lastClassCompound(selector string) []string {
 // rendered markup can draw with. It errs on the side of inclusion: a family is
 // kept when its classes all occur anywhere in the markup, not necessarily on
 // one element.
-func UsedFontFamilies(markup string) (map[string]bool, error) {
+func UsedFontFamilies(markup ...string) (map[string]bool, error) {
 	rules, err := loadFamilyRules()
 	if err != nil {
 		return nil, err
 	}
 	present := map[string]bool{}
-	for _, m := range classAttrPattern.FindAllStringSubmatch(markup, -1) {
-		for _, c := range strings.Fields(m[1]) {
-			present[c] = true
+	for _, part := range markup {
+		for {
+			_, rest, ok := strings.Cut(part, `class="`)
+			if !ok {
+				break
+			}
+			classes, tail, ok := strings.Cut(rest, `"`)
+			if !ok {
+				break
+			}
+			for c := range strings.FieldsSeq(classes) {
+				present[c] = true
+			}
+			part = tail
 		}
 	}
 	used := map[string]bool{}
@@ -126,8 +136,8 @@ func UsedFontFamilies(markup string) (map[string]bool, error) {
 // document whose formulas are already rendered. The stylesheet keeps only the
 // @font-face rules of the packaged families, so it never names a file that is
 // not shipped next to it.
-func SubsetAssets(markup string) ([]Asset, error) {
-	families, err := UsedFontFamilies(markup)
+func SubsetAssets(markup ...string) ([]Asset, error) {
+	families, err := UsedFontFamilies(markup...)
 	if err != nil {
 		return nil, err
 	}

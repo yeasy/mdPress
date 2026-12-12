@@ -360,9 +360,9 @@ final class DesktopExport {
         return destination.appendingPathComponent(fromSample ? "preface.md" : "chapter.md")
     }
 
-    func makePreview(book: URL) async throws -> URL {
+    func makePreview(book: URL, previous: URL? = nil) async throws -> URL {
         try checkManuscript(book)
-        return try await makeReadingPreview(project: book)
+        return try await makeReadingPreview(project: book, previous: previous)
     }
 
     func makeSharingSnapshot(book: URL, at archive: URL) async throws {
@@ -496,7 +496,7 @@ final class DesktopExport {
         return data
     }
 
-    private func makeReadingPreview(project: URL, file: String? = nil) async throws -> URL {
+    private func makeReadingPreview(project: URL, file: String? = nil, previous: URL? = nil) async throws -> URL {
         let folder = try Self.scratchFolder()
         let site = folder.appendingPathComponent("Reader", isDirectory: true)
         var arguments = ["build", project.path, "--format", "site", "--output", site.path,
@@ -505,7 +505,8 @@ final class DesktopExport {
             arguments += ["--reading-file", file]
         }
         do {
-            try await run(arguments, in: folder, readerLanguage: words("en", "zh-Hans"))
+            try await run(arguments, in: folder, readerLanguage: words("en", "zh-Hans"),
+                          previousPreview: previous)
             return site
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -606,6 +607,7 @@ final class DesktopExport {
     }
 
     private func run(_ arguments: [String], in folder: URL, readerLanguage: String? = nil,
+                     previousPreview: URL? = nil,
                      standardInput: FileHandle? = nil, standardOutput: FileHandle? = nil) async throws {
         try Task.checkCancellation()
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
@@ -632,6 +634,8 @@ final class DesktopExport {
         if let readerLanguage {
             var environment = ProcessInfo.processInfo.environment
             environment["MDPRESS_READER_UI_LANGUAGE"] = readerLanguage
+            environment["MDPRESS_NATIVE_SIDEBAR"] = "1"
+            environment["MDPRESS_PREVIOUS_PREVIEW"] = previousPreview?.path
             process.environment = environment
         }
         process.standardInput = standardInput

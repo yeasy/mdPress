@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,9 +103,11 @@ func TestReaderContentsManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		preview     bool
+		native      bool
 		singleFile  bool
 		wantOutline bool
 	}{
+		{name: "desktop", preview: true, native: true, wantOutline: true},
 		{name: "book preview", preview: true, wantOutline: true},
 		{name: "single file preview", preview: true, singleFile: true},
 		{name: "published site"},
@@ -113,10 +116,22 @@ func TestReaderContentsManifest(t *testing.T) {
 			gen := NewSiteGenerator(meta)
 			gen.Chapters = chapters
 			gen.ReadingPreview = tc.preview
+			gen.NativeSidebar = tc.native
 			gen.ReadingFile = tc.singleFile
 			dir := t.TempDir()
 			if err := gen.Generate(dir); err != nil {
 				t.Fatal(err)
+			}
+			for _, name := range []string{"index.html", "part1/setup.html"} {
+				page, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, element := range []string{`class="sidebar"`, `class="sidebar-toggle"`} {
+					if strings.Contains(string(page), element) == tc.native {
+						t.Fatalf("%s: unexpected sidebar state for %s", name, element)
+					}
+				}
 			}
 			data, err := os.ReadFile(filepath.Join(dir, "reader-contents.json"))
 			if !tc.wantOutline {
@@ -733,8 +748,8 @@ func TestSiteGeneratorMarkdownAndLLMSOutputs(t *testing.T) {
 	if strings.Contains(html, "if (matches.length >= 20) break;") {
 		t.Error("search script must not truncate the scan before ranking")
 	}
-	if !strings.Contains(html, "matches = matches.slice(0, 20)") {
-		t.Error("search script should cap the rendered results after sorting")
+	if !strings.Contains(html, "matches = ranked.flat().slice(0, 20)") {
+		t.Error("search script should cap the rendered results after ranking")
 	}
 	if !strings.Contains(html, "updateSearchStatus(totalMatches)") {
 		t.Error("search status should report the true match count, not the capped one")
@@ -1979,5 +1994,56 @@ func TestSearchEntriesForHeadingsHTMLEntities(t *testing.T) {
 	}
 	if jsSnippet(plainText, entries[0]) == "C++ & Go" {
 		t.Errorf("snippet should include context beyond the heading title")
+	}
+}
+
+func TestNativePreviewRefreshMatchesCleanBuild(t *testing.T) {
+	g := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+	g.ReadingPreview, g.NativeSidebar = true, true
+	g.Chapters = []SiteChapter{
+		{Title: "Start", Filename: "index.html", Content: `<p><a href="part/end.html">End</a></p>`},
+		{Title: "End", Filename: "part/end.html", Content: `<p>body</p>`},
+	}
+	old, updated, clean := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := g.Generate(old); err != nil {
+		t.Fatal(err)
+	}
+	oldPage := filepath.Join(old, "part", "end.html")
+	if err := os.WriteFile(oldPage, []byte("damaged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g.Chapters[0].Content = `<p>Updated introduction</p>`
+	g.Chapters[0].Title = "New title"
+	g.PreviousPreview = old
+	if err := g.Generate(updated); err != nil {
+		t.Fatal(err)
+	}
+	g.PreviousPreview = ""
+	if err := g.Generate(clean); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{clean, updated} {
+		if err := fs.WalkDir(os.DirFS(dir), ".", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			a, err := os.ReadFile(filepath.Join(clean, name))
+			if err != nil {
+				return err
+			}
+			b, err := os.ReadFile(filepath.Join(updated, name))
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(a, b) {
+				t.Errorf("refresh changed %s", name)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data, err := os.ReadFile(oldPage); err != nil || string(data) != "damaged" {
+		t.Fatal("previous preview modified")
 	}
 }

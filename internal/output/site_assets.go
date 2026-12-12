@@ -126,6 +126,7 @@ var dataURIExtensions = map[string]string{
 type assetExtractor struct {
 	downloads      map[string]string // resolved source to site path, for this build only
 	outputDir      string
+	previous       *os.Root
 	readingPreview bool
 	// names maps content hash to the written file's name.
 	names map[string]string
@@ -350,7 +351,7 @@ func (a *assetExtractor) write(name string, data []byte) error {
 		return fmt.Errorf("create asset directory: %w", err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, data, 0o644); err != nil { //nolint:gosec // G306: published site assets must be world-readable
+	if err := a.writeFile(path, data); err != nil { //nolint:gosec // G306: published site assets must be world-readable
 		return fmt.Errorf("write asset %s: %w", name, err)
 	}
 	return nil
@@ -506,4 +507,15 @@ func copyFile(source, target string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// writeFile reuses identical data only in fresh desktop preview directories.
+// Never hard-link: a later overwrite must leave the visible book unchanged.
+func (a *assetExtractor) writeFile(dest string, data []byte) error {
+	if a.previous != nil {
+		if name, err := filepath.Rel(a.outputDir, dest); err == nil && clonePreviewFile(a.previous, name, dest, data) {
+			return nil
+		}
+	}
+	return os.WriteFile(dest, data, 0o644)
 }

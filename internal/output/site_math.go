@@ -3,7 +3,6 @@ package output
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -21,25 +20,26 @@ var siteKaTeXDir = path.Join(siteAssetDir, "katex-"+katex.Version)
 // book has any, writes the KaTeX stylesheet and the fonts the formulas use
 // into the site. It returns the stylesheet's site-root-relative path, or ""
 // for a book without math.
-func renderSiteMath(pages []SiteChapter, outputDir string, readingShare bool) (string, error) {
-	var markup strings.Builder
+func renderSiteMath(pages []SiteChapter, assets *assetExtractor, readingShare bool, cache katex.SpanCache) (string, error) {
+	var markup []string
+	mathDoc := katex.Document{Cache: cache}
 	for i := range pages {
 		if !strings.Contains(pages[i].Content, `class="math math-`) {
 			continue
 		}
-		rendered, errs := katex.RenderMathSpans(pages[i].Content)
+		rendered, errs := mathDoc.RenderMathSpans(pages[i].Content)
 		for _, err := range errs {
 			slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
 				slog.String("page", pages[i].Filename), slog.String("error", err.Error()))
 		}
 		pages[i].Content = rendered
-		markup.WriteString(rendered)
+		markup = append(markup, rendered)
 	}
-	if markup.Len() == 0 {
+	if len(markup) == 0 {
 		return "", nil
 	}
 
-	files, err := katex.SubsetAssets(markup.String())
+	files, err := katex.SubsetAssets(markup...)
 	if err != nil {
 		return "", fmt.Errorf("package KaTeX for the site: %w", err)
 	}
@@ -64,11 +64,11 @@ func renderSiteMath(pages []SiteChapter, outputDir string, readingShare bool) (s
 			}
 		}
 		rel := path.Join(siteKaTeXDir, f.Path)
-		dest := filepath.Join(outputDir, filepath.FromSlash(rel))
+		dest := filepath.Join(assets.outputDir, filepath.FromSlash(rel))
 		if err := utils.EnsureDir(filepath.Dir(dest)); err != nil {
 			return "", fmt.Errorf("create %s: %w", filepath.Dir(rel), err)
 		}
-		if err := os.WriteFile(dest, f.Data, 0o644); err != nil {
+		if err := assets.writeFile(dest, f.Data); err != nil {
 			return "", fmt.Errorf("write %s: %w", rel, err)
 		}
 		if f.Path == "katex.min.css" {

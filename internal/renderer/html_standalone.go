@@ -116,7 +116,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 
 	// Convert chapter data and pre-compute prev/next navigation info.
 	chapters := make([]standaloneChapter, 0, len(navChapters))
-	var mathMarkup strings.Builder
+	var mathMarkup []string
+	mathDoc := katex.Document{Cache: parts.MathCache}
 	for i, ch := range navChapters {
 		chID := ch.ID
 		if chID == "" {
@@ -148,13 +149,13 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		// stylesheet and its embedded fonts below.
 		content := ch.Content
 		if strings.Contains(content, `class="math math-`) {
-			rendered, mathErrs := katex.RenderMathSpans(content)
+			rendered, mathErrs := mathDoc.RenderMathSpans(content)
 			for _, mathErr := range mathErrs {
 				slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			mathMarkup.WriteString(content)
+			mathMarkup = append(mathMarkup, content)
 		}
 
 		chapters = append(chapters, standaloneChapter{
@@ -192,8 +193,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 	// The KaTeX stylesheet carries ~390 KB of base64 fonts, so it is only
 	// worth its weight when the book has a formula to typeset.
-	if mathMarkup.Len() > 0 {
-		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
+	if len(mathMarkup) > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup...)
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}

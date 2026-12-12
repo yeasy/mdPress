@@ -17,6 +17,7 @@ import (
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/theme"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // sitePageFilenames derives HTML page filenames from the original markdown
@@ -108,6 +109,7 @@ func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []
 }
 
 type siteOutputMode struct {
+	live           bool
 	readingPreview bool
 	readingFile    bool
 }
@@ -156,7 +158,14 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	siteGen.ReadingPreview = mode.readingPreview
 	siteGen.ReadingFile = mode.readingFile
 	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport()
+	if (mode.live || siteGen.ReadingPreview) && !utils.CacheDisabled() {
+		siteGen.MathCache = &previewMathCache{}
+	}
 	if mode.readingPreview {
+		siteGen.NativeSidebar = os.Getenv("MDPRESS_NATIVE_SIDEBAR") == "1"
+		if siteGen.NativeSidebar && !utils.CacheDisabled() {
+			siteGen.PreviousPreview = os.Getenv("MDPRESS_PREVIOUS_PREVIEW")
+		}
 		siteGen.ReaderUILanguage = os.Getenv("MDPRESS_READER_UI_LANGUAGE")
 	}
 	// The screen type profile comes after the theme block (whose print-point

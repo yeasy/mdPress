@@ -123,3 +123,69 @@ func TestSiteRecentPagesRejectScriptURLs(t *testing.T) {
 		t.Errorf("recent page hrefs = %q", hrefs)
 	}
 }
+
+// A rebuild can affect the search index, the current chapter or the book
+// shell independently. Ignore a response that raced with a new edit.
+func TestSiteLiveReloadPreservesArticleAndUpdatesMenu(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	build := func(title, text string) {
+		gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+		gen.AddChapter(SiteChapter{Title: "Start", Filename: "start.html", Content: "<h1>Start</h1>"})
+		gen.AddChapter(SiteChapter{Title: "Read", Filename: "guide/read.html", Content: "<h1>Read</h1><p>Stay here.</p>"})
+		gen.AddChapter(SiteChapter{Title: title, Filename: "other.html", Content: "<h1>" + title + "</h1><p>" + text + "</p>"})
+		if err := gen.Generate(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build("Other", "original")
+	files := http.FileServer(http.Dir(dir))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var deferred, kept bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/start.html"),
+		chromedp.WaitReady(chromedp.CSS("#reader-bookmark")),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.nav-chapter[data-file="guide/read.html"]').click()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/guide/read.html' && !!document.querySelector('.content p')`),
+		chromedp.Evaluate[chromedp.Void](`window.paragraph = document.querySelector('.content p'); openSearch('original')`),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('.search-result')`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	build("Other", "different")
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__mdpressLiveReload()`, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('.search-empty')`),
+		evalInto(`window.paragraph === document.querySelector('.content p')`, &kept),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !kept {
+		t.Fatal("editing a different chapter discarded the current article")
+	}
+	build("Renamed", "different")
+	if err := chromedp.Do(ctx,
+		evalInto(`(async()=> {
+			let active = false, held = false;
+			window.__mdpressEditorActive = () => active;
+			document.addEventListener('editor-preview-reload', e => held = e.detail.type === 'reload');
+			const pending = window.__mdpressLiveReload();
+			active = true;
+			await pending;
+			active = false;
+			return held && window.paragraph.isConnected;
+		})()`, &deferred, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+		chromedp.Evaluate[chromedp.Void](`document.body.dataset.beforeReload = 'true'; void window.__mdpressLiveReload()`),
+		chromedp.WaitReady(chromedp.CSS(`body:not([data-before-reload]) #reader-bookmark`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.nav-chapter[data-file="other.html"]')?.textContent === 'Renamed'`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !deferred {
+		t.Fatal("chapter refresh overwrote an editor opened during the request")
+	}
+}
