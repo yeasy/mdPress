@@ -11,10 +11,13 @@ All notable changes to this project will be documented in this file. The format 
 - `mdpress quickstart` prints one command to open the book for editing. In a blank chapter, choose **Start writing** to enter the first paragraph.
 - Site search opens the matching section without repeating the same passage under its chapter. Chinese phrases rank ahead of scattered characters. Use straight or curly double quotes for an exact phrase.
 - Narrow phones keep the chapter menu in the toolbar and the appearance controls in the sidebar. Short chapters use the full reading column.
+- The reading view uses more space around headings, a lighter toolbar and a subtle marker for the current chapter. Chapter links are easier to read in dark mode.
 - Headings such as “Chapter Menu” now stay visible and linkable on phones. Custom site styles targeting the search, navigation or progress controls should use their classes, such as `.search-input`, `.search-inline`, `.sidebar`, `.chapter-menu` and `.page-toc`, instead of IDs.
 
 ### Fixed
 
+- Opening the chapter list just as the window narrows keeps it open on the first tap.
+- In a single HTML file, the contents list keeps its place when the page changes size and follows the chapter again when you scroll the book.
 - Back and Forward return to the passage you were reading, even after visiting the same section twice. Following a bookmark or rereading highlights across chapters keeps draft notes in the current tab.
 - When a book repeats a passage, highlights use the saved section to find it again after edits.
 - Links to chapter titles, footnotes and glossary terms reach their intended destinations when chapters share a title or a name with a built-in page. EPUB links follow the filenames in the finished book.

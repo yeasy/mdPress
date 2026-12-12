@@ -154,24 +154,24 @@ func TestSiteMutedTextMeetsAA(t *testing.T) {
 	rules := parseCSSRules(siteCSSSource())
 
 	const (
-		lightPage    = "#ffffff"
-		lightSidebar = "#fafafa"
-		darkPage     = "#1e1e2e"
+		lightPage       = "#ffffff"
+		lightNavigation = "#f5f0e6" // Darkest built-in light background for the sidebar and chapter links.
+		darkPage        = "#1e1e2e"
 	)
 
 	cases := []struct {
 		selector   string
 		background string
 	}{
-		{".sidebar-subtitle", lightSidebar},
-		{".sidebar-author", lightSidebar},
-		{".sidebar-description", lightSidebar},
+		{".sidebar-subtitle", lightNavigation},
+		{".sidebar-author", lightNavigation},
+		{".sidebar-description", lightNavigation},
 		{".bc-sep", lightPage},
 		{".page-breadcrumb", lightPage},
 		{".page-toc-nav a", lightPage},
 		{".page-meta", lightPage},
 		{".build-meta", lightPage},
-		{".page-nav .nav-label", lightPage},
+		{".page-nav .nav-label", lightNavigation},
 		{".search-result-path", lightPage},
 		{".search-status", lightPage},
 		{".search-input::placeholder", lightPage},

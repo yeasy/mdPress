@@ -45,6 +45,8 @@ mdpressReader.headingFor(document.querySelector("#linux + p")).url === location.
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			const main = document.querySelector(".main");
 			const button = document.querySelector(".chapter-location");
+			const header = document.querySelector(".page-header");
+			const height = header.offsetHeight;
 			main.style.maxWidth = "500px";
 			button.click();
 			if (!document.querySelector(".chapter-menu .page-toc a")?.getClientRects().length) {
@@ -52,6 +54,9 @@ mdpressReader.headingFor(document.querySelector("#linux + p")).url === location.
 			}
 			button.click();
 			main.style.maxWidth = "";
+			if (header.offsetHeight !== height) {
+				throw new Error("the outline expanded the toolbar while moving back to the wide layout");
+			}
 		})()`),
 		chromedp.EmulateViewport(320, 800),
 		chromedp.Evaluate[chromedp.Void](`(() => {
@@ -89,6 +94,42 @@ document.getElementById("main-content").inert && document.documentElement.scroll
 	}
 	if !initial || !next || !small {
 		t.Fatalf("reader states: home=%v, nested=%v, mobile=%v", initial, next, small)
+	}
+}
+
+func TestSiteDrawerKeepsFirstClickAfterResize(t *testing.T) {
+	ctx := newBrowser(t)
+	srv := httptest.NewServer(http.FileServer(http.Dir(browserTestSite(t))))
+	defer srv.Close()
+	// Resizing the frame and clicking in one task puts the tap before the
+	// media query change event, even on fast machines.
+	const probe = `(async () => {
+		const frame = document.createElement('iframe');
+		frame.width = '1024';
+		frame.src = 'intro.html';
+		await new Promise(resolve => {
+			frame.onload = resolve;
+			document.body.replaceChildren(frame);
+		});
+		const doc = frame.contentDocument;
+		const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		await paint();
+		frame.width = '375';
+		const button = doc.querySelector('.sidebar-toggle');
+		if (!button.getClientRects().length) throw Error('phone layout not applied');
+		button.click();
+		await paint();
+		return !!doc.querySelector('.sidebar.open:not([inert])');
+	})()`
+	var open bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/intro.html"),
+		evalInto(probe, &open, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !open {
+		t.Fatal("entering phone layout must not close a drawer opened after resizing")
 	}
 }
 

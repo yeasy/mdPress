@@ -1187,7 +1187,8 @@
   document.addEventListener('reader-modal-change', syncSidebarState);
   mobileSidebar.addEventListener('change', function() {
     if (readingPreview) return;
-    if (sidebar) sidebar.classList.remove('open');
+    // A tap can open the drawer before the change event reaches us.
+    if (!usesSidebarDrawer()) sidebar?.classList.remove('open');
     syncSidebarState();
   });
 

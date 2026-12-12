@@ -58,13 +58,15 @@
   var sidebarOverlay = document.getElementById('sidebar-overlay');
   var sidebarHidden = false;
   var SIDEBAR_SCROLL_PREFIX = 'mdpress-sidebar-scroll-';
-  // Set when the sidebar already sits where the reader wants it, so the
-  // scroll spy's first pass after load doesn't scroll it away to the active
-  // link: put back where they left it, or scrolled by them before the page
-  // finished laying out, which on a slow machine comes first.
-  var sidebarScrollRestored = false;
-  // Whether the scroll spy has marked an active link yet.
-  var scrollSpyStarted = false;
+  // Layout can change the active chapter several times without the reader
+  // moving. Keep their place in the sidebar until the reading pane moves.
+  var readingTopAtSidebarScroll = null;
+
+  function keepSidebarPosition() {
+    readingTopAtSidebarScroll = mainContent.scrollTop;
+  }
+  // Resizing the cover can change scrollTop while the same text stays put.
+  window.addEventListener('resize', keepSidebarPosition);
 
   function isMobile() { return window.innerWidth <= 768; }
 
@@ -103,7 +105,7 @@
       var scrollPos = localStorage.getItem(SIDEBAR_SCROLL_PREFIX + 'current');
       if (scrollPos !== null) {
         leftSidebar.scrollTop = parseInt(scrollPos, 10) || 0;
-        sidebarScrollRestored = true;
+        keepSidebarPosition();
       }
     } catch(e) {}
   }
@@ -126,9 +128,7 @@
   // is left, instead of polling storage every second.
   var sidebarScrollTimer = null;
   leftSidebar.addEventListener('scroll', function() {
-    // Before the scroll spy's first pass, nothing but the reader or the
-    // restore below has moved the sidebar.
-    if (!scrollSpyStarted) sidebarScrollRestored = true;
+    keepSidebarPosition();
     clearTimeout(sidebarScrollTimer);
     sidebarScrollTimer = setTimeout(saveSidebarScroll, 200);
   }, { passive: true });
@@ -322,12 +322,7 @@
         group = parent ? parent.closest('.toc-group') : null;
       }
 
-      // Ensure active link is visible in sidebar, except on the first pass
-      // after a restored position, which is the reader's own choice.
-      scrollSpyStarted = true;
-      if (sidebarScrollRestored) {
-        sidebarScrollRestored = false;
-      } else {
+      if (mainContent.scrollTop !== readingTopAtSidebarScroll) {
         activeLink.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
     }
