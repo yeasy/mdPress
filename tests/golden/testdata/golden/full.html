@@ -173,6 +173,11 @@
       overflow-wrap: anywhere;
     }
 
+    .chapter-content > :has(+ p:last-child),
+    .chapter-content > p:has(+ pre) {
+      break-after: avoid-page;
+    }
+
     h1, h2, h3, h4, h5, h6 {
       text-wrap: balance;
     }
@@ -427,10 +432,6 @@
       p, li, blockquote {
         orphans: 3;
         widows: 3;
-      }
-      .chapter-content > :has(+ p:last-child),
-      .chapter-content > p:has(+ pre) {
-        break-after: avoid-page;
       }
       .chapter-content pre {
         margin: 0.85em 0;

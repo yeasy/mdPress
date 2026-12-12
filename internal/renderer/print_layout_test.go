@@ -163,6 +163,16 @@ func TestPrintDiagramsFitOnePage(t *testing.T) {
 	}
 }
 
+func TestPrintExampleKeepsItsIntroduction(t *testing.T) {
+	// The Mac helper reads break-after before WebKit switches to print media.
+	shared, _, _ := strings.Cut(pdfCSS, "@media print")
+	_, rule, found := strings.Cut(shared, ".chapter-content > p:has(+ pre)")
+	rule, _, _ = strings.Cut(rule, "}")
+	if !found || !strings.Contains(rule, "break-after: avoid") {
+		t.Error("keep the paragraph with its code example outside @media print so WebKit can group them")
+	}
+}
+
 func TestPrintBodyLeading(t *testing.T) {
 	thm := newTestTheme(t)
 	thm.LineHeight = 1.45
