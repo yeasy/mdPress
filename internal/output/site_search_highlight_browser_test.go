@@ -138,7 +138,8 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		chromedp.WaitNotPresent(chromedp.CSS("#search-overlay[open]")),
 		chromedp.Click(chromedp.CSS("#header-search-btn")),
 		chromedp.SendKeys(chromedp.CSS("#search-input"), "发布前检查"),
-		chromedp.Click(chromedp.CSS(".search-result[href*='#']")),
+		// SendKeys can span several frames. Only the completed query is clickable.
+		chromedp.Click(chromedp.CSS("#search-results:not([inert]) .search-result[href*='#']")),
 		chromedp.WaitVisible(chromedp.CSS(".search-jump-notice")),
 		chromedp.Poll[chromedp.Void](`(() => {
 		  const heading = document.getElementById("发布前检查");
@@ -147,7 +148,9 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		  return rect.top >= document.querySelector(".page-header").getBoundingClientRect().bottom - 1 && rect.bottom < innerHeight;
 		})()`),
 	); err != nil {
-		t.Fatal(err)
+		var state string
+		_ = chromedp.Do(ctx, evalInto(`JSON.stringify({href:location.href,focus:document.activeElement.id||document.activeElement.className,modal:document.querySelector("#search-overlay").open,query:document.querySelector("#search-input").value,heading:document.getElementById("发布前检查")?.getBoundingClientRect().top})`, &state))
+		t.Fatalf("%v (state %s)", err, state)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
 
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -20,27 +19,12 @@ func finishSVG(raw, canonical string) (string, error) {
 		return "", &DiagramError{Message: "Mermaid draws the labels of this diagram type as HTML, which cannot be inlined safely; " +
 			"it is drawn in the reader's browser instead (the ePub shows its source)"}
 	}
-	clean, err := utils.SanitizeSVG(raw)
+	root, err := utils.SanitizeSVGTree(raw)
 	if err != nil {
 		if errors.Is(err, utils.ErrNoSVGElement) {
 			return "", &DiagramError{Message: "Mermaid output is not an SVG image"}
 		}
 		return "", err
-	}
-	ctx := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
-	nodes, err := html.ParseFragment(strings.NewReader(clean), ctx)
-	if err != nil || len(nodes) == 0 {
-		return "", &DiagramError{Message: "Mermaid output is not an SVG image"}
-	}
-	var root *html.Node
-	for _, n := range nodes {
-		if n.Type == html.ElementNode && n.Namespace == "svg" && n.Data == "svg" {
-			root = n
-			break
-		}
-	}
-	if root == nil {
-		return "", &DiagramError{Message: "Mermaid output is not an SVG image"}
 	}
 	setAttr(root, "id", canonical)
 	namespaceIDs(root, canonical)

@@ -361,6 +361,7 @@ type Generator struct {
 	// disableTOCPageCache turns off remembering TOC page numbers between
 	// builds (see toc_cache.go).
 	disableTOCPageCache bool
+	tocSource           string
 
 	mermaidWarned atomic.Bool // the unavailable-Mermaid warning was logged
 }
@@ -624,7 +625,7 @@ func WithMetadata(m DocumentMetadata) GeneratorOption {
 }
 
 // WithTOCPageCache enables or disables remembering the table of contents'
-// page numbers between builds of the same output file, which lets an
+// page numbers between builds of the same document, which lets an
 // unchanged layout skip the second print pass. Enabled by default; it is also
 // off whenever the mdpress cache is disabled.
 func WithTOCPageCache(enable bool) GeneratorOption {
@@ -943,16 +944,15 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 		return fmt.Errorf("failed to generate PDF with Chrome at %q: %w", sess.chromePath, err)
 	}
 
-	pdfBuf = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath, namedDestinationPages, func() ([]byte, error) {
+	pdfBuf, err = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath, namedDestinationPages, func() ([]byte, error) {
 		return g.printOnce(browserCtx, src.url)
 	})
 
-	// The page-number pass swallows its own errors by design, so a cancellation
-	// during it would otherwise fall through and write the PDF anyway. A file on
-	// disk looks current to make, to a deploy step and to the reader, so an
-	// interrupted build must not leave one.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
+	}
+	if err != nil {
+		return err
 	}
 
 	pdfBuf = g.clearCoverHeaderFooter(pdfBuf)
@@ -986,57 +986,42 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 // firstHTML is the document the first pass printed; it differs from src.html
 // (whose slots are empty) when remembered numbers were prefilled. cachePath,
 // when set, receives the numbers for the next build. reprint prints a new
-// document. Anything that goes wrong here leaves a correct document: the
-// first pass when it carries no possibly-stale numbers, else a reprint with
-// empty slots.
-func (g *Generator) printWithTOCPageNumbers(src documentSource, firstPass []byte, firstHTML, cachePath string, pagesOf func([]byte) (map[string]int, error), reprint func() ([]byte, error)) []byte {
+// document. A failed reprint may fall back to an unnumbered first pass,
+// never to a document containing stale or unverified page numbers.
+func (g *Generator) printWithTOCPageNumbers(src documentSource, firstPass []byte, firstHTML, cachePath string, pagesOf func([]byte) (map[string]int, error), reprint func() ([]byte, error)) ([]byte, error) {
 	if src.rewrite == nil || !hasTOCPageSlots(src.html) {
-		return firstPass
+		return firstPass, nil
 	}
-	reprintDoc := func(doc, why string) []byte {
-		if err := src.rewrite(doc); err != nil {
-			slog.Debug("Skipped PDF table-of-contents reprint", slog.String("reason", why), slog.Any("error", err))
-			return firstPass
-		}
-		out, err := reprint()
-		if err != nil {
-			if firstHTML != src.html {
-				slog.Warn("The table of contents may show page numbers from the previous build: the second print pass failed",
-					slog.Any("error", err))
-			} else {
-				slog.Warn("Kept the table of contents without page numbers: the second print pass failed",
-					slog.Any("error", err))
-			}
-			return firstPass
-		}
-		return out
-	}
-
 	pages, err := pagesOf(firstPass)
 	if err != nil {
-		slog.Debug("Skipped PDF table-of-contents page numbers", slog.Any("error", err))
-		if firstHTML != src.html {
-			// The prefilled numbers cannot be verified; do not ship them.
-			return reprintDoc(src.html, "unverifiable cached page numbers")
-		}
-		return firstPass
+		slog.Debug("Could not verify table-of-contents page numbers", slog.Any("error", err))
+		pages = nil
 	}
 	numbered, filled := fillTOCPageNumbers(src.html, pages)
-	if filled == 0 {
-		slog.Debug("No table-of-contents entry matched a PDF destination")
-	} else {
-		saveTOCPages(cachePath, tocSlotPages(src.html, pages))
-	}
 	if numbered == firstHTML {
 		if filled > 0 {
 			slog.Debug("Table-of-contents page numbers unchanged since the last build; skipped the second print pass",
 				slog.Int("entries", filled))
 		}
-		return firstPass
+		return firstPass, nil
 	}
-	out := reprintDoc(numbered, "page numbers changed")
-	slog.Debug("Filled PDF table-of-contents page numbers", slog.Int("entries", filled))
-	return out
+
+	var out []byte
+	if err = src.rewrite(numbered); err == nil {
+		out, err = reprint()
+	}
+	if err != nil {
+		if firstHTML != src.html {
+			return nil, fmt.Errorf("could not replace unverified PDF table-of-contents page numbers: %w", err)
+		}
+		slog.Warn("Kept the table of contents without page numbers: the second print pass failed", slog.Any("error", err))
+		return firstPass, nil
+	}
+	if filled > 0 {
+		saveTOCPages(cachePath, tocSlotPages(src.html, pages))
+		slog.Debug("Filled PDF table-of-contents page numbers", slog.Int("entries", filled))
+	}
+	return out, nil
 }
 
 // printTimeoutError reports that Chrome ran past output.pdf_timeout.

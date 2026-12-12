@@ -779,17 +779,17 @@ const epubKaTeXDir = "katex/"
 // a book of ordinary algebra needs KaTeX_Main and KaTeX_Math only. The
 // formulas are rendered during the build, so KaTeX's scripts never ship.
 func epubKaTeXAssets(chapters []EpubChapter) ([]*epubAsset, error) {
-	var markup strings.Builder
+	var markup []string
 	for _, ch := range chapters {
 		if epubChapterHasRenderedMath(ch.HTML) {
-			markup.WriteString(ch.HTML)
+			markup = append(markup, ch.HTML)
 		}
 	}
-	if markup.Len() == 0 {
+	if len(markup) == 0 {
 		return nil, nil
 	}
 
-	files, err := katex.SubsetAssets(markup.String())
+	files, err := katex.SubsetAssets(markup...)
 	if err != nil {
 		return nil, err
 	}
@@ -959,7 +959,7 @@ var epubRemoteResourcePattern = regexp.MustCompile(`(?i)\s(?:src|srcset|poster|d
 // epubChapterHasRemoteResource reports whether a chapter still points at a
 // resource outside the container.
 func epubChapterHasRemoteResource(html string) bool {
-	return epubRemoteResourcePattern.MatchString(html)
+	return strings.Contains(html, "://") && epubRemoteResourcePattern.MatchString(html)
 }
 
 // epubMathMLPattern, epubSVGPattern and epubScriptPattern match a real
@@ -1019,8 +1019,9 @@ func epubChapterHasRenderedMath(html string) bool {
 // warned about, because the silent alternative is an author shipping a book
 // with a typo printed where the equation should be and never hearing about it.
 func renderChapterMath(chapters []EpubChapter) []EpubChapter {
+	var mathDoc katex.Document
 	for i, ch := range chapters {
-		rendered, errs := katex.RenderMathSpans(ch.HTML)
+		rendered, errs := mathDoc.RenderMathSpans(ch.HTML)
 		for _, err := range errs {
 			slog.Warn("Could not render a formula in the ePub",
 				slog.String("chapter", ch.Filename),

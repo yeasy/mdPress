@@ -100,10 +100,14 @@ func newBrowser(t *testing.T) context.Context {
 	if err := pdf.CheckChromiumAvailable(); err != nil {
 		t.Skipf("Chrome/Chromium not available: %v", err)
 	}
+	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
+	if executable := os.Getenv("MDPRESS_CHROME_PATH"); executable != "" {
+		opts = append(opts, chromedp.ExecPath(executable))
+	} else if executable := os.Getenv("CHROME_BIN"); executable != "" {
+		opts = append(opts, chromedp.ExecPath(executable))
+	}
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
-		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.Flag("allow-file-access-from-files", false),
-		)...)
+		append(opts, chromedp.Flag("allow-file-access-from-files", false))...)
 	t.Cleanup(cancelAlloc)
 	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancelBrowser)

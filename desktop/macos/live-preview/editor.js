@@ -761,6 +761,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),
+    insertText: text => view.dispatch({ ...view.state.replaceSelection(text), userEvent: "input.type" }),
     selectAll: () => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }),
     // Whether an arrow key would leave the passage: the caret is at its
     // start or end, or on its first or last line. Up and Down give the

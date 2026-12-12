@@ -130,14 +130,53 @@ var rendererPool = sync.Pool{
 	},
 }
 
+// Document shares successful typesetting within a single, sequential render.
+// Cap both large formulas and the number of distinct short expressions.
+type Document struct {
+	// Cache is optional. Only successful formula sequences are reusable.
+	Cache    SpanCache
+	formulas map[formula]string
+	bytes    int
+}
+
+// SpanCache stores ordered formulas, independent of the surrounding chapter.
+type SpanCache interface {
+	Load(markers []string) []string
+	Store(markers, rendered []string)
+}
+
+type formula struct {
+	tex     string
+	display bool
+}
+
 // RenderMathSpans replaces every math span in an HTML fragment with finished
 // KaTeX markup, and reports the formulas KaTeX rejected.
 //
 // Fragments containing no math are returned untouched without ever starting an
 // interpreter, so a book without formulas pays nothing.
 func RenderMathSpans(fragment string) (string, []error) {
+	return new(Document).RenderMathSpans(fragment)
+}
+
+// RenderMathSpans renders a fragment using this document's formulas.
+func (d *Document) RenderMathSpans(fragment string) (string, []error) {
 	if !strings.Contains(fragment, `class="math math-`) {
 		return fragment, nil
+	}
+	matches := mathSpanPattern.FindAllStringSubmatchIndex(fragment, -1)
+	if len(matches) == 0 {
+		return fragment, nil
+	}
+	var markers, rendered []string
+	if d.Cache != nil {
+		markers = make([]string, len(matches))
+		for i, m := range matches {
+			markers[i] = fragment[m[0]:m[1]]
+		}
+		if cached := d.Cache.Load(markers); len(cached) == len(matches) {
+			return replaceFormulas(fragment, matches, cached), nil
+		}
 	}
 	pooled := rendererPool.Get()
 	if err, isErr := pooled.(error); isErr {
@@ -147,13 +186,11 @@ func RenderMathSpans(fragment string) (string, []error) {
 	defer rendererPool.Put(renderer)
 
 	var errs []error
-	var out strings.Builder
-	out.Grow(len(fragment))
-	last := 0
+	rendered = make([]string, len(matches))
 	// One pass over the submatch indexes: ReplaceAllStringFunc only hands the
 	// callback the whole match, so the old code re-ran the regexp on every
 	// span just to recover its groups.
-	for _, m := range mathSpanPattern.FindAllStringSubmatchIndex(fragment, -1) {
+	for i, m := range matches {
 		display := fragment[m[2]:m[3]] == "display"
 		tex := strings.TrimSpace(html.UnescapeString(fragment[m[4]:m[5]]))
 		// Strip the delimiters the pipeline wrote around the formula.
@@ -162,17 +199,50 @@ func RenderMathSpans(fragment string) (string, []error) {
 		} else {
 			tex = strings.TrimSuffix(strings.TrimPrefix(tex, "$"), "$")
 		}
-		markup, latexErr := renderer.Render(strings.TrimSpace(tex), display)
+		key := formula{strings.TrimSpace(tex), display}
+		markup, found := d.formulas[key]
+		var latexErr error
+		if !found {
+			markup, latexErr = renderer.Render(key.tex, display)
+			size := len(key.tex) + len(markup)
+			if latexErr == nil && markup != "" && len(d.formulas) < 4096 && d.bytes+size <= 4<<20 {
+				if d.formulas == nil {
+					d.formulas = make(map[formula]string)
+				}
+				key.tex = strings.Clone(key.tex) // Do not pin the entire input chapter.
+				d.formulas[key] = markup
+				d.bytes += size
+			}
+		}
 		if latexErr != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", strings.TrimSpace(tex), latexErr))
 		}
-		if markup == "" {
+		rendered[i] = markup
+	}
+	if d.Cache != nil && len(errs) == 0 {
+		d.Cache.Store(markers, rendered)
+	}
+	return replaceFormulas(fragment, matches, rendered), errs
+}
+
+func replaceFormulas(fragment string, matches [][]int, rendered []string) string {
+	size := len(fragment)
+	for i, m := range matches {
+		if rendered[i] != "" {
+			size += len(rendered[i]) - (m[1] - m[0])
+		}
+	}
+	var out strings.Builder
+	out.Grow(size)
+	last := 0
+	for i, m := range matches {
+		if rendered[i] == "" {
 			continue
 		}
 		out.WriteString(fragment[last:m[0]])
-		out.WriteString(markup)
+		out.WriteString(rendered[i])
 		last = m[1]
 	}
 	out.WriteString(fragment[last:])
-	return out.String(), errs
+	return out.String()
 }

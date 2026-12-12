@@ -147,3 +147,31 @@ func TestRewrite_PercentEncodedFragment(t *testing.T) {
 		t.Errorf("cross-chapter CJK link = %s", link)
 	}
 }
+
+// Anchor handling must leave malformed, unrelated and escaped markup alone,
+// even with a forward local reference before the renamed id.
+func TestRewriteMixedMarkup(t *testing.T) {
+	ns := newAnchorNamespacer()
+	ns.Reserve("old")
+	tail := `</p>&lt;h1 id="old"&gt;<!-- id="old" --><b data-id="old">x</b><span id="old"`
+	input := `<a HREF='#old'>ref</a><H3 ID="old">Heading</H3><svg:use xlink:href="#old"/>` + tail
+	want := `<a HREF='#ch--old'>ref</a><H3 ID="ch--old">Heading</H3><svg:use xlink:href="#ch--old"/>` + tail
+	if got, _ := ns.Rewrite("ch", input); got != want || len(ns.anchors) != 1 || ns.anchors[0].level != 3 {
+		t.Fatalf("unexpected rewrite %s, anchors %+v", got, ns.anchors)
+	}
+}
+
+func BenchmarkDocumentAnchors(b *testing.B) {
+	body := strings.Repeat(`<p><strong>正文</strong> <a href="#notes">See notes</a>.</p><svg><path fill="url(#g)"/></svg>`, 128) +
+		`<h2 id="notes">Notes</h2><a href="#notes" data-mdpress-target="ch#notes">x</a><svg><linearGradient id="g"></linearGradient></svg>`
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		ns := newAnchorNamespacer()
+		ns.Reserve("notes")
+		rendered, _ := ns.Rewrite("ch", body)
+		if !strings.Contains(ns.ResolveLinks(rendered), `href="#ch--notes">x`) {
+			b.Fatal("lost cross-chapter link")
+		}
+	}
+}

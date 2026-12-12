@@ -296,13 +296,17 @@ func storeParsedChapterCache(chapterPath, expandedContent, codeTheme string, cac
 		return nil
 	}
 	cachePath := parsedChapterCachePath(chapterPath, expandedContent, codeTheme)
-	cacheDir := filepath.Dir(cachePath)
-	if err := utils.EnsureDir(cacheDir); err != nil {
-		return fmt.Errorf("failed to ensure cache directory exists: %w", err)
-	}
 	data, err := json.Marshal(cached)
 	if err != nil {
 		return fmt.Errorf("marshal parsed chapter cache: %w", err)
+	}
+	return storeChapterData(cachePath, data)
+}
+
+func storeChapterData(cachePath string, data []byte) error {
+	cacheDir := filepath.Dir(cachePath)
+	if err := utils.EnsureDir(cacheDir); err != nil {
+		return fmt.Errorf("failed to ensure cache directory exists: %w", err)
 	}
 	// Use atomic write (tmp file + rename) to prevent a crash or power loss
 	// from leaving a corrupted cache file on disk.

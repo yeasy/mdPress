@@ -166,3 +166,4 @@
 }
 @media (pointer: coarse) { .mdpress-inline-tools button { min-height: 44px; } }
 @media print { .mdpress-inline-tools { display: none !important; } }
+.mdpress-unsaved { inset: auto 8px 8px auto; }

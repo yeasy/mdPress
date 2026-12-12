@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -123,6 +124,10 @@ type SiteGenerator struct {
 	BookRoot string
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
 	ReadingPreview bool
+	// NativeSidebar is set only by the desktop reader, which has its own navigation.
+	NativeSidebar   bool
+	PreviousPreview string
+	MathCache       katex.SpanCache
 	// ReadingFile renders a single Markdown file within the desktop folder browser.
 	ReadingFile bool
 	// A single-file export publishes referenced downloads without the rest of static/.
@@ -283,6 +288,13 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// Deployed pages reference image files; the pipeline hands us data URIs.
 	assets := newAssetExtractor(outputDir)
 	assets.readingPreview = g.ReadingPreview
+	if g.ReadingPreview && g.NativeSidebar && g.PreviousPreview != "" {
+		// A canceled or superseded preview may already be gone.
+		if previous, err := os.OpenRoot(g.PreviousPreview); err == nil {
+			defer previous.Close() //nolint:errcheck
+			assets.previous = previous
+		}
+	}
 
 	// A project's static/ directory is copied verbatim into the site root, so
 	// CNAME, .nojekyll and friends survive the build's atomic swap.
@@ -302,7 +314,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// used to fetch KaTeX from a CDN in the reader's browser: offline and
 	// strict-CSP readers got raw LaTeX, everyone else a reflow once it ran.
 	// The stylesheet and the fonts the formulas use ship as site assets.
-	katexStylesheet, err := renderSiteMath(flatPages, outputDir, g.readingShare)
+	katexStylesheet, err := renderSiteMath(flatPages, assets, g.readingShare, g.MathCache)
 	if err != nil {
 		return err
 	}
@@ -310,7 +322,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// The stylesheet and the site script are written once and linked, so a
 	// reader downloads them for the first page and the browser serves the rest
 	// from cache.
-	shared, err := writeSharedSiteAssets(outputDir, g.CSS, g.readingShare)
+	shared, err := writeSharedSiteAssets(assets, g.CSS, g.readingShare)
 	if err != nil {
 		return err
 	}
@@ -342,6 +354,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		page := flatPages[i]
 		pageContent := extracted[i]
 		extracted[i] = stripKaTeX(pageContent)
+		// The home page below always supplies the final index.html.
+		if page.Filename == "index.html" {
+			return nil
+		}
 		var prevLink, nextLink, prevTitle, nextTitle string
 		if i > 0 {
 			prevLink = flatPages[i-1].Filename
@@ -414,7 +430,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if err := utils.EnsureDir(filepath.Dir(outPath)); err != nil {
 			return fmt.Errorf("failed to create page directory for %s: %w", page.Filename, err)
 		}
-		if err := os.WriteFile(outPath, []byte(buf.String()), 0o644); err != nil {
+		if err := assets.writeFile(outPath, []byte(buf.String())); err != nil {
 			return fmt.Errorf("failed to write %s: %w", page.Filename, err)
 		}
 		return nil
@@ -501,7 +517,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			template.HTMLEscapeString(g.Meta.Title) +
 			`</title></head><body><p>No chapters available.</p></body></html>`
 	}
-	if err := os.WriteFile(filepath.Join(outputDir, "index.html"), []byte(indexHTML), 0o644); err != nil {
+	if err := assets.writeFile(filepath.Join(outputDir, "index.html"), []byte(indexHTML)); err != nil {
 		return fmt.Errorf("failed to write index.html: %w", err)
 	}
 	// Generate sitemap.xml for search engine indexing.  The sitemap protocol
@@ -525,7 +541,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				template.HTMLEscapeString(g.canonicalURL(page.Filename)), g.sitemapLastMod(page))
 		}
 		sm.WriteString("</urlset>\n")
-		if err := os.WriteFile(filepath.Join(outputDir, "sitemap.xml"), []byte(sm.String()), 0o644); err != nil {
+		if err := assets.writeFile(filepath.Join(outputDir, "sitemap.xml"), []byte(sm.String())); err != nil {
 			return fmt.Errorf("failed to write sitemap.xml: %w", err)
 		}
 	} else if len(flatPages) > 0 {
@@ -535,10 +551,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// Generate a 404 fallback page (served automatically by GitHub Pages,
 	// Netlify, and similar hosts for unknown URLs).
 	if !g.readingShare {
-		if err := g.generate404(outputDir); err != nil {
+		if err := g.generate404(assets); err != nil {
 			return err
 		}
-		if err := g.writeHostingFiles(outputDir, hasSitemap && len(flatPages) > 0); err != nil {
+		if err := g.writeHostingFiles(assets, hasSitemap && len(flatPages) > 0); err != nil {
 			return err
 		}
 	}
@@ -553,7 +569,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if err != nil {
 			return fmt.Errorf("failed to marshal reader contents: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(outputDir, "reader-contents.json"), contents, 0o644); err != nil {
+		if err := assets.writeFile(filepath.Join(outputDir, "reader-contents.json"), contents); err != nil {
 			return fmt.Errorf("failed to write reader-contents.json: %w", err)
 		}
 	}
@@ -598,14 +614,14 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			return fmt.Errorf("failed to marshal search index: %w", err)
 		}
 		index := bytes.TrimSuffix(indexJSON.Bytes(), []byte("\n"))
-		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), index, 0o644); err != nil {
+		if err := assets.writeFile(filepath.Join(outputDir, "search-index.json"), index); err != nil {
 			return fmt.Errorf("failed to write search-index.json: %w", err)
 		}
 		// Browsers can load a local classic script but block fetch() from file URLs.
 		// The desktop reading preview uses the JSON through its native bridge.
 		if !g.readingShare && !g.ReadingPreview {
 			script := bytes.Join([][]byte{[]byte("window.__mdpressOfflineSearchIndex = "), index, []byte(";\n")}, nil)
-			if err := os.WriteFile(filepath.Join(outputDir, "search-index.js"), script, 0o644); err != nil {
+			if err := assets.writeFile(filepath.Join(outputDir, "search-index.js"), script); err != nil {
 				return fmt.Errorf("failed to write search-index.js: %w", err)
 			}
 		}
@@ -646,6 +662,7 @@ type breadcrumb struct {
 type pageData struct {
 	ReadingShare     bool
 	ReadingPreview   bool
+	NativeSidebar    bool
 	ReadingFile      bool
 	ReaderSource     string
 	Backlinks        string
@@ -975,6 +992,7 @@ func (g *SiteGenerator) resolveBranding(assets *assetExtractor) siteBranding {
 func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename string) {
 	d.ReadingShare = g.readingShare
 	d.ReadingPreview = g.ReadingPreview
+	d.NativeSidebar = g.ReadingPreview && g.NativeSidebar
 	d.ReadingFile = g.ReadingFile
 	d.FaviconHref = brandingHref(b.favicon, pageFilename)
 	d.LogoHref = brandingHref(b.logo, pageFilename)
@@ -1210,7 +1228,7 @@ func themeRootVars(css string) string {
 // redirecting, so a relative home link would resolve against the path that did
 // not exist; the link is absolute, from output.site_url when configured and
 // root-absolute otherwise.
-func (g *SiteGenerator) generate404(outputDir string) error {
+func (g *SiteGenerator) generate404(assets *assetExtractor) error {
 	homeLink := "/"
 	if url := strings.TrimSpace(g.Meta.SiteURL); url != "" {
 		homeLink = strings.TrimRight(url, "/") + "/"
@@ -1242,7 +1260,7 @@ func (g *SiteGenerator) generate404(outputDir string) error {
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return fmt.Errorf("failed to render 404.html: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outputDir, "404.html"), []byte(buf.String()), 0o644); err != nil {
+	if err := assets.writeFile(filepath.Join(assets.outputDir, "404.html"), []byte(buf.String())); err != nil {
 		return fmt.Errorf("failed to write 404.html: %w", err)
 	}
 	return nil
@@ -1254,8 +1272,8 @@ func (g *SiteGenerator) generate404(outputDir string) error {
 // underscore; without robots.txt, crawlers never learn where the sitemap is.
 // A file shipped in the project's static/ directory always wins, so these
 // remain overridable.
-func (g *SiteGenerator) writeHostingFiles(outputDir string, hasSitemap bool) error {
-	if err := writeSiteFileIfAbsent(filepath.Join(outputDir, ".nojekyll"), nil); err != nil {
+func (g *SiteGenerator) writeHostingFiles(assets *assetExtractor, hasSitemap bool) error {
+	if err := assets.writeSiteFileIfAbsent(filepath.Join(assets.outputDir, ".nojekyll"), nil); err != nil {
 		return err
 	}
 	robots := "User-agent: *\nAllow: /\n"
@@ -1263,16 +1281,16 @@ func (g *SiteGenerator) writeHostingFiles(outputDir string, hasSitemap bool) err
 		base := strings.TrimRight(strings.TrimSpace(g.Meta.SiteURL), "/")
 		robots += "\nSitemap: " + base + "/sitemap.xml\n"
 	}
-	return writeSiteFileIfAbsent(filepath.Join(outputDir, "robots.txt"), []byte(robots))
+	return assets.writeSiteFileIfAbsent(filepath.Join(assets.outputDir, "robots.txt"), []byte(robots))
 }
 
 // writeSiteFileIfAbsent writes content unless the path already exists, which
 // happens when the project's static/ directory supplied its own copy.
-func writeSiteFileIfAbsent(path string, content []byte) error {
+func (assets *assetExtractor) writeSiteFileIfAbsent(path string, content []byte) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
-	if err := os.WriteFile(path, content, 0o644); err != nil { //nolint:gosec // G306: published site files must be world-readable
+	if err := assets.writeFile(path, content); err != nil { //nolint:gosec // G306: published site files must be world-readable
 		return fmt.Errorf("failed to write %s: %w", filepath.Base(path), err)
 	}
 	return nil

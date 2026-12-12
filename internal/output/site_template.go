@@ -5,7 +5,6 @@ import (
 	_ "embed" // the site's page templates, stylesheet and script
 	"encoding/hex"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -105,12 +104,12 @@ type sharedSiteAssets struct {
 // output's assets/ directory.  Their names carry a hash of their contents so a
 // host can cache them indefinitely and a reader never gets last build's script
 // against this build's markup — the same trick the image extractor uses.
-func writeSharedSiteAssets(outputDir, themeCSS string, readingShare bool) (sharedSiteAssets, error) {
+func writeSharedSiteAssets(assets *assetExtractor, themeCSS string, readingShare bool) (sharedSiteAssets, error) {
 	script := siteScriptJS
 	if readingShare {
 		script = siteShareScriptJS
 	}
-	dir := filepath.Join(outputDir, siteAssetDir)
+	dir := filepath.Join(assets.outputDir, siteAssetDir)
 	if err := utils.EnsureDir(dir); err != nil {
 		return sharedSiteAssets{}, fmt.Errorf("failed to create site asset directory: %w", err)
 	}
@@ -126,7 +125,7 @@ func writeSharedSiteAssets(outputDir, themeCSS string, readingShare bool) (share
 	for _, f := range files {
 		sum := sha256.Sum256([]byte(f.body))
 		name := "mdpress-" + hex.EncodeToString(sum[:8]) + f.suffix
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(f.body), 0o644); err != nil {
+		if err := assets.writeFile(filepath.Join(dir, name), []byte(f.body)); err != nil {
 			return sharedSiteAssets{}, fmt.Errorf("failed to write %s: %w", name, err)
 		}
 		*f.dest = siteAssetDir + "/" + name

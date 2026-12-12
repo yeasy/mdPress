@@ -11,6 +11,9 @@ import (
 
 // buildSidebar renders the sidebar navigation HTML.
 func (g *SiteGenerator) buildSidebar(chapters []SiteChapter, activeFile string) string {
+	if g.ReadingPreview && g.NativeSidebar {
+		return ""
+	}
 	var b strings.Builder
 	if !g.readingShare {
 		chapters = sidebarChapters(chapters, g.Meta.Title)

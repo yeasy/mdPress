@@ -71,7 +71,7 @@
   panel.append(head,body);
   document.querySelector('.main-body').append(panel);
   document.body.append(scrim,status);
-  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar'), document.querySelector('.sidebar-toggle'),document.querySelector('#page-toc')].filter(Boolean);
+  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar-toggle'),document.querySelector('#page-toc')].filter(Boolean);
   let opener, timer;
   function syncModal() {
     const modal = !panel.hidden && narrow.matches;
@@ -79,6 +79,7 @@
     panel.setAttribute('role',modal ? 'dialog' : 'complementary');
     if (modal) panel.setAttribute('aria-modal','true'); else panel.removeAttribute('aria-modal');
     inertOutside.forEach(el => { el.inert = modal; });
+    document.dispatchEvent(new Event('reader-modal-change'));
   }
   narrow.addEventListener('change',syncModal);
   function openPanel(label) {
@@ -151,8 +152,8 @@
     let bookmark = article.querySelector('.reader-bookmark');
     if (!bookmark) {
       bookmark = action('reader-bookmark','bookmark','',() => { window.mdpressNotes.bookmark(); refreshButtons(); },'reader-bookmark');
-      const h = article.querySelector('h1');
-      if (h) h.after(bookmark); else article.prepend(bookmark);
+      const slot = article.querySelector('.reader-bookmark-slot');
+      if (slot) slot.append(bookmark); else article.prepend(bookmark);
     }
     const label = saved ? t('Chapter bookmarked','已收藏本章') : t('Bookmark chapter','收藏本章');
     bookmark.title = label;

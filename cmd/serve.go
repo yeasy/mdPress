@@ -411,7 +411,7 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 	thm := orchestrator.Theme
 	customCSS := orchestrator.LoadCustomCSS()
 
-	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{})
+	pageFilenames, err := generateBookSite(cfg, thm, customCSS, outputDir, book.Chapters, book.ChapterFiles, book.ChapterMarkdown, siteOutputMode{live: true})
 	if err != nil {
 		return previewBuild{}, fmt.Errorf("failed to generate site output: %w", err)
 	}
@@ -431,14 +431,19 @@ func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir st
 	logger.Info("Site build completed", slog.String("output", outputDir))
 
 	render := func(ctx context.Context) ([]byte, error) {
-		chapters, err := book.singleDocumentChapters(ctx, cfg, logger)
+		parts, _, err := book.documentParts(ctx, cfg, logger, []string{"html"}, renderer.RenderParts{CustomCSS: customCSS})
 		if err != nil {
 			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		html, err := renderStandaloneHTML(cfg, thm, &renderer.RenderParts{ChaptersHTML: chapters, CustomCSS: customCSS}, book.ChapterFiles)
+		// The background download shares the preview's typeset formulas even
+		// when the surrounding links and image URLs differ.
+		if !utils.CacheDisabled() {
+			parts.MathCache = &previewMathCache{}
+		}
+		html, err := renderStandaloneHTML(cfg, thm, parts, book.ChapterFiles)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate standalone HTML: %w", err)
 		}

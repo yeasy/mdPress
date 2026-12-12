@@ -24,6 +24,9 @@ func hasTOCPageSlots(htmlContent string) bool {
 // filled. Slots whose anchor did not make it into the PDF are left empty so the
 // entry simply shows no number instead of a wrong one.
 func fillTOCPageNumbers(htmlContent string, pages map[string]int) (string, int) {
+	if len(pages) == 0 {
+		return htmlContent, 0
+	}
 	filled := 0
 	result := tocPageSlotPattern.ReplaceAllStringFunc(htmlContent, func(match string) string {
 		groups := tocPageSlotPattern.FindStringSubmatch(match)

@@ -3027,7 +3027,7 @@ private final class Workspace: ObservableObject {
                     guard inlineEdits?.token == nil, canUseReader, canRefreshSavedPreview else { return }
                 }
                 let revision = previewRevision
-                let rendered = try await renderer.makePreview(book: folder.root)
+                let rendered = try await renderer.makePreview(book: folder.root, previous: stalePreview)
                 var installed = false
                 defer { if !installed { removePreview(rendered) } }
                 guard !Task.isCancelled, self.folder === folder else { return }

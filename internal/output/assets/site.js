@@ -98,7 +98,6 @@
         h.prepend(a);
       });
     }
-    addHeaderAnchors();
 
     window.__addHeaderAnchors = addHeaderAnchors;
     window.__setTheme = setTheme;
@@ -113,9 +112,8 @@
   var navUpdateFrame = null;
   var scrollSaveFrame = null;
   var lastActiveLink = null;
-  var prefetchedPages = Object.create(null);
-  var pageCache = Object.create(null);
-  var pageCacheOrder = [];
+  var pageCache = new Map();
+  var pageRequests = new Map();
   var pageCacheLimit = 50;
   var pendingNavigation = null;
   var __page = window.__mdpressPage || (readingShare ? shareUI.dataset : {});
@@ -140,6 +138,7 @@
      relative so the site works when served from a subdirectory (e.g. a
      GitHub Pages project site) and when opened via file://; the SPA router
      resolves everything against this root. */
+  var initialURL = window.location.href;
   var siteRoot = (function() {
     try {
       var url = new URL('.', window.location.href);
@@ -174,6 +173,17 @@
     return '#';
   }
 
+  // Keep the server markup before reader controls or heading anchors mutate
+  // it. This is also the cached response for Back to the initial page.
+  if (!readingPreview && !readingShare && !localPreview && mainContent) {
+    pageCache.set(location.origin + location.pathname, {
+      title: document.title, contentHTML: mainContent.innerHTML,
+      breadcrumbHTML: document.querySelector('.page-breadcrumb')?.innerHTML,
+      url: new URL(location.href)
+    });
+  }
+  window.__addHeaderAnchors();
+
   /* The static sidebar and header links are emitted relative to this page.
      Rewrite them to absolute URLs once at load so they stay correct after
      SPA navigation changes the document URL (the sidebar HTML is not
@@ -203,18 +213,6 @@
     } catch (e) {
       return null;
     }
-  }
-
-  function prefetchPage(href) {
-    var pageURL = getInternalPageURL(href);
-    if (!pageURL || prefetchedPages[pageURL]) return;
-    prefetchedPages[pageURL] = true;
-
-    var link = document.createElement('link');
-    link.rel = 'prefetch';
-    link.href = pageURL;
-    link.as = 'document';
-    document.head.appendChild(link);
   }
 
   function warmPageCache(href) {
@@ -412,15 +410,6 @@
     }
 
     if (chapterLink) {
-      chapterLink.addEventListener('pointerenter', function() {
-        prefetchPage(chapterLink.href);
-      }, { passive: true });
-      chapterLink.addEventListener('focus', function() {
-        prefetchPage(chapterLink.href);
-      });
-      chapterLink.addEventListener('touchstart', function() {
-        prefetchPage(chapterLink.href);
-      }, { passive: true });
       chapterLink.addEventListener('click', function(e) {
         if (group.classList.contains('expanded')) {
           toggleGroup(group);
@@ -430,6 +419,7 @@
         rememberInternalNavigation(chapterLink.href);
         if (chapterLink.getAttribute('data-file') === currentFile) {
           e.preventDefault();
+          cancelNavigation();
           scrollToTopImmediate();
         }
       });
@@ -523,6 +513,45 @@
   var pageToc = document.getElementById('page-toc');
   var pageTocNav = document.getElementById('page-toc-nav');
   var mainBody = document.querySelector('.main-body');
+  // The compact header exposes the full path and the same outline as the
+  // wide rail. Let CSS decide based on remaining width, including a resized
+  // or collapsed sidebar, rather than duplicating its breakpoint here.
+  var chapterLocation = document.querySelector('.chapter-location');
+  var chapterMenu = document.getElementById('chapter-menu');
+  function closeChapterMenu() {
+    if (chapterLocation) chapterLocation.setAttribute('aria-expanded', 'false');
+  }
+  if (chapterLocation) {
+    function placeChapterMenu() {
+      var compact = chapterLocation.getClientRects().length > 0;
+      var parent = compact ? chapterMenu : mainBody;
+      if (pageToc.parentNode !== parent) {
+        closeChapterMenu();
+        parent.appendChild(pageToc);
+      }
+    }
+    placeChapterMenu();
+    if (window.ResizeObserver) new ResizeObserver(placeChapterMenu).observe(chapterLocation);
+    else window.addEventListener('resize', placeChapterMenu);
+    chapterLocation.addEventListener('click', function() {
+      // A click can arrive before ResizeObserver moves the outline.
+      placeChapterMenu();
+      var open = chapterLocation.getAttribute('aria-expanded') === 'true';
+      chapterLocation.setAttribute('aria-expanded', String(!open));
+    });
+    document.addEventListener('keydown', function(e) {
+      if (e.key !== 'Escape' || chapterLocation.getAttribute('aria-expanded') !== 'true') return;
+      e.stopImmediatePropagation();
+      closeChapterMenu();
+      chapterLocation.focus({ preventScroll: true });
+    });
+    function closeOutside(e) {
+      if (chapterLocation.getAttribute('aria-expanded') !== 'true') return;
+      if (!chapterLocation.contains(e.target) && !chapterMenu.contains(e.target)) closeChapterMenu();
+    }
+    document.addEventListener('click', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+  }
   var desktopOutlineRail = readingPreview && window.matchMedia('(min-width: 74rem)');
   var desktopOutlineDisclosure = null;
   if (desktopOutlineRail && pageToc && mainBody) {
@@ -559,10 +588,12 @@
       var link = e.target.closest('a[data-toc-target]');
       if (!link || (readingPreview && (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey))) return;
       e.preventDefault();
+      cancelNavigation();
       var target = document.getElementById(link.getAttribute('data-toc-target'));
       if (target) {
-        if (desktopOutlineDisclosure && desktopOutlineDisclosure.contains(link)) {
-          desktopOutlineDisclosure.open = false;
+        if (chapterMenu?.contains(link) || desktopOutlineDisclosure?.contains(link)) {
+          if (desktopOutlineDisclosure) desktopOutlineDisclosure.open = false;
+          closeChapterMenu();
           target.setAttribute('tabindex', '-1');
           target.focus({ preventScroll: true });
         }
@@ -757,10 +788,37 @@
     }
   }
 
-  function parseFetchedPage(html, fallbackURL) {
+  // Compare the generated menu, ignoring absolute href rewrites, expansion
+  // state and the current-page highlight. Group ownership matters even when
+  // the order and labels did not change.
+  function sameBookShell(doc) {
+    if (document.documentElement.lang !== doc.documentElement.lang ||
+        document.querySelector('.sidebar-header')?.textContent !== doc.querySelector('.sidebar-header')?.textContent ||
+        mainContent.querySelector('[data-reader-version]')?.dataset.readerVersion !==
+          doc.querySelector('.content [data-reader-version]')?.dataset.readerVersion) return false;
+    var css = document.querySelectorAll('link[rel="stylesheet"]');
+    var nextCSS = doc.querySelectorAll('link[rel="stylesheet"]');
+    if (css.length !== nextCSS.length || Array.from(css).some(function(link, i) {
+      var url = new URL(link.getAttribute('href'), initialURL);
+      url.searchParams.delete('t'); // Added by the live stylesheet refresher.
+      return url.href !== nextCSS[i].href;
+    })) return false;
+    var selector = '.sidebar-nav .nav-section, .sidebar-nav .nav-chapter';
+    var current = document.querySelectorAll(selector);
+    var next = doc.querySelectorAll(selector);
+    function parentFile(item) {
+      return item.closest('.nav-children')?.closest('.nav-group')?.dataset.groupFile;
+    }
+    return current.length === next.length && Array.prototype.every.call(current, function(item, i) {
+      return item.textContent === next[i].textContent && item.dataset.file === next[i].dataset.file &&
+        item.dataset.groupLink === next[i].dataset.groupLink && parentFile(item) === parentFile(next[i]);
+    });
+  }
+
+  function parseFetchedPage(html, fallbackURL, rebuilding) {
     var doc = new DOMParser().parseFromString(html, 'text/html');
     var content = doc.querySelector('.content');
-    if (!content) return null;
+    if (!content || (rebuilding && !sameBookShell(doc))) return null;
     var breadcrumbNav = doc.querySelector('.page-breadcrumb');
     var breadcrumbHTML = breadcrumbNav ? breadcrumbNav.innerHTML : '';
     return {
@@ -771,44 +829,21 @@
     };
   }
 
-  function getCachedPage(cacheKey) {
-    var entry = pageCache[cacheKey];
-    if (!entry) return null;
-    // Move to end of access order (most recently used).
-    var idx = pageCacheOrder.indexOf(cacheKey);
-    if (idx !== -1) {
-      pageCacheOrder.splice(idx, 1);
-    }
-    pageCacheOrder.push(cacheKey);
-    return entry;
-  }
-
-  function cachePage(cacheKey, payload) {
-    if (!pageCache[cacheKey]) {
-      // New entry: evict the least recently used if over limit.
-      if (pageCacheOrder.length >= pageCacheLimit) {
-        var evict = pageCacheOrder.shift();
-        delete pageCache[evict];
-      }
-      pageCacheOrder.push(cacheKey);
-    } else {
-      // Existing entry: refresh access order.
-      var idx = pageCacheOrder.indexOf(cacheKey);
-      if (idx !== -1) {
-        pageCacheOrder.splice(idx, 1);
-      }
-      pageCacheOrder.push(cacheKey);
-    }
-    pageCache[cacheKey] = payload;
-    return payload;
-  }
-
-  function fetchPagePayload(targetURL, signal) {
+  // Hover, preview and click share one request. Only its owner may publish
+  // the result: an aborted request or a pre-rebuild response can finish late.
+  function fetchPagePayload(targetURL, signal, rebuilding) {
     var cacheKey = targetURL.origin + targetURL.pathname;
-    var cached = getCachedPage(cacheKey);
-    if (cached) return Promise.resolve(cached);
+    var cached = pageCache.get(cacheKey);
+    if (cached) {
+      pageCache.delete(cacheKey);
+      pageCache.set(cacheKey, cached);
+      return Promise.resolve(cached);
+    }
+    var pending = pageRequests.get(cacheKey);
+    if (pending && !pending.signal?.aborted) return pending.promise;
 
-    return fetch(cacheKey, {
+    var request = { signal: signal };
+    request.promise = fetch(cacheKey, {
       mode: 'same-origin',
       credentials: 'same-origin',
       signal: signal
@@ -816,11 +851,19 @@
       if (!response.ok) throw new Error('HTTP ' + response.status);
       return response.text().then(function(html) {
         var responseURL = new URL(response.url || cacheKey, window.location.href);
-        var payload = parseFetchedPage(html, responseURL);
-        if (!payload) throw new Error('Missing .content in fetched page');
-        return cachePage(cacheKey, payload);
+        var payload = parseFetchedPage(html, responseURL, rebuilding);
+        if (!payload) throw new Error('Full page required');
+        if (!rebuilding && pageRequests.get(cacheKey) === request && !signal?.aborted) {
+          if (pageCache.size >= pageCacheLimit) pageCache.delete(pageCache.keys().next().value);
+          pageCache.set(cacheKey, payload);
+        }
+        return payload;
       });
+    }).finally(function() {
+      if (pageRequests.get(cacheKey) === request) pageRequests.delete(cacheKey);
     });
+    pageRequests.set(cacheKey, request);
+    return request.promise;
   }
 
   // Preview cards reuse the same chapter cache as navigation.
@@ -828,23 +871,16 @@
 
   function finalizeNavigation(targetURL, options) {
     currentFile = getFileFromPathname(targetURL.pathname);
-    navFile = currentFile;
+    navFile = mainContent.querySelector('[data-reader-chapter]')?.dataset.readerChapter || currentFile;
     refreshPageContext();
     syncSidebarForCurrentFile();
     setupHeadingObserver();
-    // buildPageTOC + addCopyButtons are called inside applySwap() so they
-    // run before the new frame is painted (inside startViewTransition).
+    buildPageTOC();
     updateActiveNavigation();
     ensureMermaid();
 
     if (usesSidebarDrawer()) {
       toggleSidebar(false);
-    }
-
-    if (options.updateHistory === 'push') {
-      window.history.pushState({ path: targetURL.pathname }, '', targetURL.pathname + targetURL.search + targetURL.hash);
-    } else if (options.updateHistory === 'replace') {
-      window.history.replaceState({ path: targetURL.pathname }, '', targetURL.pathname + targetURL.search + targetURL.hash);
     }
 
     document.dispatchEvent(new Event('reader-page-change'));
@@ -854,7 +890,7 @@
       var savedScroll = getSavedScrollPosition(targetURL.pathname);
       window.scrollTo({
         top: savedScroll || 0,
-        behavior: prefersReducedMotion ? 'auto' : 'smooth'
+        behavior: 'instant'
       });
     } else if (options.scrollToTop !== false) {
       scrollToTopImmediate();
@@ -871,27 +907,29 @@
     }
   }
 
-  function swapPageContent(payload, targetURL, options) {
-    function applySwap() {
-      mainContent.innerHTML = payload.contentHTML;
-      document.title = payload.title;
-      var breadcrumbNav = document.querySelector('.page-breadcrumb');
-      if (breadcrumbNav && payload.breadcrumbHTML) {
-        breadcrumbNav.innerHTML = payload.breadcrumbHTML;
-      }
-      // Mutate DOM while the old snapshot is still displayed (inside the
-      // view-transition callback) so wrapping <pre> and building the TOC
-      // never cause a visible layout shift.
-      if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
-      if (window.__wrapTables) window.__wrapTables(mainContent);
-      if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
-      buildPageTOC();
-    }
-
+  function replacePageContent(payload) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
-    applySwap();
-    finalizeNavigation(targetURL, options);
-    return Promise.resolve();
+    mainContent.innerHTML = payload.contentHTML;
+    document.title = payload.title;
+    closeChapterMenu();
+    if (chapterLocation) {
+      chapterLocation.querySelector('.search-jump-notice')?.remove();
+      chapterLocation.querySelector('span').textContent =
+        mainContent.querySelector('[data-reader-title]')?.dataset.readerTitle || payload.title;
+    }
+    var breadcrumbNav = document.querySelector('.page-breadcrumb');
+    if (breadcrumbNav && payload.breadcrumbHTML) breadcrumbNav.innerHTML = payload.breadcrumbHTML;
+    if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
+    if (window.__wrapTables) window.__wrapTables(mainContent);
+    if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
+  }
+
+  function cancelNavigation() {
+    if (!pendingNavigation) return;
+    pendingNavigation.abort();
+    pendingNavigation = null;
+    setNavigating(false);
+    endRouteProgress();
   }
 
   function navigateClientSide(target, options) {
@@ -901,39 +939,37 @@
       return Promise.resolve();
     }
 
-    if (pendingNavigation) {
-      pendingNavigation.abort();
-    }
-    saveScrollPosition(window.location.pathname);
-    if (!target.hash && options.scrollToTop !== false && options.restoreScroll !== true) {
-      scrollToTopImmediate();
-    }
-    pendingNavigation = new AbortController();
-    var navSignal = pendingNavigation.signal;
+    if (pendingNavigation) pendingNavigation.abort();
+    var navigation = pendingNavigation = new AbortController();
     setNavigating(true);
     beginRouteProgress();
 
-    return fetchPagePayload(target.url, navSignal)
+    navigation.finished = fetchPagePayload(target.url, navigation.signal)
       .then(function(payload) {
-        if (navSignal.aborted) return;
-        var targetURL = new URL(target.url.toString(), window.location.href);
-        return swapPageContent(payload, targetURL, {
-          updateHistory: options.updateHistory || 'push',
-          hash: target.hash,
-          scrollToTop: options.scrollToTop,
-          restoreScroll: options.restoreScroll === true
-        });
+        if (navigation.signal.aborted) return;
+        // On popstate the browser already changed location. Never push a
+        // duplicate entry or save the outgoing scroll under the incoming URL.
+        if (options.updateHistory === 'push') {
+          saveScrollPosition(window.location.pathname);
+          window.history.pushState({ path: target.url.pathname }, '', target.url.href);
+        }
+        // Resolve relative image and breadcrumb URLs against the new page.
+        replacePageContent(payload);
+        options.hash = target.hash;
+        finalizeNavigation(target.url, options);
       })
       .catch(function(err) {
-        if (err && err.name === 'AbortError') return;
+        if (navigation.signal.aborted) return;
         console.warn('[mdpress] Falling back to full navigation', err);
         window.location.href = target.url.toString();
       })
       .finally(function() {
+        if (pendingNavigation !== navigation) return;
         pendingNavigation = null;
         setNavigating(false);
         endRouteProgress();
       });
+    return navigation.finished;
   }
 
   refreshPageContext();
@@ -961,49 +997,52 @@
     }
   });
 
-  // Expose a live-reload hook for the serve WebSocket script.
-  // Instead of a full page reload, re-fetch and swap the current page content
-  // while preserving the scroll position. This avoids disrupting reading flow
-  // when a different chapter is edited.
-  window.__mdpressLiveReload = function() {
-    // Invalidate all cached pages since any content may have changed.
-    for (var key in pageCache) { delete pageCache[key]; }
-    pageCacheOrder.length = 0;
-    for (var pk in prefetchedPages) { delete prefetchedPages[pk]; }
-    if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
-    var savedScroll = window.scrollY || document.documentElement.scrollTop;
+  // Never swap the chapter underneath a newly opened editor. If the book
+  // structure changed, the editor also needs a chance to save pending input
+  // before the browser replaces the entire page.
+  function editorDefersReload() {
+    if (!window.__mdpressEditorActive?.()) return false;
+    document.dispatchEvent(new CustomEvent('editor-preview-reload', { detail: { type: 'reload' } }));
+    return true;
+  }
+
+  var rebuild = 0;
+  window.__mdpressLiveReload = async function() {
+    var revision = ++rebuild;
+    while (pendingNavigation) await pendingNavigation.finished;
+    if (revision !== rebuild || editorDefersReload()) return;
+    var prior = pageCache.get(location.origin + location.pathname);
+    pageCache.clear();
+    pageRequests.clear();
     var targetURL = new URL(window.location.href);
-    return fetchPagePayload(targetURL)
-      .then(function(payload) {
-        var oldEdition = mainContent.querySelector('[data-reader-version]')?.dataset.readerVersion;
-        mainContent.innerHTML = payload.contentHTML;
-        if (oldEdition !== mainContent.querySelector('[data-reader-version]')?.dataset.readerVersion) {
-          location.reload();
-          return;
-        }
-        document.dispatchEvent(new Event('reader-book-rebuild'));
-        document.title = payload.title;
-        var breadcrumbNav = document.querySelector('.page-breadcrumb');
-        if (breadcrumbNav && payload.breadcrumbHTML) {
-          breadcrumbNav.innerHTML = payload.breadcrumbHTML;
-        }
-        if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
-        if (window.__wrapTables) window.__wrapTables(mainContent);
-        if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
-        // The old headings are detached now; scroll-spy must watch the new ones.
-        refreshPageContext();
-        buildPageTOC();
-        setupHeadingObserver();
-        updateActiveNavigation();
-        ensureMermaid();
-        document.dispatchEvent(new Event('reader-page-change'));
-        // Restore scroll position so the reader stays where they were.
-        window.scrollTo({ top: savedScroll, behavior: 'auto' });
-      })
-      .catch(function() {
-        // If SPA reload fails, fall back to full page reload.
-        location.reload();
-      });
+    try {
+      var payload = await fetchPagePayload(targetURL, undefined, true);
+      if (revision !== rebuild || editorDefersReload()) return;
+      if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
+      pageCache.set(location.origin + location.pathname, payload);
+      var savedScroll = window.scrollY || document.documentElement.scrollTop;
+      document.dispatchEvent(new Event('reader-book-rebuild'));
+      // A different chapter can change the index without changing this page.
+      // Keep selection, notes and scroll intact. External media may have
+      // changed in place; an inline edit may need to hand off pending input.
+      if (prior && prior.contentHTML === payload.contentHTML && prior.title === payload.title &&
+          prior.breadcrumbHTML === payload.breadcrumbHTML &&
+          !mainContent.querySelector('img, video, audio, iframe, object, embed, [src], .mdpress-inline-edit')) return;
+      replacePageContent(payload);
+      // The old headings are detached now; scroll-spy must watch the new ones.
+      refreshPageContext();
+      buildPageTOC();
+      setupHeadingObserver();
+      updateActiveNavigation();
+      ensureMermaid();
+      document.dispatchEvent(new Event('reader-page-change'));
+      window.scrollTo({ top: savedScroll, behavior: 'instant' });
+    } catch (err) {
+      if (revision !== rebuild || editorDefersReload()) return;
+      if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
+      document.dispatchEvent(new Event('editor-preview-reset'));
+      location.reload();
+    }
   };
 
   // Language links open a different edition with its own navigation and search index.
@@ -1012,21 +1051,18 @@
   document.addEventListener('mouseover', function(e) {
     var link = e.target.closest(chapterLinks);
     if (!link) return;
-    prefetchPage(link.href);
     warmPageCache(link.href);
   }, { passive: true });
 
   document.addEventListener('focusin', function(e) {
     var link = e.target.closest(chapterLinks);
     if (!link) return;
-    prefetchPage(link.href);
     warmPageCache(link.href);
   });
 
   document.addEventListener('touchstart', function(e) {
     var link = e.target.closest(chapterLinks);
     if (!link) return;
-    prefetchPage(link.href);
     warmPageCache(link.href);
   }, { passive: true });
 
@@ -1046,6 +1082,7 @@
     rememberInternalNavigation(link.href);
 
     if (target.file === currentFile) {
+      cancelNavigation();
       if (target.hash) {
         var samePageTarget = hashTarget(target.hash);
         if (samePageTarget) {
@@ -1073,6 +1110,7 @@
     var target = getClientNavigation({ href: window.location.href });
     if (!target) return;
     if (target.file === currentFile) {
+      cancelNavigation();
       if (target.hash) {
         scrollToHashTarget(target.hash, false);
       } else {
@@ -1091,7 +1129,7 @@
   window.addEventListener('scroll', function() {
     if (scrollSaveFrame !== null) return;
     scrollSaveFrame = window.requestAnimationFrame(function() {
-      saveScrollPosition(window.location.pathname);
+      if (currentFile === getFileFromPathname(window.location.pathname)) saveScrollPosition(window.location.pathname);
       scrollSaveFrame = null;
     });
   }, { passive: true });
@@ -1144,10 +1182,11 @@
       var returnFocus = readingPreview ? document.getElementById('main-content') : sidebarToggle;
       if (returnFocus) returnFocus.focus({ preventScroll: true });
     }
-    sidebar.inert = !expanded;
+    sidebar.inert = !expanded || !!document.querySelector('#reader-panel[aria-modal="true"]');
     if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', String(expanded));
   }
   syncSidebarState();
+  document.addEventListener('reader-modal-change', syncSidebarState);
   mobileSidebar.addEventListener('change', function() {
     if (readingPreview) return;
     if (sidebar) sidebar.classList.remove('open');
@@ -1287,7 +1326,7 @@
     var searchJumpKey = siteStorageKey('mdpress-search-jump');
     var searchIndexRequest = null;
     var activeIdx = -1;
-    var debounceTimer = null;
+    var searchFrame;
 
     // A heading record ships as a pointer into its page's record (i), its
     // fragment (h) and the [o, e) range of its snippet in the page text, so
@@ -1345,7 +1384,10 @@
     }
 
     window.__loadSearchIndex = loadIndex;
-    document.addEventListener('reader-book-rebuild', function() { searchIndexRequest = null; });
+    document.addEventListener('reader-book-rebuild', function() {
+      searchIndexRequest = null;
+      if (overlay.open) scheduleSearch();
+    });
 
     function updateSearchStatus(count) {
       if (!searchStatus) return;
@@ -1398,7 +1440,7 @@
         if (!content) return;
         var target = location.hash ? hashTarget(location.hash) : content;
         if (!target) return;
-        var notice = document.createElement('div');
+        var notice = document.createElement('span');
         notice.className = 'search-jump-notice';
         notice.textContent = __ui.searchMatched.replace('%s', query);
         notice.setAttribute('role', 'status');
@@ -1410,7 +1452,11 @@
             if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
             target.focus({ preventScroll: true });
           }
-          content.appendChild(notice);
+          var host = chapterLocation?.getClientRects().length ? chapterLocation : document.querySelector('.page-breadcrumb');
+          if (host) {
+            host.querySelector('.search-jump-notice')?.remove();
+            host.appendChild(notice);
+          }
           setTimeout(function() { notice.remove(); }, 2400);
         });
         observer.observe(target);
@@ -1419,6 +1465,7 @@
     }
 
     function renderRecentPages() {
+      resultsBox.inert = false;
       if (readingShare) {
         var prompt = document.createElement('div');
         prompt.className = 'search-empty';
@@ -1467,7 +1514,7 @@
       } else {
         renderRecentPages();
       }
-      requestAnimationFrame(function() { modalInput.focus(); });
+      modalInput.focus({ preventScroll: true });
     };
 
     function closeSearch() {
@@ -1492,12 +1539,13 @@
     overlay.addEventListener('keydown', function(e) {
       // Keep chapter navigation shortcuts outside the search dialog.
       e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         closeSearch();
       }
       if (e.key === 'Tab') {
-        const last = resultsBox.querySelector('.search-result:last-child') || overlay.querySelector('.search-esc');
+        const last = (!resultsBox.inert && resultsBox.querySelector('.search-result:last-child')) || overlay.querySelector('.search-esc');
         if ((e.shiftKey && e.target === modalInput) || (!e.shiftKey && e.target === last)) {
           e.preventDefault();
           (e.shiftKey ? last : modalInput).focus();
@@ -1506,6 +1554,8 @@
     });
 
     modalInput.addEventListener('keydown', function(e) {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (activeIdx < 0) return;
       var items = resultsBox.querySelectorAll('.search-result');
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -1524,14 +1574,22 @@
     function updateActive(items) {
       for (var i = 0; i < items.length; i++) {
         items[i].classList.toggle('search-active', i === activeIdx);
+        if (i === activeIdx) items[i].setAttribute('aria-current', 'true');
+        else items[i].removeAttribute('aria-current');
       }
       if (items[activeIdx]) items[activeIdx].scrollIntoView({ block: 'nearest' });
     }
 
-    modalInput.addEventListener('input', function() {
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(doSearch, 80);
-    });
+    function scheduleSearch(event) {
+      // Do not let a click select a previous partial query while the
+      // next frame or the index is pending.
+      resultsBox.inert = true;
+      cancelAnimationFrame(searchFrame);
+      activeIdx = -1;
+      if (!event?.isComposing) searchFrame = requestAnimationFrame(doSearch);
+    }
+    modalInput.addEventListener('input', scheduleSearch);
+    modalInput.addEventListener('compositionend', scheduleSearch);
 
     var escapeHTML = mdpress.escapeHTML;
 
@@ -1595,12 +1653,18 @@
     }
 
     function doSearch() {
+      if (!overlay.open) return;
       var query = modalInput.value.trim();
       if (!query) {
         renderRecentPages();
         return;
       }
-      loadIndex().then(function(index) {
+      var request = loadIndex();
+      function stillCurrent() {
+        return overlay.open && request === searchIndexRequest && query === modalInput.value.trim();
+      }
+      request.then(function(index) {
+        if (!stillCurrent()) return;
         var qLower = query.toLowerCase();
         // Split into terms and require all of them. A single indexOf on the
         // whole query meant any multi-word search ("plugin hooks") returned
@@ -1615,38 +1679,28 @@
           }
           return true;
         }
-        var matches = [];
+        // Three ranking flags give eight scores. Keep only the first 20
+        // entries per score in document order, but count every match.
+        var ranked = Array.from({ length: 8 }, function() { return []; });
+        var totalMatches = 0;
         for (var i = 0; i < index.length; i++) {
           var entry = index[i];
           var titleMatch = hasAll(entry.t);
-          var pathMatch = hasAll(entry.p || '');
-          var textMatch = hasAll(entry.x);
-          if (titleMatch || pathMatch || textMatch) {
-            matches.push({
-              title: entry.t,
-              filename: entry.f,
-              path: entry.p || '',
-              snippet: buildSnippet(entry.x, query, terms),
-              titleMatch: titleMatch,
-              pathMatch: pathMatch,
-              sectionMatch: textMatch && !!entry.h
-            });
-          }
+          var pathMatch = hasAll(entry.p);
+          var textMatch = (entry.h || (!titleMatch && !pathMatch)) && hasAll(entry.x);
+          if (!titleMatch && !pathMatch && !textMatch) continue;
+          totalMatches++;
+          // Prefer a matching section over its page for a body hit.
+          var score = (titleMatch ? 4 : 0) + (pathMatch ? 2 : 0) + (textMatch && entry.h ? 1 : 0);
+          var group = ranked[7 - score];
+          if (group.length < 20) group.push({ entry: entry, titleMatch: titleMatch, pathMatch: pathMatch });
         }
-        // Rank titles and paths first. For a body match, prefer a section to
-        // its whole page so the first result opens closer to the passage.
-        // The cap must come after the sort: truncating the scan first meant a
-        // page whose *title* matched was dropped in favor of the first 20
-        // body hits in document order, and the reported count was the
-        // truncated one.
-        matches.sort(function(a, b) {
-          var aScore = (a.titleMatch ? 4 : 0) + (a.pathMatch ? 2 : 0) + (a.sectionMatch ? 1 : 0);
-          var bScore = (b.titleMatch ? 4 : 0) + (b.pathMatch ? 2 : 0) + (b.sectionMatch ? 1 : 0);
-          return bScore - aScore;
-        });
-        var totalMatches = matches.length;
-        if (matches.length > 20) matches = matches.slice(0, 20);
+        var matches = ranked.flat().slice(0, 20);
+        resultsBox.inert = false;
         updateSearchStatus(totalMatches);
+        if (searchStatus && totalMatches > matches.length) {
+          searchStatus.textContent = '1–' + matches.length + ' / ' + searchStatus.textContent;
+        }
 
         if (matches.length === 0) {
           resultsBox.innerHTML = '<div class="search-empty">' + __ui.noResults + ' \u201c' + escapeHTML(query) + '\u201d</div>';
@@ -1657,11 +1711,13 @@
         var html = '';
         for (var j = 0; j < matches.length; j++) {
           var m = matches[j];
+          var hit = m.entry;
           var badges = [];
           if (m.titleMatch) badges.push(__ui.searchMatchTitle);
           if (m.pathMatch) badges.push(__ui.searchMatchPath);
           if (!m.titleMatch && !m.pathMatch) badges.push(__ui.searchMatchText);
-          html += '<a class="search-result" href="' + escapeHTML(resolveSiteHref(m.filename)) + '">';
+          html += '<a class="search-result" href="' + escapeHTML(resolveSiteHref(hit.f)) + '">';
+          html += '<div class="search-result-title">' + escapeHTML(hit.t) + '</div>';
           if (badges.length) {
             html += '<div class="search-result-meta">';
             for (var k = 0; k < badges.length; k++) {
@@ -1669,15 +1725,18 @@
             }
             html += '</div>';
           }
-          if (m.path) html += '<div class="search-result-path">' + escapeHTML(m.path) + '</div>';
-          html += '<div class="search-result-title">' + escapeHTML(m.title) + '</div>';
-          if (m.snippet) html += '<div class="search-result-snippet">' + m.snippet + '</div>';
+          if (hit.p && hit.p !== hit.t) html += '<div class="search-result-path">' + escapeHTML(hit.p) + '</div>';
+          var text = hit.x.startsWith(hit.t + ' ') ? hit.x.slice(hit.t.length + 1) : hit.x;
+          var snippet = buildSnippet(text, query, terms);
+          if (snippet) html += '<div class="search-result-snippet">' + snippet + '</div>';
           html += '</a>';
         }
         resultsBox.innerHTML = html;
         activeIdx = 0;
         updateActive(resultsBox.querySelectorAll('.search-result'));
       }).catch(function() {
+        if (!stillCurrent()) return;
+        resultsBox.inert = false;
         resultsBox.innerHTML = '<div class="search-empty">' + __ui.searchUnavailable + '</div>';
         updateSearchStatus(-1);
       });

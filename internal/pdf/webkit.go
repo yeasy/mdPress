@@ -172,7 +172,7 @@ func (g *Generator) generateWithWebKit(ctx context.Context, src documentSource, 
 		return err
 	}
 	firstPages := lastPages
-	pdfBuf = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath,
+	pdfBuf, err = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath,
 		func([]byte) (map[string]int, error) {
 			if len(firstPages) == 0 {
 				return nil, errors.New("webkit: the printed document has no anchors")
@@ -181,6 +181,9 @@ func (g *Generator) generateWithWebKit(ctx context.Context, src documentSource, 
 		}, print)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
+	}
+	if err != nil {
+		return err
 	}
 	// The helper left the running head and folio off the cover itself, but
 	// the bookmarks are written here.

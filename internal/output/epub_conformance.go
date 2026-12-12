@@ -419,8 +419,14 @@ func degradeFailedRemoteImages(htmlContent string, failed map[string]bool) strin
 
 // ---- Fragments that point at nothing -------------------------------------
 
-var epubIDPattern = regexp.MustCompile(`\sid="([^"]*)"`)
-var epubFragmentHrefPattern = regexp.MustCompile(`\shref="([^"#:]*)#([^"]*)"`)
+var epubIDPattern = regexp.MustCompile(`id="([^"]*)"`)
+var epubFragmentHrefPattern = regexp.MustCompile(`href="([^"#:]*)#([^"]*)"`)
+
+// Check the boundary separately so the regex engine can jump straight to
+// literal id=" and href=" prefixes without accepting data-id or xlink:href.
+func isEPUBAttribute(doc string, start int) bool {
+	return start > 0 && strings.IndexByte(" \t\n\r\f", doc[start-1]) >= 0
+}
 
 // repairDanglingFragments rewrites links whose #fragment does not exist in
 // the target document to point at the document itself. A chapter's leading
@@ -434,42 +440,57 @@ func repairDanglingFragments(docs map[string]string, renamedIDs map[string]map[s
 	ids := make(map[string]map[string]bool, len(docs))
 	for name, doc := range docs {
 		set := make(map[string]bool)
-		for _, m := range epubIDPattern.FindAllStringSubmatch(doc, -1) {
-			set[html.UnescapeString(m[1])] = true
+		for _, m := range epubIDPattern.FindAllStringSubmatchIndex(doc, -1) {
+			if isEPUBAttribute(doc, m[0]) {
+				set[html.UnescapeString(doc[m[2]:m[3]])] = true
+			}
 		}
 		ids[name] = set
 	}
 	out := make(map[string]string, len(docs))
 	for name, doc := range docs {
-		out[name] = epubFragmentHrefPattern.ReplaceAllStringFunc(doc, func(attr string) string {
-			m := epubFragmentHrefPattern.FindStringSubmatch(attr)
-			path, frag := m[1], m[2]
+		var buf strings.Builder
+		last := 0
+		for _, m := range epubFragmentHrefPattern.FindAllStringSubmatchIndex(doc, -1) {
+			if !isEPUBAttribute(doc, m[0]) {
+				continue
+			}
+			path, frag := doc[m[2]:m[3]], doc[m[4]:m[5]]
 			target := name
 			if path != "" {
 				unescaped, err := url.PathUnescape(html.UnescapeString(path))
 				if err != nil {
-					return attr
+					continue
 				}
 				target = unescaped
 			}
 			set, known := ids[target]
 			if !known {
-				return attr // not a chapter document (an asset, say): leave it
+				continue // not a chapter document (an asset, say): leave it
 			}
 			fragment := html.UnescapeString(frag)
 			if unescaped, err := url.PathUnescape(fragment); err == nil {
 				fragment = unescaped
 			}
-			if replacement, ok := renamedIDs[target][fragment]; ok {
-				return ` href="` + path + "#" + (&url.URL{Fragment: replacement}).EscapedFragment() + `"`
+			var replacement string
+			if id, ok := renamedIDs[target][fragment]; ok {
+				replacement = path + "#" + (&url.URL{Fragment: id}).EscapedFragment()
+			} else if fragment == "" || set[fragment] {
+				continue
+			} else {
+				slog.Debug("ePub link target not found; linking to the chapter instead",
+					slog.String("from", name), slog.String("to", target), slog.String("fragment", fragment))
+				replacement = epubHref(target)
 			}
-			if fragment == "" || set[fragment] {
-				return attr
-			}
-			slog.Debug("ePub link target not found; linking to the chapter instead",
-				slog.String("from", name), slog.String("to", target), slog.String("fragment", fragment))
-			return ` href="` + epubHref(target) + `"`
-		})
+			buf.WriteString(doc[last : m[0]-1])
+			buf.WriteString(` href="` + replacement + `"`)
+			last = m[1]
+		}
+		if last != 0 {
+			buf.WriteString(doc[last:])
+			doc = buf.String()
+		}
+		out[name] = doc
 	}
 	return out
 }
