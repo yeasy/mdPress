@@ -387,9 +387,9 @@ func TestCoverLabelsLocalization(t *testing.T) {
 		{"ko-KR", "저자", "버전", "날짜"},
 	}
 	for _, tt := range tests {
-		a, v, d := coverLabels(tt.lang)
+		a, v, d := Labels(tt.lang)
 		if a != tt.wantAuthor || v != tt.wantVer || d != tt.wantDate {
-			t.Errorf("coverLabels(%q) = (%q,%q,%q), want (%q,%q,%q)",
+			t.Errorf("Labels(%q) = (%q,%q,%q), want (%q,%q,%q)",
 				tt.lang, a, v, d, tt.wantAuthor, tt.wantVer, tt.wantDate)
 		}
 	}

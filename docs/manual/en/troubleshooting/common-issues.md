@@ -17,7 +17,7 @@ If you already use Typst, `mdpress build --format typst` produces a PDF using th
 
 ## CJK Characters Look Wrong in PDF
 
-If Chinese, Japanese or Korean characters appear as squares, check the fonts on the machine that generated the PDF. A font on your laptop may be missing from the build container. With the default `technical` theme, Chromium PDF embeds a set of print fonts that includes Simplified Chinese. A custom font setting or stylesheet can change the fonts used. [PDF typography](../guide/output-formats.md)
+If Chinese, Japanese or Korean characters appear as squares, check the fonts on the machine that generated the PDF. A font on your laptop may be missing from the build container. With the built-in `technical` or `elegant` theme, Chromium PDF embeds a set of print fonts that includes Simplified Chinese. A custom font setting or stylesheet can change the fonts used. [PDF typography](../guide/output-formats.md)
 
 For a custom font, install one that contains the missing characters on the build machine and set `style.font_family` to its family name in `book.yaml`. For example, if Noto Sans CJK JP is installed, use `font_family: "Noto Sans CJK JP, sans-serif"` under `style`. Rebuild the PDF and check the same passage.
 

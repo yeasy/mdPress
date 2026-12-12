@@ -1,101 +1,80 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Golden Test Book</title>
+  <style>body { margin: 0; }</style>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    html, body {
-      width: 100%;
-      height: 100%;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
-      background-color: #ffffff;
-    }
-
     .cover-page {
+      box-sizing: border-box;
+      width: 100%;
+      height: 100vh;
+      padding: 10vh 10%;
+      background-color: #102a43;
+      color: #f6f8fc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
+      page-break-after: always;
+    }
+    .cover-content {
       display: flex;
-      align-items: center;
-      justify-content: center;
+      flex-direction: column;
       width: 100%;
       height: 100%;
-      padding: 60px 40px;
-      background-color: #102a43;
+      text-align: left;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
     }
-
-    .cover-content {
-      text-align: center;
-      color: #f6f8fc;
-      max-width: 800px;
-    }
-
-    .cover-title {
-      font-size: 46px;
-      font-weight: 700;
-      margin-bottom: 18px;
-      letter-spacing: 0.5px;
-      line-height: 1.25;
-    }
-
-    .cover-subtitle {
-      font-size: 21px;
-      font-weight: 400;
-      letter-spacing: 0.3px;
-      margin-bottom: 8px;
-      opacity: 0.85;
-    }
-
     .cover-divider {
-      width: 100px;
-      height: 2px;
+      width: 14%;
+      height: 0.45vh;
       background-color: rgba(255, 255, 255, 0.5);
-      margin: 30px auto;
+      margin-bottom: auto;
     }
-
+    .cover-title {
+      font-size: clamp(32px, 7.8vw, 64px);
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      line-height: 1.23;
+      text-wrap: balance;
+    }
+    .cover-subtitle {
+      margin-top: 1em;
+      font-size: clamp(18px, 3.5vw, 26px);
+      text-wrap: balance;
+      opacity: 0.86;
+    }
     .cover-metadata {
-      margin-top: 50px;
-      font-size: 16px;
-      color: rgba(255,255,255,0.9);
+      margin-top: auto;
+      padding-top: 12vh;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6em 1.8em;
+      font-size: clamp(14px, 2.1vw, 17px);
+      font-variant-numeric: lining-nums tabular-nums;
     }
-
-    .cover-meta-item {
-      margin: 10px 0;
-    }
-
-    .cover-meta-label {
-      display: inline-block;
+    .cover-author {
+      width: 100%;
+      font-size: 1.45em;
       font-weight: 600;
-      margin-right: 10px;
-      min-width: 80px;
+      margin-bottom: 0.25em;
     }
-
-    @media print {
-      html, body {
-        width: 100%;
-        height: 100%;
-        margin: 0;
-        padding: 0;
-      }
-      .cover-page {
-        page-break-after: always;
-      }
+    .cover-meta-label {
+      font-size: 0.8em;
+      font-weight: 400;
+      margin-right: 0.6em;
+      opacity: 0.76;
     }
-
   </style>
 </head>
 <body>
   <div class="cover-page">
     <div class="cover-content">
+      <div class="cover-divider"></div>
       <div class="cover-title">Golden Test Book</div>
       <div class="cover-subtitle">A Subtitle for Testing</div>
-      <div class="cover-divider"></div>
       <div class="cover-metadata">
-        <div class="cover-meta-item">
+        <div class="cover-meta-item cover-author">
           <span class="cover-meta-label">作者</span>
           <span>Test Author</span>
         </div>

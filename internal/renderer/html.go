@@ -204,11 +204,7 @@ func (r *HTMLRenderer) buildFullCSS(customCSS string) string {
 		css.WriteString("\n")
 		// ToCSS()'s body margin is a page margin, but @page already owns the
 		// page box in a paged medium, so the two stacked: `margin_left: 30mm`
-		// printed as 50mm on every page except the first, where
-		// `@page :first { margin: 0 }` left the theme's 20mm on its own. Books
-		// with a cover hid the bug — the cover's embedded stylesheet resets the
-		// body margin as a side effect — so it only showed up with
-		// `output.cover: false`, as a text column ~23% narrower than asked for.
+		// printed as 50mm. Keep the same measure with and without a cover.
 		// Comes before the custom CSS so users still keep the final say.
 		css.WriteString("body {\n  margin: 0;\n}\n\n")
 		// Class-based syntax-highlighting stylesheet (light; PDF has no dark mode).

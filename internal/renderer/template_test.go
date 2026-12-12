@@ -310,7 +310,7 @@ func TestTemplateTableStyles(t *testing.T) {
 	tableStyles := []string{
 		"table {",
 		"border-collapse: collapse;",
-		"table-layout: fixed;",
+		"table-layout: auto;",
 		"table th {",
 		"table td {",
 		"table tbody tr:nth-child(even)",

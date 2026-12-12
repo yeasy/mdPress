@@ -44,17 +44,6 @@
       position: relative;
     }
 
-    .cover-content {
-      padding: 2rem;
-    }
-
-    .cover-title {
-      font-size: 2.5em;
-      font-weight: 700;
-      margin: 1rem 0;
-      line-height: 1.3;
-    }
-
      
     .toc-page {
       page-break-after: always;
@@ -175,17 +164,17 @@
     .chapter-title {
       font-size: 2.1em;
       font-weight: 700;
-      margin: 0 0 1.6rem 0;
-      padding-bottom: 0.5rem;
-      border-bottom: 2px solid var(--color-accent, #1C5A9E);
+      margin: 0 0 0.8em;
       color: var(--color-heading, #12344D);
       line-height: 1.25;
     }
 
     .chapter-content {
-      line-height: 1.8;
       overflow-wrap: anywhere;
-      word-break: break-word;
+    }
+
+    h1, h2, h3, h4, h5, h6 {
+      text-wrap: balance;
     }
 
      
@@ -199,7 +188,7 @@
 
     h2 {
       font-size: 1.5em;
-      margin: 1.3rem 0 0.8rem 0;
+      margin: 1.15em 0 0.45em;
       font-weight: 600;
       color: #333;
       page-break-after: avoid;
@@ -207,7 +196,7 @@
 
     h3 {
       font-size: 1.2em;
-      margin: 1rem 0 0.6rem 0;
+      margin: 1.15em 0 0.45em;
       font-weight: 600;
       color: #444;
       page-break-after: avoid;
@@ -222,18 +211,27 @@
     }
 
     p {
-      margin: 0.8rem 0;
+      margin: 0.7em 0;
       text-align: justify;
+      text-wrap: pretty;
        
       hyphens: auto;
       -webkit-hyphens: auto;
+    }
+
+    p:where(:has(a, code)) {
+      text-align: start;
+    }
+
+    a, code {
+      hyphens: none;
+      -webkit-hyphens: none;
     }
 
      
     ul, ol {
       margin: 0.8rem 0;
       padding-left: 2rem;
-      line-height: 1.8;
     }
 
     ul li, ol li {
@@ -272,7 +270,7 @@
       font-size: inherit;
       background: none;
       padding: 0;
-      color: #333;
+      color: inherit;
       white-space: inherit;
       overflow-wrap: inherit;
       word-break: inherit;
@@ -284,14 +282,20 @@
       width: 100%;
       border-collapse: collapse;
       margin: 1rem 0;
-      table-layout: fixed;
+      table-layout: auto;
+      line-height: 1.45;
     }
 
-     
+    .chapter-content :is(th, td) {
+      padding: 0.45em 0.65em;
+      vertical-align: top;
+      font-variant-numeric: lining-nums tabular-nums;
+      word-break: normal;
+    }
+
     table th {
       background-color: #f5f5f5;
       border: 1px solid #ddd;
-      padding: 0.8rem;
       text-align: left;
       font-weight: 600;
       overflow-wrap: anywhere;
@@ -299,7 +303,6 @@
 
     table td {
       border: 1px solid #ddd;
-      padding: 0.8rem;
       overflow-wrap: anywhere;
     }
 
@@ -308,6 +311,26 @@
     }
 
      
+    .chapter-content .alert {
+      background: transparent;
+      border-radius: 0;
+      padding: 0.2em 0 0.2em 1em;
+    }
+
+    .chapter-content .alert-title {
+      color: var(--color-heading, #12344D);
+      text-align: start;
+    }
+
+    .alert-title + p,
+    blockquote > :first-child {
+      margin-top: 0;
+    }
+
+    blockquote > :last-child {
+      margin-bottom: 0;
+    }
+
     blockquote {
       border-left: 4px solid #667eea;
       margin: 1rem 0;
@@ -404,6 +427,17 @@
       p, li, blockquote {
         orphans: 3;
         widows: 3;
+      }
+      .chapter-content > :has(+ p:last-child),
+      .chapter-content > p:has(+ pre) {
+        break-after: avoid-page;
+      }
+      .chapter-content pre {
+        margin: 0.85em 0;
+        padding: 0.7em 1em;
+        line-height: 1.5;
+        white-space: break-spaces;
+        box-decoration-break: clone;
       }
       pre.chroma .line {
         display: inline;
@@ -724,104 +758,73 @@ body {
   
   
   <div class="cover-page">
-    <!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Golden Test Book</title>
-  <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    html, body {
-      width: 100%;
-      height: 100%;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
-      background-color: #ffffff;
-    }
-
+      <style>
     .cover-page {
+      box-sizing: border-box;
+      width: 100%;
+      height: 100vh;
+      padding: 10vh 10%;
+      background-color: #102a43;
+      color: #f6f8fc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
+      page-break-after: always;
+    }
+    .cover-content {
       display: flex;
-      align-items: center;
-      justify-content: center;
+      flex-direction: column;
       width: 100%;
       height: 100%;
-      padding: 60px 40px;
-      background-color: #102a43;
+      text-align: left;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
     }
-
-    .cover-content {
-      text-align: center;
-      color: #f6f8fc;
-      max-width: 800px;
-    }
-
-    .cover-title {
-      font-size: 46px;
-      font-weight: 700;
-      margin-bottom: 18px;
-      letter-spacing: 0.5px;
-      line-height: 1.25;
-    }
-
-    .cover-subtitle {
-      font-size: 21px;
-      font-weight: 400;
-      letter-spacing: 0.3px;
-      margin-bottom: 8px;
-      opacity: 0.85;
-    }
-
     .cover-divider {
-      width: 100px;
-      height: 2px;
+      width: 14%;
+      height: 0.45vh;
       background-color: rgba(255, 255, 255, 0.5);
-      margin: 30px auto;
+      margin-bottom: auto;
     }
-
+    .cover-title {
+      font-size: clamp(32px, 7.8vw, 64px);
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      line-height: 1.23;
+      text-wrap: balance;
+    }
+    .cover-subtitle {
+      margin-top: 1em;
+      font-size: clamp(18px, 3.5vw, 26px);
+      text-wrap: balance;
+      opacity: 0.86;
+    }
     .cover-metadata {
-      margin-top: 50px;
-      font-size: 16px;
-      color: rgba(255,255,255,0.9);
+      margin-top: auto;
+      padding-top: 12vh;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6em 1.8em;
+      font-size: clamp(14px, 2.1vw, 17px);
+      font-variant-numeric: lining-nums tabular-nums;
     }
-
-    .cover-meta-item {
-      margin: 10px 0;
-    }
-
-    .cover-meta-label {
-      display: inline-block;
+    .cover-author {
+      width: 100%;
+      font-size: 1.45em;
       font-weight: 600;
-      margin-right: 10px;
-      min-width: 80px;
+      margin-bottom: 0.25em;
     }
-
-    @media print {
-      html, body {
-        width: 100%;
-        height: 100%;
-        margin: 0;
-        padding: 0;
-      }
-      .cover-page {
-        page-break-after: always;
-      }
+    .cover-meta-label {
+      font-size: 0.8em;
+      font-weight: 400;
+      margin-right: 0.6em;
+      opacity: 0.76;
     }
-
   </style>
-</head>
-<body>
-  <div class="cover-page">
     <div class="cover-content">
+      <div class="cover-divider"></div>
       <div class="cover-title">Golden Test Book</div>
       <div class="cover-subtitle">A Subtitle for Testing</div>
-      <div class="cover-divider"></div>
       <div class="cover-metadata">
-        <div class="cover-meta-item">
+        <div class="cover-meta-item cover-author">
           <span class="cover-meta-label">作者</span>
           <span>Test Author</span>
         </div>
@@ -835,9 +838,6 @@ body {
         </div>
       </div>
     </div>
-  </div>
-</body>
-</html>
 
   </div>
   

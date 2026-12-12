@@ -127,7 +127,7 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 自定义（见[配置参考](../reference/configuration.md)）。新的 `output.tagged_pdf`
 选项默认 `true`（生成可访问的带标签 PDF）；设为 `false` 可显著减小文件体积。
 
-使用内置 `technical` 主题时，Chromium PDF 默认采用随程序分发的印刷字体。
+使用内置 `technical` 或 `elegant` 主题时，Chromium PDF 默认采用随程序分发的印刷字体。
 章名和正文的西文用 Source Serif 4，简体中文用 Noto Serif SC。
 章号、目录页码和表格使用 Noto Sans SC 与 Source Sans 3，代码里的西文字符保留等宽。
 构建时无需在线下载字体，PDF 会嵌入用到的字形。内置字体未覆盖的汉字由系统字体补充。

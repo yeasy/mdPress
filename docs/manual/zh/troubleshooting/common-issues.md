@@ -17,7 +17,7 @@ mdpress build --format pdf
 
 ## PDF 中的汉字、日文或韩文显示为方框
 
-检查**生成 PDF 的机器**上有哪些字体。即使自己的电脑能显示这些字，构建容器里也可能缺少相应的字体。使用默认的 `technical` 主题时，Chromium 生成的 PDF 会嵌入含简体中文的印刷字体。自行指定的字体或样式表会影响最终排版。[PDF 字体与排版](../guide/output-formats.md)
+检查**生成 PDF 的机器**上有哪些字体。即使自己的电脑能显示这些字，构建容器里也可能缺少相应的字体。使用内置 `technical` 或 `elegant` 主题时，Chromium 生成的 PDF 会嵌入含简体中文的印刷字体。自行指定的字体或样式表会影响最终排版。[PDF 字体与排版](../guide/output-formats.md)
 
 如果使用自定义字体，在构建机器上安装包含缺失字符的字体，然后在 `book.yaml` 中填写字族名称。例如，已安装 Noto Sans CJK SC 时，可在 `style` 下写 `font_family: "Noto Sans CJK SC, sans-serif"`。重新生成 PDF，再检查原来显示方框的位置。
 

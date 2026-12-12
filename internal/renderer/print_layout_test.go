@@ -162,3 +162,27 @@ func TestPrintDiagramsFitOnePage(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintBodyLeading(t *testing.T) {
+	thm := newTestTheme(t)
+	thm.LineHeight = 1.45
+	r, err := NewHTMLRenderer(newTestConfig(), thm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{{Content: "<p>Body</p><ul><li>List</li></ul>"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, "--line-height: 1.45;") {
+		t.Fatal("the selected line height must reach the PDF")
+	}
+	for _, selector := range []string{".chapter-content", "ul, ol", "p"} {
+		rules := regexp.MustCompile("(?m)^ +"+regexp.QuoteMeta(selector)+" \\{[^}]+\\}").FindAllString(html, -1)
+		for _, rule := range rules {
+			if strings.Contains(rule, "line-height:") {
+				t.Errorf("%s must inherit the author's line height from body: %s", selector, rule)
+			}
+		}
+	}
+}
