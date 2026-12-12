@@ -27,15 +27,28 @@ func TestReaderLinksRoundTrip(t *testing.T) {
 	defer srv.Close()
 	ctx := newBrowser(t)
 	var preview, title, source string
-	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/guide.html"),
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(780, 493),
+		chromedp.Navigate(srv.URL+"/guide.html"),
 		chromedp.WaitReady(chromedp.CSS(".reader-preview-toggle")),
 		evalInto(`(document.querySelector('.reader-preview-toggle').click(),true)`, new(bool)),
 		chromedp.WaitVisible(chromedp.CSS(".reader-preview-example")),
 		evalInto(`document.querySelector('.reader-preview-popover').innerText`, &preview),
 		evalInto(`document.querySelector('.reader-preview-open').firstChild.data`, &title),
-		chromedp.Click(chromedp.CSS(".reader-preview-open")), chromedp.WaitVisible(chromedp.CSS("#note")),
+		chromedp.Click(chromedp.CSS(".reader-preview-open")),
+		chromedp.WaitVisible(chromedp.CSS("#note")),
+		// The heading is visible before smooth scrolling finishes. Wait for
+		// its scroll margin or the end of the page before aiming the click.
+		chromedp.Poll[chromedp.Void](`(() => {
+			const note = document.getElementById('note');
+			const margin = parseFloat(getComputedStyle(note).scrollMarginTop);
+			return Math.abs(note.getBoundingClientRect().top - margin) <= 1 ||
+				scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+		})()`),
 		chromedp.Click(chromedp.CSS(".reader-backlinks summary")),
-		chromedp.Click(chromedp.CSS(".reader-backlinks a")), chromedp.WaitVisible(chromedp.CSS("#migration")),
+		chromedp.WaitVisible(chromedp.CSS(".reader-backlinks details[open] a")),
+		chromedp.Click(chromedp.CSS(".reader-backlinks a")),
+		chromedp.WaitVisible(chromedp.CSS("#migration")),
 		evalInto(`location.hash`, &source)); err != nil {
 		t.Fatal(err)
 	}
