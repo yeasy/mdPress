@@ -71,6 +71,7 @@ struct KnowledgeHomeView: View {
                             progress: controller.progress)
     }
     @State private var navigation = KnowledgeHomeNavigation()
+    @State private var graphViewports = KnowledgeGraphViewportHistory()
     @State private var topicFilter = ""
     @State private var recentFilter = ""
 
@@ -90,11 +91,13 @@ struct KnowledgeHomeView: View {
                     snapshot: controller.snapshot,
                     layer: Binding(get: { layer }, set: { navigation.open(.graph($0)) }),
                     searchFilter: "",
+                    viewports: graphViewports,
                     openConcept: { slug in
                         navigation.open(.concept(slug))
                     },
                     openCitation: openCitation
                 )
+                .id(layer)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -849,12 +852,25 @@ struct KnowledgeGraphView: View {
     let snapshot: KnowledgeSnapshot
     @Binding var layer: KnowledgeMapProjection.Layer
     let searchFilter: String
+    let viewports: KnowledgeGraphViewportHistory
     let openConcept: (String) -> Void
     let openCitation: (KnowledgeCitation) -> Void
 
     @State private var selectedNodeID: String?
     @State private var hoveredNodeID: String?
-    @State private var zoom: CGFloat = 1.0
+    @State private var zoom: CGFloat
+
+    init(snapshot: KnowledgeSnapshot, layer: Binding<KnowledgeMapProjection.Layer>, searchFilter: String,
+         viewports: KnowledgeGraphViewportHistory, openConcept: @escaping (String) -> Void,
+         openCitation: @escaping (KnowledgeCitation) -> Void) {
+        self.snapshot = snapshot
+        self._layer = layer
+        self.searchFilter = searchFilter
+        self.viewports = viewports
+        self.openConcept = openConcept
+        self.openCitation = openCitation
+        self._zoom = State(initialValue: viewports[layer.wrappedValue.viewportKey]?.zoom ?? 1)
+    }
 
     private var projection: BookKnowledgeMap {
         KnowledgeMapProjection.project(snapshot, layer: layer)
@@ -908,8 +924,14 @@ struct KnowledgeGraphView: View {
             VStack(spacing: 0) {
                 toolbarBar(map: map)
                 Divider()
-                ScrollView([.horizontal, .vertical]) {
-                    ZStack(alignment: .topLeading) {
+                let key = layer.viewportKey
+                let canvas = CGSize(width: max(680, layout.size.width * zoom),
+                                    height: max(460, layout.size.height * zoom))
+                KnowledgeGraphViewport(
+                    canvas: canvas, zoom: zoom,
+                    startingCenter: viewports[key]?.center ?? layer.focusNodeID.flatMap { layout.positions[$0] },
+                    onPosition: { viewports.remember($0, for: key) },
+                    content: ZStack(alignment: .topLeading) {
                         edgesCanvas(
                             map: map,
                             layout: layout,
@@ -941,23 +963,14 @@ struct KnowledgeGraphView: View {
                             }
                         }
                     }
-                    .frame(
-                        width: max(680, layout.size.width * zoom),
-                        height: max(460, layout.size.height * zoom),
-                        alignment: .topLeading
-                    )
-                }
+                    .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if let activeNodeID, let node = map.concepts.first(where: { $0.id == activeNodeID }) {
                     Divider()
                     inspectorBar(for: node)
                 }
-            }
-            .onChange(of: layer) { _ in
-                selectedNodeID = nil
-                hoveredNodeID = nil
-                zoom = 1.0
             }
         }
     }
