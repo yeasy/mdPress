@@ -115,7 +115,7 @@ func TestDesktopReaderLanguageKeepsBookLanguage(t *testing.T) {
 								t.Errorf("%s is missing %q", file, want)
 							}
 						}
-						got := strings.Contains(string(page), `id="search-overlay" lang="`+tt.readerLanguage+`"`)
+						got := strings.Contains(string(page), `class="search-inline" lang="`+tt.readerLanguage+`"`)
 						if got != (len(mode.flags) > 0) {
 							t.Errorf("%s reader controls language tag present = %v", file, got)
 						}

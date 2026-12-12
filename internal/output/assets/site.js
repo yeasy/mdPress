@@ -106,11 +106,10 @@
   var sidebar = document.querySelector('.sidebar');
   var body = document.body;
   var mainContent = document.querySelector('.content');
-  var routeProgress = document.getElementById('route-progress');
+  var routeProgress = document.querySelector('.route-progress');
   var sidebarToggle = document.querySelector('.sidebar-toggle');
   var prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var navUpdateFrame = null;
-  var scrollSaveFrame = null;
   var lastActiveLink = null;
   var pageCache = new Map();
   var pageRequests = new Map();
@@ -158,8 +157,10 @@
   function siteStorageKey(name) {
     return siteRoot ? name + ':' + siteRoot.pathname : name;
   }
-  var internalNavStateKey = siteStorageKey('mdpress-site-nav');
+  var managesHistory = !localPreview && !readingPreview && !readingShare;
   var scrollStoreKey = siteStorageKey('mdpress-site-scroll');
+  var positions = [];
+  var visit = history.state?.mdpressVisit;
 
   /* Search results and the index URL come from data files, so only page-like
      URLs are let through: never javascript:, data: or the like. */
@@ -197,12 +198,8 @@
     }
   })();
 
-  try {
-    window.sessionStorage.removeItem(internalNavStateKey);
-  } catch (e) {}
-
   function getInternalPageURL(href) {
-    if (!href || localPreview || readingPreview || readingShare) return null;
+    if (!managesHistory || !href) return null;
     try {
       var url = new URL(href, window.location.href);
       if (url.origin !== window.location.origin) return null;
@@ -220,17 +217,6 @@
     if (!pageURL) return;
     var targetURL = new URL(pageURL, window.location.href);
     fetchPagePayload(targetURL).catch(function() {});
-  }
-
-  function rememberInternalNavigation(href) {
-    var pageURL = getInternalPageURL(href);
-    if (!pageURL) return;
-    try {
-      window.sessionStorage.setItem(internalNavStateKey, JSON.stringify({
-        ts: Date.now(),
-        href: pageURL
-      }));
-    } catch (e) {}
   }
 
   function getFileFromPathname(pathname) {
@@ -278,31 +264,56 @@
     }, 220);
   }
 
-  function readScrollStore() {
+  // History can visit the same URL twice, at different positions. Keep a
+  // slot per visit, and only touch storage when the document itself leaves.
+  if (managesHistory) {
+    history.scrollRestoration = 'manual';
     try {
-      return JSON.parse(window.sessionStorage.getItem(scrollStoreKey) || '{}');
-    } catch (e) {
-      return {};
-    }
-  }
-
-  function writeScrollStore(store) {
-    try {
-      window.sessionStorage.setItem(scrollStoreKey, JSON.stringify(store));
+      var saved = JSON.parse(sessionStorage.getItem(scrollStoreKey));
+      if (Array.isArray(saved)) positions = saved;
     } catch (e) {}
+    if (visit == null) {
+      visit = positions.length;
+      history.replaceState({mdpressVisit: visit}, '');
+    }
+    window.addEventListener('pagehide', function() {
+      positions[visit] = window.scrollY;
+      try { sessionStorage.setItem(scrollStoreKey, JSON.stringify(positions)); } catch (e) {}
+    });
+    window.addEventListener('pageshow', function(event) {
+      if (!event.persisted && hasSavedScroll()) {
+        window.scrollTo({top: positions[visit], behavior: 'instant'});
+      }
+    });
   }
 
-  function saveScrollPosition(pathname) {
-    if (readingShare || !pathname) return;
-    var store = readScrollStore();
-    store[pathname] = window.scrollY || window.pageYOffset || 0;
-    writeScrollStore(store);
+  function pushVisit(href) {
+    if (!managesHistory) {
+      history.pushState(null, '', href);
+      return;
+    }
+    positions[visit] = window.scrollY;
+    // Pushing a new link after Back discards the browser's forward entries.
+    positions.length = visit + 1;
+    history.pushState({mdpressVisit: ++visit}, '', href);
   }
+  window.__mdpressPushHash = function(hash) {
+    cancelNavigation();
+    if (location.hash !== hash) pushVisit(hash);
+  };
+  function hasSavedScroll() {
+    return managesHistory && history.state?.mdpressVisit === visit && typeof positions[visit] === 'number';
+  }
+  window.__mdpressHasSavedScroll = hasSavedScroll;
 
-  function getSavedScrollPosition(pathname) {
-    if (readingShare || !pathname) return null;
-    var store = readScrollStore();
-    return typeof store[pathname] === 'number' ? store[pathname] : null;
+  function restoreVisit(hash) {
+    if (hasSavedScroll()) {
+      window.scrollTo({top: positions[visit], behavior: 'instant'});
+    } else if (hash) {
+      scrollToHashTarget(hash);
+    } else {
+      scrollToTopImmediate();
+    }
   }
 
   function expandGroupChain(group) {
@@ -355,25 +366,22 @@
   function hashTarget(hash) {
     var id = hash.slice(1);
     try { id = decodeURIComponent(id); } catch (e) {}
-    return document.getElementById(id);
+    return document.getElementById(id) ||
+      Array.from(document.getElementsByName(id)).find(el => el.tagName === 'A');
   }
 
-  function scrollToHashTarget(hash, shouldPushHistory) {
-    if (!hash) {
-      window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
-      return;
-    }
-
+  function scrollToHashTarget(hash) {
     var target = hashTarget(hash);
-    if (!target) return;
-
-    target.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block: 'start'
-    });
-    if (shouldPushHistory) {
-      window.history.pushState(null, '', hash);
+    if (target) {
+      target.scrollIntoView({behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start'});
+    } else if (!/^#mdpress-(mark|reread)-/.test(hash)) {
+      scrollToTopImmediate();
     }
+  }
+
+  function visitSection(href) {
+    pushVisit(href);
+    document.dispatchEvent(new Event('mdpress-section-change'));
   }
 
   function keepActiveLinkVisible(link) {
@@ -401,7 +409,7 @@
     cancelNavigation();
     if (usesSidebarDrawer()) toggleSidebar(false);
     if (location.hash) {
-      history.pushState({ path: location.pathname }, '', location.pathname + location.search);
+      visitSection(location.pathname + location.search);
     }
     scrollToTopImmediate();
   }
@@ -426,7 +434,6 @@
         } else {
           expandGroupChain(group);
         }
-        rememberInternalNavigation(chapterLink.href);
         if (chapterLink.getAttribute('data-file') === currentFile) {
           e.preventDefault();
           goToChapterStart();
@@ -519,14 +526,14 @@
   }
 
   // --- Right-side page TOC ---
-  var pageToc = document.getElementById('page-toc');
-  var pageTocNav = document.getElementById('page-toc-nav');
+  var pageToc = document.querySelector('.main-body > .page-toc');
+  var pageTocNav = pageToc?.querySelector('.page-toc-nav');
   var mainBody = document.querySelector('.main-body');
   // The compact header exposes the full path and the same outline as the
   // wide rail. Let CSS decide based on remaining width, including a resized
   // or collapsed sidebar, rather than duplicating its breakpoint here.
   var chapterLocation = document.querySelector('.chapter-location');
-  var chapterMenu = document.getElementById('chapter-menu');
+  var chapterMenu = document.querySelector('.chapter-menu');
   function closeChapterMenu() {
     if (chapterLocation) chapterLocation.setAttribute('aria-expanded', 'false');
   }
@@ -606,8 +613,8 @@
           target.setAttribute('tabindex', '-1');
           target.focus({ preventScroll: true });
         }
+        visitSection('#' + link.getAttribute('data-toc-target'));
         target.scrollIntoView({ behavior: readingPreview || prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
-        window.history.pushState(null, '', '#' + link.getAttribute('data-toc-target'));
       }
     });
   }
@@ -782,7 +789,7 @@
 
   function getClientNavigation(anchor) {
     // A disk preview can follow ordinary links, but cannot fetch chapter HTML.
-    if (!anchor || !anchor.href || localPreview || readingPreview || readingShare) return null;
+    if (!managesHistory || !anchor || !anchor.href) return null;
     try {
       var url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return null;
@@ -878,7 +885,7 @@
   // Preview cards reuse the same chapter cache as navigation.
   window.__mdpressPreviewPage = fetchPagePayload;
 
-  function finalizeNavigation(targetURL, options) {
+  function finalizeNavigation(targetURL) {
     currentFile = getFileFromPathname(targetURL.pathname);
     navFile = mainContent.querySelector('[data-reader-chapter]')?.dataset.readerChapter || currentFile;
     refreshPageContext();
@@ -893,17 +900,7 @@
     }
 
     document.dispatchEvent(new Event('reader-page-change'));
-    if (options.hash) {
-      scrollToHashTarget(options.hash, false);
-    } else if (options.restoreScroll === true) {
-      var savedScroll = getSavedScrollPosition(targetURL.pathname);
-      window.scrollTo({
-        top: savedScroll || 0,
-        behavior: 'instant'
-      });
-    } else if (options.scrollToTop !== false) {
-      scrollToTopImmediate();
-    }
+    restoreVisit(targetURL.hash);
 
     if (typeof window.__saveRecentPage === 'function') {
       window.__saveRecentPage();
@@ -941,8 +938,7 @@
     endRouteProgress();
   }
 
-  function navigateClientSide(target, options) {
-    options = options || {};
+  function navigateClientSide(target, fromHistory = false) {
     if (!mainContent) {
       window.location.href = target.url.toString();
       return Promise.resolve();
@@ -958,14 +954,11 @@
         if (navigation.signal.aborted) return;
         // On popstate the browser already changed location. Never push a
         // duplicate entry or save the outgoing scroll under the incoming URL.
-        if (options.updateHistory === 'push') {
-          saveScrollPosition(window.location.pathname);
-          window.history.pushState({ path: target.url.pathname }, '', target.url.href);
-        }
+        if (fromHistory) visit = history.state.mdpressVisit;
+        else pushVisit(target.url.href);
         // Resolve relative image and breadcrumb URLs against the new page.
         replacePageContent(payload);
-        options.hash = target.hash;
-        finalizeNavigation(target.url, options);
+        finalizeNavigation(target.url);
       })
       .catch(function(err) {
         if (navigation.signal.aborted) return;
@@ -982,7 +975,6 @@
   }
 
   refreshPageContext();
-  window.history.replaceState({ path: window.location.pathname }, '', window.location.pathname + window.location.search + window.location.hash);
   syncSidebarForCurrentFile();
   setupHeadingObserver();
   buildPageTOC();
@@ -1055,7 +1047,7 @@
   };
 
   // Language links open a different edition with its own navigation and search index.
-  var chapterLinks = '.sidebar-nav a, .page-nav a, .content a:not(.mdpress-lang-switcher a)';
+  var chapterLinks = '.sidebar-home-link, .sidebar-nav a, .page-nav a, .content a:not(.mdpress-lang-switcher a)';
 
   document.addEventListener('mouseover', function(e) {
     var link = e.target.closest(chapterLinks);
@@ -1085,64 +1077,49 @@
     if (link.target && link.target !== '_self') return;
     if (link.hasAttribute('download')) return;
 
-    var target = getClientNavigation(link);
-    if (!target) return;
-
-    rememberInternalNavigation(link.href);
-
-    if (target.file === currentFile) {
-      if (target.hash) {
-        cancelNavigation();
-        var samePageTarget = hashTarget(target.hash);
-        if (samePageTarget) {
-          e.preventDefault();
-          if (usesSidebarDrawer()) toggleSidebar(false);
-          expandGroupChain(link.closest('.nav-group'));
-          scrollToHashTarget(target.hash, true);
-          scheduleNavigationUpdate();
-        }
-      } else if (target.url.pathname === window.location.pathname) {
-        e.preventDefault();
-        goToChapterStart();
-      }
-      return;
-    }
-
-    e.preventDefault();
-    expandGroupChain(link.closest('.nav-group'));
-    navigateClientSide(target, {
-      updateHistory: 'push',
-      scrollToTop: !target.hash
-    });
+    if (followChapter(link)) e.preventDefault();
   });
+
+  function followChapter(link) {
+    var target = getClientNavigation(link);
+    if (!target) return false;
+    if (target.file === currentFile && target.hash && !hashTarget(target.hash)) return false;
+    expandGroupChain(link.closest?.('.nav-group'));
+    if (target.file !== currentFile) {
+      navigateClientSide(target);
+    } else if (target.hash) {
+      cancelNavigation();
+      if (usesSidebarDrawer()) toggleSidebar(false);
+      visitSection(target.hash);
+      scrollToHashTarget(target.hash);
+      scheduleNavigationUpdate();
+    } else {
+      goToChapterStart();
+    }
+    return true;
+  }
+
+  window.__mdpressNavigate = function(href) {
+    return followChapter({href: href});
+  };
 
   window.addEventListener('popstate', function() {
-    var target = getClientNavigation({ href: window.location.href });
+    var target = getClientNavigation({href: location.href});
     if (!target) return;
+    // The URL has changed, but the outgoing chapter is still on screen.
+    positions[visit] = window.scrollY;
+    if (history.state?.mdpressVisit == null) {
+      history.replaceState({mdpressVisit: positions.length}, '');
+    }
     if (target.file === currentFile) {
       cancelNavigation();
-      if (target.hash) {
-        scrollToHashTarget(target.hash, false);
-      } else {
-        scrollToTopImmediate();
-      }
+      visit = history.state.mdpressVisit;
+      restoreVisit(target.hash);
       scheduleNavigationUpdate();
-      return;
+    } else {
+      navigateClientSide(target, true);
     }
-    navigateClientSide(target, {
-      updateHistory: null,
-      scrollToTop: !target.hash,
-      restoreScroll: !target.hash
-    });
   });
-
-  window.addEventListener('scroll', function() {
-    if (scrollSaveFrame !== null) return;
-    scrollSaveFrame = window.requestAnimationFrame(function() {
-      if (currentFile === getFileFromPathname(window.location.pathname)) saveScrollPosition(window.location.pathname);
-      scrollSaveFrame = null;
-    });
-  }, { passive: true });
 
   // Panel controls, text selection and input methods own their keystrokes.
   function readerOwnsKey(e) {
@@ -1183,7 +1160,7 @@
   var themeSwitch = document.querySelector('.header-right .theme-toggle');
   if (sidebar && themeSwitch && !readingPreview) {
     var compactHeader = window.matchMedia('(max-width: 480px)');
-    var headerSearch = document.getElementById('header-search-btn');
+    var headerSearch = document.querySelector('.header-search-btn');
     function placeThemeSwitch() {
       if (compactHeader.matches) sidebar.querySelector('.sidebar-nav').before(themeSwitch);
       else headerSearch.after(themeSwitch);
@@ -1288,7 +1265,7 @@
 
   // Sidebar resize by dragging
   (function() {
-    var handle = document.getElementById('sidebar-resize-handle');
+    var handle = sidebar?.querySelector('.sidebar-resize-handle');
     var mainEl = document.querySelector('.main');
     if (readingPreview || !handle || !sidebar || !mainEl) return;
     var sidebarWidthKey = siteStorageKey('mdpress-sidebar-width');
@@ -1339,10 +1316,10 @@
 
   /* ===== Full-Text Search ===== */
   (function() {
-    var overlay = document.getElementById('search-overlay');
-    var modalInput = document.getElementById('search-input');
-    var resultsBox = document.getElementById('search-results');
-    var searchStatus = document.getElementById('search-status');
+    var overlay = document.querySelector('dialog.search-inline');
+    var modalInput = overlay.querySelector('.search-input');
+    var resultsBox = overlay.querySelector('.search-results');
+    var searchStatus = overlay.querySelector('.search-status');
     var recentPagesKey = siteStorageKey('mdpress-recent-pages');
     var searchJumpKey = siteStorageKey('mdpress-search-jump');
     var searchIndexRequest = null;
@@ -1522,7 +1499,7 @@
     }
 
     // Header search button opens modal
-    var headerSearchBtn = document.getElementById('header-search-btn');
+    var headerSearchBtn = document.querySelector('.header-search-btn');
     if (headerSearchBtn) {
       headerSearchBtn.addEventListener('click', function() {
         openSearch('');
@@ -1790,27 +1767,16 @@
     // Click result → navigate via SPA
     resultsBox.addEventListener('click', function(e) {
       var link = e.target.closest('.search-result');
-      if (!link || readingShare) return;
+      if (!link || readingShare || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       closeSearch();
       if (headerSearchBtn) headerSearchBtn.focus({ preventScroll: true });
       var href = link.getAttribute('href');
-      if (!readingShare) {
-        try {
-          sessionStorage.setItem(searchJumpKey, JSON.stringify(modalInput.value.trim()));
-        } catch (e) {}
-      }
-      // Use SPA navigation if available
-      if (typeof navigateClientSide === 'function') {
-        var target = getClientNavigation({ href: href });
-        if (target) {
-          navigateClientSide(target, { updateHistory: 'push', scrollToTop: !target.hash });
-        } else {
-          window.location.href = href;
-        }
-      } else {
-        window.location.href = href;
-      }
+      try {
+        sessionStorage.setItem(searchJumpKey, JSON.stringify(modalInput.value.trim()));
+      } catch (e) {}
+      if (!followChapter(link)) location.href = href;
+      else if (new URL(link.href).pathname === location.pathname) showSearchJumpNotice();
     });
 
   })();

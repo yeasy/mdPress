@@ -65,6 +65,10 @@ type standaloneSidebarChapter struct {
 	Children []standaloneSidebarChapter
 }
 
+// Keep the reader's fixed controls addressable even when a chapter or
+// heading has the same slug. Template expressions such as {{.ID}} are dynamic.
+var standaloneControlIDs = regexp.MustCompile(`\sid="([a-z0-9_-]+)"`).FindAllStringSubmatch(standaloneDocumentTemplate, -1)
+
 // NewStandaloneHTMLRenderer creates a single-page HTML renderer.
 func NewStandaloneHTMLRenderer(cfg *config.BookConfig, thm *theme.Theme) (*StandaloneHTMLRenderer, error) {
 	tmpl, err := newStandaloneTemplate(utils.ResolveCDNPlaceholders)
@@ -90,21 +94,24 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// reader clicked rather than the first chapter that happens to use that
 	// name.
 	namespacer := newAnchorNamespacer()
+	for _, match := range standaloneControlIDs {
+		namespacer.Reserve(match[1])
+	}
+	navChapters := make([]ChapterHTML, len(parts.ChaptersHTML))
+	copy(navChapters, parts.ChaptersHTML)
 	for i, ch := range parts.ChaptersHTML {
 		id := ch.ID
 		if id == "" {
 			id = fmt.Sprintf("chapter-%d", i+1)
 		}
-		namespacer.Reserve(id)
+		navChapters[i].ID = namespacer.ReserveChapter(id, ch.TitleAnchor)
 	}
-	navChapters := make([]ChapterHTML, len(parts.ChaptersHTML))
-	copy(navChapters, parts.ChaptersHTML)
-	for i := range navChapters {
-		chID := navChapters[i].ID
+	for i, ch := range parts.ChaptersHTML {
+		chID := ch.ID
 		if chID == "" {
 			chID = fmt.Sprintf("chapter-%d", i+1)
 		}
-		content, mapping := namespacer.Rewrite(chID, navChapters[i].Content)
+		content, mapping := namespacer.Rewrite(chID, ch.Content)
 		navChapters[i].Content = content
 		navChapters[i].Headings = remapHeadings(navChapters[i].Headings, mapping)
 	}

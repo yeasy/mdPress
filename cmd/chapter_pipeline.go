@@ -264,6 +264,10 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	issues := make([]projectIssue, 0)
 	chapterHeadingRecords := make([]chapterHeadingRecord, 0, len(p.Config.Chapters))
 	seenChapterIDs := make(map[string]int, len(p.Config.Chapters))
+	// The appendix is added after parsing. Reserve its ID before naming authored chapters.
+	if p.Glossary != nil && len(p.Glossary.Terms) > 0 {
+		seenChapterIDs[glossaryChapterID] = 1
+	}
 
 	flatChapters := flattenChaptersWithDepth(p.Config.Chapters)
 	p.readerEditRanges = options.ReaderEditRanges
@@ -457,11 +461,16 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			SourceChapter: chapterID,
 			SourceFile:    filepath.ToSlash(chDef.File),
 		})
+		var titleAnchor string
 		bodyHeadings := headings
 		if len(bodyHeadings) > 0 {
 			first := bodyHeadings[0]
-			if first.Level == 1 || (bodyHTML != htmlContent &&
-				!strings.Contains(bodyHTML, ` id="`+utils.EscapeAttr(first.ID)+`"`)) {
+			// Links still name the removed source heading even if another
+			// chapter already claimed that ID for its title.
+			if first.ID != "" && bodyHTML != htmlContent && !linkrewrite.HasAnchor(bodyHTML, first.ID) {
+				titleAnchor = first.ID
+			}
+			if first.Level == 1 || titleAnchor != "" {
 				bodyHeadings = bodyHeadings[1:]
 			}
 		}
@@ -486,12 +495,13 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		}
 		headingTree := buildHeadingTree(headings, rootHeadingID)
 		chaptersHTML = append(chaptersHTML, renderer.ChapterHTML{
-			Title:    chDef.Title,
-			ID:       chapterID,
-			Content:  bodyHTML,
-			Depth:    flatChapter.Depth,
-			Headings: toRendererNavHeadings(headingTree),
-			Section:  chDef.Section,
+			Title:       chDef.Title,
+			ID:          chapterID,
+			TitleAnchor: titleAnchor,
+			Content:     bodyHTML,
+			Depth:       flatChapter.Depth,
+			Headings:    toRendererNavHeadings(headingTree),
+			Section:     chDef.Section,
 		})
 		chapterFiles = append(chapterFiles, linkrewrite.NormalizePath(chDef.File))
 		chapterMarkdown = append(chapterMarkdown, parsed.expandedContent)

@@ -140,9 +140,6 @@ func TestSiteGeneratorInteractiveSidebar(t *testing.T) {
 	if !strings.Contains(html, "route-progress") {
 		t.Error("generated site page should include a route progress indicator")
 	}
-	if !strings.Contains(html, "saveScrollPosition(window.location.pathname)") {
-		t.Error("generated site page should persist scroll position during client-side navigation")
-	}
 	if !strings.Contains(html, "warmPageCache(link.href)") {
 		t.Error("generated site page should warm the page cache for likely next navigations")
 	}

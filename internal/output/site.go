@@ -30,11 +30,12 @@ const maxSearchTextLength = 50000
 
 // SiteChapter stores rendered chapter data for site output.
 type SiteChapter struct {
-	Title    string
-	ID       string
-	Filename string // Output HTML filename, for example "ch01.html".
-	Content  string // Rendered HTML content.
-	Markdown string // Source markdown after variable expansion.
+	Title       string
+	TitleAnchor string // Original heading ID when the template supplies the title.
+	ID          string
+	Filename    string // Output HTML filename, for example "ch01.html".
+	Content     string // Rendered HTML content.
+	Markdown    string // Source markdown after variable expansion.
 	// SourcePath is the chapter's markdown source path relative to the book
 	// root (e.g. "chapter01/section1.md"), used to build "edit this page"
 	// links. When empty, the path is derived from Filename as a best effort.
@@ -376,7 +377,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			canonical = g.canonicalURL("")
 		}
 		sidebarHTML := g.buildSidebar(g.Chapters, page.Filename)
-		startsWithTitle := contentStartsWithTitle(pageContent, page.Title)
+		startsWithTitle := page.TitleAnchor == "" && contentStartsWithTitle(pageContent, page.Title)
 		if g.ReadingPreview {
 			pageContent = withReaderProperties(pageContent, readerPropertiesHTML(page.Markdown, ui.Properties), startsWithTitle)
 		}
@@ -392,6 +393,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
+			TitleAnchor:      page.TitleAnchor,
 			ReaderSource:     readerSourcePath(page.SourcePath),
 			Description:      extractDescription(extracted[i]),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
@@ -457,7 +459,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			nextLink = flatPages[1].Filename
 			nextTitle = flatPages[1].Title
 		}
-		firstStartsWithTitle := contentStartsWithTitle(firstContent, firstPage.Title)
+		firstStartsWithTitle := firstPage.TitleAnchor == "" && contentStartsWithTitle(firstContent, firstPage.Title)
 		firstDescription := firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent)))
 		if g.ReadingPreview {
 			firstContent = withReaderProperties(firstContent, readerPropertiesHTML(firstPage.Markdown, ui.Properties), firstStartsWithTitle)
@@ -479,6 +481,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
+			TitleAnchor:      firstPage.TitleAnchor,
 			ReaderSource:     readerSourcePath(firstPage.SourcePath),
 			Description:      firstDescription,
 			Breadcrumbs:      nil,
@@ -673,6 +676,7 @@ type pageData struct {
 	ThemeName        string
 	ThemeDescription string
 	PageTitle        string
+	TitleAnchor      string
 	Description      string // First ~160 chars of plain text for meta description.
 	Breadcrumbs      []breadcrumb
 	Content          string

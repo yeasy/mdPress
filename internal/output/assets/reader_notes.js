@@ -9,6 +9,7 @@
     const t = (en, zh) => reader.t(en, zh);
     let prefix;
     const items = new Map(), drafts = new Map();
+    const sections = new WeakMap();
     const excluded = '.page-meta,.page-nav,.build-meta,nav,aside,pre,form,[aria-hidden="true"]';
     const interactive = 'a,button,input,select,textarea,summary,[contenteditable="true"]';
     const widgets = 'script,style,svg,math,.katex,button:not(.reader-preview-toggle),input,select,textarea,[contenteditable="true"]';
@@ -75,8 +76,8 @@
       return Array.from(items.values()).filter(i => i.type === 'mark').sort((a,b) =>
         a.order - b.order || a.chapter.localeCompare(b.chapter) || a.paragraph - b.paragraph || a.start - b.start);
     }
-    // Prefer the recorded position. A shifted paragraph can be recovered from a
-    // unique quote, but an ambiguous match is never presented as the original.
+    // An inserted paragraph can move an identical quote from a different
+    // section into the saved position. Prefer the section, then a unique quote.
     function offsetIn(p, i) {
       const text = p.textContent;
       if (text.slice(i.start, i.start + i.quote.length) === i.quote) return i.start;
@@ -85,9 +86,11 @@
     }
     function locate(i) {
       if (i.chapter !== reader.chapterId) return null;
+      const section = safeURL(i.sectionUrl)?.hash;
       let p = paragraphs[i.paragraph];
-      if (!p || offsetIn(p, i) < 0) {
-        const matches = paragraphs.filter(n => n.textContent.includes(i.quote));
+      if (!p || (section && sections.get(p) !== section) || offsetIn(p, i) < 0) {
+        let matches = paragraphs.filter(n => n.textContent.includes(i.quote));
+        if (section && matches.length > 1) matches = matches.filter(n => sections.get(n) === section);
         if (matches.length !== 1) return null;
         p = matches[0];
       }
@@ -277,27 +280,35 @@
       if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
       target.focus({preventScroll:true}); target.scrollIntoView({block:'center', behavior:'instant'});
     }
-    function land(i, reread) {
+    function land(i, reread, focus = true) {
       reading = reread ? i.id : null; bar.hidden = !reread;
       if (reread) {
         const sequence = marks(), index = sequence.findIndex(x => x.id === i.id);
         previous.disabled = index <= 0; next.disabled = index === sequence.length - 1;
         progress.textContent = t('Highlight ', '划线 ') + (index + 1) + ' / ' + sequence.length;
       }
-      requestAnimationFrame(() => focusMark(i));
+      if (!focus) return;
+      const hash = location.hash;
+      requestAnimationFrame(() => {
+        if (location.hash === hash && i.chapter === reader.chapterId) focusMark(i);
+      });
     }
     function jump(i, reread = false) {
       const url = safeURL(i.url); if (!url) return;
       url.hash = (reread ? 'mdpress-reread-' : 'mdpress-mark-') + i.id;
       reader.closePanel(); clear();
-      if (i.chapter !== reader.chapterId) { location.assign(url); return; }
-      if (location.hash !== url.hash) history.pushState(history.state, '', url.hash);
+      if (i.chapter !== reader.chapterId) {
+        if (!window.__mdpressNavigate(url.href)) location.assign(url);
+        return;
+      }
+      window.__mdpressPushHash(url.hash);
       land(i, reread);
     }
     function readHash() {
       const match = /^#mdpress-(reread|mark)-(n-[\w-]+)$/.exec(location.hash);
       const i = match && items.get(match[2]);
-      if (i && i.chapter === reader.chapterId) land(i, match[1] === 'reread');
+      // History owns the reading position. An explicit jump always refocuses the mark.
+      if (i && i.chapter === reader.chapterId) land(i, match[1] === 'reread', !window.__mdpressHasSavedScroll());
       else { reading = null; bar.hidden = true; }
     }
     function exportMarkdown() {
@@ -335,6 +346,10 @@
         for (const i of bookmarks) {
           const card = el('article','reader-note-card');
           const a = el('a','reader-text-action',t('Read chapter','阅读本章')); a.href = i.url;
+          a.addEventListener('click', e => {
+            if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            if (window.__mdpressNavigate(a.href)) { e.preventDefault(); reader.closePanel(); }
+          });
           card.append(el('p','reader-note-meta',t('Chapter bookmark','章节收藏')), el('strong','',i.title), a,
             button(t('Remove bookmark','取消收藏'), () => { persist(i, true, t('Bookmark removed.','已取消本章收藏。')); list(); }, 'reader-text-action'));
           panel.append(card);
@@ -354,8 +369,13 @@
     function refresh(restoreHash = true) {
       loadEdition();
       hide();
-      paragraphs = Array.from(reader.article.querySelectorAll('p')).filter(p => !p.closest(excluded));
-      for (const p of paragraphs) {
+      paragraphs = [];
+      let section = '';
+      for (const p of reader.article.querySelectorAll('p,' + reader.headingSelector)) {
+        if (p.tagName !== 'P') { section = '#' + encodeURIComponent(p.id); continue; }
+        if (p.closest(excluded)) continue;
+        paragraphs.push(p);
+        sections.set(p, section);
         if (!p.hasAttribute('tabindex')) {
           p.dataset.readerParagraph = ''; p.tabIndex = -1;
           p.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight');
@@ -387,6 +407,7 @@
     document.addEventListener('scroll', () => { if (!tools.hidden) schedule(); }, {capture:true, passive:true});
     document.addEventListener('reader-ai-change', aiChanged);
     document.addEventListener('reader-page-change', refresh);
+    document.addEventListener('mdpress-section-change', readHash);
     window.addEventListener('hashchange', readHash);
     window.addEventListener('storage', e => {
       if (e.key === null) items.clear();

@@ -30,14 +30,14 @@
 <body{{if .ReadingShare}} data-reading-share{{end}}{{if .ReadingPreview}} data-reading-preview{{end}}{{if .ReadingFile}} data-reading-file{{end}}>
   <a href="#main-content" class="skip-link"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.SkipToContent}}</a>
 
-  <dialog class="search-inline" id="search-overlay"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.Search}}">
+  <dialog class="search-inline"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.Search}}">
     <div class="search-header">
       <span class="search-icon">&#128269;</span>
-      <input type="text" class="search-input" id="search-input" aria-label="{{.UI.Search}}" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
+      <input type="text" class="search-input" aria-label="{{.UI.Search}}" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
       <button type="button" class="search-esc">{{.UI.SearchClose}}</button>
     </div>
-    <div class="search-status" id="search-status" aria-live="polite"></div>
-    <div class="search-results" id="search-results">
+    <div class="search-status" aria-live="polite"></div>
+    <div class="search-results">
       <div class="search-empty">{{.UI.SearchPlaceholder}}</div>
     </div>
     <div class="search-footer">
@@ -47,10 +47,10 @@
     </div>
   </dialog>
 
-  <div class="route-progress" id="route-progress" aria-hidden="true">
+  <div class="route-progress" aria-hidden="true">
     <div class="route-progress-bar"></div>
   </div>
-{{if not .NativeSidebar}}  <button class="sidebar-toggle"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.NavToggle}}" aria-controls="sidebar-nav" aria-expanded="false">
+{{if not .NativeSidebar}}  <button class="sidebar-toggle"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.NavToggle}}" aria-controls="mdpress:sidebar-nav" aria-expanded="false">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <line x1="3" y1="6" x2="21" y2="6"></line>
       <line x1="3" y1="12" x2="21" y2="12"></line>
@@ -58,8 +58,8 @@
     </svg>
   </button>
 
-  <nav id="sidebar-nav" class="sidebar"{{if .ReadingPreview}} inert{{end}}>
-    <div class="sidebar-resize-handle" id="sidebar-resize-handle"></div>
+  <nav id="mdpress:sidebar-nav" class="sidebar"{{if .ReadingPreview}} inert{{end}}>
+    <div class="sidebar-resize-handle"></div>
     <div class="sidebar-header">
       {{if .LogoHref}}<a class="sidebar-logo-link" href="{{.HomeLink}}"><img class="sidebar-logo" src="{{.LogoHref}}" alt="{{.SiteTitle}}"></a>{{end}}
       <div class="sidebar-title-row">
@@ -81,15 +81,15 @@
 
 {{end}}  <main class="main">
     <header class="page-header">
-      {{if not .ReadingPreview}}<button type="button" class="chapter-location" aria-controls="chapter-menu" aria-expanded="false" title="{{.UI.Breadcrumb}}"><span>{{.PageTitle}}</span></button>{{end}}
-      <div id="chapter-menu">
+      {{if not .ReadingPreview}}<button type="button" class="chapter-location" aria-controls="mdpress:chapter-menu" aria-expanded="false" title="{{.UI.Breadcrumb}}"><span>{{.PageTitle}}</span></button>{{end}}
+      <div class="chapter-menu" id="mdpress:chapter-menu">
         <nav class="page-breadcrumb" aria-label="{{.UI.Breadcrumb}}">
           <a href="{{.HomeLink}}">{{.SiteTitle}}</a>
           {{range .Breadcrumbs}}<span class="bc-sep">›</span><a href="{{.Filename}}">{{.Title}}</a>{{end}}
         </nav>
       </div>
       <div class="header-right">
-        <button class="header-search-btn" id="header-search-btn" type="button" aria-label="{{.UI.Search}}">
+        <button class="header-search-btn" type="button" aria-label="{{.UI.Search}}">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
           <span>{{.UI.SearchPlaceholder}}</span>
           <kbd>{{.UI.SearchKbd}}</kbd>
@@ -106,7 +106,7 @@
         <template id="mdpress-language-switcher"></template>
         <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"{{if and .ReadingPreview .ReaderSource}} data-reader-source="{{.ReaderSource}}"{{end}}></span>
         {{if not (or .ReadingPreview .ReadingShare)}}<span class="reader-bookmark-slot"></span>{{end}}
-        {{if .ShowTitle}}<h1>{{.PageTitle}}</h1>{{end}}
+        {{if .ShowTitle}}<h1{{if and .TitleAnchor (ne .TitleAnchor "main-content")}} id="{{.TitleAnchor}}"{{end}}>{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}
         {{safeHTML .Backlinks}}
 
@@ -126,9 +126,9 @@
           {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text">{{printf .UI.BuiltWith "mdPress"}}</span>{{end}}
         </div>{{end}}
       </div>
-      <aside class="page-toc" id="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
+      <aside class="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
         <div class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.OnThisPage}}</div>
-        <nav class="page-toc-nav" id="page-toc-nav"></nav>
+        <nav class="page-toc-nav"></nav>
       </aside>
     </div>
   </main>

@@ -32,9 +32,9 @@ import (
 // searchProbeJS drives the real search UI for one query and reports what the
 // reader would see.
 const searchProbeJS = `(async function() {
-  var input = document.getElementById('search-input');
-  var status = document.getElementById('search-status');
-  var results = document.getElementById('search-results');
+  var input = document.querySelector('.search-input');
+  var status = document.querySelector('.search-status');
+  var results = document.querySelector('.search-results');
   window.openSearch();
   var before = status.textContent;
   input.value = %s;
@@ -145,7 +145,7 @@ func runSearch(t *testing.T, ctx context.Context, pageURL, query string) searchP
 	var raw string
 	err = chromedp.Do(ctx,
 		chromedp.Navigate(pageURL),
-		chromedp.WaitReady(chromedp.CSS("#search-input")),
+		chromedp.WaitReady(chromedp.CSS(".search-input")),
 		evalInto(js, &raw, func(p *runtime.EvaluateParams) {
 			p.AwaitPromise = new(true)
 		}),
@@ -531,7 +531,7 @@ func TestSiteEscapeAndMobileSidebarStateTrap(t *testing.T) {
 	const escProbe = `(async function() {
       try { localStorage.clear(); } catch (e) {}
       window.openSearch();
-      var input = document.getElementById('search-input');
+      var input = document.querySelector('.search-input');
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await new Promise(function(r) { setTimeout(r, 150); });
       var ls = null;
@@ -544,7 +544,7 @@ func TestSiteEscapeAndMobileSidebarStateTrap(t *testing.T) {
 	var raw string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/intro.html"),
-		chromedp.WaitReady(chromedp.CSS("#search-input")),
+		chromedp.WaitReady(chromedp.CSS(".search-input")),
 		evalInto(escProbe, &raw, func(p *runtime.EvaluateParams) {
 			p.AwaitPromise = new(true)
 		}),
@@ -993,7 +993,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	  const sidebar = document.querySelector('.sidebar');
 	  const toggle = document.querySelector('.sidebar-toggle');
 	  const article = document.getElementById('main-content');
-	  const section = document.querySelector('.main-body > #page-toc a[href="#section"]');
+	  const section = document.querySelector('.main-body > .page-toc a[href="#section"]');
 	  if (sidebar.inert || !section || getComputedStyle(document.querySelector('.page-header')).display !== 'none' ||
 	      sidebar.getBoundingClientRect().right > article.getBoundingClientRect().left) {
 	    return 'the preview should start with docked book contents and a page outline';
@@ -1015,7 +1015,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	})()`
 	const compactProbe = `(() => {
 	  const sidebar = document.querySelector('.sidebar');
-	  const outline = document.querySelector('#page-toc');
+	  const outline = document.querySelector('.page-toc');
 	  const details = document.querySelector('.reader-page-outline');
 	  if (sidebar.inert || !sidebar.contains(outline) || !details.hidden) {
 	    return 'compact window should place headings below the current chapter';
@@ -1033,7 +1033,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(page),
-		chromedp.WaitReady(chromedp.CSS(".main-body > #page-toc a")),
+		chromedp.WaitReady(chromedp.CSS(".main-body > .page-toc a")),
 		evalInto(probe, &failure),
 	); err != nil {
 		t.Fatal(err)
@@ -1043,7 +1043,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(740, 720),
-		chromedp.WaitReady(chromedp.CSS(".sidebar #page-toc a")),
+		chromedp.WaitReady(chromedp.CSS(".sidebar .page-toc a")),
 		evalInto(compactProbe, &failure),
 	); err != nil {
 		t.Fatal(err)
@@ -1086,7 +1086,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 			return err
 		}),
 		chromedp.Navigate(page),
-		chromedp.WaitReady(chromedp.CSS(".reader-page-outline #page-toc a")),
+		chromedp.WaitReady(chromedp.CSS(".reader-page-outline .page-toc a")),
 		evalInto(nativeProbe, &failure),
 	); err != nil {
 		t.Fatal(err)

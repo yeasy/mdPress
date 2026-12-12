@@ -379,12 +379,43 @@ func TestRewriteLinks_ModeVariations(t *testing.T) {
 	}
 }
 
+func TestHasAnchor(t *testing.T) {
+	const content = `<H2 ID = 'manual'>Local</H2><a name="legacy"></a><h2 id=plain></h2><i id="a&amp;b"></i>` +
+		`<!-- <h2 id="comment"> --><p data-id="data" title="see id='quoted'"></p>` +
+		`<code>&lt;a id="example"&gt;</code><a href="#link">Link</a><input name="other">`
+	for _, id := range []string{"manual", "legacy", "plain", "a&b"} {
+		if !HasAnchor(content, id) {
+			t.Errorf("missing anchor %q", id)
+		}
+	}
+	for _, id := range []string{"", "missing", "man", "MANUAL", "comment", "data", "quoted", "example", "link", "other"} {
+		if HasAnchor(content, id) {
+			t.Errorf("unexpected anchor %q", id)
+		}
+	}
+}
+
+func TestRewriteGlossaryLinks(t *testing.T) {
+	const keep = `<a href="#glossary-title">Top</a><a href='#glossary-%E4%B8%AD'>Local</a><h2 id="glossary-中">Heading</h2>` +
+		`<a href="#glossary-api" data-mdpress-target="other#glossary-api">Other</a><code><a href="#glossary-api">Sample</a></code>`
+	const terms = `<a href="#glossary-title" class="link glossary-term">Title</a><a href="#glossary-api">API</a>`
+	for page, want := range map[string]string{
+		"../terms.html": `<a href="../terms.html#glossary-title" class="link glossary-term">Title</a><a href="../terms.html#glossary-api">API</a>`,
+		"":              `<a href="#glossary-title" data-mdpress-target="glossary#glossary-title" class="link glossary-term">Title</a><a href="#glossary-api" data-mdpress-target="glossary#glossary-api">API</a>`,
+	} {
+		if got := RewriteGlossaryLinks(terms+keep, page, "glossary-title"); got != want+keep {
+			t.Errorf("page %q:\ngot  %s\nwant %s", page, got, want+keep)
+		}
+	}
+}
+
 // TestRewriteLinks_PercentEncodedPaths covers chapter paths that goldmark
 // percent-encodes on the way in. Before the decode step these hrefs missed the
 // target map entirely and shipped as dead .md links in the site and the ePub.
 func TestRewriteLinks_PercentEncodedPaths(t *testing.T) {
 	targets := map[string]Target{
 		"user guide/README.md": {ChapterID: "user-guide", PageFilename: "userguide/index.html"},
+		"epub guide/README.md": {PageFilename: "user-guide.xhtml"},
 		"第一章 guide/README.md":  {ChapterID: "guide-cjk", PageFilename: "第一章guide/index.html"},
 	}
 
@@ -412,7 +443,7 @@ func TestRewriteLinks_PercentEncodedPaths(t *testing.T) {
 		{
 			name:        "epub mode resolves a space encoded as %20",
 			mode:        ModeEpub,
-			html:        `<a href="user%20guide/README.md">Guide</a>`,
+			html:        `<a href="epub%20guide/README.md">Guide</a>`,
 			currentFile: "intro.md",
 			want:        `<a href="user-guide.xhtml">Guide</a>`,
 		},
@@ -455,6 +486,7 @@ func TestRewriteLinks_PercentEncodedPaths(t *testing.T) {
 func TestRewriteLinks_QueryString(t *testing.T) {
 	targets := map[string]Target{
 		"install.md": {ChapterID: "install", PageFilename: "install.html"},
+		"setup.md":   {PageFilename: "install.xhtml"},
 	}
 
 	tests := []struct {
@@ -481,9 +513,9 @@ func TestRewriteLinks_QueryString(t *testing.T) {
 		{
 			name:        "epub mode drops the query so the href names a real package document",
 			mode:        ModeEpub,
-			html:        `<a href="install.md?os=linux">Linux setup</a>`,
+			html:        `<a href="setup.md?os=linux#start">Linux setup</a>`,
 			currentFile: "README.md",
-			want:        `<a href="install.xhtml">Linux setup</a>`,
+			want:        `<a href="install.xhtml#start">Linux setup</a>`,
 		},
 		{
 			name:        "single mode resolves to the chapter anchor",

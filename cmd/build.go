@@ -405,22 +405,19 @@ func rewriteChapterLinks(chapters []renderer.ChapterHTML, chapterFiles []string)
 	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeSingle)
 }
 
-// rewriteChapterLinksForEpub points cross-chapter Markdown links at the flat
-// <chapterID>.xhtml documents that make up an ePub, mirroring what the single
-// page and site paths already do for their own layouts.
-func rewriteChapterLinksForEpub(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeEpub)
-}
-
-// Each format uses the same chapter index. Only the site also needs a page
-// filename per chapter to resolve relative links between nested pages.
+// The site needs page filenames to resolve relative links between nested
+// pages. EPUB links are resolved after the archive names are assigned.
 func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, pages []string, mode linkrewrite.Mode) []renderer.ChapterHTML {
 	if len(chapters) == 0 || len(chapters) != len(chapterFiles) || (mode == linkrewrite.ModeSite && len(chapters) != len(pages)) {
 		return chapters
 	}
 
 	targets := make(map[string]linkrewrite.Target, len(chapters))
+	hasGlossary := false
 	for i, ch := range chapters {
+		if chapterFiles[i] == "" && ch.ID == glossaryChapterID {
+			hasGlossary = true
+		}
 		if chapterFiles[i] == "" || ch.ID == "" {
 			continue
 		}
@@ -433,44 +430,10 @@ func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, p
 
 	rewritten := slices.Clone(chapters)
 	for i, ch := range chapters {
+		if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
+			ch.Content = linkrewrite.RewriteGlossaryLinks(ch.Content, "", ch.TitleAnchor)
+		}
 		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, mode)
-	}
-	return rewritten
-}
-
-// rewriteEpubGlossaryLinks re-points the glossary term links Glossary.ProcessHTML
-// injects into every chapter at the glossary's own packaged document. Those links
-// are same-document "#glossary-<term>" anchors — correct for the single-file HTML
-// and PDF where the glossary shares one document — but in an ePub each chapter is
-// its own flat OEBPS/<id>.xhtml file and the "glossary-<term>" anchors live only
-// in glossary.xhtml, so left alone every highlighted term jumped nowhere. This
-// mirrors resolveSiteGlossaryPage, which does the same for the site layout.
-func rewriteEpubGlossaryLinks(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	glossaryIdx := -1
-	for i, ch := range chapters {
-		// The synthesized glossary appendix is the one chapter with no source
-		// file and the reserved glossary ID.
-		if i < len(chapterFiles) && chapterFiles[i] == "" && ch.ID == glossaryChapterID {
-			glossaryIdx = i
-			break
-		}
-	}
-	if glossaryIdx < 0 {
-		return chapters
-	}
-
-	// ePub documents are flat under OEBPS and the glossary is packaged as
-	// <id>.xhtml (see epubBuilder.Build), so a bare filename reaches it from any
-	// chapter.
-	href := `href="` + chapters[glossaryIdx].ID + `.xhtml#glossary-`
-	rewritten := make([]renderer.ChapterHTML, len(chapters))
-	for i, ch := range chapters {
-		rewritten[i] = ch
-		// Leave the glossary chapter's own cross-term links alone: their
-		// same-document anchors already resolve within glossary.xhtml.
-		if i != glossaryIdx {
-			rewritten[i].Content = glossarySelfLinkPattern.ReplaceAllLiteralString(ch.Content, href)
-		}
 	}
 	return rewritten
 }

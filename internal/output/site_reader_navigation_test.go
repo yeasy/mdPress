@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -40,13 +41,13 @@ mdpressReader.headingFor(document.querySelector("#linux + p")).url === location.
 		evalInto(`parseInt(getComputedStyle(document.querySelector(".main-body")).gridTemplateColumns)`, &after),
 		// Resize and click in one task, before ResizeObserver is delivered.
 		chromedp.EmulateViewport(1440, 800),
-		chromedp.Poll[chromedp.Void](`!!document.querySelector(".main-body > #page-toc")`),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector(".main-body > .page-toc")`),
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			const main = document.querySelector(".main");
 			const button = document.querySelector(".chapter-location");
 			main.style.maxWidth = "500px";
 			button.click();
-			if (!document.querySelector("#chapter-menu #page-toc a")?.getClientRects().length) {
+			if (!document.querySelector(".chapter-menu .page-toc a")?.getClientRects().length) {
 				throw new Error("the first click after resizing lost the outline");
 			}
 			button.click();
@@ -61,11 +62,12 @@ mdpressReader.headingFor(document.querySelector("#linux + p")).url === location.
             }
         })()`),
 		chromedp.Click(chromedp.CSS(".chapter-location")),
-		chromedp.Poll[chromedp.Void](`document.querySelector("#chapter-menu #page-toc a")?.getClientRects().length > 0`),
+		chromedp.Poll[chromedp.Void](`document.querySelector(".chapter-menu .page-toc a")?.getClientRects().length > 0`),
 		evalInto(`document.querySelector(".chapter-location span").textContent === "Install" &&
 document.querySelector(".page-breadcrumb a").pathname === "/book/index.html" &&
+document.getElementById(document.querySelector(".chapter-location").getAttribute("aria-controls")).matches(".chapter-menu") &&
 document.getElementById(document.querySelector(".sidebar-toggle").getAttribute("aria-controls")).matches(".sidebar")`, &menu),
-		chromedp.Click(chromedp.CSS("#chapter-menu #page-toc a")),
+		chromedp.Click(chromedp.CSS(".chapter-menu .page-toc a")),
 		chromedp.Poll[chromedp.Void](`location.hash === "#linux" && document.activeElement.id === "linux"`),
 		chromedp.Click(chromedp.CSS(".sidebar-toggle")),
 		chromedp.Evaluate[chromedp.Void](`(() => {
@@ -120,6 +122,56 @@ func TestSiteReaderPanelOwnsShortcuts(t *testing.T) {
 		); err != nil {
 			t.Fatalf("reader shortcuts at width %d: %v", width, err)
 		}
+	}
+}
+
+func TestSiteHistoryReturnsToThePassageRead(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "History", Language: "en"})
+	for _, name := range []string{"intro", "other"} {
+		gen.AddChapter(SiteChapter{Title: name, Filename: name + ".html", Content: `<h1>` + name +
+			`</h1><p style="height:900px"><a href="#more">Next section</a><a href="intro.html#old">Earlier edition</a></p>` +
+			`<h2 id="more">More</h2><p style="height:3300px"><a name="old"></a>Text</p>`})
+	}
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/intro.html#more"),
+		chromedp.WaitReady(chromedp.CSS("#reader-bookmark")),
+		chromedp.Evaluate[chromedp.Void](`(async () => {
+			const tick = () => new Promise(requestAnimationFrame);
+			const move = async top => { scrollTo({top, behavior:'instant'}); await tick(); return scrollY; };
+			const go = async (by, name, top) => {
+				const popped = new Promise(resolve => addEventListener('popstate', resolve, {once:true}));
+				history.go(by);
+				await popped; await tick(); await tick();
+				if (document.querySelector('.content h1').textContent !== name || Math.abs(scrollY-top) > 1)
+					throw Error('Expected ' + name + ' at ' + top + ', reached ' + location.href + ' at ' + scrollY);
+			};
+			await document.fonts.ready;
+			await tick();
+			const first = await move(1650);
+			// Revisit the very same section after reading further down.
+			document.querySelector('.content p a').click();
+			const second = await move(2040);
+			const changed = new Promise(resolve => document.addEventListener('reader-page-change', resolve, {once:true}));
+			document.querySelector('.nav-chapter[data-file="other.html"]').click();
+			await changed;
+			const other = await move(470);
+			if (first < 1600 || second < 2000 || other < 450) throw Error('page did not reach the test passages');
+			await go(-1, 'intro', second);
+			await go(-1, 'intro', first);
+			await go(1, 'intro', second);
+			await go(1, 'other', other);
+			document.querySelector('.content a[href="intro.html#old"]').click();
+		})()`, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
+		chromedp.Poll[chromedp.Void](`location.hash === '#old' && scrollY > 900`, chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatal(err)
 	}
 }
 

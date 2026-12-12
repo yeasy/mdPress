@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -8,6 +9,28 @@ import (
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/toc"
 )
+
+func TestAuthoredGlossaryLinksRemainDistinctFromTerms(t *testing.T) {
+	cfg := writeGlossaryBook(t)
+	cfg.Chapters = append(cfg.Chapters, config.ChapterDef{Title: "Glossary", File: "notes.md"})
+	writeTestFile(t, filepath.Join(cfg.BaseDir(), "intro.md"), "# Intro\n\n[Local](#glossary-api) [Notes](notes.md) [Title](notes.md#glossary)\n\n## Glossary API\n\nAPI.\n")
+	writeTestFile(t, filepath.Join(cfg.BaseDir(), "notes.md"), "# Glossary\n\nWritten by the author.\n")
+	dir := t.TempDir()
+	if err := executeBuildForConfig(t.Context(), cfg, []string{"html", "site"}, filepath.Join(dir, "manual"), "", discardLogger()); err != nil {
+		t.Fatal(err)
+	}
+	for file, links := range map[string][]string{
+		"manual.html":            {`href="#glossary-2">Notes`, `href="#glossary-2">Title`, `href="#glossary--glossary-api" class="glossary-term"`},
+		"manual_site/index.html": {`href="notes.html#glossary">Title`, `href="glossary.html#glossary-api" class="glossary-term"`},
+	} {
+		html := readProjectFile(t, dir, file)
+		for _, link := range append(links, `href="#glossary-api">Local`) {
+			if !strings.Contains(html, link) {
+				t.Errorf("%s must distinguish the author's own targets from the glossary appendix, missing %s", file, link)
+			}
+		}
+	}
+}
 
 // TestBuildSiteChapterTreeKeepsSynthesizedGlossary pins the fix for the dead
 // glossary links on every published site: buildSiteChapterTree walked
