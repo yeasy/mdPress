@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-06
+> Updated: 2026-12-11
 > Maintainer: mdPress product team
 
 ---
@@ -79,6 +79,7 @@ v0.17.15 ███████████████████████�
 v0.17.16 █████████████████████████████████████████ released (2026-12-07)
 v0.17.17 █████████████████████████████████████████ released (2026-12-07)
 v0.18.0  █████████████████████████████████████████ released (2026-12-10)
+v0.19.0  █████████████████████████████████████████ released (2026-12-11)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1424,6 +1425,10 @@ Type over selected text in the Mac reader to replace it in place, with input met
 ## v0.18.0 — Folder knowledge and Mac editing
 
 Search original sources locally and explore focused knowledge graphs. The Mac editor adds Vim and multi-match editing, and the Mac app can render Mermaid and export PDFs without Chrome.
+
+## v0.19.0 — Editing in the browser and faster previews
+
+Edit passages and links in the local browser preview or switch to the full chapter source. Keep typing as changes save. Open the chapter outline on narrow screens and spend less time waiting for Mac previews and repeat PDF exports.
 
 ## v1.0.0 - Stable Release
 
