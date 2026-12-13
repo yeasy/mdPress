@@ -137,7 +137,21 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			return (await response.json()).text === want;
 		}`, chromedp.WithPollingArgs(want), chromedp.WithPollingInterval(25*time.Millisecond),
 			chromedp.WithPollingTimeout(6*time.Second))); err != nil {
-			t.Fatalf("Markdown did not match after autosave: %v", err)
+			// Say what was saved and what the editor holds, from where they part.
+			saved, _ := os.ReadFile(source)
+			from := 0
+			for from < len(saved) && from < len(want) && saved[from] == want[from] {
+				from++
+			}
+			from = max(0, from-40)
+			clip := func(text string) string { return text[from:min(len(text), from+160)] }
+			page, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({
+				editor: document.querySelector('.mdpress-inline-edit .cm-content')?.textContent ?? null,
+				status: document.querySelector('.mdpress-inline-tools [role="status"]')?.textContent ?? null,
+				focus: document.activeElement?.className ?? null,
+			})`))
+			t.Fatalf("Markdown did not match after autosave: %v\nsaved: %q\nwant:  %q\npage:  %s",
+				err, clip(string(saved)), clip(want), page)
 		}
 	}
 	hasCaret := func(t *testing.T, ctx context.Context, selector string) {
