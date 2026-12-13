@@ -260,7 +260,10 @@ enum ReaderPositionBridge {
                     event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
                     window.getSelection()?.isCollapsed === false) return;
                 const target = event.target;
-                if (!link && target.closest?.(notEditable)) return;
+                // A passage just saved shows its words read-only until the
+                // page is rendered again. A click there edits it once more.
+                const saved = target.closest?.(".mdpress-inline-edit .cm-content[contenteditable='false']");
+                if (!link && !saved && target.closest?.(notEditable)) return;
                 const diagram = target.closest?.(".mermaid-diagram, .mermaid");
                 if (diagram) {
                     const request = editDiagram(diagram);
@@ -588,6 +591,8 @@ enum ReaderPositionBridge {
             document.addEventListener("mouseup", event => {
                 if (event.isTrusted && event.button === 0) earlyRelease = event;
             }, true);
+            // A release that became a click belongs to that click, not to a later press.
+            document.addEventListener("click", event => { if (event.isTrusted) earlyRelease = null; }, true);
             document.addEventListener("click", handleLinkClick, true);
             document.addEventListener("click", event => editAtClick(event));
             document.addEventListener("mouseover", event => {

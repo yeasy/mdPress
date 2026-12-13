@@ -475,6 +475,36 @@ struct ReaderInlineEditWorkflows {
             """#, arguments: ["token": token], in: nil, contentWorld: ReaderPositionBridge.world)
         require(settled as? String == "短结尾。已修改", "a saved edit must keep its words until the page renders again: \(String(describing: settled))")
 
+        // The saved words can be edited again at once, without waiting for
+        // the page to be rendered again, however many times they are saved.
+        for (round, addition) in ["[再](u)改", "三改"].enumerated() {
+            let savedText = try await view.callAsyncJavaScript(#"""
+                const text = document.createRange();
+                text.selectNodeContents(document.querySelector("li span .cm-line"));
+                const bounds = text.getBoundingClientRect();
+                return [bounds.left + 20, bounds.top + bounds.height / 2];
+                """#, arguments: [:], in: nil, contentWorld: ReaderPositionBridge.world)
+            guard let again = savedText as? [Double], again.count == 2 else { fatalError("Missing saved passage fixture") }
+            let reopening = inlineMessages.requests.count
+            click(x: again[0], y: again[1])
+            for _ in 0..<40 where inlineMessages.requests.count == reopening { try await Task.sleep(for: .milliseconds(25)) }
+            guard inlineMessages.requests.count == reopening + 1, let reopened = inlineMessages.requests.last else {
+                fatalError("Clicking a passage that was just saved must open it for editing again (round \(round + 1))")
+            }
+            let edited = try await view.callAsyncJavaScript(#"""
+                if (!window.__mdpressOpenInline(token, source)) return "not opened";
+                if (!document.querySelector("li span [contenteditable=true]")) return "not the live editor";
+                document.execCommand("insertText", false, addition);
+                await new Promise(resolve => setTimeout(resolve, 50));
+                const value = window.__mdpressInlineSnapshot()?.value ?? "";
+                window.__mdpressInlineUpdate(token, "", false, true, false, false, false, true);
+                if (document.querySelector("li span [contenteditable=true]")) return "still editable";
+                return value.includes(addition) ? "OK" : value;
+                """#, arguments: ["token": reopened, "source": round == 0 ? "短结尾。已修改" : "短结尾。已修改[再](u)改", "addition": addition],
+                in: nil, contentWorld: ReaderPositionBridge.world)
+            require(edited as? String == "OK", "a saved passage opens in the live editor again (round \(round + 1)): \(String(describing: edited))")
+        }
+
         // Typing over text selected while reading opens the passage with the
         // same Markdown selected, marks of a span selected whole included.
         let selected = try await view.callAsyncJavaScript(#"""

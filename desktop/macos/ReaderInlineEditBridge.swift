@@ -377,7 +377,11 @@ enum ReaderInlineEditBridge {
                     : Number.isInteger(caretHint) && caretHint >= 0 && caretHint <= value.length ? caretHint
                     : nodeStart >= 0 && nodeStart === value.lastIndexOf(node.data)
                         ? nodeStart + offset : Math.min(offset, value.length);
-                const prose = !!span || block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !block.querySelector("img, svg, math");
+                // A passage saved a moment ago still shows its editor, whose
+                // own images are not part of the text.
+                const pictured = Array.from(block.querySelectorAll("img, svg, math")).some(picture =>
+                    !picture.closest(".mdpress-inline-edit"));
+                const prose = !!span || block.matches("p, span, li, h1, h2, h3, h4, h5, h6") && !pictured;
                 const shouldFinish = focus => document.hasFocus() && editor === field && settings.autosave && !field.failed
                     && !wrapper.contains(focus) && !tools.contains(focus);
                 const keyDown = event => {
