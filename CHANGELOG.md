@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- While editing a paragraph where it is read, in the local preview and in the Mac app, Return starts a new paragraph: it leaves the blank line Markdown needs, and a second Return adds no more. A single Return used to wrap the source line only, so the text looked split while typing and joined again once saved. Shift-Return breaks the line inside the paragraph with a hard break. List items, quotes and headings keep the plain Return.
 - Where a page can be edited, an arrow key only moves the caret: one press too many used to jump to the neighbouring chapter. Turning the page there takes a chord that works from inside the editor as well.
 - The local preview refreshes sooner after a saved edit in a long book.
 

@@ -683,7 +683,26 @@ function replaceAcrossPassages(state, { anchor, head }, replacement) {
   return { from: anchor, to: head, insert: prefix + trailing + opening.join(""), caret: anchor + prefix.length };
 }
 
-function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, onChange, onKeyDown }) {
+// One newline only wraps a Markdown source line: the paragraph would look
+// split while it is typed and join again once it is saved. Return therefore
+// leaves the blank line a new paragraph needs, and never more than one.
+function breakParagraph(view) {
+  const { state } = view;
+  view.dispatch(state.changeByRange(range => {
+    const insert = state.sliceDoc(Math.max(0, range.from - 1), range.from) === "\n" ? "\n" : "\n\n";
+    return { changes: { from: range.from, to: range.to, insert }, range: EditorSelection.cursor(range.from + insert.length) };
+  }), { scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
+// Shift-Return breaks the line inside the paragraph, with the hard break
+// that stays visible in the source and survives rendering.
+function breakLine(view) {
+  view.dispatch(view.state.replaceSelection("\\\n"), { scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
+function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
   const editable = new Compartment();
   let openingHit;
   const view = new EditorView({
@@ -745,7 +764,8 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
             onChange();
           }
         }),
-        keymap.of([...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
+        keymap.of([...(paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
+          ...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
     }),
     parent,

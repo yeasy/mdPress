@@ -1153,6 +1153,31 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		})
 	}
 
+	t.Run("Return starts a new paragraph", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		point, err := locateText(ctx, passage+" + p", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(point.X, point.Y),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, passage+" + p .cm-content")),
+			browsertest.Keys(kb.End), browsertest.Keys(kb.Enter), browsertest.Keys("A new one."),
+			// A second Return on the fresh line must not pile up blank lines.
+			browsertest.Keys(kb.Enter), browsertest.Keys("And another"),
+			browsertest.Keys(kb.Enter, chromedp.ModifierShift), browsertest.Keys("line."),
+		); err != nil {
+			t.Fatalf("type paragraphs: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, middleText, middleText+"\n\nA new one.\n\nAnd another\\\nline.", 1))
+	})
+
 	t.Run("a bare arrow key does not turn the page", func(t *testing.T) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)

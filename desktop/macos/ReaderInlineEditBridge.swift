@@ -410,6 +410,7 @@ enum ReaderInlineEditBridge {
                 };
                 const live = (prose || diagram) && window.__mdpressCreatePassageEditor?.(wrapper, value, {
                     caret, hit, select: replace, label: settings.label, compactSoftBreaks: !diagram && block.matches("p, span, li"),
+                    paragraphBreaks: block.matches("p") && !block.closest("li, blockquote"),
                     onChange: () => send("input", field), onKeyDown: keyDown,
                 });
                 if (live) {

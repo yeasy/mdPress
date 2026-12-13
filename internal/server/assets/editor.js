@@ -41,6 +41,8 @@
   // Listed with the page's own shortcuts wherever the page can be edited.
   window.__mdpressShortcuts = mac => !editablePage() ? [] : [
     [t('Move between paragraphs', '在段落间移动'), ['\u2191', '\u2193']],
+    [t('New paragraph', '另起一段'), ['\u21b5']],
+    [t('Line break', '段内换行'), ['\u21e7 \u21b5']],
     [t('Join with the paragraph before', '并入上一段'), ['\u232b']],
     [t('Save and finish', '保存并结束'), [mac ? '\u2318 S' : 'Ctrl S']],
     [t('Close the editor', '关闭编辑器'), ['Esc']],
@@ -1343,6 +1345,7 @@
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
         hit, select: draft && s.span ? null : select, label:passageLabel,
         compactSoftBreaks:s.block.matches('p, span'),
+        paragraphBreaks:proseParagraph(s.block),
         onChange() {
           if (!s.passage) return;
           clearTimeout(s.timer);
