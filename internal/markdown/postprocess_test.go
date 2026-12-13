@@ -257,6 +257,16 @@ func TestProcessCaptions(t *testing.T) {
 			want:  `<p class="caption">图 1 架构概览</p>`,
 		},
 		{
+			name:  "italic caption under a diagram",
+			input: `<p><em>图1-2 两张交易表，同一个账户</em></p>`,
+			want:  `<p class="caption"><em>图1-2 两张交易表，同一个账户</em></p>`,
+		},
+		{
+			name:  "bold caption with an edit range",
+			input: `<p data-mdpress-inline="ab:1:2"><strong>Table 2</strong> Results</p>`,
+			want:  `<p class="caption" data-mdpress-inline="ab:1:2"><strong>Table 2</strong> Results</p>`,
+		},
+		{
 			name:  "Chinese table caption",
 			input: `<p>表 3 性能对比</p>`,
 			want:  `<p class="caption">表 3 性能对比</p>`,

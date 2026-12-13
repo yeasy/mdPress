@@ -218,6 +218,18 @@ Describe the image for a reader who cannot see it. This example looks for `image
 ![Setup screen with English selected](images/setup.png)
 ```
 
+### Captions
+
+Markdown has no caption syntax of its own. Start the paragraph after an image, diagram or table with a label such as `Figure 1` or `Table 2-3`, and mdPress centers it as a caption. The paragraph may be in italics or bold.
+
+```markdown
+![Setup screen with English selected](images/setup.png)
+
+*Figure 1-2 The setup screen*
+```
+
+Chinese books use `图 1` and `表 2` the same way.
+
 ### Lazy Loading
 
 In web output, mdPress marks chapter images for lazy loading so the browser can defer images farther down the page.
