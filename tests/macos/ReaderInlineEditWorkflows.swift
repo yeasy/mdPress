@@ -314,7 +314,9 @@ struct ReaderInlineEditWorkflows {
             if (getComputedStyle(tools).display !== "none") return "visible toolbar during autosave";
             const plainEnter = new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true});
             field.dispatchEvent(plainEnter);
-            if (window.__mdpressInlineSnapshot().value.split("\n").length !== markdown.split("\n").length + 1) return "Return cannot insert a newline";
+            // Return leaves the blank line a new Markdown paragraph needs.
+            if (window.__mdpressInlineSnapshot().value.split("\n").length !== markdown.split("\n").length + 2 ||
+                !window.__mdpressInlineSnapshot().value.includes("Tok\n\n")) return "Return did not start a new paragraph";
             const commandEnter = new KeyboardEvent("keydown", {key: "Enter", metaKey: true, cancelable: true});
             if (field.dispatchEvent(commandEnter)) return "Command-Return did not finish editing";
             field.dispatchEvent(new CompositionEvent("compositionstart"));
