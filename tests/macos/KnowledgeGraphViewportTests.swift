@@ -65,6 +65,20 @@ struct KnowledgeGraphViewportTests {
             exit(1)
         }
 
+        /// SwiftUI can replace a layer's view a moment after the root view
+        /// changes, so look again until the new layer has settled.
+        func settled(_ check: (NSScrollView) -> Bool) async -> NSScrollView {
+            var scroll = await scrollHost()
+            for _ in 0..<60 where !check(scroll) {
+                try? await Task.sleep(for: .milliseconds(15))
+                scroll = await scrollHost()
+            }
+            return scroll
+        }
+        func center(_ scroll: NSScrollView, zoom: CGFloat) -> CGPoint {
+            CGPoint(x: scroll.documentVisibleRect.midX / zoom, y: scroll.documentVisibleRect.midY / zoom)
+        }
+
         let first = await scrollHost()
         require(first.documentView?.isFlipped == true, "graph coordinates start at the top")
         require(near(CGPoint(x: first.documentVisibleRect.midX, y: first.documentVisibleRect.midY), focus),
@@ -90,8 +104,12 @@ struct KnowledgeGraphViewportTests {
                 "a different layer uses its own focus")
 
         host.rootView = content("concept:focus", zoom: saved.zoom, center: saved.center)
-        let back = await scrollHost()
-        require(near(back.documentVisibleRect.origin, pan), "going back restores the previous two-axis pan")
+        // The remembered position is the middle of the view, which stays put
+        // when scroll bars change how much of the graph fits.
+        let back = await settled { near(center($0, zoom: saved.zoom), saved.center) }
+        require(near(center(back, zoom: saved.zoom), saved.center),
+                "going back restores the previous two-axis pan: \(back.documentVisibleRect), saved \(saved.center), "
+                + "panned to \(pan)")
         require(history["concept:focus"]?.zoom == 1.15, "going back restores zoom")
         require(history["topic:another"]?.zoom == 1, "the other layer keeps its own zoom")
         _ = window
