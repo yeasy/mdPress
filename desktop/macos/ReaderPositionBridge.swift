@@ -563,8 +563,30 @@ enum ReaderPositionBridge {
                 return revealSearch(hit) && report();
             };
             window.addEventListener("scroll", scheduleReport, { passive: true });
+            // While an editor has focus, WebKit offers a press to the input
+            // method before the page. A quick tap's release can then arrive
+            // first, and no click follows that pair: the late press is the click.
+            let earlyRelease = null;
             document.addEventListener("mousedown", event => {
-                if (event.isTrusted) clearTimeout(pendingEdit);
+                if (!event.isTrusted) return;
+                clearTimeout(pendingEdit);
+                const release = earlyRelease;
+                earlyRelease = null;
+                if (event.button !== 0 || !release || release.timeStamp < event.timeStamp ||
+                    release.timeStamp - event.timeStamp > 1000 ||
+                    Math.abs(release.clientX - event.clientX) > 4 || Math.abs(release.clientY - event.clientY) > 4) return;
+                const click = {
+                    isTrusted: true, defaultPrevented: false, button: 0, detail: event.detail, target: event.target,
+                    clientX: event.clientX, clientY: event.clientY, metaKey: event.metaKey, ctrlKey: event.ctrlKey,
+                    shiftKey: event.shiftKey, altKey: event.altKey, preventDefault() { this.defaultPrevented = true; }
+                };
+                handleLinkClick(click);
+                editAtClick(click);
+                // Chapter links, buttons and the page's own controls still act on the tap.
+                if (!click.defaultPrevented) event.target.click?.();
+            }, true);
+            document.addEventListener("mouseup", event => {
+                if (event.isTrusted && event.button === 0) earlyRelease = event;
             }, true);
             document.addEventListener("click", handleLinkClick, true);
             document.addEventListener("click", event => editAtClick(event));
