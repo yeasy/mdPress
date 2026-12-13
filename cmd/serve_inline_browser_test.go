@@ -1153,6 +1153,36 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		})
 	}
 
+	t.Run("a bare arrow key does not turn the page", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const press = more => document.body.dispatchEvent(new KeyboardEvent('keydown',
+					Object.assign({key:'ArrowLeft', bubbles:true, cancelable:true}, more)));
+				const link = document.querySelector('.page-nav a.prev');
+				link.onclick = event => { event.preventDefault(); window.turned = true; };
+				press({});
+				if (window.turned) throw Error('a bare arrow key turned the page of an editable preview');
+				document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'?', bubbles:true, cancelable:true}));
+				const list = document.querySelector('.shortcut-list').textContent;
+				if (list.includes('\u2190\u2190') || !/(Ctrl Alt|\u2303 \u2325) \u2190/.test(list) || !list.includes('Esc')) {
+					throw Error('the shortcut list does not match an editable preview: ' + list);
+				}
+				link.onclick = null;
+				press({ctrlKey:true, altKey:true});
+			})()`),
+			chromedp.Poll[chromedp.Void](`location.pathname.endsWith('/intro.html') || location.pathname === '/'`, chromedp.WithPollingTimeout(6*time.Second)),
+		); err != nil {
+			t.Fatalf("turn the page with the chord only: %v", err)
+		}
+	})
+
 	t.Run("move to the next paragraph after the file changed outside", func(t *testing.T) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)

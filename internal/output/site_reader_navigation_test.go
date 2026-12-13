@@ -166,6 +166,51 @@ func TestSiteReaderPanelOwnsShortcuts(t *testing.T) {
 	}
 }
 
+func TestSiteShortcutList(t *testing.T) {
+	ctx := newBrowser(t)
+	srv := httptest.NewServer(http.FileServer(http.Dir(browserTestSite(t))))
+	defer srv.Close()
+	const press = `(type, key, more) => document.body.dispatchEvent(new KeyboardEvent(type, Object.assign({key, bubbles:true, cancelable:true}, more)))`
+	const shown = `(() => { const list = document.querySelector('.shortcut-list'); return !!list && !list.hidden; })()`
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1400, 800),
+		chromedp.Navigate(srv.URL+"/intro.html"),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const press = `+press+`;
+			press('keydown', '?');
+			const list = document.querySelector('.shortcut-list');
+			if (!list || list.hidden) throw Error('? did not open the shortcut list');
+			const text = list.textContent;
+			for (const want of ['Keyboard shortcuts', 'Search', 'Next', '\u2192', '?']) {
+				if (!text.includes(want)) throw Error('the list lacks ' + want + ': ' + text);
+			}
+			press('keydown', 'Escape');
+			if (!list.hidden) throw Error('Escape left the list open');
+			// A chord through the modifier must never flash the list.
+			const hold = /Mac/.test(navigator.platform) ? 'Meta' : 'Control';
+			window.holdKey = hold;
+			press('keydown', hold, {metaKey: hold === 'Meta', ctrlKey: hold === 'Control'});
+			press('keydown', 'c', {metaKey: hold === 'Meta', ctrlKey: hold === 'Control'});
+			press('keyup', hold);
+		})()`),
+		chromedp.Sleep(900*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			if (`+shown+`) throw Error('a chord opened the shortcut list');
+			(`+press+`)('keydown', window.holdKey, {metaKey: window.holdKey === 'Meta', ctrlKey: window.holdKey === 'Control'});
+		})()`),
+		chromedp.Poll[chromedp.Void](shown, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const press = `+press+`;
+			press('keyup', window.holdKey);
+			if (`+shown+`) throw Error('releasing the key left the list open');
+			press('keydown', 'ArrowRight', {ctrlKey: true, altKey: true});
+		})()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/cjk.html'`, chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatalf("shortcut list: %v", err)
+	}
+}
+
 func TestSiteHistoryReturnsToThePassageRead(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()

@@ -134,7 +134,8 @@
   </main>
 
   {{if .ReadingShare}}<span hidden id="mdpress-share-ui"
-    data-search-placeholder="{{.UI.SearchPlaceholder}}" data-no-results="{{.UI.NoResultsFor}}"
+    data-search-placeholder="{{.UI.SearchPlaceholder}}" data-shortcuts="{{.UI.Shortcuts}}" data-search="{{.UI.Search}}"
+    data-previous="{{.UI.Previous}}" data-next="{{.UI.Next}}" data-no-results="{{.UI.NoResultsFor}}"
     data-search-unavailable="{{.UI.SearchUnavailable}}" data-search-results-one="{{.UI.SearchResultsOne}}"
     data-search-results="{{.UI.SearchResults}}" data-recent-pages="{{.UI.RecentPages}}"
     data-recent-empty="{{.UI.RecentEmpty}}" data-search-match-title="{{.UI.SearchMatchTitle}}"
@@ -157,7 +158,11 @@
     searchMatched: "{{.UI.SearchMatched}}",
     copy: "{{.UI.Copy}}",
     copied: "{{.UI.Copied}}",
-    assetsMermaidFailed: "{{.UI.MermaidFailed}}"
+    assetsMermaidFailed: "{{.UI.MermaidFailed}}",
+    shortcuts: "{{.UI.Shortcuts}}",
+    search: "{{.UI.Search}}",
+    previous: "{{.UI.Previous}}",
+    next: "{{.UI.Next}}"
   };
   /* The only genuinely per-page state.  It stays inline — and is read by the
      shared script below — so that the ~55 KB of behavior can be one cached

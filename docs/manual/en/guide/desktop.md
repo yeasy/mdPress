@@ -13,7 +13,7 @@ The app opens new books and documents in tabs in the same window. To switch book
 
 Choose **File → New Markdown Draft**, or double-click an empty part of the tab bar when it shows, to start typing in an untitled Markdown tab. The first save (⌘S) asks where to put the file. Closing a draft with unsaved text asks whether to save it. Right-click the tab bar for **New Tab**, or right-click a tab to close it or move it to a new window.
 
-Hold ⌘ by itself briefly to see shortcuts available in the current window. Release ⌘ to hide them. Choose **Help → Keyboard Shortcuts** to see the list any time.
+Hold ⌘ by itself briefly to see shortcuts available in the current window. Release ⌘ to hide them. While reading a book, press ⌥⌘← or ⌥⌘→ for the previous or next chapter; a bare arrow key only moves the caret. Choose **Help → Keyboard Shortcuts** to see the list any time.
 
 Click the red close button or press ⌘W to close the window or tab. mdPress keeps running after you close the last window. Click its Dock icon to open a new window, or press ⌘Q to quit.
 

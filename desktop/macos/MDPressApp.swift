@@ -2837,6 +2837,13 @@ private final class Workspace: ObservableObject {
         folder.createFolder { [weak self] path in self?.revealProjectFolder(path) }
     }
 
+    /// Follows the reader's own link to the chapter before or after this one,
+    /// so an open inline edit is saved the way a click on that link saves it.
+    func turnChapter(_ offset: Int) {
+        readerActions.webView?.evaluateJavaScript(
+            "document.querySelector('.page-nav a.\(offset < 0 ? "prev" : "next")')?.click()", completionHandler: nil)
+    }
+
     func showAdjacentPage(_ offset: Int) {
         if let page = pageTabs.neighbor(of: pageTabs.activeID, offset: offset) { openPage(page) }
     }
@@ -4308,8 +4315,12 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
 
     var shortcutHints: [ReaderShortcut] {
         [canChooseBook ? .open : nil, canShowQuickOpen ? .quickOpen : nil, canFind ? .find : nil,
-         canPrint ? .print : nil, canSaveCurrentMarkdown ? .save : nil, canToggleMarkdownMode ? .markdownMode : nil].compactMap { $0 }
+         canPrint ? .print : nil, canSaveCurrentMarkdown ? .save : nil, canToggleMarkdownMode ? .markdownMode : nil,
+         canTurnChapters ? .previousChapter : nil, canTurnChapters ? .nextChapter : nil].compactMap { $0 }
     }
+
+    /// A book is on screen in the reader, which lays out its chapters in order.
+    var canTurnChapters: Bool { canUseReader && hasBookView }
 }
 
 extension FocusedValues {
@@ -5822,6 +5833,14 @@ private struct ReaderCommands: Commands {
             Button(words("Forward", "前进"), action: workspace.goForwardInPages)
                 .keyboardShortcut("]")
                 .disabled(menuState?.canToggleSidebar != true)
+
+            Button(ReaderShortcut.previousChapter.title) { workspace.turnChapter(-1) }
+                .keyboardShortcut(ReaderShortcut.previousChapter.key, modifiers: ReaderShortcut.previousChapter.modifiers)
+                .disabled(menuState?.canTurnChapters != true)
+
+            Button(ReaderShortcut.nextChapter.title) { workspace.turnChapter(1) }
+                .keyboardShortcut(ReaderShortcut.nextChapter.key, modifiers: ReaderShortcut.nextChapter.modifiers)
+                .disabled(menuState?.canTurnChapters != true)
 
             Button(words("Next Document Tab", "下一个文档标签")) { workspace.showAdjacentPage(1) }
                 .keyboardShortcut("]", modifiers: [.command, .shift])

@@ -55,6 +55,7 @@ type UI struct {
 	SearchMatchPath   string
 	SearchMatchText   string
 	SearchMatched     string // "%s" is the query
+	Shortcuts         string // title of the keyboard shortcut list
 
 	// Single-file HTML.
 	ToggleTOC               string
@@ -84,6 +85,7 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "On this page",
 		Properties:              "Properties",
 		Search:                  "Search",
+		Shortcuts:               "Keyboard shortcuts",
 		SearchResultsOne:        "1 result",
 		SearchResults:           "%d results",
 		MermaidFailed:           "Diagram not rendered: the Mermaid library could not be loaded (offline, or the CDN is blocked). Its source is shown below.",
@@ -142,6 +144,7 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "本页目录",
 		Properties:              "属性",
 		Search:                  "搜索",
+		Shortcuts:               "键盘快捷键",
 		SearchResultsOne:        "1 个结果",
 		SearchResults:           "%d 个结果",
 		MermaidFailed:           "图表未渲染：无法加载 Mermaid 库（可能处于离线状态或该 CDN 被拦截），以下为图表源码。",
@@ -200,6 +203,7 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "このページの目次",
 		Properties:              "プロパティ",
 		Search:                  "検索",
+		Shortcuts:               "キーボードショートカット",
 		SearchResultsOne:        "1 件の結果",
 		SearchResults:           "%d 件の結果",
 		MermaidFailed:           "図は描画されていません：Mermaid ライブラリを読み込めませんでした（オフラインまたは CDN がブロックされています）。以下はソースです。",
@@ -258,6 +262,7 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "이 페이지 목차",
 		Properties:              "속성",
 		Search:                  "검색",
+		Shortcuts:               "키보드 단축키",
 		SearchResultsOne:        "결과 1개",
 		SearchResults:           "결과 %d개",
 		MermaidFailed:           "다이어그램이 렌더링되지 않았습니다. Mermaid 라이브러리를 불러올 수 없습니다(오프라인이거나 CDN이 차단됨). 아래는 소스입니다.",
@@ -316,6 +321,7 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "Sur cette page",
 		Properties:              "Propriétés",
 		Search:                  "Rechercher",
+		Shortcuts:               "Raccourcis clavier",
 		SearchResultsOne:        "1 résultat",
 		SearchResults:           "%d résultats",
 		MermaidFailed:           "Diagramme non rendu : la bibliothèque Mermaid n'a pas pu être chargée (hors ligne, ou CDN bloqué). Sa source est affichée ci-dessous.",

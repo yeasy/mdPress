@@ -910,6 +910,55 @@ select:focus-visible {
   font-family: inherit;
 }
 
+/* ===== Keyboard shortcut list ===== */
+.shortcut-list {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 210;
+  max-width: calc(100vw - 48px);
+  padding: 14px 18px 12px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
+  font-size: 0.85rem;
+  color: #374151;
+}
+.shortcut-list[hidden] { display: none; }
+.shortcut-list h2 {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6a6a6a;
+}
+.shortcut-list dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 28px;
+  margin: 0;
+  align-items: center;
+}
+.shortcut-list dt { margin: 0; }
+.shortcut-list dd { margin: 0; display: flex; gap: 6px; justify-content: flex-end; }
+.shortcut-list kbd {
+  background: #f0f0f0;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.75rem;
+  font-family: inherit;
+  white-space: nowrap;
+}
+html[data-theme="dark"] .shortcut-list { background: #1e1e2e; border-color: #313244; color: #cdd6f4; box-shadow: 0 8px 28px rgba(0,0,0,.4); }
+html[data-theme="dark"] .shortcut-list h2 { color: #9399b2; }
+html[data-theme="dark"] .shortcut-list kbd { background: #313244; border-color: #45475a; }
+@media print { .shortcut-list { display: none; } }
+
 /* ===== Dark Mode ===== */
 /* JS sets data-theme="dark" on <html> from the reader's choice or the system
    preference. Always qualify the attribute with html: the theme toggle

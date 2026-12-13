@@ -1127,10 +1127,21 @@
       e.target.closest?.('input, textarea, select, #reader-panel, .reader-selection-tools');
   }
 
+  // Where the page can be edited an arrow key moves the caret, and one press
+  // too many must not turn the page. A published book keeps the bare arrows
+  // its readers expect; the chord turns the page everywhere.
+  function arrowsTurnPages() {
+    return !readingPreview && !document.querySelector('[data-reader-chapter][data-mdpress-editable]');
+  }
+
   document.addEventListener('keydown', function(e) {
     if (body.classList.contains('sidebar-open')) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || readerOwnsKey(e)) return;
+      // Control+Option on a Mac and Ctrl+Alt elsewhere; the desktop app's
+      // menu uses Option+Command, which a browser keeps for its own tabs.
+      var chord = e.altKey && !e.shiftKey && e.ctrlKey !== e.metaKey;
+      if (chord ? e.isComposing || e.keyCode === 229
+        : e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !arrowsTurnPages() || readerOwnsKey(e)) return;
       var link = document.querySelector(e.key === 'ArrowLeft' ? '.page-nav a.prev' : '.page-nav a.next');
       if (!link) return;
       e.preventDefault();
@@ -1140,6 +1151,80 @@
       openSearch('');
     }
   });
+
+  /* ===== Keyboard shortcut list ===== */
+  // The desktop app lists its own shortcuts in its menus and on a held Command key.
+  if (!readingPreview) (function() {
+    var mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    var holdKey = mac ? 'Meta' : 'Control';
+    var panel = null, held = false, timer = 0;
+
+    function rows() {
+      var chord = mac ? '\u2303 \u2325 ' : 'Ctrl Alt ';
+      var list = [[__ui.search, [mac ? '\u2318 K' : 'Ctrl K', '/']]];
+      [['prev', __ui.previous, '\u2190'], ['next', __ui.next, '\u2192']].forEach(function(turn) {
+        if (!document.querySelector('.page-nav a.' + turn[0])) return;
+        list.push([turn[1], arrowsTurnPages() ? [turn[2], chord + turn[2]] : [chord + turn[2]]]);
+      });
+      // The editor of a local preview adds the keys it owns.
+      return list.concat(window.__mdpressShortcuts ? window.__mdpressShortcuts(mac) : [], [[__ui.shortcuts, ['?']]]);
+    }
+
+    function hide() {
+      clearTimeout(timer);
+      timer = 0;
+      held = false;
+      if (panel) panel.hidden = true;
+    }
+
+    function show(whileHeld) {
+      if (!panel) {
+        panel = document.createElement('div');
+        panel.className = 'shortcut-list';
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', __ui.shortcuts);
+        document.body.appendChild(panel);
+      }
+      panel.textContent = '';
+      var title = document.createElement('h2');
+      title.textContent = __ui.shortcuts;
+      var list = document.createElement('dl');
+      rows().forEach(function(row) {
+        var name = document.createElement('dt'), keys = document.createElement('dd');
+        name.textContent = row[0];
+        row[1].forEach(function(key) {
+          var cap = document.createElement('kbd');
+          cap.textContent = key;
+          keys.appendChild(cap);
+        });
+        list.appendChild(name);
+        list.appendChild(keys);
+      });
+      panel.appendChild(title);
+      panel.appendChild(list);
+      panel.hidden = false;
+      held = whileHeld;
+    }
+
+    document.addEventListener('keydown', function(e) {
+      var alone = e.key === holdKey && !e.altKey && !e.shiftKey && (mac ? !e.ctrlKey : !e.metaKey);
+      if (alone) {
+        // Command is held for a moment on the way to every chord and click.
+        if (!e.repeat && !timer && !(panel && !panel.hidden)) timer = setTimeout(function() { timer = 0; show(true); }, 700);
+        return;
+      }
+      var open = panel && !panel.hidden;
+      if (timer || held) hide();
+      if (e.key === 'Escape' && open) { hide(); return; }
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !readerOwnsKey(e)) {
+        e.preventDefault();
+        if (open && !held) hide(); else show(false);
+      }
+    });
+    document.addEventListener('keyup', function(e) { if (e.key === holdKey && (timer || held)) hide(); });
+    document.addEventListener('pointerdown', function(e) { if (!panel || !panel.contains(e.target)) hide(); }, true);
+    window.addEventListener('blur', hide);
+  })();
 
   // Sidebar toggle management
   var sidebarClose = document.querySelector('.sidebar-close');

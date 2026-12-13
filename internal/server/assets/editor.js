@@ -38,6 +38,13 @@
   let restoredSelection = null;
   let followingLink = false;
   window.__mdpressEditorActive = () => !!current || !!selectionInput?.composing;
+  // Listed with the page's own shortcuts wherever the page can be edited.
+  window.__mdpressShortcuts = mac => !editablePage() ? [] : [
+    [t('Move between paragraphs', '在段落间移动'), ['\u2191', '\u2193']],
+    [t('Join with the paragraph before', '并入上一段'), ['\u232b']],
+    [t('Save and finish', '保存并结束'), [mac ? '\u2318 S' : 'Ctrl S']],
+    [t('Close the editor', '关闭编辑器'), ['Esc']],
+  ];
   window.__mdpressSelectionRange = () => selectionInput?.range;
 
   function element(tag, cls, text) {

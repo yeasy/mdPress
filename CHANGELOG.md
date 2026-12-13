@@ -6,8 +6,18 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Upgrading
+
+- In the editable local preview (`mdpress serve --edit`) and in the Mac app, a bare ← or → no longer turns the page. Use ⌃⌥← / ⌃⌥→ in the browser on a Mac, Ctrl+Alt+← / Ctrl+Alt+→ on Windows and Linux, and ⌥⌘← / ⌥⌘→ in the Mac app. A published site is unchanged.
+
+### Added
+
+- A list of keyboard shortcuts on every site page: press `?`, or hold ⌘ alone for a moment (Ctrl on Windows and Linux). It shows only what the page offers, and the editor of a local preview adds its own keys.
+- The Mac app has **Previous Chapter** and **Next Chapter** commands (⌥⌘← / ⌥⌘→), also shown when ⌘ is held and under **Help → Keyboard Shortcuts**.
+
 ### Changed
 
+- Where a page can be edited, an arrow key only moves the caret: one press too many used to jump to the neighbouring chapter. Turning the page there takes a chord that works from inside the editor as well.
 - The local preview refreshes sooner after a saved edit in a long book.
 
 ### Fixed
