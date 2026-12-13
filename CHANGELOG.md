@@ -8,7 +8,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
-- The local preview refreshes sooner after a saved edit in a long book, so joining two paragraphs or moving to the next one waits less.
+- The local preview refreshes sooner after a saved edit in a long book.
+
+### Fixed
+
+- In the local preview's editor, joining two paragraphs with Backspace or Delete, or moving to another paragraph after an edit, no longer stalls until the whole book is rebuilt. The caret is back in about 30 ms instead of 300 ms on a 118-chapter book, and the keys pressed meanwhile are no longer swallowed.
 
 ---
 

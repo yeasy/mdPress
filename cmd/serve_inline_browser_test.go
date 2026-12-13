@@ -371,15 +371,18 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		if err := chromedp.Do(ctx,
 			chromedp.Poll[chromedp.Void](`document.activeElement.matches('.cm-content')`),
 			chromedp.Evaluate[chromedp.Void](`(() => {
-				window.previewUpdates = 0;
-				document.addEventListener('reader-page-change', () => window.previewUpdates++);
 				const send = window.fetch;
+				let held = false;
+				window.saves = 0;
 				window.fetch = async (...args) => {
-					if (args[1]?.method === 'PUT') {
-						window.fetch = send;
+					const save = args[1]?.method === 'PUT';
+					if (save && !held) {
+						held = true;
 						await new Promise(resolve => { window.resumeWrite = resolve; });
 					}
-					return send(...args);
+					const response = await send(...args);
+					if (save) window.saves++;
+					return response;
 				};
 			})()`), browsertest.Keys(" do"),
 		); err != nil {
@@ -400,7 +403,9 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				return err
 			}),
 			chromedp.Evaluate[chromedp.Void](`window.resumeWrite()`),
-			chromedp.Poll[chromedp.Void](`window.previewUpdates >= 2`, chromedp.WithPollingTimeout(6*time.Second)),
+			// Both earlier paragraphs hand over as soon as they are saved,
+			// without waiting for the book to be rebuilt.
+			chromedp.Poll[chromedp.Void](`window.saves >= 2 && !document.querySelector('.mdpress-inline-edit:not([inert])')`, chromedp.WithPollingTimeout(6*time.Second)),
 			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "中文"})
 				return err
@@ -1127,9 +1132,18 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx,
 				chromedp.MouseClickXY(point.X, point.Y),
 				chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, boundary.start+" .cm-content")),
+				chromedp.Evaluate[chromedp.Void](`(() => {
+					window.pageChanges = 0;
+					document.addEventListener('reader-page-change', () => window.pageChanges++);
+				})()`),
 				browsertest.Keys(boundary.edge),
 				browsertest.Keys(boundary.key),
 				browsertest.Keys("joined"),
+				// The joined paragraph takes the caret as soon as the file is
+				// saved. Waiting for the book to rebuild stalled every join.
+				chromedp.Poll[chromedp.Void](fmt.Sprintf(
+					`document.activeElement?.matches(%q) && document.activeElement.textContent.includes("joined") && window.pageChanges === 0`,
+					passage+" .cm-content"), chromedp.WithPollingTimeout(6*time.Second)),
 			); err != nil {
 				t.Fatalf("join paragraphs and type at their junction: %v", err)
 			}
@@ -1138,6 +1152,44 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			hasCaret(t, ctx, passage)
 		})
 	}
+
+	t.Run("move to the next paragraph after the file changed outside", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		point, err := locateText(ctx, passage, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(point.X, point.Y),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, passage+" .cm-content")),
+			chromedp.Evaluate[chromedp.Void](`document.addEventListener('editor-preview-reload', () => { window.sawRebuild = true; })`),
+		); err != nil {
+			t.Fatal(err)
+		}
+		// Every marker on the open page now points into an older file.
+		outside := strings.Replace(original, "# Chapter\n\n", "# Chapter\n\nAdded outside the preview.\n\n", 1)
+		writeTestFile(t, source, outside)
+		next, err := locateText(ctx, passage+" + p", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Poll[chromedp.Void](`window.sawRebuild === true`, chromedp.WithPollingTimeout(10*time.Second)),
+			chromedp.MouseClickXY(next.X, next.Y),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, passage+" + p .cm-content"),
+				chromedp.WithPollingTimeout(6*time.Second)),
+			browsertest.Keys("X"),
+		); err != nil {
+			t.Fatalf("open the next paragraph on the rebuilt page: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(outside, "The next paragraph", "TheX next paragraph", 1))
+	})
 
 	clickCount := func(point textPoint, count int64) chromedp.Action[chromedp.Void] {
 		return chromedp.MouseClickXY(point.X, point.Y, func(event *input.DispatchMouseEventParams) {

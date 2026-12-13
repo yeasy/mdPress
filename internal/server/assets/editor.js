@@ -20,6 +20,11 @@
   let current = null;
   let chapterToggle = null;
   let settled = null;
+  // Passages saved on a page that has not been rebuilt yet. Each keeps showing
+  // its saved text until the rebuilt page replaces it.
+  const kept = new Set();
+  // Paragraphs whose rendering is older than their saved source.
+  const outdated = new WeakSet();
   let focusAfterReload = null;
   let nextAfterReload = null;
   const pendingPassages = [];
@@ -110,7 +115,8 @@
     if (s.block) {
       const top = (s.host || s.block).getBoundingClientRect().top;
       s.top += top - s.startTop;
-      if (keepPassage) settled = s;
+      if (keepPassage && s.inPlace) kept.add(s);
+      else if (keepPassage) settled = s;
       else restoreBlock(s);
       if (restoreFocus && !keepPassage && s.block.isConnected) focusBlock(s.block);
     } else if (s.chapter) {
@@ -196,7 +202,8 @@
     // Both editors use LF, including when the source uses CRLF.
     if (typeof data.text === 'string') data.text = data.text.replace(/\r\n?/g, '\n');
     if (!response.ok && !(response.status === 409 && options.method === 'PUT')) {
-      throw Error(data.error || t('The source request failed', '源文件请求失败') + ' (' + response.status + ')');
+      throw Object.assign(Error(data.error || t('The source request failed', '源文件请求失败') + ' (' + response.status + ')'),
+        {changed:response.status === 409});
     }
     return {data, code:response.status};
   }
@@ -430,13 +437,107 @@
     if (!openPassage(block, next.hit, next.select, next.caret ?? next.edge, next)) recoverPassages();
   }
 
+  // The server finds a passage in the Markdown file, not in the built page, so
+  // the markers on this page can follow a saved change without a rebuild.
+  function rebasePage(s) {
+    const [revision, from, size] = s.block.dataset.mdpressInline.split(':');
+    const start = +from, end = start + +size;
+    const move = marker => {
+      const [base, offset, length] = marker.split(':');
+      if (base !== revision) return marker;
+      const after = +offset >= end, around = !after && +offset <= start && +offset + +length >= end;
+      return [s.previewRevision, +offset + (after ? s.previewDelta : 0), +length + (around ? s.previewDelta : 0)].join(':');
+    };
+    for (const block of article.querySelectorAll(blockSelector)) block.dataset.mdpressInline = move(block.dataset.mdpressInline);
+    for (const target of pendingPassages) if (target.anchor) target.anchor = move(target.anchor);
+  }
+
+  function release(block) {
+    const s = [...kept].find(s => s.block === block);
+    if (!s) return false;
+    kept.delete(s);
+    restoreBlock(s);
+    outdated.add(block);
+    return true;
+  }
+
+  // The rebuilt page cannot replace this one while a passage is open, but it
+  // can lend the paragraphs saved since then their real rendering.
+  let refreshing = false;
+  async function refreshKept() {
+    if (refreshing || !(kept.size || current?.stale)) return;
+    refreshing = true;
+    try {
+      const response = await fetch(location.pathname, {cache:'no-store', credentials:'same-origin'});
+      if (!response.ok) return;
+      const built = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const fresh = new Map([...built.querySelectorAll(blockSelector)].map(el => [el.dataset.mdpressInline, el]));
+      const adopt = el => [...document.importNode(el, true).childNodes];
+      for (const s of [...kept]) {
+        const match = s.block.isConnected && fresh.get(s.block.dataset.mdpressInline);
+        if (!match) continue;
+        kept.delete(s);
+        s.passage.destroy();
+        s.block.replaceChildren(...adopt(match));
+      }
+      const s = current;
+      const match = s?.stale && s.rendered && !s.wrote && s.block.isConnected && fresh.get(s.block.dataset.mdpressInline);
+      if (match) {
+        s.rendered = adopt(match);
+        s.stale = false;
+        outdated.delete(s.block);
+      }
+    } catch (_) { /* The next rebuild or the reload brings the real page. */ }
+    finally { refreshing = false; }
+  }
+
+  // Waiting for the whole book to rebuild between two paragraphs stalls the
+  // caret, so a plain paragraph hands over at once. Anything whose rendering
+  // reaches beyond its own block still waits for the rebuilt page.
+  function movesInPlace(s, next) {
+    return !!next && !next.dragSelection && next.section === undefined && next.page === page() && s.page === page() &&
+      !s.span && !!s.rendered && !s.block.matches('h1, h2, h3, h4, h5, h6') &&
+      !s.rendered.some(node => node.nodeType === 1 && (node.matches(blockSelector) || node.querySelector(blockSelector)));
+  }
+
+  function moveInPlace(s, next, structure = null, result = null) {
+    const neighbor = structure?.neighbor &&
+      [...article.querySelectorAll(blockSelector)].find(el => el.dataset.mdpressInline === structure.neighbor);
+    rebasePage(s);
+    if (!structure) {
+      if (s.wrote || s.stale) {
+        s.saved = s.inPlace = true;
+        s.passage.settle();
+        syncControls(s);
+      }
+      closeEditor(s, false, !!s.saved);
+    } else {
+      closeEditor(s, false);
+      let merged = null;
+      if (neighbor) {
+        release(neighbor);
+        const [first, second] = structure.kind === 'previous' ? [neighbor, s.block] : [s.block, neighbor];
+        first.append(...second.childNodes);
+        second.remove();
+        merged = first;
+        merged.dataset.mdpressInline = result.anchor;
+      } else s.block.remove();
+      // The joined text is on disk; what the page shows for it is a guess.
+      if (merged) {
+        outdated.add(merged);
+        Object.assign(next, {block:merged, anchor:result.anchor, caret:result.caret});
+      }
+    }
+    resumePassage(next);
+  }
+
   function completePassage(s) {
     const next = s.exit?.next;
     // Rebase untouched targets by their normalized UTF-16 offsets. Text
     // alone cannot distinguish identical paragraphs after an insertion.
     const [revision, start] = s.block.dataset.mdpressInline.split(':');
     for (const target of pendingPassages) {
-      const [base, offset, length] = target.anchor.split(':');
+      const [base, offset, length] = (target.anchor ?? '').split(':');
       if (base !== revision) continue;
       const shift = +offset > +start ? s.previewDelta : 0;
       target.anchor = [s.previewRevision, +offset + shift, length].join(':');
@@ -463,6 +564,7 @@
       }
       if (s !== current) return;
       const destination = s.exit.next;
+      if (movesInPlace(s, destination)) { moveInPlace(s, destination); return; }
       if (!s.wrote && !deferredReload) {
         closeEditor(s, !destination);
         if (destination) resumePassage(destination);
@@ -524,6 +626,7 @@
       if (s.writing && !await s.writing) return;
       const result = await writePassage(s, {...structure, anchor:s.span?.marker ?? s.block.dataset.mdpressInline});
       if (!result || s !== current) return;
+      if (movesInPlace(s, next) && (structure.kind === 'remove' || result.anchor)) { moveInPlace(s, next, structure, result); return; }
       if (result.anchor) Object.assign(next, {block:null, anchor:result.anchor, caret:result.caret});
       s.exit = {next};
       awaitPassagePreview(s);
@@ -1276,6 +1379,18 @@
       remember(s);
     } catch (error) {
       if (s !== current || !s.block.isConnected) return;
+      // Someone else changed the file after this page was built, so its
+      // markers no longer fit. The rebuilt page is waiting: find the passage there.
+      if (error.changed && deferredReload && !s.host && s.destination?.tag) {
+        current = null;
+        deferredReload = false;
+        nextAfterReload = Object.assign(blockDestination(s.block), s.destination,
+          {block:null, anchor:null, staleRevisions:new Set(), previewRevision:null});
+        const waiting = pendingPassages.indexOf(s.destination);
+        if (waiting >= 0) pendingPassages[waiting] = nextAfterReload;
+        window.__mdpressLiveReload?.();
+        return;
+      }
       recoverPassages(s.selection?.replacement);
       if (s.host) restoreBlock(s);
       s.host = null;
@@ -1312,11 +1427,13 @@
     }
     if (current?.busy || current?.chapter) return false;
     if (current) closeEditor(current, false);
+    const stale = release(block) || outdated.has(block);
+    for (const covered of select?.span?.covered ?? []) release(covered);
     const top = block.getBoundingClientRect().top;
     const span = select?.span;
     const marker = span?.marker ?? block.dataset.mdpressInline;
     const s = current = {block, page:page(), marker, span, top, startTop:top, selection:select,
-      previewRevision:marker.split(':')[0], previewDelta:0, staleRevisions:new Set(),
+      previewRevision:marker.split(':')[0], previewDelta:0, staleRevisions:new Set(), stale, destination,
       pending:destination?.field ? destination : null,
       index:[...article.querySelectorAll(blockSelector)].indexOf(block)};
     mountPassage(s, hit, edge);
@@ -1460,9 +1577,10 @@
     }
     if (!event.detail || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (link) event.preventDefault();
-    if (event.detail !== 1 || selectionInput || window.getSelection()?.isCollapsed === false ||
-        excludedFromEdit(event.target)) return;
+    if (event.detail !== 1 || selectionInput || window.getSelection()?.isCollapsed === false) return;
     const block = event.target.closest(blockSelector);
+    // A paragraph saved a moment ago still shows its closed editor.
+    if (!(block && release(block)) && excludedFromEdit(event.target)) return;
     const hit = block && hitText(block, event.clientX, event.clientY, link);
     if (hit) openPassage(block, hit);
     else if (current?.passage && !current.host.contains(event.target) && !current.block.contains(event.target)) {
@@ -1510,7 +1628,10 @@
   document.addEventListener('editor-preview-reload', event => {
     const detail = event.detail || {};
     if (detail.type !== 'reload' && detail.type !== 'error') return;
-    if (detail.type === 'reload') deferredReload = true;
+    if (detail.type === 'reload') {
+      deferredReload = true;
+      refreshKept();
+    }
     if (!current) return;
     if (current.busy && !current.block && !current.chapter) current.eventDuringSave = detail;
     else rebuilt(current, detail);
@@ -1541,6 +1662,8 @@
       settled.passage.destroy();
       settled = null;
     }
+    for (const s of kept) s.passage.destroy();
+    kept.clear();
     install();
     if (deferredReload) {
       deferredReload = false;
