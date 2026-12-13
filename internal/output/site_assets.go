@@ -128,6 +128,9 @@ type assetExtractor struct {
 	outputDir      string
 	previous       *os.Root
 	readingPreview bool
+	// attachmentIssue, when set, receives a download that cannot be
+	// published instead of the page failing.
+	attachmentIssue func(source string, err error)
 	// names maps content hash to the written file's name.
 	names map[string]string
 }
@@ -278,6 +281,11 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (s
 	}
 	if a.readingPreview {
 		return attachment.RewriteForReadingPreview(body, root, dir, publish), nil
+	}
+	if a.attachmentIssue != nil {
+		return attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
+			a.attachmentIssue(page.SourcePath, err)
+		}), nil
 	}
 	body, err = attachment.Rewrite(body, root, dir, "site", publish)
 	if err != nil {

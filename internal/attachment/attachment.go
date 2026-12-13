@@ -75,7 +75,21 @@ func Check(content, root, sourceDir, format string, report func(error)) {
 	_, _ = rewrite(content, root, sourceDir, format, nil, false, report)
 }
 
-func rewrite(content, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool, report func(error)) (string, error) {
+// RewriteTolerant publishes the downloads it can and reports the rest. A
+// link that cannot be published keeps its words as plain text marked with the
+// reason, so one bad link never costs the page. The live preview uses this:
+// the author sees the book and the problem at once, and a build still fails.
+func RewriteTolerant(content, root, sourceDir, format string, publish func(File) (string, error), report func(error)) string {
+	body, _ := rewrite(content, root, sourceDir, format, publish, false, func(err error) {
+		if report != nil {
+			report(err)
+		}
+	}, true)
+	return body
+}
+
+func rewrite(content, root, sourceDir, format string, publish func(File) (string, error), readingPreview bool, report func(error), tolerant ...bool) (string, error) {
+	keepText := readingPreview || len(tolerant) > 0 && tolerant[0]
 	if root == "" || !strings.Contains(content, "<") {
 		return content, nil
 	}
@@ -123,13 +137,19 @@ func rewrite(content, root, sourceDir, format string, publish func(File) (string
 			if err != nil {
 				if report != nil {
 					report(err)
-					continue
+					if !keepText {
+						continue
+					}
 				}
-				if !readingPreview {
+				if !keepText {
 					return "", err
 				}
 				out.WriteString(content[last:start])
-				out.WriteString(`<span class="attachment-unavailable">`)
+				if readingPreview {
+					out.WriteString(`<span class="attachment-unavailable">`)
+				} else {
+					out.WriteString(`<span class="attachment-unavailable" title="` + html.EscapeString(Reason(err)) + `">`)
+				}
 				if tt == html.SelfClosingTagToken {
 					out.WriteString("</span>")
 				}
@@ -222,6 +242,15 @@ func rewriteLink(t *html.Token, root, sourceDir, format string, publish func(Fil
 		t.Attr[download].Val = file.Name
 	}
 	return true, nil
+}
+
+// Reason is the part of an attachment error that says what is wrong,
+// without the link it was found on.
+func Reason(err error) string {
+	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(inner) {
+		err = inner
+	}
+	return err.Error()
 }
 
 // These are common downloadable files that require explicit publication.

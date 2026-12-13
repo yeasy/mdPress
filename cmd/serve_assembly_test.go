@@ -205,3 +205,34 @@ func TestStandaloneWriter(t *testing.T) {
 		t.Errorf("standalone.html = %q, want the latest render's page", got)
 	}
 }
+
+// The live preview keeps a page whose link points at a file a site does not
+// publish, marking the link with the reason. A build still refuses it.
+func TestServeToleratesUnpublishableAttachment(t *testing.T) {
+	book, out := t.TempDir(), t.TempDir()
+	writeProject(t, book, map[string]string{
+		"SUMMARY.md":         "# Summary\n\n* [One](one.md)\n",
+		"one.md":             "# One\n\nSee [the config](examples/site.yaml) and [the data](examples/data.csv).\n",
+		"examples/site.yaml": "a: 1\n",
+		"examples/data.csv":  "a,b\n",
+	})
+	cfg, err := config.Discover(t.Context(), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
+		t.Fatalf("the live preview must survive the link: %v", err)
+	}
+	page, err := os.ReadFile(filepath.Join(out, "one.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(page)
+	if !strings.Contains(text, `<span class="attachment-unavailable" title="site does not package this file type;`) ||
+		!strings.Contains(text, `>the config</span>`) || strings.Contains(text, `href="examples/site.yaml"`) {
+		t.Errorf("the unpublishable link should be marked text:\n%s", text)
+	}
+	if !strings.Contains(text, `data.csv"`) || strings.Contains(text, `>the data</span>`) {
+		t.Errorf("a publishable download on the same page must stay a link")
+	}
+}

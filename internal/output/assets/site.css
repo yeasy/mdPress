@@ -761,6 +761,10 @@ select:focus-visible {
    control: the page has already scrolled to it, so it needs no ring. */
 .content :is(h1, h2, h3, h4, h5, h6, [data-mdpress-inline], [tabindex="-1"]):focus-visible { outline: none; }
 
+/* A link to a file the site cannot publish keeps its words. The dashes and
+   the tooltip say why it is not a link. */
+.content .attachment-unavailable { border-bottom: 1px dashed currentColor; cursor: help; opacity: .75; }
+
 /* ===== Skip to Content ===== */
 .skip-link {
   position: absolute; top: -100%; left: 16px; z-index: 9999;

@@ -124,6 +124,9 @@ type SiteGenerator struct {
 	SharedOutputDir bool
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
 	ReadingPreview bool
+	// AttachmentIssue makes a download that cannot be published a report
+	// instead of a failed build. The page keeps the link's words as text.
+	AttachmentIssue func(source string, err error)
 	// NativeSidebar is set only by the desktop reader, which has its own navigation.
 	NativeSidebar   bool
 	PreviousPreview string
@@ -288,6 +291,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// Deployed pages reference image files; the pipeline hands us data URIs.
 	assets := newAssetExtractor(outputDir)
 	assets.readingPreview = g.ReadingPreview
+	assets.attachmentIssue = g.AttachmentIssue
 	if g.ReadingPreview && g.NativeSidebar && g.PreviousPreview != "" {
 		// A canceled or superseded preview may already be gone.
 		if previous, err := os.OpenRoot(g.PreviousPreview); err == nil {

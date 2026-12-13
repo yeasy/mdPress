@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -166,6 +167,14 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	siteGen.ReadingPreview = mode.readingPreview
 	siteGen.ReadingFile = mode.readingFile
 	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport()
+	if mode.live {
+		// While writing, a link to a file the site cannot publish must not
+		// take the preview down. The page marks the link, and a build or
+		// the publish check still refuses it.
+		siteGen.AttachmentIssue = func(source string, err error) {
+			slog.Warn("A linked file is left out of the preview", slog.String("chapter", source), slog.String("reason", err.Error()))
+		}
+	}
 	if (mode.live || siteGen.ReadingPreview) && !utils.CacheDisabled() {
 		siteGen.MathCache = &previewMathCache{}
 	}
