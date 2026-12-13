@@ -132,6 +132,8 @@ Numbers you wrote yourself are recognized:
 - With `section_numbers: on`, only sections without a number get one, counting on from the numbers you wrote.
 - A heading that opens with a step number, such as `1. Install` or `2) Run`, is not numbered again.
 
+A chapter's closing "Summary", "Chapter summary" or "Recap" takes no number and is not counted, whether it is a heading or a page of its own.
+
 A plain folder of Markdown files, without `book.yaml` or `SUMMARY.md`, is not numbered by default. Set `section_numbers: on` to number it.
 
 Exclude a single heading with `{.unnumbered}`. The headings below it are not numbered either:

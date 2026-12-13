@@ -45,6 +45,7 @@ func bookOptions() numberingOptions {
 // A book written without numbers is numbered: chapters, the chapters nested
 // under them, and the headings inside, down to the configured depth. Front
 // and back matter stand outside the count, and so does everything in them.
+// A chapter's closing summary is listed bare, as a heading or a page.
 func TestNumberBookHeadingsNumbersAnUnnumberedBook(t *testing.T) {
 	headings := []toc.HeadingInfo{
 		{Level: 1, Text: "My Book", Chapter: true, SourceFile: "README.md"},
@@ -59,6 +60,7 @@ func TestNumberBookHeadingsNumbersAnUnnumberedBook(t *testing.T) {
 		{Level: 2, Text: "Left out", Subheading: true},
 		{Level: 3, Text: "Below a heading that was left out", Subheading: true},
 		{Level: 2, Text: "Going deeper", Subheading: true},
+		{Level: 2, Text: "Summary", Subheading: true},
 		{Level: 1, Text: "Advanced", Chapter: true},
 		{Level: 2, Text: "In this chapter", Subheading: true},
 		{Level: 2, Text: "Install"},
@@ -66,6 +68,8 @@ func TestNumberBookHeadingsNumbersAnUnnumberedBook(t *testing.T) {
 		{Level: 4, Text: "Verify", Subheading: true},
 		{Level: 2, Text: "Configure"},
 		{Level: 4, Text: "A deep heading right under the title", Subheading: true},
+		{Level: 2, Text: "本章小结"},
+		{Level: 3, Text: "Below the chapter summary", Subheading: true},
 		{Level: 1, Text: "Appendix A", Chapter: true},
 		{Level: 2, Text: "Terms", Subheading: true},
 	}
@@ -73,8 +77,8 @@ func TestNumberBookHeadingsNumbersAnUnnumberedBook(t *testing.T) {
 	opts.Unnumbered = map[int]bool{9: true}
 	numbers := checkLabels(t, headings, opts, []string{
 		"", "", "", "",
-		"#1", "1.1", "1.1.1", "", "1.2", "", "", "1.3",
-		"#2", "", "2.1", "2.1.1", "", "2.2", "2.2.1",
+		"#1", "1.1", "1.1.1", "", "1.2", "", "", "1.3", "",
+		"#2", "", "2.1", "2.1.1", "", "2.2", "2.2.1", "", "",
 		"", "",
 	})
 	if numbers[4].Ref != "1" || numbers[6].Ref != "1.1.1" || numbers[9].Ref != "" {
@@ -93,7 +97,7 @@ func TestNumberBookHeadingsLeavesAHandNumberedBookAlone(t *testing.T) {
 		{Level: 2, Text: "1.1 什么是发布工程"},
 		{Level: 3, Text: "1.1.1 定义", Subheading: true},
 		{Level: 3, Text: "1.1.2 范围", Subheading: true},
-		{Level: 3, Text: "小结", Subheading: true},
+		{Level: 3, Text: "延伸阅读", Subheading: true},
 		{Level: 2, Text: "1.2 生命周期"},
 		{Level: 1, Text: "第二章 构建", Chapter: true},
 		{Level: 2, Text: "2.1 编译"},

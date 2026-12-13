@@ -6,9 +6,22 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.20.0] - 2026-12-13
+
+### Upgrading
+
+- A book with a chapter outline (`book.yaml` chapters or `SUMMARY.md`) whose headings carry no numbers now shows chapter labels and section numbers everywhere, not only chapter labels in the PDF contents. Page counts and the look of sidebars change. To keep the previous output, set `output.section_numbers: off`, and `output.toc_chapter_numbers: false` to drop chapter labels too.
+- A book whose sections are already numbered by hand, and a plain folder of Markdown files, build as before.
+- Cross-references to sections (`{{ref:id}}`) print the number the heading shows. They used to count headings by level across the whole book.
+
+### Added
+
+- Headings are numbered automatically, so titles need no hand-written numbers. A book with a chapter outline shows chapter labels (`Chapter 1`) and section numbers (`1.1`, `1.1.1`) in body headings, sidebars, page navigation, the PDF contents and bookmarks, the ePub contents and cross-references. The Markdown is not changed. Numbers written by hand are kept: a book whose sections are already numbered takes no section numbers. A chapter's closing "Summary" stays bare. Set `output.section_numbers` to `on` or `off`, `output.section_number_depth` for the depth, or mark one heading `{.unnumbered}`. Turn chapter labels off with `output.toc_chapter_numbers: false`.
+
 ### Changed
 
-- Headings are numbered automatically. A book with a chapter outline shows chapter labels (`Chapter 1`) and section numbers (`1.1`, `1.1.1`) in body headings, sidebars, page navigation, the PDF contents and bookmarks, the ePub contents and cross-references. The Markdown is not changed. Numbers written by hand are kept: a book whose sections are already numbered takes no section numbers. Set `output.section_numbers` to `on` or `off`, `output.section_number_depth` for the depth, or mark one heading `{.unnumbered}`. Turn chapter labels off with `output.toc_chapter_numbers: false`.
 - Pages listed before the first chapter that carries its own number, such as an introduction ahead of "Chapter 1", no longer take a chapter label in the PDF contents.
 - `mdpress quickstart` prints one command to open the book for editing. In a blank chapter, choose **Start writing** to enter the first paragraph.
 - Site search opens the matching section without repeating the same passage under its chapter. Chinese phrases rank ahead of scattered characters. Use straight or curly double quotes for an exact phrase.
@@ -1889,7 +1902,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/yeasy/mdpress/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/yeasy/mdpress/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/yeasy/mdpress/compare/v0.17.17...v0.18.0
 [0.17.17]: https://github.com/yeasy/mdpress/compare/v0.17.16...v0.17.17

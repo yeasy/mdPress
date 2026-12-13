@@ -42,6 +42,10 @@ type numberingOptions struct {
 // in review") only starts with a figure.
 var writtenStepNumber = regexp.MustCompile(`^\s*(\d{1,3})(\s*[.)、．:：）]\s*|\s+)\S`)
 
+// A chapter's closing summary stands outside the count, as a page of its own
+// or as a heading: books list it bare ("本章小结"), not as "1.6 本章小结".
+var chapterSummaryTitle = regexp.MustCompile(`^\s*(?:本章小结|本章总结|本章回顾|小结|(?i:(?:chapter\s+)?summary|recap))\s*$`)
+
 var chineseSectionOrdinal = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百千零〇两\d]+)\s*节`)
 
 // writtenSectionNumber reports whether a section heading carries a number its
@@ -195,7 +199,7 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 		if !heading.Subheading {
 			intro = introduces[i]
 		}
-		if !parent.counted || depth > opts.Depth || opts.Unnumbered[i] {
+		if !parent.counted || depth > opts.Depth || opts.Unnumbered[i] || chapterSummaryTitle.MatchString(heading.Text) {
 			continue
 		}
 		for deeper := range counts {

@@ -80,6 +80,7 @@ v0.17.16 ███████████████████████�
 v0.17.17 █████████████████████████████████████████ released (2026-12-07)
 v0.18.0  █████████████████████████████████████████ released (2026-12-10)
 v0.19.0  █████████████████████████████████████████ released (2026-12-11)
+v0.20.0  █████████████████████████████████████████ released (2026-12-13)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1429,6 +1430,10 @@ Search original sources locally and explore focused knowledge graphs. The Mac ed
 ## v0.19.0 — Editing in the browser and faster previews
 
 Edit passages and links in the local browser preview or switch to the full chapter source. Keep typing as changes save. Open the chapter outline on narrow screens and spend less time waiting for Mac previews and repeat PDF exports.
+
+## v0.20.0 — Automatic heading numbers
+
+Chapters and sections are numbered automatically in every output, with numbers written by hand kept as they are. The browser preview gains Cut, and editing in the Mac app responds on the first tap.
 
 ## v1.0.0 - Stable Release
 
