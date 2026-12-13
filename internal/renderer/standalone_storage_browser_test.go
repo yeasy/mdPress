@@ -3,6 +3,9 @@ package renderer
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +116,80 @@ func TestStandaloneSidebarScrollBeforeLayoutIsKept(t *testing.T) {
 	}
 	if active != 1 {
 		t.Errorf("active links = %v, want the scroll spy to have marked one", active)
+	}
+}
+
+// A reader can scroll the contents while a long book is still loading, before
+// the page script has started. That place is kept and saved too. On a slow
+// machine the check above scrolled that early and lost its place.
+func TestStandaloneSidebarScrollBeforeScriptIsKept(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	content, err := os.ReadFile(writeLongTOCStandalone(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := string(content)
+	marker := strings.Index(document, "mdpress-sidebar-scroll-")
+	if marker < 0 {
+		t.Fatal("the page script is missing from the document")
+	}
+	script := strings.LastIndex(document[:marker], "<script")
+	if script < 0 {
+		t.Fatal("the page script has no opening tag")
+	}
+	// Stand in for a long book: the page script arrives well after the contents.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, document[:script])
+		w.(http.Flusher).Flush()
+		select {
+		case <-time.After(700 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, document[script:])
+	}))
+	t.Cleanup(server.Close)
+	// Scroll as soon as the contents can, and note whether the page had
+	// already been told of it when the parser reached the page script.
+	early := `new MutationObserver(() => {
+		const sidebar = document.getElementById('left-sidebar');
+		if (!sidebar) return;
+		if (window.scrolledEarly === undefined && sidebar.scrollHeight >= sidebar.clientHeight + 300) {
+			window.scrolledEarly = false;
+			sidebar.addEventListener('scroll', () => { window.scrolledEarly = true; }, {once: true});
+			sidebar.scrollTop = 300;
+		}
+		if (window.scrollToldBeforeScript === undefined &&
+			[...document.scripts].some(script => script.textContent.includes('mdpress-sidebar-scroll-'))) {
+			window.scrollToldBeforeScript = window.scrolledEarly === true;
+		}
+	}).observe(document, {childList: true, subtree: true});`
+	var position float64
+	var saved string
+	var beforeScript bool
+	if err := chromedp.Do(ctx,
+		func(c context.Context, target *chromedp.Target) (chromedp.Void, error) {
+			_, err := cdp.Call(c, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: early})
+			return chromedp.Void{}, err
+		},
+		chromedp.EmulateViewport(1280, 600),
+		chromedp.Navigate(server.URL),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#sidebar-nav .toc-link.active') !== null`,
+			chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(800*time.Millisecond),
+		evalInto(`document.getElementById('left-sidebar').scrollTop`, &position),
+		evalInto(`String(localStorage.getItem('mdpress-sidebar-scroll-current'))`, &saved),
+		evalInto(`window.scrollToldBeforeScript === true`, &beforeScript),
+		chromedp.EmulateViewport(0, 0),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !beforeScript {
+		t.Fatal("the contents did not finish scrolling before the page script ran")
+	}
+	if position < 295 || position > 305 || saved != fmt.Sprint(position) {
+		t.Errorf("sidebar scrollTop = %v, saved %q; want the reader's 300 kept and saved", position, saved)
 	}
 }
 

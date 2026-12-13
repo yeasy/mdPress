@@ -134,8 +134,14 @@
   }, { passive: true });
   window.addEventListener('pagehide', saveSidebarScroll);
 
-  // Restore sidebar scroll on page load
-  restoreSidebarScroll();
+  // Restore sidebar scroll on page load. In a long book the reader may have
+  // scrolled the contents before this script started: keep that place.
+  if (leftSidebar.scrollTop > 0) {
+    keepSidebarPosition();
+    saveSidebarScroll();
+  } else {
+    restoreSidebarScroll();
+  }
 
   // ============================================================
   // Left TOC collapse/expand with transition animations
