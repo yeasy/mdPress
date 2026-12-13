@@ -267,7 +267,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		input.setSelectionRange(input.value.length, input.value.length);
 	})()`)
 
-	t.Run("chapter source mode autosaves and restores reading position", func(t *testing.T) {
+	t.Run("chapter source mode autosaves and keeps the reading position", func(t *testing.T) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)
 		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
@@ -278,6 +278,24 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		point, err := locateText(ctx, passage, 6)
 		if err != nil || point.ScrollY < 1000 {
 			t.Fatalf("locate a reading position deep in the chapter: %+v, %v", point, err)
+		}
+		// The source opens on the passage being read, not at its top, and
+		// leaving it untouched returns to the very same place.
+		openSource(t, ctx, original)
+		if err := chromedp.Do(ctx,
+			chromedp.Poll[chromedp.Void](`(() => {
+				const input = document.querySelector('.mdpress-chapter-source-input');
+				return input.scrollTop > 0 && input.selectionStart > 0 && input.selectionStart === input.selectionEnd &&
+					input.value[input.selectionStart - 1] === '\n';
+			})()`, chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('.page-header .mdpress-source-toggle').click()`),
+			chromedp.PollFunction[chromedp.Void](`(top) => {
+				const paragraph = document.querySelector('#main-content #passage + p');
+				return !document.querySelector('.mdpress-chapter-source') && paragraph &&
+					Math.abs(paragraph.getBoundingClientRect().top-top) <= 1;
+			}`, chromedp.WithPollingArgs(point.Top), chromedp.WithPollingTimeout(6*time.Second)),
+		); err != nil {
+			t.Fatalf("open the source on the passage being read and come back to it: %v", err)
 		}
 		openSource(t, ctx, original)
 		if err := chromedp.Do(ctx, moveToEndOfSource,
@@ -308,17 +326,18 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			t.Fatalf("edit again and immediately return to preview: %v", err)
 		}
 		waitForSource(t, ctx, firstDraft+" More source text.")
-		if err := chromedp.Do(ctx, chromedp.PollFunction[chromedp.Void](`(top) => {
-			const paragraph = document.querySelector('#main-content #passage + p');
+		// The preview comes back on the words just edited.
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`(() => {
 			const toggle = document.querySelector('.page-header .mdpress-source-toggle');
+			const edited = [...document.querySelectorAll('#main-content p')].find(p => p.textContent === 'First source edit. More source text.');
+			const box = edited?.getBoundingClientRect();
 			return !document.querySelector('#main-content.mdpress-source-mode') &&
 				!document.querySelector('.mdpress-chapter-source') &&
 				toggle?.getAttribute('aria-pressed') === 'false' &&
 				toggle.getAttribute('aria-label') === 'Markdown source' &&
-				paragraph && Math.abs(paragraph.getBoundingClientRect().top-top) <= 3 &&
-				[...document.querySelectorAll('#main-content p')].some(p => p.textContent === 'First source edit. More source text.');
-		}`, chromedp.WithPollingArgs(point.Top), chromedp.WithPollingTimeout(6*time.Second))); err != nil {
-			t.Fatalf("return to the same reading position with the latest Markdown rendered: %v", err)
+				box && box.top >= 0 && box.bottom <= innerHeight;
+		})()`, chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+			t.Fatalf("return to the edited passage with the latest Markdown rendered: %v", err)
 		}
 	})
 

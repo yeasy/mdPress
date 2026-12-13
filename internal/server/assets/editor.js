@@ -11,7 +11,7 @@
   const passageLabel = t('Edit this passage', '编辑此处正文');
   const blockSelector = '[data-mdpress-inline]';
   const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
-  const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
+  const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .figure-ref, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
   const graphemes = new Intl.Segmenter();
   const words = new Intl.Segmenter(undefined, {granularity:'word'});
   const drafts = new Map();
@@ -115,6 +115,7 @@
     if (s.selection?.replacement || (s.pending && s.pending === pendingPassages[0])) {
       recoverPassages(s.selection?.replacement);
     }
+    if (s.chapter && s.reading && s.input?.isConnected && !s.input.hidden) s.reading.place = leaveSourcePlace(s);
     clearTimeout(s.timer);
     clearTimeout(s.waitTimer);
     clearTimeout(s.autosaveTimer);
@@ -656,7 +657,88 @@
     return {scroll:window.scrollY, heading:heading?.id, top:heading?.getBoundingClientRect().top};
   }
 
+  // The passage at the top of the reading area, as a place in the chapter
+  // source, so the source view can open on the same words.
+  function sourcePlace() {
+    const headerBottom = document.querySelector('.page-header')?.getBoundingClientRect().bottom ?? 0;
+    // A passage that starts in view can keep its exact place. One already
+    // scrolled partly past the top can only be lined up by its first line.
+    let partial = null;
+    for (const block of article.querySelectorAll(blockSelector)) {
+      const range = /^[0-9a-f]+:(\d+):\d+$/.exec(block.dataset.mdpressInline);
+      const rect = block.getBoundingClientRect();
+      if (!range || !rect.height || rect.bottom <= headerBottom + 4) continue;
+      if (rect.top >= headerBottom) return rect.top < innerHeight * .6 || !partial ? {offset:+range[1], top:rect.top} : partial;
+      partial ||= {offset:+range[1], top:rect.top};
+    }
+    return partial;
+  }
+
+  // Where each wrapped line of the source view falls, measured in a copy
+  // that wraps the way the field does.
+  function sourceRuler(input) {
+    const copy = element('div', 'mdpress-chapter-source-input');
+    copy.style.cssText = 'position:absolute;inset-inline-start:0;top:0;visibility:hidden;pointer-events:none;' +
+      'height:auto;min-height:0;box-sizing:border-box;border:0;white-space:pre-wrap;';
+    copy.style.width = input.clientWidth + 'px';
+    const text = document.createTextNode(''), mark = element('span', '', '\u200b');
+    copy.append(text, mark);
+    input.parentElement.append(copy);
+    return {
+      top(offset) { text.data = input.value.slice(0, offset); return mark.offsetTop; },
+      done() { copy.remove(); },
+    };
+  }
+
+  function showSourcePlace(s) {
+    const input = s.input, place = s.place;
+    if (!place) return;
+    const offset = Math.min(place.offset, input.value.length);
+    const ruler = sourceRuler(input);
+    const top = ruler.top(offset);
+    ruler.done();
+    input.setSelectionRange(offset, offset);
+    input.scrollTop = Math.max(0, top - Math.max(0, place.top - input.getBoundingClientRect().top));
+    s.placedScroll = input.scrollTop;
+  }
+
+  // The reverse: the source line at the top of the field, or the caret's
+  // when it is in view, as the place to return to in the preview.
+  function leaveSourcePlace(s) {
+    const input = s.input;
+    if (!s.touched && input.scrollTop === s.placedScroll) return null;
+    const value = input.value, ruler = sourceRuler(input), box = input.getBoundingClientRect();
+    const starts = [0];
+    for (let at = value.indexOf('\n'); at >= 0; at = value.indexOf('\n', at + 1)) starts.push(at + 1);
+    let low = 0, high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (ruler.top(starts[middle]) < input.scrollTop) low = middle + 1; else high = middle;
+    }
+    let offset = starts[low], top = ruler.top(offset);
+    const caret = input.selectionStart, caretTop = ruler.top(caret);
+    if (s.touched && caretTop >= input.scrollTop && caretTop < input.scrollTop + input.clientHeight) {
+      offset = caret; top = caretTop;
+    }
+    ruler.done();
+    return {offset, top:box.top + top - input.scrollTop};
+  }
+
   function restoreReadingPosition(position) {
+    if (position.place) {
+      let target = null;
+      for (const block of article.querySelectorAll(blockSelector)) {
+        const range = /^[0-9a-f]+:(\d+):(\d+)$/.exec(block.dataset.mdpressInline);
+        if (!range) continue;
+        target = block;
+        if (+range[1] + +range[2] >= position.place.offset) break;
+      }
+      if (target) {
+        const headerBottom = document.querySelector('.page-header')?.getBoundingClientRect().bottom ?? 0;
+        window.scrollTo({top:Math.max(0, window.scrollY + target.getBoundingClientRect().top - Math.max(position.place.top, headerBottom)), behavior:'instant'});
+        return;
+      }
+    }
     const heading = position.heading && document.getElementById(position.heading);
     const top = heading && article.contains(heading)
       ? window.scrollY + heading.getBoundingClientRect().top - position.top : position.scroll;
@@ -750,7 +832,7 @@
     if (current) closeEditor(current, false);
     const s = {trigger, chapter, page:page(), section:trigger.dataset.section, scroll:window.scrollY, top:trigger.getBoundingClientRect().top,
       index:Array.from(article.querySelectorAll('.mdpress-edit-trigger')).indexOf(trigger), original:'', revision:''};
-    if (chapter) s.reading = readingPosition();
+    if (chapter) { s.reading = readingPosition(); s.place = sourcePlace(); }
     current = s;
     const form = s.form = element('section', chapter ? 'mdpress-chapter-source' : 'mdpress-editor');
     form.id = 'mdpress-inline-editor';
@@ -855,6 +937,7 @@
       s.revision = data.revision;
       const draft = readDraft(draftKey(s));
       input.value = draft ? draft.text : data.text;
+      if (chapter) showSourcePlace(s);
       status(s, draft && draft.text !== data.text
         ? t('Draft restored from this tab.', '已恢复本标签页的草稿。')
         : t('Save with Ctrl/⌘ S. Closing keeps your draft in this tab.', '按 Ctrl/⌘ S 保存。关闭后，草稿保留在本标签页。'));

@@ -49,7 +49,7 @@ Where the preview can be edited, a bare arrow key only moves the caret and never
 
 Hover over a book link for about a second to preview the passage. On a touch screen, tap the preview icon next to the link. With a keyboard, Tab to the preview button and press Enter. Select the title in the preview to jump to the passage. Click the link in the manuscript to close any preview and edit its text or destination in place. Command-click on macOS or Ctrl-click on Windows and Linux to follow the link directly.
 
-Choose the **Markdown source** icon in the upper-right corner to edit the whole chapter’s Markdown in the reading area. Changes save shortly after you stop typing. Choose **Return to preview** in the same spot to go back to where you were reading. To edit just one section and its subsections, choose **Edit section** beside its heading. **Alt+Shift+E** opens the editor at your current reading position.
+Choose the **Markdown source** icon in the upper-right corner to edit the whole chapter’s Markdown in the reading area. The source opens on the passage you were reading. Changes save shortly after you stop typing. Choose **Return to preview** in the same spot to go back to where you were reading, or to the words you just edited. To edit just one section and its subsections, choose **Edit section** beside its heading. **Alt+Shift+E** opens the editor at your current reading position.
 
 If a passage fails to save as you switch chapters, return to that chapter in the same tab to recover the draft. If another tab or text editor changes the same file, mdPress keeps your draft so you can compare it with the file on disk. If an inline passage no longer matches the preview, copy its draft and open **Markdown source** to merge it into the current file.
 
