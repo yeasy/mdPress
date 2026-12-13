@@ -33,6 +33,11 @@ a:hover + .reader-preview-toggle, .reader-preview-toggle:hover, .reader-preview-
 }
 .reader-preview-close:hover { border-color: var(--reader-line); background: var(--reader-soft); }
 .reader-preview-summary { margin: .35rem 0 0; }
+.reader-preview-figure { margin: .5rem 0 0; max-height: min(22rem, 55dvh); overflow: auto; overscroll-behavior: contain; font-size: .85rem; }
+.reader-preview-figure > * { margin: 0 !important; }
+.reader-preview-figure :is(img, svg) { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.reader-preview-figure table { width: 100%; margin: 0; }
+.reader-preview-popover:has(.reader-preview-figure) { width: min(36rem, calc(100vw - 24px)); max-width: none; }
 .reader-preview-example {
   margin: .7rem 0 0; padding: .55rem .7rem; overflow-x: auto; border-radius: 5px;
   background: var(--reader-soft); color: var(--reader-ink); font-size: .8rem; white-space: pre;

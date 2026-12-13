@@ -89,6 +89,27 @@
         copy.querySelector('.header-anchor')?.remove();
         label.data = copy.textContent.trim();
       }
+      if (item?.matches('p.caption')) {
+        // A figure or table reference shows the figure itself.
+        label.data = item.textContent.trim();
+        const shows = el => el?.matches('figure,table,.mermaid,.table-wrapper') || el?.querySelector('img,svg,table') ? el : null;
+        const figure = shows(item.previousElementSibling) || shows(item.nextElementSibling);
+        if (figure) {
+          const copy = figure.cloneNode(true);
+          for (const el of [copy, ...copy.querySelectorAll('[data-mdpress-inline],[id],[contenteditable],[tabindex]')]) {
+            for (const name of ['data-mdpress-inline','contenteditable','tabindex']) el.removeAttribute(name);
+            // An SVG's own ids are what its markers and gradients point at.
+            if (!el.closest?.('svg')) el.removeAttribute('id');
+          }
+          for (const el of copy.querySelectorAll('img[loading]')) el.removeAttribute('loading');
+          const frame = part('div','figure','');
+          frame.append(copy);
+          summary.replaceWith(frame);
+          for (const image of frame.querySelectorAll('img')) image.addEventListener('load',position,{once:true});
+        } else summary.textContent = label.data;
+        position();
+        return;
+      }
       const blocks = [];
       for (const el of content.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,blockquote,li')) {
         if (el.closest('aside,nav,.build-meta,.page-meta')) continue;

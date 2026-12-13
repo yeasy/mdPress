@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/renderer"
 )
 
@@ -853,5 +854,26 @@ func TestResolveSiteOutputDir(t *testing.T) {
 				t.Errorf("resolveSiteOutputDir(%q, %q, %v) = %q, want %q", tt.baseDir, tt.override, tt.formats, got, tt.want)
 			}
 		})
+	}
+}
+
+// A site build links mentions of a numbered figure to its caption, across
+// pages too. A single document is left alone.
+func TestSiteLinksFigureReferences(t *testing.T) {
+	chapters := []renderer.ChapterHTML{
+		{ID: "one", Content: `<p>See Figure 2-1.</p>`},
+		{ID: "two", Content: `<p>Figure 2-1 shows it.</p><p class="caption">Figure 2-1 Pipeline</p>`},
+	}
+	files := []string{"a/one.md", "b/two.md"}
+	site := rewriteChapterLinksForMode(chapters, files, []string{"a/one.html", "b/two.html"}, linkrewrite.ModeSite)
+	if want := `<a class="figure-ref" href="../b/two.html#fig-2-1">Figure 2-1</a>`; !strings.Contains(site[0].Content, want) {
+		t.Errorf("first page = %s, want %s", site[0].Content, want)
+	}
+	if want := `<p><a class="figure-ref" href="#fig-2-1">Figure 2-1</a> shows it.</p><p class="caption" id="fig-2-1">`; !strings.Contains(site[1].Content, want) {
+		t.Errorf("second page = %s, want %s", site[1].Content, want)
+	}
+	single := rewriteChapterLinksForMode(chapters, files, nil, linkrewrite.ModeSingle)
+	if strings.Contains(single[0].Content+single[1].Content, "figure-ref") {
+		t.Errorf("single document was linked: %v", single)
 	}
 }

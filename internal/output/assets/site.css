@@ -399,6 +399,9 @@ html[data-theme="dark"] .content p:has(> a:only-child > img:only-child) + p:has(
   font-size: 0.84rem;
   text-align: center;
 }
+/* A reference jumps to the caption, which sits under its figure: stop with
+   the figure in view above it. */
+.content p.caption[id] { scroll-margin-top: 60vh; }
 .content p.caption {
   text-align: center;
   font-size: 0.88rem;

@@ -453,6 +453,17 @@ func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, p
 		})
 	}
 	group.Wait()
+	if mode == linkrewrite.ModeSite {
+		// Single documents are left alone: there two chapters that both
+		// number a "Figure 1" would end up sharing an anchor.
+		contents := make([]string, len(rewritten))
+		for i := range rewritten {
+			contents[i] = rewritten[i].Content
+		}
+		for i, content := range linkrewrite.LinkFigureReferences(contents, pages) {
+			rewritten[i].Content = content
+		}
+	}
 	return rewritten
 }
 
