@@ -81,6 +81,7 @@ v0.17.17 ███████████████████████�
 v0.18.0  █████████████████████████████████████████ released (2026-12-10)
 v0.19.0  █████████████████████████████████████████ released (2026-12-11)
 v0.20.0  █████████████████████████████████████████ released (2026-12-13)
+v0.20.1  █████████████████████████████████████████ released (2026-12-13)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1434,6 +1435,10 @@ Edit passages and links in the local browser preview or switch to the full chapt
 ## v0.20.0 — Automatic heading numbers
 
 Chapters and sections are numbered automatically in every output, with numbers written by hand kept as they are. The browser preview gains Cut, and editing in the Mac app responds on the first tap.
+
+## v0.20.1 — Editing without stalls
+
+Joining paragraphs and moving between them in the browser preview no longer waits for the book to rebuild. Return starts a new paragraph while editing in place, a bare arrow key no longer turns the page where it can be edited, and every site page lists its keyboard shortcuts.
 
 ## v1.0.0 - Stable Release
 

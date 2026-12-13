@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.20.1] - 2026-12-13
+
 ### Upgrading
 
 - In the editable local preview (`mdpress serve --edit`) and in the Mac app, a bare ← or → no longer turns the page. Use ⌃⌥← / ⌃⌥→ in the browser on a Mac, Ctrl+Alt+← / Ctrl+Alt+→ on Windows and Linux, and ⌥⌘← / ⌥⌘→ in the Mac app. A published site is unchanged.
@@ -1921,7 +1925,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/yeasy/mdpress/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/yeasy/mdpress/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/yeasy/mdpress/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/yeasy/mdpress/compare/v0.17.17...v0.18.0
