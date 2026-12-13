@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,13 +138,21 @@ func TestStandaloneSidebarScrollBeforeScriptIsKept(t *testing.T) {
 	if script < 0 {
 		t.Fatal("the page script has no opening tag")
 	}
-	// Stand in for a long book: the page script arrives well after the contents.
+	// Stand in for a long book: the page script arrives after the contents
+	// have scrolled. A fixed delay was too short for a busy runner.
+	scrolled := make(chan struct{})
+	var once sync.Once
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/scrolled" {
+			once.Do(func() { close(scrolled) })
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, document[:script])
 		w.(http.Flusher).Flush()
 		select {
-		case <-time.After(700 * time.Millisecond):
+		case <-scrolled:
+		case <-time.After(20 * time.Second):
 		case <-r.Context().Done():
 			return
 		}
@@ -157,7 +166,7 @@ func TestStandaloneSidebarScrollBeforeScriptIsKept(t *testing.T) {
 		if (!sidebar) return;
 		if (window.scrolledEarly === undefined && sidebar.scrollHeight >= sidebar.clientHeight + 300) {
 			window.scrolledEarly = false;
-			sidebar.addEventListener('scroll', () => { window.scrolledEarly = true; }, {once: true});
+			sidebar.addEventListener('scroll', () => { window.scrolledEarly = true; fetch('/scrolled'); }, {once: true});
 			sidebar.scrollTop = 300;
 		}
 		if (window.scrollToldBeforeScript === undefined &&
@@ -176,7 +185,7 @@ func TestStandaloneSidebarScrollBeforeScriptIsKept(t *testing.T) {
 		chromedp.EmulateViewport(1280, 600),
 		chromedp.Navigate(server.URL),
 		chromedp.Poll[chromedp.Void](`document.querySelector('#sidebar-nav .toc-link.active') !== null`,
-			chromedp.WithPollingTimeout(10*time.Second)),
+			chromedp.WithPollingTimeout(30*time.Second)),
 		chromedp.Sleep(800*time.Millisecond),
 		evalInto(`document.getElementById('left-sidebar').scrollTop`, &position),
 		evalInto(`String(localStorage.getItem('mdpress-sidebar-scroll-current'))`, &saved),
