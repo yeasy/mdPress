@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -666,6 +667,88 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		}
 		want := strings.Replace(original, before+"\n\n"+middleText, "Please **keep** this joined paragraph stays put.", 1)
 		waitForSource(t, ctx, want)
+	})
+
+	// Chromium on macOS runs an editing shortcut only when the key names its command.
+	cutKey := chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+		modifier, commands := chromedp.ModifierCtrl, []string(nil)
+		if runtime.GOOS == "darwin" {
+			modifier, commands = chromedp.ModifierMeta, []string{"cut"}
+		}
+		for _, kind := range []input.DispatchKeyEventType{input.DispatchKeyEventTypeRawKeyDown, input.DispatchKeyEventTypeKeyUp} {
+			event := input.DispatchKeyEventParams{Type: kind, Key: "x", Code: "KeyX", WindowsVirtualKeyCode: 88,
+				Modifiers: int64(modifier)}
+			if kind == input.DispatchKeyEventTypeRawKeyDown {
+				event.Commands = commands
+			}
+			if _, err := cdp.Call(ctx, target, input.DispatchKeyEvent, event); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	const recordCut = `(() => {
+		const setData = DataTransfer.prototype.setData;
+		DataTransfer.prototype.setData = function(type, value) {
+			if (type === 'text/plain') window.cutText = value;
+			return setData.call(this, type, value);
+		};
+	})()`
+	t.Run("cut a selection from the reading text", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](recordCut),
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const text = document.querySelector('#main-content #passage + p').lastChild;
+				text.parentElement.scrollIntoView({block:'center', behavior:'instant'});
+				document.activeElement?.blur();
+				const range = document.createRange();
+				range.setStart(text, ' this '.length);
+				range.setEnd(text, ' this intact'.length);
+				const selection = window.getSelection();
+				selection.removeAllRanges();
+				selection.addRange(range);
+			})()`),
+			// A selection made by dragging puts the caret in a hidden field, where Cut arrives.
+			chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+			cutKey,
+		); err != nil {
+			t.Fatalf("cut the selected reading text: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, before, "Please **keep** this .", 1))
+		if cut, err := chromedp.Run(ctx, chromedp.Evaluate[string](`window.cutText ?? '(no cut)'`)); err != nil || cut != "intact" {
+			t.Fatalf("cut text on the clipboard: %q, %v", cut, err)
+		}
+	})
+	t.Run("cut a selection inside the open paragraph", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		point, err := locateText(ctx, passage, 3)
+		if err != nil {
+			t.Fatalf("locate the paragraph: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(point.X, point.Y),
+			chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content .mdpress-inline-edit .cm-content')`),
+			browsertest.Keys(kb.End),
+			browsertest.Keys(strings.Repeat(kb.ArrowLeft, len(" intact.")), chromedp.ModifierShift),
+			cutKey,
+		); err != nil {
+			t.Fatalf("cut inside the open paragraph: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, before, "Please **keep** this", 1))
 	})
 
 	composeAcrossParagraphs := func(t *testing.T, active, reverse bool, prefix string) {

@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file. The format 
 - Double-clicking the start of a link selects the word even when the first click reveals Markdown brackets.
 - In the Mac app, a quick tap on other text or a link while a passage is being edited opens it for editing on the first tap.
 - In the Mac app, a passage you just saved opens again on the first click, without waiting for the page to refresh.
+- In the browser preview, Cut removes the selected reading text and puts it on the clipboard.
 - Switching chapters during autosave keeps the latest edits. If a save fails, recover the unsaved text without interrupting the new chapter.
 - Opening a chapter just as the local preview refreshes no longer briefly shows a missing page or forces a reload.
 - Notes and text selections keep their keyboard shortcuts. Choosing the current chapter in the sidebar closes the drawer and returns to the chapter start.

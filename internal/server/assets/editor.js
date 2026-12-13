@@ -1073,6 +1073,12 @@
     window.__mdpressLiveReload?.();
   }
 
+  function copySelection(event, text, html) {
+    event.clipboardData.setData('text/plain', text);
+    event.clipboardData.setData('text/html', html);
+    event.preventDefault();
+  }
+
   function commitSelectionInput(state, replacement) {
     if (selectionInput !== state) return;
     const {selected} = state;
@@ -1125,9 +1131,7 @@
       if (selectionInput !== state || !event.clipboardData) return;
       const contents = element('div');
       contents.append(state.range.cloneContents());
-      event.clipboardData.setData('text/plain', state.text);
-      event.clipboardData.setData('text/html', contents.innerHTML);
-      event.preventDefault();
+      copySelection(event, state.text, contents.innerHTML);
     });
     field.addEventListener('blur', () => {
       if (selectionInput === state) releaseSelectionInput();
@@ -1630,6 +1634,23 @@
       releaseSelectionInput();
     }
     event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  // Cut copies the selected reading text, then removes it as Backspace does.
+  document.addEventListener('cut', event => {
+    if (event.defaultPrevented || !event.clipboardData || current?.selection ||
+        (event.target !== selectionInput?.field && event.target.closest?.('input,textarea,select,[contenteditable="true"]')) ||
+        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
+    const native = window.getSelection();
+    const range = selectionInput?.range ?? (native?.rangeCount ? native.getRangeAt(0) : null);
+    const text = selectionInput?.text ?? native?.toString();
+    const selected = selectionInput?.selected ?? selectedPassage();
+    if (!range || !selected) return;
+    const contents = element('div');
+    contents.append(range.cloneContents());
+    if (!openPassage(selected.block, null, {...selected, replacement:''})) return;
+    releaseSelectionInput();
+    copySelection(event, text, contents.innerHTML);
     event.stopPropagation();
   }, true);
   document.addEventListener('paste', event => {
