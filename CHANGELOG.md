@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - A mention of a numbered figure or table in the text, such as “see Figure 1-2” or “如图 1-2 所示”, becomes a link in web output and the live preview. Selecting it jumps to the figure, and hovering for about a second previews the figure in place. A figure in another chapter is linked when only one caption in the book uses that number.
+- Opening a search result paints the words searched for on the page and scrolls to the first match in the chosen section. Escape clears the marks.
 - Pressing Return while editing a list item in place, in the browser preview or the Mac app, starts the next item with its marker or number. Return on an item left empty ends the list.
 
 ### Changed
@@ -17,6 +18,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- A heading or passage that a search result, a link or the editor hands the focus to no longer shows a blue focus ring.
 - A caption written in italics or bold under a figure or table, such as `*Figure 1-2 …*`, is centered like a plain one.
 
 ---

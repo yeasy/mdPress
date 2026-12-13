@@ -1516,6 +1516,53 @@
       } catch (e) {}
     }
 
+    // Paint the words searched for on the page a result led to, and bring the
+    // first one in the chosen section into view. Highlights are painted over
+    // live ranges, so the page's own markup stays as the editor expects it.
+    function clearSearchMatches() {
+      if (window.CSS && CSS.highlights) CSS.highlights.delete('mdpress-search');
+    }
+    function markSearchMatches(query, content, target) {
+      clearSearchMatches();
+      if (!window.CSS || !CSS.highlights || typeof Highlight !== 'function') return;
+      var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      if (terms.indexOf(query.toLowerCase()) < 0) terms.unshift(query.toLowerCase());
+      var ranges = [], first = null;
+      var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, { acceptNode: function(node) {
+        var parent = node.parentElement;
+        return !parent || parent.closest('script,style,textarea,button,.mdpress-inline-edit,.page-nav,.build-meta,.reader-preview-toggle,svg')
+          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      } });
+      while (walker.nextNode() && ranges.length < 400) {
+        var node = walker.currentNode, text = node.data.toLowerCase();
+        for (var i = 0; i < terms.length; i++) {
+          for (var at = text.indexOf(terms[i]); at >= 0 && ranges.length < 400; at = text.indexOf(terms[i], at + terms[i].length)) {
+            var range = document.createRange();
+            range.setStart(node, at);
+            range.setEnd(node, at + terms[i].length);
+            ranges.push(range);
+            if (!first && (target === content || target.contains(node) ||
+                (target.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))) first = range;
+          }
+          if (i === 0 && ranges.length && terms.length > 1 && text.indexOf(terms[0]) >= 0) break; // the whole phrase covers its words
+        }
+      }
+      if (!ranges.length) return;
+      var highlight = new Highlight();
+      ranges.forEach(function(range) { highlight.add(range); });
+      CSS.highlights.set('mdpress-search', highlight);
+      // The jump lands on the section's heading. When the match sits further
+      // down than the screen shows, go to the match itself.
+      if (first) setTimeout(function() {
+        var box = first.getBoundingClientRect();
+        if (box.height && (box.bottom > window.innerHeight - 24 || box.top < 72)) {
+          window.scrollBy({ top: box.top - window.innerHeight * 0.35, behavior: 'smooth' });
+        }
+      }, 350);
+    }
+    document.addEventListener('reader-page-change', clearSearchMatches);
+    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') clearSearchMatches(); });
+
     function showSearchJumpNotice() {
       if (readingShare) return;
       try {
@@ -1528,6 +1575,7 @@
         if (!content) return;
         var target = location.hash ? hashTarget(location.hash) : content;
         if (!target) return;
+        markSearchMatches(query, content, target);
         var notice = document.createElement('span');
         notice.className = 'search-jump-notice';
         notice.textContent = __ui.searchMatched.replace('%s', query);
