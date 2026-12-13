@@ -777,8 +777,9 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 			sourceDir = filepath.Dir(bc.Config.ResolvePath(sourceFile))
 		}
 		epubGen.AddChapter(output.EpubChapter{
-			Depth:       ch.Depth,
-			Title:       ch.Title,
+			Depth: ch.Depth,
+			// An ePub is only read, so the number can be part of the title.
+			Title:       ch.NumberedTitle(),
 			TitleAnchor: ch.TitleAnchor,
 			ID:          ch.ID,
 			Filename:    ch.ID + ".xhtml",

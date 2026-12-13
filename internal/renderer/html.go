@@ -25,7 +25,10 @@ type HTMLRenderer struct {
 
 // ChapterHTML represents the HTML content of a single chapter.
 type ChapterHTML struct {
-	Title       string       // Chapter title
+	Title string // Chapter title
+	// Number is the generated number shown before the title ("Chapter 3",
+	// "3.2"), empty when the chapter takes none or carries its own.
+	Number      string
 	ID          string       // Chapter unique identifier
 	TitleAnchor string       // Source heading ID replaced by the rendered chapter title.
 	Content     string       // Chapter HTML content
@@ -37,9 +40,22 @@ type ChapterHTML struct {
 	Section string
 }
 
+// NumberedTitle returns the title as a reader sees it in plain text, with
+// its generated number in front.
+func (c ChapterHTML) NumberedTitle() string { return NumberedTitle(c.Number, c.Title) }
+
+// NumberedTitle puts a generated number before a title.
+func NumberedTitle(number, title string) string {
+	if number == "" {
+		return title
+	}
+	return number + " " + title
+}
+
 // NavHeading represents a navigation heading tree within a chapter.
 type NavHeading struct {
 	Title    string
+	Number   string // Generated section number, shown before the title.
 	ID       string
 	Children []NavHeading
 }
@@ -74,6 +90,7 @@ type templateData struct {
 
 type templateChapter struct {
 	Title   string
+	Number  string
 	ID      string
 	Content template.HTML
 }
@@ -144,6 +161,7 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 		}
 		chapters[i] = templateChapter{
 			Title:   ch.Title,
+			Number:  ch.Number,
 			ID:      ch.ID,
 			Content: template.HTML(content),
 		}

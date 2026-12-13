@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -883,30 +881,11 @@ func isNonChapterPage(heading toc.HeadingInfo) bool {
 
 func numberTOCChapters(headings []toc.HeadingInfo) []toc.HeadingInfo {
 	numbered := slices.Clone(headings)
-	next := 1
-	for i, heading := range numbered {
-		if !heading.Chapter {
-			continue
+	ordinal, bare := chapterOrdinals(headings)
+	for i := range numbered {
+		if bare[i] {
+			numbered[i].Number = ordinal[i]
 		}
-		if isNonChapterPage(heading) {
-			continue
-		}
-		// Recognize leading front matter without advancing the chapter counter.
-		if next == 1 {
-			switch strings.ToLower(strings.TrimSpace(heading.Text)) {
-			case "preface", "foreword", "前言", "序言", "序":
-				continue
-			}
-		}
-		if seq, ok := extractTitleSequence(heading.Text); ok {
-			root, _, _ := strings.Cut(seq, ".")
-			if value, err := strconv.Atoi(root); err == nil && value <= math.MaxInt-len(numbered) {
-				next = max(next, value)
-			}
-		} else if !writtenChapterNumber.MatchString(heading.Text) {
-			numbered[i].Number = next
-		}
-		next++
 	}
 	return numbered
 }

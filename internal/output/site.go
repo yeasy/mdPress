@@ -30,7 +30,10 @@ const maxSearchTextLength = 50000
 
 // SiteChapter stores rendered chapter data for site output.
 type SiteChapter struct {
-	Title       string
+	Title string
+	// Number is the generated number shown before the title ("Chapter 3",
+	// "3.2"), empty when the chapter takes none or carries its own.
+	Number      string
 	TitleAnchor string // Original heading ID when the template supplies the title.
 	ID          string
 	Filename    string // Output HTML filename, for example "ch01.html".
@@ -358,11 +361,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		var prevLink, nextLink, prevTitle, nextTitle string
 		if i > 0 {
 			prevLink = flatPages[i-1].Filename
-			prevTitle = flatPages[i-1].Title
+			prevTitle = numberedTitle(flatPages[i-1])
 		}
 		if i < len(flatPages)-1 {
 			nextLink = flatPages[i+1].Filename
-			nextTitle = flatPages[i+1].Title
+			nextTitle = numberedTitle(flatPages[i+1])
 		}
 
 		sitemapLink := ""
@@ -393,6 +396,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
+			PageNumber:       page.Number,
 			TitleAnchor:      page.TitleAnchor,
 			ReaderSource:     readerSourcePath(page.SourcePath),
 			Description:      extractDescription(extracted[i]),
@@ -457,7 +461,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		var nextLink, nextTitle string
 		if len(flatPages) > 1 {
 			nextLink = flatPages[1].Filename
-			nextTitle = flatPages[1].Title
+			nextTitle = numberedTitle(flatPages[1])
 		}
 		firstStartsWithTitle := firstPage.TitleAnchor == "" && contentStartsWithTitle(firstContent, firstPage.Title)
 		firstDescription := firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent)))
@@ -481,6 +485,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
+			PageNumber:       firstPage.Number,
 			TitleAnchor:      firstPage.TitleAnchor,
 			ReaderSource:     readerSourcePath(firstPage.SourcePath),
 			Description:      firstDescription,
@@ -676,6 +681,7 @@ type pageData struct {
 	ThemeName        string
 	ThemeDescription string
 	PageTitle        string
+	PageNumber       string
 	TitleAnchor      string
 	Description      string // First ~160 chars of plain text for meta description.
 	Breadcrumbs      []breadcrumb
@@ -1053,6 +1059,14 @@ func pageHeadTitles(chapters []SiteChapter) map[string]string {
 	}
 	walk(chapters, "")
 	return titles
+}
+
+// numberedTitle returns a chapter's title with its generated number in front.
+func numberedTitle(ch SiteChapter) string {
+	if ch.Number == "" {
+		return ch.Title
+	}
+	return ch.Number + " " + ch.Title
 }
 
 // siteHeadTitle builds the text used for both <title> and og:title.  A page

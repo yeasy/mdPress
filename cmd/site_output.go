@@ -208,6 +208,7 @@ func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterH
 	toSiteChapter := func(data siteChapterData, def config.ChapterDef, children []output.SiteChapter) output.SiteChapter {
 		return output.SiteChapter{
 			Title:       data.html.Title,
+			Number:      data.html.Number,
 			TitleAnchor: data.html.TitleAnchor,
 			ID:          data.html.ID,
 			Filename:    data.filename,

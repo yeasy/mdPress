@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -283,6 +285,8 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	issues = append(issues, p.plantUMLIssues(parsedChapters)...)
 	issues = append(issues, p.mermaidIssues(parsedChapters)...)
 
+	numbers := p.numberHeadings(flatChapters, parsedChapters)
+
 	// Registration pass. Every heading, figure and table in the book is
 	// registered before any {{ref:...}} placeholder is replaced, so a
 	// reference works in both directions. Resolving inside the rendering loop
@@ -322,8 +326,8 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		// within one document, so a {{ref:overview}} written in a chapter
 		// that has its own "Overview" must resolve to that one, not to the
 		// first chapter that happened to use the same title.
-		for _, h := range parsed.headings {
-			resolver.RegisterChapterSection(parsed.chDef.File, h.ID, h.Text, h.Level)
+		for at, h := range parsed.headings {
+			resolver.RegisterNumberedChapterSection(parsed.chDef.File, h.ID, h.Text, h.Level, numbers.ref(i, at, h.ID))
 		}
 		resolver.RegisterFromHTML(parsed.htmlContent)
 	}
@@ -441,20 +445,15 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		if !p.Config.IsFilePreview() {
 			bodyHTML = stripDuplicateLeadingH1(bodyHTML, chDef.Title)
 		}
+		bodyHTML = insertHeadingNumbers(bodyHTML, numbers.headings[i])
 
 		// The printed chapter title comes from the chapter definition, even
 		// when the Markdown starts with prose or a lower-level heading. Give
 		// that title its own entry before adding surviving body headings.
-		tocTitle := chDef.Title
-		if strings.TrimSpace(tocTitle) == "" {
-			tocTitle = inferTitleFromPath(chDef.File)
-			if len(headings) > 0 && headings[0].Level == 1 && strings.TrimSpace(headings[0].Text) != "" {
-				tocTitle = headings[0].Text
-			}
-		}
 		allHeadings = append(allHeadings, toc.HeadingInfo{
 			Level:         flatChapter.Depth + 1,
-			Text:          tocTitle,
+			Text:          chapterTOCTitle(chDef, headings),
+			Label:         numbers.roots[i].Label,
 			ID:            chapterID,
 			Section:       chDef.Section,
 			Chapter:       flatChapter.Depth == 0,
@@ -478,6 +477,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			allHeadings = append(allHeadings, toc.HeadingInfo{
 				Level:         flatChapter.Depth + max(2, h.Level),
 				Text:          h.Text,
+				Label:         numbers.headings[i][h.ID].Label,
 				ID:            h.ID,
 				SourceChapter: chapterID,
 				Subheading:    true,
@@ -494,8 +494,10 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			rootHeadingID = headings[0].ID
 		}
 		headingTree := buildHeadingTree(headings, rootHeadingID)
+		numberNavHeadings(headingTree, numbers.headings[i])
 		chaptersHTML = append(chaptersHTML, renderer.ChapterHTML{
 			Title:       chDef.Title,
+			Number:      numbers.chapterLabel(i, p.Config.Book.Language),
 			ID:          chapterID,
 			TitleAnchor: titleAnchor,
 			Content:     bodyHTML,
@@ -707,5 +709,174 @@ func uniqueChapterID(id string, seen map[string]int) string {
 			return candidate
 		}
 		count++
+	}
+}
+
+// chapterTOCTitle returns the title a chapter is listed under: the one its
+// definition gives, else its opening H1, else a name made from its file.
+func chapterTOCTitle(chDef config.ChapterDef, headings []markdown.HeadingInfo) string {
+	if strings.TrimSpace(chDef.Title) != "" {
+		return chDef.Title
+	}
+	if len(headings) > 0 && headings[0].Level == 1 && strings.TrimSpace(headings[0].Text) != "" {
+		return headings[0].Text
+	}
+	return inferTitleFromPath(chDef.File)
+}
+
+// bookNumbers holds the numbers of a book's headings, by chapter position.
+type bookNumbers struct {
+	roots    []headingNumber            // each chapter's own title
+	headings []map[string]headingNumber // the headings inside it, by id
+}
+
+// chapterLabel returns what a chapter's title is prefixed with: "Chapter 3"
+// for a chapter, "3.2" for one nested under it, or nothing.
+func (n bookNumbers) chapterLabel(chapter int, language string) string {
+	if root := n.roots[chapter]; root.Chapter > 0 {
+		return toc.ChapterLabel(language, root.Chapter)
+	} else {
+		return root.Label
+	}
+}
+
+// ref returns the number a cross-reference prints for a chapter's heading.
+// The heading that opens a chapter stands for the chapter itself.
+func (n bookNumbers) ref(chapter, position int, id string) string {
+	if number, ok := n.headings[chapter][id]; ok {
+		return number.Ref
+	}
+	if position == 0 {
+		return n.roots[chapter].Ref
+	}
+	return ""
+}
+
+// numberHeadings numbers every heading of the book before any of it is
+// rendered, so that titles, contents and cross-references agree.
+func (p *chapterPipeline) numberHeadings(flatChapters []flattenedChapter, parsedChapters []parsedChapterData) bookNumbers {
+	result := bookNumbers{
+		roots:    make([]headingNumber, len(parsedChapters)),
+		headings: make([]map[string]headingNumber, len(parsedChapters)),
+	}
+	// A single note read on its own is not a book.
+	if p.Config.IsFilePreview() {
+		return result
+	}
+	type place struct {
+		chapter int
+		id      string
+		root    bool
+	}
+	var (
+		entries    []toc.HeadingInfo
+		places     []place
+		unnumbered = map[int]bool{}
+	)
+	for i := range parsedChapters {
+		parsed := &parsedChapters[i]
+		if parsed.htmlContent == "" || i >= len(flatChapters) {
+			continue
+		}
+		depth := flatChapters[i].Depth
+		entries = append(entries, toc.HeadingInfo{
+			Level:      depth + 1,
+			Text:       chapterTOCTitle(parsed.chDef, parsed.headings),
+			Chapter:    depth == 0,
+			SourceFile: filepath.ToSlash(parsed.chDef.File),
+		})
+		places = append(places, place{chapter: i, root: true})
+		body := parsed.headings
+		// The heading that repeats the chapter's title is replaced by it.
+		if len(body) > 0 && (body[0].Level == 1 ||
+			stripDuplicateLeadingH1(parsed.htmlContent, parsed.chDef.Title) != parsed.htmlContent) {
+			body = body[1:]
+		}
+		excluded := unnumberedHeadingIDs(parsed.htmlContent)
+		for _, h := range body {
+			if excluded[h.ID] {
+				unnumbered[len(entries)] = true
+			}
+			entries = append(entries, toc.HeadingInfo{Level: depth + max(2, h.Level), Text: h.Text, ID: h.ID, Subheading: true})
+			places = append(places, place{chapter: i, id: h.ID})
+		}
+	}
+	numbers := numberBookHeadings(entries, numberingOptions{
+		Chapters:   p.Config.Output.TOCChapterNumbers && p.Config.OutlineFile != "",
+		Sections:   p.Config.Output.SectionNumberMode(),
+		Outline:    p.Config.OutlineFile != "",
+		Depth:      p.Config.Output.SectionNumberLevels(),
+		Unnumbered: unnumbered,
+	})
+	for at, where := range places {
+		if where.root {
+			result.roots[where.chapter] = numbers[at]
+			continue
+		}
+		if result.headings[where.chapter] == nil {
+			result.headings[where.chapter] = make(map[string]headingNumber)
+		}
+		// A repeated id belongs to the first heading that took it.
+		if _, taken := result.headings[where.chapter][where.id]; !taken {
+			result.headings[where.chapter][where.id] = numbers[at]
+		}
+	}
+	return result
+}
+
+var (
+	headingIDAttr    = regexp.MustCompile(`(?i)\sid="([^"]*)"`)
+	headingClassAttr = regexp.MustCompile(`(?i)\sclass="([^"]*)"`)
+)
+
+// unnumberedHeadingIDs returns the headings the author took out of the
+// numbering with {.unnumbered}, as Pandoc spells it.
+func unnumberedHeadingIDs(htmlContent string) map[string]bool {
+	var excluded map[string]bool
+	for _, tag := range headingOpenTagPattern.FindAllString(htmlContent, -1) {
+		class := headingClassAttr.FindStringSubmatch(tag)
+		id := headingIDAttr.FindStringSubmatch(tag)
+		if class == nil || id == nil || !slices.Contains(strings.Fields(class[1]), "unnumbered") {
+			continue
+		}
+		if excluded == nil {
+			excluded = make(map[string]bool)
+		}
+		excluded[html.UnescapeString(id[1])] = true
+	}
+	return excluded
+}
+
+// headingNumberClass marks the number added before a heading's own text.
+// Readers and editors skip it: it is not part of the Markdown.
+const headingNumberClass = "heading-number"
+
+// insertHeadingNumbers writes each numbered heading's number as the first
+// thing inside it. The Markdown, and so the heading's id, is left as written.
+func insertHeadingNumbers(htmlContent string, numbers map[string]headingNumber) string {
+	if len(numbers) == 0 {
+		return htmlContent
+	}
+	done := make(map[string]bool, len(numbers))
+	return headingOpenTagPattern.ReplaceAllStringFunc(htmlContent, func(tag string) string {
+		id := headingIDAttr.FindStringSubmatch(tag)
+		if id == nil {
+			return tag
+		}
+		name := html.UnescapeString(id[1])
+		label := numbers[name].Label
+		if label == "" || done[name] {
+			return tag
+		}
+		done[name] = true
+		return tag + `<span class="` + headingNumberClass + `">` + html.EscapeString(label) + ` </span>`
+	})
+}
+
+// numberNavHeadings gives a chapter's in-page navigation the same numbers.
+func numberNavHeadings(items []navHeading, numbers map[string]headingNumber) {
+	for i := range items {
+		items[i].Number = numbers[items[i].ID].Label
+		numberNavHeadings(items[i].Children, numbers)
 	}
 }

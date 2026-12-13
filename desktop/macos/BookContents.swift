@@ -39,6 +39,7 @@ struct BookContents: Sendable {
 
     private struct Node: Decodable {
         let title: String
+        let number: String?
         let chapter: String?
         let children: [Node]?
     }
@@ -46,7 +47,7 @@ struct BookContents: Sendable {
     private static func sidebarChapters(_ nodes: [Node], path: String) -> [SidebarChapter] {
         nodes.enumerated().map { index, node in
             let nodePath = "\(path)/\(index)"
-            return SidebarChapter(id: node.chapter ?? nodePath, title: node.title,
+            return SidebarChapter(id: node.chapter ?? nodePath, title: node.title, number: node.number,
                                   position: node.chapter.map { ReadingPosition(chapter: $0, chapterTitle: node.title) },
                                   children: sidebarChapters(node.children ?? [], path: nodePath))
         }

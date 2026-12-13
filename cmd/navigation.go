@@ -14,6 +14,7 @@ type flattenedChapter struct {
 
 type navHeading struct {
 	Title    string
+	Number   string
 	ID       string
 	Children []navHeading
 }
@@ -97,6 +98,7 @@ func toRendererNavHeadings(items []navHeading) []renderer.NavHeading {
 	for _, item := range items {
 		result = append(result, renderer.NavHeading{
 			Title:    item.Title,
+			Number:   item.Number,
 			ID:       item.ID,
 			Children: toRendererNavHeadings(item.Children),
 		})

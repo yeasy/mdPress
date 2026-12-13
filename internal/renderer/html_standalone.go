@@ -51,6 +51,7 @@ type standaloneData struct {
 // standaloneChapter stores chapter rendering data (with prev/next navigation).
 type standaloneChapter struct {
 	Title     string
+	Number    string
 	ID        string
 	Content   template.HTML
 	PrevTitle string // Previous chapter title (empty if none)
@@ -135,7 +136,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		var prevTitle, prevID, nextTitle, nextID string
 		if i > 0 {
 			prev := navChapters[i-1]
-			prevTitle = prev.Title
+			prevTitle = prev.NumberedTitle()
 			prevID = prev.ID
 			if prevID == "" {
 				prevID = fmt.Sprintf("chapter-%d", i)
@@ -143,7 +144,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		}
 		if i < len(navChapters)-1 {
 			next := navChapters[i+1]
-			nextTitle = next.Title
+			nextTitle = next.NumberedTitle()
 			nextID = next.ID
 			if nextID == "" {
 				nextID = fmt.Sprintf("chapter-%d", i+2)
@@ -167,6 +168,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 
 		chapters = append(chapters, standaloneChapter{
 			Title:     ch.Title,
+			Number:    ch.Number,
 			ID:        chID,
 			Content:   template.HTML(content),
 			PrevTitle: prevTitle,
@@ -332,7 +334,7 @@ func (r *StandaloneHTMLRenderer) renderSidebarChapter(b *strings.Builder, ch sta
 		template.HTMLEscapeString(ch.ID),
 		ch.Depth+1,
 		template.HTMLEscapeString(ch.ID),
-		template.HTMLEscapeString(ch.Title))
+		template.HTMLEscapeString(ch.NumberedTitle()))
 	b.WriteString(`</div>`)
 
 	if hasChildren {
@@ -358,7 +360,7 @@ func (r *StandaloneHTMLRenderer) renderSidebarHeadings(b *strings.Builder, headi
 			template.HTMLEscapeString(h.ID),
 			depth+1,
 			template.HTMLEscapeString(h.ID),
-			template.HTMLEscapeString(h.Title))
+			template.HTMLEscapeString(NumberedTitle(h.Number, h.Title)))
 		if len(h.Children) > 0 {
 			r.renderSidebarHeadings(b, h.Children, depth+1)
 		}

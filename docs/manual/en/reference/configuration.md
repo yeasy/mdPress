@@ -95,7 +95,9 @@ chapters:
 | `formats` | list[string] | Supported values: `pdf`, `html`, `site`, `epub`, `typst`. |
 | `toc` | bool | Include a table of contents. |
 | `toc_max_depth` | int | Maximum PDF contents depth, from `1` (top-level chapters) to `6`. |
-| `toc_chapter_numbers` | bool | Default `true`. Adds chapter labels such as `Chapter 1` to the PDF contents. Set to `false` to use chapter titles alone. |
+| `toc_chapter_numbers` | bool | Default `true`. Adds chapter labels such as `Chapter 1` to chapters that have no number, in titles, sidebars and contents. Set to `false` to use chapter titles alone. |
+| `section_numbers` | string | Section numbers: `auto` (default), `on` or `off`. See [Automatic numbering](#automatic-numbering). |
+| `section_number_depth` | int | Deepest level that takes a number, from `2` to `6`, counting the chapter as level 1. Default `3`, which numbers down to `1.1.1`. |
 | `cover` | bool | Include the cover page. |
 | `header` | bool | Enable the page header. |
 | `footer` | bool | Enable the page footer. |
@@ -114,6 +116,37 @@ chapters:
 | `show_theme_badge` | bool | Render the theme name as a badge in the site sidebar (default `false`). |
 
 `style.margin` and the `output.margin_*` fields are separate. Use `style.margin` for general layout settings and `output.margin_*` for PDF or Typst overrides.
+
+### Automatic numbering
+
+Headings need no hand-written numbers. mdPress numbers chapters and sections in the output and leaves the Markdown as written.
+
+- **Chapter labels**: a top-level chapter without a number is shown as `Chapter 1`, `Chapter 2`. The title page, preface, appendices, afterword and change log take no number.
+- **Section numbers**: headings inside a chapter, and chapters nested under it, are shown as `1.1`, `1.1.1`, three levels deep by default.
+- **Where they appear**: body headings, sidebars, previous and next links, the PDF contents and bookmarks, the ePub contents, and cross-references. Typst output keeps its own numbering.
+
+Numbers you wrote yourself are recognized:
+
+- A chapter titled `Chapter 3`, `3.` or `第三章` stays as written, and later chapters count on from it.
+- With `section_numbers: auto`, a book whose sections are mostly numbered by hand (`1.2 Lifecycle`) takes no section numbers at all. Headings left bare on purpose, such as "Summary", stay bare.
+- With `section_numbers: on`, only sections without a number get one, counting on from the numbers you wrote.
+- A heading that opens with a step number, such as `1. Install` or `2) Run`, is not numbered again.
+
+A plain folder of Markdown files, without `book.yaml` or `SUMMARY.md`, is not numbered by default. Set `section_numbers: on` to number it.
+
+Exclude a single heading with `{.unnumbered}`. The headings below it are not numbered either:
+
+```markdown
+## Acknowledgments {.unnumbered}
+```
+
+To turn numbering off:
+
+```yaml
+output:
+  toc_chapter_numbers: false
+  section_numbers: off
+```
 
 ## `markdown`
 

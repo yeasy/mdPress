@@ -122,9 +122,10 @@ enum ReaderPositionBridge {
             function sectionTitle(heading) {
                 const inline = heading?.querySelector(":scope > .mdpress-inline-edit");
                 if (inline) return excerpt(inline.dataset.savedText ?? "");
-                const anchor = heading?.firstChild;
-                const title = heading?.textContent ?? "";
-                return excerpt(anchor?.classList?.contains("header-anchor") ? title.slice(anchor.textContent.length) : title);
+                // The permalink mark and a generated number are not in the Markdown.
+                return excerpt(Array.from(heading?.childNodes ?? [])
+                    .filter(node => !node.classList?.contains("header-anchor") && !node.classList?.contains("heading-number"))
+                    .map(node => node.textContent).join(""));
             }
 
             function capture(includePassage = false) {
@@ -161,8 +162,8 @@ enum ReaderPositionBridge {
                 return true;
             }
 
-            const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta";
-            const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .reader-backlinks, .page-properties, .build-meta";
+            const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta, .heading-number";
+            const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .reader-backlinks, .page-properties, .build-meta, .heading-number";
             const renderedLink = "a[href]:not(.header-anchor, .footnote-ref, .footnote-backref, [download])";
 
             function manuscriptLink(target) {
@@ -215,7 +216,11 @@ enum ReaderPositionBridge {
                 const range = document.createRange();
                 range.selectNodeContents(block);
                 range.setEnd(node, from);
-                const before = range.toString().slice(-64).replace(/^[\uDC00-\uDFFF]/, "");
+                // A generated heading number is not in the Markdown.
+                const number = block.querySelector(":scope > .heading-number");
+                const written = number && range.comparePoint(number, 0) === 0
+                    ? range.toString().replace(number.textContent, "").replace(/^(#?)\s+/, "$1") : range.toString();
+                const before = written.slice(-64).replace(/^[\uDC00-\uDFFF]/, "");
                 range.selectNodeContents(block);
                 range.setStart(node, from + text.length);
                 const after = range.toString().slice(0, 64).replace(/[\uD800-\uDBFF]$/, "");
@@ -315,7 +320,7 @@ enum ReaderPositionBridge {
                 const root = range.commonAncestorContainer;
                 const walker = document.createTreeWalker(root.nodeType === Node.TEXT_NODE ? root.parentNode : root,
                     NodeFilter.SHOW_TEXT, {
-                        acceptNode: node => node.parentElement?.closest(".header-anchor, [aria-hidden='true']")
+                        acceptNode: node => node.parentElement?.closest(".header-anchor, .heading-number, [aria-hidden='true']")
                             ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
                     });
                 const nodes = [];
@@ -408,7 +413,7 @@ enum ReaderPositionBridge {
                 if (!forward) blocks.reverse();
                 for (const block of blocks) {
                     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
-                        acceptNode: node => !node.data.trim() || node.parentElement.closest(".header-anchor, [aria-hidden='true']")
+                        acceptNode: node => !node.data.trim() || node.parentElement.closest(".header-anchor, .heading-number, [aria-hidden='true']")
                             ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
                     });
                     const texts = [];
@@ -469,7 +474,7 @@ enum ReaderPositionBridge {
 
             function textRange(block, text, occurrence) {
                 const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
-                    acceptNode: node => node.parentElement.closest(".header-anchor, [aria-hidden='true']")
+                    acceptNode: node => node.parentElement.closest(".header-anchor, .heading-number, [aria-hidden='true']")
                         ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
                 });
                 let content = "";

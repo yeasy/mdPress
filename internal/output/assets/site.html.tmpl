@@ -106,7 +106,7 @@
         <template id="mdpress-language-switcher"></template>
         <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"{{if and .ReadingPreview .ReaderSource}} data-reader-source="{{.ReaderSource}}"{{end}}></span>
         {{if not (or .ReadingPreview .ReadingShare)}}<span class="reader-bookmark-slot"></span>{{end}}
-        {{if .ShowTitle}}<h1{{if and .TitleAnchor (ne .TitleAnchor "main-content")}} id="{{.TitleAnchor}}"{{end}}>{{.PageTitle}}</h1>{{end}}
+        {{if .ShowTitle}}<h1{{if and .TitleAnchor (ne .TitleAnchor "main-content")}} id="{{.TitleAnchor}}"{{end}}>{{if .PageNumber}}<span class="heading-number">{{.PageNumber}} </span>{{end}}{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}
         {{safeHTML .Backlinks}}
 

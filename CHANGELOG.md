@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- Headings are numbered automatically. A book with a chapter outline shows chapter labels (`Chapter 1`) and section numbers (`1.1`, `1.1.1`) in body headings, sidebars, page navigation, the PDF contents and bookmarks, the ePub contents and cross-references. The Markdown is not changed. Numbers written by hand are kept: a book whose sections are already numbered takes no section numbers. Set `output.section_numbers` to `on` or `off`, `output.section_number_depth` for the depth, or mark one heading `{.unnumbered}`. Turn chapter labels off with `output.toc_chapter_numbers: false`.
+- Pages listed before the first chapter that carries its own number, such as an introduction ahead of "Chapter 1", no longer take a chapter label in the PDF contents.
 - `mdpress quickstart` prints one command to open the book for editing. In a blank chapter, choose **Start writing** to enter the first paragraph.
 - Site search opens the matching section without repeating the same passage under its chapter. Chinese phrases rank ahead of scattered characters. Use straight or curly double quotes for an exact phrase.
 - Narrow phones keep the chapter menu in the toolbar and the appearance controls in the sidebar. Short chapters use the full reading column.
@@ -26,6 +28,7 @@ All notable changes to this project will be documented in this file. The format 
 - In the Mac app, a passage you just saved opens again on the first click, without waiting for the page to refresh.
 - In the browser preview, Cut removes the selected reading text and puts it on the clipboard.
 - In a single HTML file, scrolling the contents list while a long book is still loading keeps that place.
+- In the browser preview, clicking in a heading places the caret at the clicked letter instead of one letter later.
 - Switching chapters during autosave keeps the latest edits. If a save fails, recover the unsaved text without interrupting the new chapter.
 - Opening a chapter just as the local preview refreshes no longer briefly shows a missing page or forces a reload.
 - Notes and text selections keep their keyboard shortcuts. Choosing the current chapter in the sidebar closes the drawer and returns to the chapter start.

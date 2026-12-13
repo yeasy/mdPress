@@ -29,6 +29,8 @@ chapters:
   - {title: Cover, file: cover.md}
 output:
   cover: true
+  toc_chapter_numbers: false
+  section_numbers: off
 `)
 	writeTestFile(t, filepath.Join(dir, "intro.md"), `# Start
 

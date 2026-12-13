@@ -94,7 +94,9 @@ chapters:
 | `formats` | list[string] | 支持的值：`pdf`、`html`、`site`、`epub`、`typst`。 |
 | `toc` | bool | 包含目录。 |
 | `toc_max_depth` | int | PDF 目录的最大层级，范围 `1` 到 `6`。`1` 只列顶层章节。 |
-| `toc_chapter_numbers` | bool | 默认为 `true`，在 PDF 目录中为顶层章节添加「第一章」等章号。设为 `false` 时仅显示章节标题。 |
+| `toc_chapter_numbers` | bool | 默认为 `true`，为没有章号的顶层章节添加「第一章」等章号，显示在标题、侧栏和目录中。设为 `false` 时仅显示章节标题。 |
+| `section_numbers` | string | 小节编号：`auto`（默认）、`on` 或 `off`。见下文[自动编号](#自动编号)。 |
+| `section_number_depth` | int | 编号的最深层级，范围 `2` 到 `6`，章算第 1 级。默认 `3`，即编到 `1.1.1`。 |
 | `cover` | bool | 包含封面页。 |
 | `header` | bool | 启用页眉。 |
 | `footer` | bool | 启用页脚。 |
@@ -113,6 +115,37 @@ chapters:
 | `show_theme_badge` | bool | 在站点侧边栏中把主题名渲染成一个徽章（默认 `false`）。 |
 
 `style.margin` 与 `output.margin_*` 字段是相互独立的。用 `style.margin` 做通用布局设置，用 `output.margin_*` 做 PDF 或 Typst 的覆盖。
+
+### 自动编号
+
+标题里不必手写序号。mdPress 在输出中为章节和小节加上编号，Markdown 源文件保持原样。
+
+- **章号**：没有章号的顶层章节显示为「第一章」「第二章」。书名页、前言、附录、后记、修订记录等不占章号。
+- **小节号**：章内标题和嵌套在章下的子章节显示为 `1.1`、`1.1.1`，默认编到第三级。
+- **显示位置**：正文标题、侧栏、上一章和下一章链接、PDF 目录与书签、ePub 目录、交叉引用。Typst 输出沿用自己的编号。
+
+已经手写的编号会被识别：
+
+- 写了 `第三章`、`Chapter 3`、`3.` 的章节保持原样，后面的章号接着往下排。
+- `section_numbers: auto` 时，小节多数已手写编号（如 `1.2 生命周期`）的书完全不加小节号，像「本章小结」这样有意不编号的标题也保持原样。
+- `section_numbers: on` 时，只为没有编号的小节补号，并接着手写的编号往下排。
+- 以 `1. 安装`、`2) 运行` 这类步骤序号开头的标题不再加编号。
+
+没有 `book.yaml` 或 `SUMMARY.md` 的普通 Markdown 文件夹默认不编号。需要时设 `section_numbers: on`。
+
+单个标题可以用 `{.unnumbered}` 排除，它下面的标题也不编号：
+
+```markdown
+## 致谢 {.unnumbered}
+```
+
+要完全关闭：
+
+```yaml
+output:
+  toc_chapter_numbers: false
+  section_numbers: off
+```
 
 ## `markdown`
 

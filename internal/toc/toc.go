@@ -23,6 +23,9 @@ type HeadingInfo struct {
 	// Chapter marks a top-level authored chapter. Number is its generated label's ordinal.
 	Chapter bool
 	Number  int
+	// Label is a section number added before the title ("1.2"), empty when
+	// the heading takes none or carries one of its own.
+	Label string
 	// Ungrouped ends the preceding part, for example before a generated glossary.
 	Ungrouped bool
 	// The print renderer uses the owning chapter to resolve colliding heading IDs.
@@ -42,6 +45,7 @@ type TOCEntry struct {
 	Section       string
 	Chapter       bool
 	Number        int
+	Label         string
 	Ungrouped     bool
 	SourceChapter string
 	Subheading    bool
@@ -99,6 +103,12 @@ func baseLanguage(language string) string {
 var chapterLabelFormats = map[string]string{
 	"ja": "第%d章", "ko": "제%d장", "fr": "Chapitre %d", "de": "Kapitel %d",
 	"es": "Capítulo %d", "pt": "Capítulo %d", "it": "Capitolo %d", "ru": "Глава %d",
+}
+
+// ChapterLabel returns the label a generated chapter number is shown with,
+// in the book's language: "Chapter 3", "第三章".
+func ChapterLabel(language string, number int) string {
+	return chapterLabel(language, number)
 }
 
 func chapterLabel(language string, number int) string {
@@ -161,6 +171,7 @@ func (g *Generator) Generate(headings []HeadingInfo) []TOCEntry {
 			Section:       heading.Section,
 			Chapter:       heading.Chapter,
 			Number:        heading.Number,
+			Label:         heading.Label,
 			Ungrouped:     heading.Ungrouped,
 			SourceChapter: heading.SourceChapter,
 			Subheading:    heading.Subheading,
@@ -252,6 +263,8 @@ func (g *Generator) renderEntry(buf *strings.Builder, entry TOCEntry, indent str
 	fmt.Fprintf(buf, `%s%s<a href="#%s">`, indent, item, id)
 	if entry.Number > 0 {
 		fmt.Fprintf(buf, `<span class="toc-entry-number">%s</span> `, utils.EscapeHTML(chapterLabel(g.language, entry.Number)))
+	} else if entry.Label != "" {
+		fmt.Fprintf(buf, `<span class="toc-entry-number">%s</span> `, utils.EscapeHTML(entry.Label))
 	}
 	buf.WriteString(`<span class="toc-entry-title"`)
 	if entry.SourceChapter != "" {

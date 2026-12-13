@@ -121,7 +121,9 @@ Any GitHub personal access token or fine-grained token with `contents:read` scop
 | Setting | Default | Description |
 | --- | --- | --- |
 | `output.toc_max_depth` | `2` | Maximum nesting level in the PDF contents (1–6). `1` lists top-level chapters. Deeper levels include nested chapters and body headings. |
-| `output.toc_chapter_numbers` | `true` | Automatically number top-level chapters in the PDF contents. Existing chapter numbers are kept. |
+| `output.toc_chapter_numbers` | `true` | Automatically label top-level chapters, such as `Chapter 1`. Existing chapter numbers are kept. A book with a chapter outline shows the label in titles, sidebars and every contents list. A plain folder shows it in the PDF contents only. |
+| `output.section_numbers` | `auto` | Section numbers (`1.1`, `1.1.1`). `auto` numbers a book that has a chapter outline and whose sections are not numbered by hand. `on` always numbers, counting on from numbers the author wrote. `off` never numbers. Numbers appear in the output only and are never written to the Markdown. |
+| `output.section_number_depth` | `3` | Deepest level that takes a number (2–6), counting the chapter as level 1. `3` numbers down to `1.1.1`. |
 | `output.pdf_timeout` | `120` | Maximum seconds to wait for Chromium to finish rendering a PDF page. Increase for very large books. |
 
 ### PDF Watermarks

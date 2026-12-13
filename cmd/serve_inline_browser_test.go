@@ -577,6 +577,61 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 	t.Run("keep early input when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, false) })
 	t.Run("keep replacement text when the target changed on disk", func(t *testing.T) { keepEarlyInput(t, true) })
 
+	// A generated section number is shown before the heading and is not in
+	// the Markdown: the caret lands where the reader clicked in the written
+	// title, and the number is never saved.
+	t.Run("edit a numbered heading", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		type spot struct {
+			Number           string
+			NumberX, NumberY float64
+			X, Y             float64
+		}
+		at, err := chromedp.Run(ctx, chromedp.Evaluate[spot](`(() => {
+			const heading = document.querySelector('#main-content #passage');
+			heading.scrollIntoView({block:'center', behavior:'instant'});
+			const number = heading.querySelector(':scope > .heading-number');
+			const box = number.getBoundingClientRect();
+			const title = Array.from(heading.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.data.includes('Pas'));
+			if (!title) throw new Error('heading is ' + heading.outerHTML);
+			const range = document.createRange();
+			range.setStart(title, title.data.indexOf('Pas') + 2);
+			range.setEnd(title, title.data.indexOf('Pas') + 3);
+			const letter = range.getBoundingClientRect();
+			return {number: number.textContent.trim(), numberX: (box.left + box.right) / 2, numberY: (box.top + box.bottom) / 2,
+				x: letter.right - 0.5, y: (letter.top + letter.bottom) / 2};
+		})()`))
+		if err != nil {
+			t.Fatalf("locate the heading: %v", err)
+		}
+		if at.Number != "2.1" {
+			t.Fatalf("the heading is numbered %q, want 2.1", at.Number)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(at.NumberX, at.NumberY),
+			chromedp.Sleep(300*time.Millisecond),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if open, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!!document.querySelector('.mdpress-inline-edit')`)); err != nil || open {
+			t.Fatalf("clicking the generated number opened an editor (%v, %v)", open, err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(at.X, at.Y),
+			chromedp.Poll[chromedp.Void](`document.activeElement?.matches('#main-content #passage .cm-content')`),
+			browsertest.Keys("X"),
+		); err != nil {
+			t.Fatalf("edit the heading: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, "## Passage", "## PasXsage", 1))
+	})
+
 	t.Run("autosave and move between paragraphs", func(t *testing.T) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)

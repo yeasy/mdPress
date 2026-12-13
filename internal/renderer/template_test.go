@@ -132,7 +132,7 @@ func TestTemplateChaptersSection(t *testing.T) {
 	if !strings.Contains(htmlTemplate, "<div class=\"chapter\" id=\"{{.ID}}\">") {
 		t.Error("htmlTemplate should render chapter with ID attribute")
 	}
-	if !strings.Contains(htmlTemplate, "<h1 class=\"chapter-title\">{{.Title}}</h1>") {
+	if !strings.Contains(htmlTemplate, "<h1 class=\"chapter-title\">{{if .Number}}<span class=\"heading-number\">{{.Number}} </span>{{end}}{{.Title}}</h1>") {
 		t.Error("htmlTemplate should render chapter title")
 	}
 	if !strings.Contains(htmlTemplate, "<div class=\"chapter-content\">") {
@@ -539,6 +539,7 @@ func TestTemplateWithCompleteData(t *testing.T) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}
@@ -664,6 +665,7 @@ func TestTemplateWithNilCoverAndTOC(t *testing.T) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}
@@ -719,6 +721,7 @@ func TestTemplateWithSpecialCharacters(t *testing.T) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}
@@ -773,6 +776,7 @@ func TestTemplateWithCJKCharacters(t *testing.T) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}
@@ -827,6 +831,7 @@ func TestTemplateLongContent(t *testing.T) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}
@@ -881,6 +886,7 @@ func TestTemplateMultipleChapters(t *testing.T) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}
@@ -943,6 +949,7 @@ func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}
@@ -1264,6 +1271,7 @@ func BenchmarkTemplateRendering(b *testing.B) {
 
 	type chapter struct {
 		Title   string
+		Number  string
 		ID      string
 		Content template.HTML
 	}

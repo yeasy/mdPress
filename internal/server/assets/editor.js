@@ -10,7 +10,7 @@
   const sectionLabel = t('Edit section', '编辑本节');
   const passageLabel = t('Edit this passage', '编辑此处正文');
   const blockSelector = '[data-mdpress-inline]';
-  const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-nav, .page-meta, .page-properties, .build-meta, mark.reader-mark';
+  const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
   const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
   const graphemes = new Intl.Segmenter();
   const words = new Intl.Segmenter(undefined, {granularity:'word'});
@@ -764,7 +764,12 @@
     const prefix = document.createRange();
     prefix.selectNodeContents(block);
     prefix.setEnd(node, offset);
-    return prefix.toString().replace(/\s/g, '').length;
+    // A heading's permalink mark and generated number are not in the Markdown.
+    let added = 0;
+    for (const extra of block.querySelectorAll(':scope > .header-anchor, :scope > .heading-number')) {
+      if (prefix.comparePoint(extra, 0) === 0) added += extra.textContent.replace(/\s/g, '').length;
+    }
+    return prefix.toString().replace(/\s/g, '').length - added;
   }
 
   function editableLink(target) {

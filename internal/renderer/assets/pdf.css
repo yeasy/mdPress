@@ -118,6 +118,11 @@
       white-space: nowrap;
     }
 
+    /* A section number ("1.2") is narrower than a chapter label. */
+    .toc-subentries .toc-entry-number {
+      min-width: 2.2em;
+    }
+
     .toc-entry-title {
       flex: 0 1 auto;
       min-width: 0;

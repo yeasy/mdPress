@@ -43,7 +43,9 @@ type readerContentsManifest struct {
 }
 
 type readerContentsEntry struct {
-	Title    string                `json:"title"`
+	Title string `json:"title"`
+	// Number is shown before the title and is not part of it.
+	Number   string                `json:"number,omitempty"`
 	Chapter  string                `json:"chapter,omitempty"`
 	Children []readerContentsEntry `json:"children,omitempty"`
 }
@@ -77,6 +79,7 @@ func readerContentsEntries(chapters []SiteChapter, depth int) []readerContentsEn
 		}
 		entry := readerContentsEntry{
 			Title:    ch.Title,
+			Number:   ch.Number,
 			Chapter:  ch.Filename,
 			Children: readerContentsEntries(ch.Children, depth+1),
 		}
@@ -173,7 +176,7 @@ func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteCh
 			escapedFilename,
 			hasChildren,
 			current,
-			template.HTMLEscapeString(ch.Title))
+			template.HTMLEscapeString(numberedTitle(ch)))
 		b.WriteString(`</div>`)
 
 		if hasChildren {
