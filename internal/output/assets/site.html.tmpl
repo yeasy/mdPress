@@ -134,7 +134,7 @@
   </main>
 
   {{if .ReadingShare}}<span hidden id="mdpress-share-ui"
-    data-search-placeholder="{{.UI.SearchPlaceholder}}" data-shortcuts="{{.UI.Shortcuts}}" data-search="{{.UI.Search}}"
+    data-search-placeholder="{{.UI.SearchPlaceholder}}" data-shortcuts="{{.UI.Shortcuts}}" data-key-scroll="{{.UI.KeyScroll}}" data-key-half-page="{{.UI.KeyHalfPage}}" data-key-top-bottom="{{.UI.KeyTopBottom}}" data-key-matches="{{.UI.KeyMatches}}" data-search="{{.UI.Search}}"
     data-previous="{{.UI.Previous}}" data-next="{{.UI.Next}}" data-no-results="{{.UI.NoResultsFor}}"
     data-search-unavailable="{{.UI.SearchUnavailable}}" data-search-results-one="{{.UI.SearchResultsOne}}"
     data-search-results="{{.UI.SearchResults}}" data-recent-pages="{{.UI.RecentPages}}"
@@ -160,6 +160,10 @@
     copied: "{{.UI.Copied}}",
     assetsMermaidFailed: "{{.UI.MermaidFailed}}",
     shortcuts: "{{.UI.Shortcuts}}",
+    keyScroll: "{{.UI.KeyScroll}}",
+    keyHalfPage: "{{.UI.KeyHalfPage}}",
+    keyTopBottom: "{{.UI.KeyTopBottom}}",
+    keyMatches: "{{.UI.KeyMatches}}",
     search: "{{.UI.Search}}",
     previous: "{{.UI.Previous}}",
     next: "{{.UI.Next}}"

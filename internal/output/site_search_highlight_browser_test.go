@@ -182,8 +182,11 @@ func TestSiteMobileSearchOpensChineseSection(t *testing.T) {
 		  return rect.top >= document.querySelector(".page-header").getBoundingClientRect().bottom - 1 && rect.bottom < innerHeight &&
 		    painted.length > 0 && painted.every(text => text === "发布前检查") && getComputedStyle(heading).outlineStyle === "none";
 		})()`),
+		// n steps through the matches, marking the one it stands on.
+		browsertest.Keys("n"),
+		chromedp.Poll[chromedp.Void](`[...(CSS.highlights.get("mdpress-search-current") || [])].length === 1`),
 		browsertest.Keys("\x1b"),
-		chromedp.Poll[chromedp.Void](`!CSS.highlights.has("mdpress-search")`),
+		chromedp.Poll[chromedp.Void](`!CSS.highlights.has("mdpress-search") && !CSS.highlights.has("mdpress-search-current")`),
 	); err != nil {
 		var state string
 		_ = chromedp.Do(ctx, evalInto(`JSON.stringify({href:location.href,focus:document.activeElement.id||document.activeElement.className,modal:document.querySelector("dialog.search-inline").open,query:document.querySelector(".search-input").value,heading:document.getElementById("发布前检查")?.getBoundingClientRect().top})`, &state))

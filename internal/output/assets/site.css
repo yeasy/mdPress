@@ -890,6 +890,7 @@ select:focus-visible {
 }
 .chapter-location, .page-breadcrumb { position: relative; }
 ::highlight(mdpress-search) { background-color: #ffe27a; color: #1f2328; }
+::highlight(mdpress-search-current) { background-color: #ff9f1a; color: #1f2328; }
 .search-jump-notice {
   position: absolute; inset: 0; pointer-events: none;
   max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

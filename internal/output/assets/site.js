@@ -1149,8 +1149,67 @@
     } else if ((e.key === '/' || (e.key === 'k' && (e.metaKey || e.ctrlKey))) && !readerOwnsKey(e)) {
       e.preventDefault();
       openSearch('');
+    } else if (readingKey(e)) {
+      e.preventDefault();
     }
   });
+
+  // Reading keys in the manner of Vim and less: they move the page, never
+  // turn it, and stay out of the way wherever a key would be typed.
+  var pendingG = 0, scrollGoal = null, scrollFrame = 0;
+  // Quick presses add up: each one extends the glide still under way
+  // instead of restarting it from wherever the page happens to be. The
+  // glide is stepped here because a browser's own smooth scroll, restarted
+  // mid-flight, loses part of the distance.
+  function readingScroll(delta, held) {
+    var limit = document.documentElement.scrollHeight - window.innerHeight;
+    scrollGoal = Math.max(0, Math.min(limit, (scrollGoal === null ? window.scrollY : scrollGoal) + delta));
+    if (held || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      window.scrollTo({ top: scrollGoal, behavior: 'instant' });
+      scrollGoal = null;
+      return;
+    }
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(function glide() {
+      scrollFrame = 0;
+      if (scrollGoal === null) return;
+      var rest = scrollGoal - window.scrollY;
+      if (Math.abs(rest) < 1) {
+        window.scrollTo({ top: scrollGoal, behavior: 'instant' });
+        scrollGoal = null;
+        return;
+      }
+      window.scrollTo({ top: window.scrollY + rest * 0.3 + (rest > 0 ? 1 : -1) * Math.min(1, Math.abs(rest)), behavior: 'instant' });
+      scrollFrame = requestAnimationFrame(glide);
+    });
+  }
+  // Anything else that moves the page ends the glide.
+  ['wheel', 'touchstart', 'pointerdown'].forEach(function(type) {
+    window.addEventListener(type, function() { scrollGoal = null; }, { passive: true });
+  });
+  function readingKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || readerOwnsKey(e) || document.querySelector('dialog[open]')) return false;
+    // On an editable page a key typed over a selection replaces it.
+    var selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return false;
+    var first = pendingG && Date.now() - pendingG < 700;
+    pendingG = 0;
+    var page = window.innerHeight;
+    switch (e.key) {
+    case 'j': readingScroll(72, e.repeat); return true;
+    case 'k': readingScroll(-72, e.repeat); return true;
+    case 'd': readingScroll(page / 2, e.repeat); return true;
+    case 'u': readingScroll(-page / 2, e.repeat); return true;
+    case 'G': scrollGoal = null; window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }); return true;
+    case 'g':
+      if (first) { scrollGoal = null; window.scrollTo({ top: 0, behavior: 'instant' }); }
+      else pendingG = Date.now();
+      return true;
+    case 'n': case 'N':
+      return typeof window.__mdpressSearchMatch === 'function' && window.__mdpressSearchMatch(e.key === 'n' ? 1 : -1);
+    }
+    return false;
+  }
 
   /* ===== Keyboard shortcut list ===== */
   // The desktop app lists its own shortcuts in its menus and on a held Command key.
@@ -1166,6 +1225,8 @@
         if (!document.querySelector('.page-nav a.' + turn[0])) return;
         list.push([turn[1], arrowsTurnPages() ? [turn[2], chord + turn[2]] : [chord + turn[2]]]);
       });
+      list.push([__ui.keyScroll, ['j', 'k']], [__ui.keyHalfPage, ['d', 'u']], [__ui.keyTopBottom, ['g g', 'G']]);
+      if (window.CSS && CSS.highlights && CSS.highlights.has('mdpress-search')) list.push([__ui.keyMatches, ['n', 'N']]);
       // The editor of a local preview adds the keys it owns.
       return list.concat(window.__mdpressShortcuts ? window.__mdpressShortcuts(mac) : [], [[__ui.shortcuts, ['?']]]);
     }
@@ -1519,9 +1580,32 @@
     // Paint the words searched for on the page a result led to, and bring the
     // first one in the chosen section into view. Highlights are painted over
     // live ranges, so the page's own markup stays as the editor expects it.
+    var searchMatches = [], searchMatch = -1;
     function clearSearchMatches() {
-      if (window.CSS && CSS.highlights) CSS.highlights.delete('mdpress-search');
+      searchMatches = [];
+      searchMatch = -1;
+      if (window.CSS && CSS.highlights) {
+        CSS.highlights.delete('mdpress-search');
+        CSS.highlights.delete('mdpress-search-current');
+      }
     }
+    // n and N walk the matches, as in a pager.
+    function showSearchMatch(index, scroll) {
+      var range = searchMatches[index];
+      if (!range) return;
+      searchMatch = index;
+      CSS.highlights.set('mdpress-search-current', new Highlight(range));
+      var box = range.getBoundingClientRect();
+      if (scroll && box.height && (box.bottom > window.innerHeight - 24 || box.top < 72)) {
+        window.scrollBy({ top: box.top - window.innerHeight * 0.35, behavior: 'smooth' });
+      }
+    }
+    window.__mdpressSearchMatch = function(step) {
+      searchMatches = searchMatches.filter(function(range) { return range.startContainer.isConnected && !range.collapsed; });
+      if (!searchMatches.length) return false;
+      showSearchMatch((Math.max(searchMatch, step > 0 ? -1 : 0) + step + searchMatches.length) % searchMatches.length, true);
+      return true;
+    };
     function markSearchMatches(query, content, target) {
       clearSearchMatches();
       if (!window.CSS || !CSS.highlights || typeof Highlight !== 'function') return;
@@ -1551,13 +1635,11 @@
       var highlight = new Highlight();
       ranges.forEach(function(range) { highlight.add(range); });
       CSS.highlights.set('mdpress-search', highlight);
+      searchMatches = ranges;
       // The jump lands on the section's heading. When the match sits further
       // down than the screen shows, go to the match itself.
       if (first) setTimeout(function() {
-        var box = first.getBoundingClientRect();
-        if (box.height && (box.bottom > window.innerHeight - 24 || box.top < 72)) {
-          window.scrollBy({ top: box.top - window.innerHeight * 0.35, behavior: 'smooth' });
-        }
+        if (searchMatches === ranges) showSearchMatch(ranges.indexOf(first), true);
       }, 350);
     }
     document.addEventListener('reader-page-change', clearSearchMatches);

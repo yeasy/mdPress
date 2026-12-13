@@ -56,6 +56,10 @@ type UI struct {
 	SearchMatchText   string
 	SearchMatched     string // "%s" is the query
 	Shortcuts         string // title of the keyboard shortcut list
+	KeyScroll         string // rows of that list, for the reading keys
+	KeyHalfPage       string
+	KeyTopBottom      string
+	KeyMatches        string
 
 	// Single-file HTML.
 	ToggleTOC               string
@@ -86,6 +90,10 @@ var uiStrings = map[string]UI{
 		Properties:              "Properties",
 		Search:                  "Search",
 		Shortcuts:               "Keyboard shortcuts",
+		KeyScroll:               "Scroll",
+		KeyHalfPage:             "Half a page",
+		KeyTopBottom:            "Top and bottom",
+		KeyMatches:              "Next and previous match",
 		SearchResultsOne:        "1 result",
 		SearchResults:           "%d results",
 		MermaidFailed:           "Diagram not rendered: the Mermaid library could not be loaded (offline, or the CDN is blocked). Its source is shown below.",
@@ -145,6 +153,10 @@ var uiStrings = map[string]UI{
 		Properties:              "属性",
 		Search:                  "搜索",
 		Shortcuts:               "键盘快捷键",
+		KeyScroll:               "滚动",
+		KeyHalfPage:             "翻半屏",
+		KeyTopBottom:            "页首与页尾",
+		KeyMatches:              "下一处、上一处匹配",
 		SearchResultsOne:        "1 个结果",
 		SearchResults:           "%d 个结果",
 		MermaidFailed:           "图表未渲染：无法加载 Mermaid 库（可能处于离线状态或该 CDN 被拦截），以下为图表源码。",
@@ -204,6 +216,10 @@ var uiStrings = map[string]UI{
 		Properties:              "プロパティ",
 		Search:                  "検索",
 		Shortcuts:               "キーボードショートカット",
+		KeyScroll:               "スクロール",
+		KeyHalfPage:             "半ページ移動",
+		KeyTopBottom:            "先頭と末尾",
+		KeyMatches:              "次の一致、前の一致",
 		SearchResultsOne:        "1 件の結果",
 		SearchResults:           "%d 件の結果",
 		MermaidFailed:           "図は描画されていません：Mermaid ライブラリを読み込めませんでした（オフラインまたは CDN がブロックされています）。以下はソースです。",
@@ -263,6 +279,10 @@ var uiStrings = map[string]UI{
 		Properties:              "속성",
 		Search:                  "검색",
 		Shortcuts:               "키보드 단축키",
+		KeyScroll:               "스크롤",
+		KeyHalfPage:             "반 페이지 이동",
+		KeyTopBottom:            "맨 위와 맨 아래",
+		KeyMatches:              "다음 일치, 이전 일치",
 		SearchResultsOne:        "결과 1개",
 		SearchResults:           "결과 %d개",
 		MermaidFailed:           "다이어그램이 렌더링되지 않았습니다. Mermaid 라이브러리를 불러올 수 없습니다(오프라인이거나 CDN이 차단됨). 아래는 소스입니다.",
@@ -322,6 +342,10 @@ var uiStrings = map[string]UI{
 		Properties:              "Propriétés",
 		Search:                  "Rechercher",
 		Shortcuts:               "Raccourcis clavier",
+		KeyScroll:               "Défiler",
+		KeyHalfPage:             "Demi-page",
+		KeyTopBottom:            "Début et fin",
+		KeyMatches:              "Occurrence suivante, précédente",
 		SearchResultsOne:        "1 résultat",
 		SearchResults:           "%d résultats",
 		MermaidFailed:           "Diagramme non rendu : la bibliothèque Mermaid n'a pas pu être chargée (hors ligne, ou CDN bloqué). Sa source est affichée ci-dessous.",
