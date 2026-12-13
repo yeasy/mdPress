@@ -517,6 +517,9 @@ function presentation(state) {
   const lines = selectionLines(state);
   const isActive = (from, to) => lines.some(line => from <= line.to && to > line.from);
   const inPassage = state.facet(passage);
+  // A passage opened on a list item, as opposed to a selection that happens
+  // to run across a list, whose text must keep matching the page's.
+  const listPassage = inPassage && /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/.test(doc.line(1).text);
   // Short marks such as ** open when the caret touches them, so a caret just
   // past the closing mark still shows which side of it the next letter lands.
   const atMark = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from <= to && range.to >= from);
@@ -678,8 +681,15 @@ function presentation(state) {
         }
         if (inPassage) {
           if (!atCaret(from, to)) {
+            // The page draws the marker of the item the passage opened on.
+            // Items added below it have only the editor to draw theirs.
             const space = /^[ \t]*/.exec(doc.sliceString(to, doc.lineAt(to).to))[0];
-            hide(from, to + space.length);
+            if (name === "ListMark" && listPassage && doc.lineAt(from).from > 0) {
+              const raw = source(doc, node);
+              inline(from, to + space.length, new InlineWidget("marker", /^[-+*]$/.test(raw) ? "\u2022" : raw));
+            } else {
+              hide(from, to + space.length);
+            }
           }
           return;
         }
@@ -711,4 +721,23 @@ const liveDecorations = StateField.define({
 });
 
 export const livePresentation = [liveDecorations, EditorView.editorAttributes.of({ class: "md-live" })];
-export const passagePresentation = compactSoftBreaks => [livePresentation, passage.of(true), compactSoftBreaks ? originalBreaks : []];
+// A marker the editor draws hangs in the margin, where the page draws its
+// own. The scroller clips what leaves the editor, so a list passage reaches
+// into that margin itself.
+const passageMarkers = EditorView.baseTheme({
+  // The pages reset the editor's own margins, so these have to win.
+  "&.md-list-passage": { marginLeft: "-2em !important" },
+  "&.md-list-passage .cm-content": { paddingLeft: "2em !important" },
+  "& .md-marker": {
+    display: "inline-block",
+    boxSizing: "border-box",
+    width: "2em",
+    marginLeft: "-2em",
+    paddingRight: "0.45em",
+    textAlign: "right",
+    color: "inherit",
+  },
+});
+
+export const passagePresentation = compactSoftBreaks =>
+  [livePresentation, passage.of(true), passageMarkers, compactSoftBreaks ? originalBreaks : []];

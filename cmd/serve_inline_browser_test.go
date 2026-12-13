@@ -1178,6 +1178,41 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, strings.Replace(original, middleText, middleText+"\n\nA new one.\n\nAnd another\\\nline.", 1))
 	})
 
+	t.Run("Return starts the next list item", func(t *testing.T) {
+		list := strings.Replace(original, before, "1. First item\n2. Second item", 1)
+		writeTestFile(t, source, list)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		const item = `#main-content #passage + ol li [data-mdpress-inline]`
+		point, err := locateText(ctx, item, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.MouseClickXY(point.X, point.Y),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.activeElement?.matches(%q)`, item+" .cm-content")),
+			browsertest.Keys(kb.End), browsertest.Keys(kb.Enter), browsertest.Keys("Added item"),
+			browsertest.Keys(kb.Enter), browsertest.Keys("Third"),
+			// The page draws only the first marker; the editor must show the new one.
+			chromedp.Poll[chromedp.Void](`document.activeElement.querySelector('.md-marker')?.textContent === '2.'`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+		); err != nil {
+			t.Fatalf("add a list item: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(list, "1. First item\n", "1. First item\n2. Added item\n3. Third\n", 1))
+		// Return on an item left empty ends the list instead of adding to it.
+		if err := chromedp.Do(ctx, browsertest.Keys(kb.Enter), browsertest.Keys(kb.Enter), browsertest.Keys("After"),
+			chromedp.Poll[chromedp.Void](`document.activeElement.closest('.cm-editor').querySelectorAll('.md-marker').length === 2`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+		); err != nil {
+			t.Fatalf("an empty item did not end the list: %v", err)
+		}
+	})
+
 	t.Run("a bare arrow key does not turn the page", func(t *testing.T) {
 		writeTestFile(t, source, original)
 		address := startBrowserPreview(t, root, true)

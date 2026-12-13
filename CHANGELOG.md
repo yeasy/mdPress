@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Pressing Return while editing a list item in place, in the browser preview or the Mac app, starts the next item with its marker or number. Return on an item left empty ends the list.
+
+### Fixed
+
+- A caption written in italics or bold under a figure or table, such as `*Figure 1-2 …*`, is centered like a plain one.
+
 ---
 
 ## [0.20.1] - 2026-12-13

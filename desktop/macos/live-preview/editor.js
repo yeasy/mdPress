@@ -1,5 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
+import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap, selectMatches } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
@@ -702,7 +702,17 @@ function breakLine(view) {
   return true;
 }
 
+// A list item's passage starts with its marker, which stays hidden until the
+// caret reaches it. Return there starts the next item and, on an item left
+// empty, ends the list, as in any Markdown editor.
+const listItemSource = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+const listKeys = [
+  { key: "Enter", run: insertNewlineContinueMarkup, shift: breakLine },
+  { key: "Backspace", run: deleteMarkupBackward },
+];
+
 function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
+  const inList = listItemSource.test(markdownSource);
   const editable = new Compartment();
   let openingHit;
   const view = new EditorView({
@@ -714,6 +724,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         history(),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         passagePresentation(compactSoftBreaks),
+        inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
         editable.of([]),
         drawSelection(),
         EditorView.lineWrapping,
@@ -765,6 +776,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
           }
         }),
         keymap.of([...(paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
+          ...(inList ? listKeys : []),
           ...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
     }),
@@ -800,7 +812,14 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),
-    insertText: text => view.dispatch({ ...view.state.replaceSelection(text), userEvent: "input.type" }),
+    // Keys typed before the passage opened arrive here as text. A Return
+    // among them still means what Return means in this passage.
+    insertText: text => text.split("\n").forEach((part, index) => {
+      if (index && !(paragraphBreaks ? breakParagraph(view) : inList && insertNewlineContinueMarkup(view))) {
+        view.dispatch({ ...view.state.replaceSelection("\n"), userEvent: "input.type" });
+      }
+      if (part) view.dispatch({ ...view.state.replaceSelection(part), userEvent: "input.type" });
+    }),
     selectAll: () => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }),
     // Whether an arrow key would leave the passage: the caret is at its
     // start or end, or on its first or last line. Up and Down give the
