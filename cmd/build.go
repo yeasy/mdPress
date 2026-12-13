@@ -9,8 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
@@ -428,13 +431,28 @@ func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, p
 		targets[linkrewrite.NormalizePath(chapterFiles[i])] = target
 	}
 
+	// Each chapter is rewritten on its own, reading the shared targets. On a
+	// long book this was the slowest serial step of a preview rebuild, which
+	// the editor waits for after every saved change.
 	rewritten := slices.Clone(chapters)
-	for i, ch := range chapters {
-		if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
-			ch.Content = linkrewrite.RewriteGlossaryLinks(ch.Content, "", ch.TitleAnchor)
-		}
-		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, mode)
+	var group sync.WaitGroup
+	next := atomic.Int64{}
+	for range min(runtime.GOMAXPROCS(0), len(chapters)) {
+		group.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(chapters) {
+					return
+				}
+				content := chapters[i].Content
+				if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
+					content = linkrewrite.RewriteGlossaryLinks(content, "", chapters[i].TitleAnchor)
+				}
+				rewritten[i].Content = linkrewrite.RewriteLinks(content, chapterFiles[i], targets, mode)
+			}
+		})
 	}
+	group.Wait()
 	return rewritten
 }
 

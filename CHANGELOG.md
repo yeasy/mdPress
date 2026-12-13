@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- The local preview refreshes sooner after a saved edit in a long book, so joining two paragraphs or moving to the next one waits less.
+
 ---
 
 ## [0.20.0] - 2026-12-13
