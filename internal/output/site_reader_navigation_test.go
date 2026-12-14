@@ -317,3 +317,48 @@ func TestSiteNavigationLatestClickAndHistory(t *testing.T) {
 		t.Fatal("back to the index alias lost the first chapter highlight")
 	}
 }
+
+func TestSiteProgressShowsOnlyForSlowPages(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+	for _, name := range []string{"intro", "a", "b"} {
+		gen.AddChapter(SiteChapter{Title: name, Filename: name + ".html", Content: "<h1>" + name + "</h1>"})
+	}
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	var fast, slow bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitReady(chromedp.CSS("#reader-bookmark")),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const bar = document.querySelector('.route-progress');
+			window.progressShown = false;
+			new MutationObserver(() => { if (bar.classList.contains('is-active')) window.progressShown = true; })
+				.observe(bar, {attributes:true});
+			document.querySelector('.nav-chapter[data-file="a.html"]').click();
+		})()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/a.html' && document.querySelector('.content h1').textContent === 'a'`),
+		chromedp.Sleep(300*time.Millisecond),
+		evalInto(`!window.progressShown`, &fast),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const original = window.fetch;
+			window.fetch = (...args) => new Promise(resolve => setTimeout(() => resolve(original(...args)), 400));
+			document.querySelector('.nav-chapter[data-file="b.html"]').click();
+		})()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/b.html' && document.querySelector('.content h1').textContent === 'b'`),
+		evalInto(`window.progressShown`, &slow),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !fast {
+		t.Error("a page that loaded at once flashed the progress bar")
+	}
+	if !slow {
+		t.Error("a page that kept the reader waiting showed no progress bar")
+	}
+}

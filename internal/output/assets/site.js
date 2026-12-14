@@ -249,14 +249,24 @@
     mainContent.classList.toggle('is-navigating', isNavigating);
   }
 
+  // Most pages swap in a few milliseconds, from the cache or a local
+  // server. Show the bar only when a page keeps the reader waiting.
+  var routeProgressTimer = null;
   function beginRouteProgress() {
     if (!routeProgress || prefersReducedMotion) return;
-    routeProgress.classList.remove('is-finishing');
-    routeProgress.classList.add('is-active');
+    window.clearTimeout(routeProgressTimer);
+    routeProgressTimer = window.setTimeout(function() {
+      routeProgressTimer = null;
+      routeProgress.classList.remove('is-finishing');
+      routeProgress.classList.add('is-active');
+    }, 150);
   }
 
   function endRouteProgress() {
     if (!routeProgress || prefersReducedMotion) return;
+    window.clearTimeout(routeProgressTimer);
+    routeProgressTimer = null;
+    if (!routeProgress.classList.contains('is-active')) return;
     routeProgress.classList.remove('is-active');
     routeProgress.classList.add('is-finishing');
     window.setTimeout(function() {
