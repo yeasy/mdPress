@@ -1224,8 +1224,13 @@
     }
     const forward = anchor.block.compareDocumentPosition(focus.block) & Node.DOCUMENT_POSITION_FOLLOWING;
     const [start, end] = forward ? [anchor, focus] : [focus, anchor];
+    // A figure, table or code block between the two cannot join one passage,
+    // but the drag still selects across it as a page selection does.
     const span = spanParagraphs(start.block, end.block);
-    if (!span || (editor.block !== start.block && !span.covered.includes(editor.block))) {
+    const blocks = [...article.querySelectorAll(blockSelector)];
+    const spanned = span ? [start.block, ...span.covered]
+      : blocks.slice(blocks.indexOf(start.block), blocks.indexOf(end.block) + 1);
+    if (!spanned.includes(editor.block)) {
       clearSelectionBackdrop();
       return;
     }
@@ -1236,7 +1241,7 @@
         const range = document.createRange();
         range.setStart(start.node, start.offset);
         range.setEnd(end.node, end.offset);
-        paintSelectionBackdrop(range, [start.block, ...span.covered]);
+        paintSelectionBackdrop(range, spanned);
       } else clearSelectionBackdrop();
       return;
     }

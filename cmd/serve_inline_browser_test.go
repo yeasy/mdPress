@@ -1720,7 +1720,7 @@ func TestServeDiagramSourceBrowser(t *testing.T) {
 	restoreGlobalFlags(t)
 	quiet = true
 	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, "README.md"), "# Diagram\n\nBefore.\n\n```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n\nAfter.\n")
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Diagram\n\nBefore the figure.\n\n```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n\nFigure 1-3 A flow\n\nAfter the figure.\n")
 	address := startBrowserPreview(t, root, true)
 
 	ctx, cancel := chromedp.NewContext(browser)
@@ -1765,5 +1765,45 @@ func TestServeDiagramSourceBrowser(t *testing.T) {
 			document.querySelector('[data-mdpress-inline] .mermaid-diagram svg')`, chromedp.WithPollingTimeout(6*time.Second)),
 	); err != nil {
 		t.Fatalf("Escape did not return to the drawn diagram: %v", err)
+	}
+
+	// A drag out of an open paragraph across the figure cannot become one
+	// passage, but it must still select the page as a plain drag does.
+	ends, err := chromedp.Run(ctx, chromedp.Evaluate[[]point](`(() => {
+		const at = (text, offset) => {
+			const p = [...document.querySelectorAll('#main-content p')].find(p => p.textContent.startsWith(text));
+			const range = document.createRange();
+			range.setStart(p.firstChild, offset - 1);
+			range.setEnd(p.firstChild, offset);
+			const box = range.getBoundingClientRect();
+			return {x: box.left + box.width / 2, y: (box.top + box.bottom) / 2};
+		};
+		return [at('Before', 3), at('After', 5)];
+	})()`))
+	if err != nil {
+		t.Fatalf("locate the paragraphs around the figure: %v", err)
+	}
+	from, to := ends[0], ends[1]
+	press := func(event *input.DispatchMouseEventParams) {
+		event.Button, event.Buttons, event.ClickCount, event.Force = input.MouseButtonLeft, 1, 1, .5
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(from.X, from.Y),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('.mdpress-inline-edit .cm-content')`, chromedp.WithPollingTimeout(6*time.Second)),
+		chromedp.MouseEvent(chromedp.MouseMoved, from.X, from.Y),
+		chromedp.MouseEvent(chromedp.MousePressed, from.X, from.Y, press),
+		chromedp.MouseEvent(chromedp.MouseMoved, from.X, (from.Y+to.Y)/2, press),
+		chromedp.MouseEvent(chromedp.MouseMoved, to.X, to.Y, press),
+		chromedp.MouseEvent(chromedp.MouseReleased, to.X, to.Y, func(event *input.DispatchMouseEventParams) {
+			event.Button, event.ClickCount = input.MouseButtonLeft, 1
+		}),
+		chromedp.Poll[chromedp.Void](`(() => {
+			const text = getSelection().toString().replace(/\s+/g, ' ');
+			return /^e?fore the figure\. .*Figure 1-3 A flow Aft/.test(text) &&
+				!document.querySelector('.mdpress-inline-edit') && document.querySelector('.reader-selection-tools')?.hidden === false;
+		})()`, chromedp.WithPollingTimeout(6*time.Second)),
+	); err != nil {
+		state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({selected: getSelection().toString(),
+			editor: !!document.querySelector('.mdpress-inline-edit')})`))
+		t.Fatalf("drag from an open paragraph across the figure: %v, page state %s", err, state)
 	}
 }
