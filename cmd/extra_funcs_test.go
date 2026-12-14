@@ -924,7 +924,7 @@ func TestSwapSiteDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := swapSiteDir(staging, target, slog.Default()); err != nil {
+	if err := swapSiteDir(staging, target, false, slog.Default()); err != nil {
 		t.Fatalf("swapSiteDir() error: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(target, "index.html")); err != nil {

@@ -534,11 +534,15 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		staging.Discard(bc.Logger)
 		return fmt.Errorf("failed to generate HTML site: %w", err)
 	}
-	if err := ensureReplaceableSiteDir(outputDir, bc.Config); err != nil {
+	keepOthers, err := planSiteOutput(outputDir, bc.Config)
+	if err != nil {
 		staging.Discard(bc.Logger)
 		return err
 	}
-	if err := swapSiteDir(staging, outputDir, bc.Logger); err != nil {
+	if keepOthers {
+		bc.Logger.Info("Overwriting the previous site; other files in the directory are kept", slog.String("output", outputDir))
+	}
+	if err := swapSiteDir(staging, outputDir, keepOthers, bc.Logger); err != nil {
 		// Rename can fail across devices; fall back to building in place.
 		bc.Logger.Debug("site swap failed, rebuilding in place", slog.Any("error", err))
 		if genErr := generate(outputDir); genErr != nil {
@@ -574,7 +578,46 @@ func ensureReplaceableSiteDir(dir string, cfg *config.BookConfig) error {
 	if owned && !hasBookExports(dir, cfg.BaseDir(), entries) {
 		return nil
 	}
-	return fmt.Errorf("refusing to replace %s: this directory may contain other files or exports; choose an empty --output directory for the site", dir)
+	return &siteDirInUseError{dir: dir}
+}
+
+// siteDirInUseError refuses a whole-directory swap because dir holds files
+// the new site would not write back.
+type siteDirInUseError struct{ dir string }
+
+func (e *siteDirInUseError) Error() string {
+	return fmt.Sprintf("refusing to replace %s: this directory may contain other files or exports; choose an empty --output directory for the site", e.dir)
+}
+
+// planSiteOutput says how a new site reaches dir. A directory mdPress wrote a
+// site into before is overwritten even when it also holds other files, such
+// as a downloaded PDF or an HTML export saved as index.html: each top-level
+// entry the new site writes replaces the old one, and every other entry is
+// kept (keepOthers). Only a directory with no trace of an mdPress site is
+// refused, so a mistyped --output cannot overwrite someone's own index.html.
+func planSiteOutput(dir string, cfg *config.BookConfig) (keepOthers bool, err error) {
+	err = ensureReplaceableSiteDir(dir, cfg)
+	if err == nil {
+		return false, nil
+	}
+	var inUse *siteDirInUseError
+	if errors.As(err, &inUse) && previousSite(dir) {
+		return true, nil
+	}
+	return false, err
+}
+
+// previousSite reports whether an mdPress site was written into dir: every
+// site writes its generator mark into 404.html and index.html, and an export
+// saved over index.html leaves 404.html behind.
+func previousSite(dir string) bool {
+	for _, name := range []string{"404.html", "index.html"} {
+		head, _, _ := strings.Cut(sitePagePrefix(filepath.Join(dir, name), 64<<10), "</head>")
+		if strings.Contains(head, siteGenerator) {
+			return true
+		}
+	}
+	return false
 }
 
 const siteGenerator = `<meta name="generator" content="mdPress">`
@@ -583,6 +626,9 @@ const siteGenerator = `<meta name="generator" content="mdPress">`
 // first language or a sibling file format can publish anything.
 func checkExistingHome(path, marker string) error {
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if marker == siteGenerator && previousSite(filepath.Dir(path)) {
 		return nil
 	}
 	if !strings.Contains(sitePagePrefix(path, 64<<10), marker) {
@@ -708,9 +754,38 @@ func (s *siteStaging) Discard(logger *slog.Logger) {
 //
 // The staging area is always discarded, so a caller that gets an error back
 // must rebuild in place rather than retry the swap.
-func swapSiteDir(staging *siteStaging, outputDir string, logger *slog.Logger) error {
+func swapSiteDir(staging *siteStaging, outputDir string, keepOthers bool, logger *slog.Logger) error {
 	defer staging.Discard(logger)
+	if keepOthers {
+		return staging.overlay(outputDir)
+	}
 	return staging.install(outputDir, logger)
+}
+
+// overlay moves each top-level entry of the new site into outputDir, parking
+// the entry it replaces inside the staging area, and leaves every other entry
+// of outputDir alone.
+func (staging *siteStaging) overlay(outputDir string) error {
+	entries, err := os.ReadDir(staging.Site)
+	if err != nil {
+		return fmt.Errorf("read staged site: %w", err)
+	}
+	prevDir := filepath.Join(staging.Root, "prev")
+	if err := os.Mkdir(prevDir, 0o700); err != nil {
+		return fmt.Errorf("overlay site directory: %w", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		dst, old := filepath.Join(outputDir, name), filepath.Join(prevDir, name)
+		if err := os.Rename(dst, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("overlay site directory: %w", err)
+		}
+		if err := os.Rename(filepath.Join(staging.Site, name), dst); err != nil {
+			_ = os.Rename(old, dst)
+			return fmt.Errorf("overlay site directory: %w", err)
+		}
+	}
+	return nil
 }
 
 // install leaves cleanup to the caller so preview requests only wait for renames.

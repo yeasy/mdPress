@@ -152,15 +152,14 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		outputDir = filepath.Join(cfg.BaseDir(), "_book")
 	}
 
-	// Every rebuild replaces outputDir wholesale, so a
-	// directory holding anything other than a previously generated site would
-	// lose its contents on the first save. Refuse it up front, exactly like
-	// `mdpress build --format site` does.
+	// Every rebuild replaces what the site writes in outputDir, so a
+	// directory with no trace of an earlier mdPress site is refused up front,
+	// exactly like `mdpress build --format site` does.
 	//
 	// This runs before any cleanup: a refused run must leave the filesystem
 	// exactly as it found it. The sweep below used to run first, so `serve`
 	// deleted scratch next to the output and only then bailed out.
-	if err := ensureReplaceableSiteDir(outputDir, cfg); err != nil {
+	if _, err := planSiteOutput(outputDir, cfg); err != nil {
 		return err
 	}
 
@@ -241,10 +240,14 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			return buildErr
 		}
 		// Downloads may have been added since the preview started.
-		if err := ensureReplaceableSiteDir(outputDir, newCfg); err != nil {
+		keepOthers, err := planSiteOutput(outputDir, newCfg)
+		if err != nil {
 			return err
 		}
 		if err := srv.SwapOutput(func() error {
+			if keepOthers {
+				return staging.overlay(outputDir)
+			}
 			return staging.install(outputDir, logger)
 		}); err != nil {
 			// Rename can fail across devices; fall back to building in place.

@@ -48,7 +48,7 @@ func TestSwapSiteDir_KeepsUnrelatedDotOldSibling(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := swapSiteDir(staging, target, discardLogger()); err != nil {
+	if err := swapSiteDir(staging, target, false, discardLogger()); err != nil {
 		t.Fatalf("swapSiteDir() error: %v", err)
 	}
 
@@ -166,10 +166,10 @@ func TestSiteOnlyBuildProtectsMixedExports(t *testing.T) {
 		}
 	}
 	// A new book title changes the expected filenames but the other editions
-	// still belong to the user.
+	// still belong to the user: the site is overwritten and they are kept.
 	writeTestFile(t, filepath.Join(book, "README.md"), "# Second edition\n")
-	if err := build("site"); err == nil || !strings.Contains(err.Error(), "--output") {
-		t.Errorf("expected guidance to select a separate site directory, got %v", err)
+	if err := build("site"); err != nil {
+		t.Fatalf("an earlier site must be overwritten: %v", err)
 	}
 	for _, name := range []string{"Handbook.html", "Handbook.epub", "index.html"} {
 		if info, err := os.Stat(filepath.Join(output, name)); err != nil || info.Size() == 0 {
@@ -214,11 +214,11 @@ func TestSiteRebuildDistinguishesStaticFilesFromDownloads(t *testing.T) {
 	if err := build("html", download); err != nil {
 		t.Fatal(err)
 	}
-	if err := build("site", out); err == nil {
-		t.Fatal("a standalone HTML book must survive even when its name differs from the current title")
+	if err := build("site", out); err != nil {
+		t.Fatalf("an earlier site must be overwritten: %v", err)
 	}
 	if _, err := os.Stat(download); err != nil {
-		t.Fatal(err)
+		t.Fatalf("a standalone HTML book must survive even when its name differs from the current title: %v", err)
 	}
 }
 
@@ -273,7 +273,7 @@ func TestServeRejectsTrailingSlashOnSymlink(t *testing.T) {
 	}
 }
 
-func TestServeRechecksDirectoryOnRebuild(t *testing.T) {
+func TestServeOverwritesSiteBesideNewDownload(t *testing.T) {
 	restoreGlobalFlags(t)
 	book := t.TempDir()
 	config := filepath.Join(book, "book.yaml")
@@ -298,16 +298,16 @@ func TestServeRechecksDirectoryOnRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(msg), "refusing to replace") {
-			break
+			t.Fatal("serve must overwrite its own site beside a new download")
 		}
 		if strings.Contains(string(msg), "reload") {
-			t.Fatal("serve replaced a directory containing a new download")
+			break
 		}
 	}
 	if data, err := os.ReadFile(download); err != nil || string(data) != "new download" {
 		t.Fatalf("lost the new download: %v", err)
 	}
-	// The editor must still point to the chapter visible in the old preview.
+	// The editor follows the chapter the new preview shows.
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address+"/__mdpress_edit?page=index.html", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +318,43 @@ func TestServeRechecksDirectoryOnRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	if data, err := io.ReadAll(resp.Body); err != nil || !strings.Contains(string(data), `"file":"README.md"`) {
+	if data, err := io.ReadAll(resp.Body); err != nil || !strings.Contains(string(data), `"file":"index.md"`) {
 		t.Fatalf("the editor no longer matches the published page: %s, %v", data, err)
+	}
+}
+
+// An HTML export saved over the site's index.html used to make every later
+// site build and preview refuse the default _book directory. The earlier site
+// is overwritten; files it did not write stay.
+func TestSiteBuildOverwritesHomeReplacedByExport(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	book := t.TempDir()
+	writeTestFile(t, filepath.Join(book, "README.md"), "# Handbook\n")
+	out := filepath.Join(book, "_book")
+	build := func() error {
+		rootCmd.SetArgs([]string{"build", book, "-f", "site"})
+		return rootCmd.Execute()
+	}
+	if err := build(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(out, "index.html"), "<!DOCTYPE html>\n<html>\n<head>\n  <meta name=\"author\" content=\"me\">\n</head>\n</html>\n")
+	writeTestFile(t, filepath.Join(out, "assets", "stale.css"), "stale")
+	writeTestFile(t, filepath.Join(out, "notes.pdf"), "keep me")
+	if err := build(); err != nil {
+		t.Fatalf("an earlier site must be overwritten: %v", err)
+	}
+	if !strings.Contains(sitePagePrefix(filepath.Join(out, "index.html"), 64<<10), siteGenerator) {
+		t.Error("index.html is not the new site's home page")
+	}
+	if _, err := os.Stat(filepath.Join(out, "assets", "stale.css")); err == nil {
+		t.Error("a directory the site writes kept a stale file")
+	}
+	if data, err := os.ReadFile(filepath.Join(out, "notes.pdf")); err != nil || string(data) != "keep me" {
+		t.Errorf("lost a file the site did not write: %v", err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(book, "mdpress-site-*.tmp")); len(matches) != 0 {
+		t.Errorf("staging left behind: %v", matches)
 	}
 }
