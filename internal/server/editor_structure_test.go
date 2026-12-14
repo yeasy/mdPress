@@ -114,6 +114,8 @@ func TestSourceEditorRemovesEmptyParagraph(t *testing.T) {
 		{"at start", "\ufeff空段\r\n\r\n后记\r\n", "\ufeff后记\r\n", 0},
 		{"at end", "\ufeff前言 \t\r\n\r\n空段\r\n", "\ufeff前言 \t\r\n", 1},
 		{"at end without terminal newline", "前言\n\n空段", "前言", 1},
+		// A block right under its neighbor keeps the blank line after it.
+		{"on the line after a heading", "# 标题\r\n空段\r\n\r\n后记\r\n", "# 标题\r\n\r\n后记\r\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file, put := sourceEditorFixture(t, tc.original)

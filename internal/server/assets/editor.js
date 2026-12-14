@@ -102,7 +102,7 @@
   function restoreBlock(s) {
     s.passage?.destroy();
     if (!s.host) return;
-    for (const block of s.span?.covered ?? []) block.hidden = false;
+    for (const element of s.span?.hiddenElements ?? []) element.hidden = false;
     if (s.rendered) s.block.replaceChildren(...s.rendered);
     else {
       s.block.hidden = false;
@@ -606,13 +606,29 @@
     return block?.matches('p[data-mdpress-inline]') && !block.closest('blockquote, li');
   }
 
-  // A selection across paragraphs may take in the headings between them.
   function headingBlock(block) {
-    return !!block?.matches('h1, h2, h3, h4, h5, h6') && !block.closest('blockquote, li');
+    return !!block?.matches('h1, h2, h3, h4, h5, h6');
   }
 
+  // A selection across paragraphs may take in headings, list items and
+  // quoted paragraphs, but not tables or code.
   function spanBlock(block) {
-    return proseParagraph(block) || headingBlock(block);
+    return !!block?.matches('p[data-mdpress-inline], li span[data-mdpress-inline], h1, h2, h3, h4, h5, h6') &&
+      !block.closest('table');
+  }
+
+  // Hide a list item or quote whose text the span takes whole, not only its
+  // text, so no empty bullet or quote bar stands in its place.
+  function coveredElements(covered) {
+    const taken = new Set(covered);
+    return covered.map(block => {
+      let element = block;
+      while (element.parentElement !== article && element.parentElement.matches('li, ul, ol, blockquote') &&
+          [...element.parentElement.querySelectorAll(blockSelector)].every(inner => taken.has(inner))) {
+        element = element.parentElement;
+      }
+      return element;
+    });
   }
 
   // The generated heading number and permalink are not in the Markdown.
@@ -1088,18 +1104,21 @@
   }
 
   function spanParagraphs(first, last) {
-    if (first.parentElement !== last.parentElement) return null;
+    // Blocks follow one another in the source as on the page, nested or not.
+    const blocks = [...article.querySelectorAll(blockSelector)];
+    const at = blocks.indexOf(first);
+    if (at < 0 || blocks.indexOf(last) <= at) return null;
     const [revision, from, size] = first.dataset.mdpressInline.split(':');
     const start = Number(from);
     let end = start + Number(size);
     const covered = [];
     const gaps = [];
-    for (let block = first; block !== last;) {
-      block = block.nextElementSibling;
+    for (let index = at; blocks[index] !== last;) {
+      const block = blocks[++index];
       if (!spanBlock(block) || block.hidden || paragraphHasMedia(block)) return null;
       const [nextRevision, nextFrom, nextSize] = block.dataset.mdpressInline.split(':');
       const next = Number(nextFrom);
-      if (revision !== nextRevision || !(next >= end + 2)) return null;
+      if (revision !== nextRevision || !(next > end)) return null;
       gaps.push([end - start, next - start]);
       end = next + Number(nextSize);
       covered.push(block);
@@ -1305,13 +1324,19 @@
     openPassage(selected.block, null, {...selected, replacement});
   }
 
+  // Chrome focuses a link the pointer presses, such as a figure reference a
+  // Shift-click extends the selection onto. It takes no typing of its own.
+  function readingLink(focused) {
+    return focused.matches('a[href]') && article.contains(focused) && !focused.closest(nonEditable);
+  }
+
   // Native IMEs need an editable focus before the first keystroke. Keep
   // rendering the prose selection until the input method confirms its text.
   function armSelectionInput() {
     const focused = document.activeElement;
     if (selectionPointer !== null || touchSelection || current || settled || !editablePage() ||
         !CSS.highlights || !window.Highlight ||
-        (focused && focused !== selectionInput?.field && excludedFromEdit(focused))) return;
+        (focused && focused !== selectionInput?.field && excludedFromEdit(focused) && !readingLink(focused))) return;
     const native = window.getSelection();
     if (!native?.rangeCount || native.isCollapsed) return;
     const range = native.getRangeAt(0).cloneRange();
@@ -1419,10 +1444,9 @@
       const select = s.selection;
       if (!select && window.getSelection()?.isCollapsed === false) { recoverPassages(); closeEditor(s, false); return; }
       if (!data.file || !data.revision || typeof data.text !== 'string') throw Error(t('Unexpected source response.', '源文件响应异常。'));
-      if (s.span && !s.span.gaps.every(([from, to]) => {
-        const gap = data.text.slice(from, to);
-        return /^[ \t\n]*$/.test(gap) && gap.split('\n').length >= 3;
-      })) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
+      // Only line breaks, and the > of a quote's blank lines, part the
+      // blocks. Anything else there is source the page does not show.
+      if (s.span && !s.span.gaps.every(([from, to]) => /^[ \t]*\n[ \t>\n]*$/.test(data.text.slice(from, to)))) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
       s.file = data.file;
       s.project = data.project;
       s.original = data.text;
@@ -1442,7 +1466,10 @@
         s.rendered = [...s.block.childNodes];
         s.block.replaceChildren(host);
       }
-      for (const block of s.span?.covered ?? []) block.hidden = true;
+      if (s.span) {
+        s.span.hiddenElements = coveredElements(s.span.covered);
+        for (const element of s.span.hiddenElements) element.hidden = true;
+      }
       s.startTop = host.getBoundingClientRect().top;
       s.passage = window.__mdpressCreatePassageEditor(host, value, {
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,

@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
-import { forceParsing, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap, selectMatches } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
@@ -589,19 +589,35 @@ function open(text, options = {}) {
 // Finds text the reader selected in the page among the editor's visible
 // text, every mark folded, and returns its source range. Whitespace is
 // ignored: the page and the editor break lines differently. Syntax the
-// editor shows near the caret is not on the page either.
+// editor shows near the caret is not on the page either, and the page
+// draws bullets, numbers and quote bars without text.
 const inlineMarks = /^(?:Emphasis|StrongEmphasis|Strikethrough|InlineCode)$/;
+const blockMarks = /^(?:HeaderMark|ListMark|QuoteMark|TaskMarker)$/;
+
+function blockMarkRanges(state) {
+  const ranges = [];
+  (ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)).iterate({
+    enter(node) { if (blockMarks.test(node.name)) ranges.push([node.from, node.to]); },
+  });
+  return ranges;
+}
 
 function visibleRange(view, text, near, includeMarks, span = null) {
   const wanted = text.replace(/\s+/g, "");
   if (!wanted) return null;
+  let keep = "";
   const places = [];
   let visible = "";
+  const marks = blockMarkRanges(view.state);
+  const inMark = position => marks.some(([from, to]) => position >= from && position < to);
   const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.parentElement?.closest(".md-syntax")) continue;
+    // A widget's text all stands at the position it replaces.
+    const widget = !!node.parentElement?.closest('[contenteditable="false"]');
+    const base = view.posAtDOM(node, 0);
     for (let index = 0; index < node.data.length; index++) {
-      if (/\s/.test(node.data[index])) continue;
+      if (/\s/.test(node.data[index]) || inMark(widget ? base : base + index)) continue;
       places.push([node, index]);
       visible += node.data[index];
     }
@@ -626,12 +642,27 @@ function visibleRange(view, text, near, includeMarks, span = null) {
         /\S/.test(view.state.sliceDoc(from - leading, from) + view.state.sliceDoc(to, to + trailing))) return null;
     from -= leading;
     to += trailing;
-    // A heading selected from its first letter into the next block goes
-    // with its # marks, so no empty heading is left behind.
-    const line = view.state.doc.lineAt(from);
-    if (to > line.to && /^[ \t]{0,3}#{1,6}[ \t]+$/.test(view.state.sliceDoc(line.from, from))) from = line.from;
+    // The passage starts with the first block. Selected from its first
+    // letter, that block goes whole with its marks, and the text left of
+    // the last block keeps that block's marks: a heading or list item
+    // deleted with the paragraph after it leaves no empty one behind.
+    const { doc } = view.state;
+    const marksOnly = (start, end) => {
+      for (let position = start; position < end; position++) {
+        if (!/\s/.test(doc.sliceString(position, position + 1)) && !inMark(position)) return false;
+      }
+      return true;
+    };
+    if (to > doc.lineAt(from).to && marksOnly(0, from)) {
+      from = 0;
+      const last = doc.lineAt(to);
+      let opening = last.from;
+      while (opening < last.to && marksOnly(opening, opening + 1)) opening++;
+      const rest = doc.sliceString(to);
+      if (rest.trim() && opening <= to && /\S/.test(doc.sliceString(last.from, opening))) keep = doc.sliceString(last.from, opening);
+    }
   }
-  if (!includeMarks) return { anchor: from, head: to };
+  if (!includeMarks) return { anchor: from, head: to, keep };
   // A styled span selected whole goes with its marks, so none is left behind.
   for (let grown = true; grown;) {
     grown = false;
@@ -650,12 +681,12 @@ function visibleRange(view, text, near, includeMarks, span = null) {
       },
     });
   }
-  return { anchor: from, head: to };
+  return { anchor: from, head: to, keep };
 }
 
 // When the selection cuts across a formatting boundary, keep the marks
 // around the text left on either side. The replacement itself is plain text.
-function replaceAcrossPassages(state, { anchor, head }, replacement) {
+function replaceAcrossPassages(state, { anchor, head, keep = "" }, replacement) {
   const closing = [];
   const opening = [];
   syntaxTree(state).iterate({
@@ -685,7 +716,7 @@ function replaceAcrossPassages(state, { anchor, head }, replacement) {
       opening.shift();
     }
   }
-  const prefix = closing.reverse().join("") + leading + replacement;
+  const prefix = keep + closing.reverse().join("") + leading + replacement;
   return { from: anchor, to: head, insert: prefix + trailing + opening.join(""), caret: anchor + prefix.length };
 }
 

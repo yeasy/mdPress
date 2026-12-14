@@ -23,7 +23,8 @@ All notable changes to this project will be documented in this file. The format 
 - A heading or passage that a search result, a link or the editor hands the focus to no longer shows a blue focus ring.
 - A caption written in italics or bold under a figure or table, such as `*Figure 1-2 …*`, is centered like a plain one.
 - In the browser preview, typing with a Chinese or other input method over selected text in a heading, list item, quote or table composes from the first key, instead of entering that key as a Latin letter.
-- A selection in the browser preview that starts or ends in a heading, or spans one, can be deleted or typed over across paragraphs. Before, Delete and typing did nothing when a selection took in a numbered heading.
+- A selection in the browser preview that runs across paragraphs can take in headings, list items and quotes, and be deleted or typed over. Before, Delete and typing did nothing once a selection reached a numbered heading, a list or a quote. A first block selected from its first letter goes whole, and the text left of the last block keeps its heading, bullet or quote.
+- Typing over a preview selection that ends on a figure or table reference, such as “表 1-1”, replaces it. Before, a click that left the reference focused kept the typing from reaching the selection.
 
 ---
 

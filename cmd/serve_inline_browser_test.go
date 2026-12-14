@@ -855,6 +855,110 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, strings.Replace(original, "## Passage", "## 段落", 1))
 	})
 
+	t.Run("type over a selection ending in a figure reference", func(t *testing.T) {
+		// The table is in the chapter before, as books refer back to it.
+		const figures = "# Chapter\n\n再看表 1-1。评审时要看。\n"
+		writeTestFile(t, source, figures)
+		intro := filepath.Join(root, "intro.md")
+		writeTestFile(t, intro, "# Introduction\n\n*表1-1 示例数据*\n\n| A | B |\n|---|---|\n| 1 | 2 |\n")
+		t.Cleanup(func() { writeTestFile(t, intro, "# Introduction\n\nWelcome to the book.\n") })
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const link = document.querySelector('#main-content a.figure-ref');
+				const before = link.previousSibling;
+				link.scrollIntoView({block:'center', behavior:'instant'});
+				// Chrome focuses a link the pointer presses, as when Shift-click
+				// extends the selection onto it.
+				link.focus();
+				const range = document.createRange();
+				range.setStart(before, before.data.indexOf('看'));
+				range.setEnd(link.firstChild, link.firstChild.data.length);
+				const selection = window.getSelection();
+				selection.removeAllRanges();
+				selection.addRange(range);
+			})()`),
+			chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				for _, preedit := range []string{"d", "du"} {
+					if _, err := cdp.Call(ctx, target, input.ImeSetComposition, input.ImeSetCompositionParams{
+						Text: preedit, SelectionStart: int64(len(preedit)), SelectionEnd: int64(len(preedit)),
+					}); err != nil {
+						return err
+					}
+				}
+				_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "读"})
+				return err
+			}),
+		); err != nil {
+			t.Fatalf("type over the selection: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(figures, "再看表 1-1。", "再读。", 1))
+	})
+
+	// Select from where one rendered text starts to where another ends.
+	selectBetween := func(start, end string) string {
+		return fmt.Sprintf(`(() => {
+			const article = document.querySelector('#main-content');
+			const find = text => {
+				const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+					if (node.data.includes(text)) return node;
+				}
+				throw new Error('no text ' + text);
+			};
+			const first = find(%[1]q), last = find(%[2]q);
+			first.parentElement.scrollIntoView({block:'center', behavior:'instant'});
+			document.activeElement?.blur();
+			const range = document.createRange();
+			range.setStart(first, first.data.indexOf(%[1]q));
+			range.setEnd(last, last.data.indexOf(%[2]q) + %[2]q.length);
+			const selection = window.getSelection();
+			selection.removeAllRanges();
+			selection.addRange(range);
+		})()`, start, end)
+	}
+	const lists = "# Chapter\n\nIntro paragraph here.\n\n- first item\n- second item\n- third item\n\n" +
+		"Before quote.\n\n> Quoted one.\n> Still quoted.\n\nAfter all.\n"
+	for _, across := range []struct {
+		name, start, end string
+		keys, want       string
+	}{
+		{"type over a selection from a paragraph into a list", " here.", "second ", "X",
+			strings.Replace(lists, "Intro paragraph here.\n\n- first item\n- second item", "Intro paragraphXitem", 1)},
+		{"delete a selection from a list item through a paragraph", "second item", "Before quote.", kb.Backspace,
+			strings.Replace(lists, "\n- second item\n- third item\n\nBefore quote.", "", 1)},
+		{"type over a selection from a paragraph into a quote", "quote.", "Quoted ", "Y",
+			strings.Replace(lists, "Before quote.\n\n> Quoted one.", "Before Yone.", 1)},
+		{"delete a selection from a quote into a paragraph", "Quoted one.", "After ", kb.Backspace,
+			strings.Replace(lists, "> Quoted one.\n> Still quoted.\n\nAfter all.", "all.", 1)},
+	} {
+		t.Run(across.name, func(t *testing.T) {
+			writeTestFile(t, source, lists)
+			address := startBrowserPreview(t, root, true)
+			ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+			defer cancel()
+			if err := openChapter(ctx, address, false); err != nil {
+				t.Fatalf("open chapter: %v", err)
+			}
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](selectBetween(across.start, across.end)),
+				chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+					chromedp.WithPollingTimeout(3*time.Second)),
+				browsertest.Keys(across.keys),
+			); err != nil {
+				t.Fatalf("replace the selection: %v", err)
+			}
+			waitForSource(t, ctx, across.want)
+		})
+	}
+
 	// Chromium on macOS runs an editing shortcut only when the key names its command.
 	cutKey := chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 		modifier, commands := chromedp.ModifierCtrl, []string(nil)
