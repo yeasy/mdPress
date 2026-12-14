@@ -148,10 +148,12 @@
   const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),() => window.mdpressAsk.settings());
   for (const button of [ask,back,notes,settings]) button.setAttribute('aria-controls',panel.id);
   ask.hidden = back.hidden = true;
-  // Reader tools follow search; the theme switch and the author's preview tools come after them.
+  // Reader tools follow search; the author's preview tools and the "more" menu come after them.
   const header = document.querySelector('.header-right');
   const search = header.querySelector('.header-search-btn');
-  if (search) search.after(back,ask,notes,settings); else header.prepend(back,ask,notes,settings);
+  if (search) search.after(back,ask,notes); else header.prepend(back,ask,notes);
+  // Settings wait in the toolbar's "more" menu where the page has one.
+  if (!window.__mdpressMoreTools?.(settings)) notes.after(settings);
   function refreshButtons() {
     ask.hidden = !window.mdpressAsk?.enabled();
     back.hidden = !window.mdpressAsk?.canReturn();

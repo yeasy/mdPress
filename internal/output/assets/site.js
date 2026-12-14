@@ -1319,6 +1319,8 @@
       var name = label(el);
       var detail = el.dataset.tipDetail || '';
       var lines = [];
+      // A labelled item of the "more" menu already says what it does.
+      if (shown && el.closest('.header-more-menu')) return { lines: lines, kbd: '' };
       if (!shown && name) lines.push(['mdpress-tip-name', name]);
       if (detail) lines.push(['mdpress-tip-detail', detail]);
       var kbd = el.classList.contains('header-search-btn') && !shown ? (mac ? '⌘ K' : 'Ctrl K') : '';
@@ -1419,16 +1421,58 @@
   var mobileSidebar = window.matchMedia('(max-width: 768px)');
   function usesSidebarDrawer() { return !readingPreview && mobileSidebar.matches; }
 
-  // Make room for the chapter outline and editing tools without a second header row.
-  var themeSwitch = document.querySelector('.header-right .theme-toggle');
+  /* ===== The toolbar's "more" menu ===== */
+  // The toolbar keeps the everyday tools in view. The theme, settings and
+  // occasional tools such as the publish check wait behind "more"; scripts
+  // that add such a tool hand it over with window.__mdpressMoreTools(button).
+  var moreTools = document.querySelector('.page-header .header-more');
+  var moreMenu = moreTools && moreTools.querySelector('.header-more-menu');
+  if (moreMenu && !readingPreview) (function() {
+    var toggle = moreTools.querySelector('.header-more-btn');
+    function setOpen(open, refocus) {
+      if (moreMenu.hidden === !open) return;
+      moreMenu.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open) {
+        var first = moreMenu.querySelector('.theme-toggle button.active, :scope > button:not([hidden])');
+        if (first && first.offsetParent) first.focus({ preventScroll: true });
+      } else if (refocus) toggle.focus();
+    }
+    toggle.addEventListener('click', function() { setOpen(moreMenu.hidden); });
+    document.addEventListener('pointerdown', function(e) {
+      if (!moreTools.contains(e.target)) setOpen(false);
+    }, true);
+    moreTools.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && !moreMenu.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false, true);
+      }
+    });
+    moreTools.addEventListener('focusout', function(e) {
+      if (e.relatedTarget && !moreTools.contains(e.relatedTarget)) setOpen(false);
+    });
+    // An item closes the menu before its own handler runs, so a dialog it
+    // opens returns focus to "more" rather than to a hidden item.
+    moreMenu.addEventListener('click', function(e) {
+      var item = e.target.closest('button');
+      if (!item || item.closest('.theme-toggle')) return;
+      toggle.focus({ preventScroll: true });
+      setOpen(false);
+    }, true);
+    window.__mdpressMoreTools = function(button) {
+      moreMenu.append(button);
+      return true;
+    };
+  })();
+
+  // A phone has no room for the theme in the toolbar; it heads the sidebar.
+  var themeSwitch = moreMenu && moreMenu.querySelector('.theme-toggle');
   if (sidebar && themeSwitch && !readingPreview) {
     var compactHeader = window.matchMedia('(max-width: 480px)');
-    var headerSearch = document.querySelector('.header-search-btn');
-    var headerTools = headerSearch.parentNode;
     function placeThemeSwitch() {
       if (compactHeader.matches) sidebar.querySelector('.sidebar-nav').before(themeSwitch);
-      // Last of the reader's tools, ahead of the preview's own (null appends).
-      else headerTools.insertBefore(themeSwitch, headerTools.querySelector(':scope > .header-author-tools'));
+      else moreMenu.prepend(themeSwitch);
     }
     placeThemeSwitch();
     compactHeader.addEventListener('change', placeThemeSwitch);

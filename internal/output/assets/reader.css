@@ -10,6 +10,7 @@
   --reader-mark: #ffedac;
   --reader-mark-ink: #493b12;
   --reader-mark-line: #a67f23;
+  --reader-tool: #7d8995;
 }
 html[data-theme="dark"] {
   --reader-paper: #242535;
@@ -18,6 +19,7 @@ html[data-theme="dark"] {
   --reader-muted: #adb5cc;
   --reader-line: #45495f;
   --reader-link: #accbff;
+  --reader-tool: #858aa3;
   --reader-on-link: #172537;
   --reader-mark: #584817;
   --reader-mark-ink: #ffedba;
@@ -67,10 +69,70 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .reader-bookmark-slot .reader-bookmark span { display: none; }
 .reader-bookmark[aria-pressed="true"] svg { fill: currentColor; }
 .header-right { min-height: 36px; }
-/* One height and one quiet style for every toolbar control; search keeps its field look. */
+/* A quiet toolbar: the everyday tools are 32px icons in a soft gray, named
+   by their tooltips. Settings and occasional tools wait in the "more" menu. */
 .page-header .header-right :is(.header-search-btn,.theme-toggle) { box-sizing: border-box; height: 32px; }
-.page-header .header-right .theme-toggle button { height: 26px; }
-.page-header .header-right .reader-action { height: 32px; }
+.page-header .header-right > :is(.reader-action,.header-search-btn),
+.page-header .header-author-tools > :is(.mdpress-source-toggle,[id="mdpress-publish-check-trigger"]),
+.page-header .header-more-btn {
+  box-sizing: border-box; width: 32px; min-width: 32px; height: 32px; padding: 0; justify-content: center;
+  border-color: transparent; background: transparent; box-shadow: none; color: var(--reader-tool);
+}
+.page-header .header-right > :is(.reader-action,.header-search-btn):is(:hover,[aria-expanded="true"],[aria-pressed="true"]),
+.page-header .header-author-tools > :is(.mdpress-source-toggle,[id="mdpress-publish-check-trigger"]):is(:hover,[aria-expanded="true"],[aria-pressed="true"]),
+.page-header .header-more-btn:is(:hover,[aria-expanded="true"]) {
+  border-color: transparent; background: var(--reader-soft); color: var(--reader-link);
+}
+.page-header .header-right > .reader-action span,
+.page-header .header-author-tools > [id="mdpress-publish-check-trigger"] span,
+.page-header .header-right > .header-search-btn :is(span,kbd) { display: none; }
+.page-header .header-right > :is(.reader-action,.header-search-btn) svg { width: 18px; height: 18px; }
+.page-header .header-right > .header-search-btn svg { stroke-width: 1.65; }
+
+.header-more { position: relative; order: 1; display: flex; flex: none; }
+.header-more:not(:has(.header-more-menu > :not([hidden]))) { display: none; }
+.header-more-btn {
+  display: inline-grid; place-items: center; border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+}
+.header-more-btn svg { width: 18px; height: 18px; fill: currentColor; }
+.header-more-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 320;
+  display: flex; flex-direction: column; gap: 2px; box-sizing: border-box; min-width: 232px; padding: 6px;
+  border: 1px solid var(--reader-line); border-radius: 10px; background: var(--reader-paper);
+  box-shadow: 0 8px 24px #17283a1f, 0 2px 6px #17283a14;
+}
+html[data-theme="dark"] .header-more-menu { box-shadow: 0 8px 24px #00000059; }
+.header-more-menu[hidden], .header-more-menu > [hidden] { display: none; }
+.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) {
+  display: flex; align-items: center; justify-content: flex-start; gap: .65rem;
+  box-sizing: border-box; width: 100%; height: 34px; min-height: 34px; padding: 0 .6rem;
+  border: 0; border-radius: 6px; background: transparent; box-shadow: none;
+  color: var(--reader-ink); font-family: inherit; font-size: .86rem; font-weight: 400; line-height: 1.3; text-align: start;
+}
+.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger):is(:hover,:focus-visible) {
+  background: var(--reader-soft); color: var(--reader-link);
+}
+.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) span { display: inline; }
+.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) svg {
+  flex: none; width: 17px; height: 17px; color: var(--reader-tool);
+}
+.page-header .header-more-menu > .theme-toggle {
+  display: flex; align-items: center; gap: 2px; height: auto; margin: 0 0 4px; padding: 2px 2px 7px .6rem;
+  border: 0; border-bottom: 1px solid var(--reader-line); border-radius: 0; background: transparent;
+}
+.header-more-menu > .theme-toggle::before {
+  content: attr(aria-label); margin-inline-end: auto; padding-inline-end: .75rem;
+  color: var(--reader-ink); font-size: .86rem; white-space: nowrap;
+}
+.page-header .header-more-menu > .theme-toggle button {
+  display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0;
+  border-radius: 6px; background: transparent; box-shadow: none; color: var(--reader-tool);
+}
+.page-header .header-more-menu > .theme-toggle button:hover { background: var(--reader-soft); color: var(--reader-ink); }
+.page-header .header-more-menu > .theme-toggle button.active { background: var(--reader-soft); color: var(--reader-link); }
+.header-more-menu :is(button,.header-more-btn):focus-visible, .header-more-btn:focus-visible {
+  outline: 2px solid var(--reader-link); outline-offset: 1px;
+}
 /* The local preview's tools for the author, after a hairline rule. */
 .header-author-tools { display: flex; align-items: center; gap: 4px; flex: none; }
 .header-author-tools::before {
@@ -164,7 +226,6 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
 }
 @media (max-width: 1240px) {
   body:not([data-reading-preview], [data-reading-share]) .page-header .header-right { gap: 5px; }
-  body:not([data-reading-preview], [data-reading-share]) .page-header .header-search-btn :is(span,kbd) { display: none; }
 }
 @media (min-width: 901px) and (max-width: 1100px) {
   .main-body:has(> #reader-panel:not([hidden])) > .content { padding-inline: 1.35rem; }
@@ -181,22 +242,15 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   }
   #reader-panel-body :is(textarea,input,select) { font-size: 1rem; }
 }
-@container reading (width < 760px) {
-  .header-right .reader-action span { display: none; }
-  .header-right .header-search-btn :is(span,kbd) { display: none; }
-  .page-header .header-right .header-search-btn {
-    background: transparent; border-color: transparent; color: var(--reader-muted);
-  }
-  .page-header .header-right .header-search-btn:hover { background: var(--reader-soft); }
-  .header-right .header-search-btn svg { width: 18px; height: 18px; }
-}
 @media (max-width: 600px) {
   body:not([data-reading-preview], [data-reading-share]) .page-header { gap: 5px; padding-right: 7px; }
   body:not([data-reading-preview], [data-reading-share]) .page-header .header-right { gap: 3px; }
   .reader-action { min-width: 30px; padding-inline: 5px; }
   .reader-action, .reader-panel-head button, .reader-primary, .reader-secondary, .reader-text-action { min-height: 36px; }
-  body:not([data-reading-preview], [data-reading-share]) .page-header .header-search-btn { padding-inline: 6px; }
-  body:not([data-reading-preview], [data-reading-share]) .page-header .theme-toggle button { padding-inline: 5px; }
+  .page-header .header-right > :is(.reader-action,.header-search-btn),
+  .page-header .header-author-tools > :is(.mdpress-source-toggle,[id="mdpress-publish-check-trigger"]),
+  .page-header .header-more-btn { width: 36px; min-width: 36px; height: 36px; }
+  .page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) { height: 40px; }
   .reader-reread-bar { gap: .2rem; flex-wrap: wrap; }
 }
 @media (max-width: 480px) {
@@ -211,7 +265,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   .header-author-tools::before { margin-inline: 1px; }
 }
 @media print {
-  .reader-action, .reader-bookmark-slot, .reader-bookmark, #reader-panel, .reader-selection-tools, .reader-margin-note,
+  .reader-action, .header-more, .reader-bookmark-slot, .reader-bookmark, #reader-panel, .reader-selection-tools, .reader-margin-note,
   .reader-scrim, .reader-reread-bar, #reader-status { display: none !important; }
   .main-body:has(> #reader-panel:not([hidden])) { display: block; }
   .content mark.reader-mark { color: inherit; background: transparent; text-decoration: none; }

@@ -51,9 +51,13 @@
   trigger.dataset.tipDetail = t('Find missing chapters and broken links', '查找遗漏的章节和失效的链接');
   trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 2 2 4-4m3 3h8M3 12l2 2 4-4m3 3h8M3 18l2 2 4-4m3 3h8"/></svg><span></span>';
   trigger.querySelector('span').textContent = label;
+  // An occasional tool: it waits in the toolbar's "more" menu where there is one.
   const header = document.querySelector('.header-right');
-  if (header) authorTools(header).append(trigger);
-  else {
+  if (window.__mdpressMoreTools?.(trigger)) {
+    // Placed in the menu.
+  } else if (header) {
+    authorTools(header).append(trigger);
+  } else {
     trigger.classList.add('publish-check-floating');
     document.body.append(trigger);
   }

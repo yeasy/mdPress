@@ -281,6 +281,7 @@ body[data-reading-file] .unresolved-wikilink {
 body[data-reading-preview] .header-search-btn,
 body[data-reading-preview] .sidebar-toggle,
 body[data-reading-preview] .theme-toggle,
+body[data-reading-preview] .header-more,
 body[data-reading-preview] .sidebar-description {
   display: none;
 }
