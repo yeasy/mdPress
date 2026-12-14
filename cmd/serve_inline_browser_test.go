@@ -762,6 +762,99 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, want)
 	})
 
+	// The heading's generated number and permalink are part of the selection.
+	selectFromHeading := func(endText string) string {
+		return fmt.Sprintf(`(() => {
+			const heading = document.querySelector('#main-content #passage');
+			heading.scrollIntoView({block:'center', behavior:'instant'});
+			document.activeElement?.blur();
+			let last = heading.nextElementSibling;
+			while (!last.textContent.includes(%[1]q)) last = last.nextElementSibling;
+			const text = [...last.childNodes].findLast(node => node.nodeType === Node.TEXT_NODE && node.data.includes(%[1]q));
+			const range = document.createRange();
+			range.setStart(heading, 0);
+			range.setEnd(text, text.data.indexOf(%[1]q) + %[1]q.length);
+			const selection = window.getSelection();
+			selection.removeAllRanges();
+			selection.addRange(range);
+		})()`, endText)
+	}
+	t.Run("delete a selection from a heading across paragraphs", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](selectFromHeading("stays put.")),
+			chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+			browsertest.Keys(kb.Backspace),
+		); err != nil {
+			t.Fatalf("delete the heading and the paragraphs after it: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, "## Passage\n\n"+before+"\n\n"+middleText+"\n\n", "", 1))
+	})
+	t.Run("replace a selection from a heading into a paragraph", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](selectFromHeading(" this")),
+			chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+			browsertest.Keys("Keep it"),
+		); err != nil {
+			t.Fatalf("replace from the heading into the paragraph: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, "## Passage\n\n"+before, "Keep it intact.", 1))
+	})
+
+	t.Run("compose Chinese over a selection in a heading", func(t *testing.T) {
+		writeTestFile(t, source, original)
+		address := startBrowserPreview(t, root, true)
+		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
+		defer cancel()
+		if err := openChapter(ctx, address, false); err != nil {
+			t.Fatalf("open chapter: %v", err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => {
+				const heading = document.querySelector('#main-content #passage');
+				heading.scrollIntoView({block:'center', behavior:'instant'});
+				document.activeElement?.blur();
+				const title = [...heading.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.data.includes('Passage'));
+				const range = document.createRange();
+				range.setStart(title, title.data.indexOf('Passage'));
+				range.setEnd(title, title.data.indexOf('Passage') + 'Passage'.length);
+				const selection = window.getSelection();
+				selection.removeAllRanges();
+				selection.addRange(range);
+			})()`),
+			// An input method composes only where the caret is editable, from its first key.
+			chromedp.Poll[chromedp.Void](`document.activeElement.matches('textarea.mdpress-selection-input')`,
+				chromedp.WithPollingTimeout(3*time.Second)),
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				if _, err := cdp.Call(ctx, target, input.ImeSetComposition, input.ImeSetCompositionParams{
+					Text: "duan", SelectionStart: 4, SelectionEnd: 4,
+				}); err != nil {
+					return err
+				}
+				_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "段落"})
+				return err
+			}),
+		); err != nil {
+			t.Fatalf("compose over the selected heading text: %v", err)
+		}
+		waitForSource(t, ctx, strings.Replace(original, "## Passage", "## 段落", 1))
+	})
+
 	// Chromium on macOS runs an editing shortcut only when the key names its command.
 	cutKey := chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 		modifier, commands := chromedp.ModifierCtrl, []string(nil)

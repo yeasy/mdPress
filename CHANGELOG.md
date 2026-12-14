@@ -22,6 +22,8 @@ All notable changes to this project will be documented in this file. The format 
 - The live preview no longer fails to build because a chapter links to a local file a site does not publish, such as a `.yaml` outside `static/`, or to a download that is missing. The page is shown with that link as dashed text whose tooltip gives the reason, and the terminal logs a warning. `mdpress build` and the publish check still refuse the link.
 - A heading or passage that a search result, a link or the editor hands the focus to no longer shows a blue focus ring.
 - A caption written in italics or bold under a figure or table, such as `*Figure 1-2 …*`, is centered like a plain one.
+- In the browser preview, typing with a Chinese or other input method over selected text in a heading, list item, quote or table composes from the first key, instead of entering that key as a Latin letter.
+- A selection in the browser preview that starts or ends in a heading, or spans one, can be deleted or typed over across paragraphs. Before, Delete and typing did nothing when a selection took in a numbered heading.
 
 ---
 

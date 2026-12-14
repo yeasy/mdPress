@@ -588,7 +588,8 @@ function open(text, options = {}) {
 
 // Finds text the reader selected in the page among the editor's visible
 // text, every mark folded, and returns its source range. Whitespace is
-// ignored: the page and the editor break lines differently.
+// ignored: the page and the editor break lines differently. Syntax the
+// editor shows near the caret is not on the page either.
 const inlineMarks = /^(?:Emphasis|StrongEmphasis|Strikethrough|InlineCode)$/;
 
 function visibleRange(view, text, near, includeMarks, span = null) {
@@ -598,6 +599,7 @@ function visibleRange(view, text, near, includeMarks, span = null) {
   let visible = "";
   const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest(".md-syntax")) continue;
     for (let index = 0; index < node.data.length; index++) {
       if (/\s/.test(node.data[index])) continue;
       places.push([node, index]);
@@ -624,6 +626,10 @@ function visibleRange(view, text, near, includeMarks, span = null) {
         /\S/.test(view.state.sliceDoc(from - leading, from) + view.state.sliceDoc(to, to + trailing))) return null;
     from -= leading;
     to += trailing;
+    // A heading selected from its first letter into the next block goes
+    // with its # marks, so no empty heading is left behind.
+    const line = view.state.doc.lineAt(from);
+    if (to > line.to && /^[ \t]{0,3}#{1,6}[ \t]+$/.test(view.state.sliceDoc(line.from, from))) from = line.from;
   }
   if (!includeMarks) return { anchor: from, head: to };
   // A styled span selected whole goes with its marks, so none is left behind.

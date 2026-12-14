@@ -606,8 +606,26 @@
     return block?.matches('p[data-mdpress-inline]') && !block.closest('blockquote, li');
   }
 
+  // A selection across paragraphs may take in the headings between them.
+  function headingBlock(block) {
+    return !!block?.matches('h1, h2, h3, h4, h5, h6') && !block.closest('blockquote, li');
+  }
+
+  function spanBlock(block) {
+    return proseParagraph(block) || headingBlock(block);
+  }
+
+  // The generated heading number and permalink are not in the Markdown.
+  const generatedText = '.heading-number, .header-anchor';
+
+  function authoredText(range) {
+    const contents = range.cloneContents();
+    contents.querySelectorAll(generatedText).forEach(extra => extra.remove());
+    return contents.textContent;
+  }
+
   function emptyParagraph(s) {
-    return proseParagraph(s.block) && !s.value().trim() && !!s.original.trim();
+    return (proseParagraph(s.block) || !!s.span) && !s.value().trim() && !!s.original.trim();
   }
 
   function nearbyPassage(block, back) {
@@ -1020,7 +1038,7 @@
     const target = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
     if (!target || !article.contains(target) || excludedFromEdit(target)) return null;
     const block = target.closest(blockSelector);
-    const text = range.toString();
+    const text = authoredText(range);
     if (!text.trim()) return null;
     if (block) return {block, text, near:precedingText(block, range.startContainer, range.startOffset)};
 
@@ -1032,9 +1050,9 @@
       if (!range.intersectsNode(node)) continue;
       const from = node === range.startContainer ? range.startOffset : 0;
       const to = node === range.endContainer ? range.endOffset : node.length;
-      if (!node.data.slice(from, to).trim()) continue;
+      if (!node.data.slice(from, to).trim() || node.parentElement.closest(generatedText)) continue;
       const paragraph = node.parentElement.closest(blockSelector);
-      if (!proseParagraph(paragraph) || excludedFromEdit(node.parentElement)) return null;
+      if (!spanBlock(paragraph) || excludedFromEdit(node.parentElement)) return null;
       first ??= {paragraph, node, from};
       last = paragraph;
     }
@@ -1050,18 +1068,19 @@
     if (start.contains(range.startContainer)) {
       edge.selectNodeContents(start);
       edge.setStart(range.startContainer, range.startOffset);
-      span.leading = edge.toString().match(/^\s*/)[0].length;
+      span.leading = authoredText(edge).match(/^\s*/)[0].length;
     }
     if (last.contains(range.endContainer)) {
       edge.selectNodeContents(last);
       edge.setEnd(range.endContainer, range.endOffset);
-      span.trailing = edge.toString().match(/\s*$/)[0].length;
+      span.trailing = authoredText(edge).match(/\s*$/)[0].length;
     }
     return {block:start, text, near, span};
   }
 
   function paragraphHasMedia(block) {
-    const selector = 'img, svg, math';
+    // A heading's edit button carries an icon, not content.
+    const selector = 'img, svg:not(button svg), math';
     const rendered = current?.block === block && current.rendered;
     return rendered
       ? rendered.some(node => node.nodeType === Node.ELEMENT_NODE && (node.matches(selector) || node.querySelector(selector)))
@@ -1077,7 +1096,7 @@
     const gaps = [];
     for (let block = first; block !== last;) {
       block = block.nextElementSibling;
-      if (!proseParagraph(block) || block.hidden || paragraphHasMedia(block)) return null;
+      if (!spanBlock(block) || block.hidden || paragraphHasMedia(block)) return null;
       const [nextRevision, nextFrom, nextSize] = block.dataset.mdpressInline.split(':');
       const next = Number(nextFrom);
       if (revision !== nextRevision || !(next >= end + 2)) return null;
@@ -1299,7 +1318,7 @@
     if (restoredSelection && range.compareBoundaryPoints(Range.START_TO_START, restoredSelection) === 0 &&
         range.compareBoundaryPoints(Range.END_TO_END, restoredSelection) === 0) return;
     const selected = selectedPassage();
-    if (!selected || !proseParagraph(selected.block)) return;
+    if (!selected) return;
     const anchor = {node:native.anchorNode, offset:native.anchorOffset};
     const focus = {node:native.focusNode, offset:native.focusOffset};
     const text = native.toString();
@@ -1412,8 +1431,9 @@
       const value = draft?.text ?? s.original;
       typedToOpen = !draft && select?.replacement !== undefined;
       const host = s.host = element('span', 'mdpress-inline-edit');
-      if (s.block.matches('table')) {
+      if (s.block.matches('table') || (s.span && headingBlock(s.block))) {
         // Keep table semantics intact and use the space it already occupies.
+        // A span opening on a heading stays out of the heading's styling.
         const bounds = s.block.getBoundingClientRect();
         host.style.minHeight = `${bounds.height}px`;
         s.block.before(host);
@@ -1427,8 +1447,8 @@
       s.passage = window.__mdpressCreatePassageEditor(host, value, {
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
         hit, select: draft && s.span ? null : select, label:passageLabel,
-        compactSoftBreaks:s.block.matches('p, span'),
-        paragraphBreaks:proseParagraph(s.block),
+        compactSoftBreaks:s.block.matches('p, span') || !!s.span,
+        paragraphBreaks:proseParagraph(s.block) || !!s.span,
         onChange() {
           if (!s.passage) return;
           clearTimeout(s.timer);
