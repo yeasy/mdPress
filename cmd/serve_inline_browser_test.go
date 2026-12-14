@@ -1713,3 +1713,57 @@ func startBrowserPreview(t *testing.T, root string, edit bool) string {
 		}
 	}
 }
+
+func TestServeDiagramSourceBrowser(t *testing.T) {
+	browser := newServeBrowser(t)
+
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "README.md"), "# Diagram\n\nBefore.\n\n```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n\nAfter.\n")
+	address := startBrowserPreview(t, root, true)
+
+	ctx, cancel := chromedp.NewContext(browser)
+	defer cancel()
+	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
+	defer cancelTimeout()
+
+	type point struct{ X, Y float64 }
+	// A drawn diagram has few glyphs: clicking the space beside a node must
+	// open its source as a click on a node's label does.
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 800),
+		chromedp.Navigate(address),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' &&
+			document.querySelector('[data-mdpress-inline] .mermaid-diagram svg')`, chromedp.WithPollingTimeout(30*time.Second)),
+	); err != nil {
+		t.Fatalf("open the preview with a drawn diagram: %v", err)
+	}
+	blank, err := chromedp.Run(ctx, chromedp.Evaluate[point](`(() => {
+			const box = document.querySelector('[data-mdpress-inline] .mermaid-diagram svg').getBoundingClientRect();
+			return {x: box.left + 2, y: box.top + 2};
+		})()`))
+	if err != nil {
+		t.Fatalf("locate the diagram: %v", err)
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(blank.X, blank.Y),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.mdpress-inline-edit')?.textContent.includes('graph TD')`,
+			chromedp.WithPollingTimeout(6*time.Second)),
+	); err != nil {
+		t.Fatalf("a click beside the diagram's nodes did not open its source: %v", err)
+	}
+	// The source's own preview draws the diagram with the copy the server embeds.
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`(() => {
+		const edit = document.querySelector('.mdpress-inline-edit');
+		if (edit.querySelector('.md-mermaid-error')) throw new Error(edit.querySelector('.md-mermaid-error').textContent);
+		return edit.querySelector('svg[id], .md-mermaid-live svg');
+	})()`, chromedp.WithPollingTimeout(15*time.Second))); err != nil {
+		t.Fatalf("the source editor did not draw the diagram: %v", err)
+	}
+	if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit') &&
+			document.querySelector('[data-mdpress-inline] .mermaid-diagram svg')`, chromedp.WithPollingTimeout(6*time.Second)),
+	); err != nil {
+		t.Fatalf("Escape did not return to the drawn diagram: %v", err)
+	}
+}

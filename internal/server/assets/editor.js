@@ -12,6 +12,14 @@
   const passageLabel = t('Edit this passage', '编辑此处正文');
   const titleLabel = t('Edit chapter title', '编辑章节标题');
   const blockSelector = '[data-mdpress-inline]';
+  const diagramSelector = '.mermaid-diagram, .plantuml-diagram, .mermaid';
+  // The passage editor draws Mermaid with the copy the preview server embeds.
+  window.__mdpressLoadMermaid ??= () => new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = '/__mdpress_edit.mermaid.js';
+    script.onload = script.onerror = resolve;
+    document.head.append(script);
+  });
   const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
   const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .figure-ref, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
   const graphemes = new Intl.Segmenter();
@@ -1023,6 +1031,11 @@
   }
   window.__mdpressEditingPassage = link => current?.block?.contains(link);
 
+  function diagramIn(block, target) {
+    const diagram = target.closest(diagramSelector);
+    return !!diagram && block.contains(diagram) && editablePage();
+  }
+
   function excludedFromEdit(target) {
     return target.closest(nonEditable) || (target.closest('a') && !editableLink(target));
   }
@@ -1738,6 +1751,8 @@
     if (!(block && release(block)) && excludedFromEdit(event.target)) return;
     const hit = block && hitText(block, event.clientX, event.clientY, link);
     if (hit) openPassage(block, hit);
+    // A drawn diagram has few glyphs to hit: a click anywhere on it opens its source.
+    else if (block && diagramIn(block, event.target)) openPassage(block);
     else if (current?.passage && !current.host.contains(event.target) && !current.block.contains(event.target)) {
       finishPassage(current);
     }

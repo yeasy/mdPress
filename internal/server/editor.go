@@ -24,6 +24,7 @@ import (
 
 	livepreview "github.com/yeasy/mdpress/desktop/macos/live-preview"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -177,6 +178,7 @@ func (e *SourceEditor) register(mux *http.ServeMux) {
 		{".js", "text/javascript; charset=utf-8", editorScript},
 		{".passage.js", "text/javascript; charset=utf-8", livepreview.Script()},
 		{".css", "text/css; charset=utf-8", editorStyles},
+		{".mermaid.js", "text/javascript; charset=utf-8", string(mermaid.Script())},
 	} {
 		mux.HandleFunc("GET "+editorPath+asset.suffix, func(w http.ResponseWriter, r *http.Request) {
 			if !editorLocalRequest(r) {
