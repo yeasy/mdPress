@@ -108,7 +108,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			viewport,
 			chromedp.Navigate(address),
 			openLink,
-			chromedp.Poll[chromedp.Void](`location.pathname === '/chapter.html' && document.querySelector('#mdpress-serve-panel [data-field="ws"]')?.textContent === 'connected'`),
+			chromedp.Poll[chromedp.Void](`location.pathname === '/chapter.html' && document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`),
 		)
 	}
 
@@ -247,7 +247,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 	openSource := func(t *testing.T, ctx context.Context, want string) {
 		t.Helper()
 		if err := chromedp.Do(ctx,
-			chromedp.Poll[chromedp.Void](`Boolean(document.querySelector('.page-header .mdpress-source-toggle[aria-label="Markdown source"][aria-pressed="false"]')) &&
+			chromedp.Poll[chromedp.Void](`Boolean(document.querySelector('.page-header .mdpress-source-toggle[aria-label="Edit Markdown source"][aria-pressed="false"]')) &&
 				!document.querySelector('#main-content .mdpress-edit-chapter')`),
 			chromedp.Click(chromedp.CSS(sourceToggle)),
 			chromedp.PollFunction[chromedp.Void](`(want) => {
@@ -334,7 +334,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			return !document.querySelector('#main-content.mdpress-source-mode') &&
 				!document.querySelector('.mdpress-chapter-source') &&
 				toggle?.getAttribute('aria-pressed') === 'false' &&
-				toggle.getAttribute('aria-label') === 'Markdown source' &&
+				toggle.getAttribute('aria-label') === 'Edit Markdown source' &&
 				box && box.top >= 0 && box.bottom <= innerHeight;
 		})()`, chromedp.WithPollingTimeout(6*time.Second))); err != nil {
 			t.Fatalf("return to the edited passage with the latest Markdown rendered: %v", err)

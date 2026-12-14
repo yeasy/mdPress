@@ -38,7 +38,7 @@ func TestServeChapterTitleBrowser(t *testing.T) {
 		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(1280, 800),
 			chromedp.Navigate(address+"/spec/decisions.html"),
-			chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-panel [data-field="ws"]')?.textContent === 'connected' &&
+			chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' &&
 				!!document.querySelector('#main-content > [data-reader-chapter] ~ h1 > .mdpress-title-trigger')`),
 		); err != nil {
 			t.Fatalf("open the chapter: %v", err)

@@ -13,6 +13,12 @@
   var serveUI = null;
   var serveState = { ws: 'connecting', last: 'Waiting for changes' };
   var pendingReload;
+  var zh = /^zh\b/i.test(document.documentElement.lang);
+  function t(english, chinese) { return zh ? chinese : english; }
+  // Routine rebuilds stay quiet: the page simply updates. Only a failed build
+  // and a lost connection are worth the author's attention.
+  var offlineDelay = 1500;
+  var offlineTimer = 0;
 
   function ensureServeUI() {
     if (serveUI) return serveUI;
@@ -26,59 +32,48 @@
     var status = document.createElement('div');
     status.id = 'mdpress-serve-status';
     status.hidden = true;
-    status.innerHTML = '<div class="row"><span class="text" role="alert"></span><button type="button" class="dismiss">Dismiss</button></div>' +
-      '<details><summary>Details</summary><pre tabindex="0"></pre></details>';
+    status.innerHTML = '<div class="row"><span class="text" role="alert"></span><button type="button" class="dismiss"></button></div>' +
+      '<details><summary></summary><pre tabindex="0"></pre></details>';
+    status.querySelector('.dismiss').textContent = t('Dismiss', '关闭');
+    status.querySelector('summary').textContent = t('Details', '详情');
 
-    var toggle = document.createElement('button');
-    toggle.id = 'mdpress-serve-panel-toggle';
-    toggle.type = 'button';
-    toggle.textContent = 'Dev';
-    toggle.setAttribute('aria-controls', 'mdpress-serve-panel');
-    toggle.setAttribute('aria-expanded', 'false');
-
-    var panel = document.createElement('section');
-    panel.id = 'mdpress-serve-panel';
-    panel.hidden = true;
-    panel.innerHTML = '<h2>Live Preview</h2>' +
-      '<div class="line"><span class="label">Status</span><span class="value" data-field="status" role="status"></span></div>' +
-      '<div class="line"><span class="label">Page</span><span class="value" data-field="page"></span></div>' +
-      '<div class="line"><span class="label">WebSocket</span><span class="value" data-field="ws"></span></div>' +
-      '<div class="line"><span class="label">Address</span><span class="value" data-field="address"></span></div>';
-    tools.append(status, panel, toggle);
+    var offline = document.createElement('div');
+    offline.id = 'mdpress-serve-offline';
+    offline.setAttribute('role', 'status');
+    offline.hidden = true;
+    offline.innerHTML = '<span class="dot" aria-hidden="true"></span><span class="text"></span>';
+    offline.querySelector('.text').textContent = t('Preview disconnected. Reconnecting…', '预览已断开，正在重新连接…');
+    offline.title = serveInfo.address;
+    tools.append(status, offline);
     document.body.appendChild(tools);
 
-    toggle.addEventListener('click', function() {
-      panel.hidden = !panel.hidden;
-      toggle.setAttribute('aria-expanded', String(!panel.hidden));
-    });
     status.querySelector('.dismiss').addEventListener('click', function() {
-      if (status.contains(document.activeElement)) toggle.focus({ preventScroll: true });
+      if (status.contains(document.activeElement)) document.activeElement.blur();
       status.hidden = true;
     });
 
     serveUI = {
+      tools: tools,
       status: status,
+      offline: offline,
       text: status.querySelector('.text'),
       detail: status.querySelector('pre'),
-      details: status.querySelector('details'),
-      statusField: panel.querySelector('[data-field="status"]'),
-      addressField: panel.querySelector('[data-field="address"]'),
-      pageField: panel.querySelector('[data-field="page"]'),
-      wsField: panel.querySelector('[data-field="ws"]')
+      details: status.querySelector('details')
     };
-    refreshServePanel();
+    refreshServeState();
     restoreServeFlash();
     return serveUI;
   }
 
-  function refreshServePanel() {
+  // Tests and tools read the connection and the latest rebuild from data attributes.
+  function refreshServeState() {
     var ui = ensureServeUI();
-    ui.statusField.textContent = serveState.last || 'Waiting for changes';
-    ui.addressField.textContent = serveInfo.address;
-    ui.pageField.textContent = window.location.pathname + window.location.hash;
-    ui.wsField.textContent = serveState.ws;
+    ui.tools.dataset.ws = serveState.ws;
+    ui.tools.dataset.status = serveState.last || 'Waiting for changes';
+    clearTimeout(offlineTimer);
+    if (serveState.ws === 'connected') ui.offline.hidden = true;
+    else if (ui.offline.hidden) offlineTimer = setTimeout(function() { ui.offline.hidden = false; }, offlineDelay);
   }
-  window.__mdpressRefreshServePanel = refreshServePanel;
 
   function setServeStatus(text, error) {
     var ui = ensureServeUI();
@@ -86,12 +81,12 @@
     serveState.last = text;
     ui.status.hidden = typeof error !== 'string';
     if (!ui.status.hidden) {
-      ui.text.textContent = text;
+      ui.text.textContent = text === 'Build failed' ? t('Build failed', '构建失败') : text;
       ui.detail.textContent = error;
       ui.details.hidden = !error;
       ui.details.open = false;
     }
-    refreshServePanel();
+    refreshServeState();
   }
 
   function rememberServeFlash(text) {
@@ -210,7 +205,7 @@
       console.log('[mdpress] WebSocket connected');
       serveState.ws = 'connected';
       currentInterval = reconnectInterval;
-      refreshServePanel();
+      refreshServeState();
       if (everConnected) {
         doReload();
       }
@@ -244,7 +239,7 @@
 
     ws.onclose = function() {
       serveState.ws = 'reconnecting';
-      refreshServePanel();
+      refreshServeState();
       console.log('[mdpress] WebSocket disconnected, retrying in ' + (currentInterval/1000) + 's...');
       setTimeout(function() {
         currentInterval = Math.min(currentInterval * 1.5, maxReconnectInterval);

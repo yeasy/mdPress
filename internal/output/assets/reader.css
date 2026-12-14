@@ -67,6 +67,17 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .reader-bookmark-slot .reader-bookmark span { display: none; }
 .reader-bookmark[aria-pressed="true"] svg { fill: currentColor; }
 .header-right { min-height: 36px; }
+/* One height and one quiet style for every toolbar control; search keeps its field look. */
+.page-header .header-right :is(.header-search-btn,.theme-toggle) { box-sizing: border-box; height: 32px; }
+.page-header .header-right .theme-toggle button { height: 26px; }
+.page-header .header-right .reader-action { height: 32px; }
+/* The local preview's tools for the author, after a hairline rule. */
+.header-author-tools { display: flex; align-items: center; gap: 4px; flex: none; }
+.header-author-tools::before {
+  content: ""; align-self: center; width: 1px; height: 18px; margin-inline: 4px 2px;
+  background: var(--reader-line);
+}
+.header-author-tools:not(:has(> button:not([hidden])))::before { display: none; }
 
 #reader-panel {
   box-sizing: border-box; position: sticky; top: var(--header-h, 64px); align-self: start;
@@ -191,10 +202,13 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
 @media (max-width: 480px) {
   .page-header .chapter-location { min-width: 3rem; }
   .page-header .header-right { flex-shrink: 1; min-width: 0; }
-  .page-header .header-right > button:not([hidden]) {
+  .page-header .header-right > button:not([hidden]),
+  .page-header .header-right > .header-author-tools > button:not([hidden]) {
     flex: 0 1 auto; width: 36px; min-width: 28px; height: 36px; padding-inline: 0;
     justify-content: center;
   }
+  .page-header .header-right > .header-author-tools { flex: 0 1 auto; min-width: 0; gap: 3px; }
+  .header-author-tools::before { margin-inline: 1px; }
 }
 @media print {
   .reader-action, .reader-bookmark-slot, .reader-bookmark, #reader-panel, .reader-selection-tools, .reader-margin-note,

@@ -918,9 +918,6 @@
     if (typeof window.__showSearchJumpNotice === 'function') {
       window.__showSearchJumpNotice();
     }
-    if (typeof window.__mdpressRefreshServePanel === 'function') {
-      window.__mdpressRefreshServePanel();
-    }
   }
 
   function replacePageContent(payload) {
@@ -1297,6 +1294,116 @@
     window.addEventListener('blur', hide);
   })();
 
+  /* ===== Toolbar tooltips ===== */
+  // One quiet tooltip for the header's buttons replaces the browser's slow,
+  // unstyled title bubbles. It names icon-only buttons, adds a hint where a
+  // button has one, and shows the keyboard shortcut for search. It is visual
+  // only: each button keeps its own aria-label for assistive technology.
+  if (!readingPreview) (function() {
+    var mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    var targets = '.page-header .header-right button, .reader-bookmark';
+    var searchKbd = document.querySelector('.page-header .header-search-btn kbd');
+    if (searchKbd) searchKbd.textContent = mac ? '⌘ K' : 'Ctrl K';
+    var tip = null, owner = null, timer = 0, lastHidden = 0;
+
+    function label(el) {
+      // Scripts may set title again (the editor relabels its toggle); fold it
+      // into the tooltip so the native bubble never doubles up.
+      var title = el.getAttribute('title');
+      if (title) { el.dataset.tip = title; el.removeAttribute('title'); }
+      return el.dataset.tip || el.getAttribute('aria-label') || '';
+    }
+    function content(el) {
+      // innerText skips text the layout hides, such as labels on narrow screens.
+      var shown = (el.innerText || '').trim();
+      var name = label(el);
+      var detail = el.dataset.tipDetail || '';
+      var lines = [];
+      if (!shown && name) lines.push(['mdpress-tip-name', name]);
+      if (detail) lines.push(['mdpress-tip-detail', detail]);
+      var kbd = el.classList.contains('header-search-btn') && !shown ? (mac ? '⌘ K' : 'Ctrl K') : '';
+      return { lines: lines, kbd: kbd };
+    }
+    function ensure() {
+      if (tip) return tip;
+      tip = document.createElement('div');
+      tip.className = 'mdpress-tip';
+      tip.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(tip);
+      return tip;
+    }
+    function place(el) {
+      var r = el.getBoundingClientRect();
+      var w = tip.offsetWidth, h = tip.offsetHeight, gap = 8, edge = 8;
+      var below = r.bottom + gap + h <= window.innerHeight - edge;
+      var x = Math.min(Math.max(r.left + r.width / 2 - w / 2, edge), window.innerWidth - w - edge);
+      tip.style.left = Math.round(x) + 'px';
+      tip.style.top = Math.round(below ? r.bottom + gap : r.top - gap - h) + 'px';
+      tip.dataset.side = below ? 'below' : 'above';
+      tip.style.setProperty('--tip-arrow', Math.round(r.left + r.width / 2 - x) + 'px');
+    }
+    function show(el) {
+      var c = content(el);
+      if (!c.lines.length) return;
+      ensure().replaceChildren();
+      c.lines.forEach(function(line, i) {
+        var span = document.createElement('span');
+        span.className = line[0];
+        span.textContent = line[1];
+        if (i === 0 && c.kbd) {
+          var k = document.createElement('kbd');
+          k.textContent = c.kbd;
+          span.appendChild(k);
+        }
+        tip.appendChild(span);
+      });
+      owner = el;
+      tip.classList.remove('is-visible');
+      place(el);
+      // Commit the start position so the fade runs from it.
+      void tip.offsetWidth;
+      tip.classList.add('is-visible');
+    }
+    function hide() {
+      clearTimeout(timer);
+      timer = 0;
+      if (owner) lastHidden = Date.now();
+      owner = null;
+      if (tip) tip.classList.remove('is-visible');
+    }
+    function schedule(el) {
+      if (el === owner) return;
+      clearTimeout(timer);
+      // Moving along the toolbar while a tooltip is up switches at once.
+      var warm = owner || Date.now() - lastHidden < 400;
+      if (owner) { owner = null; tip.classList.remove('is-visible'); }
+      timer = setTimeout(function() { timer = 0; if (el.isConnected && !el.hidden) show(el); }, warm ? 0 : 380);
+    }
+
+    document.addEventListener('pointerover', function(e) {
+      if (e.pointerType === 'touch') return;
+      var el = e.target.closest && e.target.closest(targets);
+      if (el) schedule(el);
+      else if (owner || timer) hide();
+    });
+    document.addEventListener('pointerout', function(e) {
+      var el = e.target.closest && e.target.closest(targets);
+      if (el && !(e.relatedTarget && el.contains(e.relatedTarget))) hide();
+    });
+    document.addEventListener('focusin', function(e) {
+      var el = e.target.closest && e.target.closest(targets);
+      if (el && el.matches(':focus-visible')) schedule(el);
+    });
+    document.addEventListener('focusout', function(e) {
+      if (owner && owner.contains(e.target)) hide();
+    });
+    document.addEventListener('pointerdown', hide, true);
+    document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && owner) hide(); }, true);
+    window.addEventListener('scroll', hide, { passive: true });
+    window.addEventListener('blur', hide);
+    window.addEventListener('resize', hide);
+  })();
+
   // Sidebar toggle management
   var sidebarClose = document.querySelector('.sidebar-close');
   var sidebarCollapsedKey = siteStorageKey('mdpress-sidebar-collapsed');
@@ -1317,9 +1424,11 @@
   if (sidebar && themeSwitch && !readingPreview) {
     var compactHeader = window.matchMedia('(max-width: 480px)');
     var headerSearch = document.querySelector('.header-search-btn');
+    var headerTools = headerSearch.parentNode;
     function placeThemeSwitch() {
       if (compactHeader.matches) sidebar.querySelector('.sidebar-nav').before(themeSwitch);
-      else headerSearch.after(themeSwitch);
+      // Last of the reader's tools, ahead of the preview's own (null appends).
+      else headerTools.insertBefore(themeSwitch, headerTools.querySelector(':scope > .header-author-tools'));
     }
     placeThemeSwitch();
     compactHeader.addEventListener('change', placeThemeSwitch);

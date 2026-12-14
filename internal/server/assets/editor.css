@@ -21,15 +21,16 @@
 .mdpress-source-toggle {
   display: inline-grid; place-items: center; flex: none;
   inline-size: 32px; block-size: 32px;
-  padding: 0; border: 1px solid var(--reader-line); border-radius: 6px;
-  color: var(--reader-link); background: var(--reader-paper); cursor: pointer;
+  padding: 0; border: 1px solid transparent; border-radius: 8px;
+  color: var(--reader-muted); background: transparent; cursor: pointer;
 }
 .mdpress-source-toggle[hidden] { display: none; }
-.mdpress-source-toggle:hover, .mdpress-source-toggle[aria-pressed="true"] {
-  border-color: var(--reader-link); background: var(--reader-soft);
+.mdpress-source-toggle:hover { background: var(--reader-soft); color: var(--reader-link); }
+.mdpress-source-toggle[aria-pressed="true"] {
+  border-color: var(--reader-line); background: var(--reader-soft); color: var(--reader-link);
 }
 .mdpress-source-toggle svg {
-  width: 16px; height: 16px; fill: none; stroke: currentColor;
+  width: 18px; height: 18px; fill: none; stroke: currentColor;
   stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
 @media screen {

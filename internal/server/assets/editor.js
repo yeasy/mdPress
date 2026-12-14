@@ -7,6 +7,7 @@
   const t = (en, zh) => chinese ? zh : en;
   const chapterLabel = t('Markdown source', 'Markdown 源码');
   const previewLabel = t('Return to preview', '返回预览');
+  const editChapterLabel = t('Edit Markdown source', '编辑 Markdown 源码');
   const sectionLabel = t('Edit section', '编辑本节');
   const passageLabel = t('Edit this passage', '编辑此处正文');
   const titleLabel = t('Edit chapter title', '编辑章节标题');
@@ -781,14 +782,26 @@
     window.scrollTo({top, behavior:'instant'});
   }
 
+  // Shared with publish_check.js, which may install its half of the group first.
+  function authorTools(header) {
+    let group = header.querySelector(':scope > .header-author-tools');
+    if (!group) {
+      group = element('div', 'header-author-tools');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', t('Author tools', '作者工具'));
+      header.append(group);
+    }
+    return group;
+  }
+
   function setChapterToggle(active) {
-    const label = active ? previewLabel : chapterLabel;
+    const label = active ? previewLabel : editChapterLabel;
     chapterToggle.setAttribute('aria-label', label);
     chapterToggle.setAttribute('aria-pressed', String(active));
-    chapterToggle.title = label;
+    chapterToggle.removeAttribute('title');
     chapterToggle.innerHTML = active
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M3 4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v15h-4a5 5 0 0 0-5 2 5 5 0 0 0-5-2H3z"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>';
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L18.5 9.5a2.8 2.8 0 0 0-4-4L4 16zm9-13 4 4"/></svg>';
   }
 
   function autosaveChapter(s) {
@@ -1859,7 +1872,7 @@
         chapterToggle.dataset.section = '';
         chapterToggle.setAttribute('aria-controls', article.id);
         setChapterToggle(false);
-        header.append(chapterToggle);
+        authorTools(header).prepend(chapterToggle);
       }
     }
     if (chapterToggle) chapterToggle.hidden = !meta;

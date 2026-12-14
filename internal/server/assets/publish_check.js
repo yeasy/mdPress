@@ -3,6 +3,18 @@
   'use strict';
   const zh = /^zh\b/i.test(document.documentElement.lang);
   const t = (english, chinese) => zh ? chinese : english;
+  // The preview's own tools sit together after the reader's, set off by a rule.
+  function authorTools(header) {
+    let group = header.querySelector(':scope > .header-author-tools');
+    if (!group) {
+      group = document.createElement('div');
+      group.className = 'header-author-tools';
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', t('Author tools', '作者工具'));
+      header.append(group);
+    }
+    return group;
+  }
   const label = t('Publish check', '发布检查');
   const dialog = document.createElement('dialog');
   dialog.id = 'mdpress-publish-check-dialog';
@@ -36,11 +48,11 @@
   trigger.setAttribute('aria-label', label);
   trigger.setAttribute('aria-haspopup', 'dialog');
   trigger.setAttribute('aria-controls', dialog.id);
-  trigger.title = label;
+  trigger.dataset.tipDetail = t('Find missing chapters and broken links', '查找遗漏的章节和失效的链接');
   trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 2 2 4-4m3 3h8M3 12l2 2 4-4m3 3h8M3 18l2 2 4-4m3 3h8"/></svg><span></span>';
   trigger.querySelector('span').textContent = label;
   const header = document.querySelector('.header-right');
-  if (header) header.prepend(trigger);
+  if (header) authorTools(header).append(trigger);
   else {
     trigger.classList.add('publish-check-floating');
     document.body.append(trigger);

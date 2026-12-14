@@ -13,10 +13,10 @@
   const meta = () => article.querySelector('[data-reader-chapter]').dataset;
   const chapterUrl = () => new URL(meta().readerChapter.split('/').map(encodeURIComponent).join('/'), root).href;
   const icons = {
-    notes: 'M4 3h13l3 3v15H4zM8 9h7m-7 4h8m-8 4h5',
+    notes: 'M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5zM9 3v18m4-13h3m-3 4h3',
     ask: 'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
     bookmark: 'M6 3h12v18l-6-4-6 4z',
-    settings: 'M3 7h7m5 0h6M3 17h11m5 0h2M10 4v6h5V4zM14 14v6h5v-6z',
+    assistant: 'M11 5Q12 11 18 12 12 13 11 19 10 13 4 12 10 11 11 5zM18 3v4m-2-2h4',
     back: 'm10 5-7 7 7 7M3 12h13q5 0 5-5',
     close: 'm5 5 14 14m0-14L5 19'
   };
@@ -144,10 +144,14 @@
   const ask = action('reader-ask','ask',t('Ask this book','问这本书'),() => window.mdpressAsk.open());
   const back = action('reader-return','back',t('Return to answer','返回回答'),() => window.mdpressAsk.returnToAnswer());
   const notes = action('reader-notes','notes',t('My notes','我的笔记'),() => window.mdpressNotes.list());
-  const settings = action('reader-settings','settings',t('Reading settings','阅读设置'),() => window.mdpressAsk.settings());
+  notes.dataset.tipDetail = t('Highlights, notes and bookmarks', '划线、旁注和书签');
+  const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),() => window.mdpressAsk.settings());
   for (const button of [ask,back,notes,settings]) button.setAttribute('aria-controls',panel.id);
   ask.hidden = back.hidden = true;
-  document.querySelector('.header-right').prepend(back,ask,notes,settings);
+  // Reader tools follow search; the theme switch and the author's preview tools come after them.
+  const header = document.querySelector('.header-right');
+  const search = header.querySelector('.header-search-btn');
+  if (search) search.after(back,ask,notes,settings); else header.prepend(back,ask,notes,settings);
   function refreshButtons() {
     ask.hidden = !window.mdpressAsk?.enabled();
     back.hidden = !window.mdpressAsk?.canReturn();

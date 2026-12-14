@@ -62,7 +62,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 		t.Cleanup(cancel)
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800),
 			chromedp.Navigate(address+"/chapter.html"), chromedp.WaitVisible(chromedp.CSS(passage)),
-			chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-panel [data-field="ws"]')?.textContent === 'connected'`),
+			chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`),
 		); err != nil {
 			t.Fatalf("open the fixture chapter in the browser: %v", err)
 		}

@@ -195,8 +195,8 @@ func TestInjectLiveReload_HTMLFile(t *testing.T) {
 	if !strings.Contains(body, "location.reload()") {
 		t.Error("HTML response should contain auto-reload logic")
 	}
-	if !strings.Contains(body, "mdpress-serve-panel") {
-		t.Error("HTML response should contain serve dev panel script")
+	if !strings.Contains(body, "mdpress-serve-tools") {
+		t.Error("HTML response should contain the serve status script")
 	}
 	if !strings.Contains(body, "build-start") {
 		t.Error("HTML response should contain build-start event handling logic")
