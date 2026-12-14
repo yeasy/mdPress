@@ -9,6 +9,7 @@
   const previewLabel = t('Return to preview', '返回预览');
   const sectionLabel = t('Edit section', '编辑本节');
   const passageLabel = t('Edit this passage', '编辑此处正文');
+  const titleLabel = t('Edit chapter title', '编辑章节标题');
   const blockSelector = '[data-mdpress-inline]';
   const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
   const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .figure-ref, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
@@ -37,6 +38,7 @@
   let touchSelection = false;
   let restoredSelection = null;
   let followingLink = false;
+  let titleEdit = null;
   window.__mdpressEditorActive = () => !!current || !!selectionInput?.composing;
   // Listed with the page's own shortcuts wherever the page can be edited.
   window.__mdpressShortcuts = mac => !editablePage() ? [] : [
@@ -1728,6 +1730,126 @@
     }
   });
 
+  // The page title comes from the chapter list, not from an editable block.
+  // Editing it changes the list entry and the heading that repeats it.
+  const titleChrome = '.header-anchor, .heading-number, .mdpress-title-trigger';
+  function chapterTitle() {
+    if (!editablePage()?.hasAttribute('data-mdpress-title-editable')) return null;
+    const h = article.querySelector(':scope > [data-reader-chapter] ~ h1');
+    return h && !h.hasAttribute('data-mdpress-inline') ? h : null;
+  }
+  function titleText(h) {
+    const copy = h.cloneNode(true);
+    copy.querySelectorAll(titleChrome + ', .mdpress-title-status').forEach(e => e.remove());
+    return copy.textContent.replace(/\s+/g, ' ').trim();
+  }
+  function titleStatus(h, message) {
+    h.parentNode.querySelector(':scope > .mdpress-title-status')?.remove();
+    if (!message) return;
+    const note = element('p', 'mdpress-title-status', message);
+    note.setAttribute('role', 'alert');
+    h.after(note);
+    setTimeout(() => note.remove(), 8000);
+  }
+  function editTitle(h) {
+    if (titleEdit || current || !h.isConnected) return;
+    titleStatus(h);
+    const from = titleText(h);
+    const field = element('span', 'mdpress-title-field', from);
+    field.contentEditable = 'true';
+    field.spellcheck = false;
+    field.setAttribute('role', 'textbox');
+    field.setAttribute('aria-label', titleLabel);
+    const text = [...h.childNodes].filter(n => !(n.nodeType === Node.ELEMENT_NODE && n.matches(titleChrome)));
+    const state = titleEdit = {h, field, from, text, composing:false, busy:false};
+    text.forEach(n => n.remove());
+    h.insertBefore(field, h.querySelector(':scope > .mdpress-title-trigger'));
+    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'true');
+    field.addEventListener('compositionstart', () => { state.composing = true; });
+    field.addEventListener('compositionend', () => { state.composing = false; });
+    field.addEventListener('keydown', event => {
+      if (event.isComposing || state.composing || event.keyCode === 229) return;
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Enter') commitTitle(state);
+        else restoreTitle(state, true);
+      } else if ((event.metaKey || event.ctrlKey) && /^[biu]$/i.test(event.key)) event.preventDefault();
+    });
+    field.addEventListener('paste', event => {
+      event.preventDefault();
+      const pasted = event.clipboardData?.getData('text/plain') || '';
+      document.execCommand('insertText', false, pasted.replace(/\s+/g, ' '));
+    });
+    field.addEventListener('drop', event => event.preventDefault());
+    field.addEventListener('blur', () => { if (titleEdit === state && !state.busy) commitTitle(state); });
+    field.focus({preventScroll:true});
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    const native = window.getSelection();
+    native.removeAllRanges();
+    native.addRange(range);
+  }
+  function restoreTitle(state, focus = false) {
+    if (titleEdit !== state) return;
+    titleEdit = null;
+    const {h, field, text} = state;
+    if (!field.isConnected) return;
+    field.replaceWith(...text);
+    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'false');
+    if (focus) h.querySelector(':scope > .mdpress-title-trigger')?.focus({preventScroll:true});
+  }
+  async function commitTitle(state) {
+    if (titleEdit !== state || state.busy || state.composing) return;
+    const {h, field, from} = state;
+    const title = field.textContent.replace(/\s+/g, ' ').trim();
+    if (!title || title === from) { restoreTitle(state); return; }
+    state.busy = true;
+    field.contentEditable = 'false';
+    h.setAttribute('aria-busy', 'true');
+    let message = '';
+    try {
+      const response = await fetch('/__mdpress_edit.title', {
+        method:'PUT', cache:'no-store', credentials:'same-origin',
+        headers:{'X-Mdpress-Editor':'1', 'Content-Type':'application/json'},
+        body:JSON.stringify({page:page(), from, title}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) message = data.error || t('The title could not be saved', '标题未能保存') + ' (' + response.status + ')';
+    } catch (_) {
+      message = t('The title could not be saved. Check that the preview is still running.', '标题未能保存，请确认预览服务仍在运行。');
+    }
+    h.removeAttribute('aria-busy');
+    if (message) {
+      state.busy = false;
+      restoreTitle(state);
+      titleStatus(h, message);
+      return;
+    }
+    // Keep the new title in place until the rebuilt page replaces it.
+    titleEdit = null;
+    field.replaceWith(title);
+    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'false');
+  }
+  function installTitle() {
+    const h = chapterTitle();
+    if (!h || h.querySelector(':scope > .mdpress-title-trigger')) return;
+    const trigger = button('', 'mdpress-title-trigger', () => editTitle(h));
+    trigger.setAttribute('aria-label', titleLabel);
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.title = titleLabel;
+    trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/></svg>';
+    h.append(trigger);
+  }
+  article.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.detail !== 1 || titleEdit || current ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const h = chapterTitle();
+    if (!h?.contains(event.target) || event.target.closest(titleChrome + ', a, button')) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    editTitle(h);
+  });
+
   function install() {
     const meta = editablePage();
     if (meta && !chapterToggle) {
@@ -1741,6 +1863,7 @@
       }
     }
     if (chapterToggle) chapterToggle.hidden = !meta;
+    if (meta) installTitle();
     if (!meta || article.querySelector('.mdpress-edit-trigger')) return;
     // A title-only chapter has no inline passage to click. Reuse the source
     // editor and keep the prompt out of the manuscript and published book.
@@ -1777,6 +1900,7 @@
     else rebuilt(current, detail);
   });
   document.addEventListener('reader-page-change', () => {
+    if (titleEdit && !titleEdit.busy) titleEdit = null;
     passageDrag = null;
     clearSelectionBackdrop();
     releaseSelectionInput();

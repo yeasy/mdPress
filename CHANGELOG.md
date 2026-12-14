@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. The format 
 - A mention of a numbered figure or table in the text, such as “see Figure 1-2” or “如图 1-2 所示”, becomes a link in web output and the live preview. Selecting it jumps to the figure, and hovering for about a second previews the figure in place. A figure in another chapter is linked when only one caption in the book uses that number.
 - Reading keys in the manner of Vim, in web output and the live preview: `j` and `k` scroll, `d` and `u` move half a page, `g g` and `G` go to the top and the bottom. They apply only when no field or editor has the focus, and `?` lists them.
 - Opening a search result paints the words searched for on the page and scrolls to the first match in the chosen section. `n` and `N` step through the matches, and Escape clears the marks.
+- The chapter title at the top of a page can be edited in place in the browser preview: click it, or its pencil button, type the new title and press Return. The entry in `SUMMARY.md` changes, and so does the chapter's first heading when it repeats the old title. A book without an outline file changes that heading alone. Escape keeps the old title. Titles listed in `book.yaml`, `book.json` or `mkdocs.yml` are still changed there.
 - Pressing Return while editing a list item in place, in the browser preview or the Mac app, starts the next item with its marker or number. Return on an item left empty ends the list.
 
 ### Changed

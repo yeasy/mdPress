@@ -211,7 +211,9 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	defer standalone.Cancel()
 
 	var publishedPages atomic.Value // holds the immutable chapter URLs from the last successful build
+	var publishedConfig atomic.Pointer[config.BookConfig]
 	publish := func(cfg *config.BookConfig, built previewBuild) {
+		publishedConfig.Store(cfg)
 		// The editor must keep using the visible site's sources if a swap fails.
 		if srv.Editor != nil {
 			srv.Editor.SetPages(cfg.BaseDir(), built.editablePages)
@@ -278,6 +280,14 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 				}
 				return config.AddOutlineChapter(current, current.OutlineFile, request)
 			}
+			srv.Editor.Retitle = func(file, from, title string) error {
+				current, err := loadConfig(ctx)
+				if err != nil {
+					return err
+				}
+				return retitleChapter(current, file, from, title)
+			}
+			srv.Editor.TitleEditable = func() bool { return titlesEditable(publishedConfig.Load()) }
 		}
 		srv.PublishedPage = func(file string) string {
 			return publishedPages.Load().(previewPages)[linkrewrite.NormalizePath(file)]

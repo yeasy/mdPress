@@ -46,7 +46,22 @@ type SourceEditor struct {
 	targets map[string]linkrewrite.Target
 	onSave  func(string)
 	saves   map[string]string // source path to last revision already scheduled for preview
+	// Retitle changes the title a chapter shows, given its source relative
+	// to the book folder, the title the page showed and the new title.
+	// Configure it before the server starts to let pages edit their title.
+	Retitle func(file, from, title string) error
+	// TitleEditable reports whether the active chapter list lets Retitle
+	// change titles; a page offers title editing only then.
+	TitleEditable func() bool
 }
+
+// Retitle reports these errors so the page can explain them.
+var (
+	// ErrTitleUnsupported marks a chapter title the preview cannot change.
+	ErrTitleUnsupported = errors.New("this chapter title cannot be edited in the preview")
+	// ErrTitleChanged means the title on disk is no longer the one shown.
+	ErrTitleChanged = errors.New("the title changed on disk")
+)
 
 func (e *SourceEditor) SetPages(dir string, pages map[string]string) {
 	targets := make(map[string]linkrewrite.Target, len(pages))
@@ -103,6 +118,9 @@ func (e *SourceEditor) markPage(page string) (string, bool) {
 	attributes := ` data-mdpress-project="` + project + `"`
 	if editable {
 		attributes += " data-mdpress-editable"
+		if e.Retitle != nil && (e.TitleEditable == nil || e.TitleEditable()) {
+			attributes += " data-mdpress-title-editable"
+		}
 	}
 	pos := match[1]
 	return page[:pos] + attributes + page[pos:], true
@@ -152,6 +170,9 @@ func validateEditorWriteHeaders(r *http.Request) (int, string) {
 func (e *SourceEditor) register(mux *http.ServeMux) {
 	mux.HandleFunc(editorPath, e.serveSource)
 	mux.HandleFunc("GET "+editorPath+".link", e.serveLink)
+	if e.Retitle != nil {
+		mux.HandleFunc(editorPath+".title", e.serveTitle)
+	}
 	for _, asset := range []struct{ suffix, kind, body string }{
 		{".js", "text/javascript; charset=utf-8", editorScript},
 		{".passage.js", "text/javascript; charset=utf-8", livepreview.Script()},
@@ -190,6 +211,56 @@ func (e *SourceEditor) serveLink(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(struct {
 		Href string `json:"href"`
 	}{dest})
+}
+
+func (e *SourceEditor) serveTitle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	fail := func(status int, msg string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(sourceResponse{Error: msg})
+	}
+	if !editorPageRequest(r) {
+		fail(http.StatusForbidden, "The editor is available from the local preview page.")
+		return
+	}
+	if r.Method != http.MethodPut {
+		w.Header().Set("Allow", "PUT")
+		fail(http.StatusMethodNotAllowed, "Use PUT.")
+		return
+	}
+	if status, message := validateEditorWriteHeaders(r); status != 0 {
+		fail(status, message)
+		return
+	}
+	var edit struct{ Page, From, Title string }
+	var trailing json.RawMessage
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&edit) != nil || dec.Decode(&trailing) != io.EOF || edit.Page == "" || edit.From == "" {
+		fail(http.StatusBadRequest, "Expected the page, its current title and the new title.")
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rel := e.pages[edit.Page]
+	if rel == "" || !filepath.IsLocal(rel) || !strings.EqualFold(filepath.Ext(rel), ".md") {
+		fail(http.StatusNotFound, "This page has no editable Markdown source.")
+		return
+	}
+	err := e.Retitle(rel, edit.From, edit.Title)
+	switch {
+	case err == nil:
+		_ = json.NewEncoder(w).Encode(sourceResponse{Changed: strings.TrimSpace(edit.Title) != strings.TrimSpace(edit.From)})
+	case errors.Is(err, ErrTitleUnsupported):
+		_, reason, _ := strings.Cut(err.Error(), ": ")
+		fail(http.StatusUnprocessableEntity, reason)
+	case errors.Is(err, ErrTitleChanged):
+		fail(http.StatusConflict, "The title changed on disk. The page will show the current title.")
+	default:
+		fail(http.StatusInternalServerError, "Could not change the title: "+err.Error())
+	}
 }
 
 func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
