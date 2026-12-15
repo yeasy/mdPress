@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-11
+> Updated: 2026-12-15
 > Maintainer: mdPress product team
 
 ---
@@ -86,6 +86,7 @@ v0.21.0  ███████████████████████�
 v0.22.0  █████████████████████████████████████████ released (2026-12-15)
 v0.23.0  █████████████████████████████████████████ released (2026-12-15)
 v0.23.1  █████████████████████████████████████████ released (2026-12-15)
+v0.24.0  █████████████████████████████████████████ released (2026-12-15)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1459,6 +1460,10 @@ A website adds its own links, settings and scripts to a book without changing th
 ## v0.23.1 — Long books print again
 
 A long book with many diagrams no longer runs Chrome out of memory on a Mac. Bold text in a diagram is drawn bold, and the Mac app prints in WebKit when Chrome fails.
+
+## v0.24.0 — PDF layout for long books
+
+PDFs can use the book’s own cover art. Running heads identify the book and chapter, sections flow together, and wide flowcharts can switch to a vertical layout for legibility.
 
 ## v1.0.0 - Stable Release
 

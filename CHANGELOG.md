@@ -8,6 +8,21 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.24.0] - 2026-12-15
+
+### Added
+
+- Chromium PDFs can use the local cover image in the opening README. Explicit cover settings still take precedence.
+- Running heads show the book and chapter titles. Nested sections continue on the current page.
+- Wide Mermaid flowcharts can use a vertical layout in print when it makes labels easier to read.
+
+### Fixed
+
+- The table of contents reserves space for page numbers before pagination. Long headings link to shorter PDF destinations, and a leading Contents label no longer appears twice.
+- English paragraphs keep natural word spacing. Printed disclosures show their contents, and captions stay with figures when space permits.
+
+---
+
 ## [0.23.1] - 2026-12-15
 
 ### Fixed
@@ -2014,7 +2029,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/yeasy/mdpress/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/yeasy/mdpress/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/yeasy/mdpress/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/yeasy/mdpress/compare/v0.21.0...v0.22.0
