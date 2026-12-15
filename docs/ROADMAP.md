@@ -85,6 +85,7 @@ v0.20.1  ███████████████████████�
 v0.21.0  █████████████████████████████████████████ released (2026-12-15)
 v0.22.0  █████████████████████████████████████████ released (2026-12-15)
 v0.23.0  █████████████████████████████████████████ released (2026-12-15)
+v0.23.1  █████████████████████████████████████████ released (2026-12-15)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1454,6 +1455,10 @@ A quiet switch in the toolbar opens the same page in the other language, at the 
 ## v0.23.0 — Books a website can host
 
 A website adds its own links, settings and scripts to a book without changing the book, and reads the title, cover, languages and pages from `site.json`. Long books are smaller, search answers while its index loads, and a chapter prints whole.
+
+## v0.23.1 — Long books print again
+
+A long book with many diagrams no longer runs Chrome out of memory on a Mac. Bold text in a diagram is drawn bold, and the Mac app prints in WebKit when Chrome fails.
 
 ## v1.0.0 - Stable Release
 

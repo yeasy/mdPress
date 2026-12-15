@@ -8,6 +8,16 @@ All notable changes to this project will be documented in this file. The format 
 
 ---
 
+## [0.23.1] - 2026-12-15
+
+### Fixed
+
+- A long book with many diagrams prints again on a Mac. Chrome kept a copy of the emoji and Chinese system fonts for every size a diagram was scaled to, and gave up with "Printing failed" at about 4 GB.
+- `<b>` and `<strong>` in a Mermaid label are drawn in bold instead of showing as tags.
+- In the Mac app, a book Chrome cannot print is printed in WebKit instead of failing.
+
+---
+
 ## [0.23.0] - 2026-12-15
 
 ### Added
@@ -2004,7 +2014,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/yeasy/mdpress/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/yeasy/mdpress/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/yeasy/mdpress/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/yeasy/mdpress/compare/v0.20.1...v0.21.0
