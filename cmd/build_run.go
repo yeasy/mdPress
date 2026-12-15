@@ -5,19 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode"
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -30,7 +30,7 @@ import (
 // heading list has to be told about it explicitly.
 const (
 	glossaryChapterTitle = "Glossary"
-	glossaryChapterID    = "glossary"
+	glossaryChapterID    = linkrewrite.GlossaryChapterID
 )
 
 func loadCustomCSS(cfg *config.BookConfig, logger *slog.Logger) string {
@@ -208,6 +208,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 
 // buildResources holds caller-supplied build resources and preview settings.
 type buildResources struct {
+	printDiagrams *mermaid.PrintLayout
 	// PDFBrowser, when set, is the Chrome every PDF is printed in instead of
 	// one started per PDF. The caller owns it.
 	PDFBrowser       *pdf.Browser
@@ -261,6 +262,9 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	hook(plugin.HookContext{Phase: plugin.PhaseBeforeBuild})
 
 	progress.Start(fmt.Sprintf("Parsing chapters (%d top-level)", len(cfg.Chapters)))
+	if containsBuildFormat(formats, "pdf") {
+		shared.printDiagrams = mermaid.NewPrintLayout(renderer.DiagramBoxMM(cfg))
+	}
 	book, err := assembleBookWith(ctx, orchestrator, shared)
 	if err != nil {
 		progress.Fail()
@@ -278,7 +282,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	progress.Start("Generating cover and TOC")
 	var coverHTML string
 	if cfg.Output.Cover {
-		coverHTML = cover.NewCoverGenerator(cfg.Book, orchestrator.Theme).RenderHTML()
+		coverHTML = cover.NewCoverGenerator(cfg.Book, orchestrator.Theme).RenderFragment()
 	}
 	tocHTML := renderBookTOC(cfg, book.AllHeadings, book.HasGlossary, logger)
 	warnTOCSettingsIgnored(cfg, formats, logger)
@@ -292,36 +296,17 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 
 	// before_render receives the cover page before any document is
 	// assembled, and what it returns is the cover every format uses.
+	defaultCover := coverHTML
 	coverHTML = hook(plugin.HookContext{Phase: plugin.PhaseBeforeRender, Content: coverHTML})
 
-	// The PDF and the standalone HTML are single documents: cross-chapter
-	// links point inside the document. The standalone HTML embeds its local
-	// images; the PDF has Chrome load them from the book root. The other
-	// formats take the chapters as processed.
-	var singlePageParts, pdfParts *renderer.RenderParts
-	singleDocParts := func(chapters []renderer.ChapterHTML) *renderer.RenderParts {
-		return &renderer.RenderParts{
-			CoverHTML:    coverHTML,
-			TOCHTML:      tocHTML,
-			ChaptersHTML: chapters,
-			CustomCSS:    customCSS,
-		}
-	}
-	if containsBuildFormat(formats, "html") {
-		chapters, err := book.singleDocumentChapters(ctx, cfg, logger)
-		if err != nil {
-			progress.Fail()
-			return buildCanceledOr(ctx, err)
-		}
-		singlePageParts = singleDocParts(chapters)
-	}
-	if containsBuildFormat(formats, "pdf") {
-		chapters, err := book.pdfDocumentChapters(ctx, cfg, logger)
-		if err != nil {
-			progress.Fail()
-			return buildCanceledOr(ctx, err)
-		}
-		pdfParts = singleDocParts(chapters)
+	singlePageParts, pdfParts, err := book.documentParts(ctx, cfg, logger, formats, renderer.RenderParts{
+		CoverHTML: coverHTML,
+		TOCHTML:   tocHTML,
+		CustomCSS: customCSS,
+	})
+	if err != nil {
+		progress.Fail()
+		return buildCanceledOr(ctx, err)
 	}
 
 	progress.Done()
@@ -329,6 +314,15 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	if err := buildCanceled(ctx); err != nil {
 		return err
 	}
+
+	if replace := shared.printDiagrams.Replacer(); replace != nil {
+		for i, ch := range pdfParts.ChaptersHTML {
+			if strings.Contains(ch.Content, "mermaid-diagram") {
+				pdfParts.ChaptersHTML[i].Content = replace.Replace(ch.Content)
+			}
+		}
+	}
+	book.applyPDFCover(cfg, pdfParts, defaultCover)
 
 	progress.Start(fmt.Sprintf("Generating output (%s)", strings.Join(formats, ", ")))
 
@@ -383,7 +377,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 // builtBook is the processed book every output format is generated from: the
 // authored chapters in reading order followed by the synthesized glossary
 // appendix. Local images are still file references; see
-// singleDocumentChapters for the self-contained form.
+// documentParts for the self-contained form.
 type builtBook struct {
 	// Chapters, ChapterFiles and ChapterMarkdown are aligned by index. The
 	// glossary appendix has no source file, so its ChapterFiles entry is "".
@@ -408,7 +402,7 @@ type builtBook struct {
 // another format — with image options identical to the first pass — which
 // doubled the chapter stage and fired every plugin's AfterParse hook twice.
 // Only image embedding differs between formats, and that is a cheap
-// post-processing step (singleDocumentChapters).
+// post-processing step (documentParts).
 func assembleBook(ctx context.Context, orchestrator *buildOrchestrator) (*builtBook, error) {
 	return assembleBookWith(ctx, orchestrator, buildResources{})
 }
@@ -424,6 +418,7 @@ func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shar
 	result, err := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{
 		ImageOptions:     &imageOptions,
 		Browser:          shared.PDFBrowser,
+		PrintDiagrams:    shared.printDiagrams,
 		ReaderEditRanges: shared.ReaderEditRanges || (buildReadingPreview && buildReadingFile == ""),
 	})
 	if err != nil {
@@ -466,19 +461,48 @@ func (b *builtBook) appendGlossary(glossaryHTML, glossaryMarkdown string) {
 	b.HasGlossary = true
 }
 
-// singleDocumentChapters returns the chapters as one self-contained document
-// (the standalone HTML) needs them: cross-chapter links point inside the
-// document and local images are embedded as data URIs.
-func (b *builtBook) singleDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
-	return embedChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
+// documentParts rewrites cross-chapter links once for both single-document
+// formats. Each image pass works on its own copy, leaving the original
+// chapters untouched for site and EPUB. Standalone HTML embeds local images
+// while the PDF loads them from the book root.
+func (b *builtBook) documentParts(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger, formats []string, base renderer.RenderParts) (standalone, pdf *renderer.RenderParts, err error) {
+	wantHTML, wantPDF := containsBuildFormat(formats, "html"), containsBuildFormat(formats, "pdf")
+	if !wantHTML && !wantPDF {
+		return nil, nil, nil
+	}
+	linked := rewriteChapterLinks(b.Chapters, b.ChapterFiles)
+	if wantHTML {
+		parts := base
+		parts.ChaptersHTML, err = embedChapterImages(ctx, cfg, linked, b.ChapterFiles, logger)
+		if err != nil {
+			return nil, nil, err
+		}
+		standalone = &parts
+	}
+	if wantPDF {
+		parts := base
+		parts.ChaptersHTML, err = pdfAssetChapterImages(ctx, cfg, linked, b.ChapterFiles, logger)
+		if err != nil {
+			return nil, nil, err
+		}
+		pdf = &parts
+	}
+	return standalone, pdf, nil
 }
 
-// pdfDocumentChapters returns the chapters as the PDF's single document needs
-// them: cross-chapter links point inside the document and local images are
-// URLs on the PDF generator's local server, which serves the book root (see
-// pdfAssetChapterImages).
-func (b *builtBook) pdfDocumentChapters(ctx context.Context, cfg *config.BookConfig, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
-	return pdfAssetChapterImages(ctx, cfg, rewriteChapterLinks(b.Chapters, b.ChapterFiles), b.ChapterFiles, logger)
+// applyPDFCover changes only the PDF copy, keeping any plugin replacement
+// and an explicitly configured background or image ahead of README artwork.
+func (b *builtBook) applyPDFCover(cfg *config.BookConfig, parts *renderer.RenderParts, defaultCover string) {
+	if parts == nil || !cfg.Output.Cover || defaultCover == "" || parts.CoverHTML != defaultCover || cfg.Book.Cover != (config.CoverMeta{}) {
+		return
+	}
+	if len(b.ChapterFiles) == 0 || len(parts.ChaptersHTML) == 0 || !strings.EqualFold(filepath.Clean(b.ChapterFiles[0]), "README.md") {
+		return
+	}
+	intro := &parts.ChaptersHTML[0]
+	if art, body := pdf.ReadmeCover(intro.Content, imageRoot(cfg), cfg.Book.Title, cfg.Style.PageSize); art != "" {
+		parts.CoverHTML, intro.Content = art, body
+	}
 }
 
 // buildCanceledOr reports the cancellation when ctx is done, and err otherwise:
@@ -513,7 +537,6 @@ func writeBuildOutputs(ctx context.Context, buildCtx *buildContext, baseOutput s
 	registry := newFormatBuilderRegistry()
 
 	before := snapshotBuildOutputs(baseOutput, buildCtx.SiteDir, formats)
-	// Build formats in parallel (but not PDF with others, as PDF generation is memory-intensive)
 	outcomes, buildErr := buildFormatsInParallel(ctx, registry, buildCtx, baseName, formats, logger)
 	// An interrupt during this stage takes priority over whatever the format
 	// builders reported: some of them were skipped because the build was
@@ -583,21 +606,11 @@ type formatOutcome struct {
 	Err    error
 }
 
-// buildFormatsInParallel builds multiple output formats in parallel.
-// PDF formats are built sequentially (they're memory-intensive), while other formats build in parallel.
+// A standalone page embeds every image. Keep its final assembly out of the
+// site's parallel page writes, and keep print jobs last as before.
 func buildFormatsInParallel(ctx context.Context, registry *formatBuilderRegistry, buildCtx *buildContext, baseName string, formats []string, logger *slog.Logger) ([]formatOutcome, error) {
-	// Separate PDF from other formats
-	var pdfFormats []string
-	var otherFormats []string
-
-	for _, format := range formats {
-		lower := strings.ToLower(strings.TrimSpace(format))
-		if lower == "pdf" || lower == "typst" {
-			pdfFormats = append(pdfFormats, format)
-		} else {
-			otherFormats = append(otherFormats, format)
-		}
-	}
+	var standalone, printJobs []string
+	hasSite := containsBuildFormat(formats, "site")
 
 	// Every requested format is attempted, and each outcome recorded. Aborting
 	// on the first failure meant a build that produced three good artifacts
@@ -608,43 +621,39 @@ func buildFormatsInParallel(ctx context.Context, registry *formatBuilderRegistry
 	record := func(format string, err error) {
 		mu.Lock()
 		defer mu.Unlock()
-		outcomes = append(outcomes, formatOutcome{Format: strings.ToLower(strings.TrimSpace(format)), Err: err})
+		outcomes = append(outcomes, formatOutcome{Format: format, Err: err})
 	}
 
-	// Build non-PDF formats in parallel, respecting context cancellation.
-	if len(otherFormats) > 0 {
-		var wg sync.WaitGroup
-		for _, format := range otherFormats {
-			wg.Add(1)
-			go func(format string) {
-				defer wg.Done()
-				if err := ctx.Err(); err != nil {
-					record(format, fmt.Errorf("build canceled: %w", err))
-					return
-				}
-				builder := registry.Get(strings.ToLower(format))
-				if builder == nil {
-					logger.Warn("unsupported output format, skipping", slog.String("format", format))
-					return
-				}
-				record(format, builder.Build(ctx, buildCtx, baseName))
-			}(format)
-		}
-		wg.Wait()
-	}
-
-	// Build PDF formats sequentially (they're resource-intensive)
-	for _, format := range pdfFormats {
+	build := func(format string) {
 		if err := ctx.Err(); err != nil {
 			record(format, fmt.Errorf("build canceled: %w", err))
-			continue
+			return
 		}
-		builder := registry.Get(strings.ToLower(format))
+		builder := registry.Get(format)
 		if builder == nil {
 			logger.Warn("unsupported output format, skipping", slog.String("format", format))
-			continue
+			return
 		}
 		record(format, builder.Build(ctx, buildCtx, baseName))
+	}
+	var wg sync.WaitGroup
+	for _, name := range formats {
+		format := strings.ToLower(strings.TrimSpace(name))
+		switch {
+		case format == "pdf" || format == "typst":
+			printJobs = append(printJobs, format)
+		case hasSite && format == "html":
+			standalone = append(standalone, format)
+		default:
+			wg.Go(func() { build(format) })
+		}
+	}
+	wg.Wait()
+	for _, format := range standalone {
+		build(format)
+	}
+	for _, format := range printJobs {
+		build(format)
 	}
 
 	var failures []error
@@ -813,6 +822,11 @@ func formatOutputPath(format, baseName, siteDir string) string {
 
 func checkOutputPaths(paths map[string]string, cfg *config.BookConfig) error {
 	html, site := paths["html"], paths["site"]
+	if site != "" {
+		if err := checkExistingHome(site, siteGenerator); err != nil {
+			return err
+		}
+	}
 	if html == "" || site == "" || filepath.Dir(html) != filepath.Dir(site) {
 		return nil
 	}
@@ -898,30 +912,11 @@ func isNonChapterPage(heading toc.HeadingInfo) bool {
 
 func numberTOCChapters(headings []toc.HeadingInfo) []toc.HeadingInfo {
 	numbered := slices.Clone(headings)
-	next := 1
-	for i, heading := range numbered {
-		if !heading.Chapter {
-			continue
+	ordinal, bare := chapterOrdinals(headings)
+	for i := range numbered {
+		if bare[i] {
+			numbered[i].Number = ordinal[i]
 		}
-		if isNonChapterPage(heading) {
-			continue
-		}
-		// Recognize leading front matter without advancing the chapter counter.
-		if next == 1 {
-			switch strings.ToLower(strings.TrimSpace(heading.Text)) {
-			case "preface", "foreword", "前言", "序言", "序":
-				continue
-			}
-		}
-		if seq, ok := extractTitleSequence(heading.Text); ok {
-			root, _, _ := strings.Cut(seq, ".")
-			if value, err := strconv.Atoi(root); err == nil && value <= math.MaxInt-len(numbered) {
-				next = max(next, value)
-			}
-		} else if !writtenChapterNumber.MatchString(heading.Text) {
-			numbered[i].Number = next
-		}
-		next++
 	}
 	return numbered
 }

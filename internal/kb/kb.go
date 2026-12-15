@@ -674,44 +674,50 @@ func Search(folder string, query string, opts SearchOptions) ([]SearchResult, er
 		return nil, nil
 	}
 
+	querySet := make(map[string]bool, len(queryTerms))
+	for _, term := range queryTerms {
+		querySet[term] = true
+	}
 	type doc struct {
-		kind        string
-		id          string
-		title       string
-		artifact    string
-		sourcePaths []string
-		tags        []string
-		body        string
-		tf          map[string]int
-		length      int
+		SearchResult
+		body   string
+		tf     map[string]int
+		length int
 	}
 
 	var docs []doc
+	df := make(map[string]int, len(queryTerms))
+	totalLen, docCount := 0, 0
 	addDoc := func(kind, id, title, artifact string, sourcePaths, tags []string, body string) {
-		// Weight title terms 2x to mirror Swift's BookPassageIndex / KnowledgeIndex BM25(2.0, 1.0).
-		titleTerms := Tokenize(title)
-		bodyTerms := Tokenize(body)
-		all := make([]string, 0, len(titleTerms)*2+len(bodyTerms))
-		all = append(all, titleTerms...)
-		all = append(all, titleTerms...)
-		all = append(all, bodyTerms...)
-		if len(all) == 0 {
+		// Title terms count twice. Keep corpus statistics for every document,
+		// but only retain bodies and frequencies for matching documents.
+		titleTerms, bodyTerms := Tokenize(title), Tokenize(body)
+		length := 2*len(titleTerms) + len(bodyTerms)
+		if length == 0 {
 			return
 		}
-		tf := make(map[string]int, len(all)/2+1)
-		for _, t := range all {
-			tf[t]++
+		totalLen += length
+		docCount++
+		tf := make(map[string]int)
+		for _, term := range titleTerms {
+			if querySet[term] {
+				tf[term] += 2
+			}
+		}
+		for _, term := range bodyTerms {
+			if querySet[term] {
+				tf[term]++
+			}
+		}
+		if len(tf) == 0 {
+			return
+		}
+		for term := range tf {
+			df[term]++
 		}
 		docs = append(docs, doc{
-			kind:        kind,
-			id:          id,
-			title:       title,
-			artifact:    artifact,
-			sourcePaths: sourcePaths,
-			tags:        tags,
-			body:        body,
-			tf:          tf,
-			length:      len(all),
+			SearchResult: SearchResult{Kind: kind, ID: id, Title: title, Artifact: artifact, SourcePaths: sourcePaths, Tags: tags},
+			body:         body, tf: tf, length: length,
 		})
 	}
 
@@ -803,32 +809,11 @@ func Search(folder string, query string, opts SearchOptions) ([]SearchResult, er
 		return nil, nil
 	}
 
-	// Compute corpus document frequencies and average document length.
-	df := make(map[string]int, len(queryTerms))
-	totalLen := 0
-	for _, d := range docs {
-		totalLen += d.length
-		for _, term := range queryTerms {
-			if d.tf[term] > 0 {
-				df[term]++
-			}
-		}
-	}
-	avgLen := float64(totalLen) / float64(len(docs))
-	if avgLen <= 0 {
-		avgLen = 1
-	}
-	n := float64(len(docs))
-
+	n := float64(docCount)
+	avgLen := float64(totalLen) / n
 	const k1 = 1.2
 	const b = 0.75
-	querySet := make(map[string]bool, len(queryTerms))
-	for _, t := range queryTerms {
-		querySet[t] = true
-	}
-
-	var results []SearchResult
-	for _, d := range docs {
+	for i, d := range docs {
 		score := 0.0
 		for _, term := range queryTerms {
 			freq := float64(d.tf[term])
@@ -840,29 +825,19 @@ func Search(folder string, query string, opts SearchOptions) ([]SearchResult, er
 			norm := k1 * (1.0 - b + b*float64(d.length)/avgLen)
 			score += idf * (freq * (k1 + 1.0)) / (freq + norm)
 		}
-		if score <= 0 {
-			continue
-		}
-		results = append(results, SearchResult{
-			Kind:        d.kind,
-			ID:          d.id,
-			Title:       d.title,
-			Artifact:    d.artifact,
-			SourcePaths: d.sourcePaths,
-			Tags:        d.tags,
-			Score:       math.Round(score*1000) / 1000,
-			Snippet:     bestSnippet(d.body, querySet),
-		})
+		docs[i].Score = math.Round(score*1000) / 1000
 	}
 
-	sort.Slice(results, func(i, j int) bool {
-		if results[i].Score != results[j].Score {
-			return results[i].Score > results[j].Score
+	sort.Slice(docs, func(i, j int) bool {
+		if docs[i].Score != docs[j].Score {
+			return docs[i].Score > docs[j].Score
 		}
-		return results[i].Artifact < results[j].Artifact
+		return docs[i].Artifact < docs[j].Artifact
 	})
-	if len(results) > limit {
-		results = results[:limit]
+	results := make([]SearchResult, min(limit, len(docs)))
+	for i := range results {
+		results[i] = docs[i].SearchResult
+		results[i].Snippet = bestSnippet(docs[i].body, querySet)
 	}
 	return results, nil
 }
@@ -1125,10 +1100,9 @@ func extractMarkdownLinkTargets(body string) []string {
 }
 
 func bestSnippet(body string, queryTerms map[string]bool) string {
-	lines := strings.Split(body, "\n")
 	bestLine := ""
 	bestHits := -1
-	for _, raw := range lines {
+	for raw := range strings.SplitSeq(body, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

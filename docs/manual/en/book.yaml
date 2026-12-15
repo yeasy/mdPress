@@ -1,7 +1,7 @@
 book:
   title: "mdPress User Manual"
   author: "mdPress Contributors"
-  version: "0.18.0"
+  version: "0.24.0"
   language: "en"
   description: "Edit Markdown and publish it as a website, a single HTML file, a PDF, or an EPUB."
 
@@ -11,4 +11,7 @@ style:
 
 output:
   toc: true
+  # A manual is a set of pages, not chapters: no "Chapter 1" labels or 1.1 numbers.
+  toc_chapter_numbers: false
+  section_numbers: off
   toc_max_depth: 1

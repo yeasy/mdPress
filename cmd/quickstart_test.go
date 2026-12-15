@@ -68,8 +68,20 @@ func TestQuickstartChineseSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(t.TempDir(), "我的 手册")
-	if err := quickstartCmd.RunE(quickstartCmd, []string{dir}); err != nil {
+	var runErr error
+	output := captureStdout(t, func() { runErr = quickstartCmd.RunE(quickstartCmd, []string{dir}) })
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if !strings.Contains(output, shellQuote(os.Args[0])+" serve --edit --open "+shellQuote(dir)) {
+		t.Errorf("missing copyable preview instructions: %s", output)
+	}
+	preface, err := os.ReadFile(filepath.Join(dir, "preface.md"))
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(preface), "浏览器") || !strings.Contains(string(preface), "自动保存") {
+		t.Errorf("preface does not explain editing the local sample: %s", preface)
 	}
 	cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
 	if err != nil {
@@ -531,6 +543,19 @@ func TestQuickstartForceNonEmptyDir(t *testing.T) {
 	}
 }
 
+func TestQuickstartConflictLeavesNoPartialBook(t *testing.T) {
+	restoreGlobalFlags(t)
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "preface.md"), "Keep this preface.")
+	rootCmd.SetArgs([]string{"quickstart", root, "--force"})
+	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "preface.md") {
+		t.Fatalf("expected a conflict at preface.md, got %v", err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+		t.Fatalf("quickstart left a partial project: %v, %v", entries, err)
+	}
+}
+
 // utilsFileExistsForTest is a tiny local helper to avoid importing utils here.
 func utilsFileExistsForTest(path string) bool {
 	_, err := os.Stat(path)
@@ -599,7 +624,8 @@ func TestTemplateGeneration(t *testing.T) {
 			filePath: "preface.md",
 			shouldContain: []string{
 				"# Preface",
-				"Click this sentence in the Mac app to try editing.",
+				"browser",
+				"automatically",
 				"mdpress",
 				"Markdown authoring",
 				"Multiple output formats",

@@ -180,3 +180,40 @@ func TestRemapTOCExplicitChapterTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestPDFUsesShortDestinationsForLongHeadings(t *testing.T) {
+	ch, sub := strings.Repeat("中文章节", 6), strings.Repeat("目录链接", 6)
+	tocHTML := renderTestTOC([]toc.HeadingInfo{
+		{Level: 1, Text: "Title", ID: ch, Chapter: true, SourceChapter: ch},
+		{Level: 2, Text: "Details", ID: sub, SourceChapter: ch, Subheading: true},
+	})
+	r, err := NewHTMLRenderer(newTestConfig(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.Render(&RenderParts{TOCHTML: tocHTML, ChaptersHTML: []ChapterHTML{
+		{ID: ch, Title: "Title", Content: `<h2 id="` + sub + `">Details</h2><a href="#` + sub + `">Local</a>`},
+		{ID: "other", Title: "Other", Content: `<a href="#x" data-mdpress-target="` + ch + `">Chapter</a><a href="#y" data-mdpress-target="` + ch + `#` + sub + `">Section</a>`},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, original := range []string{ch, sub} {
+		if strings.Contains(out, `id="`+original+`"`) || strings.Contains(out, `href="#`+original+`"`) {
+			t.Error("PDF retained oversized destination")
+		}
+	}
+	slots := tocPageSlotIDPattern.FindAllStringSubmatch(out, -1)
+	if len(slots) != 2 {
+		t.Fatalf("got %d page slots", len(slots))
+	}
+	for i, slot := range slots {
+		id := slot[2]
+		if !strings.Contains(out, `id="`+id+`"`) || strings.Count(out, `href="#`+id+`"`) != 2+i {
+			t.Errorf("inconsistent destination %q", id)
+		}
+	}
+	if got := newAnchorNamespacer().ReserveChapter(ch, ""); got != ch {
+		t.Error("standalone HTML should keep its public fragment")
+	}
+}

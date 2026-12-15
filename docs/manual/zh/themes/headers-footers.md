@@ -1,34 +1,28 @@
 # 页眉和页脚
 
-页眉和页脚为 PDF 输出的每一页添加一致的页面信息。它们在 `book.yaml` 中配置，支持一小组占位符。
-
-**注意：**页眉和页脚是仅限 PDF 的功能（Chromium 后端）。它们不会出现在 HTML、站点或 EPUB 输出中。
+使用 Chromium 生成 PDF 时，mdPress 会自动添加页眉和页脚。可在 `book.yaml` 中自定义两者的内容。
 
 ## 默认行为
 
-开箱即用时，PDF 会得到：
+正文页眉左侧显示书名，右侧显示顶层章名。各节沿用所属章的章名。过长的标题仅在页眉中用省略号截短。
 
-- **页脚**：低调小字号的居中页码
-- **页眉**：无
-
-只有想改变这个默认样式时才需要配置。
+页脚居中显示页码。目录页有页码，默认不显示页眉。封面不显示页眉和页脚。
 
 ## 基本配置
 
-在 `book.yaml` 的 `style` 部分定义页眉和页脚。每个都有三个可选单元格 —— `left`、`center` 和 `right`：
+用 `style.header` 和 `style.footer` 分别替换默认页眉和页脚。两者均支持 `left`、`center` 和 `right` 三个可选字段。下例保留左侧书名，将右侧章名换成作者名。
 
 ```yaml
 style:
   header:
     left: "{title}"
-    center: ""
-    right: "{page}"
+    right: "{author}"
 
   footer:
     center: "{page} / {pages}"
 ```
 
-不需要的单元格可以省略。如果页眉/页脚的所有单元格都为空，则不会渲染。
+自定义页眉不支持当前章名占位符。若想保留章名，只需配置 `style.footer`，省略整个 `style.header`。
 
 ## 关闭页眉和页脚
 
@@ -44,9 +38,7 @@ output:
 
 ## 封面页
 
-封面是出血印刷到纸张边缘的整版画面，因此 mdPress 不会在封面上打印页眉和页脚。这无需任何配置：只要 `output.cover: true`（默认值），第一页就是干净的。
-
-封面仍然算作第 1 页，所以目录页的页码显示为 `2`，目录里列出的页码也把封面计算在内。若希望页码从目录开始，请设置 `output.cover: false`。
+封面计为第 1 页，但不显示页码。如果目录紧随封面，目录首页的页码为 2。若希望从目录开始编号，请设置 `output.cover: false`。
 
 ## 支持的占位符
 
@@ -101,7 +93,7 @@ style:
 
 ## 样式说明
 
-页眉页脚文字使用固定的、刻意低调的样式（9px、柔和的灰色、系统字体栈）。可自定义的是内容，不是样式。如果页眉页脚显得拥挤，可通过 `output.margin_top` / `output.margin_bottom` 增大页边距（例如 `"20mm"`）。
+自定义页眉和页脚采用系统字体，字号较小，颜色为灰色。可通过 `output.margin_top` 和 `output.margin_bottom` 增大上下页边距。
 
 ## 故障排查
 
@@ -112,7 +104,7 @@ style:
 
 ### 没有出现页眉
 
-默认页眉为空。只有当 `style.header` 的单元格设置了非空值（且 `output.header` 不为 `false`）时才会渲染页眉。
+请查看正文页。默认页眉要求上边距至少为 12 毫米，左右页边距之间的正文宽度至少为 60 毫米。要恢复默认页眉，请确认已启用 `output.header`，并移除 `style.header` 设置。
 
 ### 页眉/页脚与正文重叠
 
@@ -141,7 +133,7 @@ style:
   theme: technical
   header:
     left: "{title}"
-    right: "{page}"
+    right: "{author}"
   footer:
     center: "第 {page} 页，共 {pages} 页"
 

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"html"
 	"html/template"
 	"io"
 	"log/slog"
@@ -19,27 +18,27 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/katex"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-const (
-	// maxSearchTextLength limits how much text is included per page in the search index.
-	maxSearchTextLength = 50000
-	// searchSnippetExtraRunes is the number of runes after a heading title to include in the search snippet.
-	searchSnippetExtraRunes = 500
-)
+// maxSearchTextLength limits how much text is included per page in the search index.
+const maxSearchTextLength = 50000
 
 // SiteChapter stores rendered chapter data for site output.
 type SiteChapter struct {
-	Title    string
-	ID       string
-	Filename string // Output HTML filename, for example "ch01.html".
-	Content  string // Rendered HTML content.
-	Markdown string // Source markdown after variable expansion.
+	Title string
+	// Number is the generated number shown before the title ("Chapter 3",
+	// "3.2"), empty when the chapter takes none or carries its own.
+	Number      string
+	TitleAnchor string // Original heading ID when the template supplies the title.
+	ID          string
+	Filename    string // Output HTML filename, for example "ch01.html".
+	Content     string // Rendered HTML content.
+	Markdown    string // Source markdown after variable expansion.
 	// SourcePath is the chapter's markdown source path relative to the book
 	// root (e.g. "chapter01/section1.md"), used to build "edit this page"
 	// links. When empty, the path is derived from Filename as a best effort.
@@ -110,6 +109,14 @@ type SiteMeta struct {
 	FooterHTML *string
 	// ShowThemeBadge renders the theme name in the sidebar. Off by default.
 	ShowThemeBadge bool
+	// HeadHTML, SidebarHTML and MenuHTML are the host's own markup, added to
+	// the page's head, above the sidebar's title and to the More menu.
+	HeadHTML    string
+	SidebarHTML string
+	MenuHTML    string
+	// Cover is the book's cover picture, given like Logo. It stands for the
+	// book in site.json and, without a logo, on social cards.
+	Cover string
 }
 
 // SiteGenerator generates the static site.
@@ -121,12 +128,27 @@ type SiteGenerator struct {
 	// static/ directory whose contents are copied into the site root. Empty
 	// disables that copy.
 	BookRoot string
+	// ImageRoot bounds the images chapters may use when it is wider than
+	// BookRoot: the languages of one project can share theirs.
+	ImageRoot string
+	// SharedOutputDir marks the home page when other exports live beside it.
+	SharedOutputDir bool
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
 	ReadingPreview bool
+	// AttachmentIssue makes a download that cannot be published a report
+	// instead of a failed build. The page keeps the link's words as text.
+	AttachmentIssue func(source string, err error)
+	// NativeSidebar is set only by the desktop reader, which has its own navigation.
+	NativeSidebar   bool
+	PreviousPreview string
+	MathCache       katex.SpanCache
 	// ReadingFile renders a single Markdown file within the desktop folder browser.
 	ReadingFile bool
 	// A single-file export publishes referenced downloads without the rest of static/.
 	SkipUnreferencedStatic bool
+	// FullSidebar repeats a long menu on every page instead of loading the
+	// parts away from the page from one shared file.
+	FullSidebar bool
 	// ReaderUILanguage sets the desktop controls' language independently of the book.
 	ReaderUILanguage string
 	readingShare     bool
@@ -282,7 +304,16 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// Deployed pages reference image files; the pipeline hands us data URIs.
 	assets := newAssetExtractor(outputDir)
+	assets.imageRoot = g.ImageRoot
 	assets.readingPreview = g.ReadingPreview
+	assets.attachmentIssue = g.AttachmentIssue
+	if g.ReadingPreview && g.NativeSidebar && g.PreviousPreview != "" {
+		// A canceled or superseded preview may already be gone.
+		if previous, err := os.OpenRoot(g.PreviousPreview); err == nil {
+			defer previous.Close() //nolint:errcheck
+			assets.previous = previous
+		}
+	}
 
 	// A project's static/ directory is copied verbatim into the site root, so
 	// CNAME, .nojekyll and friends survive the build's atomic swap.
@@ -302,7 +333,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// used to fetch KaTeX from a CDN in the reader's browser: offline and
 	// strict-CSP readers got raw LaTeX, everyone else a reflow once it ran.
 	// The stylesheet and the fonts the formulas use ship as site assets.
-	katexStylesheet, err := renderSiteMath(flatPages, outputDir, g.readingShare)
+	katexStylesheet, err := renderSiteMath(flatPages, assets, g.readingShare, g.MathCache)
 	if err != nil {
 		return err
 	}
@@ -310,7 +341,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// The stylesheet and the site script are written once and linked, so a
 	// reader downloads them for the first page and the browser serves the rest
 	// from cache.
-	shared, err := writeSharedSiteAssets(outputDir, g.CSS, g.readingShare)
+	shared, err := writeSharedSiteAssets(assets, g.CSS, g.readingShare)
 	if err != nil {
 		return err
 	}
@@ -332,8 +363,12 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		extracted[i] = pageContent
 	}
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
-	backlinks := buildReaderBacklinks(flatPages, bodyLinks)
+	linkTitles := pageLinkTitles(g.Chapters)
 	headTitles := pageHeadTitles(g.Chapters)
+	contentsScript, err := g.writeContents(assets)
+	if err != nil {
+		return err
+	}
 	// Pages are independent once their content is extracted, so they are
 	// rendered and written in parallel: a 300-chapter book spent most of a
 	// rebuild here, one page at a time, and the desktop app rebuilds the book
@@ -342,14 +377,18 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		page := flatPages[i]
 		pageContent := extracted[i]
 		extracted[i] = stripKaTeX(pageContent)
+		// The home page below always supplies the final index.html.
+		if page.Filename == "index.html" {
+			return nil
+		}
 		var prevLink, nextLink, prevTitle, nextTitle string
 		if i > 0 {
 			prevLink = flatPages[i-1].Filename
-			prevTitle = flatPages[i-1].Title
+			prevTitle = pageTurnTitle(flatPages[i-1], linkTitles)
 		}
 		if i < len(flatPages)-1 {
 			nextLink = flatPages[i+1].Filename
-			nextTitle = flatPages[i+1].Title
+			nextTitle = pageTurnTitle(flatPages[i+1], linkTitles)
 		}
 
 		sitemapLink := ""
@@ -363,8 +402,8 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if i == 0 {
 			canonical = g.canonicalURL("")
 		}
-		sidebarHTML := g.buildSidebar(g.Chapters, page.Filename)
-		startsWithTitle := contentStartsWithTitle(pageContent, page.Title)
+		sidebarHTML := g.pageSidebar(page.Filename, contentsScript != "")
+		startsWithTitle := page.TitleAnchor == "" && contentStartsWithTitle(pageContent, page.Title)
 		if g.ReadingPreview {
 			pageContent = withReaderProperties(pageContent, readerPropertiesHTML(page.Markdown, ui.Properties), startsWithTitle)
 		}
@@ -380,11 +419,12 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        page.Title,
+			PageNumber:       page.Number,
+			TitleAnchor:      page.TitleAnchor,
 			ReaderSource:     readerSourcePath(page.SourcePath),
 			Description:      extractDescription(extracted[i]),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
-			Backlinks:        backlinks.render(page.Filename, page.Filename, uiLanguage),
 			SidebarHTML:      sidebarHTML,
 			HomeLink:         relativeSiteHref(page.Filename, "index.html"),
 			SitemapLink:      sitemapLink,
@@ -403,6 +443,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			CurrentPage:      i + 1,
 			ShowTitle:        !startsWithTitle,
 		}
+		data.ContentsLink = relativeSiteHref(page.Filename, contentsScript)
 		g.applyBranding(&data, branding, page.Filename)
 
 		var buf strings.Builder
@@ -414,7 +455,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if err := utils.EnsureDir(filepath.Dir(outPath)); err != nil {
 			return fmt.Errorf("failed to create page directory for %s: %w", page.Filename, err)
 		}
-		if err := os.WriteFile(outPath, []byte(buf.String()), 0o644); err != nil {
+		if err := assets.writeFile(outPath, []byte(buf.String())); err != nil {
 			return fmt.Errorf("failed to write %s: %w", page.Filename, err)
 		}
 		return nil
@@ -443,9 +484,9 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		var nextLink, nextTitle string
 		if len(flatPages) > 1 {
 			nextLink = flatPages[1].Filename
-			nextTitle = flatPages[1].Title
+			nextTitle = pageTurnTitle(flatPages[1], linkTitles)
 		}
-		firstStartsWithTitle := contentStartsWithTitle(firstContent, firstPage.Title)
+		firstStartsWithTitle := firstPage.TitleAnchor == "" && contentStartsWithTitle(firstContent, firstPage.Title)
 		firstDescription := firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent)))
 		if g.ReadingPreview {
 			firstContent = withReaderProperties(firstContent, readerPropertiesHTML(firstPage.Markdown, ui.Properties), firstStartsWithTitle)
@@ -455,6 +496,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			idxSitemapLink = "sitemap.xml"
 		}
 		idxData := pageData{
+			SharedOutputDir:  g.SharedOutputDir,
 			SiteTitle:        g.Meta.Title,
 			BookVersion:      g.Meta.Version,
 			SiteSubtitle:     g.Meta.Subtitle,
@@ -466,12 +508,13 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			ThemeName:        g.Meta.Theme,
 			ThemeDescription: g.Meta.ThemeDescription,
 			PageTitle:        firstPage.Title,
+			PageNumber:       firstPage.Number,
+			TitleAnchor:      firstPage.TitleAnchor,
 			ReaderSource:     readerSourcePath(firstPage.SourcePath),
 			Description:      firstDescription,
 			Breadcrumbs:      nil,
 			Content:          firstContent,
-			Backlinks:        backlinks.render(firstPage.Filename, "index.html", uiLanguage),
-			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
+			SidebarHTML:      g.pageSidebar("index.html", contentsScript != ""),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
 			NextLink:         relativeSiteHref("index.html", nextLink),
@@ -490,6 +533,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			CurrentPage:  1,
 			ShowTitle:    !firstStartsWithTitle,
 		}
+		idxData.ContentsLink = contentsScript
 		g.applyBranding(&idxData, branding, "index.html")
 		var buf strings.Builder
 		if err := tmpl.Execute(&buf, idxData); err != nil {
@@ -501,7 +545,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			template.HTMLEscapeString(g.Meta.Title) +
 			`</title></head><body><p>No chapters available.</p></body></html>`
 	}
-	if err := os.WriteFile(filepath.Join(outputDir, "index.html"), []byte(indexHTML), 0o644); err != nil {
+	if err := assets.writeFile(filepath.Join(outputDir, "index.html"), []byte(indexHTML)); err != nil {
 		return fmt.Errorf("failed to write index.html: %w", err)
 	}
 	// Generate sitemap.xml for search engine indexing.  The sitemap protocol
@@ -525,7 +569,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 				template.HTMLEscapeString(g.canonicalURL(page.Filename)), g.sitemapLastMod(page))
 		}
 		sm.WriteString("</urlset>\n")
-		if err := os.WriteFile(filepath.Join(outputDir, "sitemap.xml"), []byte(sm.String()), 0o644); err != nil {
+		if err := assets.writeFile(filepath.Join(outputDir, "sitemap.xml"), []byte(sm.String())); err != nil {
 			return fmt.Errorf("failed to write sitemap.xml: %w", err)
 		}
 	} else if len(flatPages) > 0 {
@@ -535,11 +579,16 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	// Generate a 404 fallback page (served automatically by GitHub Pages,
 	// Netlify, and similar hosts for unknown URLs).
 	if !g.readingShare {
-		if err := g.generate404(outputDir); err != nil {
+		if err := g.generate404(assets); err != nil {
 			return err
 		}
-		if err := g.writeHostingFiles(outputDir, hasSitemap && len(flatPages) > 0); err != nil {
+		if err := g.writeHostingFiles(assets, hasSitemap && len(flatPages) > 0); err != nil {
 			return err
+		}
+		if !g.ReadingPreview {
+			if err := g.writeSiteInfo(assets, flatPages, branding); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -553,7 +602,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if err != nil {
 			return fmt.Errorf("failed to marshal reader contents: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(outputDir, "reader-contents.json"), contents, 0o644); err != nil {
+		if err := assets.writeFile(filepath.Join(outputDir, "reader-contents.json"), contents); err != nil {
 			return fmt.Errorf("failed to write reader-contents.json: %w", err)
 		}
 	}
@@ -598,14 +647,14 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			return fmt.Errorf("failed to marshal search index: %w", err)
 		}
 		index := bytes.TrimSuffix(indexJSON.Bytes(), []byte("\n"))
-		if err := os.WriteFile(filepath.Join(outputDir, "search-index.json"), index, 0o644); err != nil {
+		if err := assets.writeFile(filepath.Join(outputDir, "search-index.json"), index); err != nil {
 			return fmt.Errorf("failed to write search-index.json: %w", err)
 		}
 		// Browsers can load a local classic script but block fetch() from file URLs.
 		// The desktop reading preview uses the JSON through its native bridge.
 		if !g.readingShare && !g.ReadingPreview {
 			script := bytes.Join([][]byte{[]byte("window.__mdpressOfflineSearchIndex = "), index, []byte(";\n")}, nil)
-			if err := os.WriteFile(filepath.Join(outputDir, "search-index.js"), script, 0o644); err != nil {
+			if err := assets.writeFile(filepath.Join(outputDir, "search-index.js"), script); err != nil {
 				return fmt.Errorf("failed to write search-index.js: %w", err)
 			}
 		}
@@ -644,11 +693,12 @@ type breadcrumb struct {
 // pageData contains all the information needed to render a single page of the site,
 // including site metadata, page content, navigation elements, and styling.
 type pageData struct {
+	SharedOutputDir  bool
 	ReadingShare     bool
 	ReadingPreview   bool
+	NativeSidebar    bool
 	ReadingFile      bool
 	ReaderSource     string
-	Backlinks        string
 	BookVersion      string
 	SiteTitle        string
 	SiteSubtitle     string
@@ -658,6 +708,8 @@ type pageData struct {
 	ThemeName        string
 	ThemeDescription string
 	PageTitle        string
+	PageNumber       string
+	TitleAnchor      string
 	Description      string // First ~160 chars of plain text for meta description.
 	Breadcrumbs      []breadcrumb
 	Content          string
@@ -706,6 +758,15 @@ type pageData struct {
 	FooterHTML        string
 	ShowDefaultFooter bool
 	ShowThemeBadge    bool
+	// The host's own markup, emitted as raw HTML.
+	HeadHTML         string
+	SidebarExtraHTML string
+	MenuHTML         string
+	// StructuredData is the page's JSON-LD script elements.
+	StructuredData string
+	// ContentsLink is the script holding the whole menu, when SidebarHTML
+	// leaves parts of it out.
+	ContentsLink string
 
 	// UILanguage is set when the interface uses a different language from the book.
 	UILanguage string
@@ -723,7 +784,7 @@ func readerSourcePath(source string) string {
 //
 // A page record carries the page's text (t, f, x, p). A heading record only
 // points into its page's record: i is that record's index, h the heading's
-// fragment, and o/e the UTF-16 offsets of its snippet in the page text (the
+// fragment, and o/e the UTF-16 offsets of its section in the page text (the
 // unit JavaScript strings are indexed in). The browser rebuilds f, p and x
 // from them when the index loads. Heading records used to repeat up to 500
 // characters of page text each, which made them 62% of the file.
@@ -748,15 +809,21 @@ type searchEntry struct {
 }
 
 func appendSearchEntries(entries []searchEntry, page SiteChapter, body, path string, links []readerBodyLink) []searchEntry {
-	plainText := utils.ReplaceHTMLTags(utils.StripNonTextElements(body), " ")
-	plainText = html.UnescapeString(plainText)
-	plainText = strings.Join(strings.Fields(plainText), " ")
-	if utf8.RuneCountInString(plainText) > maxSearchTextLength {
-		plainText = string([]rune(plainText)[:maxSearchTextLength])
-	}
-	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Text: plainText, Path: path, Links: links,
+	pageIndex := len(entries)
+	entries = append(entries, searchEntry{Title: page.Title, Filename: page.Filename, Path: path, Links: links,
 		GlossaryTerm: page.Glossary})
-	return append(entries, searchEntriesForHeadings(page, plainText, len(entries)-1)...)
+	var walk func([]SiteNavHeading)
+	walk = func(items []SiteNavHeading) {
+		for _, item := range items {
+			if item.ID != "" {
+				entries = append(entries, searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID, GlossaryTerm: item.GlossaryTerm})
+			}
+			walk(item.Children)
+		}
+	}
+	walk(page.Headings)
+	entries[pageIndex].Text = searchText(body, entries[pageIndex+1:])
+	return entries
 }
 
 // Filter rendered fenced and indented examples while retaining inline code
@@ -860,63 +927,6 @@ func uniquePageFiles(pages []SiteChapter) bool {
 	return true
 }
 
-// searchEntriesForHeadings returns one compact record per heading of page,
-// whose own record sits at pageIndex in the index and carries plainText.
-//
-// Headings are located in document order, each search starting where the
-// previous heading was found, so a heading whose title also appears earlier
-// in the prose (an introduction that names every section, say) gets the
-// snippet under the heading rather than the mention above it.
-func searchEntriesForHeadings(page SiteChapter, plainText string, pageIndex int) []searchEntry {
-	entries := make([]searchEntry, 0)
-	cursor := 0 // byte offset in plainText
-	var walk func([]SiteNavHeading)
-	walk = func(items []SiteNavHeading) {
-		for _, item := range items {
-			if item.ID != "" {
-				entry := searchEntry{Title: item.Title, Page: &pageIndex, Fragment: item.ID, GlossaryTerm: item.GlossaryTerm}
-				idx := -1
-				if item.Title != "" {
-					if rel := strings.Index(plainText[cursor:], item.Title); rel >= 0 {
-						idx = cursor + rel
-					} else {
-						idx = strings.Index(plainText, item.Title)
-					}
-				}
-				if idx >= 0 {
-					// Include only a short snippet after the heading.
-					end := idx + len(item.Title)
-					for n := 0; n < searchSnippetExtraRunes && end < len(plainText); n++ {
-						_, size := utf8.DecodeRuneInString(plainText[end:])
-						end += size
-					}
-					entry.Start = utf16Len(plainText[:idx])
-					entry.End = entry.Start + utf16Len(plainText[idx:end])
-					cursor = idx + len(item.Title)
-				}
-				entries = append(entries, entry)
-			}
-			walk(item.Children)
-		}
-	}
-	walk(page.Headings)
-	return entries
-}
-
-// utf16Len is the length of s in UTF-16 code units, the unit JavaScript's
-// String.prototype.slice counts in.
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
-}
-
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {
@@ -960,6 +970,7 @@ func relativeSiteHref(fromFile, target string) string {
 type siteBranding struct {
 	favicon string
 	logo    string
+	cover   string
 }
 
 // resolveBranding copies the configured favicon and logo into the site's asset
@@ -968,6 +979,7 @@ func (g *SiteGenerator) resolveBranding(assets *assetExtractor) siteBranding {
 	return siteBranding{
 		favicon: assets.BrandingAsset(g.BookRoot, g.Meta.Favicon, "favicon"),
 		logo:    assets.BrandingAsset(g.BookRoot, g.Meta.Logo, "logo"),
+		cover:   g.coverAsset(assets),
 	}
 }
 
@@ -975,10 +987,17 @@ func (g *SiteGenerator) resolveBranding(assets *assetExtractor) siteBranding {
 func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename string) {
 	d.ReadingShare = g.readingShare
 	d.ReadingPreview = g.ReadingPreview
+	d.NativeSidebar = g.ReadingPreview && g.NativeSidebar
 	d.ReadingFile = g.ReadingFile
 	d.FaviconHref = brandingHref(b.favicon, pageFilename)
 	d.LogoHref = brandingHref(b.logo, pageFilename)
-	d.OGImageURL = g.ogImageURL(b.logo)
+	d.OGImageURL = g.ogImageURL(firstNonEmpty(b.logo, b.cover))
+	if !g.readingShare && !g.ReadingPreview {
+		d.HeadHTML = strings.TrimSpace(g.Meta.HeadHTML)
+		d.SidebarExtraHTML = strings.TrimSpace(g.Meta.SidebarHTML)
+		d.MenuHTML = strings.TrimSpace(g.Meta.MenuHTML)
+		d.StructuredData = g.structuredData(*d)
+	}
 	d.Copyright = strings.TrimSpace(g.Meta.Copyright)
 	d.ShowThemeBadge = g.Meta.ShowThemeBadge
 	if g.Meta.FooterHTML == nil {
@@ -1057,6 +1076,14 @@ func (g *SiteGenerator) editPageLink(ch SiteChapter) string {
 // follows it. A top-level duplicate has no parent to tell it apart and keeps
 // its title.
 func pageHeadTitles(chapters []SiteChapter) map[string]string {
+	return distinctTitles(chapters, func(ch, parent SiteChapter) string {
+		return strings.TrimSpace(ch.Title) + " - " + strings.TrimSpace(parent.Title)
+	})
+}
+
+// distinctTitles returns each page's own title by output file name, or what
+// qualify makes of it and its parent when another page has the same title.
+func distinctTitles(chapters []SiteChapter, qualify func(ch, parent SiteChapter) string) map[string]string {
 	count := map[string]int{}
 	var countTitles func([]SiteChapter)
 	countTitles = func(chs []SiteChapter) {
@@ -1068,22 +1095,63 @@ func pageHeadTitles(chapters []SiteChapter) map[string]string {
 	countTitles(chapters)
 
 	titles := map[string]string{}
-	var walk func([]SiteChapter, string)
-	walk = func(chs []SiteChapter, parent string) {
+	var walk func([]SiteChapter, SiteChapter)
+	walk = func(chs []SiteChapter, parent SiteChapter) {
+		parentTitle := strings.TrimSpace(parent.Title)
 		for _, ch := range chs {
 			title := strings.TrimSpace(ch.Title)
 			if _, seen := titles[ch.Filename]; !seen {
-				if title != "" && count[title] > 1 && parent != "" && parent != title {
-					titles[ch.Filename] = title + " - " + parent
+				if title != "" && count[title] > 1 && parentTitle != "" && parentTitle != title {
+					titles[ch.Filename] = qualify(ch, parent)
 				} else {
 					titles[ch.Filename] = title
 				}
 			}
-			walk(ch.Children, title)
+			walk(ch.Children, ch)
 		}
 	}
-	walk(chapters, "")
+	walk(chapters, SiteChapter{})
 	return titles
+}
+
+// chapterMark matches the number an author wrote at the start of a chapter
+// title, as in "第八章：多智能体协作" or "Chapter 8: Agents".
+var chapterMark = regexp.MustCompile(`^(第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*[章部篇编回讲课]|(?i:chapter|part|appendix)\s+[0-9A-Za-z]+)(?:[\s:：.、—-]|$)`)
+
+// pageLinkTitles returns, by output file name, the title a link to the page
+// shows away from the sidebar. There, every chapter's "Summary" reads the same,
+// so a repeated title follows its chapter: "Chapter 8 · Summary". The chapter's
+// number is enough when it has one, and keeps the link short.
+func pageLinkTitles(chapters []SiteChapter) map[string]string {
+	return distinctTitles(chapters, func(ch, parent SiteChapter) string {
+		if ch.Number != "" {
+			return strings.TrimSpace(ch.Title) // The number already tells it apart.
+		}
+		name := parent.Number
+		if name == "" {
+			name = strings.TrimSpace(parent.Title)
+			if mark := chapterMark.FindStringSubmatch(name); mark != nil {
+				name = mark[1]
+			}
+		}
+		return name + " · " + strings.TrimSpace(ch.Title)
+	})
+}
+
+// pageTurnTitle is the title shown on a previous or next link.
+func pageTurnTitle(page SiteChapter, linkTitles map[string]string) string {
+	if page.Number == "" && linkTitles[page.Filename] != "" {
+		return linkTitles[page.Filename]
+	}
+	return numberedTitle(page)
+}
+
+// numberedTitle returns a chapter's title with its generated number in front.
+func numberedTitle(ch SiteChapter) string {
+	if ch.Number == "" {
+		return ch.Title
+	}
+	return ch.Number + " " + ch.Title
 }
 
 // siteHeadTitle builds the text used for both <title> and og:title.  A page
@@ -1210,7 +1278,7 @@ func themeRootVars(css string) string {
 // redirecting, so a relative home link would resolve against the path that did
 // not exist; the link is absolute, from output.site_url when configured and
 // root-absolute otherwise.
-func (g *SiteGenerator) generate404(outputDir string) error {
+func (g *SiteGenerator) generate404(assets *assetExtractor) error {
 	homeLink := "/"
 	if url := strings.TrimSpace(g.Meta.SiteURL); url != "" {
 		homeLink = strings.TrimRight(url, "/") + "/"
@@ -1242,7 +1310,7 @@ func (g *SiteGenerator) generate404(outputDir string) error {
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return fmt.Errorf("failed to render 404.html: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outputDir, "404.html"), []byte(buf.String()), 0o644); err != nil {
+	if err := assets.writeFile(filepath.Join(assets.outputDir, "404.html"), []byte(buf.String())); err != nil {
 		return fmt.Errorf("failed to write 404.html: %w", err)
 	}
 	return nil
@@ -1254,8 +1322,8 @@ func (g *SiteGenerator) generate404(outputDir string) error {
 // underscore; without robots.txt, crawlers never learn where the sitemap is.
 // A file shipped in the project's static/ directory always wins, so these
 // remain overridable.
-func (g *SiteGenerator) writeHostingFiles(outputDir string, hasSitemap bool) error {
-	if err := writeSiteFileIfAbsent(filepath.Join(outputDir, ".nojekyll"), nil); err != nil {
+func (g *SiteGenerator) writeHostingFiles(assets *assetExtractor, hasSitemap bool) error {
+	if err := assets.writeSiteFileIfAbsent(filepath.Join(assets.outputDir, ".nojekyll"), nil); err != nil {
 		return err
 	}
 	robots := "User-agent: *\nAllow: /\n"
@@ -1263,16 +1331,16 @@ func (g *SiteGenerator) writeHostingFiles(outputDir string, hasSitemap bool) err
 		base := strings.TrimRight(strings.TrimSpace(g.Meta.SiteURL), "/")
 		robots += "\nSitemap: " + base + "/sitemap.xml\n"
 	}
-	return writeSiteFileIfAbsent(filepath.Join(outputDir, "robots.txt"), []byte(robots))
+	return assets.writeSiteFileIfAbsent(filepath.Join(assets.outputDir, "robots.txt"), []byte(robots))
 }
 
 // writeSiteFileIfAbsent writes content unless the path already exists, which
 // happens when the project's static/ directory supplied its own copy.
-func writeSiteFileIfAbsent(path string, content []byte) error {
+func (assets *assetExtractor) writeSiteFileIfAbsent(path string, content []byte) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
-	if err := os.WriteFile(path, content, 0o644); err != nil { //nolint:gosec // G306: published site files must be world-readable
+	if err := assets.writeFile(path, content); err != nil { //nolint:gosec // G306: published site files must be world-readable
 		return fmt.Errorf("failed to write %s: %w", filepath.Base(path), err)
 	}
 	return nil

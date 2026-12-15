@@ -25,3 +25,23 @@ func TestEpubChaptersShareTheBaseStylesheet(t *testing.T) {
 		t.Error("custom CSS must come after the base rules so it still wins")
 	}
 }
+
+func TestEpubReadingFlow(t *testing.T) {
+	gen := NewEpubGenerator(EpubMeta{Title: "Style"})
+	gen.SetCSS(".chroma .line { display: block; }")
+	css := gen.stylesheet()
+	for _, rule := range []string{
+		"page-break-after: avoid", "orphans:", "overflow-wrap: anywhere",
+		"white-space: break-spaces", "vertical-align: top", "pre code { color: inherit",
+		".chroma .line { display: inline; }", "audio { max-width: 100%",
+		"tr:has(> :last-child:nth-child(-n+3)) > * { min-width: min(5ch, 20vw)",
+	} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("reading systems need %q even without a theme", rule)
+		}
+	}
+	flow := strings.Index(css, ".chroma .line { display: inline; }")
+	if flow < strings.LastIndex(css, ".chroma .line { display: flex; }") || flow > strings.Index(css, ".chroma .line { display: block; }") {
+		t.Error("apply reading flow after syntax highlighting and before author CSS")
+	}
+}

@@ -1275,6 +1275,7 @@ struct ReaderSettings: View {
             Section(words("Reading", "阅读")) {
                 shortcut(words("Find in Book", "搜索全书"), keys: "⌘F")
                 shortcut(words("Back / Forward", "后退 / 前进"), keys: "⌘[  ⌘]")
+                shortcut(words("Previous / Next Chapter", "上一章 / 下一章"), keys: "⌥⌘←  ⌥⌘→")
                 shortcut(words("Previous / Next Tab", "上一个 / 下一个标签"), keys: "⇧⌘[  ⇧⌘]")
                 shortcut(words("Add Bookmark", "添加书签"), keys: "⌘D")
                 shortcut(words("Show or Hide Book Assistant", "显示或隐藏读书助手"), keys: "⌘J")

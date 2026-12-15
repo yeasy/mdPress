@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/internal/toc"
 )
@@ -1273,6 +1274,58 @@ func TestChapterPipelineTOCHeadingsMatchTheRenderedPages(t *testing.T) {
 	}
 	if idByTitle["Getting Started"] == idByTitle["Going Further"] {
 		t.Errorf("both chapters share the TOC anchor #%s", idByTitle["Getting Started"])
+	}
+}
+
+func TestSingleDocumentLinksToRepeatedSourceTitles(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "one.md"), "# 概述\n\n[Forward](two.md#概述) [Details](two.md#summary) First[^1].\n\n## Summary\n\n[^1]: First note.\n")
+	writeTestFile(t, filepath.Join(dir, "two.md"), "# 概述\n\n[Local](#概述) [Section](#summary) Second[^1].\n\n## Summary\n\n[^1]: Second note.\n")
+	writeTestFile(t, filepath.Join(dir, "three.md"), "## 概述\n\n[Back](two.md#概述) [Kept](#概述)\n")
+	cfg := config.DefaultConfig()
+	cfg.SetBaseDir(dir)
+	cfg.Chapters = []config.ChapterDef{
+		{Title: "First", File: "one.md"},
+		{Title: "Second", File: "two.md"},
+		{Title: "Third", File: "three.md"},
+	}
+	thm, err := theme.NewThemeManager().Get("technical")
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := newChapterPipeline(cfg, thm, nil, discardLogger(), nil).Process(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"概述", "概述", ""} {
+		if got := book.Chapters[i].TitleAnchor; got != want {
+			t.Errorf("chapter %d title anchor = %q, want %q", i+1, got, want)
+		}
+	}
+	parts := &renderer.RenderParts{ChaptersHTML: rewriteChapterLinks(book.Chapters, book.ChapterFiles)}
+	standalone, err := renderer.NewStandaloneHTMLRenderer(cfg, thm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdf, err := renderer.NewHTMLRenderer(cfg, thm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for format, render := range map[string]func(*renderer.RenderParts) (string, error){"HTML": standalone.Render, "PDF": pdf.Render} {
+		doc, err := render(parts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			`href="#概述-2">Forward`, `href="#概述-2">Local`, `href="#概述-2">Back`,
+			`href="#概述-2--summary">Details`, `href="#概述-2--summary">Section`,
+			`href="#概述-3--概述">Kept`, `id="概述-3--概述"`,
+			`href="#概述-2--fn:1"`, `href="#概述-2--fnref:1"`,
+		} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s missing %s", format, want)
+			}
+		}
 	}
 }
 

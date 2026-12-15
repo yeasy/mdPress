@@ -31,6 +31,8 @@ type UI struct {
 	SystemDefault string
 	Copy          string // code copy button
 	Copied        string
+	Print         string // prints the page
+	PrintFailed   string
 	NotFoundTitle string // 404 page
 	NotFoundHome  string
 
@@ -40,12 +42,15 @@ type UI struct {
 	PageNavigation string
 	ToggleSection  string
 	ThemeSwitcher  string
+	MoreTools      string // the toolbar's menu of less used tools
+	Language       string // names the menu that switches a book's language
 
 	// Site: search.
 	SearchPlaceholder string
 	SearchKbd         string // keyboard shortcut hint
 	NoResultsFor      string // followed by the quoted query
 	SearchUnavailable string
+	SearchPending     string // only chapter titles were searched so far
 	RecentPages       string
 	RecentEmpty       string
 	SearchNavigate    string // keyboard legend
@@ -55,6 +60,11 @@ type UI struct {
 	SearchMatchPath   string
 	SearchMatchText   string
 	SearchMatched     string // "%s" is the query
+	Shortcuts         string // title of the keyboard shortcut list
+	KeyScroll         string // rows of that list, for the reading keys
+	KeyHalfPage       string
+	KeyTopBottom      string
+	KeyMatches        string
 
 	// Single-file HTML.
 	ToggleTOC               string
@@ -84,6 +94,11 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "On this page",
 		Properties:              "Properties",
 		Search:                  "Search",
+		Shortcuts:               "Keyboard shortcuts",
+		KeyScroll:               "Scroll",
+		KeyHalfPage:             "Half a page",
+		KeyTopBottom:            "Top and bottom",
+		KeyMatches:              "Next and previous match",
 		SearchResultsOne:        "1 result",
 		SearchResults:           "%d results",
 		MermaidFailed:           "Diagram not rendered: the Mermaid library could not be loaded (offline, or the CDN is blocked). Its source is shown below.",
@@ -98,6 +113,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "System default",
 		Copy:                    "Copy",
 		Copied:                  "Copied!",
+		Print:                   "Print this page",
+		PrintFailed:             "Some images could not be loaded. Try printing again.",
+		SearchPending:           "Searching the full text…",
 		NotFoundTitle:           "Page not found",
 		NotFoundHome:            "Back to home",
 		NavToggle:               "Toggle navigation menu",
@@ -105,6 +123,8 @@ var uiStrings = map[string]UI{
 		PageNavigation:          "Page navigation",
 		ToggleSection:           "Expand or collapse this section",
 		ThemeSwitcher:           "Theme",
+		MoreTools:               "More",
+		Language:                "Language",
 		SearchPlaceholder:       "Type to search…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "No results for",
@@ -142,11 +162,16 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "本页目录",
 		Properties:              "属性",
 		Search:                  "搜索",
+		Shortcuts:               "键盘快捷键",
+		KeyScroll:               "滚动",
+		KeyHalfPage:             "翻半屏",
+		KeyTopBottom:            "页首与页尾",
+		KeyMatches:              "下一处、上一处匹配",
 		SearchResultsOne:        "1 个结果",
 		SearchResults:           "%d 个结果",
 		MermaidFailed:           "图表未渲染：无法加载 Mermaid 库（可能处于离线状态或该 CDN 被拦截），以下为图表源码。",
-		Previous:                "上一章",
-		Next:                    "下一章",
+		Previous:                "上一页",
+		Next:                    "下一页",
 		EditPage:                "编辑此页",
 		PageOf:                  "第 %d 页，共 %d 页",
 		BuiltWith:               "使用 %s 构建",
@@ -156,6 +181,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "跟随系统",
 		Copy:                    "复制",
 		Copied:                  "已复制！",
+		Print:                   "打印本页",
+		PrintFailed:             "有图片加载失败，请重试打印。",
+		SearchPending:           "正在搜索全文…",
 		NotFoundTitle:           "页面未找到",
 		NotFoundHome:            "返回首页",
 		NavToggle:               "切换导航菜单",
@@ -163,6 +191,8 @@ var uiStrings = map[string]UI{
 		PageNavigation:          "翻页导航",
 		ToggleSection:           "展开或折叠此章节",
 		ThemeSwitcher:           "主题切换",
+		MoreTools:               "更多",
+		Language:                "语言",
 		SearchPlaceholder:       "输入关键词搜索…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "未找到相关结果：",
@@ -200,6 +230,11 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "このページの目次",
 		Properties:              "プロパティ",
 		Search:                  "検索",
+		Shortcuts:               "キーボードショートカット",
+		KeyScroll:               "スクロール",
+		KeyHalfPage:             "半ページ移動",
+		KeyTopBottom:            "先頭と末尾",
+		KeyMatches:              "次の一致、前の一致",
 		SearchResultsOne:        "1 件の結果",
 		SearchResults:           "%d 件の結果",
 		MermaidFailed:           "図は描画されていません：Mermaid ライブラリを読み込めませんでした（オフラインまたは CDN がブロックされています）。以下はソースです。",
@@ -214,6 +249,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "システムデフォルト",
 		Copy:                    "コピー",
 		Copied:                  "コピー済み！",
+		Print:                   "このページを印刷",
+		PrintFailed:             "読み込めない画像があります。もう一度印刷してください。",
+		SearchPending:           "全文を検索中…",
 		NotFoundTitle:           "ページが見つかりません",
 		NotFoundHome:            "ホームに戻る",
 		NavToggle:               "ナビゲーションメニューを切り替え",
@@ -221,6 +259,8 @@ var uiStrings = map[string]UI{
 		PageNavigation:          "ページナビゲーション",
 		ToggleSection:           "このセクションを展開/折りたたむ",
 		ThemeSwitcher:           "テーマ切り替え",
+		MoreTools:               "その他",
+		Language:                "言語",
 		SearchPlaceholder:       "検索…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "結果なし：",
@@ -258,6 +298,11 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "이 페이지 목차",
 		Properties:              "속성",
 		Search:                  "검색",
+		Shortcuts:               "키보드 단축키",
+		KeyScroll:               "스크롤",
+		KeyHalfPage:             "반 페이지 이동",
+		KeyTopBottom:            "맨 위와 맨 아래",
+		KeyMatches:              "다음 일치, 이전 일치",
 		SearchResultsOne:        "결과 1개",
 		SearchResults:           "결과 %d개",
 		MermaidFailed:           "다이어그램이 렌더링되지 않았습니다. Mermaid 라이브러리를 불러올 수 없습니다(오프라인이거나 CDN이 차단됨). 아래는 소스입니다.",
@@ -272,6 +317,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "시스템 기본값",
 		Copy:                    "복사",
 		Copied:                  "복사됨!",
+		Print:                   "이 페이지 인쇄",
+		PrintFailed:             "불러오지 못한 이미지가 있습니다. 다시 인쇄해 주세요.",
+		SearchPending:           "전체 본문 검색 중…",
 		NotFoundTitle:           "페이지를 찾을 수 없습니다",
 		NotFoundHome:            "홈으로 돌아가기",
 		NavToggle:               "탐색 메뉴 전환",
@@ -279,6 +327,8 @@ var uiStrings = map[string]UI{
 		PageNavigation:          "페이지 탐색",
 		ToggleSection:           "이 섹션 펼치기/접기",
 		ThemeSwitcher:           "테마 전환",
+		MoreTools:               "더 보기",
+		Language:                "언어",
 		SearchPlaceholder:       "검색어 입력…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "검색 결과 없음:",
@@ -316,6 +366,11 @@ var uiStrings = map[string]UI{
 		OnThisPage:              "Sur cette page",
 		Properties:              "Propriétés",
 		Search:                  "Rechercher",
+		Shortcuts:               "Raccourcis clavier",
+		KeyScroll:               "Défiler",
+		KeyHalfPage:             "Demi-page",
+		KeyTopBottom:            "Début et fin",
+		KeyMatches:              "Occurrence suivante, précédente",
 		SearchResultsOne:        "1 résultat",
 		SearchResults:           "%d résultats",
 		MermaidFailed:           "Diagramme non rendu : la bibliothèque Mermaid n'a pas pu être chargée (hors ligne, ou CDN bloqué). Sa source est affichée ci-dessous.",
@@ -330,6 +385,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "Réglage système",
 		Copy:                    "Copier",
 		Copied:                  "Copié !",
+		Print:                   "Imprimer cette page",
+		PrintFailed:             "Certaines images n’ont pas pu être chargées. Réessayez l’impression.",
+		SearchPending:           "Recherche dans tout le texte…",
 		NotFoundTitle:           "Page introuvable",
 		NotFoundHome:            "Retour à l'accueil",
 		NavToggle:               "Basculer le menu de navigation",
@@ -337,6 +395,8 @@ var uiStrings = map[string]UI{
 		PageNavigation:          "Navigation entre pages",
 		ToggleSection:           "Développer ou réduire cette section",
 		ThemeSwitcher:           "Choix du thème",
+		MoreTools:               "Plus",
+		Language:                "Langue",
 		SearchPlaceholder:       "Rechercher…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "Aucun résultat pour",

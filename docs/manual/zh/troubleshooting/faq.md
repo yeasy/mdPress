@@ -79,7 +79,9 @@ style:
 
 ## 怎么添加封面、页眉和页脚？
 
-把 `book.cover.image` 设为封面图片相对于 `book.yaml` 的路径，例如 `assets/cover.png`，并确保 `output.cover` 已开启。要调整打印版的页眉和页脚，设置 `style.header` 和 `style.footer`。其中可以用 `{title}` 插入书名，用 `{page}` 插入当前页码。[配置参考](../reference/configuration.md) · [页眉与页脚](../themes/headers-footers.md)
+如果首章是 `README.md`，可在其中写入 `![图书封面](assets/cover.png)`。使用 Chromium 生成 PDF 时，这张图会移到封面页，正文中不再重复。也可在 `book.yaml` 中将 `book.cover.image` 设为图片的相对路径，例如 `assets/cover.png`。请保持 `output.cover` 开启。
+
+如需更改默认页眉或页脚，可分别设置 `style.header` 和 `style.footer`。[配置参考](../reference/configuration.md) · [页眉与页脚](../themes/headers-footers.md)
 
 ## 可以使用插件吗？
 

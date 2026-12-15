@@ -104,6 +104,8 @@ type EngineFactory func(ctx context.Context) (Engine, error)
 
 // Options configures a Renderer.
 type Options struct {
+	// Print, when set, records alternate layouts for the PDF only.
+	Print *PrintLayout
 	// CacheDir is where rendered diagrams are kept between builds. Empty
 	// disables the disk cache.
 	CacheDir string
@@ -254,7 +256,8 @@ func (r *Renderer) RenderHTML(ctx context.Context, htmlContent, scope string) (H
 		b.WriteString(htmlContent[last:m[0]])
 		last = m[1]
 		source := strings.TrimSpace(html.UnescapeString(htmlContent[m[2]:m[3]]))
-		svg, err := r.RenderSVG(ctx, source, DiagramID(scope, i))
+		id := DiagramID(scope, i)
+		svg, err := r.RenderSVG(ctx, source, id)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return HTMLResult{HTML: htmlContent}, ctxErr
@@ -266,6 +269,12 @@ func (r *Renderer) RenderHTML(ctx context.Context, htmlContent, scope string) (H
 			}
 			res.Failures = append(res.Failures, fmt.Errorf("diagram %d%s: %w", i+1, diagramKind(source), err))
 			continue
+		}
+		if r.opts.Print != nil {
+			r.opts.Print.consider(ctx, r, id, source, svg)
+			if err := ctx.Err(); err != nil {
+				return HTMLResult{HTML: htmlContent}, err
+			}
 		}
 		b.WriteString(Wrap(svg))
 		res.Rendered++

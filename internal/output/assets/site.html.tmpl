@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{.Language}}">
+<html lang="{{.Language}}"{{if .SharedOutputDir}} data-mdpress-shared{{end}}>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,7 +8,7 @@
 <meta name="generator" content="mdPress">
 <meta property="og:title" content="{{.HeadTitle}}">
 <meta property="og:description" content="{{.Description}}">
-<meta property="og:type" content="article">
+<meta property="og:type" content="{{if .NavFile}}book{{else}}article{{end}}">
 {{if .CanonicalURL}}<meta property="og:url" content="{{.CanonicalURL}}">{{end}}
 <meta property="og:site_name" content="{{.SiteTitle}}">
 {{if .OGImageURL}}<meta property="og:image" content="{{.OGImageURL}}">{{end}}
@@ -26,18 +26,20 @@
    against html.dark. */
 (function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
 </script>{{end}}
-</head>
+{{with .StructuredData}}{{safeHTML .}}
+{{end}}{{with .HeadHTML}}{{safeHTML .}}
+{{end}}</head>
 <body{{if .ReadingShare}} data-reading-share{{end}}{{if .ReadingPreview}} data-reading-preview{{end}}{{if .ReadingFile}} data-reading-file{{end}}>
   <a href="#main-content" class="skip-link"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.SkipToContent}}</a>
 
-  <dialog class="search-inline" id="search-overlay"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.Search}}">
+  <dialog class="search-inline"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.Search}}">
     <div class="search-header">
       <span class="search-icon">&#128269;</span>
-      <input type="text" class="search-input" id="search-input" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
+      <input type="text" class="search-input" aria-label="{{.UI.Search}}" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
       <button type="button" class="search-esc">{{.UI.SearchClose}}</button>
     </div>
-    <div class="search-status" id="search-status" aria-live="polite"></div>
-    <div class="search-results" id="search-results">
+    <div class="search-status" aria-live="polite"></div>
+    <div class="search-results">
       <div class="search-empty">{{.UI.SearchPlaceholder}}</div>
     </div>
     <div class="search-footer">
@@ -47,10 +49,10 @@
     </div>
   </dialog>
 
-  <div class="route-progress" id="route-progress" aria-hidden="true">
+  <div class="route-progress" aria-hidden="true">
     <div class="route-progress-bar"></div>
   </div>
-  <button class="sidebar-toggle"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.NavToggle}}" aria-controls="sidebar-nav" aria-expanded="false">
+{{if not .NativeSidebar}}  <button class="sidebar-toggle"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.NavToggle}}" aria-controls="mdpress:sidebar-nav" aria-expanded="false">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <line x1="3" y1="6" x2="21" y2="6"></line>
       <line x1="3" y1="12" x2="21" y2="12"></line>
@@ -58,9 +60,10 @@
     </svg>
   </button>
 
-  <nav class="sidebar"{{if .ReadingPreview}} inert{{end}}>
-    <div class="sidebar-resize-handle" id="sidebar-resize-handle"></div>
+  <nav id="mdpress:sidebar-nav" class="sidebar"{{if .ReadingPreview}} inert{{end}}>
+    <div class="sidebar-resize-handle"></div>
     <div class="sidebar-header">
+      {{with .SidebarExtraHTML}}{{safeHTML .}}{{end}}
       {{if .LogoHref}}<a class="sidebar-logo-link" href="{{.HomeLink}}"><img class="sidebar-logo" src="{{.LogoHref}}" alt="{{.SiteTitle}}"></a>{{end}}
       <div class="sidebar-title-row">
         <h1><a class="sidebar-home-link" href="{{.HomeLink}}">{{.SiteTitle}}</a></h1>
@@ -74,63 +77,72 @@
       </div>{{end}}
       {{if .SiteDescription}}<div class="sidebar-description">{{.SiteDescription}}</div>{{end}}
     </div>
-    <div class="sidebar-nav">
+    <div class="sidebar-nav"{{with .ContentsLink}} data-contents="{{.}}"{{end}}>
       {{safeHTML .SidebarHTML}}
     </div>
   </nav>
 
-  <main class="main">
+{{end}}  <main class="main">
     <header class="page-header">
-      <nav class="page-breadcrumb" aria-label="{{.UI.Breadcrumb}}">
-        <a href="{{.HomeLink}}">{{.SiteTitle}}</a>
-        {{range .Breadcrumbs}}<span class="bc-sep">›</span><a href="{{.Filename}}">{{.Title}}</a>{{end}}
-      </nav>
+      {{if not .ReadingPreview}}<button type="button" class="chapter-location" aria-controls="mdpress:chapter-menu" aria-expanded="false" title="{{.UI.Breadcrumb}}"><span>{{.PageTitle}}</span></button>{{end}}
+      <div class="chapter-menu" id="mdpress:chapter-menu">
+        <nav class="page-breadcrumb" aria-label="{{.UI.Breadcrumb}}">
+          <a href="{{.HomeLink}}">{{.SiteTitle}}</a>
+          {{range .Breadcrumbs}}<span class="bc-sep">›</span><a href="{{.Filename}}">{{.Title}}</a>{{end}}
+        </nav>
+      </div>
       <div class="header-right">
-        <button class="header-search-btn" id="header-search-btn" type="button" aria-label="{{.UI.Search}}">
+        <template id="mdpress-language-link"></template>
+        <button class="header-search-btn" type="button" aria-label="{{.UI.Search}}">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
           <span>{{.UI.SearchPlaceholder}}</span>
           <kbd>{{.UI.SearchKbd}}</kbd>
         </button>
-        <div class="theme-toggle" role="group" aria-label="{{.UI.ThemeSwitcher}}">
-          <button type="button" data-theme="light" title="{{.UI.LightMode}}" aria-label="{{.UI.LightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
-          <button type="button" data-theme="system" title="{{.UI.SystemDefault}}" aria-label="{{.UI.SystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
-          <button type="button" data-theme="dark" title="{{.UI.DarkMode}}" aria-label="{{.UI.DarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
+        <div class="header-more">
+          <button class="header-more-btn" type="button" aria-label="{{.UI.MoreTools}}" aria-expanded="false" aria-controls="mdpress-more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg></button>
+          <div class="header-more-menu" id="mdpress-more-menu" hidden>
+            {{with .MenuHTML}}{{safeHTML .}}{{end}}
+            {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-print" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v8H6z"></path></svg><span>{{.UI.Print}}</span></button>{{end}}
+            <div class="theme-toggle" role="group" aria-label="{{.UI.ThemeSwitcher}}">
+              <button type="button" data-theme="light" title="{{.UI.LightMode}}" aria-label="{{.UI.LightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
+              <button type="button" data-theme="system" title="{{.UI.SystemDefault}}" aria-label="{{.UI.SystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
+              <button type="button" data-theme="dark" title="{{.UI.DarkMode}}" aria-label="{{.UI.DarkMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
+            </div>
+            <template id="mdpress-language-menu" hidden></template>
+          </div>
         </div>
       </div>
     </header>
     <div class="main-body">
       <div class="content" id="main-content"{{if .ReadingPreview}} tabindex="-1"{{end}}>
-        <template id="mdpress-language-switcher"></template>
         <span hidden data-reader-chapter="{{if .NavFile}}{{.NavFile}}{{else}}{{.ActiveFile}}{{end}}" data-reader-number="{{.CurrentPage}}" data-reader-title="{{.PageTitle}}" data-reader-version="{{.BookVersion}}"{{if and .ReadingPreview .ReaderSource}} data-reader-source="{{.ReaderSource}}"{{end}}></span>
-        {{if .ShowTitle}}<h1>{{.PageTitle}}</h1>{{end}}
+        {{if not (or .ReadingPreview .ReadingShare)}}<span class="reader-bookmark-slot"></span>{{end}}
+        {{if .ShowTitle}}<h1{{if and .TitleAnchor (ne .TitleAnchor "main-content")}} id="{{.TitleAnchor}}"{{end}}>{{if .PageNumber}}<span class="heading-number">{{.PageNumber}} </span>{{end}}{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}
-        {{safeHTML .Backlinks}}
-
         <nav class="page-nav" aria-label="{{.UI.PageNavigation}}">
-          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{else}}<span></span>{{end}}
-          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{else}}<span></span>{{end}}
+          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{end}}
+          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{end}}
+          {{if gt .TotalPages 1}}<span class="page-count"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><span aria-hidden="true">{{.CurrentPage}} / {{.TotalPages}}</span><span class="visually-hidden">{{printf .UI.PageOf .CurrentPage .TotalPages}}</span></span>{{end}}
         </nav>
 
-        <div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>
-          <span>{{printf .UI.PageOf .CurrentPage .TotalPages}}</span>{{if .EditLink}}
-          <span class="page-meta-sep">·</span>
-          <a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a>{{end}}
-        </div>
-
-        {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
-          {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}
-          {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text">{{printf .UI.BuiltWith "mdPress"}}</span>{{end}}
-        </div>{{end}}
+        <footer class="page-foot">
+          {{if .EditLink}}<div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a></div>{{end}}
+          {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
+            {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}
+            {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text build-meta-default">{{safeHTML (printf .UI.BuiltWith `<a href="https://github.com/yeasy/mdpress" target="_blank" rel="noopener">mdPress</a>`)}}</span>{{end}}
+          </div>{{end}}
+        </footer>
       </div>
-      <aside class="page-toc" id="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
+      <aside class="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
         <div class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.OnThisPage}}</div>
-        <nav class="page-toc-nav" id="page-toc-nav"></nav>
+        <nav class="page-toc-nav"></nav>
       </aside>
     </div>
   </main>
 
   {{if .ReadingShare}}<span hidden id="mdpress-share-ui"
-    data-search-placeholder="{{.UI.SearchPlaceholder}}" data-no-results="{{.UI.NoResultsFor}}"
+    data-search-placeholder="{{.UI.SearchPlaceholder}}" data-shortcuts="{{.UI.Shortcuts}}" data-key-scroll="{{.UI.KeyScroll}}" data-key-half-page="{{.UI.KeyHalfPage}}" data-key-top-bottom="{{.UI.KeyTopBottom}}" data-key-matches="{{.UI.KeyMatches}}" data-search="{{.UI.Search}}"
+    data-previous="{{.UI.Previous}}" data-next="{{.UI.Next}}" data-no-results="{{.UI.NoResultsFor}}"
     data-search-unavailable="{{.UI.SearchUnavailable}}" data-search-results-one="{{.UI.SearchResultsOne}}"
     data-search-results="{{.UI.SearchResults}}" data-recent-pages="{{.UI.RecentPages}}"
     data-recent-empty="{{.UI.RecentEmpty}}" data-search-match-title="{{.UI.SearchMatchTitle}}"
@@ -151,9 +163,19 @@
     searchMatchPath: "{{.UI.SearchMatchPath}}",
     searchMatchText: "{{.UI.SearchMatchText}}",
     searchMatched: "{{.UI.SearchMatched}}",
+    searchPending: "{{.UI.SearchPending}}",
+    printFailed: "{{.UI.PrintFailed}}",
     copy: "{{.UI.Copy}}",
     copied: "{{.UI.Copied}}",
-    assetsMermaidFailed: "{{.UI.MermaidFailed}}"
+    assetsMermaidFailed: "{{.UI.MermaidFailed}}",
+    shortcuts: "{{.UI.Shortcuts}}",
+    keyScroll: "{{.UI.KeyScroll}}",
+    keyHalfPage: "{{.UI.KeyHalfPage}}",
+    keyTopBottom: "{{.UI.KeyTopBottom}}",
+    keyMatches: "{{.UI.KeyMatches}}",
+    search: "{{.UI.Search}}",
+    previous: "{{.UI.Previous}}",
+    next: "{{.UI.Next}}"
   };
   /* The only genuinely per-page state.  It stays inline — and is read by the
      shared script below — so that the ~55 KB of behavior can be one cached

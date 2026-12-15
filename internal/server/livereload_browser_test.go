@@ -14,6 +14,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+	"github.com/yeasy/mdpress/internal/browsertest"
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
@@ -71,13 +72,13 @@ func TestLiveReloadCSSUpdateFollowsRenamedStylesheet(t *testing.T) {
 	cssVar := `getComputedStyle(document.body).getPropertyValue('--build').trim()`
 	if err := chromedp.Do(ctx, chromedp.Navigate(host.URL),
 		chromedp.Evaluate[chromedp.Void](`window.__marker = 1`),
-		chromedp.Poll[chromedp.Void](cssVar+` === '0' && document.querySelector('#mdpress-serve-panel [data-field="ws"]')?.textContent === 'connected'`)); err != nil {
+		chromedp.Poll[chromedp.Void](cssVar+` === '0' && document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`)); err != nil {
 		t.Fatal(err)
 	}
 	build.Store(1)
 	s.notifyCSSUpdate()
 	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](cssVar+` === '1' && document.querySelectorAll('link[rel=stylesheet]').length === 1 &&
-		document.querySelector('#mdpress-serve-panel [data-field="status"]').textContent === 'Styles updated' &&
+		document.querySelector('#mdpress-serve-tools').dataset.status === 'Styles updated' &&
 		document.querySelector('#mdpress-serve-status').getClientRects().length === 0`)); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestLiveReloadCSSUpdateFollowsRenamedStylesheet(t *testing.T) {
 	}
 }
 
-func TestLiveReloadKeepsRoutineRebuildsInDevPanel(t *testing.T) {
+func TestLiveReloadKeepsRoutineRebuildsQuiet(t *testing.T) {
 	ctx := liveReloadBrowser(t)
 	s := NewServer("127.0.0.1", 0, "", "", discardLogger())
 	var build atomic.Int32
@@ -105,8 +106,8 @@ func TestLiveReloadKeepsRoutineRebuildsInDevPanel(t *testing.T) {
 	host := httptest.NewServer(mux)
 	defer host.Close()
 
-	const connected = `document.querySelector('#mdpress-serve-panel [data-field="ws"]')?.textContent === 'connected'`
-	const panelStatus = `document.querySelector('#mdpress-serve-panel [data-field="status"]')?.textContent`
+	const connected = `document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected'`
+	const panelStatus = `document.querySelector('#mdpress-serve-tools')?.dataset.status`
 	const quiet = `document.querySelector('#mdpress-serve-status')?.getClientRects().length === 0`
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844), chromedp.Navigate(host.URL),
 		chromedp.Poll[chromedp.Void](connected)); err != nil {
@@ -115,7 +116,7 @@ func TestLiveReloadKeepsRoutineRebuildsInDevPanel(t *testing.T) {
 	s.notifyBuildStart()
 	if err := chromedp.Do(ctx,
 		chromedp.Poll[chromedp.Void](panelStatus+` === 'Rebuilding…' && `+quiet)); err != nil {
-		t.Fatalf("keep rebuild progress in the Dev panel: %v", err)
+		t.Fatalf("track rebuild progress without a notice: %v", err)
 	}
 	build.Store(1)
 	if _, err := chromedp.RunResponse(ctx, func(context.Context, *chromedp.Target) (chromedp.Void, error) {
@@ -126,12 +127,9 @@ func TestLiveReloadKeepsRoutineRebuildsInDevPanel(t *testing.T) {
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.Poll[chromedp.Void](`document.querySelector('main')?.textContent === 'Build 1' && `+connected+` && `+
-			panelStatus+` === 'Rebuild complete' && `+quiet),
-		chromedp.Click(chromedp.CSS("#mdpress-serve-panel-toggle")),
-		chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-panel').getClientRects().length === 1 && `+
-			panelStatus+` === 'Rebuild complete'`),
-		chromedp.Click(chromedp.CSS("#mdpress-serve-panel-toggle"))); err != nil {
-		t.Fatalf("reload quietly and retain the status in Dev: %v", err)
+			panelStatus+` === 'Rebuild complete' && `+quiet+
+			` && !document.querySelector('#mdpress-serve-tools button:not(#mdpress-serve-status button)')`)); err != nil {
+		t.Fatalf("reload quietly with no standing control: %v", err)
 	}
 
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__mdpressLiveReload = () => new Promise(resolve => {
@@ -173,14 +171,56 @@ func TestLiveReloadKeepsRoutineRebuildsInDevPanel(t *testing.T) {
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('#mdpress-serve-status summary').focus()`),
-		chromedp.KeyEvent(kb.Enter),
+		browsertest.Keys(kb.Enter),
 		chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-status details').open &&
 			document.querySelector('#mdpress-serve-status pre').innerText.includes('chapter.md')`)); err != nil {
 		t.Fatalf("open error details with the keyboard: %v", err)
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS("#mdpress-serve-status .dismiss")),
-		chromedp.Poll[chromedp.Void](quiet+` && document.activeElement.id === 'mdpress-serve-panel-toggle'`)); err != nil {
+		chromedp.Poll[chromedp.Void](quiet+` && document.activeElement === document.body`)); err != nil {
 		t.Fatalf("dismiss the compact error card: %v", err)
+	}
+}
+
+func TestLiveReloadShowsLostConnection(t *testing.T) {
+	ctx := liveReloadBrowser(t)
+	s := NewServer("127.0.0.1", 0, "", "", discardLogger())
+	var offline atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__mdpress_ws", func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			http.Error(w, "stopped", http.StatusServiceUnavailable)
+			return
+		}
+		s.handleWebSocket(w, r)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><main>Book</main>%s</html>`, s.liveReloadScript())
+	})
+	host := httptest.NewServer(mux)
+	defer host.Close()
+
+	const notice = `document.querySelector('#mdpress-serve-offline')`
+	if err := chromedp.Do(ctx, chromedp.Navigate(host.URL),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && `+notice+`.hidden`)); err != nil {
+		t.Fatalf("open live preview: %v", err)
+	}
+	// A reconnect refreshes the page; refresh in place so the check below survives it.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__mdpressLiveReload = () => Promise.resolve()`)); err != nil {
+		t.Fatal(err)
+	}
+	offline.Store(true)
+	for _, c := range s.snapshotClients() {
+		_ = c.conn.Close()
+	}
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!`+notice+`.hidden && `+notice+`.getClientRects().length === 1 &&
+		`+notice+`.textContent === '预览已断开，正在重新连接…'`)); err != nil {
+		t.Fatalf("tell the author the preview lost its server: %v", err)
+	}
+	offline.Store(false)
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected' && `+notice+`.hidden &&
+		document.querySelector('#mdpress-serve-tools').dataset.status === 'Content updated'`)); err != nil {
+		t.Fatalf("clear the notice and refresh once the preview reconnects: %v", err)
 	}
 }

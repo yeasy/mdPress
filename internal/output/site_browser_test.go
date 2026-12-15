@@ -20,6 +20,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
+	"github.com/yeasy/mdpress/internal/browsertest"
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
@@ -28,34 +29,17 @@ import (
 // a generated site in the same headless Chrome the PDF backend already needs,
 // and drive the real search box. They skip when Chrome is absent.
 
-// searchProbeJS drives the real search UI for one query and reports what the
-// reader would see.
-const searchProbeJS = `(async function() {
-  var input = document.getElementById('search-input');
-  var status = document.getElementById('search-status');
-  var results = document.getElementById('search-results');
-  window.openSearch();
-  var before = status.textContent;
-  input.value = %s;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  // Let the debounced search run, then give a slow machine more time while
-  // the panel still shows what it showed before the query.
-  await new Promise(function(r) { setTimeout(r, 600); });
-  for (var waited = 0; waited < 5000 && status.textContent === before &&
-       !results.querySelector('.search-result-title'); waited += 50) {
-    await new Promise(function(r) { setTimeout(r, 50); });
-  }
-  return JSON.stringify({
-    status: status.textContent,
-    titles: Array.prototype.map.call(results.querySelectorAll('.search-result-title'), function(e) { return e.textContent; }),
-    empty: results.textContent
-  });
-})()`
+type siteSnippet struct {
+	Href    string `json:"href"`
+	Title   string `json:"title"`
+	Snippet string `json:"snippet"`
+}
 
 type searchProbe struct {
-	Status string   `json:"status"`
-	Titles []string `json:"titles"`
-	Empty  string   `json:"empty"`
+	Status string        `json:"status"`
+	Titles []string      `json:"titles"`
+	Empty  string        `json:"empty"`
+	Hits   []siteSnippet `json:"hits"`
 }
 
 // crossDepthProbePNG is a minimal valid 1x1 PNG used as a loadable content image.
@@ -100,10 +84,14 @@ func newBrowser(t *testing.T) context.Context {
 	if err := pdf.CheckChromiumAvailable(); err != nil {
 		t.Skipf("Chrome/Chromium not available: %v", err)
 	}
+	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
+	if executable := os.Getenv("MDPRESS_CHROME_PATH"); executable != "" {
+		opts = append(opts, chromedp.ExecPath(executable))
+	} else if executable := os.Getenv("CHROME_BIN"); executable != "" {
+		opts = append(opts, chromedp.ExecPath(executable))
+	}
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
-		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.Flag("allow-file-access-from-files", false),
-		)...)
+		append(opts, chromedp.Flag("allow-file-access-from-files", false))...)
 	t.Cleanup(cancelAlloc)
 	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancelBrowser)
@@ -136,21 +124,39 @@ func runSearch(t *testing.T, ctx context.Context, pageURL, query string) searchP
 	if err != nil {
 		t.Fatalf("marshal query: %v", err)
 	}
-	js := strings.Replace(searchProbeJS, "%s", string(quoted), 1)
-	var raw string
+	const enterQuery = `(() => {
+		window.openSearch();
+		const input = document.querySelector('.search-input');
+		input.value = %s;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	})()`
+	const readResults = `(() => {
+		const results = document.querySelector('.search-results');
+		const hits = Array.from(results.querySelectorAll('.search-result'), el => ({
+			href: el.getAttribute('href'),
+			title: el.querySelector('.search-result-title').textContent,
+			snippet: el.querySelector('.search-result-snippet')?.innerHTML || ''
+		}));
+		return {
+			status: document.querySelector('.search-status').textContent,
+			titles: hits.map(hit => hit.title),
+			empty: results.textContent,
+			hits
+		};
+	})()`
+	var probe searchProbe
 	err = chromedp.Do(ctx,
 		chromedp.Navigate(pageURL),
-		chromedp.WaitReady(chromedp.CSS("#search-input")),
-		evalInto(js, &raw, func(p *runtime.EvaluateParams) {
-			p.AwaitPromise = new(true)
-		}),
+		chromedp.WaitReady(chromedp.CSS(".search-input")),
+		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(enterQuery, quoted)),
+		// Recent pages remain visible but inert until this query finishes,
+		// and the menu's titles show while the index is on its way.
+		chromedp.Poll[chromedp.Void](`!document.querySelector('.search-results').inert &&
+			document.querySelector('.search-status').textContent !== __ui.searchPending`),
+		evalInto(readResults, &probe),
 	)
 	if err != nil {
 		t.Fatalf("search for %q failed: %v", query, err)
-	}
-	var probe searchProbe
-	if err := json.Unmarshal([]byte(raw), &probe); err != nil {
-		t.Fatalf("decode probe %q: %v", raw, err)
 	}
 	return probe
 }
@@ -441,13 +447,14 @@ func TestSiteDarkModeHeadingContrast(t *testing.T) {
 	// Every theme colors all six heading levels (internal/theme.ToCSS), which
 	// is exactly what the dark overrides have to answer for. Without it the
 	// headings just inherit the body color and the bug is invisible.
-	gen.SetCSS("h1, h2, h3, h4, h5, h6 {\n  color: #12344D;\n  font-weight: 600;\n}\n")
+	gen.SetCSS(":root { --color-link: #004b76; }\nh1, h2, h3, h4, h5, h6 {\n  color: #12344D;\n  font-weight: 600;\n}\n")
 	gen.AddChapter(SiteChapter{
 		Title:    "Levels",
 		Filename: "levels.html",
 		Content: "<h1>One</h1><h2>Two</h2><h3>Three</h3>" +
 			"<h4>Four</h4><h5>Five</h5><h6>Six</h6>",
 	})
+	gen.AddChapter(SiteChapter{Title: "Next", Filename: "next.html", Content: "<p>Next chapter</p>"})
 	if err := gen.Generate(dir); err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
@@ -462,6 +469,11 @@ func TestSiteDarkModeHeadingContrast(t *testing.T) {
         out[tag] = el ? getComputedStyle(el).color : '';
       });
       out.bg = getComputedStyle(document.body).backgroundColor;
+      const next = document.querySelector('.page-nav a.next');
+      out.navBg = getComputedStyle(next).backgroundColor;
+      for (const part of ['nav-title', 'nav-label']) {
+        out[part] = getComputedStyle(next.querySelector('.' + part)).color;
+      }
       return JSON.stringify(out);
     })()`
 	var raw string
@@ -477,6 +489,11 @@ func TestSiteDarkModeHeadingContrast(t *testing.T) {
 		t.Fatalf("decode probe %q: %v", raw, err)
 	}
 	bg := parseRGB(t, colors["bg"])
+	for _, part := range []string{"nav-title", "nav-label"} {
+		if ratio := contrastRatio(parseRGB(t, colors[part]), parseRGB(t, colors["navBg"])); ratio < 4.5 {
+			t.Errorf("dark chapter navigation %s contrast %.2f:1, use the dark palette for the label and title", part, ratio)
+		}
+	}
 	for _, tag := range []string{"h1", "h2", "h3", "h4", "h5", "h6"} {
 		fg := parseRGB(t, colors[tag])
 		if ratio := contrastRatio(fg, bg); ratio < 4.5 {
@@ -526,7 +543,7 @@ func TestSiteEscapeAndMobileSidebarStateTrap(t *testing.T) {
 	const escProbe = `(async function() {
       try { localStorage.clear(); } catch (e) {}
       window.openSearch();
-      var input = document.getElementById('search-input');
+      var input = document.querySelector('.search-input');
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await new Promise(function(r) { setTimeout(r, 150); });
       var ls = null;
@@ -539,7 +556,7 @@ func TestSiteEscapeAndMobileSidebarStateTrap(t *testing.T) {
 	var raw string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/intro.html"),
-		chromedp.WaitReady(chromedp.CSS("#search-input")),
+		chromedp.WaitReady(chromedp.CSS(".search-input")),
 		evalInto(escProbe, &raw, func(p *runtime.EvaluateParams) {
 			p.AwaitPromise = new(true)
 		}),
@@ -850,7 +867,7 @@ func TestSiteCopyButtonKeyboardAndFallback(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		var onButton bool
 		if err := chromedp.Do(ctx,
-			chromedp.KeyEvent("\t"),
+			browsertest.Keys("\t"),
 			evalInto(`document.activeElement !== null && document.activeElement.classList.contains('copy-btn')`, &onButton),
 		); err != nil {
 			t.Fatalf("tabbing failed: %v", err)
@@ -988,7 +1005,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	  const sidebar = document.querySelector('.sidebar');
 	  const toggle = document.querySelector('.sidebar-toggle');
 	  const article = document.getElementById('main-content');
-	  const section = document.querySelector('.main-body > #page-toc a[href="#section"]');
+	  const section = document.querySelector('.main-body > .page-toc a[href="#section"]');
 	  if (sidebar.inert || !section || getComputedStyle(document.querySelector('.page-header')).display !== 'none' ||
 	      sidebar.getBoundingClientRect().right > article.getBoundingClientRect().left) {
 	    return 'the preview should start with docked book contents and a page outline';
@@ -1010,7 +1027,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	})()`
 	const compactProbe = `(() => {
 	  const sidebar = document.querySelector('.sidebar');
-	  const outline = document.querySelector('#page-toc');
+	  const outline = document.querySelector('.page-toc');
 	  const details = document.querySelector('.reader-page-outline');
 	  if (sidebar.inert || !sidebar.contains(outline) || !details.hidden) {
 	    return 'compact window should place headings below the current chapter';
@@ -1028,7 +1045,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(page),
-		chromedp.WaitReady(chromedp.CSS(".main-body > #page-toc a")),
+		chromedp.WaitReady(chromedp.CSS(".main-body > .page-toc a")),
 		evalInto(probe, &failure),
 	); err != nil {
 		t.Fatal(err)
@@ -1038,7 +1055,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(740, 720),
-		chromedp.WaitReady(chromedp.CSS(".sidebar #page-toc a")),
+		chromedp.WaitReady(chromedp.CSS(".sidebar .page-toc a")),
 		evalInto(compactProbe, &failure),
 	); err != nil {
 		t.Fatal(err)
@@ -1081,7 +1098,7 @@ func TestDesktopContentsStaysOpenWhileReading(t *testing.T) {
 			return err
 		}),
 		chromedp.Navigate(page),
-		chromedp.WaitReady(chromedp.CSS(".reader-page-outline #page-toc a")),
+		chromedp.WaitReady(chromedp.CSS(".reader-page-outline .page-toc a")),
 		evalInto(nativeProbe, &failure),
 	); err != nil {
 		t.Fatal(err)

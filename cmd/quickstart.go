@@ -5,6 +5,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,10 +36,9 @@ var quickstartBlank bool
 // quickstartCmd creates a sample book project.
 var quickstartCmd = &cobra.Command{
 	Use:   "quickstart [directory]",
-	Short: "Create a complete sample book project",
-	Long: `Create a ready-to-build sample book project with config files,
-multiple chapters, and example content.
-You can build and preview it immediately.
+	Short: "Create a sample book or start a blank manuscript",
+	Long: `Create a ready-to-build sample book or use --blank to start with one chapter.
+Run mdpress serve --edit --open in the new folder to start writing.
 
 Examples:
   mdpress quickstart my-book
@@ -121,43 +121,59 @@ func executeQuickstart(dir string) error {
 	if !quickstartBlank {
 		files = append(files, sampleFile{"images/README.md", book.imageGuide})
 	}
+	if err := utils.EnsureDir(absDir); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(absDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck
+	// Check the entire book before writing anything. A late conflict under
+	// --force must not leave a book.yaml that points at the user's files.
 	for _, file := range files {
-		path := filepath.Join(absDir, file.name)
-		if utils.FileExists(path) {
-			return fmt.Errorf("refusing to overwrite existing file %q", path)
+		if _, err := root.Lstat(file.name); err == nil {
+			return fmt.Errorf("refusing to overwrite existing file %q", filepath.Join(dir, file.name))
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("check %s: %w", file.name, err)
 		}
-		if err := utils.WriteFile(path, []byte(file.contents)); err != nil {
-			return fmt.Errorf("failed to create %s: %w", file.name, err)
+	}
+	files = append(files, sampleFile{".gitignore", scaffoldGitignore})
+	for _, file := range files {
+		if err := root.MkdirAll(filepath.Dir(file.name), 0o755); err != nil {
+			return fmt.Errorf("create directory for %s: %w", file.name, err)
+		}
+		f, err := root.OpenFile(file.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if file.name == ".gitignore" && os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("create %s: %w", file.name, err)
+		}
+		_, writeErr := f.WriteString(file.contents)
+		if err := errors.Join(writeErr, f.Close()); err != nil {
+			return fmt.Errorf("write %s: %w", file.name, err)
 		}
 		utils.Success("%s", file.name)
 	}
 
-	// Create .gitignore so default build artifacts are not committed.
-	// Skip silently when one already exists (e.g. --force into a Git repo).
-	gitignorePath := filepath.Join(absDir, ".gitignore")
-	if !utils.FileExists(gitignorePath) {
-		if err := utils.WriteFile(gitignorePath, []byte(scaffoldGitignore)); err != nil {
-			return fmt.Errorf("failed to create .gitignore: %w", err)
-		}
-		utils.Success(".gitignore")
-	}
-
-	// Print completion details and next steps.
 	fmt.Println()
 	if quickstartBlank {
 		utils.Header(message("Manuscript Ready", "书稿已创建"))
-		fmt.Println(message("  Edit chapter.md to begin writing.", "  编辑 chapter.md，开始撰写正文。"))
-		return nil
+	} else {
+		utils.Header(message("Project Ready", "示例书已创建"))
 	}
-	utils.Header(message("Project Ready", "示例书已创建"))
 	fmt.Println()
-	fmt.Println(message("  Run the following commands to preview the sample project:", "  运行以下命令，在浏览器中预览示例书。"))
+	fmt.Println(message("  Open the book for editing in your browser", "  运行以下命令，在浏览器中打开书稿。"))
 	fmt.Println()
-	fmt.Printf("    %s\n", utils.Cyan("cd "+dir))
-	fmt.Printf("    %s\n", utils.Cyan("mdpress serve --edit --open"))
+	fmt.Printf("    %s\n", utils.Cyan(bookCommand("serve --edit --open", dir)))
 	fmt.Println()
-	fmt.Println(message("  To add a chapter, create its Markdown file, then choose Add to outline in Publish check.", "  编辑 preface.md 写下第一段正文。新增 Markdown 文件后，在「发布检查」里选择「加入目录」。"))
-	fmt.Println(message("  Before publishing, open Publish check in the local preview to catch unlisted chapters and broken references.", "  在预览页打开「发布检查」，检查遗漏的章节和失效的链接。"))
+	if quickstartBlank {
+		fmt.Println(message("  Choose Start writing. Your text saves automatically to chapter.md.", "  点击「开始写作」，正文会自动保存到 chapter.md。"))
+	} else {
+		fmt.Println(message("  Click a sentence in the preface. Your changes save automatically to preface.md.", "  点击前言中的句子，改动会自动保存到 preface.md。"))
+		fmt.Println(message("  To add a chapter, create a Markdown file and choose Add to outline in Publish check.", "  新建 Markdown 文件后，在「发布检查」中选择「加入目录」。"))
+	}
 	fmt.Println()
 
 	return nil
@@ -242,7 +258,7 @@ Start the live preview:
 mdpress serve --edit --open
 `+"```"+`
 
-Open the local URL printed by the server. Edit `+"`preface.md`"+` to see the preview update.
+Click a sentence in the preface and start typing. When you pause, the browser saves your edits to `+"`preface.md`"+`.
 
 ## Add a chapter
 
@@ -291,7 +307,7 @@ mdpress build --format html
 func generateQuickstartPreface() string {
 	return `# Preface
 
-Click this sentence in the Mac app to try editing. The sample offers an editable copy, and changes in the copy save automatically by default.
+In the editable browser preview or the Mac app, click this sentence and tell your readers who this book is for. Your edits are saved automatically by default.
 
 mdpress is a Markdown publishing tool that turns Markdown source files into a polished website, PDF, standalone HTML, and EPUB output.
 

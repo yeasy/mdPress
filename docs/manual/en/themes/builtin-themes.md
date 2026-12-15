@@ -93,7 +93,7 @@ style:
 
 ## Theme-Aware Covers
 
-When `book.cover.image` and `book.cover.background` are not set, the default cover follows the theme: deep navy for `technical`, deep warm brown for `elegant`, and a light cover with dark ink for `minimal`. Setting `cover.background` to a light color (including `white` or named/`rgb()` colors) automatically switches the cover text to a dark ink.
+The theme determines the colors of a generated title page. The `technical` theme uses deep navy, `elegant` uses warm brown, and `minimal` uses dark text on a light background. A light `book.cover.background` also selects dark text. For a PDF with its own cover art, see the [cover selection rules](../reference/configuration.md).
 
 ## Custom Themes
 

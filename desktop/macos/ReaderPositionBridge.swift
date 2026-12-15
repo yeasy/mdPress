@@ -122,9 +122,10 @@ enum ReaderPositionBridge {
             function sectionTitle(heading) {
                 const inline = heading?.querySelector(":scope > .mdpress-inline-edit");
                 if (inline) return excerpt(inline.dataset.savedText ?? "");
-                const anchor = heading?.firstChild;
-                const title = heading?.textContent ?? "";
-                return excerpt(anchor?.classList?.contains("header-anchor") ? title.slice(anchor.textContent.length) : title);
+                // The permalink mark and a generated number are not in the Markdown.
+                return excerpt(Array.from(heading?.childNodes ?? [])
+                    .filter(node => !node.classList?.contains("header-anchor") && !node.classList?.contains("heading-number"))
+                    .map(node => node.textContent).join(""));
             }
 
             function capture(includePassage = false) {
@@ -161,8 +162,8 @@ enum ReaderPositionBridge {
                 return true;
             }
 
-            const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta";
-            const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .reader-backlinks, .page-properties, .build-meta";
+            const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .page-properties, .build-meta, .heading-number";
+            const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .page-properties, .build-meta, .heading-number";
             const renderedLink = "a[href]:not(.header-anchor, .footnote-ref, .footnote-backref, [download])";
 
             function manuscriptLink(target) {
@@ -215,7 +216,11 @@ enum ReaderPositionBridge {
                 const range = document.createRange();
                 range.selectNodeContents(block);
                 range.setEnd(node, from);
-                const before = range.toString().slice(-64).replace(/^[\uDC00-\uDFFF]/, "");
+                // A generated heading number is not in the Markdown.
+                const number = block.querySelector(":scope > .heading-number");
+                const written = number && range.comparePoint(number, 0) === 0
+                    ? range.toString().replace(number.textContent, "").replace(/^(#?)\s+/, "$1") : range.toString();
+                const before = written.slice(-64).replace(/^[\uDC00-\uDFFF]/, "");
                 range.selectNodeContents(block);
                 range.setStart(node, from + text.length);
                 const after = range.toString().slice(0, 64).replace(/[\uD800-\uDBFF]$/, "");
@@ -260,7 +265,10 @@ enum ReaderPositionBridge {
                     event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
                     window.getSelection()?.isCollapsed === false) return;
                 const target = event.target;
-                if (!link && target.closest?.(notEditable)) return;
+                // A passage just saved shows its words read-only until the
+                // page is rendered again. A click there edits it once more.
+                const saved = target.closest?.(".mdpress-inline-edit .cm-content[contenteditable='false']");
+                if (!link && !saved && target.closest?.(notEditable)) return;
                 const diagram = target.closest?.(".mermaid-diagram, .mermaid");
                 if (diagram) {
                     const request = editDiagram(diagram);
@@ -312,7 +320,7 @@ enum ReaderPositionBridge {
                 const root = range.commonAncestorContainer;
                 const walker = document.createTreeWalker(root.nodeType === Node.TEXT_NODE ? root.parentNode : root,
                     NodeFilter.SHOW_TEXT, {
-                        acceptNode: node => node.parentElement?.closest(".header-anchor, [aria-hidden='true']")
+                        acceptNode: node => node.parentElement?.closest(".header-anchor, .heading-number, [aria-hidden='true']")
                             ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
                     });
                 const nodes = [];
@@ -405,7 +413,7 @@ enum ReaderPositionBridge {
                 if (!forward) blocks.reverse();
                 for (const block of blocks) {
                     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
-                        acceptNode: node => !node.data.trim() || node.parentElement.closest(".header-anchor, [aria-hidden='true']")
+                        acceptNode: node => !node.data.trim() || node.parentElement.closest(".header-anchor, .heading-number, [aria-hidden='true']")
                             ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
                     });
                     const texts = [];
@@ -466,7 +474,7 @@ enum ReaderPositionBridge {
 
             function textRange(block, text, occurrence) {
                 const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
-                    acceptNode: node => node.parentElement.closest(".header-anchor, [aria-hidden='true']")
+                    acceptNode: node => node.parentElement.closest(".header-anchor, .heading-number, [aria-hidden='true']")
                         ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
                 });
                 let content = "";
@@ -563,9 +571,33 @@ enum ReaderPositionBridge {
                 return revealSearch(hit) && report();
             };
             window.addEventListener("scroll", scheduleReport, { passive: true });
+            // While an editor has focus, WebKit offers a press to the input
+            // method before the page. A quick tap's release can then arrive
+            // first, and no click follows that pair: the late press is the click.
+            let earlyRelease = null;
             document.addEventListener("mousedown", event => {
-                if (event.isTrusted) clearTimeout(pendingEdit);
+                if (!event.isTrusted) return;
+                clearTimeout(pendingEdit);
+                const release = earlyRelease;
+                earlyRelease = null;
+                if (event.button !== 0 || !release || release.timeStamp < event.timeStamp ||
+                    release.timeStamp - event.timeStamp > 1000 ||
+                    Math.abs(release.clientX - event.clientX) > 4 || Math.abs(release.clientY - event.clientY) > 4) return;
+                const click = {
+                    isTrusted: true, defaultPrevented: false, button: 0, detail: event.detail, target: event.target,
+                    clientX: event.clientX, clientY: event.clientY, metaKey: event.metaKey, ctrlKey: event.ctrlKey,
+                    shiftKey: event.shiftKey, altKey: event.altKey, preventDefault() { this.defaultPrevented = true; }
+                };
+                handleLinkClick(click);
+                editAtClick(click);
+                // Chapter links, buttons and the page's own controls still act on the tap.
+                if (!click.defaultPrevented) event.target.click?.();
             }, true);
+            document.addEventListener("mouseup", event => {
+                if (event.isTrusted && event.button === 0) earlyRelease = event;
+            }, true);
+            // A release that became a click belongs to that click, not to a later press.
+            document.addEventListener("click", event => { if (event.isTrusted) earlyRelease = null; }, true);
             document.addEventListener("click", handleLinkClick, true);
             document.addEventListener("click", event => editAtClick(event));
             document.addEventListener("mouseover", event => {

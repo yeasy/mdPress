@@ -39,11 +39,21 @@ From the folder containing your book, start the preview with editing enabled and
 mdpress serve --edit
 ```
 
-Click the text you want to change. The editor keeps the reading typography and reveals Markdown syntax at the caret. It saves to the chapter’s Markdown file shortly after you stop typing or when you move to another passage. The caret stays in place while you pause. Double-click to select a word or triple-click to select a paragraph. Type, delete, or paste directly over the selection. Use the arrow keys to move across paragraphs. Select text across adjacent paragraphs and type to replace it. With an input method such as Pinyin, confirming the candidate replaces the selection. Backspace at the start of a paragraph joins it to the previous paragraph, and Delete at the end joins it to the next. The preview removes a paragraph and its extra blank space when you clear its text and pause or move away. Press **Ctrl+S** (**⌘S** on macOS) to save immediately. **Esc** closes the editor and keeps any unfinished draft in the tab.
+If the chapter has only a title, choose **Start writing** to open the Markdown source. Type below the heading, then choose **Return to preview**.
 
-Choose the **Markdown source** icon in the upper-right corner to edit the whole chapter’s Markdown in the reading area. Changes save shortly after you stop typing. Choose **Return to preview** in the same spot to go back to where you were reading. To edit just one section and its subsections, choose **Edit section** beside its heading. **Alt+Shift+E** opens the editor at your current reading position.
+Click the text you want to change. The editor keeps the reading typography and reveals Markdown syntax at the caret. It saves to the chapter’s Markdown file shortly after you stop typing or when you move to another passage. The caret stays in place while you pause. Double-click to select a word or triple-click to select a paragraph. Type, delete, cut, or paste directly over the selection. Use the arrow keys to move across paragraphs. Select text across adjacent paragraphs and type to replace it. With an input method such as Pinyin, confirming the candidate replaces the selection. Backspace at the start of a paragraph joins it to the previous paragraph, and Delete at the end joins it to the next. The preview removes a paragraph and its extra blank space when you clear its text and pause or move away. Press **Ctrl+S** (**⌘S** on macOS) to save immediately. **Esc** closes the editor and keeps any unfinished draft in the tab.
 
-If another tab or text editor changes the same file, mdPress keeps your draft so you can compare it with the file on disk. If an inline passage no longer matches the preview, copy its draft and open **Markdown source** to merge it into the current file.
+While editing a paragraph, press Return to start a new one (mdPress adds the blank line Markdown needs) and Shift+Return to break the line inside it. In a list item, Return starts the next item with its marker or number, and Return on an empty item ends the list.
+
+Where the preview can be edited, a bare arrow key only moves the caret and never turns the page. To go to the previous or next chapter, press ⌃⌥← / ⌃⌥→ on Mac, or Ctrl+Alt+← / Ctrl+Alt+→ on Windows or Linux. Press `?`, or hold ⌘ alone for a moment (Ctrl on Windows and Linux), to see the shortcuts the page offers. A published site still turns pages with ← / →.
+
+You can read without leaving the keyboard: `j` / `k` scroll, `d` / `u` move half a page, and `g g` / `G` go to the top and bottom. After you search with `/` or ⌘K and open a result, the words you searched for are marked on the page; `n` / `N` step to the next and previous match, and Escape clears the marks. These keys apply only when no field or editor has the focus.
+
+Hover over a book link for about a second to preview the passage. On a touch screen, tap the preview icon next to the link. With a keyboard, Tab to the preview button and press Enter. Select the title in the preview to jump to the passage. Click the link in the manuscript to close any preview and edit its text or destination in place. Command-click on macOS or Ctrl-click on Windows and Linux to follow the link directly.
+
+Choose the **Markdown source** icon in the upper-right corner to edit the whole chapter’s Markdown in the reading area. The source opens on the passage you were reading. Changes save shortly after you stop typing. Choose **Return to preview** in the same spot to go back to where you were reading, or to the words you just edited. To edit just one section and its subsections, choose **Edit section** beside its heading. **Alt+Shift+E** opens the editor at your current reading position.
+
+If a passage fails to save as you switch chapters, return to that chapter in the same tab to recover the draft. If another tab or text editor changes the same file, mdPress keeps your draft so you can compare it with the file on disk. If an inline passage no longer matches the preview, copy its draft and open **Markdown source** to merge it into the current file.
 
 Chapters that expand template variables may require **Markdown source**. For files larger than 4 MiB, use your usual text editor and keep the preview open.
 
@@ -53,9 +63,11 @@ Use ordinary `mdpress serve` for LAN or tunnel previews that need `--host 0.0.0.
 
 ## Check before publishing
 
-In a local preview, choose **Publish check** in the page header. It checks saved source for problems such as unlisted chapters, missing images, and broken chapter links and heading anchors. When the affected chapter has a preview page, its filename opens that page. Save your fixes and choose **Check again** in the dialog.
+In a local preview, open **More** (⋯) in the page header and choose **Publish check**. It checks saved source for problems such as unlisted chapters, missing images, and broken chapter links and heading anchors. When the affected chapter has a preview page, its filename opens that page. Save your fixes and choose **Check again** in the dialog.
 
 Start the local preview with `mdpress serve --edit`. Beside an unlisted file, choose **Add to outline…**, review the chapter title, then select the start or end of the book or a position before or after another chapter. Outlines that support child chapters also offer a parent picker. Choose **Add chapter** to save to the displayed outline file, rerun the check and refresh the sidebar. If someone changed the outline, choose **Reload positions** and check the placement again.
+
+In edit mode, an issue with a certain fix shows a button for it. **Change to …** points a missing image at the project file with the same name, a broken chapter link or heading anchor at its closest match, or a misspelled `book.yaml` key at the right name. A key is offered only when the book still loads under the corrected name. When several targets are equally likely, the dialog lists them all for you to choose. For a missing author, enter the name and choose **Add to book.yaml**. A fix changes only the place its button names, then reruns the check. If the file changed after the check, the fix is not applied and the list refreshes.
 
 Publish check works when `mdpress serve` previews a local book on the loopback address. For a multilingual book, preview one volume with a command such as `mdpress serve --subdir en`. Review layout in the exported files and use `mdpress validate --strict` to run source checks in CI.
 

@@ -33,6 +33,7 @@ mdpress build [source] [flags]
 - `--subdir` 指定书籍在源中的目录（未指定源时相对于当前目录），该目录必须存在且位于源之内。
 - `-o, --output` 设置输出目标：已存在的目录（或以斜杠结尾的路径）会接收各格式文件，站点页面直接写入该目录；其他路径作为文件名基名（`manual.pdf`、`manual.html`、`manual_site/`）。当 `site` 是唯一请求的格式时，该路径会被原样当作站点目录（`--format site -o ./dist` 生成 `dist/index.html`）。不传 `--output` 时，站点格式输出到项目目录下的 `_book/`。
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
+- `--overlay` 指定一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置，适合网站在不改动书稿的情况下托管图书。见[托管图书](../guide/output-formats.md#托管图书)。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
 - `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件。
 - `--allow-html` 渲染远程书稿 Markdown 中的原始 HTML。不加时，远程书稿的原始 HTML 会被省略。
@@ -388,8 +389,8 @@ mdpress build --format pdf
 
 ### MDPRESS_PDF_ENGINE
 
-Mac App 内置引擎生成 PDF 的方式。不设置时，装有 Chrome 或 Chromium 就用它们，否则用 macOS 自带的
-WebKit。设为 `webkit` 总是用 WebKit，设为 `chrome` 则从不用 WebKit。单独安装的命令行工具始终用 Chrome
+Mac App 内置引擎生成 PDF 的方式。不设置时，装有 Chrome 或 Chromium 就用它们；没有安装或打印失败时，用
+macOS 自带的 WebKit。设为 `webkit` 总是用 WebKit，设为 `chrome` 则从不用 WebKit。单独安装的命令行工具始终用 Chrome
 或 Chromium 生成 PDF。
 
 ```bash

@@ -58,13 +58,15 @@
   var sidebarOverlay = document.getElementById('sidebar-overlay');
   var sidebarHidden = false;
   var SIDEBAR_SCROLL_PREFIX = 'mdpress-sidebar-scroll-';
-  // Set when the sidebar already sits where the reader wants it, so the
-  // scroll spy's first pass after load doesn't scroll it away to the active
-  // link: put back where they left it, or scrolled by them before the page
-  // finished laying out, which on a slow machine comes first.
-  var sidebarScrollRestored = false;
-  // Whether the scroll spy has marked an active link yet.
-  var scrollSpyStarted = false;
+  // Layout can change the active chapter several times without the reader
+  // moving. Keep their place in the sidebar until the reading pane moves.
+  var readingTopAtSidebarScroll = null;
+
+  function keepSidebarPosition() {
+    readingTopAtSidebarScroll = mainContent.scrollTop;
+  }
+  // Resizing the cover can change scrollTop while the same text stays put.
+  window.addEventListener('resize', keepSidebarPosition);
 
   function isMobile() { return window.innerWidth <= 768; }
 
@@ -103,7 +105,7 @@
       var scrollPos = localStorage.getItem(SIDEBAR_SCROLL_PREFIX + 'current');
       if (scrollPos !== null) {
         leftSidebar.scrollTop = parseInt(scrollPos, 10) || 0;
-        sidebarScrollRestored = true;
+        keepSidebarPosition();
       }
     } catch(e) {}
   }
@@ -126,16 +128,20 @@
   // is left, instead of polling storage every second.
   var sidebarScrollTimer = null;
   leftSidebar.addEventListener('scroll', function() {
-    // Before the scroll spy's first pass, nothing but the reader or the
-    // restore below has moved the sidebar.
-    if (!scrollSpyStarted) sidebarScrollRestored = true;
+    keepSidebarPosition();
     clearTimeout(sidebarScrollTimer);
     sidebarScrollTimer = setTimeout(saveSidebarScroll, 200);
   }, { passive: true });
   window.addEventListener('pagehide', saveSidebarScroll);
 
-  // Restore sidebar scroll on page load
-  restoreSidebarScroll();
+  // Restore sidebar scroll on page load. In a long book the reader may have
+  // scrolled the contents before this script started: keep that place.
+  if (leftSidebar.scrollTop > 0) {
+    keepSidebarPosition();
+    saveSidebarScroll();
+  } else {
+    restoreSidebarScroll();
+  }
 
   // ============================================================
   // Left TOC collapse/expand with transition animations
@@ -322,12 +328,7 @@
         group = parent ? parent.closest('.toc-group') : null;
       }
 
-      // Ensure active link is visible in sidebar, except on the first pass
-      // after a restored position, which is the reader's own choice.
-      scrollSpyStarted = true;
-      if (sidebarScrollRestored) {
-        sidebarScrollRestored = false;
-      } else {
+      if (mainContent.scrollTop !== readingTopAtSidebarScroll) {
         activeLink.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
     }
@@ -759,6 +760,7 @@
   });
 
   document.addEventListener('keydown', function(e) {
+    if (e.isComposing || e.keyCode === 229) return;
     if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
       e.preventDefault();
       searchOverlay.classList.contains('visible') ? closeSearch() : openSearch();
@@ -780,10 +782,12 @@
     if (!items.length) return;
     searchFocusIdx = Math.max(0, Math.min(items.length - 1, searchFocusIdx + delta));
     items.forEach(function(item, i) { item.classList.toggle('focused', i === searchFocusIdx); });
+    items[searchFocusIdx].scrollIntoView({block: 'nearest'});
   }
 
   function activateFocused() {
-    var item = searchResultsList.querySelector('.search-result.focused');
+    if (searchFrame) { cancelAnimationFrame(searchFrame); doSearch(); }
+    var item = searchResultsList.querySelector('.search-result.focused') || searchResultsList.querySelector('.search-result');
     if (item) {
       scrollToId(item.getAttribute('data-target'));
       closeSearch();
@@ -804,14 +808,17 @@
   var escapeText = mdpress.escapeHTML;
   var highlightText = mdpress.highlightText;
 
-  var searchTimer = null;
-  searchInput.addEventListener('input', function() {
+  var searchFrame;
+  function scheduleSearch(event) {
     searchFocusIdx = -1;
-    if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(doSearch, 200);
-  });
+    cancelAnimationFrame(searchFrame);
+    if (!event.isComposing) searchFrame = requestAnimationFrame(doSearch);
+  }
+  searchInput.addEventListener('input', scheduleSearch);
+  searchInput.addEventListener('compositionend', scheduleSearch);
 
   function doSearch() {
+    searchFrame = null;
     var query = searchInput.value.trim();
     searchResultsList.innerHTML = '';
     if (!query) { searchCountLabel.textContent = ''; return; }
@@ -824,13 +831,12 @@
       var content = chapter.querySelector('.chapter-content');
       if (!content) return;
 
-      var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
-        acceptNode: function(node) {
-          var tag = node.parentElement ? node.parentElement.tagName : '';
-          if (tag === 'SCRIPT' || tag === 'STYLE') return NodeFilter.FILTER_REJECT;
-          return NodeFilter.FILTER_ACCEPT;
-        }
-      });
+      // Reject whole chapters in the browser before walking individual
+      // nodes. The node pass still decides exact excerpts and heading IDs.
+      re.lastIndex = 0;
+      if (!re.test(content.textContent)) return;
+      re.lastIndex = 0;
+      var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
 
       // The result for a body-text match is the section it sits in: the
       // nearest heading at or before it in document order. closest() only
@@ -841,6 +847,11 @@
       var seen = new Set();
       var node;
       while ((node = walker.nextNode()) && results.length < 50) {
+        var text = node.textContent;
+        if (!re.test(text)) continue;
+        re.lastIndex = 0;
+        var tag = node.parentElement?.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE') continue;
         while (headingIdx + 1 < headings.length) {
           var nextH = headings[headingIdx + 1];
           if (nextH.contains(node) || (nextH.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
@@ -849,10 +860,6 @@
             break;
           }
         }
-        var text = node.textContent;
-        if (!re.test(text)) { re.lastIndex = 0; continue; }
-        re.lastIndex = 0;
-
         var match;
         while ((match = re.exec(text)) !== null && results.length < 50) {
           var s = Math.max(0, match.index - 40);

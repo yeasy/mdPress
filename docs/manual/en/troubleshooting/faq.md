@@ -79,7 +79,9 @@ Yes. Set `style.font_family` to a font family or list of families. When building
 
 ## How do I add a cover image?
 
-Set `book.cover.image` to the path of your cover image, for example `assets/cover.png`, relative to `book.yaml`. Keep `output.cover` enabled. For printed page headers and footers, set `style.header` and `style.footer`. For example, `{title}` inserts the book title and `{page}` inserts the current page number. [Configuration reference](../reference/configuration.md) · [Headers and footers](../themes/headers-footers.md)
+If the first chapter is `README.md`, add `![Book cover](assets/cover.png)` there. Chromium PDF uses this image for the cover and omits it from the chapter. To specify an image in `book.yaml`, set `book.cover.image` to a relative path such as `assets/cover.png`. Keep `output.cover` enabled.
+
+To change the default header or footer, set `style.header` or `style.footer`. [Configuration reference](../reference/configuration.md) · [Headers and footers](../themes/headers-footers.md)
 
 ## Can I use plugins?
 

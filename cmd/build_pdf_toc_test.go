@@ -100,14 +100,17 @@ output:
 		t.Errorf("the table of contents uses the file h1 instead of the book.yaml title:\n%s", toc)
 	}
 
-	entryLine := regexp.MustCompile(`(?m)^\s*(?:(Chapter [12])\s+)?(Preface|Configured First|Configured Second|Section One|Section Two)\s+(\d+)\s*$`)
+	entryLine := regexp.MustCompile(`(?m)^\s*(?:(Chapter [12]|[12]\.1)\s+)?(Preface|Configured First|Configured Second|Section One|Section Two)\s+(\d+)\s*$`)
 	matches := entryLine.FindAllStringSubmatch(toc, -1)
 	if len(matches) != 5 {
 		t.Fatalf("expected 5 table-of-contents entries ending in a page number, got %d:\n%s",
 			len(matches), toc)
 	}
 
-	chapters := map[string]string{"Configured First": "Chapter 1", "Configured Second": "Chapter 2"}
+	chapters := map[string]string{
+		"Configured First": "Chapter 1", "Configured Second": "Chapter 2",
+		"Section One": "1.1", "Section Two": "2.1",
+	}
 	for _, m := range matches {
 		label, title, page := m[1], m[2], m[3]
 		if want := chapters[title]; label != want {

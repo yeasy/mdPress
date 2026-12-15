@@ -7,6 +7,11 @@
 //
 //	* [English](en/)
 //	* [Chinese](zh/)
+//
+// One language can live beside LANGS.md itself, with the others below it:
+//
+//   - [Chinese](.)
+//   - [English](en/)
 package i18n
 
 import (
@@ -17,13 +22,22 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // LangDef describes one language variant.
 type LangDef struct {
 	Name string // Display name, for example "English".
-	Dir  string // Subdirectory path, for example "en" or "zh".
+	Dir  string // Subdirectory path, for example "en" or "zh", or RootDir.
+}
+
+// RootDir is the Dir of a language whose book lives beside LANGS.md.
+const RootDir = "."
+
+// HasRoot reports whether one of the languages lives beside LANGS.md.
+func HasRoot(langs []LangDef) bool {
+	return slices.ContainsFunc(langs, func(l LangDef) bool { return l.Dir == RootDir })
 }
 
 // linkPattern matches Markdown links.
@@ -112,7 +126,7 @@ func languageDir(root, dir string) (string, error) {
 		}
 	}
 	if !pointsAtFile {
-		return dir, nil
+		return path.Clean(filepath.ToSlash(dir)), nil
 	}
 
 	parent := path.Dir(filepath.ToSlash(dir))

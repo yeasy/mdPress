@@ -161,6 +161,14 @@ func (r *Resolver) RegisterSection(id, title string, level int) {
 // section. An id resolves to its own chapter's heading first and otherwise to
 // its first registration.
 func (r *Resolver) RegisterChapterSection(chapter, id, title string, level int) {
+	r.RegisterNumberedChapterSection(chapter, id, title, level, "")
+}
+
+// RegisterNumberedChapterSection registers a section heading whose number
+// the book already shows, generated or written by the author, so that a
+// reference to it prints that same number. An empty number falls back to the
+// numbering by heading level described at RegisterChapterSection.
+func (r *Resolver) RegisterNumberedChapterSection(chapter, id, title string, level int, number string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -189,6 +197,9 @@ func (r *Resolver) RegisterChapterSection(chapter, id, title string, level int) 
 		Title:     title,
 		Level:     level,
 		NumberStr: strings.Join(numbers, "."), // e.g. "1.2.3"
+	}
+	if number != "" {
+		ref.NumberStr = number
 	}
 
 	if _, exists := r.sections[id]; !exists {

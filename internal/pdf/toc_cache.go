@@ -14,8 +14,8 @@ import (
 // The second print pass exists only to write page numbers into the table of
 // contents, and it costs a full Chrome render. For a book that is rebuilt
 // after an edit, the numbers rarely move: a typo fixed in chapter 12 does not
-// shift any heading by a page. So the numbers last printed into this output
-// file are remembered, written into the document before the first pass, and
+// shift any heading by a page. So the numbers last printed for this book
+// are remembered, written into the document before the first pass, and
 // checked against the page layout that pass produced. When they all still
 // hold, the first pass is already the finished document and the reprint is
 // skipped. The page-number slots are reserved in the markup either way, so a
@@ -28,17 +28,31 @@ const maxTOCPageCacheSize = 4 * 1024 * 1024
 // remembered TOC page numbers. `mdpress cache clear` deletes it by this name.
 const TOCPageCacheSubdir = "pdf-toc-pages"
 
-// tocPageCachePath returns the cache file that remembers the TOC page numbers
-// of outputPath at the generator's page geometry, or "" when caching is off.
+// WithTOCSource identifies a book independently of the output path. The
+// desktop app stages each export in a fresh directory. Chapter paths distinguish
+// different selections without invalidating the hints for ordinary text edits.
+func WithTOCSource(root, language string, chapters []string) GeneratorOption {
+	return func(g *Generator) {
+		if abs, err := filepath.Abs(root); err == nil && len(chapters) > 0 {
+			g.tocSource = utils.StableHash("book", abs, language, utils.StableHash(chapters...))
+		}
+	}
+}
+
+// Generators without a book identity retain the per-output cache.
 func (g *Generator) tocPageCachePath(outputPath string) string {
 	if g.disableTOCPageCache || utils.CacheDisabled() {
 		return ""
 	}
-	abs, err := filepath.Abs(outputPath)
-	if err != nil {
-		return ""
+	source := g.tocSource
+	if source == "" {
+		var err error
+		source, err = filepath.Abs(outputPath)
+		if err != nil {
+			return ""
+		}
 	}
-	key := utils.StableHash("pdf-toc-pages-v1", abs, fmt.Sprintf("%g/%g/%g/%g/%g/%g/%t/%t",
+	key := utils.StableHash("pdf-toc-pages-v1", source, fmt.Sprintf("%g/%g/%g/%g/%g/%g/%t/%t",
 		g.pageWidth, g.pageHeight, g.marginLeft, g.marginRight, g.marginTop, g.marginBottom,
 		g.displayHeaderFooter, g.coverPage)+g.webKitHelper())
 	return filepath.Join(utils.CacheRootDir(), TOCPageCacheSubdir, key+".json")

@@ -9,8 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
@@ -38,6 +41,8 @@ var (
 	buildReadingFile string
 	buildFile        string
 	buildPlanOnly    bool
+	// buildOverlay is the file of settings laid over the book's own.
+	buildOverlay string
 )
 
 // buildCmd is the main build subcommand.
@@ -77,6 +82,7 @@ Examples:
   mdpress build --format html,epub,site --output release/manual --plan
   mdpress build --format all
   mdpress build --config path/to/book.yaml
+  mdpress build --format site --overlay hosting.yaml
   mdpress build https://github.com/yeasy/agentic_ai_guide
   mdpress build github.com/yeasy/agentic_ai_guide --branch main
   mdpress build https://github.com/yeasy/mdPress --subdir docs/manual/en --format html
@@ -161,6 +167,7 @@ func init() {
 	buildCmd.Flags().StringVarP(&buildOutput, "output", "o", "", "Output file path, directory, or base name. With --format site alone, names the site directory (default: _book/)")
 	buildCmd.Flags().BoolVar(&buildPlanOnly, "plan", false, "List final output paths and stop before rendering or writing artifacts")
 	buildCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
+	buildCmd.Flags().StringVar(&buildOverlay, "overlay", "", "YAML file of book and output settings that win over the book's own")
 	buildCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project (arbitrary code)")
 	buildCmd.Flags().BoolVar(&allowRemoteHTML, "allow-html", false, "Render raw HTML from a remote project's Markdown (it can run scripts in the PDF renderer)")
 	buildCmd.Flags().BoolVar(&noBuildPlugins, "no-plugins", false, "Build without executing plugins declared by the book")
@@ -180,6 +187,7 @@ func init() {
 	// --summary names a Markdown file; --output can be either a file or a
 	// directory depending on the format, so it keeps plain file completion.
 	_ = buildCmd.MarkFlagFilename("summary", "md")
+	_ = buildCmd.MarkFlagFilename("overlay", "yaml", "yml")
 }
 
 // executeBuild runs the full build flow.
@@ -234,6 +242,15 @@ func executeBuild(ctx context.Context, inputSource string) error {
 	}
 	if err != nil {
 		return err
+	}
+	var overlay *config.Overlay
+	if buildOverlay != "" {
+		if overlay, err = config.LoadOverlay(buildOverlay); err != nil {
+			return err
+		}
+		if err := overlay.Apply(cfg, i18n.RootDir); err != nil {
+			return err
+		}
 	}
 	for _, missing := range cfg.MissingChapters {
 		logger.Warn("chapter file is missing; leaving it out", slog.String("file", missing.File))
@@ -326,7 +343,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		if langsErr != nil {
 			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
-			return executeMultilingualBuild(ctx, cfg.BaseDir(), langs, formats, outputOverride, logger)
+			return executeMultilingualBuild(ctx, cfg.BaseDir(), langs, formats, outputOverride, overlay, logger)
 		}
 	}
 
@@ -405,22 +422,19 @@ func rewriteChapterLinks(chapters []renderer.ChapterHTML, chapterFiles []string)
 	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeSingle)
 }
 
-// rewriteChapterLinksForEpub points cross-chapter Markdown links at the flat
-// <chapterID>.xhtml documents that make up an ePub, mirroring what the single
-// page and site paths already do for their own layouts.
-func rewriteChapterLinksForEpub(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeEpub)
-}
-
-// Each format uses the same chapter index. Only the site also needs a page
-// filename per chapter to resolve relative links between nested pages.
+// The site needs page filenames to resolve relative links between nested
+// pages. EPUB links are resolved after the archive names are assigned.
 func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, pages []string, mode linkrewrite.Mode) []renderer.ChapterHTML {
 	if len(chapters) == 0 || len(chapters) != len(chapterFiles) || (mode == linkrewrite.ModeSite && len(chapters) != len(pages)) {
 		return chapters
 	}
 
 	targets := make(map[string]linkrewrite.Target, len(chapters))
+	hasGlossary := false
 	for i, ch := range chapters {
+		if chapterFiles[i] == "" && ch.ID == glossaryChapterID {
+			hasGlossary = true
+		}
 		if chapterFiles[i] == "" || ch.ID == "" {
 			continue
 		}
@@ -431,45 +445,37 @@ func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, p
 		targets[linkrewrite.NormalizePath(chapterFiles[i])] = target
 	}
 
+	// Each chapter is rewritten on its own, reading the shared targets. On a
+	// long book this was the slowest serial step of a preview rebuild, which
+	// the editor waits for after every saved change.
 	rewritten := slices.Clone(chapters)
-	for i, ch := range chapters {
-		rewritten[i].Content = linkrewrite.RewriteLinks(ch.Content, chapterFiles[i], targets, mode)
+	var group sync.WaitGroup
+	next := atomic.Int64{}
+	for range min(runtime.GOMAXPROCS(0), len(chapters)) {
+		group.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(chapters) {
+					return
+				}
+				content := chapters[i].Content
+				if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
+					content = linkrewrite.RewriteGlossaryLinks(content, "", chapters[i].TitleAnchor)
+				}
+				rewritten[i].Content = linkrewrite.RewriteLinks(content, chapterFiles[i], targets, mode)
+			}
+		})
 	}
-	return rewritten
-}
-
-// rewriteEpubGlossaryLinks re-points the glossary term links Glossary.ProcessHTML
-// injects into every chapter at the glossary's own packaged document. Those links
-// are same-document "#glossary-<term>" anchors — correct for the single-file HTML
-// and PDF where the glossary shares one document — but in an ePub each chapter is
-// its own flat OEBPS/<id>.xhtml file and the "glossary-<term>" anchors live only
-// in glossary.xhtml, so left alone every highlighted term jumped nowhere. This
-// mirrors resolveSiteGlossaryPage, which does the same for the site layout.
-func rewriteEpubGlossaryLinks(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	glossaryIdx := -1
-	for i, ch := range chapters {
-		// The synthesized glossary appendix is the one chapter with no source
-		// file and the reserved glossary ID.
-		if i < len(chapterFiles) && chapterFiles[i] == "" && ch.ID == glossaryChapterID {
-			glossaryIdx = i
-			break
+	group.Wait()
+	if mode == linkrewrite.ModeSite {
+		// Single documents are left alone: there two chapters that both
+		// number a "Figure 1" would end up sharing an anchor.
+		contents := make([]string, len(rewritten))
+		for i := range rewritten {
+			contents[i] = rewritten[i].Content
 		}
-	}
-	if glossaryIdx < 0 {
-		return chapters
-	}
-
-	// ePub documents are flat under OEBPS and the glossary is packaged as
-	// <id>.xhtml (see epubBuilder.Build), so a bare filename reaches it from any
-	// chapter.
-	href := `href="` + chapters[glossaryIdx].ID + `.xhtml#glossary-`
-	rewritten := make([]renderer.ChapterHTML, len(chapters))
-	for i, ch := range chapters {
-		rewritten[i] = ch
-		// Leave the glossary chapter's own cross-term links alone: their
-		// same-document anchors already resolve within glossary.xhtml.
-		if i != glossaryIdx {
-			rewritten[i].Content = glossarySelfLinkPattern.ReplaceAllLiteralString(ch.Content, href)
+		for i, content := range linkrewrite.LinkFigureReferences(contents, pages) {
+			rewritten[i].Content = content
 		}
 	}
 	return rewritten

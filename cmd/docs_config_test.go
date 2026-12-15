@@ -120,6 +120,16 @@ func TestDocumentedConfigKeysExist(t *testing.T) {
 			if !isBookConfig {
 				continue
 			}
+			if top["languages"] != nil { // Settings for --overlay.
+				overlay := filepath.Join(t.TempDir(), "overlay.yaml")
+				if err := os.WriteFile(overlay, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := config.LoadOverlay(overlay); err != nil {
+					t.Errorf("%s documents an overlay mdpress refuses: %v", rel, err)
+				}
+				continue
+			}
 			for _, unknown := range config.FindUnknownKeys([]byte(body)) {
 				t.Errorf("%s documents book.yaml key %q, which mdpress does not recognize (%s)",
 					rel, unknown.Path, unknown.Hint())

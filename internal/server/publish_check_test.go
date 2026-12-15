@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -161,5 +162,89 @@ func TestPublishCheckOnlyInjectedIntoLocalPreviewPages(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "index.html")); err != nil || string(data) != chapter {
 		t.Fatalf("site output was modified: %q, %v", data, err)
+	}
+}
+
+func TestPublishFixRoute(t *testing.T) {
+	s := NewServer("127.0.0.1", 9000, "", "", discardLogger())
+	s.PublishCheck = func(context.Context) ([]PublishIssue, error) {
+		return []PublishIssue{{Severity: "warning", Message: "m", Fixes: []PublishFix{{ID: "f1", File: "a.md", Line: 1, From: "x", To: "y"}}}}, nil
+	}
+	var applied []string
+	s.ApplyPublishFix = func(_ context.Context, id, value string) error {
+		applied = append(applied, id+"="+value)
+		switch id {
+		case "stale":
+			return ErrPublishFixStale
+		case "value":
+			return ErrPublishFixValue
+		}
+		return nil
+	}
+
+	// A preview that is not editable neither offers nor applies fixes.
+	mux := http.NewServeMux()
+	s.registerPublishCheck(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, localPublishRequest(t.Context(), http.MethodGet, publishCheckPath))
+	if strings.Contains(w.Body.String(), `"fixes"`) {
+		t.Fatalf("read-only preview offered fixes: %s", w.Body.String())
+	}
+	post := func(mux *http.ServeMux, body string, change func(*http.Request)) *httptest.ResponseRecorder {
+		req := localPublishRequest(t.Context(), http.MethodPost, publishFixPath)
+		req.Body = io.NopCloser(strings.NewReader(body))
+		req.Header.Set("Origin", "http://127.0.0.1:9000")
+		req.Header.Set("Content-Type", "application/json")
+		if change != nil {
+			change(req)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	if w := post(mux, `{"id":"f1"}`, nil); w.Code == http.StatusNoContent {
+		t.Fatal("read-only preview applied a fix")
+	}
+
+	s.Editor = &SourceEditor{}
+	mux = http.NewServeMux()
+	s.registerPublishCheck(mux)
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, localPublishRequest(t.Context(), http.MethodGet, publishCheckPath))
+	if !strings.Contains(w.Body.String(), `"fixes":[{"id":"f1"`) {
+		t.Fatalf("editable preview hid fixes: %s", w.Body.String())
+	}
+	for _, tt := range []struct {
+		name   string
+		body   string
+		change func(*http.Request)
+		want   int
+	}{
+		{name: "applied", body: `{"id":"f1","value":""}`, want: http.StatusNoContent},
+		{name: "stale", body: `{"id":"stale"}`, want: http.StatusConflict},
+		{name: "bad value", body: `{"id":"value","value":"x"}`, want: http.StatusUnprocessableEntity},
+		{name: "no id", body: `{}`, want: http.StatusBadRequest},
+		{name: "extra field", body: `{"id":"f1","file":"/etc/passwd"}`, want: http.StatusBadRequest},
+		{name: "cross-origin", body: `{"id":"f1"}`, change: func(r *http.Request) {
+			r.Header.Set("Origin", "http://127.0.0.1:9123")
+		}, want: http.StatusForbidden},
+		{name: "form post", body: `{"id":"f1"}`, change: func(r *http.Request) {
+			r.Header.Set("Content-Type", "text/plain")
+		}, want: http.StatusUnsupportedMediaType},
+		{name: "no check header", body: `{"id":"f1"}`, change: func(r *http.Request) {
+			r.Header.Del("X-Mdpress-Publish-Check")
+		}, want: http.StatusForbidden},
+		{name: "non-loopback peer", body: `{"id":"f1"}`, change: func(r *http.Request) {
+			r.RemoteAddr = "192.0.2.10:9123"
+		}, want: http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if w := post(mux, tt.body, tt.change); w.Code != tt.want {
+				t.Fatalf("status %d, want %d: %s", w.Code, tt.want, w.Body.String())
+			}
+		})
+	}
+	if got := strings.Join(applied, " "); got != "f1= stale= value=x" {
+		t.Fatalf("applied %q", got)
 	}
 }

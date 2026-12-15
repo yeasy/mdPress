@@ -1,7 +1,6 @@
 package output
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -18,35 +17,20 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 	g := NewSiteGenerator(SiteMeta{Title: "Field Guide", Language: "en-US", Version: "v2"})
 	g.AddChapter(SiteChapter{Title: "First", Filename: "guide/first.html",
 		Content: `<h1>First</h1><h2 id="install">Install</h2><p id="one">Start <strong>with</strong> <a href="#install">this</a> <code>line</code>.</p>`})
-	g.AddChapter(SiteChapter{Title: "Second", Filename: "deep/second.html",
-		Content: `<h1>Second</h1><p id="two">More notes.</p>`})
+	g.AddChapter(SiteChapter{Title: "Second", TitleAnchor: "second", Filename: "deep/第二 章.html",
+		Content: `<p id="two">More notes.</p><p id="draft">An unfinished thought.</p>`})
 	if err := g.Generate(dir); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
 	defer srv.Close()
 	ctx := newBrowser(t)
-	waitForFocusedMark := func(selector string) {
+	clickToChapter := func(selector, condition string) {
 		t.Helper()
-		// Navigation replaces the document. A node query started on the old
-		// page can retain its old root while the new document already has focus.
-		for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); {
-			var focused bool
-			if err := chromedp.Do(ctx, evalInto(fmt.Sprintf("document.activeElement.matches(%q)", selector), &focused)); err == nil && focused {
-				return
-			}
-			time.Sleep(25 * time.Millisecond)
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(selector)),
+			chromedp.Poll[chromedp.Void](condition, chromedp.WithPollingTimeout(6*time.Second))); err != nil {
+			t.Fatalf("click %s: %v", selector, err)
 		}
-		t.Fatalf("the browser did not focus %s", selector)
-	}
-	clickToChapter := func(buttonSelector, markSelector string) {
-		t.Helper()
-		// A cross-chapter click destroys the JavaScript execution context.
-		// Dispatch browser input separately so the probe can return first.
-		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(buttonSelector))); err != nil {
-			t.Fatalf("click %s: %v", buttonSelector, err)
-		}
-		waitForFocusedMark(markSelector)
 	}
 	navigate := func(path string) {
 		t.Helper()
@@ -99,9 +83,12 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		assert(window.mdpressNotes.bookmark(), 'could not bookmark chapter');
 		await tick();
 	`)
-	navigate("/deep/second.html")
+	navigate("/deep/第二 章.html")
 	probe(`
 		await select('#two','highlight');
+		await select('#draft','note');
+		const field = document.querySelector('.reader-note-input'); field.value = 'Continue later.';
+		field.dispatchEvent(new Event('input'));
 		window.mdpressNotes.list();
 		assert(document.querySelector('#reader-panel-body').textContent.includes('Carry this annotation.'), 'lost note across chapters');
 		assert(!window.mdpressNotes.isBookmarked(), 'wrong bookmarked chapter');
@@ -112,19 +99,49 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		click('Export Markdown');
 		const md = await download.text();
 		assert(md.includes('Start with this line.') && md.includes('Carry this annotation.') && md.includes('guide/first.html#install') && md.includes('Chapter bookmark'), 'incomplete Markdown export: '+md);
+		assert(decodeURI(md).includes('deep/第二 章.html#second') && !md.includes('Second ·') && !md.includes('Continue later.'), 'wrong title or draft exported: '+md);
 	`)
-	clickToChapter("#reader-panel-body button.reader-primary", "#one mark")
+	clickToChapter("#reader-panel-body button.reader-primary", `document.activeElement.matches('#one mark')`)
 	probe(`
 		assert(window.mdpressNotes.isBookmarked(), 'canonical chapter and first-page alias diverged');
 		assert(document.querySelector('.reader-reread-progress').textContent === 'Highlight 1 / 2', 'incorrect reading order');
 	`)
-	clickToChapter(".reader-reread-bar button:nth-of-type(2)", "#two mark")
+	clickToChapter(".reader-reread-bar button:nth-of-type(2)", `document.activeElement.matches('#two mark')`)
 	probe(`
 		assert(document.querySelector('.reader-reread-progress').textContent === 'Highlight 2 / 2', 'incorrect next highlight');
 		document.querySelectorAll('.reader-reread-bar button')[2].click();
 		assert(document.querySelector('.reader-reread-bar').hidden, 'reread mode did not end');
 		document.querySelector('#two mark').click(); click('Delete mark');
 		assert(!document.querySelector('#two mark'), 'deleted highlight retained');
+		click('Continue writing');
+		assert(document.querySelector('.reader-note-input').value === 'Continue later.', 'rereading lost the draft');
+		window.mdpressNotes.list();
+		const link = document.querySelector('#reader-panel-body a');
+		assert(link.pathname === '/guide/first.html', 'bookmark lost its native link');
+		let intercepted;
+		link.addEventListener('click', e => { intercepted = e.defaultPrevented; e.preventDefault(); }, {once:true});
+		link.dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}));
+		assert(intercepted === false, 'modified bookmark click intercepted');
+	`)
+	clickToChapter("#reader-panel-body a", `!!document.querySelector('#one mark')`)
+	probe(`
+		assert(document.querySelector('#reader-panel').hidden, 'bookmark did not close the notes panel');
+		window.mdpressNotes.list(); click('Continue writing');
+		assert(document.querySelector('.reader-note-input').value === 'Continue later.', 'bookmark lost the draft');
+		window.mdpressNotes.list(); click('Go to passage'); await tick();
+		assert(location.hash.startsWith('#mdpress-mark-') && document.activeElement.matches('#one mark'), 'wrong same-chapter passage');
+		mdpressReader.article.style.minHeight = '2200px';
+		window.scrollTo({top:700, behavior:'instant'});
+		window.mdpressNotes.list(); click('Reread highlights'); await tick();
+		assert(scrollY < 700, 'reread did not focus the passage');
+		await new Promise(resolve => { window.addEventListener('hashchange', resolve, {once:true}); history.back(); });
+		await tick();
+		assert(scrollY === 700, 'returning to a note lost the reading position: ' + scrollY);
+		window.mdpressNotes.list(); click('Go to passage'); await tick();
+		assert(scrollY < 700 && document.activeElement.matches('#one mark'), 'reopening the same note did not refocus it');
+		window.mdpressNotes.list(); click('Reread highlights');
+		document.querySelector('.page-toc-nav a').click(); await tick();
+		assert(location.hash === '#install' && document.querySelector('.reader-reread-bar').hidden, 'outline left rereading active');
 	`)
 	navigate("/guide/first.html")
 	probe(`
@@ -137,4 +154,45 @@ func TestSiteReaderNotesAcrossChapters(t *testing.T) {
 		document.dispatchEvent(new Event('reader-page-change'));
 		assert(window.mdpressNotes.isBookmarked() && document.querySelector('#one mark'), 'original edition could not be restored');
 	`)
+}
+
+func TestSiteReaderNotesFollowSection(t *testing.T) {
+	dir := t.TempDir()
+	g := NewSiteGenerator(SiteMeta{Title: "Field Guide", Language: "en-US"})
+	g.AddChapter(SiteChapter{Title: "First", Filename: "first.html", Content: `<h1>First</h1>
+		<h2 id="同名">Learn <em>C#</em></h2><p id="first">Same words.</p>
+		<h2 id="同名-2">Learn <em>C#</em></h2><p id="second">Same words.</p>`})
+	if err := g.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	ctx := newBrowser(t)
+	var label string
+	var followed, ambiguous bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/first.html"),
+		chromedp.WaitReady(chromedp.CSS(".reader-selection-tools")),
+		evalInto(`(() => {
+			const p = document.getElementById('second');
+			getSelection().selectAllChildren(p);
+			return mdpressReader.headingFor(p).label;
+		})()`, &label),
+		chromedp.Click(chromedp.CSS(".reader-selection-tools [data-action=highlight]")),
+		evalInto(`(() => {
+			document.getElementById('first').insertAdjacentHTML('beforebegin','<p>New paragraph.</p>');
+			mdpressNotes.refresh();
+			return !!document.querySelector('#second mark.reader-mark') && !document.querySelector('#first mark');
+		})()`, &followed),
+		evalInto(`(() => {
+			document.getElementById('second').insertAdjacentHTML('beforebegin','<p>Same words.</p>');
+			mdpressNotes.refresh();
+			return !!document.querySelector('mark.reader-mark');
+		})()`, &ambiguous),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if label != "Learn C#" || !followed || ambiguous {
+		t.Fatalf("heading %q, highlighted original section=%v, highlighted ambiguous quote=%v", label, followed, ambiguous)
+	}
 }

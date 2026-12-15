@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
-import { forceParsing, syntaxTree } from "@codemirror/language";
+import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree, forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap, selectMatches } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
@@ -588,18 +588,36 @@ function open(text, options = {}) {
 
 // Finds text the reader selected in the page among the editor's visible
 // text, every mark folded, and returns its source range. Whitespace is
-// ignored: the page and the editor break lines differently.
+// ignored: the page and the editor break lines differently. Syntax the
+// editor shows near the caret is not on the page either, and the page
+// draws bullets, numbers and quote bars without text.
 const inlineMarks = /^(?:Emphasis|StrongEmphasis|Strikethrough|InlineCode)$/;
+const blockMarks = /^(?:HeaderMark|ListMark|QuoteMark|TaskMarker)$/;
+
+function blockMarkRanges(state) {
+  const ranges = [];
+  (ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)).iterate({
+    enter(node) { if (blockMarks.test(node.name)) ranges.push([node.from, node.to]); },
+  });
+  return ranges;
+}
 
 function visibleRange(view, text, near, includeMarks, span = null) {
   const wanted = text.replace(/\s+/g, "");
   if (!wanted) return null;
+  let keep = "";
   const places = [];
   let visible = "";
+  const marks = blockMarkRanges(view.state);
+  const inMark = position => marks.some(([from, to]) => position >= from && position < to);
   const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest(".md-syntax")) continue;
+    // A widget's text all stands at the position it replaces.
+    const widget = !!node.parentElement?.closest('[contenteditable="false"]');
+    const base = view.posAtDOM(node, 0);
     for (let index = 0; index < node.data.length; index++) {
-      if (/\s/.test(node.data[index])) continue;
+      if (/\s/.test(node.data[index]) || inMark(widget ? base : base + index)) continue;
       places.push([node, index]);
       visible += node.data[index];
     }
@@ -624,8 +642,27 @@ function visibleRange(view, text, near, includeMarks, span = null) {
         /\S/.test(view.state.sliceDoc(from - leading, from) + view.state.sliceDoc(to, to + trailing))) return null;
     from -= leading;
     to += trailing;
+    // The passage starts with the first block. Selected from its first
+    // letter, that block goes whole with its marks, and the text left of
+    // the last block keeps that block's marks: a heading or list item
+    // deleted with the paragraph after it leaves no empty one behind.
+    const { doc } = view.state;
+    const marksOnly = (start, end) => {
+      for (let position = start; position < end; position++) {
+        if (!/\s/.test(doc.sliceString(position, position + 1)) && !inMark(position)) return false;
+      }
+      return true;
+    };
+    if (to > doc.lineAt(from).to && marksOnly(0, from)) {
+      from = 0;
+      const last = doc.lineAt(to);
+      let opening = last.from;
+      while (opening < last.to && marksOnly(opening, opening + 1)) opening++;
+      const rest = doc.sliceString(to);
+      if (rest.trim() && opening <= to && /\S/.test(doc.sliceString(last.from, opening))) keep = doc.sliceString(last.from, opening);
+    }
   }
-  if (!includeMarks) return { anchor: from, head: to };
+  if (!includeMarks) return { anchor: from, head: to, keep };
   // A styled span selected whole goes with its marks, so none is left behind.
   for (let grown = true; grown;) {
     grown = false;
@@ -644,12 +681,12 @@ function visibleRange(view, text, near, includeMarks, span = null) {
       },
     });
   }
-  return { anchor: from, head: to };
+  return { anchor: from, head: to, keep };
 }
 
 // When the selection cuts across a formatting boundary, keep the marks
 // around the text left on either side. The replacement itself is plain text.
-function replaceAcrossPassages(state, { anchor, head }, replacement) {
+function replaceAcrossPassages(state, { anchor, head, keep = "" }, replacement) {
   const closing = [];
   const opening = [];
   syntaxTree(state).iterate({
@@ -679,12 +716,42 @@ function replaceAcrossPassages(state, { anchor, head }, replacement) {
       opening.shift();
     }
   }
-  const prefix = closing.reverse().join("") + leading + replacement;
+  const prefix = keep + closing.reverse().join("") + leading + replacement;
   return { from: anchor, to: head, insert: prefix + trailing + opening.join(""), caret: anchor + prefix.length };
 }
 
-function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, onChange, onKeyDown }) {
+// One newline only wraps a Markdown source line: the paragraph would look
+// split while it is typed and join again once it is saved. Return therefore
+// leaves the blank line a new paragraph needs, and never more than one.
+function breakParagraph(view) {
+  const { state } = view;
+  view.dispatch(state.changeByRange(range => {
+    const insert = state.sliceDoc(Math.max(0, range.from - 1), range.from) === "\n" ? "\n" : "\n\n";
+    return { changes: { from: range.from, to: range.to, insert }, range: EditorSelection.cursor(range.from + insert.length) };
+  }), { scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
+// Shift-Return breaks the line inside the paragraph, with the hard break
+// that stays visible in the source and survives rendering.
+function breakLine(view) {
+  view.dispatch(view.state.replaceSelection("\\\n"), { scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
+// A list item's passage starts with its marker, which stays hidden until the
+// caret reaches it. Return there starts the next item and, on an item left
+// empty, ends the list, as in any Markdown editor.
+const listItemSource = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+const listKeys = [
+  { key: "Enter", run: insertNewlineContinueMarkup, shift: breakLine },
+  { key: "Backspace", run: deleteMarkupBackward },
+];
+
+function createPassageEditor(parent, markdownSource, { caret, hit, select, label, compactSoftBreaks, paragraphBreaks, onChange, onKeyDown }) {
+  const inList = listItemSource.test(markdownSource);
   const editable = new Compartment();
+  let openingHit;
   const view = new EditorView({
     state: EditorState.create({
       doc: markdownSource,
@@ -694,6 +761,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
         history(),
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         passagePresentation(compactSoftBreaks),
+        inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
         editable.of([]),
         drawSelection(),
         EditorView.lineWrapping,
@@ -723,23 +791,46 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
             });
           },
         }),
-        EditorView.domEventHandlers({ keydown: onKeyDown }),
-        EditorView.updateListener.of(update => {
-          if (update.docChanged) onChange();
+        EditorView.domEventHandlers({
+          keydown: onKeyDown,
+          mousedown(event, view) {
+            // Revealing Markdown between clicks can move the word under the
+            // pointer. Only the second click of the opening gesture needs it.
+            const first = openingHit;
+            openingHit = null;
+            if (!first || event.detail !== 2 || event.button !== 0 ||
+                event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
+            const word = view.state.wordAt(first.anchor);
+            if (!word || word.to < first.head) return false;
+            view.dispatch({ selection: word, userEvent: "select.pointer" });
+            return true;
+          },
         }),
-        keymap.of([...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
+        EditorView.updateListener.of(update => {
+          if (update.docChanged) {
+            openingHit = null;
+            onChange();
+          }
+        }),
+        keymap.of([...(paragraphBreaks ? [{ key: "Enter", run: breakParagraph, shift: breakLine }] : []),
+          ...(inList ? listKeys : []),
+          ...historyKeymap, ...linkBoundaryKeys, ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter")]),
       ],
     }),
     parent,
   });
   let matched = false;
   if (select || hit) {
+    // The first parse stops after a few milliseconds. Cut short on a slow
+    // machine, it leaves marks unfolded and the page's text unmatched.
+    forceParsing(view, view.state.doc.length, 1000);
     const target = select ?? hit;
     const range = select?.whole ? { anchor: 0, head: view.state.doc.length }
       : visibleRange(view, target.text ?? "", target.near ?? 0, !!select && !select.preserveMarks, select?.span);
     const effects = interaction.of({ focused: true });
     if (range && range.anchor < range.head) {
       matched = true;
+      if (hit && !select) openingHit = range;
       if (typeof select?.replacement === "string") {
         const { caret, ...changes } = select.span ? replaceAcrossPassages(view.state, range, select.replacement) :
           { from: range.anchor, to: range.head, insert: select.replacement, caret: range.anchor + select.replacement.length };
@@ -761,6 +852,14 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     value: () => view.state.doc.toString(),
     composing: () => view.compositionStarted,
     focus: () => view.focus(),
+    // Keys typed before the passage opened arrive here as text. A Return
+    // among them still means what Return means in this passage.
+    insertText: text => text.split("\n").forEach((part, index) => {
+      if (index && !(paragraphBreaks ? breakParagraph(view) : inList && insertNewlineContinueMarkup(view))) {
+        view.dispatch({ ...view.state.replaceSelection("\n"), userEvent: "input.type" });
+      }
+      if (part) view.dispatch({ ...view.state.replaceSelection(part), userEvent: "input.type" });
+    }),
     selectAll: () => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }),
     // Whether an arrow key would leave the passage: the caret is at its
     // start or end, or on its first or last line. Up and Down give the

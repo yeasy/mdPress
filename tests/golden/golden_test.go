@@ -144,7 +144,7 @@ func TestGoldenHTML(t *testing.T) {
 	}
 
 	coverGen := cover.NewCoverGenerator(cfg.Book, nil)
-	coverHTML := coverGen.RenderHTML()
+	coverHTML := coverGen.RenderFragment()
 
 	chapters, allHeadings := parseChapters(t, cfg)
 
@@ -167,6 +167,9 @@ func TestGoldenHTML(t *testing.T) {
 		t.Fatalf("failed to render HTML: %v", err)
 	}
 
+	if strings.Count(got, "<!DOCTYPE html>") != 1 || strings.Count(got, `class="cover-page"`) != 1 {
+		t.Error("embed just the cover contents inside the PDF's single cover page")
+	}
 	checkGolden(t, filepath.Join(goldenDir(t), "full.html"), got)
 }
 

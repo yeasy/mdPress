@@ -52,7 +52,7 @@ For file formats, `--output` sets the base path and mdPress adds the format suff
 - `book.epub`
 - `book-typst.pdf` (typst format)
 
-If you pass a directory — an existing one, or any path with a trailing slash — the files are written inside that directory, and site pages are written directly into it (in place, without pruning existing files there). Any other path is treated as a filename base: `--output release/manual.html` produces `release/manual.html`, `release/manual.pdf`, and the site at `release/manual_site/`.
+If you pass a directory — an existing one, or any path with a trailing slash — the files are written inside that directory. If you request `site` together with a file format, mdPress writes pages there without pruning existing files. Any other path is treated as a filename base: `--output release/manual.html` produces `release/manual.html`, `release/manual.pdf`, and the site at `release/manual_site/`.
 
 When `site` is the **only** requested format, `--output <path>` is the site directory itself — no `_site` suffix and no guessing about whether the path exists yet:
 
@@ -62,16 +62,11 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 The `_site` suffix only appears when `site` is requested alongside a file format, because then the two share one base name.
 
-The `site` format produces a directory rather than a single file. By default it is
-written to `_book/` under the project directory — the same location `mdpress serve`
-uses, and the directory the deployment examples assume. The default site build is
-staged in a temporary directory and atomically swapped into `_book/`, so pages left
-over from renamed or removed chapters are pruned; a non-empty target that does not
-look generated (no `index.html`/`search-index.json`) is refused as a safety measure.
+The default site directory is `_book/`, which `mdpress serve` also uses. After a successful build, mdPress replaces the whole site directory to remove pages for renamed or deleted chapters. Keep your own files elsewhere. If mdPress cannot identify a dedicated site or finds other exports there, choose a new directory with `--output ./website`.
 
 **Multi-language exception:** projects with a `LANGS.md` build one tree per language
-under the output root — `<output>/en/`, `<output>/zh/` — with the language switcher at
-`<output>/index.html`. Without `--output` the root is `_book/`.
+under the output root — `<output>/en/`, `<output>/zh/` — with a root
+`<output>/index.html` that opens the reader's language. Without `--output` the root is `_book/`.
 
 Remote GitHub builds (e.g. `mdpress build https://github.com/user/repo`) without
 `--output` write their outputs to the current working directory: files as
@@ -94,18 +89,66 @@ Two `output` config fields extend the site:
 - `edit_base`: a base URL such as `https://github.com/user/repo/edit/main/`. When
   set, every chapter page gets an "Edit this page" link.
 
+With `site_url` set, every page also carries structured data (schema.org `Book`, `Chapter` and the path through the contents) for search engines.
+
+### Hosting a book
+
+A website that publishes books can add to them without changing the books or editing the generated pages.
+
+**Its own markup.** `output.head_html`, `output.sidebar_html` and `output.menu_html` add raw HTML at the end of each page's `<head>`, above the book's title in the sidebar, and at the top of the **More** (⋯) menu.
+
+**Settings kept outside the book.** Put them in a file of your own and pass it to the build. They win over the book's settings, whether the book has a `book.yaml` or not:
+
+```yaml
+# hosting.yaml
+output:
+  site_url: https://example.com/books/cooking/
+  head_html: <script src="/statistics.js" defer></script>
+  sidebar_html: <a href="/books/">← All books</a>
+languages:            # only for a project with LANGS.md
+  zh:
+    output:
+      sidebar_html: <a href="/zh/books/">← 书架</a>
+```
+
+```bash
+mdpress build ./cooking --format site --overlay hosting.yaml --output public/books/cooking
+```
+
+The file can set anything under `book` and `output`. In a multi-language project, `site_url` is the address of the whole project: mdPress adds each language's directory to it.
+
+**A description for your pages.** The site contains `site.json`, with the book's title, subtitle, description, author, language, version, cover and every page in reading order. In a multi-language project it also lists the languages. The page with the same `path` in another language's `site.json` is the translation. When every language has a directory of its own, the output root has a `site.json` that lists them. Paths are relative to the file, and `url` fields are present when `site_url` is set:
+
+```json
+{
+  "title": "Cooking",
+  "language": "en-US",
+  "cover": "assets/cover-1f0c….png",
+  "languages": [
+    { "name": "English", "language": "en-US", "path": "./" },
+    { "name": "中文", "language": "zh-CN", "path": "../zh/" }
+  ],
+  "pages": [
+    { "path": "index.html", "title": "Cooking", "source": "README.md" },
+    { "path": "01_knives.html", "title": "Knives", "number": "1", "source": "01_knives.md" }
+  ]
+}
+```
+
 ### Reading tools
 
-Hover over an internal link to preview the passage and a nearby example. On touchscreens, tap the preview button beside the link. Keyboard users can focus that button and press Enter. Open the passage to navigate, or press Escape to dismiss the preview. Answer citations also offer previews. Expand **Referenced from** at the end of a chapter to see the referring sections and their context. These backlinks also work in a site opened from disk.
+In a reading site, hover over an internal link for about a second to preview the passage and a nearby example. On a touch screen, tap the preview icon beside the link. With a keyboard, Tab to the preview button and press Enter. Click the original link or the title in the preview to jump to the passage. Press Escape to dismiss the preview. Answer citations also offer previews.
 
 Open the generated site over HTTP, for example with `mdpress serve --open`. Select text within a paragraph to highlight it or add a note. The bookmark beside the chapter title saves the whole chapter. In **My notes**, start rereading your highlights to jump from passage to passage in chapter order. You can also export highlights, notes and bookmarks as Markdown.
 
-These records are kept in this browser for this book and version. Export them before clearing the site's browser storage.
+The browser keeps saved notes and bookmarks for this book and version. Export them before clearing site data. You can continue a draft note as you move between chapters in the same tab. Choose **Save note** before reloading or closing the tab.
+
+After following a link to another chapter or section, use the browser’s Back and Forward buttons to return to the passage you were reading.
 
 **Ask the book** is optional. Each reader can connect a local Ollama model. The author's publishing machine needs no model. To try it:
 
 1. Start Ollama on the computer running your browser. The Ollama desktop app starts the service, or you can run `ollama serve` from a terminal. The reader connects to `http://127.0.0.1:11434`.
-2. Download a text model, for example with `ollama pull gemma3:1b`. In **Reading settings**, select **Find local models**, choose the installed model, then select **Enable local answers**. Use an Ollama release that supports the `:local` model selector. [Example model](https://ollama.com/library/gemma3:1b)
+2. Download a text model, for example with `ollama pull gemma3:1b`. Open **More** (⋯) in the toolbar and choose **Reading assistant settings**, select **Find local models**, choose the installed model, then select **Enable local answers**. Use an Ollama release that supports the `:local` model selector. [Example model](https://ollama.com/library/gemma3:1b)
 3. Ask a question about the book or select a passage to ask about it. The browser sends your question and relevant excerpts to Ollama. Use the source links to check the answer in context, then return to the answer to continue.
 
 When you preview a trusted local book with `mdpress serve` and open its loopback address, **Reading assistant settings** also offers **ChatGPT plan**, **OpenRouter**, and **API key**. Sign in with an eligible ChatGPT account to authorize plan usage, sign in to OpenRouter to use its account balance, or enter an API key for a supported provider. Choose a model and enable it for the book. The first cloud question in a reading session lets you review the excerpts and the receiving service before sending. The preview server keeps credentials in your local user configuration, outside the generated site. Static exports and previews shared over the network use local Ollama.
@@ -129,13 +172,17 @@ Portable attachments support CSV, TSV, TXT, PDF, ZIP, DOCX, XLSX, PPTX, ODT, ODS
 
 ## PDF Options
 
-By default the PDF footer is a centered page number and there is no header; customize
-both via `style.header`/`style.footer` (see the
-[configuration reference](../reference/configuration.md)). The new `output.tagged_pdf`
-option defaults to `true` (accessible tagged PDF); set it to `false` for noticeably
-smaller files.
+In a Chromium PDF, each top-level chapter starts on a new page. Files nested under it in the outline continue on the same page if space permits. English paragraphs align left. The table of contents distinguishes chapters from sections and keeps each chapter heading with its first entry where possible. Figure captions are centered and stay with the figure when space permits.
 
-With the built-in `technical` theme, Chromium PDF uses offline print fonts by default.
+The PDF expands collapsible sections. If a left-to-right Mermaid flowchart is too wide to read, mdPress tries a top-to-bottom layout and uses it only if the labels become substantially larger. This leaves the source and web editions unchanged.
+
+The default header shows the book title on the left and the current chapter on the right. The page number appears at the bottom center. See [Headers and Footers](../themes/headers-footers.md) for examples and margin requirements.
+
+If the first chapter is the book’s `README.md`, you can use its cover art as the first page. For example, include `![Book cover](cover.png)` in that file. mdPress moves the image to the cover in the PDF and leaves the source unchanged. See the [configuration reference](../reference/configuration.md) for the selection rules.
+
+By default, `output.tagged_pdf` is `true`. Set it to `false` to reduce file size at the cost of accessibility.
+
+With the built-in `technical` or `elegant` theme, Chromium PDF uses offline print fonts by default.
 Chapter titles and prose use Source Serif 4 and, for Simplified Chinese, Noto Serif SC.
 Chapter numbers, contents page references, and tables use Source Sans 3, paired with Noto Sans SC for Simplified Chinese.
 Code keeps its monospace Latin characters. The PDF embeds the glyphs it uses.

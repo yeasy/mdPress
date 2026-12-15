@@ -1,16 +1,18 @@
 // build_multilingual.go builds LANGS.md projects: one book per language under
-// a shared output root, the landing page, and the per-page language switcher.
+// a shared output root, and the landing page. language_switch.go links
+// the languages to each other.
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
@@ -19,13 +21,15 @@ import (
 )
 
 type languageBuildSummary struct {
-	Name    string
-	Dir     string
-	Title   string
-	Outputs map[string]string
+	Name     string
+	Dir      string
+	Title    string
+	Language string // BCP 47 tag, such as "zh-CN".
+	SiteURL  string // Public address of this language's site, if configured.
+	Outputs  map[string]string
 }
 
-func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputOverride string, logger *slog.Logger) error {
+func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputOverride string, overlay *config.Overlay, logger *slog.Logger) error {
 	rootDir, err := normalizeMultilingualRootDir(rootDir)
 	if err != nil {
 		return fmt.Errorf("normalize multilingual root dir: %w", err)
@@ -44,35 +48,51 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 		outputRoot = multilingualOutputRoot(outputOverride)
 	}
 
-	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot)
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot, overlay)
 	if err != nil {
 		return err
 	}
 	landing := multilingualLandingPath(outputRoot)
+	hasLanding := !i18n.HasRoot(langs)
 	if buildPlanOnly || !quiet {
 		for _, variant := range variants {
 			printOutputPaths("Planned", variant.summary.Outputs)
 		}
-		printOutputPaths("Planned", map[string]string{"index": landing})
+		if hasLanding {
+			printOutputPaths("Planned", map[string]string{"index": landing})
+		}
 	}
 	if buildPlanOnly {
 		return nil
 	}
-	if err := renderLanguageBuilds(ctx, variants, formats, outputRoot, logger); err != nil {
+	if err := renderLanguageBuilds(ctx, variants, formats, outputRoot, logger, nil); err != nil {
 		return err
 	}
-	fmt.Printf("  ✓ Generated index → %s\n", landing)
+	if hasLanding {
+		fmt.Printf("  ✓ Generated index → %s\n", landing)
+	}
 	return nil
 }
 
 // buildMultilingualTree runs the same plan and render steps for local
 // previews without printing a new list of destinations on every live reload.
-func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger) error {
-	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot)
+// renderRoot builds the language beside LANGS.md, if there is one.
+func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig) error) error {
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot, nil)
 	if err != nil {
 		return err
 	}
-	return renderLanguageBuilds(ctx, variants, formats, outputRoot, logger)
+	return renderLanguageBuilds(ctx, variants, formats, outputRoot, logger, renderRoot)
+}
+
+// needsLanguageFolder reports whether cfg belongs to a project whose
+// languages all live in folders of their own, so it is not itself a book.
+func needsLanguageFolder(cfg *config.BookConfig) bool {
+	if cfg.LangsFile == "" {
+		return false
+	}
+	langs, _ := i18n.ParseLangsFile(cfg.LangsFile)
+	return len(langs) > 0 && !i18n.HasRoot(langs)
 }
 
 type languageBuild struct {
@@ -82,7 +102,21 @@ type languageBuild struct {
 	summary    languageBuildSummary
 }
 
-func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string) ([]languageBuild, error) {
+func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, overlay *config.Overlay) ([]languageBuild, error) {
+	if i18n.HasRoot(langs) {
+		// Its site can replace the whole output directory, so it comes first.
+		// The menus list the languages in the same order.
+		root := slices.IndexFunc(langs, func(l i18n.LangDef) bool { return l.Dir == i18n.RootDir })
+		langs = slices.Concat(langs[root:root+1], langs[:root], langs[root+1:])
+	} else if err := checkExistingHome(multilingualLandingPath(outputRoot), landingGenerator, oldLandingIntro); err != nil {
+		return nil, err
+	}
+	// The project may name the author once, beside LANGS.md. That beats a
+	// guess from the repository in a language that names none.
+	author := ""
+	if project, err := config.Discover(ctx, rootDir); err == nil && project.IsSet("book.author") {
+		author = project.Book.Author
+	}
 	variants := make([]languageBuild, 0, len(langs))
 	for _, lang := range langs {
 		langDir := filepath.Join(rootDir, lang.Dir)
@@ -104,6 +138,14 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 			}
 		}
 
+		if author != "" && !langCfg.IsSet("book.author") {
+			langCfg.Book.Author = author
+		}
+
+		if err := overlay.Apply(langCfg, lang.Dir); err != nil {
+			return nil, err
+		}
+
 		// Every language lands in <root>/<langDir>/ under one output root, so
 		// the whole build is a single deployable tree whatever form --output
 		// took. It used to produce three different shapes — sibling
@@ -122,13 +164,16 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		}
 		variants = append(variants, languageBuild{
 			config: langCfg, baseOutput: baseOutput, siteDir: langSiteDir,
-			summary: languageBuildSummary{Name: lang.Name, Dir: lang.Dir, Title: langCfg.Book.Title, Outputs: paths},
+			summary: languageBuildSummary{
+				Name: lang.Name, Dir: lang.Dir, Title: langCfg.Book.Title,
+				Language: langCfg.Book.Language, SiteURL: langCfg.Output.SiteURL, Outputs: paths,
+			},
 		})
 	}
 	return variants, nil
 }
 
-func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats []string, outputRoot string, logger *slog.Logger) error {
+func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig) error) error {
 	// Every language prints its own PDF; print them all in one Chrome.
 	var shared buildResources
 	if containsBuildFormat(formats, "pdf") {
@@ -138,16 +183,28 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats
 	summaries := make([]languageBuildSummary, 0, len(variants))
 	for _, variant := range variants {
 		logger.Info("building language variant", slog.String("name", variant.summary.Name), slog.String("dir", variant.config.BaseDir()))
-		if err := executeBuildWithResources(ctx, variant.config, formats, variant.baseOutput, variant.siteDir, logger, shared); err != nil {
+		var err error
+		if variant.summary.Dir == i18n.RootDir && renderRoot != nil {
+			err = renderRoot(variant.config)
+		} else {
+			err = executeBuildWithResources(ctx, variant.config, formats, variant.baseOutput, variant.siteDir, logger, shared)
+		}
+		if err != nil {
 			return fmt.Errorf("failed to build language %s: %w", variant.summary.Dir, err)
 		}
 		summaries = append(summaries, variant.summary)
 	}
-	if err := writeMultilingualLandingPage(outputRoot, summaries); err != nil {
-		return fmt.Errorf("failed to write multilingual landing page: %w", err)
+	// A language beside LANGS.md has its own home page at the root.
+	if summaries[0].Dir != i18n.RootDir {
+		if err := writeMultilingualLandingPage(outputRoot, summaries); err != nil {
+			return fmt.Errorf("failed to write multilingual landing page: %w", err)
+		}
 	}
-	if err := injectMultilingualSwitchers(outputRoot, summaries); err != nil {
+	if err := injectMultilingualSwitchers(summaries); err != nil {
 		return fmt.Errorf("failed to inject multilingual switchers: %w", err)
+	}
+	if err := describeLanguages(outputRoot, summaries, variants); err != nil {
+		return fmt.Errorf("failed to describe the languages: %w", err)
 	}
 	return nil
 }
@@ -186,6 +243,52 @@ func multilingualLandingPath(outputRoot string) string {
 	return filepath.Join(outputRoot, "index.html")
 }
 
+// landingGenerator marks the page as mdPress's own, to be replaced by the
+// next build. Releases before v0.23.0 are known by their description.
+const (
+	landingGenerator = `<meta name="generator" content="mdPress languages">`
+	oldLandingIntro  = "Select a language output generated from this multi-language project."
+	landingSiteLink  = `<p><a href="`
+)
+
+// A multilingual preview has a language picker and one site per language.
+// Older pickers also list the downloads in a shared output directory.
+func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) bool {
+	current := strings.Contains(home, landingGenerator) && strings.Contains(home, landingSiteLink)
+	if !current && (!strings.Contains(home, oldLandingIntro) || !strings.Contains(home, ">SITE</a>")) {
+		return false
+	}
+	for _, format := range []string{"HTML", "PDF", "EPUB"} {
+		if strings.Contains(home, ">"+format+"</a>") {
+			return false
+		}
+	}
+	// Inspect the published tree, not LANGS.md: languages may have been
+	// added or removed since the last preview. Stop at each site's root.
+	found := false
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == dir || !entry.IsDir() {
+			return err
+		}
+		index := filepath.Join(path, "index.html")
+		if _, err := os.Lstat(index); errors.Is(err, fs.ErrNotExist) {
+			return nil // Language paths may be nested.
+		}
+		lang, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(path)
+		if err != nil || !dedicatedSite(path, sitePagePrefix(index, 64<<10)) ||
+			hasBookExports(path, filepath.Join(cfg.BaseDir(), lang), entries) {
+			return fs.ErrInvalid
+		}
+		found = true
+		return fs.SkipDir
+	})
+	return err == nil && found
+}
+
 func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSummary) error {
 	if len(summaries) == 0 {
 		return nil
@@ -196,56 +299,47 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	if err := utils.EnsureDir(landingDir); err != nil {
 		return fmt.Errorf("create landing directory: %w", err)
 	}
-	defaultTarget := defaultLanguageTarget(landingDir, summaries)
+	title := landingTitle(summaries)
 
 	var b strings.Builder
-	b.WriteString("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n")
-	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n")
-	b.WriteString("<title>Language Variants</title>\n<style>\n")
-	b.WriteString("body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",\"Noto Sans SC\",sans-serif;background:#f6f7fb;color:#1f2937;margin:0;padding:40px;line-height:1.6;} ")
-	b.WriteString(".wrap{max-width:920px;margin:0 auto;} h1{margin:0 0 8px;font-size:2rem;} p{color:#4b5563;} ")
-	b.WriteString(".notice{margin-top:8px;padding:10px 14px;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;color:#3730a3;} ")
-	b.WriteString(".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:24px;} ")
-	b.WriteString(".card{background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:18px 20px;box-shadow:0 6px 24px rgba(15,23,42,.06);} ")
-	b.WriteString(".card h2{margin:0 0 4px;font-size:1.1rem;} .meta{color:#6b7280;font-size:.9rem;margin-bottom:12px;} ")
-	b.WriteString("ul{list-style:none;padding:0;margin:0;} li+li{margin-top:8px;} a{color:#2563eb;text-decoration:none;} a:hover{text-decoration:underline;}\n")
-	b.WriteString("</style>\n</head>\n<body>\n<div class=\"wrap\">\n<h1>Language Variants</h1>\n")
-	b.WriteString("<p>Select a language output generated from this multi-language project.</p>\n<div class=\"grid\">\n")
-	if defaultTarget != "" {
-		fmt.Fprintf(&b, "<div class=\"notice\">Redirecting to the default language in a moment. If you prefer, choose a language below. <a href=\"%s\">Open default now</a>.</div>\n", utils.EscapeHTML(defaultTarget))
+	fmt.Fprintf(&b, "<!DOCTYPE html>\n<html lang=\"%s\">\n<head>\n<meta charset=\"UTF-8\">\n", utils.EscapeHTML(summaries[0].Language))
+	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<meta name=\"color-scheme\" content=\"light dark\">\n")
+	b.WriteString(landingGenerator + "\n")
+	fmt.Fprintf(&b, "<title>%s</title>\n", utils.EscapeHTML(title))
+	b.WriteString(languageAlternates(homeAlternates(summaries), multilingualRootURL(summaries)))
+	script, err := languageRedirectScript(landingDir, summaries)
+	if err != nil {
+		return err
 	}
-
+	b.WriteString(script)
+	b.WriteString(landingStyle + "</head>\n<body>\n<main>\n")
 	for _, summary := range summaries {
-		b.WriteString("<section class=\"card\">\n")
-		fmt.Fprintf(&b, "<h2>%s</h2>\n", utils.EscapeHTML(summary.Name))
-		if summary.Title != "" {
-			fmt.Fprintf(&b, "<div class=\"meta\">%s</div>\n", utils.EscapeHTML(summary.Title))
-		} else {
-			fmt.Fprintf(&b, "<div class=\"meta\">%s</div>\n", utils.EscapeHTML(summary.Dir))
-		}
-		b.WriteString("<ul>\n")
-		for _, key := range []string{"html", "site", "pdf", "epub"} {
-			target, ok := summary.Outputs[key]
-			if !ok {
-				continue
-			}
-			rel, err := filepath.Rel(landingDir, target)
+		fmt.Fprintf(&b, "<section lang=\"%s\">\n<h2>%s</h2>\n", utils.EscapeHTML(summary.Language), utils.EscapeHTML(summary.Name))
+		link := func(key string) string {
+			rel, err := filepath.Rel(landingDir, summary.Outputs[key])
 			if err != nil {
-				rel = target
+				rel = summary.Outputs[key]
 			}
-			fmt.Fprintf(&b, "<li><a href=\"%s\">%s</a></li>\n", utils.EscapeHTML(filepath.ToSlash(rel)), strings.ToUpper(key))
+			return utils.EscapeHTML(filepath.ToSlash(rel))
 		}
-		b.WriteString("</ul>\n</section>\n")
+		title := utils.EscapeHTML(cmp.Or(summary.Title, summary.Name))
+		if _, ok := summary.Outputs["site"]; ok {
+			fmt.Fprintf(&b, "%s%s\">%s</a></p>\n", landingSiteLink, link("site"), title)
+		} else {
+			fmt.Fprintf(&b, "<p>%s</p>\n", title)
+		}
+		var downloads strings.Builder
+		for _, key := range []string{"html", "pdf", "epub"} {
+			if _, ok := summary.Outputs[key]; ok {
+				fmt.Fprintf(&downloads, "<li><a href=\"%s\">%s</a></li>\n", link(key), strings.ToUpper(key))
+			}
+		}
+		if downloads.Len() > 0 {
+			fmt.Fprintf(&b, "<ul>\n%s</ul>\n", downloads.String())
+		}
+		b.WriteString("</section>\n")
 	}
-
-	if defaultTarget != "" {
-		// Use Go's %q for safe JS string quoting, then prevent </script> tag injection.
-		quoted := fmt.Sprintf("%q", defaultTarget)
-		quoted = strings.ReplaceAll(quoted, "</", `<\/`)
-		const autoRedirectDelayMS = 1200
-		fmt.Fprintf(&b, "<script>setTimeout(function(){ window.location.href = %s; }, %d);</script>\n", quoted, autoRedirectDelayMS)
-	}
-	b.WriteString("</div>\n</div>\n</body>\n</html>\n")
+	b.WriteString("</main>\n</body>\n</html>\n")
 	tmpFile, err := os.CreateTemp(filepath.Dir(landingPath), "landing-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp landing page: %w", err)
@@ -267,206 +361,18 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	return nil
 }
 
-// defaultLanguageTarget is where the landing page sends a visitor: the first
-// language's site when one was built, otherwise its single-file HTML.
-//
-// The landing page is the root of the output tree, so it is what a web
-// server or `mdpress serve` shows first. The site is the browsable edition —
-// per-page navigation, search, the language switcher on every page — while
-// the single-file HTML is an offline/download artifact with every image
-// inlined. Preferring the single-file HTML whenever it existed sent everyone
-// who opened a deployed `--format site,html` build to a multi-megabyte page
-// instead of the site.
-func defaultLanguageTarget(landingDir string, summaries []languageBuildSummary) string {
-	if len(summaries) == 0 {
-		return ""
-	}
+// landingTitle names the book in each of its languages.
+func landingTitle(summaries []languageBuildSummary) string {
+	var titles []string
 	for _, summary := range summaries {
-		for _, key := range siteOutputPreference {
-			if target, ok := summary.Outputs[key]; ok {
-				rel, err := filepath.Rel(landingDir, target)
-				if err == nil {
-					return filepath.ToSlash(rel)
-				}
-			}
+		if summary.Title != "" && !slices.Contains(titles, summary.Title) {
+			titles = append(titles, summary.Title)
 		}
 	}
-	return ""
-}
-
-// Output preferences for the language switcher. A switcher links each other
-// language to the same kind of output the reader is in: from a site page to
-// the other language's site, from the single-file HTML to the other
-// language's single-file HTML, falling back to whichever exists.
-var (
-	singleFileOutputPreference = []string{"html", "site"}
-	siteOutputPreference       = []string{"site", "html"}
-)
-
-func injectMultilingualSwitchers(outputRoot string, summaries []languageBuildSummary) error {
-	if len(summaries) < 2 {
-		return nil
+	if len(titles) == 0 {
+		return summaries[0].Name
 	}
-
-	landingPath := multilingualLandingPath(outputRoot)
-	for _, summary := range summaries {
-		langDir := summary.Dir
-		// The single-file HTML first: it can share a directory with the site,
-		// and the site walk below leaves an already-injected page alone.
-		if htmlPath, ok := summary.Outputs["html"]; ok {
-			switcherHTML, err := buildLanguageSwitcherHTML(filepath.Dir(htmlPath), landingPath, summaries, langDir, singleFileOutputPreference...)
-			if err != nil {
-				return fmt.Errorf("build language switcher for %s: %w", langDir, err)
-			}
-			if err := injectBannerIntoOutput(htmlPath, switcherHTML); err != nil {
-				return fmt.Errorf("inject language banner into %s: %w", htmlPath, err)
-			}
-		}
-		// Every site page links to the other languages' sites. It used to
-		// prefer the single-file HTML whenever one was built, so with
-		// --format site,html the zh site's switcher sent readers out of the
-		// site to ../en/<Book>.html instead of to the English site.
-		if siteIndex, ok := summary.Outputs["site"]; ok {
-			siteDir := filepath.Dir(siteIndex)
-			perPage := func(pageDir string) (string, error) {
-				return buildLanguageSwitcherHTML(pageDir, landingPath, summaries, langDir, siteOutputPreference...)
-			}
-			if err := injectBannerIntoSite(siteDir, perPage); err != nil {
-				return fmt.Errorf("inject banner into site %s: %w", siteDir, err)
-			}
-		}
-	}
-	return nil
-}
-
-// preferredLanguageFile returns the output of summary to link to: the first of
-// order that was built (by default the single-file HTML, then the site).
-func preferredLanguageFile(summary languageBuildSummary, order ...string) string {
-	if len(order) == 0 {
-		order = singleFileOutputPreference
-	}
-	for _, key := range order {
-		if target, ok := summary.Outputs[key]; ok {
-			return target
-		}
-	}
-	return ""
-}
-
-// buildLanguageSwitcherHTML renders the language switcher for a page in
-// currentDir. Each language links to its output chosen by order (see
-// preferredLanguageFile).
-func buildLanguageSwitcherHTML(currentDir, landingPath string, summaries []languageBuildSummary, currentLangDir string, order ...string) (string, error) {
-	landingRel, err := filepath.Rel(currentDir, landingPath)
-	if err != nil {
-		return "", err
-	}
-
-	var b strings.Builder
-	b.WriteString(`<nav class="mdpress-lang-switcher" aria-label="Language switcher"><span>Languages:</span>`)
-	for _, summary := range summaries {
-		target := preferredLanguageFile(summary, order...)
-		if target == "" {
-			continue
-		}
-		rel, err := filepath.Rel(currentDir, target)
-		if err != nil {
-			return "", err
-		}
-		if summary.Dir == currentLangDir {
-			fmt.Fprintf(&b, `<span class="current">%s</span>`, utils.EscapeHTML(summary.Name))
-		} else {
-			fmt.Fprintf(&b, `<a href="%s">%s</a>`, utils.EscapeHTML(filepath.ToSlash(rel)), utils.EscapeHTML(summary.Name))
-		}
-	}
-	fmt.Fprintf(&b, `<a href="%s">All languages</a>`, utils.EscapeHTML(filepath.ToSlash(landingRel)))
-	b.WriteString(`</nav>`)
-	return b.String(), nil
-}
-
-func injectBannerIntoOutput(targetPath string, bannerHTML string) error {
-	const maxOutputHTMLSize = 256 * 1024 * 1024 // 256 MB
-
-	f, err := os.Open(targetPath)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil // File does not exist yet; skip silently.
-		}
-		return fmt.Errorf("failed to read %s for language switcher injection: %w", targetPath, err)
-	}
-	defer f.Close() //nolint:errcheck
-
-	fi, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("failed to stat %s: %w", targetPath, err)
-	}
-	if fi.Size() > maxOutputHTMLSize {
-		return fmt.Errorf("output file %s too large (%d bytes)", targetPath, fi.Size())
-	}
-
-	content, err := io.ReadAll(io.LimitReader(f, maxOutputHTMLSize+1))
-	if err != nil {
-		return fmt.Errorf("failed to read %s for language switcher injection: %w", targetPath, err)
-	}
-	f.Close() //nolint:errcheck // close read handle before writing to avoid locking on Windows
-
-	updated := injectBannerIntoHTML(string(content), bannerHTML)
-	if updated == string(content) {
-		return nil
-	}
-	return os.WriteFile(targetPath, []byte(updated), 0o644)
-}
-
-// injectBannerIntoSite adds the language switcher to generated pages of one
-// language's site. The banner is rendered per page directory rather than once
-// for the whole site: its links are relative, so a banner built for the site
-// root points one level too high from a page in a subdirectory. Injecting a
-// single pre-rendered banner everywhere left the switcher dead on every nested
-// page -- 28 of the 31 pages of mdpress's own manual, in both languages.
-func injectBannerIntoSite(siteDir string, banner func(pageDir string) (string, error)) error {
-	return filepath.WalkDir(siteDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return fmt.Errorf("walking site dir %s: %w", path, err)
-		}
-		if d.IsDir() || strings.ToLower(filepath.Ext(path)) != ".html" {
-			return nil
-		}
-		bannerHTML, buildErr := banner(filepath.Dir(path))
-		if buildErr != nil {
-			return fmt.Errorf("build language switcher for %s: %w", path, buildErr)
-		}
-		return injectBannerIntoOutput(path, bannerHTML)
-	})
-}
-
-const languageSwitcherSlot = `<template id="mdpress-language-switcher"></template>`
-
-const languageSwitcherStyle = `<style>
-.mdpress-lang-switcher {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .25rem .85rem;
-  margin: 0 0 1.25rem;
-  padding: 0 0 .65rem;
-  border-bottom: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
-  font-size: .875rem;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.mdpress-lang-switcher .current { font-weight: 700; }
-.mdpress-lang-switcher a { color: var(--color-link, inherit); text-decoration: underline; text-underline-offset: .15em; }
-.mdpress-lang-switcher a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-</style>`
-
-func injectBannerIntoHTML(htmlContent string, bannerHTML string) string {
-	if !strings.Contains(htmlContent, languageSwitcherSlot) {
-		return htmlContent
-	}
-	// Keep the switcher inside the reading layout. A direct child of body
-	// competes with the chapter for a column in both HTML formats.
-	htmlContent = strings.Replace(htmlContent, languageSwitcherSlot, bannerHTML, 1)
-	return strings.Replace(htmlContent, "</head>", languageSwitcherStyle+"</head>", 1)
+	return strings.Join(titles, " · ")
 }
 
 func guessLanguageCode(langDir string) string {

@@ -129,10 +129,10 @@ func TestTemplateChaptersSection(t *testing.T) {
 	if !strings.Contains(htmlTemplate, "{{range .Chapters}}") {
 		t.Error("htmlTemplate should iterate over Chapters")
 	}
-	if !strings.Contains(htmlTemplate, "<div class=\"chapter\" id=\"{{.ID}}\">") {
+	if !strings.Contains(htmlTemplate, "<div class=\"chapter\" id=\"{{.ID}}\"") {
 		t.Error("htmlTemplate should render chapter with ID attribute")
 	}
-	if !strings.Contains(htmlTemplate, "<h1 class=\"chapter-title\">{{.Title}}</h1>") {
+	if !strings.Contains(htmlTemplate, "<h1 class=\"chapter-title\">{{if .Number}}<span class=\"heading-number\">{{.Number}} </span>{{end}}{{.Title}}</h1>") {
 		t.Error("htmlTemplate should render chapter title")
 	}
 	if !strings.Contains(htmlTemplate, "<div class=\"chapter-content\">") {
@@ -310,7 +310,7 @@ func TestTemplateTableStyles(t *testing.T) {
 	tableStyles := []string{
 		"table {",
 		"border-collapse: collapse;",
-		"table-layout: fixed;",
+		"table-layout: auto;",
 		"table th {",
 		"table td {",
 		"table tbody tr:nth-child(even)",
@@ -537,11 +537,7 @@ func TestTemplateWithCompleteData(t *testing.T) {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	data := struct {
 		Title            string
@@ -662,11 +658,7 @@ func TestTemplateWithNilCoverAndTOC(t *testing.T) {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	data := struct {
 		Title            string
@@ -717,11 +709,7 @@ func TestTemplateWithSpecialCharacters(t *testing.T) {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	data := struct {
 		Title            string
@@ -771,11 +759,7 @@ func TestTemplateWithCJKCharacters(t *testing.T) {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	data := struct {
 		Title            string
@@ -825,11 +809,7 @@ func TestTemplateLongContent(t *testing.T) {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	// Create long content
 	longContent := strings.Repeat("<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>", 100)
@@ -879,11 +859,7 @@ func TestTemplateMultipleChapters(t *testing.T) {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	chapters := make([]chapter, 0)
 	for i := 1; i <= 10; i++ {
@@ -941,11 +917,7 @@ func TestTemplateChapterIDAsPoundAnchor(t *testing.T) {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	data := struct {
 		Title            string
@@ -1262,11 +1234,7 @@ func TestTemplateClassNamesConsistency(t *testing.T) {
 func BenchmarkTemplateRendering(b *testing.B) {
 	tmpl, _ := newPDFTemplate(resolveTemplatePlaceholders)
 
-	type chapter struct {
-		Title   string
-		ID      string
-		Content template.HTML
-	}
+	type chapter = templateChapter
 
 	data := struct {
 		Title            string

@@ -129,7 +129,7 @@ def gather_context(mdpress_bin: str, folder: Path, item: dict[str, Any], mode: s
     search_args = ["kb", "search", str(folder), query, "--limit", str(limit * 2), "--json"]
     if mode == "raw_search":
         search_args.append("--full")
-    raw = run_mdpress_json(mdpress_bin, search_args)
+    raw = run_mdpress_json(mdpress_bin, search_args) or []  # No matching documents serialize as null.
     hits = raw if isinstance(raw, list) else raw.get("results", [])
 
     selected: list[dict[str, Any]] = []
@@ -236,16 +236,13 @@ def call_chat_api(api_base: str, api_key: str, model: str, question: str, passag
 
 def score_item(item: dict[str, Any], passages: list[dict[str, Any]], answer: str | None) -> dict[str, Any]:
     expected_sources = [s.lower() for s in item.get("expected_sources") or []]
-    retrieved_blob = " ".join(
-        " ".join(p.get("paths") or []) + " " + p.get("title", "") + " " + p.get("text", "")
-        for p in passages
-    ).lower()
-
-    source_recall = (
-        1.0
-        if not expected_sources
-        else sum(1 for src in expected_sources if src in retrieved_blob) / len(expected_sources)
-    )
+    # A filename mentioned in another snippet does not establish provenance.
+    ranks: dict[str, int] = {}
+    for rank, passage in enumerate(passages, 1):
+        for path in passage.get("paths") or []:
+            ranks.setdefault(path.lower(), rank)
+    matches = [ranks[path] for path in expected_sources if path in ranks]
+    source_recall = len(matches) / len(expected_sources) if expected_sources else 1.0
     result: dict[str, Any] = {
         "id": item["id"],
         "category": item.get("category", "general"),
@@ -253,8 +250,14 @@ def score_item(item: dict[str, Any], passages: list[dict[str, Any]], answer: str
         "retrieved_count": len(passages),
     }
 
+    if expected_sources:
+        result["first_source_rank"] = min(matches, default=None)
+
     if answer is None:
-        result["score"] = result["source_recall"]
+        if item.get("category") == "unanswerable_trap":
+            result["score"] = float(not passages)
+        else:
+            result["score"] = result["source_recall"]
         return result
 
     ans_lower = answer.lower()
@@ -299,7 +302,9 @@ def summarize(mode: str, rows: list[dict[str, Any]], total_tokens: int, elapsed:
         sub = [r for r in rows if r["category"] == cat]
         if sub:
             by_cat[cat] = avg(sub)
+    ranked = [r["first_source_rank"] for r in rows if "first_source_rank" in r]
     return {
+        "hit_at_5": round(sum(rank is not None and rank <= 5 for rank in ranked) / len(ranked), 3) if ranked else None,
         "mode": mode,
         "questions": len(rows),
         "overall": avg(rows),
@@ -367,7 +372,8 @@ def main() -> int:
 
     metric_label = f"Q&A ({args.model})" if use_llm else "Retrieval-Only"
     print(f"\n### mdPress KB Eval — {metric_label}\n")
-    print("| Mode | Overall | Single-Doc | Cross-Doc | Temporal/Conflict | Trap Abstention | Avg Tokens | Time |")
+    trap_metric = "Trap Abstention" if use_llm else "Trap Empty Retrieval"
+    print(f"| Mode | Overall | Single-Doc | Cross-Doc | Temporal/Conflict | {trap_metric} | Avg Tokens | Time |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for s in summaries:
         bc = s["by_category"]

@@ -41,7 +41,9 @@
 | `date` | string | EPUB 出版日期（`dc:date`），建议 `YYYY` 或 `YYYY-MM-DD`。 |
 | `subjects` | 字符串列表 | EPUB 主题（`dc:subject`），例如 `[编程, Go]`。 |
 
-当 `cover.image` 和 `cover.background` 均未设置时，默认封面跟随主题：`technical` 为深海军蓝，`elegant` 为深暖棕色，`minimal` 为浅色配深色文字。
+使用 Chromium 生成 PDF 时，优先采用 `book.cover.image`、`book.cover.background` 指定的封面设置或插件提供的封面。设为 `output.cover: false` 可省略封面页。
+
+未指定封面时，如果首章是书稿根目录下的 `README.md`，mdPress 会将其中第一张符合条件的图片移到封面页。图片须为本地 PNG 或 JPEG 文件，替代文本须包含英文单词 `cover` 或中文「封面」。文件名去掉扩展名后应为 `cover` 或「封面」。使用其他文件名时，替代文本还须包含完整书名。没有符合条件的图片时，mdPress 按[所选主题](../themes/builtin-themes.md)生成文字封面。
 
 ## `chapters`
 
@@ -83,7 +85,7 @@ chapters:
 - `page_size`：`A4`、`A5`、`Letter`、`Legal` 或 `B5`。
 - `font_family`、`font_size`、`code_theme` 和 `line_height` 控制排版。`code_theme` 留空时继承主题的代码配色；站点/HTML 输出中代码高亮会自动匹配深色模式的对应样式（如 `github` → `github-dark`）。
 - `margin` 设置上、下、左、右页边距，单位为毫米。
-- `header` 和 `footer` 各接受 `left`/`center`/`right` 字符串，用于 PDF 页眉/页脚。支持的占位符：`{page}`、`{pages}`、`{title}`、`{author}`（旧式的 `{{.PageNum}}`、`{{.TotalPages}}`、`{{.Book.Title}}`、`{{.Book.Author}}` 也接受）。其他令牌会被丢弃并给出告警。默认页脚为居中页码，默认没有页眉；`output.header`/`output.footer` 布尔开关控制启停。
+- `header` 和 `footer` 分别用于自定义 PDF 页眉和页脚。空间足够时，默认正文页眉左侧显示书名，右侧显示章名。默认页脚居中显示页码。两项均可设置 `left`、`center` 和 `right`，支持 `{title}`、`{author}`、`{page}`、`{pages}` 等[占位符](template-variables.md)。示例见[页眉和页脚](../themes/headers-footers.md)。
 - `custom_css` 指向额外的 CSS 文件。
 
 ## `output`
@@ -94,7 +96,9 @@ chapters:
 | `formats` | list[string] | 支持的值：`pdf`、`html`、`site`、`epub`、`typst`。 |
 | `toc` | bool | 包含目录。 |
 | `toc_max_depth` | int | PDF 目录的最大层级，范围 `1` 到 `6`。`1` 只列顶层章节。 |
-| `toc_chapter_numbers` | bool | 默认为 `true`，在 PDF 目录中为顶层章节添加「第一章」等章号。设为 `false` 时仅显示章节标题。 |
+| `toc_chapter_numbers` | bool | 默认为 `true`，为没有章号的顶层章节添加「第一章」等章号，显示在标题、侧栏和目录中。设为 `false` 时仅显示章节标题。 |
+| `section_numbers` | string | 小节编号：`auto`（默认）、`on` 或 `off`。见下文[自动编号](#自动编号)。 |
+| `section_number_depth` | int | 编号的最深层级，范围 `2` 到 `6`，章算第 1 级。默认 `3`，即编到 `1.1.1`。 |
 | `cover` | bool | 包含封面页。 |
 | `header` | bool | 启用页眉。 |
 | `footer` | bool | 启用页脚。 |
@@ -110,9 +114,45 @@ chapters:
 | `edit_base` | string | “编辑此页”链接的基础 URL（例如 `https://github.com/user/repo/edit/main/`）。设置后每个站点章节都会带一个编辑链接。 |
 | `tagged_pdf` | bool | 生成可访问的带标签 PDF（默认 `true`）。设为 `false` 可显著减小文件体积，代价是丢失无障碍标签。 |
 | `footer_html` | string | 替换站点页脚默认的 "Built with mdPress" 一行。不设置则保留默认值；显式设为空字符串（`footer_html: ""`）会彻底移除这一行。它的取值按原始 HTML 输出，信任级别与 Markdown 中的原始 HTML 相同。 |
+| `head_html` | string | 加在每个站点页面 `<head>` 的末尾，例如样式表或访问统计脚本。与 `footer_html` 一样是原始 HTML。各页面的目录深度不同，地址要写完整，或从网站根目录写起（`/style.css`）。 |
+| `sidebar_html` | string | 显示在站点侧边栏的书名上方，例如返回书架的链接。原始 HTML。 |
+| `menu_html` | string | 加在工具栏**更多**（⋯）菜单的顶部。`<button>` 和 `<a>` 的外观与菜单自带的条目一致。原始 HTML。 |
 | `show_theme_badge` | bool | 在站点侧边栏中把主题名渲染成一个徽章（默认 `false`）。 |
 
 `style.margin` 与 `output.margin_*` 字段是相互独立的。用 `style.margin` 做通用布局设置，用 `output.margin_*` 做 PDF 或 Typst 的覆盖。
+
+### 自动编号
+
+标题里不必手写序号。mdPress 在输出中为章节和小节加上编号，Markdown 源文件保持原样。
+
+- **章号**：没有章号的顶层章节显示为「第一章」「第二章」。书名页、前言、附录、后记、修订记录等不占章号。
+- **小节号**：章内标题和嵌套在章下的子章节显示为 `1.1`、`1.1.1`，默认编到第三级。
+- **显示位置**：正文标题、侧栏、上一章和下一章链接、PDF 目录与书签、ePub 目录、交叉引用。Typst 输出沿用自己的编号。
+
+已经手写的编号会被识别：
+
+- 写了 `第三章`、`Chapter 3`、`3.` 的章节保持原样，后面的章号接着往下排。
+- `section_numbers: auto` 时，小节多数已手写编号（如 `1.2 生命周期`）的书完全不加小节号，像「本章小结」这样有意不编号的标题也保持原样。
+- `section_numbers: on` 时，只为没有编号的小节补号，并接着手写的编号往下排。
+- 以 `1. 安装`、`2) 运行` 这类步骤序号开头的标题不再加编号。
+
+章末的「本章小结」「小结」「本章总结」不编号也不占号，无论它是章内标题还是单独一页。
+
+没有 `book.yaml` 或 `SUMMARY.md` 的普通 Markdown 文件夹默认不编号。需要时设 `section_numbers: on`。
+
+单个标题可以用 `{.unnumbered}` 排除，它下面的标题也不编号：
+
+```markdown
+## 致谢 {.unnumbered}
+```
+
+要完全关闭：
+
+```yaml
+output:
+  toc_chapter_numbers: false
+  section_numbers: off
+```
 
 ## `markdown`
 

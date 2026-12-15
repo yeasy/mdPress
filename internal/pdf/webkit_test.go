@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -73,6 +75,10 @@ func runFakeWebKitHelper() {
 			var job webKitJob
 			_ = json.Unmarshal(req.Print, &job)
 			record("print", string(req.Print))
+			if os.Getenv("MDPRESS_TEST_FAIL_REPRINT") == "1" && filepath.Base(job.Output) == "pass-2.pdf" {
+				reply(map[string]any{"exception": "reprint failed"})
+				continue
+			}
 			_ = os.WriteFile(job.Output, threePagePDF(), 0o600)
 			report, _ := json.Marshal(webKitReport{
 				Pages:     map[string]int{"chapter-one": 2, "chapter-two": 3},
@@ -220,5 +226,62 @@ func TestWebKitHelperChoice(t *testing.T) {
 	t.Setenv(webkit.HelperEnv, "off")
 	if path := g.webKitHelper(); path != "" {
 		t.Errorf("with the helper off nothing prints in WebKit, got %q", path)
+	}
+}
+
+// TestWebKitPrintsWhatChromeCannot: a Chrome that fails must not leave the
+// Mac app without a PDF, unless Chrome was asked for by name.
+func TestWebKitPrintsWhatChromeCannot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as a stand-in for Chrome")
+	}
+	useFakeWebKit(t)
+	chrome := filepath.Join(t.TempDir(), "broken-chrome")
+	if err := os.WriteFile(chrome, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("MDPRESS_CHROME_PATH", chrome)
+	t.Setenv("MDPRESS_CACHE_DIR", t.TempDir())
+	doc := tocDocument(t, []toc.TOCEntry{{Level: 1, Title: "One", ID: "chapter-one"}})
+
+	t.Setenv(EngineEnv, "")
+	out := filepath.Join(t.TempDir(), "book.pdf")
+	if err := NewGenerator().Generate(t.Context(), doc, out); err != nil {
+		t.Fatalf("WebKit should have printed the book: %v", err)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Error(err)
+	}
+
+	t.Setenv(EngineEnv, "chrome")
+	if err := NewGenerator().Generate(t.Context(), doc, filepath.Join(t.TempDir(), "book.pdf")); err == nil {
+		t.Error("with the engine set to chrome, its failure must be reported")
+	}
+	t.Setenv(EngineEnv, "")
+	if path := webKitFallback(errors.New("content area is empty")); path != "" {
+		t.Errorf("margins that leave no room fail in any engine, got %q", path)
+	}
+}
+
+func TestWebKitFailedReprintPreservesPriorPDF(t *testing.T) {
+	useFakeWebKit(t)
+	t.Setenv("MDPRESS_TEST_FAIL_REPRINT", "1")
+	t.Setenv("MDPRESS_CACHE_DIR", t.TempDir())
+	g := NewGenerator()
+	out := filepath.Join(t.TempDir(), "book.pdf")
+	if err := os.WriteFile(out, []byte("previous PDF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cachePath := g.tocPageCachePath(out)
+	saveTOCPages(cachePath, map[string]int{"chapter-one": 3})
+	doc := tocDocument(t, []toc.TOCEntry{{Level: 1, Title: "One", ID: "chapter-one"}})
+	if err := g.Generate(t.Context(), doc, out); err == nil {
+		t.Error("should reject the first pass with a stale page number")
+	}
+	if data, err := os.ReadFile(out); err != nil || string(data) != "previous PDF" {
+		t.Errorf("failed reprint replaced the previous PDF: %v", err)
+	}
+	if pages := loadTOCPages(cachePath); pages["chapter-one"] != 3 {
+		t.Errorf("failed reprint updated the saved page numbers: %v", pages)
 	}
 }

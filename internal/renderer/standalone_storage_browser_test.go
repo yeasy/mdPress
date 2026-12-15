@@ -3,9 +3,13 @@ package renderer
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +31,9 @@ func writeLongTOCStandalone(t *testing.T) string {
 		id := fmt.Sprintf("ch%d", i)
 		chapters = append(chapters, ChapterHTML{Title: "Chapter " + id, ID: id, Content: "<p>Text.</p>"})
 	}
+	// Opening the active group above the viewport used to shift the saved offset.
+	chapters[0].Content = `<h2 id="topic">Topic</h2><p>Text.</p>`
+	chapters[0].Headings = []NavHeading{{Title: "Topic", ID: "topic"}}
 	document, err := renderer.Render(&RenderParts{ChaptersHTML: chapters})
 	if err != nil {
 		t.Fatal(err)
@@ -52,20 +59,21 @@ func TestStandaloneSidebarScrollSurvivesReload(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`localStorage.getItem('mdpress-sidebar-scroll-current') === '300'`),
 		chromedp.Reload(),
 		chromedp.WaitReady(chromedp.CSS("#left-sidebar")),
-		// The scroll spy marks the first chapter active once the page has
-		// laid out; that used to scroll its link into view, undoing the
-		// restore a moment later. Read the position after it has run and
-		// any smooth scroll it started has had time to finish.
-		chromedp.Poll[chromedp.Void](`document.querySelector('#sidebar-nav .toc-link.active') !== null`,
-			chromedp.WithPollingTimeout(5*time.Second)),
+		// Another layout pass can change the visible chapter without moving
+		// the reading pane. Keep the restored position through both passes.
+		chromedp.WaitReady(chromedp.CSS(`[data-group-id="ch0"] .toc-link.active`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ch0').hidden = true`),
+		chromedp.WaitReady(chromedp.CSS(`.toc-link.active[data-target="ch1"]`)),
 		chromedp.Sleep(800*time.Millisecond),
 		evalInto(`document.getElementById('left-sidebar').scrollTop`, &restored),
+		// Once the reader moves, the active chapter should follow again.
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ch60').scrollIntoView()`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('left-sidebar').scrollTop > 1000`),
 		chromedp.EmulateViewport(0, 0),
 	); err != nil {
 		t.Fatal(err)
 	}
-	// Layout on load may nudge it by a few pixels; before the fix it was 0.
-	if restored < 250 {
+	if restored < 295 || restored > 305 {
 		t.Errorf("sidebar scrollTop after reload = %v, want about 300", restored)
 	}
 }
@@ -104,11 +112,93 @@ func TestStandaloneSidebarScrollBeforeLayoutIsKept(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if position < 250 || saved != fmt.Sprint(position) {
+	if position < 295 || position > 305 || saved != fmt.Sprint(position) {
 		t.Errorf("sidebar scrollTop = %v, saved %q; want the reader's 300 kept and saved", position, saved)
 	}
 	if active != 1 {
 		t.Errorf("active links = %v, want the scroll spy to have marked one", active)
+	}
+}
+
+// A reader can scroll the contents while a long book is still loading, before
+// the page script has started. That place is kept and saved too. On a slow
+// machine the check above scrolled that early and lost its place.
+func TestStandaloneSidebarScrollBeforeScriptIsKept(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	content, err := os.ReadFile(writeLongTOCStandalone(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := string(content)
+	marker := strings.Index(document, "mdpress-sidebar-scroll-")
+	if marker < 0 {
+		t.Fatal("the page script is missing from the document")
+	}
+	script := strings.LastIndex(document[:marker], "<script")
+	if script < 0 {
+		t.Fatal("the page script has no opening tag")
+	}
+	// Stand in for a long book: the page script arrives after the contents
+	// have scrolled. A fixed delay was too short for a busy runner.
+	scrolled := make(chan struct{})
+	var once sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/scrolled" {
+			once.Do(func() { close(scrolled) })
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, document[:script])
+		w.(http.Flusher).Flush()
+		select {
+		case <-scrolled:
+		case <-time.After(20 * time.Second):
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, document[script:])
+	}))
+	t.Cleanup(server.Close)
+	// Scroll as soon as the contents can, and note whether the page had
+	// already been told of it when the parser reached the page script.
+	early := `new MutationObserver(() => {
+		const sidebar = document.getElementById('left-sidebar');
+		if (!sidebar) return;
+		if (window.scrolledEarly === undefined && sidebar.scrollHeight >= sidebar.clientHeight + 300) {
+			window.scrolledEarly = false;
+			sidebar.addEventListener('scroll', () => { window.scrolledEarly = true; fetch('/scrolled'); }, {once: true});
+			sidebar.scrollTop = 300;
+		}
+		if (window.scrollToldBeforeScript === undefined &&
+			[...document.scripts].some(script => script.textContent.includes('mdpress-sidebar-scroll-'))) {
+			window.scrollToldBeforeScript = window.scrolledEarly === true;
+		}
+	}).observe(document, {childList: true, subtree: true});`
+	var position float64
+	var saved string
+	var beforeScript bool
+	if err := chromedp.Do(ctx,
+		func(c context.Context, target *chromedp.Target) (chromedp.Void, error) {
+			_, err := cdp.Call(c, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: early})
+			return chromedp.Void{}, err
+		},
+		chromedp.EmulateViewport(1280, 600),
+		chromedp.Navigate(server.URL),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#sidebar-nav .toc-link.active') !== null`,
+			chromedp.WithPollingTimeout(30*time.Second)),
+		chromedp.Sleep(800*time.Millisecond),
+		evalInto(`document.getElementById('left-sidebar').scrollTop`, &position),
+		evalInto(`String(localStorage.getItem('mdpress-sidebar-scroll-current'))`, &saved),
+		evalInto(`window.scrollToldBeforeScript === true`, &beforeScript),
+		chromedp.EmulateViewport(0, 0),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !beforeScript {
+		t.Fatal("the contents did not finish scrolling before the page script ran")
+	}
+	if position < 295 || position > 305 || saved != fmt.Sprint(position) {
+		t.Errorf("sidebar scrollTop = %v, saved %q; want the reader's 300 kept and saved", position, saved)
 	}
 }
 

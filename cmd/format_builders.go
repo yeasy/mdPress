@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -173,8 +175,9 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		pdf.WithPageSize(pageWidth, pageHeight),
 		pdf.WithPrintBackground(true),
 		pdf.WithMetadata(pdfDocumentMetadata(bc.Config)),
-		// Local images are served from the book root (see PDFParts).
-		pdf.WithAssetRoot(bc.Config.BaseDir()),
+		pdf.WithTOCSource(bc.Config.BaseDir(), bc.Config.Book.Language, bc.ChapterFiles),
+		// Local images are served from their root (see PDFParts).
+		pdf.WithAssetRoot(imageRoot(bc.Config)),
 	}
 	if bookFonts {
 		marginOpts = append(marginOpts, pdf.WithBookFonts())
@@ -240,11 +243,11 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	return nil
 }
 
-// useDefaultPDFTypography reserves the bundled faces for the built-in print
-// default, where they cannot replace typography chosen by an author.
+// useDefaultPDFTypography limits bundled type to the two built-in serif
+// print designs. Author fonts, stylesheets and project themes take priority.
 func useDefaultPDFTypography(cfg *config.BookConfig) bool {
 	style := cfg.Style
-	return (style.Theme == "" || style.Theme == defaultThemeName) &&
+	return (style.Theme == "" || style.Theme == defaultThemeName || style.Theme == "elegant") &&
 		style.FontFamily == "" && style.CustomCSS == "" && customThemePath(cfg) == ""
 }
 
@@ -300,8 +303,8 @@ const defaultPDFFooterTemplate = `<div style='width:100%;text-align:center;font-
 // pdfHeaderFooterTemplates derives the Chrome print header/footer templates
 // from the book configuration. The output.header/output.footer booleans act
 // as on/off switches; style.header/style.footer customize the content (with
-// {page}/{title} token expansion). By default PDFs get a centered page-number
-// footer and no header. An empty return value means "no header/footer".
+// {page}/{title} token expansion). The default chapter headers use CSS page
+// margins, so Chrome only supplies the centered page number by default.
 func pdfHeaderFooterTemplates(cfg *config.BookConfig) (headerTmpl, footerTmpl string) {
 	if cfg.Output.Footer {
 		if isCustomHeaderFooterStyle(cfg.Style.Footer) {
@@ -312,7 +315,7 @@ func pdfHeaderFooterTemplates(cfg *config.BookConfig) (headerTmpl, footerTmpl st
 		}
 	}
 	if cfg.Output.Header {
-		// Default: no header. Only a configured style.header renders one.
+		// Leave the header template empty for the renderer’s chapter headers.
 		if isCustomHeaderFooterStyle(cfg.Style.Header) {
 			headerTmpl = renderPDFHeaderFooter(cfg.Style.Header, cfg.Book)
 		}
@@ -495,9 +498,10 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		}
 	}
 
+	shared := bc.SharesOutputDir && filepath.Clean(outputDir) == filepath.Dir(baseName)
 	generate := func(dir string) error {
 		_, err := generateBookSite(bc.Config, bc.Theme, bc.CustomCSS, dir, bc.ChaptersHTML, bc.ChapterFiles, bc.ChapterMarkdown,
-			siteOutputMode{readingPreview: bc.ReadingPreview, readingFile: bc.Config.IsFilePreview()})
+			siteOutputMode{sharedOutputDir: shared, readingPreview: bc.ReadingPreview, readingFile: bc.Config.IsFilePreview()})
 		return err
 	}
 
@@ -509,7 +513,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// dist` -- where nothing else writes to dist -- never replaced the
 	// directory, so a chapter deleted from book.yaml kept its published page
 	// at the old URL indefinitely.
-	if bc.SharesOutputDir && filepath.Clean(outputDir) == filepath.Dir(baseName) {
+	if shared {
 		if err := generate(outputDir); err != nil {
 			return fmt.Errorf("failed to generate HTML site: %w", err)
 		}
@@ -517,11 +521,7 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		return nil
 	}
 
-	if err := ensureReplaceableSiteDir(outputDir); err != nil {
-		return err
-	}
-
-	// Build into a temp dir next to the target, then atomically swap it in
+	// Build into a temp dir next to the target, then swap it in
 	// (mirroring `mdpress serve`), so the target never holds a half-written
 	// site and stale pages from previous builds are removed.
 	if err := utils.EnsureDir(filepath.Dir(outputDir)); err != nil {
@@ -535,9 +535,17 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 		staging.Discard(bc.Logger)
 		return fmt.Errorf("failed to generate HTML site: %w", err)
 	}
-	if err := swapSiteDir(staging, outputDir, bc.Logger); err != nil {
+	keepOthers, err := planSiteOutput(outputDir, bc.Config)
+	if err != nil {
+		staging.Discard(bc.Logger)
+		return err
+	}
+	if keepOthers {
+		bc.Logger.Info("Overwriting the previous site; other files in the directory are kept", slog.String("output", outputDir))
+	}
+	if err := swapSiteDir(staging, outputDir, keepOthers, bc.Logger); err != nil {
 		// Rename can fail across devices; fall back to building in place.
-		bc.Logger.Debug("atomic site swap failed, rebuilding in place", slog.Any("error", err))
+		bc.Logger.Debug("site swap failed, rebuilding in place", slog.Any("error", err))
 		if genErr := generate(outputDir); genErr != nil {
 			return fmt.Errorf("failed to generate HTML site: %w", genErr)
 		}
@@ -546,12 +554,10 @@ func (b *siteBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	return nil
 }
 
-// ensureReplaceableSiteDir refuses to replace a non-empty directory that does
-// not look like a previously generated site, so the atomic swap can never
-// wipe user data. A generated site always contains index.html and
-// search-index.json.
-func ensureReplaceableSiteDir(dir string) error {
-	info, err := os.Stat(dir)
+// A directory swap discards every old file. Common names such as index.html
+// alone cannot tell us whether the directory belongs exclusively to mdPress.
+func ensureReplaceableSiteDir(dir string, cfg *config.BookConfig) error {
+	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -559,7 +565,7 @@ func ensureReplaceableSiteDir(dir string) error {
 		return fmt.Errorf("stat site output directory: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("site output path %s already exists as a file; remove it or choose another --output", dir)
+		return fmt.Errorf("site output path %s is a file or symbolic link; choose a different --output directory", dir)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -568,10 +574,139 @@ func ensureReplaceableSiteDir(dir string) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	if utils.FileExists(filepath.Join(dir, "index.html")) || utils.FileExists(filepath.Join(dir, "search-index.json")) {
+	home := sitePagePrefix(filepath.Join(dir, "index.html"), 64<<10)
+	owned := dedicatedSite(dir, home) || (cfg.LangsFile != "" && dedicatedMultilingualSite(dir, cfg, home))
+	if owned && !hasBookExports(dir, cfg.BaseDir(), entries) && !languagesHaveExports(dir, cfg) {
 		return nil
 	}
-	return fmt.Errorf("refusing to replace %s: the directory is not empty and does not look like a generated site (no index.html or search-index.json); remove it or choose another --output", dir)
+	return &siteDirInUseError{dir: dir}
+}
+
+// siteDirInUseError refuses a whole-directory swap because dir holds files
+// the new site would not write back.
+type siteDirInUseError struct{ dir string }
+
+func (e *siteDirInUseError) Error() string {
+	return fmt.Sprintf("refusing to replace %s: this directory may contain other files or exports; choose an empty --output directory for the site", e.dir)
+}
+
+// planSiteOutput says how a new site reaches dir. A directory mdPress wrote a
+// site into before is overwritten even when it also holds other files, such
+// as a downloaded PDF or an HTML export saved as index.html: each top-level
+// entry the new site writes replaces the old one, and every other entry is
+// kept (keepOthers). Only a directory with no trace of an mdPress site is
+// refused, so a mistyped --output cannot overwrite someone's own index.html.
+func planSiteOutput(dir string, cfg *config.BookConfig) (keepOthers bool, err error) {
+	err = ensureReplaceableSiteDir(dir, cfg)
+	if err == nil {
+		return false, nil
+	}
+	var inUse *siteDirInUseError
+	if errors.As(err, &inUse) && previousSite(dir) {
+		return true, nil
+	}
+	return false, err
+}
+
+// previousSite reports whether an mdPress site was written into dir: every
+// site writes its generator mark into 404.html and index.html, and an export
+// saved over index.html leaves 404.html behind.
+func previousSite(dir string) bool {
+	for _, name := range []string{"404.html", "index.html"} {
+		head, _, _ := strings.Cut(sitePagePrefix(filepath.Join(dir, name), 64<<10), "</head>")
+		if strings.Contains(head, siteGenerator) {
+			return true
+		}
+	}
+	return false
+}
+
+const siteGenerator = `<meta name="generator" content="mdPress">`
+
+// In-place builds also write index.html. Check all destinations before the
+// first language or a sibling file format can publish anything.
+func checkExistingHome(path string, markers ...string) error {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if slices.Contains(markers, siteGenerator) && previousSite(filepath.Dir(path)) {
+		return nil
+	}
+	home := sitePagePrefix(path, 64<<10)
+	if !slices.ContainsFunc(markers, func(marker string) bool { return strings.Contains(home, marker) }) {
+		return fmt.Errorf("refusing to replace %s: choose a separate --output directory for this site", path)
+	}
+	return nil
+}
+
+func dedicatedSite(dir, home string) bool {
+	head, _, _ := strings.Cut(home, "</head>")
+	if !strings.Contains(head, siteGenerator) || strings.Contains(head, " data-mdpress-shared>") {
+		return false
+	}
+	index, err := os.Lstat(filepath.Join(dir, "search-index.json"))
+	return err == nil && index.Mode().IsRegular()
+}
+
+// Other exports can arrive after the site was built or under a different
+// book title. Files supplied by static/ are copied back by site generation.
+func hasBookExports(dir, source string, entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || name == "index.html" || name == "404.html" || name == "standalone.html" {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".html":
+			// Only sample the header. The standalone template puts the author
+			// directly after the viewport, ahead of even a long book description.
+			if !strings.Contains(sitePagePrefix(filepath.Join(dir, name), 512), `  <meta name="author" content="`) {
+				continue
+			}
+		case ".epub", ".pdf":
+		default:
+			continue
+		}
+		if src, err := os.Lstat(filepath.Join(source, "static", name)); err == nil && src.Mode().IsRegular() {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// languagesHaveExports looks for exports in the folders that a language beside
+// LANGS.md has below its own site.
+func languagesHaveExports(dir string, cfg *config.BookConfig) bool {
+	if cfg.LangsFile == "" {
+		return false
+	}
+	langs, _ := i18n.ParseLangsFile(cfg.LangsFile)
+	if !i18n.HasRoot(langs) {
+		return false
+	}
+	return slices.ContainsFunc(langs, func(lang i18n.LangDef) bool {
+		below := filepath.FromSlash(lang.Dir)
+		entries, err := os.ReadDir(filepath.Join(dir, below))
+		return err == nil && hasBookExports(filepath.Join(dir, below), filepath.Join(cfg.BaseDir(), below), entries)
+	})
+}
+
+func sitePagePrefix(path string, limit int64) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 // siteStaging is the scratch area one site build stages into, created next to
@@ -631,16 +766,49 @@ func (s *siteStaging) Discard(logger *slog.Logger) {
 	}
 }
 
-// swapSiteDir atomically replaces outputDir with the freshly staged site: the
+// swapSiteDir replaces outputDir with the freshly staged site: the
 // previous output is parked inside the staging area, the fresh build is
 // renamed in, and the staging area is removed. On failure the previous output
 // is restored and an error is returned.
 //
 // The staging area is always discarded, so a caller that gets an error back
 // must rebuild in place rather than retry the swap.
-func swapSiteDir(staging *siteStaging, outputDir string, logger *slog.Logger) error {
+func swapSiteDir(staging *siteStaging, outputDir string, keepOthers bool, logger *slog.Logger) error {
 	defer staging.Discard(logger)
+	if keepOthers {
+		return staging.overlay(outputDir)
+	}
+	return staging.install(outputDir, logger)
+}
 
+// overlay moves each top-level entry of the new site into outputDir, parking
+// the entry it replaces inside the staging area, and leaves every other entry
+// of outputDir alone.
+func (staging *siteStaging) overlay(outputDir string) error {
+	entries, err := os.ReadDir(staging.Site)
+	if err != nil {
+		return fmt.Errorf("read staged site: %w", err)
+	}
+	prevDir := filepath.Join(staging.Root, "prev")
+	if err := os.Mkdir(prevDir, 0o700); err != nil {
+		return fmt.Errorf("overlay site directory: %w", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		dst, old := filepath.Join(outputDir, name), filepath.Join(prevDir, name)
+		if err := os.Rename(dst, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("overlay site directory: %w", err)
+		}
+		if err := os.Rename(filepath.Join(staging.Site, name), dst); err != nil {
+			_ = os.Rename(old, dst)
+			return fmt.Errorf("overlay site directory: %w", err)
+		}
+	}
+	return nil
+}
+
+// install leaves cleanup to the caller so preview requests only wait for renames.
+func (staging *siteStaging) install(outputDir string, logger *slog.Logger) error {
 	prevDir := filepath.Join(staging.Root, "prev")
 	if err := os.Rename(outputDir, prevDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		logger.Debug("failed to move previous site output aside", slog.Any("error", err))
@@ -688,6 +856,7 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// Use the book root as the image-containment base so chapters can reference
 	// shared assets above their own directory (e.g. ../images/pic.png).
 	epubGen.SetBookRoot(bc.Config.BaseDir())
+	epubGen.SetImageRoot(imageRoot(bc.Config))
 	// EPUB styling contract: SetCSS carries only the user's custom CSS; the
 	// generator derives its own reader-friendly stylesheet from the theme.
 	epubGen.SetCSS(bc.CustomCSS)
@@ -695,26 +864,25 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// Remote images are downloaded while packaging; an interrupted build
 	// must not keep waiting on them.
 	epubGen.SetContext(ctx)
-	// Cross-chapter .md links must point at the packaged .xhtml documents;
-	// the raw chapter HTML still carries the Markdown hrefs.
-	epubChapters := rewriteChapterLinksForEpub(bc.ChaptersHTML, bc.ChapterFiles)
-	// Glossary term links are same-document "#glossary-<term>" anchors that only
-	// exist in glossary.xhtml; in a per-file ePub they must be re-pointed there
-	// or every highlighted term is a dead link.
-	epubChapters = rewriteEpubGlossaryLinks(epubChapters, bc.ChapterFiles)
-	for i, ch := range epubChapters {
-		sourceDir := ""
+	// Keep source paths until the EPUB writer knows the final archive names.
+	for i, ch := range bc.ChaptersHTML {
+		var sourceFile, sourceDir string
 		if i < len(bc.ChapterFiles) && bc.ChapterFiles[i] != "" {
-			sourceDir = filepath.Dir(bc.Config.ResolvePath(bc.ChapterFiles[i]))
+			sourceFile = bc.ChapterFiles[i]
+			sourceDir = filepath.Dir(bc.Config.ResolvePath(sourceFile))
 		}
 		epubGen.AddChapter(output.EpubChapter{
-			Depth:     ch.Depth,
-			Title:     ch.Title,
-			ID:        ch.ID,
-			Filename:  ch.ID + ".xhtml",
-			HTML:      ch.Content,
-			SourceDir: sourceDir,
-			Section:   ch.Section,
+			Depth: ch.Depth,
+			// An ePub is only read, so the number can be part of the title.
+			Title:       ch.NumberedTitle(),
+			TitleAnchor: ch.TitleAnchor,
+			ID:          ch.ID,
+			Filename:    ch.ID + ".xhtml",
+			HTML:        ch.Content,
+			SourceFile:  sourceFile,
+			SourceDir:   sourceDir,
+			Glossary:    sourceFile == "" && ch.ID == glossaryChapterID,
+			Section:     ch.Section,
 		})
 	}
 	if err := epubGen.Generate(outputPath); err != nil {
@@ -740,7 +908,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 	// Determine the Typst project root: the book source directory, made
 	// absolute. Image paths are rewritten to be root-relative against this
 	// directory so that "typst compile --root <root>" can resolve them.
-	typstRoot, err := filepath.Abs(bc.Config.BaseDir())
+	typstRoot, err := filepath.Abs(imageRoot(bc.Config))
 	if err != nil {
 		return fmt.Errorf("failed to resolve book root directory: %w", err)
 	}

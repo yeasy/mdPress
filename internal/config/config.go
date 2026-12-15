@@ -263,27 +263,66 @@ type HeaderFooterStyle struct {
 	Right  string `yaml:"right"`
 }
 
+// Section numbering modes, as output.section_numbers spells them.
+const (
+	SectionNumbersAuto = "auto"
+	SectionNumbersOn   = "on"
+	SectionNumbersOff  = "off"
+)
+
+// DefaultSectionNumberDepth numbers chapters, sections and subsections.
+const DefaultSectionNumberDepth = 3
+
+var sectionNumberModes = map[string]string{
+	"": SectionNumbersAuto, "auto": SectionNumbersAuto,
+	"on": SectionNumbersOn, "true": SectionNumbersOn, "yes": SectionNumbersOn,
+	"off": SectionNumbersOff, "false": SectionNumbersOff, "no": SectionNumbersOff,
+}
+
+// SectionNumberMode returns output.section_numbers as auto, on or off.
+func (o OutputConfig) SectionNumberMode() string {
+	if mode, ok := sectionNumberModes[strings.ToLower(strings.TrimSpace(o.SectionNumbers))]; ok {
+		return mode
+	}
+	return SectionNumbersAuto
+}
+
+// SectionNumberLevels returns the deepest heading level that takes a number.
+func (o OutputConfig) SectionNumberLevels() int {
+	if o.SectionNumberDepth < 2 || o.SectionNumberDepth > 6 {
+		return DefaultSectionNumberDepth
+	}
+	return o.SectionNumberDepth
+}
+
 // OutputConfig stores output-related settings.
 type OutputConfig struct {
-	Filename          string   `yaml:"filename"`
-	TOC               bool     `yaml:"toc"`
-	TOCMaxDepth       int      `yaml:"toc_max_depth"`       // Maximum nesting level in the PDF TOC (1-6, default 2).
-	TOCChapterNumbers bool     `yaml:"toc_chapter_numbers"` // Number top-level chapters in the PDF TOC (default true).
-	Cover             bool     `yaml:"cover"`
-	Header            bool     `yaml:"header"`
-	Footer            bool     `yaml:"footer"`
-	Formats           []string `yaml:"formats"`            // Output formats: pdf, html, epub, site (default ["pdf"]).
-	PDFTimeout        int      `yaml:"pdf_timeout"`        // PDF generation timeout in seconds (default 120).
-	Watermark         string   `yaml:"watermark"`          // Watermark text (e.g., "DRAFT", "CONFIDENTIAL")
-	WatermarkOpacity  float64  `yaml:"watermark_opacity"`  // Opacity 0.0-1.0 (default 0.1)
-	MarginTop         string   `yaml:"margin_top"`         // e.g., "20mm"; unset means style.margin.top
-	MarginBottom      string   `yaml:"margin_bottom"`      // e.g., "20mm"; unset means style.margin.bottom
-	MarginLeft        string   `yaml:"margin_left"`        // e.g., "25mm"; unset means style.margin.left
-	MarginRight       string   `yaml:"margin_right"`       // e.g., "25mm"; unset means style.margin.right
-	GenerateBookmarks bool     `yaml:"generate_bookmarks"` // Generate PDF bookmarks from headings (default true)
-	SiteURL           string   `yaml:"site_url"`           // Public base URL of the deployed site (e.g. https://user.github.io/repo); enables sitemap.xml
-	EditBase          string   `yaml:"edit_base"`          // Base URL for "edit this page" links (e.g. https://github.com/user/repo/edit/main/)
-	TaggedPDF         *bool    `yaml:"tagged_pdf"`         // Generate accessible tagged PDF (default true; false produces smaller files)
+	Filename          string `yaml:"filename"`
+	TOC               bool   `yaml:"toc"`
+	TOCMaxDepth       int    `yaml:"toc_max_depth"`       // Maximum nesting level in the PDF TOC (1-6, default 2).
+	TOCChapterNumbers bool   `yaml:"toc_chapter_numbers"` // Number top-level chapters that carry no number of their own (default true).
+	// SectionNumbers adds section numbers (1.1, 1.1.1) to headings: "auto"
+	// (the default) numbers a book with an outline whose sections are not
+	// numbered by hand, "on" always does and "off" never does.
+	SectionNumbers string `yaml:"section_numbers"`
+	// SectionNumberDepth is the deepest level numbered, counting the chapter
+	// as level 1 (2-6, default 3: "1.1.1").
+	SectionNumberDepth int      `yaml:"section_number_depth"`
+	Cover              bool     `yaml:"cover"`
+	Header             bool     `yaml:"header"`
+	Footer             bool     `yaml:"footer"`
+	Formats            []string `yaml:"formats"`            // Output formats: pdf, html, epub, site (default ["pdf"]).
+	PDFTimeout         int      `yaml:"pdf_timeout"`        // PDF generation timeout in seconds (default 120).
+	Watermark          string   `yaml:"watermark"`          // Watermark text (e.g., "DRAFT", "CONFIDENTIAL")
+	WatermarkOpacity   float64  `yaml:"watermark_opacity"`  // Opacity 0.0-1.0 (default 0.1)
+	MarginTop          string   `yaml:"margin_top"`         // e.g., "20mm"; unset means style.margin.top
+	MarginBottom       string   `yaml:"margin_bottom"`      // e.g., "20mm"; unset means style.margin.bottom
+	MarginLeft         string   `yaml:"margin_left"`        // e.g., "25mm"; unset means style.margin.left
+	MarginRight        string   `yaml:"margin_right"`       // e.g., "25mm"; unset means style.margin.right
+	GenerateBookmarks  bool     `yaml:"generate_bookmarks"` // Generate PDF bookmarks from headings (default true)
+	SiteURL            string   `yaml:"site_url"`           // Public base URL of the deployed site (e.g. https://user.github.io/repo); enables sitemap.xml
+	EditBase           string   `yaml:"edit_base"`          // Base URL for "edit this page" links (e.g. https://github.com/user/repo/edit/main/)
+	TaggedPDF          *bool    `yaml:"tagged_pdf"`         // Generate accessible tagged PDF (default true; false produces smaller files)
 	// FooterHTML replaces the site's default "Built with mdPress" footer line.
 	// A nil pointer means "not configured" and keeps the default; an explicit
 	// empty string removes the line. It is a pointer for exactly that reason —
@@ -291,6 +330,13 @@ type OutputConfig struct {
 	// Its value is emitted as raw HTML, on the same trust footing as raw HTML
 	// in the Markdown sources (see BookConfig.AllowRawHTML).
 	FooterHTML *string `yaml:"footer_html"`
+	// HeadHTML, SidebarHTML and MenuHTML are places for the site that hosts
+	// the book to add its own: at the end of every page's head, above the
+	// book's title in the sidebar, and at the top of the toolbar's More menu.
+	// Like FooterHTML they are emitted as raw HTML, the same on every page.
+	HeadHTML    string `yaml:"head_html"`
+	SidebarHTML string `yaml:"sidebar_html"`
+	MenuHTML    string `yaml:"menu_html"`
 	// ShowThemeBadge renders the theme name as a badge in the site sidebar.
 	// Off by default: it is mdpress advertising itself on someone else's
 	// published site, and removing it used to require a CSS hack.
@@ -553,6 +599,13 @@ func (c *BookConfig) Validate() error {
 		if !validFormats[f] {
 			errs = append(errs, fmt.Errorf("unsupported output format: %q (supported: pdf, html, epub, site, typst)", f))
 		}
+	}
+
+	if _, ok := sectionNumberModes[strings.ToLower(strings.TrimSpace(c.Output.SectionNumbers))]; !ok {
+		errs = append(errs, fmt.Errorf("section_numbers must be auto, on or off (got %q)", c.Output.SectionNumbers))
+	}
+	if d := c.Output.SectionNumberDepth; d != 0 && (d < 2 || d > 6) {
+		errs = append(errs, fmt.Errorf("section_number_depth must be between 2 and 6 (got %d)", d))
 	}
 
 	// Validate TOCMaxDepth range (1-6, or 0 for default).

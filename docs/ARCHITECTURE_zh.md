@@ -2,8 +2,8 @@
 
 [English](ARCHITECTURE.md)
 
-> 版本: v0.18.0
-> 更新日期: 2026-12-10
+> 版本: v0.24.0
+> 更新日期: 2026-12-15
 
 ## 1. 系统架构总览
 
@@ -167,7 +167,8 @@ graph TB
 | `project.go` | 把源、`--subdir`、`--branch`、`--config`、`--summary` 解析为已加载的配置（`build` 与 `serve` 共用） |
 | `build.go` | 构建命令：flag 处理并分发到构建执行 |
 | `build_run.go` | 核心构建执行：一次组装全书，再渲染所有请求的格式 |
-| `build_multilingual.go` | `LANGS.md` 多语言项目：逐语言构建、落地页、语言切换器 |
+| `build_multilingual.go` | `LANGS.md` 多语言项目：逐语言构建、落地页 |
+| `language_switch.go` | 连接项目的各语言：同页切换、`hreflang`、根地址跳转 |
 | `build_orchestrator.go` | `buildOrchestrator` 并发章节处理 |
 | `chapter_source.go` | 读取、规范化、展开变量并解析单个章节（build、serve、validate 共用） |
 | `chapter_pipeline.go` | 并行章节解析与后处理流水线 |

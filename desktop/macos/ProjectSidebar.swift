@@ -8,7 +8,12 @@ enum ProjectSidebarMode: Hashable {
 struct SidebarChapter: Identifiable, Sendable {
     let id: String
     let title: String
+    /// A generated number shown before the title. It is not part of the
+    /// title: renaming the chapter starts from the title alone.
+    var number: String? = nil
     var position: ReadingPosition? = nil
+
+    var numberedTitle: String { number.map { "\($0) \(title)" } ?? title }
     var children: [SidebarChapter] = []
 
     fileprivate func path(to chapter: String) -> [String]? {
@@ -289,7 +294,7 @@ private struct BookContentsView: View {
                 titleField(chapter, position: position)
             } else if let position = chapter.position {
                 Button { open(position) } label: {
-                    chapterTitle(chapter.title, selected: selected)
+                    chapterTitle(chapter.numberedTitle, selected: selected)
                         .contentShape(Rectangle())
                 }
                 .simultaneousGesture(TapGesture(count: 2).onEnded { keep?(position.chapter) })
@@ -315,7 +320,7 @@ private struct BookContentsView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityValue(isExpanded ? words("Expanded", "已展开") : words("Collapsed", "已收起"))
             } else {
-                chapterTitle(chapter.title, selected: false)
+                chapterTitle(chapter.numberedTitle, selected: false)
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
             }

@@ -21,16 +21,17 @@ import (
 
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/toc"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
-// tagPattern matches one start tag. Text the Markdown renderer emitted as
+// tagNamePattern matches the name at the start of a tag. Text the Markdown renderer emitted as
 // content, code samples included, has its "<" escaped, so it never matches:
 // ids and links are only ever rewritten in real markup.
-var tagPattern = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9:-]*)\b[^>]*>`)
+var tagNamePattern = regexp.MustCompile(`<[a-zA-Z][a-zA-Z0-9:-]*\b`)
 
 // idAttrPattern matches an element's id attribute inside one tag. The leading
 // whitespace keeps it from matching data-id or aria-describedby.
-var idAttrPattern = regexp.MustCompile(`(?i)(\sid=")([^"]+)(")`)
+var idAttrPattern = regexp.MustCompile(`(?i)\sid\s*=\s*(?:"([^"]+)"|'([^']+)')`)
 
 // inPageHrefPattern matches a same-document link inside one tag, in either
 // quote style, including SVG's xlink:href.
@@ -58,6 +59,7 @@ type documentAnchor struct {
 // anchorNamespacer rewrites element ids and same-document links so that every
 // anchor in the assembled document is unique.
 type anchorNamespacer struct {
+	printPDF bool
 	// used tracks every id handed out across the whole book.
 	used map[string]bool
 	// anchors records every heading destination in document order, for RemapTOC.
@@ -72,12 +74,29 @@ func newAnchorNamespacer() *anchorNamespacer {
 	return &anchorNamespacer{used: map[string]bool{}, chapters: map[string]map[string]string{}}
 }
 
-// Reserve claims an id verbatim (used for chapter ids, which the pipeline has
-// already de-duplicated across the book).
+// Reserve claims an id used by the document template.
 func (a *anchorNamespacer) Reserve(id string) {
 	if id != "" {
 		a.used[id] = true
 	}
+}
+
+// ReserveChapter keeps links to a removed title heading pointing at the
+// chapter itself. The empty fragment represents a link to the file alone.
+func (a *anchorNamespacer) ReserveChapter(id, titleAnchor string) string {
+	if id == "" {
+		return ""
+	}
+	dest := a.claim("chapter", id, true)
+	refs := make(map[string]string)
+	if dest != id {
+		refs[""] = dest
+	}
+	if titleAnchor != "" && titleAnchor != dest {
+		refs[anchorKey(titleAnchor)] = dest
+	}
+	a.chapters[id] = refs
+	return dest
 }
 
 // MarkChapter records the chapter's own anchor — the id on its <div>, which is
@@ -88,7 +107,14 @@ func (a *anchorNamespacer) MarkChapter(id string) {
 	if id == "" {
 		return
 	}
-	a.anchors = append(a.anchors, documentAnchor{original: id, unique: id, level: 1})
+	a.anchors = append(a.anchors, documentAnchor{original: id, unique: a.chapterDest(id), level: 1})
+}
+
+func (a *anchorNamespacer) chapterDest(id string) string {
+	if dest := a.chapters[id][""]; dest != "" {
+		return dest
+	}
+	return id
 }
 
 // Rewrite returns chapter HTML whose ids are unique document-wide, along with
@@ -106,34 +132,45 @@ func (a *anchorNamespacer) MarkChapter(id string) {
 // ResolveLinks, which must run after every chapter has been through Rewrite.
 func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]string) {
 	mapping := map[string]string{}
-	decoded := map[string]string{}
+	decoded := a.chapters[chapterID]
+	if decoded == nil {
+		decoded = make(map[string]string)
+	}
 
-	rewritten := replaceTags(html, func(tag, name string) string {
+	rewritten := replaceTags(html, "=", func(tag, name string) string {
 		m := idAttrPattern.FindStringSubmatchIndex(tag)
 		if m == nil {
 			return tag
 		}
-		original := tag[m[4]:m[5]]
+		start, end := m[2], m[3]
+		if start < 0 {
+			start, end = m[4], m[5]
+		}
+		original := tag[start:end]
 		unique, ok := mapping[original]
 		if !ok {
-			unique = a.claim(chapterID, original)
+			level := headingLevel(name)
+			unique = a.claim(chapterID, original, level > 0)
 			mapping[original] = unique
-			decoded[anchorKey(original)] = unique
-			if level := headingLevel(name); level > 0 {
+			decoded[anchorKey(original)] = stdhtml.UnescapeString(unique)
+			if level > 0 {
 				a.anchors = append(a.anchors, documentAnchor{original: original, unique: unique, level: level})
 			}
 		}
 		if unique == original {
 			return tag
 		}
-		return tag[:m[4]] + unique + tag[m[5]:]
+		return tag[:start] + unique + tag[end:]
 	})
 	a.chapters[chapterID] = decoded
 
 	// Links inside the chapter must follow its own ids, footnote references
 	// and SVG paint servers included.
-	rewritten = replaceTags(rewritten, func(tag, _ string) string {
-		if targetAttrPattern.MatchString(tag) {
+	if len(decoded) == 0 {
+		return rewritten, mapping
+	}
+	rewritten = replaceTags(rewritten, "#", func(tag, _ string) string {
+		if strings.Contains(tag, linkrewrite.SingleTargetAttr) && targetAttrPattern.MatchString(tag) {
 			return tag
 		}
 		return remapTagRefs(tag, decoded)
@@ -153,10 +190,7 @@ func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]s
 // Call it once every chapter has been through Rewrite: a link may point
 // forward into a chapter that has not been namespaced yet.
 func (a *anchorNamespacer) ResolveLinks(html string) string {
-	if !strings.Contains(html, linkrewrite.SingleTargetAttr) {
-		return html
-	}
-	return replaceTags(html, func(tag, _ string) string {
+	return replaceTags(html, linkrewrite.SingleTargetAttr, func(tag, _ string) string {
 		m := targetAttrPattern.FindStringSubmatchIndex(tag)
 		if m == nil {
 			return tag
@@ -167,9 +201,9 @@ func (a *anchorNamespacer) ResolveLinks(html string) string {
 		dest := chapter
 		if hasFragment {
 			dest = fragment
-			if unique, ok := a.chapters[chapter][anchorKey(fragment)]; ok {
-				dest = unique
-			}
+		}
+		if unique, ok := a.chapters[chapter][anchorKey(fragment)]; ok {
+			dest = unique
 		}
 		h := inPageHrefPattern.FindStringSubmatchIndex(tag)
 		if h == nil {
@@ -186,43 +220,62 @@ func (a *anchorNamespacer) ResolveLinks(html string) string {
 // remapTagRefs rewrites the same-document references inside one tag through
 // the chapter's decoded id mapping.
 func remapTagRefs(tag string, decoded map[string]string) string {
-	if len(decoded) == 0 {
+	if strings.Contains(tag, `"#`) || strings.Contains(tag, `'#`) {
+		tag = inPageHrefPattern.ReplaceAllStringFunc(tag, func(attr string) string {
+			quote := attr[len(attr)-1:]
+			prefix, _, _ := strings.Cut(attr, "#")
+			ref := attr[len(prefix)+1 : len(attr)-1]
+			if unique, ok := decoded[anchorKey(ref)]; ok {
+				return prefix + "#" + stdhtml.EscapeString(unique) + quote
+			}
+			return attr
+		})
+	}
+	if !strings.Contains(tag, "url(#") {
 		return tag
 	}
-	tag = inPageHrefPattern.ReplaceAllStringFunc(tag, func(attr string) string {
-		quote := attr[len(attr)-1:]
-		prefix, _, _ := strings.Cut(attr, "#")
-		ref := attr[len(prefix)+1 : len(attr)-1]
-		if unique, ok := decoded[anchorKey(ref)]; ok {
-			return prefix + "#" + stdhtml.EscapeString(unique) + quote
-		}
-		return attr
-	})
 	return urlRefPattern.ReplaceAllStringFunc(tag, func(ref string) string {
 		id := ref[len("url(#") : len(ref)-1]
 		if unique, ok := decoded[anchorKey(id)]; ok {
-			return "url(#" + unique + ")"
+			return "url(#" + stdhtml.EscapeString(unique) + ")"
 		}
 		return ref
 	})
 }
 
-// replaceTags runs fn over every start tag in html and splices in the result.
-func replaceTags(html string, fn func(tag, name string) string) string {
+// replaceTags visits only start tags containing the attribute marker for
+// this pass. Stream the tag boundaries so a chapter with thousands of tags
+// needs no match list or regex scans over long values such as data URIs.
+func replaceTags(html, marker string, fn func(tag, name string) string) string {
+	if !strings.Contains(html, marker) {
+		return html
+	}
 	var out strings.Builder
 	last := 0
-	for _, loc := range tagPattern.FindAllStringSubmatchIndex(html, -1) {
-		tag := html[loc[0]:loc[1]]
-		replaced := fn(tag, html[loc[2]:loc[3]])
+	pos := 0
+	// As in the original <name...> pattern, the first valid name starts
+	// a tag and the next '>' ends it. Check the marker before matching.
+	for part := range strings.SplitAfterSeq(html, ">") {
+		pos += len(part)
+		if !strings.HasSuffix(part, ">") || !strings.Contains(part, marker) {
+			continue
+		}
+		name := tagNamePattern.FindStringIndex(part)
+		if name == nil {
+			continue
+		}
+		start := pos - len(part) + name[0]
+		tag := html[start:pos]
+		replaced := fn(tag, part[name[0]+1:name[1]])
 		if replaced == tag {
 			continue
 		}
 		if last == 0 {
 			out.Grow(len(html))
 		}
-		out.WriteString(html[last:loc[0]])
+		out.WriteString(html[last:start])
 		out.WriteString(replaced)
-		last = loc[1]
+		last = pos
 	}
 	if last == 0 {
 		return html
@@ -304,9 +357,11 @@ func (a *anchorNamespacer) RemapTOC(tocHTML string, maxDepth int) string {
 		original := parts[2]
 		unique := original
 		if source := tocSourcePattern.FindStringSubmatch(parts[3]); len(source) == 3 {
-			if source[1] == toc.SubheadingTargetAttr {
+			if source[1] == toc.ChapterTargetAttr {
+				unique = stdhtml.EscapeString(a.chapterDest(stdhtml.UnescapeString(original)))
+			} else {
 				if renamed, ok := a.chapters[stdhtml.UnescapeString(source[2])][anchorKey(original)]; ok {
-					unique = renamed
+					unique = stdhtml.EscapeString(renamed)
 				}
 			}
 		} else {
@@ -334,7 +389,14 @@ func (a *anchorNamespacer) RemapTOC(tocHTML string, maxDepth int) string {
 
 // claim returns an unused id for original, preferring the original spelling and
 // falling back to a chapter-qualified form.
-func (a *anchorNamespacer) claim(chapterID, original string) string {
+func (a *anchorNamespacer) claim(chapterID, original string, heading bool) string {
+	// Chrome percent-encodes destination names. A short CJK heading can
+	// exceed the 127-byte name limit in PDF readers after encoding.
+	if heading && a.printPDF && (len(url.PathEscape(original)) > 127 ||
+		(a.used[original] && len(url.PathEscape(chapterID+"--"+original)) > 127)) {
+		original = "dest-" + utils.StableHash(chapterID, original)[:16]
+		chapterID = ""
+	}
 	if !a.used[original] {
 		a.used[original] = true
 		return original

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -41,12 +42,40 @@ func pdfAssetChapterImages(ctx context.Context, cfg *config.BookConfig, chapters
 	return rewriteChapterImages(ctx, cfg, chapters, chapterFiles, options, logger)
 }
 
+// imageRoot bounds the images a book may use: its own folder or, for one
+// language of a multi-language project, the folder of the LANGS.md that lists
+// it. The languages can then share pictures kept beside LANGS.md.
+func imageRoot(cfg *config.BookConfig) string {
+	base := cfg.BaseDir()
+	dir, err := filepath.Abs(base)
+	if err != nil {
+		return base
+	}
+	for parent := filepath.Dir(dir); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+		list := filepath.Join(parent, "LANGS.md")
+		if !utils.FileExists(list) {
+			continue
+		}
+		languages, err := i18n.ParseLangsFile(list)
+		if err != nil {
+			return base
+		}
+		for _, language := range languages {
+			if filepath.Join(parent, filepath.FromSlash(language.Dir)) == dir {
+				return parent
+			}
+		}
+		return base
+	}
+	return base
+}
+
 // rewriteChapterImages runs one image pass over a copy of chapters with the
 // given options, resolving each chapter's images against its own directory
 // and bounding them by the book root, exactly as the pipeline resolved them.
 // Chapters without a source file (the glossary appendix) are left alone.
 func rewriteChapterImages(ctx context.Context, cfg *config.BookConfig, chapters []renderer.ChapterHTML, chapterFiles []string, options utils.ImageProcessingOptions, logger *slog.Logger) ([]renderer.ChapterHTML, error) {
-	options.ContainmentRoot = cfg.BaseDir()
+	options.ContainmentRoot = imageRoot(cfg)
 	options.Context = ctx
 	options.Logger = logger
 	// The chapter pipeline already reported every image it could not find;

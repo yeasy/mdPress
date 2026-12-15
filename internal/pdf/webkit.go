@@ -16,8 +16,8 @@ import (
 )
 
 // EngineEnv chooses how PDFs are printed: "chrome" or "webkit". Unset, a book
-// is printed in Chrome when it is installed and otherwise in the Mac app's
-// WebKit helper, when there is one.
+// is printed in Chrome when it is installed, and in the Mac app's WebKit helper,
+// when there is one, if Chrome is missing or fails.
 const EngineEnv = "MDPRESS_PDF_ENGINE"
 
 // webKitHelper returns the WebKit helper to print with, or "" to print in
@@ -33,6 +33,17 @@ func (g *Generator) webKitHelper() string {
 		return ""
 	}
 	if _, err := resolveChromiumPath(); err == nil {
+		return ""
+	}
+	return webkit.HelperPath()
+}
+
+// webKitFallback returns the WebKit helper to print with after Chrome failed
+// with err, or "" when there is none, Chrome was asked for by name, or the
+// book's margins are at fault.
+func webKitFallback(err error) string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(EngineEnv)), "chrome") ||
+		strings.Contains(err.Error(), "content area is empty") {
 		return ""
 	}
 	return webkit.HelperPath()
@@ -172,7 +183,7 @@ func (g *Generator) generateWithWebKit(ctx context.Context, src documentSource, 
 		return err
 	}
 	firstPages := lastPages
-	pdfBuf = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath,
+	pdfBuf, err = g.printWithTOCPageNumbers(src, pdfBuf, firstHTML, cachePath,
 		func([]byte) (map[string]int, error) {
 			if len(firstPages) == 0 {
 				return nil, errors.New("webkit: the printed document has no anchors")
@@ -181,6 +192,9 @@ func (g *Generator) generateWithWebKit(ctx context.Context, src documentSource, 
 		}, print)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
+	}
+	if err != nil {
+		return err
 	}
 	// The helper left the running head and folio off the cover itself, but
 	// the bookmarks are written here.

@@ -6,12 +6,199 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.24.0] - 2026-12-15
+
+### Added
+
+- Chromium PDFs can use the local cover image in the opening README. Explicit cover settings still take precedence.
+- Running heads show the book and chapter titles. Nested sections continue on the current page.
+- Wide Mermaid flowcharts can use a vertical layout in print when it makes labels easier to read.
+
+### Fixed
+
+- The table of contents reserves space for page numbers before pagination. Long headings link to shorter PDF destinations, and a leading Contents label no longer appears twice.
+- English paragraphs keep natural word spacing. Printed disclosures show their contents, and captions stay with figures when space permits.
+
+---
+
+## [0.23.1] - 2026-12-15
+
+### Fixed
+
+- A long book with many diagrams prints again on a Mac. Chrome kept a copy of the emoji and Chinese system fonts for every size a diagram was scaled to, and gave up with "Printing failed" at about 4 GB.
+- `<b>` and `<strong>` in a Mermaid label are drawn in bold instead of showing as tags.
+- In the Mac app, a book Chrome cannot print is printed in WebKit instead of failing.
+
+---
+
+## [0.23.0] - 2026-12-15
+
+### Added
+
+- A website can add its own content to the books it hosts: `output.head_html`, `output.sidebar_html` and `output.menu_html` go into every page's head, above the book's title in the sidebar, and into the **More** (⋯) menu.
+- `mdpress build --overlay hosting.yaml` lays `book` and `output` settings over the book's own, so a host needs no change in the book. One `site_url` covers every language of a `LANGS.md` project.
+- Every site has a `site.json` with the title, description, author, language, version, cover, languages and pages of the book, for a list of books or a check after publishing.
+- **Print this page** in the **More** menu. Printing from the menu or with Ctrl/⌘P waits for the pictures further down the page, and folded passages print open.
+- Pages carry structured data for search engines when `output.site_url` is set. A book without a logo uses its cover on social cards.
+
 ### Changed
 
-- The local browser reading assistant supports ChatGPT plan sign-in, OpenRouter sign-in, and API keys. Ollama is the default.
-- In a local `mdpress serve --edit` preview, click text to edit it in place. The passage saves after a typing pause or when you move away. The caret stays in place during a pause. Double-click to select a word or triple-click to select a paragraph for editing. Typing over a selection across adjacent paragraphs replaces the selected text, including text entered with an input method such as Pinyin. Backspace at the start or Delete at the end joins adjacent paragraphs. Clearing a paragraph also removes its extra blank space. The **Markdown source** icon switches the reading area to the whole chapter’s editable Markdown, saves changes automatically, and restores your reading position when you switch back.
-- In an editable Mac book, click a link in the text to edit its Markdown in place, or Command-click to follow it.
-- Local website previews refresh quietly as the source changes. Rebuild status is in **Dev**, and build failures appear in a compact notification.
+- In a long book, pages no longer repeat the whole table of contents. Each page has the chapter list and its own section, and the rest comes from one file shared by every page, loaded before it is needed. The pages of a 200-page book are about half the size.
+- The root page of a project whose languages each have a directory is titled with the book's name in every language, and each name links to that language.
+- A language that names no author takes the author given beside `LANGS.md`, before one guessed from the repository.
+- Search shows matching chapter titles at once while the full text loads. A result you are already choosing stays in place when the rest arrives.
+
+### Fixed
+
+- Moving to another chapter updates the page's description, canonical address and other head data, not just its title.
+- Links to a folder, such as `guide/`, open without reloading the page. A link to a book published below this one, such as its English edition in `en/`, opens that book with its own contents and search.
+
+---
+
+## [0.22.0] - 2026-12-15
+
+### Upgrading
+
+- The language bar at the top of every page of a `LANGS.md` project is gone, with its `.mdpress-lang-switcher` class. Site pages carry `.header-language` in the toolbar and `.header-languages` in the **More** menu. Check custom CSS or scripts that target the old bar.
+
+### Added
+
+- Switching the language of a book opens the same page in the other language, at the section being read, instead of its home page. A page without a translation leads to its chapter's opening page, or else to the home page.
+- When every language has a directory of its own, the site root opens the language chosen last time, or else the one the browser asks for. Add `#languages` to its address for the list of every output.
+- Translated pages name each other with `hreflang` links when each language sets `output.site_url`.
+- A book can gain a language without moving or changing its addresses: list it as `* [中文](.)` in `LANGS.md`, and put the other language in a folder such as `en/`. `mdpress serve --edit` and the publish check work on the book beside `LANGS.md`.
+- The languages of a project can share images kept beside `LANGS.md`, such as `../images/court.png`, in every output format.
+
+### Changed
+
+- The language switch is one quiet button in the toolbar, such as `EN` or `中`. On a phone, and with three or more languages, the languages are under **More** (⋯).
+
+---
+
+## [0.21.0] - 2026-12-15
+
+### Upgrading
+
+- The markup at the end of a site page changed. `.page-nav` lists the next page before the previous one and ends with the page count (`.page-count`). The list of referring sections (`.reader-backlinks`) is gone, and the edit link and credit sit in a new `.page-foot`. Check custom CSS or scripts that target these.
+
+### Added
+
+- A mention of a numbered figure or table in the text, such as “see Figure 1-2” or “如图 1-2 所示”, becomes a link in web output and the live preview. Selecting it jumps to the figure, and hovering for about a second previews the figure in place. A figure in another chapter is linked when only one caption in the book uses that number.
+- Reading keys in the manner of Vim, in web output and the live preview: `j` and `k` scroll, `d` and `u` move half a page, `g g` and `G` go to the top and the bottom. They apply only when no field or editor has the focus, and `?` lists them.
+- Opening a search result paints the words searched for on the page and scrolls to the first match in the chosen section. `n` and `N` step through the matches, and Escape clears the marks.
+- The chapter title at the top of a page can be edited in place in the browser preview: click it, or its pencil button, type the new title and press Return. The entry in `SUMMARY.md` changes, and so does the chapter's first heading when it repeats the old title. A book without an outline file changes that heading alone. Escape keeps the old title. Titles listed in `book.yaml`, `book.json` or `mkdocs.yml` are still changed there.
+- Pressing Return while editing a list item in place, in the browser preview or the Mac app, starts the next item with its marker or number. Return on an item left empty ends the list.
+- The publish check in `mdpress serve --edit` offers one-click fixes when the change is certain. A missing image can point at the project file with the same name, a broken chapter link or heading anchor at its closest match, and a misspelled `book.yaml` key at the right name, but only if the book still loads that way. A missing author can be filled in from the dialog. When several targets are equally likely, all are listed. A fix changes only the place it names, and it is refused if the file changed after the check.
+
+### Changed
+
+- The toolbar of web output and the live preview keeps only the everyday tools in view, as quiet icons named on hover: search, notes and, in the editable preview, editing. The theme, the reading assistant settings and the publish check are under **More** (⋯).
+- The end of a page in web output and the live preview leads with the next page. The previous page and the page count share one quieter row below it, and the mdPress credit links to the project. The list of sections that refer to the page is gone, because it drew readers away from the text. Backlinks stay in the Mac app's status bar.
+- A previous or next link to a page whose title other pages share names its chapter, as in “Chapter 8 · Summary”. In Chinese books these links now say 上一页 and 下一页, because they often lead to a section rather than a chapter.
+- Opening a chapter's Markdown source in the browser preview shows the passage you were reading instead of the top of the file. Returning to the preview goes back to the same place, or to the words you just edited.
+
+### Fixed
+
+- The live preview no longer fails to build because a chapter links to a local file a site does not publish, such as a `.yaml` outside `static/`, or to a download that is missing. The page is shown with that link as dashed text whose tooltip gives the reason, and the terminal logs a warning. `mdpress build` and the publish check still refuse the link.
+- A heading or passage that a search result, a link or the editor hands the focus to no longer shows a blue focus ring.
+- A caption written in italics or bold under a figure or table, such as `*Figure 1-2 …*`, is centered like a plain one.
+- In the browser preview, typing with a Chinese or other input method over selected text in a heading, list item, quote or table composes from the first key, instead of entering that key as a Latin letter.
+- On a slow computer, the first text typed over a selection in the browser preview that contains bold or other marked text is no longer refused with “Edit the chapter source to replace this selection”.
+- A selection in the browser preview that runs across paragraphs can take in headings, list items and quotes, and be deleted or typed over. Before, Delete and typing did nothing once a selection reached a numbered heading, a list or a quote. A first block selected from its first letter goes whole, and the text left of the last block keeps its heading, bullet or quote.
+- Moving to another page of a web site or the live preview no longer flashes the progress bar at the top when the page opens at once. The bar appears only when a page takes longer than about 150 ms.
+- Typing over a preview selection that ends on a figure or table reference, such as “表 1-1”, replaces it. Before, a click that left the reference focused kept the typing from reaching the selection.
+
+---
+
+## [0.20.1] - 2026-12-13
+
+### Upgrading
+
+- In the editable local preview (`mdpress serve --edit`) and in the Mac app, a bare ← or → no longer turns the page. Use ⌃⌥← / ⌃⌥→ in the browser on a Mac, Ctrl+Alt+← / Ctrl+Alt+→ on Windows and Linux, and ⌥⌘← / ⌥⌘→ in the Mac app. A published site is unchanged.
+
+### Added
+
+- A list of keyboard shortcuts on every site page: press `?`, or hold ⌘ alone for a moment (Ctrl on Windows and Linux). It shows only what the page offers, and the editor of a local preview adds its own keys.
+- The Mac app has **Previous Chapter** and **Next Chapter** commands (⌥⌘← / ⌥⌘→), also shown when ⌘ is held and under **Help → Keyboard Shortcuts**.
+
+### Changed
+
+- While editing a paragraph where it is read, in the local preview and in the Mac app, Return starts a new paragraph: it leaves the blank line Markdown needs, and a second Return adds no more. A single Return used to wrap the source line only, so the text looked split while typing and joined again once saved. Shift-Return breaks the line inside the paragraph with a hard break. List items, quotes and headings keep the plain Return.
+- Where a page can be edited, an arrow key only moves the caret: one press too many used to jump to the neighbouring chapter. Turning the page there takes a chord that works from inside the editor as well.
+- The local preview refreshes sooner after a saved edit in a long book.
+
+### Fixed
+
+- In the local preview's editor, joining two paragraphs with Backspace or Delete, or moving to another paragraph after an edit, no longer stalls until the whole book is rebuilt. The caret is back in about 30 ms instead of 300 ms on a 118-chapter book, and the keys pressed meanwhile are no longer swallowed.
+
+---
+
+## [0.20.0] - 2026-12-13
+
+### Upgrading
+
+- A book with a chapter outline (`book.yaml` chapters or `SUMMARY.md`) whose headings carry no numbers now shows chapter labels and section numbers everywhere, not only chapter labels in the PDF contents. Page counts and the look of sidebars change. To keep the previous output, set `output.section_numbers: off`, and `output.toc_chapter_numbers: false` to drop chapter labels too.
+- A book whose sections are already numbered by hand, and a plain folder of Markdown files, build as before.
+- Cross-references to sections (`{{ref:id}}`) print the number the heading shows. They used to count headings by level across the whole book.
+
+### Added
+
+- Headings are numbered automatically, so titles need no hand-written numbers. A book with a chapter outline shows chapter labels (`Chapter 1`) and section numbers (`1.1`, `1.1.1`) in body headings, sidebars, page navigation, the PDF contents and bookmarks, the ePub contents and cross-references. The Markdown is not changed. Numbers written by hand are kept: a book whose sections are already numbered takes no section numbers. A chapter's closing "Summary" stays bare. Set `output.section_numbers` to `on` or `off`, `output.section_number_depth` for the depth, or mark one heading `{.unnumbered}`. Turn chapter labels off with `output.toc_chapter_numbers: false`.
+
+### Changed
+
+- Pages listed before the first chapter that carries its own number, such as an introduction ahead of "Chapter 1", no longer take a chapter label in the PDF contents.
+- `mdpress quickstart` prints one command to open the book for editing. In a blank chapter, choose **Start writing** to enter the first paragraph.
+- Site search opens the matching section without repeating the same passage under its chapter. Chinese phrases rank ahead of scattered characters. Use straight or curly double quotes for an exact phrase.
+- Narrow phones keep the chapter menu in the toolbar and the appearance controls in the sidebar. Short chapters use the full reading column.
+- The reading view uses more space around headings, a lighter toolbar and a subtle marker for the current chapter. Chapter links are easier to read in dark mode.
+- Headings such as “Chapter Menu” now stay visible and linkable on phones. Custom site styles targeting the search, navigation or progress controls should use their classes, such as `.search-input`, `.search-inline`, `.sidebar`, `.chapter-menu` and `.page-toc`, instead of IDs.
+
+### Fixed
+
+- Opening the chapter list just as the window narrows keeps it open on the first tap.
+- In a single HTML file, the contents list keeps its place when the page changes size and follows the chapter again when you scroll the book.
+- Back and Forward return to the passage you were reading, even after visiting the same section twice. Following a bookmark or rereading highlights across chapters keeps draft notes in the current tab.
+- When a book repeats a passage, highlights use the saved section to find it again after edits.
+- Links to chapter titles, footnotes and glossary terms reach their intended destinations when chapters share a title or a name with a built-in page. EPUB links follow the filenames in the finished book.
+- Double-clicking the start of a link selects the word even when the first click reveals Markdown brackets.
+- In the Mac app, a quick tap on other text or a link while a passage is being edited opens it for editing on the first tap.
+- In the Mac app, a passage you just saved opens again on the first click, without waiting for the page to refresh.
+- In the browser preview, Cut removes the selected reading text and puts it on the clipboard.
+- In a single HTML file, scrolling the contents list while a long book is still loading keeps that place.
+- In the browser preview, clicking in a heading places the caret at the clicked letter instead of one letter later.
+- Switching chapters during autosave keeps the latest edits. If a save fails, recover the unsaved text without interrupting the new chapter.
+- Opening a chapter just as the local preview refreshes no longer briefly shows a missing page or forces a reload.
+- Notes and text selections keep their keyboard shortcuts. Choosing the current chapter in the sidebar closes the drawer and returns to the chapter start.
+- Chapters that share a name with a generated page now have distinct URLs. Their links and search results open the right chapter.
+- `quickstart --force` checks for conflicting book files first. Site builds and previews reject unrelated home pages and mixed export folders before replacing a site. Choose an empty output folder for the site if prompted.
+
+---
+
+## [0.19.0] - 2026-12-11
+
+### Added
+
+- Run `mdpress serve --edit` to edit a book in the local browser preview. Click text to edit it, double-click a word or triple-click a paragraph. Changes save when you pause or move away. Switch to **Markdown source** to edit the whole chapter and return to the same reading position.
+- Replace a selection across adjacent paragraphs, including with an input method such as Pinyin. Use Backspace or Delete at a paragraph boundary to join the paragraphs. Clearing a paragraph removes the extra blank space.
+- The local browser reading assistant supports ChatGPT plan sign-in, OpenRouter sign-in, and API keys. Ollama remains the default.
+
+### Changed
+
+- In editable Mac books and browser previews, click a manuscript link to edit its Markdown. Command-click on macOS or Ctrl-click on Windows and Linux to follow it. In the browser, the button beside a book link opens its preview.
+- Local previews refresh after saving without interrupting typing. Check **Dev** for build status. A compact notification appears if a build fails.
+- Readers can open the chapter outline on narrow screens. Search shows matching results sooner and refreshes them when the book changes.
+- Mac previews reuse unchanged files where supported. Repeated builds reuse rendered formulas and check cached PDF page numbers against the new document.
+
+### Fixed
+
+- Switching passages keeps the first keystrokes while the editor loads. If a save fails or conflicts with an external edit, you can recover the draft after reloading.
+- Rapid chapter changes and browser history navigation now keep the displayed chapter in sync with the address bar.
+- A failed PDF export preserves the previous PDF. The first PDF citation remains available after layout.
+
+---
 
 ## [0.18.0] - 2026-12-10
 
@@ -1842,7 +2029,15 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/yeasy/mdpress/compare/v0.23.1...v0.24.0
+[0.23.1]: https://github.com/yeasy/mdpress/compare/v0.23.0...v0.23.1
+[0.23.0]: https://github.com/yeasy/mdpress/compare/v0.22.0...v0.23.0
+[0.22.0]: https://github.com/yeasy/mdpress/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/yeasy/mdpress/compare/v0.20.1...v0.21.0
+[0.20.1]: https://github.com/yeasy/mdpress/compare/v0.20.0...v0.20.1
+[0.20.0]: https://github.com/yeasy/mdpress/compare/v0.19.0...v0.20.0
+[0.19.0]: https://github.com/yeasy/mdpress/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/yeasy/mdpress/compare/v0.17.17...v0.18.0
 [0.17.17]: https://github.com/yeasy/mdpress/compare/v0.17.16...v0.17.17
 [0.17.16]: https://github.com/yeasy/mdpress/compare/v0.17.15...v0.17.16

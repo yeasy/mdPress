@@ -69,9 +69,13 @@ func (c *ChatGPT) Answer(ctx context.Context, credentials *ChatGPTCredentials, m
 		return "", err
 	}
 	defer res.Body.Close()
-	mediaType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || mediaType != "text/event-stream" {
-		return "", chatGPTFailure("response", 0)
+	// The plan endpoint can label SSE as plain text or omit the header.
+	// The parser still requires a completed response.
+	if contentType := res.Header.Get("Content-Type"); contentType != "" {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil || (mediaType != "text/event-stream" && mediaType != "text/plain") {
+			return "", chatGPTFailure("response", 0)
+		}
 	}
 	return readChatGPTStream(ctx, res.Body)
 }

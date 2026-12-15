@@ -31,6 +31,8 @@ const fontFamily = `"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto San
 //   - htmlLabels false draws labels as SVG <text> instead of HTML inside
 //     <foreignObject>. ePub reading systems, Typst and the SVG sanitizer all
 //     need that, and text in SVG prints reliably.
+//   - a label's <b> and <strong> would show as tags in SVG text. Two invisible
+//     characters mark the words through the layout, and then they turn bold.
 //   - suppressErrorRendering keeps Mermaid from drawing its "Syntax error"
 //     bomb picture; the error message is reported to the author instead.
 //   - the Gantt "today" line is off: a book is not read on the day it was
@@ -59,11 +61,23 @@ const setupJS = `(function() {
 		fontFamily: font,
 		themeVariables: { fontFamily: font }
 	});
+	var boldWords = function(svg) {
+		var bold = false;
+		return svg.replace(/(<tspan[^>]*) font-weight="normal"([^>]*>)([^<]*)<\/tspan>/g, function(all, before, after, text) {
+			return text.split(/([\u2063\u2064])/).map(function(part) {
+				if (part === '\u2063') bold = true;
+				else if (part === '\u2064') bold = false;
+				else if (part) return before + ' font-weight="' + (bold ? 'bold' : 'normal') + '"' + after + part + '</tspan>';
+				return '';
+			}).join('');
+		}).replace(/[\u2063\u2064]/g, '');
+	};
 	window.__mdpressRender = async function(id, source, s) {
 		seed = s;
+		source = source.replace(/<(b|strong)>(.*?)<\/\1>/gi, '\u2063$2\u2064');
 		try {
 			var out = await mermaid.render(id, source);
-			return JSON.stringify({ svg: out.svg });
+			return JSON.stringify({ svg: boldWords(out.svg) });
 		} catch (e) {
 			var msg = String((e && (e.message || e.str)) || e);
 			return JSON.stringify({ error: msg });

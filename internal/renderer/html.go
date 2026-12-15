@@ -25,30 +25,48 @@ type HTMLRenderer struct {
 
 // ChapterHTML represents the HTML content of a single chapter.
 type ChapterHTML struct {
-	Title    string       // Chapter title
-	ID       string       // Chapter unique identifier
-	Content  string       // Chapter HTML content
-	Depth    int          // Chapter depth in book structure (0-based)
-	Headings []NavHeading // Heading tree within the chapter, used for navigation
+	Title string // Chapter title
+	// Number is the generated number shown before the title ("Chapter 3",
+	// "3.2"), empty when the chapter takes none or carries its own.
+	Number      string
+	ID          string       // Chapter unique identifier
+	TitleAnchor string       // Source heading ID replaced by the rendered chapter title.
+	Content     string       // Chapter HTML content
+	Depth       int          // Chapter depth in book structure (0-based)
+	Headings    []NavHeading // Heading tree within the chapter, used for navigation
 	// Section is the group label this chapter starts (SUMMARY.md "## Heading"
 	// lines, or book.yaml `section:`). The site sidebar has always rendered
 	// it; ePub and PDF dropped it, flattening a grouped book into one list.
 	Section string
 }
 
+// NumberedTitle returns the title as a reader sees it in plain text, with
+// its generated number in front.
+func (c ChapterHTML) NumberedTitle() string { return NumberedTitle(c.Number, c.Title) }
+
+// NumberedTitle puts a generated number before a title.
+func NumberedTitle(number, title string) string {
+	if number == "" {
+		return title
+	}
+	return number + " " + title
+}
+
 // NavHeading represents a navigation heading tree within a chapter.
 type NavHeading struct {
 	Title    string
+	Number   string // Generated section number, shown before the title.
 	ID       string
 	Children []NavHeading
 }
 
 // RenderParts contains the individual parts to be rendered.
 type RenderParts struct {
-	CoverHTML    string        // Cover page HTML
-	TOCHTML      string        // Table of contents HTML
-	ChaptersHTML []ChapterHTML // All chapters
-	CustomCSS    string        // Custom CSS
+	MathCache    katex.SpanCache // Optional reuse for the live preview download.
+	CoverHTML    string          // Cover page HTML
+	TOCHTML      string          // Table of contents HTML
+	ChaptersHTML []ChapterHTML   // All chapters
+	CustomCSS    string          // Custom CSS
 }
 
 // Template data structure.
@@ -71,7 +89,10 @@ type templateData struct {
 }
 
 type templateChapter struct {
+	Depth   int
+	Head    *runningHead
 	Title   string
+	Number  string
 	ID      string
 	Content template.HTML
 }
@@ -110,8 +131,9 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// themselves, show the right page, so the document contradicts itself.
 	// Make the ids unique document-wide and remap the TOC to match.
 	namespacer := newAnchorNamespacer()
+	namespacer.printPDF = true
 	for _, ch := range parts.ChaptersHTML {
-		namespacer.Reserve(ch.ID)
+		namespacer.ReserveChapter(ch.ID, ch.TitleAnchor)
 	}
 
 	// Convert chapter data.
@@ -123,7 +145,8 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// Cross-chapter links can only be resolved once every chapter's ids are
 	// known: a link may point forward into a chapter not yet namespaced.
 	chapters := make([]templateChapter, len(parts.ChaptersHTML))
-	var mathMarkup strings.Builder
+	var mathMarkup []string
+	mathDoc := katex.Document{Cache: parts.MathCache}
 	for i, ch := range parts.ChaptersHTML {
 		content := namespacer.ResolveLinks(contents[i])
 		// Typeset math now, in Go, the way the ePub and single-file HTML do.
@@ -131,24 +154,27 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 		// integrity check, and Chrome was never told to wait for it: a slow
 		// network printed raw LaTeX with no warning at all.
 		if strings.Contains(content, `class="math math-`) {
-			rendered, mathErrs := katex.RenderMathSpans(content)
+			rendered, mathErrs := mathDoc.RenderMathSpans(content)
 			for _, mathErr := range mathErrs {
 				slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			mathMarkup.WriteString(content)
+			mathMarkup = append(mathMarkup, content)
 		}
 		chapters[i] = templateChapter{
+			Depth:   ch.Depth,
 			Title:   ch.Title,
-			ID:      ch.ID,
+			Number:  ch.Number,
+			ID:      namespacer.chapterDest(ch.ID),
 			Content: template.HTML(content),
 		}
 	}
+	setRunningHeads(r.config, chapters)
 	// The KaTeX stylesheet carries its fonts as data URIs, so only a book
 	// with a formula pays for it.
-	if mathMarkup.Len() > 0 {
-		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
+	if len(mathMarkup) > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup...)
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}
@@ -201,11 +227,7 @@ func (r *HTMLRenderer) buildFullCSS(customCSS string) string {
 		css.WriteString("\n")
 		// ToCSS()'s body margin is a page margin, but @page already owns the
 		// page box in a paged medium, so the two stacked: `margin_left: 30mm`
-		// printed as 50mm on every page except the first, where
-		// `@page :first { margin: 0 }` left the theme's 20mm on its own. Books
-		// with a cover hid the bug — the cover's embedded stylesheet resets the
-		// body margin as a side effect — so it only showed up with
-		// `output.cover: false`, as a text column ~23% narrower than asked for.
+		// printed as 50mm. Keep the same measure with and without a cover.
 		// Comes before the custom CSS so users still keep the final say.
 		css.WriteString("body {\n  margin: 0;\n}\n\n")
 		// Class-based syntax-highlighting stylesheet (light; PDF has no dark mode).

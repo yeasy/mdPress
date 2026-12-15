@@ -36,15 +36,10 @@
       position: relative;
     }
 
-    .cover-content {
-      padding: 2rem;
-    }
-
-    .cover-title {
-      font-size: 2.5em;
-      font-weight: 700;
-      margin: 1rem 0;
-      line-height: 1.3;
+    .cover-page > a:only-child:has(> img:only-child) {
+      display: block;
+      width: 100%;
+      height: 100%;
     }
 
     /* ============================================
@@ -58,7 +53,9 @@
     .toc-title {
       font-size: 1.7em;
       font-weight: 700;
-      margin: 0 0 1.15em;
+      margin: 0 0 0.85em;
+      padding-bottom: 0.32em;
+      border-bottom: 1.5pt solid var(--color-heading, #12344D);
       text-align: left;
     }
 
@@ -82,12 +79,15 @@
     }
 
     .toc-list > .toc-section {
-      margin-top: 0.95em;
+      margin-top: 1.4em;
     }
 
     .toc-section-title {
       display: block;
-      margin-bottom: 0.28em;
+      margin-bottom: 0.4em;
+      padding-top: 0.45em;
+      border-top: 1px solid var(--color-border, #D1D9E0);
+      font-size: 1.13em;
       color: var(--color-heading, #14263b);
       font-weight: 700;
       page-break-after: avoid;
@@ -112,12 +112,21 @@
       gap: 0.45em;
     }
 
+    .toc li.toc-chapter {
+      margin-block-start: 0.85em;
+    }
+
     .toc-chapter > a {
-      font-weight: 500;
+      color: var(--color-heading, #12344D);
+      font-weight: 650;
+    }
+
+    .toc-chapter:has(> .toc-subentries) > a {
+      break-after: avoid-page;
     }
 
     .toc-subentries a {
-      font-size: 0.95em;
+      font-size: 0.94em;
     }
 
     .toc-entry-number {
@@ -127,6 +136,11 @@
       color: var(--color-heading, #14263b);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
+    }
+
+    /* A section number ("1.2") is narrower than a chapter label. */
+    .toc-subentries .toc-entry-number {
+      min-width: 2.2em;
     }
 
     .toc-entry-title {
@@ -152,6 +166,13 @@
       white-space: nowrap;
     }
 
+    {{- /* Reserve a digit's baseline as well as its width. Otherwise
+       adding the sans-serif numbers can make serif entries taller. */}}
+    .toc-pageno:empty::before {
+      content: "0";
+      visibility: hidden;
+    }
+
     .toc a:has(.toc-pageno:empty) .toc-leader {
       border-bottom-color: transparent;
     }
@@ -169,20 +190,42 @@
       page-break-before: avoid;
     }
 
+    {{- /* A file nested in the outline continues the current chapter. */}}
+    .chapter[data-subchapter] {
+      break-before: auto;
+    }
+
+    .chapter[data-subchapter] > .chapter-title {
+      font-size: 1.72em;
+      margin: 1.25em 0 0.55em;
+    }
+
     .chapter-title {
       font-size: 2.1em;
       font-weight: 700;
-      margin: 0 0 1.6rem 0;
-      padding-bottom: 0.5rem;
-      border-bottom: 2px solid var(--color-accent, #1C5A9E);
+      margin: 0 0 0.8em;
       color: var(--color-heading, #12344D);
       line-height: 1.25;
     }
 
     .chapter-content {
-      line-height: 1.8;
       overflow-wrap: anywhere;
-      word-break: break-word;
+    }
+
+    .chapter-content > :has(+ p.caption) {
+      break-after: avoid-page;
+    }
+
+    {{- /* Keep a closing note and its divider with the preceding text. */}}
+    .chapter-content > :has(+ hr + blockquote:last-child),
+    .chapter-content > hr:has(+ blockquote:last-child),
+    .chapter-content > :has(+ p:last-child),
+    .chapter-content > p:has(+ pre) {
+      break-after: avoid-page;
+    }
+
+    h1, h2, h3, h4, h5, h6 {
+      text-wrap: balance;
     }
 
     /* ============================================
@@ -198,7 +241,7 @@
 
     h2 {
       font-size: 1.5em;
-      margin: 1.3rem 0 0.8rem 0;
+      margin: 1.15em 0 0.45em;
       font-weight: 600;
       color: #333;
       page-break-after: avoid;
@@ -206,7 +249,7 @@
 
     h3 {
       font-size: 1.2em;
-      margin: 1rem 0 0.6rem 0;
+      margin: 1.15em 0 0.45em;
       font-weight: 600;
       color: #444;
       page-break-after: avoid;
@@ -221,12 +264,27 @@
     }
 
     p {
-      margin: 0.8rem 0;
+      margin: 0.7em 0;
       text-align: justify;
+      text-wrap: pretty;
       /* Justification without hyphenation stretches word spacing into rivers
          on a narrow measure; let the browser hyphenate instead. */
       hyphens: auto;
       -webkit-hyphens: auto;
+    }
+
+    {{- /* Headless Linux often lacks English hyphenation dictionaries. */}}
+    p:lang(en) {
+      text-align: start;
+    }
+
+    p:where(:has(a, code)) {
+      text-align: start;
+    }
+
+    a, code {
+      hyphens: none;
+      -webkit-hyphens: none;
     }
 
     /* ============================================
@@ -235,7 +293,6 @@
     ul, ol {
       margin: 0.8rem 0;
       padding-left: 2rem;
-      line-height: 1.8;
     }
 
     ul li, ol li {
@@ -268,8 +325,7 @@
       white-space: pre-wrap;
       /* overflow-wrap alone: it breaks only tokens that cannot fit a line,
          while word-break: break-all chopped identifiers mid-token even when a
-         clean wrap at the preceding space existed — the same lesson the
-         table-cell comment below records. */
+         clean wrap at the preceding space existed. */
       overflow-wrap: anywhere;
       max-width: 100%;
       background: none;
@@ -279,7 +335,7 @@
       font-size: inherit;
       background: none;
       padding: 0;
-      color: #333;
+      color: inherit;
       white-space: inherit;
       overflow-wrap: inherit;
       word-break: inherit;
@@ -293,16 +349,20 @@
       width: 100%;
       border-collapse: collapse;
       margin: 1rem 0;
-      table-layout: fixed;
+      table-layout: auto;
+      line-height: 1.45;
     }
 
-    /* overflow-wrap: anywhere already breaks a word that cannot fit the fixed
-       column width; word-break would additionally chop words that fit fine,
-       so cells full of ordinary prose came out hyphen-less and mid-word. */
+    .chapter-content :is(th, td) {
+      padding: 0.45em 0.65em;
+      vertical-align: top;
+      font-variant-numeric: lining-nums tabular-nums;
+      word-break: normal;
+    }
+
     table th {
       background-color: #f5f5f5;
       border: 1px solid #ddd;
-      padding: 0.8rem;
       text-align: left;
       font-weight: 600;
       overflow-wrap: anywhere;
@@ -310,7 +370,6 @@
 
     table td {
       border: 1px solid #ddd;
-      padding: 0.8rem;
       overflow-wrap: anywhere;
     }
 
@@ -319,8 +378,28 @@
     }
 
     /* ============================================
-       Blockquote styles
+       Callout and blockquote styles
        ============================================ */
+    .chapter-content .alert {
+      background: transparent;
+      border-radius: 0;
+      padding: 0.2em 0 0.2em 1em;
+    }
+
+    .chapter-content .alert-title {
+      color: var(--color-heading, #12344D);
+      text-align: start;
+    }
+
+    .alert-title + p,
+    blockquote > :first-child {
+      margin-top: 0;
+    }
+
+    blockquote > :last-child {
+      margin-bottom: 0;
+    }
+
     blockquote {
       border-left: 4px solid #667eea;
       margin: 1rem 0;
@@ -345,6 +424,14 @@
     /* The print height cap for images is emitted by buildPrintCSS, which
        knows the page size and margins and can express it in millimeters. */
 
+    /* Chrome gives the text of each scaled diagram a font of its own size. On
+       macOS the PDF then holds a copy of the font file per size, 192 MB for
+       emoji, and printing a long book fails at 4 GB. This keeps the size the
+       text was drawn at and lets the PDF scale it. */
+    svg text {
+      text-rendering: geometricPrecision;
+    }
+
     /* Standalone images (sole child of a paragraph) render as centered blocks
        with a subtle frame. */
     p > img:only-child,
@@ -360,18 +447,18 @@
       page-break-inside: avoid;
     }
 
-    figcaption {
+    .chapter-content p.caption,
+    .chapter-content figcaption {
       text-align: center;
-      font-size: 0.9em;
-      color: #666;
-      margin-top: 0.5rem;
-      font-style: italic;
+      text-wrap: balance;
+      font: 0.92em/1.4 var(--mdpress-print-sans, sans-serif);
+      color: #435465;
+      margin-top: 0.45em;
+      break-inside: avoid;
     }
 
-    p.caption {
-      text-align: center;
-      font-size: 0.9em;
-      color: #666;
+    .chapter-content :is(.mermaid-diagram, .plantuml-diagram):has(+ p.caption) {
+      margin-bottom: 0;
     }
 
     /* ============================================
@@ -443,12 +530,27 @@
         orphans: 3;
         widows: 3;
       }
+      .chapter-content pre {
+        margin: 0.85em 0;
+        padding: 0.7em 1em;
+        line-height: 1.5;
+        white-space: break-spaces;
+        box-decoration-break: clone;
+      }
+      .chapter-content > :last-child {
+        margin-bottom: 0;
+      }
       pre.chroma .line {
         display: inline;
       }
       pre, pre code {
         orphans: 4;
         widows: 4;
+      }
+      {{- /* Keep the end of a list together, without pushing long lists
+         or an entire nested outline to a fresh page. */}}
+      .chapter-content li:nth-last-child(2):not(:has(ul, ol)) {
+        break-after: avoid-page;
       }
       tr, li, figure, .alert {
         page-break-inside: avoid;
@@ -468,6 +570,16 @@
       .toc-section:not(:has(.toc-subentries)):has(> .toc-part-entries > li:nth-child(-n+3):last-child) {
         break-inside: avoid-page;
       }
+      {{- /* A printed page cannot expand a disclosure. */}}
+      details::details-content {
+        content-visibility: visible;
+      }
+      details > summary {
+        display: block;
+        font-weight: 600;
+        break-after: avoid-page;
+      }
+
       /* Repeat table headers when a table does spill across pages. */
       thead {
         display: table-header-group;

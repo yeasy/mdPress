@@ -51,10 +51,10 @@ func NewCoverGenerator(meta config.BookMeta, thm *theme.Theme) *CoverGenerator {
 // configured), the text ink for dark backgrounds, and the ink for light
 // backgrounds. Each built-in theme gets a cover that harmonizes with its
 // interior pages; custom and nil themes fall back to the navy default.
-func (cg *CoverGenerator) coverDefaults() (defaultBg, darkInk, lightInk string) {
+func coverDefaults(thm *theme.Theme) (defaultBg, darkInk, lightInk string) {
 	name := ""
-	if cg.thm != nil {
-		name = cg.thm.Name
+	if thm != nil {
+		name = thm.Name
 	}
 	switch name {
 	case "elegant":
@@ -71,188 +71,135 @@ func (cg *CoverGenerator) coverDefaults() (defaultBg, darkInk, lightInk string) 
 	}
 }
 
-// coverFontFamily returns the font stack for the cover page. It prefers the
-// active theme's font family (so elegant covers are serif like their pages)
-// and falls back to the built-in sans stack.
-func (cg *CoverGenerator) coverFontFamily() string {
-	if cg.thm != nil && cg.thm.FontFamily != "" && cssFontFamilySafe.MatchString(cg.thm.FontFamily) {
-		return cg.thm.FontFamily
+// Style is shared by the print cover, EPUB title page and library thumbnail.
+type Style struct {
+	Background, Ink, FontFamily string
+	Light                       bool
+}
+
+// ResolveStyle uses the theme unless the author supplies a color or artwork.
+// A background image uses light ink, independent of the theme's paper color.
+func ResolveStyle(thm *theme.Theme, background string, hasImage bool) Style {
+	bg, darkInk, lightInk := coverDefaults(thm)
+	if color := strings.TrimSpace(background); colorutil.IsSafeColor(color) {
+		bg = color
+	} else if hasImage {
+		bg = ""
 	}
-	return defaultCoverFontFamily
+	style := Style{Background: bg, Ink: darkInk, FontFamily: defaultCoverFontFamily, Light: colorutil.IsLight(bg)}
+	if style.Light {
+		style.Ink = lightInk
+	}
+	if thm != nil && thm.FontFamily != "" && cssFontFamilySafe.MatchString(thm.FontFamily) {
+		style.FontFamily = thm.FontFamily
+	}
+	return style
 }
 
 // RenderHTML returns a self-contained HTML cover page.
 func (cg *CoverGenerator) RenderHTML() string {
-	var buf strings.Builder
-
-	// Write the HTML document head.
-	buf.WriteString(`<!DOCTYPE html>` + "\n")
-	buf.WriteString(`<html lang="en">` + "\n")
-	buf.WriteString(`<head>` + "\n")
-	buf.WriteString(`  <meta charset="UTF-8">` + "\n")
-	buf.WriteString(`  <meta name="viewport" content="width=device-width, initial-scale=1.0">` + "\n")
-	fmt.Fprintf(&buf, `  <title>%s</title>`+"\n", utils.EscapeHTML(cg.meta.Title))
-	buf.WriteString(cg.renderStyles())
-	buf.WriteString(`</head>` + "\n")
-	buf.WriteString(`<body>` + "\n")
-	buf.WriteString(cg.renderCoverContent())
-	buf.WriteString(`</body>` + "\n")
-	buf.WriteString(`</html>` + "\n")
-
-	return buf.String()
+	lang := cg.meta.Language
+	if lang == "" {
+		lang = "en"
+	}
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="%s">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>%s</title>
+  <style>body { margin: 0; }</style>
+%s</head>
+<body>
+  <div class="cover-page">
+%s  </div>
+</body>
+</html>
+`, utils.EscapeHTML(lang), utils.EscapeHTML(cg.meta.Title), cg.renderStyles(), cg.renderCoverContent())
 }
 
-// renderStyles generates the cover page CSS.
+// RenderFragment leaves document structure and the page box to the PDF
+// template. Its CSS must not reset the margins, type or colors of the book.
+func (cg *CoverGenerator) RenderFragment() string {
+	return cg.renderStyles() + cg.renderCoverContent()
+}
+
 func (cg *CoverGenerator) renderStyles() string {
-	var buf strings.Builder
-
-	defaultBg, darkInk, lightInk := cg.coverDefaults()
-
-	buf.WriteString(`  <style>` + "\n")
-
-	// Reset styles and page layout.
-	buf.WriteString(`    * {` + "\n")
-	buf.WriteString(`      margin: 0;` + "\n")
-	buf.WriteString(`      padding: 0;` + "\n")
-	buf.WriteString(`      box-sizing: border-box;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Base html/body styling.
-	buf.WriteString(`    html, body {` + "\n")
-	buf.WriteString(`      width: 100%;` + "\n")
-	buf.WriteString(`      height: 100%;` + "\n")
-	fmt.Fprintf(&buf, "      font-family: %s;\n", cg.coverFontFamily())
-	buf.WriteString(`      background-color: #ffffff;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Cover container styles.
-	buf.WriteString(`    .cover-page {` + "\n")
-	buf.WriteString(`      display: flex;` + "\n")
-	buf.WriteString(`      align-items: center;` + "\n")
-	buf.WriteString(`      justify-content: center;` + "\n")
-	buf.WriteString(`      width: 100%;` + "\n")
-	buf.WriteString(`      height: 100%;` + "\n")
-	buf.WriteString(`      padding: 60px 40px;` + "\n")
-
-	// Prefer a configured background color or image.
-	customBg := strings.TrimSpace(cg.meta.Cover.Background)
-	hasCustomBgColor := customBg != "" && colorutil.IsSafeColor(customBg)
-	if hasCustomBgColor {
-		fmt.Fprintf(&buf, `      background-color: %s;`+"\n", customBg)
-		buf.WriteString(`      background-size: cover;` + "\n")
-		buf.WriteString(`      background-position: center;` + "\n")
-		buf.WriteString(`      background-attachment: fixed;` + "\n")
-	} else if cg.meta.Cover.Image != "" {
-		fmt.Fprintf(&buf, `      background-image: url('%s');`+"\n", escapeURL(cg.meta.Cover.Image))
-		buf.WriteString(`      background-size: cover;` + "\n")
-		buf.WriteString(`      background-position: center;` + "\n")
-		buf.WriteString(`      background-attachment: fixed;` + "\n")
-	} else {
-		// Premium theme-matched default cover. Users can still override via
-		// book.cover.background or book.cover.image.
-		fmt.Fprintf(&buf, "      background-color: %s;\n", defaultBg)
+	style := ResolveStyle(cg.thm, cg.meta.Cover.Background, cg.meta.Cover.Image != "")
+	background := "background-color: " + style.Background + ";"
+	if style.Background == "" {
+		background = fmt.Sprintf("background-image: url('%s'); background-size: cover; background-position: center;", escapeURL(cg.meta.Cover.Image))
 	}
-
-	buf.WriteString(`    }` + "\n\n")
-
-	// Cover content layout.
-	// Text color adapts: dark ink on light backgrounds, light ink on dark
-	// backgrounds. Hex, named, and rgb()/rgba() colors are analyzed for
-	// luminance; images and unparseable colors assume dark so light text
-	// stays the safe default.
-	var hasDarkBg bool
-	switch {
-	case hasCustomBgColor:
-		hasDarkBg = !colorutil.IsLight(customBg)
-	case cg.meta.Cover.Image != "":
-		hasDarkBg = true
-	default:
-		hasDarkBg = !colorutil.IsLight(defaultBg)
+	divider := "rgba(255, 255, 255, 0.5)"
+	if style.Light {
+		divider = "#D4D4D4"
 	}
-	textColor := darkInk
-	if !hasDarkBg {
-		textColor = lightInk
-	}
-	buf.WriteString(`    .cover-content {` + "\n")
-	buf.WriteString(`      text-align: center;` + "\n")
-	fmt.Fprintf(&buf, "      color: %s;\n", textColor)
-	buf.WriteString(`      max-width: 800px;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Title styles — clean publication font sizing.
-	buf.WriteString(`    .cover-title {` + "\n")
-	buf.WriteString(`      font-size: 46px;` + "\n")
-	buf.WriteString(`      font-weight: 700;` + "\n")
-	buf.WriteString(`      margin-bottom: 18px;` + "\n")
-	buf.WriteString(`      letter-spacing: 0.5px;` + "\n")
-	buf.WriteString(`      line-height: 1.25;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Subtitle styles.
-	buf.WriteString(`    .cover-subtitle {` + "\n")
-	buf.WriteString(`      font-size: 21px;` + "\n")
-	buf.WriteString(`      font-weight: 400;` + "\n")
-	buf.WriteString(`      letter-spacing: 0.3px;` + "\n")
-	buf.WriteString(`      margin-bottom: 8px;` + "\n")
-	buf.WriteString(`      opacity: 0.85;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Divider.
-	dividerColor := "#D4D4D4"
-	if hasDarkBg {
-		dividerColor = "rgba(255, 255, 255, 0.5)"
-	}
-	buf.WriteString(`    .cover-divider {` + "\n")
-	buf.WriteString(`      width: 100px;` + "\n")
-	buf.WriteString(`      height: 2px;` + "\n")
-	fmt.Fprintf(&buf, "      background-color: %s;\n", dividerColor)
-	buf.WriteString(`      margin: 30px auto;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Metadata container — fully opaque for readability.
-	metaColor := "#555"
-	if hasDarkBg {
-		metaColor = "rgba(255,255,255,0.9)"
-	}
-	buf.WriteString(`    .cover-metadata {` + "\n")
-	buf.WriteString(`      margin-top: 50px;` + "\n")
-	buf.WriteString(`      font-size: 16px;` + "\n")
-	fmt.Fprintf(&buf, "      color: %s;\n", metaColor)
-	buf.WriteString(`    }` + "\n\n")
-
-	// Metadata row.
-	buf.WriteString(`    .cover-meta-item {` + "\n")
-	buf.WriteString(`      margin: 10px 0;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Metadata label.
-	buf.WriteString(`    .cover-meta-label {` + "\n")
-	buf.WriteString(`      display: inline-block;` + "\n")
-	buf.WriteString(`      font-weight: 600;` + "\n")
-	buf.WriteString(`      margin-right: 10px;` + "\n")
-	buf.WriteString(`      min-width: 80px;` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	// Print-specific rules.
-	buf.WriteString(`    @media print {` + "\n")
-	buf.WriteString(`      html, body {` + "\n")
-	buf.WriteString(`        width: 100%;` + "\n")
-	buf.WriteString(`        height: 100%;` + "\n")
-	buf.WriteString(`        margin: 0;` + "\n")
-	buf.WriteString(`        padding: 0;` + "\n")
-	buf.WriteString(`      }` + "\n")
-	buf.WriteString(`      .cover-page {` + "\n")
-	buf.WriteString(`        page-break-after: always;` + "\n")
-	buf.WriteString(`      }` + "\n")
-	buf.WriteString(`    }` + "\n\n")
-
-	buf.WriteString(`  </style>` + "\n")
-
-	return buf.String()
+	return fmt.Sprintf(`  <style>
+    .cover-page {
+      box-sizing: border-box;
+      width: 100%%;
+      height: 100vh;
+      padding: 10vh 10%%;
+      %s
+      color: %s;
+      font-family: %s;
+      page-break-after: always;
+    }
+    .cover-content {
+      display: flex;
+      flex-direction: column;
+      width: 100%%;
+      height: 100%%;
+      text-align: left;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
+    }
+    .cover-divider {
+      width: 14%%;
+      height: 0.45vh;
+      background-color: %s;
+      margin-bottom: auto;
+    }
+    .cover-title {
+      font-size: clamp(32px, 7.8vw, 64px);
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      line-height: 1.23;
+      text-wrap: balance;
+    }
+    .cover-subtitle {
+      margin-top: 1em;
+      font-size: clamp(18px, 3.5vw, 26px);
+      text-wrap: balance;
+      opacity: 0.86;
+    }
+    .cover-metadata {
+      margin-top: auto;
+      padding-top: 12vh;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6em 1.8em;
+      font-size: clamp(14px, 2.1vw, 17px);
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    .cover-author {
+      width: 100%%;
+      font-size: 1.45em;
+      font-weight: 600;
+      margin-bottom: 0.25em;
+    }
+    .cover-meta-label {
+      font-size: 0.8em;
+      font-weight: 400;
+      margin-right: 0.6em;
+      opacity: 0.76;
+    }
+  </style>
+`, background, style.Ink, style.FontFamily, divider)
 }
 
-// coverLabels returns localized labels for the cover page metadata.
-func coverLabels(lang string) (author, version, date string) {
+// Labels returns localized labels for the cover page metadata.
+func Labels(lang string) (author, version, date string) {
 	if strings.HasPrefix(lang, "zh") {
 		return "作者", "版本", "日期"
 	}
@@ -269,10 +216,11 @@ func coverLabels(lang string) (author, version, date string) {
 func (cg *CoverGenerator) renderCoverContent() string {
 	var buf strings.Builder
 
-	labelAuthor, labelVersion, labelDate := coverLabels(cg.meta.Language)
+	labelAuthor, labelVersion, labelDate := Labels(cg.meta.Language)
 
-	buf.WriteString(`  <div class="cover-page">` + "\n")
 	buf.WriteString(`    <div class="cover-content">` + "\n")
+
+	buf.WriteString(`      <div class="cover-divider"></div>` + "\n")
 
 	// Title — use <div> instead of <h1> so Chrome's GenerateDocumentOutline
 	// does not create a PDF bookmark for the cover title. The chapter template
@@ -288,15 +236,12 @@ func (cg *CoverGenerator) renderCoverContent() string {
 		fmt.Fprintf(&buf, `      <div class="cover-subtitle">%s</div>`+"\n", utils.EscapeHTML(cg.meta.Subtitle))
 	}
 
-	// Divider
-	buf.WriteString(`      <div class="cover-divider"></div>` + "\n")
-
 	// Metadata
 	buf.WriteString(`      <div class="cover-metadata">` + "\n")
 
 	// Author
 	if cg.meta.Author != "" {
-		buf.WriteString(`        <div class="cover-meta-item">` + "\n")
+		buf.WriteString(`        <div class="cover-meta-item cover-author">` + "\n")
 		fmt.Fprintf(&buf, `          <span class="cover-meta-label">%s</span>`+"\n", labelAuthor)
 		fmt.Fprintf(&buf, `          <span>%s</span>`+"\n", utils.EscapeHTML(cg.meta.Author))
 		buf.WriteString(`        </div>` + "\n")
@@ -320,7 +265,6 @@ func (cg *CoverGenerator) renderCoverContent() string {
 	buf.WriteString(`      </div>` + "\n")
 
 	buf.WriteString(`    </div>` + "\n")
-	buf.WriteString(`  </div>` + "\n")
 
 	return buf.String()
 }

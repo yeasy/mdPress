@@ -24,7 +24,7 @@ mdpress quickstart [directory] [flags]
 | --- | --- | --- |
 | `--lang <语言>` | `en-US` | 选择新书稿的语言，可选英语（`en-US`）或中文（`zh-CN`）。 |
 | `--blank` | 关闭 | 创建 `book.yaml`、`.gitignore` 和只含章节标题的 `chapter.md`。 |
-| `--force` | 关闭 | 允许使用非空目录。要创建的文件已存在时命令会停止，已有 `.gitignore` 会保留。 |
+| `--force` | 关闭 | 允许使用非空目录。写入前会检查书稿文件是否重名，保留已有的 `.gitignore`。 |
 | `-v, --verbose` | 关闭 | 输出详细日志。 |
 | `-q, --quiet` | 关闭 | 省略日志，仍显示创建结果。 |
 
@@ -54,11 +54,12 @@ mdpress quickstart my-draft --blank --lang zh-CN
 ## 推荐后续命令
 
 ```bash
-cd my-book
-mdpress serve --edit --open
+mdpress serve --edit --open my-book
 ```
 
-在预览页点击示例书的序言或空白书稿的第一章正文，即可原地编辑。按 Ctrl+C 停止预览。发布前运行 `mdpress validate --strict` 可检查是否遗漏章节。
+点击示例书前言中的句子即可修改。如果是空白书稿，把命令里的 `my-book` 换成 `my-draft`，打开后点击 **开始写作**。停笔片刻，正文会自动保存到 `chapter.md`，点击 **返回预览** 即可查看排版。
+
+按 Ctrl+C 停止预览。发布前在书稿目录运行 `mdpress validate --strict` 可检查是否遗漏章节。
 
 ## 注意事项
 

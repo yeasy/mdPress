@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -158,200 +157,6 @@ func TestPredictedOutputLinks(t *testing.T) {
 	links2 := predictedOutputLinks(base, "", []string{"docx"})
 	if len(links2) != 0 {
 		t.Errorf("expected empty map for unknown format, got %v", links2)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// defaultLanguageTarget
-// ---------------------------------------------------------------------------
-
-func TestDefaultLanguageTarget(t *testing.T) {
-	// Empty summaries returns empty string.
-	if got := defaultLanguageTarget("/landing", nil); got != "" {
-		t.Errorf("expected empty string for no summaries, got %q", got)
-	}
-
-	// Summary with no outputs returns empty string.
-	summaries := []languageBuildSummary{
-		{Name: "English", Dir: "en", Outputs: map[string]string{}},
-	}
-	if got := defaultLanguageTarget("/landing", summaries); got != "" {
-		t.Errorf("expected empty for summary with no outputs, got %q", got)
-	}
-
-	// Summary with html output returns a relative path.
-	summaries2 := []languageBuildSummary{
-		{Name: "English", Dir: "en", Outputs: map[string]string{
-			"html": "/landing/en/book.html",
-		}},
-	}
-	got := defaultLanguageTarget("/landing", summaries2)
-	if got == "" {
-		t.Error("expected non-empty target when html output present")
-	}
-
-	// With both, the landing page (the root of a deployed tree) opens the
-	// site, the browsable edition, rather than the single-file download.
-	both := []languageBuildSummary{
-		{Name: "English", Dir: "en", Outputs: map[string]string{
-			"html": filepath.Join("/landing", "en", "book.html"),
-			"site": filepath.Join("/landing", "en", "index.html"),
-		}},
-	}
-	if got := defaultLanguageTarget("/landing", both); got != "en/index.html" {
-		t.Errorf("defaultLanguageTarget with site and html = %q, want the site en/index.html", got)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// preferredLanguageFile
-// ---------------------------------------------------------------------------
-
-func TestPreferredLanguageFile(t *testing.T) {
-	// No outputs.
-	s := languageBuildSummary{Outputs: map[string]string{}}
-	if got := preferredLanguageFile(s); got != "" {
-		t.Errorf("expected empty, got %q", got)
-	}
-
-	// HTML preferred over site.
-	s.Outputs = map[string]string{"html": "/out/book.html", "site": "/out/site/index.html"}
-	if got := preferredLanguageFile(s); got != "/out/book.html" {
-		t.Errorf("expected html output, got %q", got)
-	}
-
-	// Only site available.
-	s.Outputs = map[string]string{"site": "/out/site/index.html"}
-	if got := preferredLanguageFile(s); got != "/out/site/index.html" {
-		t.Errorf("expected site output, got %q", got)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// buildLanguageSwitcherHTML
-// ---------------------------------------------------------------------------
-
-func TestBuildLanguageSwitcherHTML(t *testing.T) {
-	summaries := []languageBuildSummary{
-		{Name: "English", Dir: "en", Outputs: map[string]string{"html": "/out/en/book.html"}},
-		{Name: "中文", Dir: "zh", Outputs: map[string]string{"html": "/out/zh/book.html"}},
-	}
-
-	html, err := buildLanguageSwitcherHTML("/out/en", "/out/index.html", summaries, "en")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Current language should be a <span class="current">, not a link.
-	if !strings.Contains(html, `<span class="current">English</span>`) {
-		t.Errorf("expected current language span, got: %s", html)
-	}
-	// Other language should be a link.
-	if !strings.Contains(html, `<a href=`) {
-		t.Error("expected link for non-current language")
-	}
-	if !strings.Contains(html, "中文") {
-		t.Error("expected Chinese language name in output")
-	}
-	// Should contain landing page link.
-	if !strings.Contains(html, "All languages") {
-		t.Error("expected 'All languages' link")
-	}
-}
-
-func TestBuildLanguageSwitcherHTML_WindowsAbsolutePaths(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("windows-specific path regression")
-	}
-
-	summaries := []languageBuildSummary{
-		{Name: "English", Dir: "en", Outputs: map[string]string{"site": `C:\book\en_site\index.html`}},
-		{Name: "中文", Dir: "zh", Outputs: map[string]string{"site": `C:\book\zh_site\index.html`}},
-	}
-
-	html, err := buildLanguageSwitcherHTML(`C:\book\en_site`, `C:\book\_mdpress_langs.html`, summaries, "en")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(html, `href="../zh_site/index.html"`) {
-		t.Fatalf("expected normalized site link, got: %s", html)
-	}
-	if !strings.Contains(html, `href="../_mdpress_langs.html"`) {
-		t.Fatalf("expected normalized landing link, got: %s", html)
-	}
-	if strings.Contains(html, `\`) {
-		t.Fatalf("expected slash-normalized links, got: %s", html)
-	}
-}
-
-func TestBuildLanguageSwitcherHTML_WindowsHTMLPreferredAndNestedPaths(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("windows-specific path regression")
-	}
-
-	summaries := []languageBuildSummary{
-		{
-			Name: "English",
-			Dir:  "en",
-			Outputs: map[string]string{
-				"html": `C:\book\out\en\pages\book.html`,
-				"site": `C:\book\out\en_site\index.html`,
-			},
-		},
-		{
-			Name: "中文",
-			Dir:  "zh",
-			Outputs: map[string]string{
-				"html": `C:\book\out\zh\pages\book.html`,
-				"site": `C:\book\out\zh_site\index.html`,
-			},
-		},
-	}
-
-	html, err := buildLanguageSwitcherHTML(`C:\book\out\en\pages`, `C:\book\out\_mdpress_langs.html`, summaries, "en")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(html, `<span class="current">English</span>`) {
-		t.Fatalf("expected current language span, got: %s", html)
-	}
-	if !strings.Contains(html, `href="../../zh/pages/book.html"`) {
-		t.Fatalf("expected html output to be preferred for non-current language, got: %s", html)
-	}
-	if !strings.Contains(html, `href="../../_mdpress_langs.html"`) {
-		t.Fatalf("expected nested landing link, got: %s", html)
-	}
-	if strings.Contains(html, `\`) {
-		t.Fatalf("expected slash-normalized links, got: %s", html)
-	}
-}
-
-func TestBuildLanguageSwitcherHTML_WindowsCrossDriveReturnsError(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("windows-specific path regression")
-	}
-
-	summaries := []languageBuildSummary{
-		{Name: "English", Dir: "en", Outputs: map[string]string{"html": `C:\book\en\book.html`}},
-		{Name: "中文", Dir: "zh", Outputs: map[string]string{"html": `D:\book\zh\book.html`}},
-	}
-
-	if _, err := buildLanguageSwitcherHTML(`C:\book\en`, `D:\book\_mdpress_langs.html`, summaries, "en"); err == nil {
-		t.Fatal("expected cross-drive relative path calculation to fail")
-	}
-}
-
-func TestBuildLanguageSwitcherHTML_NoOutputs(t *testing.T) {
-	summaries := []languageBuildSummary{
-		{Name: "Empty", Dir: "empty", Outputs: map[string]string{}},
-	}
-	html, err := buildLanguageSwitcherHTML("/out", "/out/index.html", summaries, "other")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// Language with no preferred output should be skipped.
-	if strings.Contains(html, "Empty") {
-		t.Error("expected language with no outputs to be skipped")
 	}
 }
 
@@ -829,10 +634,11 @@ func TestExpandPDFTemplateTokens(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestEnsureReplaceableSiteDir(t *testing.T) {
+	cfg := config.DefaultConfig()
 	root := t.TempDir()
 
 	t.Run("missing directory is fine", func(t *testing.T) {
-		if err := ensureReplaceableSiteDir(filepath.Join(root, "missing")); err != nil {
+		if err := ensureReplaceableSiteDir(filepath.Join(root, "missing"), cfg); err != nil {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})
@@ -842,21 +648,43 @@ func TestEnsureReplaceableSiteDir(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := ensureReplaceableSiteDir(dir); err != nil {
+		if err := ensureReplaceableSiteDir(dir, cfg); err != nil {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})
 
-	t.Run("previously generated site is fine", func(t *testing.T) {
-		dir := filepath.Join(root, "generated")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := ensureReplaceableSiteDir(dir); err != nil {
-			t.Errorf("unexpected error: %v", err)
+	for _, tc := range []struct{ name, home, index string }{
+		{"ordinary home page", "<title>My website</title>", ""},
+		{"search index alone", "", "[]"},
+		{"unrelated indexed site", "<title>My website</title>", "[]"},
+		{"missing search index", `<meta name="generator" content="mdPress">`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.home != "" {
+				writeTestFile(t, filepath.Join(dir, "index.html"), tc.home)
+			}
+			if tc.index != "" {
+				writeTestFile(t, filepath.Join(dir, "search-index.json"), tc.index)
+			}
+			if err := ensureReplaceableSiteDir(dir, cfg); err == nil {
+				t.Fatal("must not replace a site based on common filenames alone")
+			}
+		})
+	}
+
+	t.Run("older site with other exports", func(t *testing.T) {
+		for _, name := range []string{"notes.pdf", "manual-typst.pdf", "notes.epub"} {
+			dir := t.TempDir()
+			bc := newSiteBuildContext(t, dir, discardLogger())
+			bc.Config.Output.Filename = "manual.pdf"
+			if err := (&siteBuilder{}).Build(context.Background(), bc, filepath.Join(dir, "manual")); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(dir, name), "older book export")
+			if err := ensureReplaceableSiteDir(dir, bc.Config); err == nil {
+				t.Errorf("a site swap would remove %s", name)
+			}
 		}
 	})
 
@@ -868,7 +696,7 @@ func TestEnsureReplaceableSiteDir(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep me"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := ensureReplaceableSiteDir(dir); err == nil {
+		if err := ensureReplaceableSiteDir(dir, cfg); err == nil {
 			t.Error("expected refusal for a non-empty non-generated directory")
 		}
 	})
@@ -878,7 +706,7 @@ func TestEnsureReplaceableSiteDir(t *testing.T) {
 		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := ensureReplaceableSiteDir(path); err == nil {
+		if err := ensureReplaceableSiteDir(path, cfg); err == nil {
 			t.Error("expected refusal when the site output path is a file")
 		}
 	})
@@ -901,7 +729,7 @@ func TestSwapSiteDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := swapSiteDir(staging, target, slog.Default()); err != nil {
+	if err := swapSiteDir(staging, target, false, slog.Default()); err != nil {
 		t.Fatalf("swapSiteDir() error: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(target, "index.html")); err != nil {
@@ -1044,6 +872,7 @@ func TestSiteBuilderRefusesForeignDirectory(t *testing.T) {
 	if err := os.MkdirAll(siteDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeTestFile(t, filepath.Join(siteDir, "index.html"), "<title>Existing site</title>")
 	userFile := filepath.Join(siteDir, "notes.txt")
 	if err := os.WriteFile(userFile, []byte("keep me"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1129,9 +958,9 @@ func TestPDFHeaderFooterHonorsDocumentedExample(t *testing.T) {
 	}
 }
 
-// TestPDFHeaderDefaultsToNone keeps the documented default: no header unless
-// style.header is configured.
-func TestPDFHeaderDefaultsToNone(t *testing.T) {
+// The default chapter heading is printed by CSS. Chrome needs a separate
+// header template only for a custom style.header.
+func TestPDFDefaultSkipsChromeHeaderTemplate(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Output.Header = true
 
@@ -1150,73 +979,5 @@ func TestExpandPDFTemplateTokensStripsUnknown(t *testing.T) {
 	}
 	if !strings.Contains(got, "T") {
 		t.Errorf("known token was lost: %q", got)
-	}
-}
-
-// TestInjectBannerIntoSiteUsesEachPagesOwnDepth pins that the language switcher
-// resolves from every page, not just the ones sitting at the site root. The
-// banner's links are relative, so injecting one pre-rendered copy into the whole
-// site left every page in a subdirectory pointing a level too high — on
-// mdpress's own manual that was 28 of 31 pages in each language.
-func TestInjectBannerIntoSiteUsesEachPagesOwnDepth(t *testing.T) {
-	root := t.TempDir()
-	enSite := filepath.Join(root, "en")
-	if err := os.MkdirAll(filepath.Join(enSite, "guide"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "zh"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// The page the switcher must be able to reach, and two pages at different
-	// depths that link to it.
-	zhIndex := filepath.Join(root, "zh", "index.html")
-	if err := os.WriteFile(zhIndex, []byte("<html><body>zh</body></html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rootPage := filepath.Join(enSite, "index.html")
-	deepPage := filepath.Join(enSite, "guide", "topic.html")
-	for _, p := range []string{rootPage, deepPage} {
-		if err := os.WriteFile(p, []byte("<html><head></head><body><main>"+languageSwitcherSlot+"en</main></body></html>"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	summaries := []languageBuildSummary{
-		{Dir: "en", Name: "English", Outputs: map[string]string{"site": rootPage}},
-		{Dir: "zh", Name: "中文", Outputs: map[string]string{"site": zhIndex}},
-	}
-	landing := filepath.Join(root, "index.html")
-	if err := os.WriteFile(landing, []byte("<html><body>languages</body></html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	perPage := func(pageDir string) (string, error) {
-		return buildLanguageSwitcherHTML(pageDir, landing, summaries, "en")
-	}
-	if err := injectBannerIntoSite(enSite, perPage); err != nil {
-		t.Fatalf("injectBannerIntoSite: %v", err)
-	}
-
-	// Every href the banner adds must resolve from the page that carries it.
-	hrefRe := regexp.MustCompile(`<nav class="mdpress-lang-switcher".*?</nav>`)
-	linkRe := regexp.MustCompile(`href="([^"]+)"`)
-	for _, page := range []string{rootPage, deepPage} {
-		data, err := os.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
-		}
-		nav := hrefRe.FindString(string(data))
-		if nav == "" {
-			t.Fatalf("%s: no language switcher injected", page)
-		}
-		links := linkRe.FindAllStringSubmatch(nav, -1)
-		if len(links) == 0 {
-			t.Fatalf("%s: switcher has no links", page)
-		}
-		for _, m := range links {
-			target := filepath.Join(filepath.Dir(page), filepath.FromSlash(m[1]))
-			if _, err := os.Stat(target); err != nil {
-				t.Errorf("%s: switcher link %q does not resolve (%s)", page, m[1], target)
-			}
-		}
 	}
 }

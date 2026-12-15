@@ -52,7 +52,7 @@ mdpress build --format html,epub,site --output release/manual --plan
 - `book.epub`
 - `book-typst.pdf`（typst 格式）
 
-如果传入的是一个目录——已存在的目录，或任何以斜杠结尾的路径——文件会被写入该目录内，站点页面也会直接写入其中（就地写入，不会清理目录中已有的文件）。其他路径会被当作文件名基名处理：`--output release/manual.html` 会生成 `release/manual.html`、`release/manual.pdf`，站点则在 `release/manual_site/`。
+如果传入的是一个目录——已存在的目录，或任何以斜杠结尾的路径——文件会写入该目录。若同时请求 `site` 和文件类格式，站点页面会就地写入，不清理已有文件。其他路径会被当作文件名基名处理：`--output release/manual.html` 会生成 `release/manual.html`、`release/manual.pdf`，站点则在 `release/manual_site/`。
 
 当 `site` 是**唯一**请求的格式时，`--output <路径>` 就是站点目录本身——没有 `_site` 后缀，也不去猜这个路径是否已经存在：
 
@@ -62,14 +62,10 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 只有在 `site` 与文件类格式一起请求时才会出现 `_site` 后缀，因为那时两者共用同一个基名。
 
-`site` 格式产出的是一个目录而非单个文件。默认写入项目目录下的 `_book/`——与
-`mdpress serve` 使用的位置相同，也是各部署示例默认假设的目录。默认站点构建会先在
-临时目录中完成，再原子地替换 `_book/`，因此改名或删除章节留下的旧页面会被清理；
-如果目标目录非空且看起来不是生成产物（没有 `index.html`/`search-index.json`），
-出于安全考虑会拒绝覆盖。
+站点默认输出到项目下的 `_book/`，`mdpress serve` 也使用这个目录。构建成功后，mdPress 会整体替换独立站点目录，清理改名或删除章节留下的旧页面。请把自己的文件另存到别处。如果 mdPress 无法识别独立站点，或发现目录里还有其他格式的成品，请用 `--output ./website` 指定新目录。
 
 **多语言例外：**含 `LANGS.md` 的项目会在输出根目录下为每种语言构建一棵树——
-`<输出目录>/en/`、`<输出目录>/zh/`——语言切换页位于 `<输出目录>/index.html`。
+`<输出目录>/en/`、`<输出目录>/zh/`——`<输出目录>/index.html` 会打开适合读者的语言。
 不传 `--output` 时，根目录就是 `_book/`。
 
 远程 GitHub 构建（例如 `mdpress build https://github.com/user/repo`）在不传
@@ -90,18 +86,66 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 - `edit_base`：形如 `https://github.com/user/repo/edit/main/` 的基础 URL。
   设置后每个章节页面都会带一个“编辑此页”链接。
 
+设置 `site_url` 后，每个页面还带有供搜索引擎读取的结构化数据（schema.org 的 `Book`、`Chapter`，以及目录中的层级路径）。
+
+### 托管图书
+
+发布图书的网站可以加上自己的内容，不用改动书稿，也不用修改生成的页面。
+
+**加入自己的内容。**`output.head_html`、`output.sidebar_html` 和 `output.menu_html` 分别把原始 HTML 加在每个页面的 `<head>` 末尾、侧边栏书名上方和**更多**（⋯）菜单顶部。
+
+**设置放在书稿之外。**把设置写进自己的文件，构建时传入。无论书稿有没有 `book.yaml`，这些设置都优先于书稿自己的设置：
+
+```yaml
+# hosting.yaml
+output:
+  site_url: https://example.com/books/cooking/
+  head_html: <script src="/statistics.js" defer></script>
+  sidebar_html: <a href="/books/">← All books</a>
+languages:            # 仅用于含 LANGS.md 的项目
+  zh:
+    output:
+      sidebar_html: <a href="/zh/books/">← 书架</a>
+```
+
+```bash
+mdpress build ./cooking --format site --overlay hosting.yaml --output public/books/cooking
+```
+
+文件中可以写 `book` 和 `output` 下的任何设置。对多语言项目，`site_url` 是整个项目的地址，mdPress 会为每种语言加上它的目录。
+
+**供网站读取的图书信息。**站点中的 `site.json` 列出书名、副标题、简介、作者、语言、版本、封面，以及按阅读顺序排列的全部页面。多语言项目还会列出各种语言。在另一种语言的 `site.json` 中，`path` 相同的页面就是译文。各语言都在自己的目录里时，输出根目录也有一份 `site.json` 列出它们。路径都相对于该文件，设置了 `site_url` 时还有 `url` 字段：
+
+```json
+{
+  "title": "烹饪",
+  "language": "zh-CN",
+  "cover": "assets/cover-1f0c….png",
+  "languages": [
+    { "name": "English", "language": "en-US", "path": "../en/" },
+    { "name": "中文", "language": "zh-CN", "path": "./" }
+  ],
+  "pages": [
+    { "path": "index.html", "title": "烹饪", "source": "README.md" },
+    { "path": "01_knives.html", "title": "刀具", "number": "1", "source": "01_knives.md" }
+  ]
+}
+```
+
 ### 阅读工具
 
-悬停在书内链接上，可以先看目标小节的说明和示例。触屏上轻点链接旁的预览按钮，键盘可用 Tab 聚焦该按钮并按 Enter。选「打开原文」才会跳转，Esc 收起预览。问答出处也能预览。章末的「哪些小节引用了本章」列出来源和上下文，直接打开本地 HTML 也能查看反向引用。
+在阅读站点中，鼠标在书内链接上停留约一秒，可预览目标小节的说明和示例。触屏上点链接旁的预览图标，使用键盘时用 Tab 聚焦预览按钮，再按 Enter。点击正文链接或预览中的标题可跳转，按 Esc 收起预览。问答出处也能预览。
 
 通过 HTTP 打开站点，例如运行 `mdpress serve --open`。在正文中选中同一段里的文字，即可高亮或写旁注。章标题旁的收藏按钮保存整章。打开**我的笔记**，选择**沿划线重读**，即可按章节和段落顺序逐条回到原文。也可以将高亮、旁注和章节收藏导出为 Markdown。
 
-这些记录保存在当前浏览器中，按书和版本区分。清除这个站点的浏览器数据前，可先导出一份。
+已保存的笔记和收藏按书和版本保存在当前浏览器中，清除站点数据前请先导出。写了一半的旁注可以在同一标签页里跨章继续写。刷新页面或关闭标签页前，请点**保存旁注**。
+
+在站内跳到另一章或小节后，点浏览器的后退或前进按钮，就能回到上次离开时读到的段落。
 
 **问这本书**是可选功能。读者可以连接自己电脑上的 Ollama 模型，作者发布站点时无需安装模型。首次使用时，按以下步骤连接。
 
 1. 在运行浏览器的电脑上启动 Ollama。可以打开 Ollama 桌面应用，也可以在终端运行 `ollama serve`。阅读站连接的地址为 `http://127.0.0.1:11434`。
-2. 下载文本模型，例如运行 `ollama pull gemma3:1b`。打开**阅读设置**，点击**查找本地模型**，选中已下载的模型，再点击**启用本机问答**。Ollama 版本需支持 `:local` 本地模型选择器。[示例模型说明](https://ollama.com/library/gemma3:1b)
+2. 下载文本模型，例如运行 `ollama pull gemma3:1b`。点击顶栏的**更多**（⋯），选择**阅读助手设置**，点击**查找本地模型**，选中已下载的模型，再点击**启用本机问答**。Ollama 版本需支持 `:local` 本地模型选择器。[示例模型说明](https://ollama.com/library/gemma3:1b)
 3. 针对全书提问，或选中一段原文后提问。浏览器会把问题及相关原文片段发送给 Ollama。点击回答中的引用可核对上下文，再返回回答继续阅读。
 
 用 `mdpress serve` 预览可信书稿并打开本机地址时，「阅读助手设置」还可选 **ChatGPT 套餐**、**OpenRouter** 或 **API 密钥**。用符合条件的 ChatGPT 账号登录并授权套餐额度，或用 OpenRouter 账号登录并使用该账号余额，也可填入支持的服务商 API 密钥。选好模型后为本书启用。当前阅读会话首次向云端提问时，可先核对接收方和要发送的原文片段。凭据保存在本机用户配置中。静态网站和通过网络共享的预览使用本机 Ollama。
@@ -125,11 +169,17 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 
 ## PDF 选项
 
-默认情况下 PDF 页脚是居中页码，且没有页眉；可通过 `style.header`/`style.footer`
-自定义（见[配置参考](../reference/configuration.md)）。新的 `output.tagged_pdf`
-选项默认 `true`（生成可访问的带标签 PDF）；设为 `false` 可显著减小文件体积。
+使用 Chromium 生成 PDF 时，顶层章节另起一页，目录中隶属该章的文件接续排版。英文段落左对齐。目录按层级区分章和节，分页时尽量让章名与首个小节排在同一页。图注居中，尽量与图片同页。
 
-使用内置 `technical` 主题时，Chromium PDF 默认采用随程序分发的印刷字体。
+打印时会展开折叠内容。对于过宽的 Mermaid 横向流程图，如果改为从上到下排列能明显放大文字，PDF 会采用纵向布局。网页和源文件保持原样。
+
+默认页眉左侧显示书名，右侧显示当前章名，页脚居中显示页码。配置示例和页边距要求见[页眉和页脚](../themes/headers-footers.md)。
+
+如果首章是书稿根目录下的 `README.md`，可以直接用其中的图片作封面。例如，在文件中写入 `![图书封面](cover.png)`。mdPress 会将这张图移到 PDF 首页，正文中不再重复，源文件保持不变。选图规则见[配置参考](../reference/configuration.md)。
+
+`output.tagged_pdf` 默认为 `true`。设为 `false` 可减小文件体积，但会丢失辅助阅读所需的结构标签。
+
+使用内置 `technical` 或 `elegant` 主题时，Chromium PDF 默认采用随程序分发的印刷字体。
 章名和正文的西文用 Source Serif 4，简体中文用 Noto Serif SC。
 章号、目录页码和表格使用 Noto Sans SC 与 Source Sans 3，代码里的西文字符保留等宽。
 构建时无需在线下载字体，PDF 会嵌入用到的字形。内置字体未覆盖的汉字由系统字体补充。

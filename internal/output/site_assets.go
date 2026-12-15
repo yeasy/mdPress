@@ -126,7 +126,12 @@ var dataURIExtensions = map[string]string{
 type assetExtractor struct {
 	downloads      map[string]string // resolved source to site path, for this build only
 	outputDir      string
+	imageRoot      string // Wider than the book root when languages share images.
+	previous       *os.Root
 	readingPreview bool
+	// attachmentIssue, when set, receives a download that cannot be
+	// published instead of the page failing.
+	attachmentIssue func(source string, err error)
 	// names maps content hash to the written file's name.
 	names map[string]string
 }
@@ -205,7 +210,7 @@ var localImgSrcPattern = regexp.MustCompile(`<img([^>]*?)src="([^"]+)"([^>]*)>`)
 // asked to keep files rather than inline them.
 //
 // chapterDir is the chapter's directory relative to bookRoot; an image is only
-// published when it resolves inside bookRoot, so a chapter cannot pull in a
+// published when it resolves inside bookRoot (or imageRoot, when set), so a chapter cannot pull in a
 // file from elsewhere on the machine.
 func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapterDir string) string {
 	if bookRoot == "" || !strings.Contains(html, "<img") {
@@ -227,7 +232,13 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 		}
 		// Resolve relative to the chapter, but contain within the book root.
 		rel := path.Join(filepath.ToSlash(chapterDir), filepath.ToSlash(decoded))
-		source, err := utils.SafeJoin(bookRoot, rel)
+		root := bookRoot
+		if a.imageRoot != "" {
+			if below, err := filepath.Rel(a.imageRoot, bookRoot); err == nil {
+				root, rel = a.imageRoot, path.Join(filepath.ToSlash(below), rel)
+			}
+		}
+		source, err := utils.SafeJoin(root, rel)
 		if err != nil {
 			slog.Warn("skipping site image that resolves outside the project",
 				slog.String("src", src), slog.String("chapter_dir", chapterDir))
@@ -277,6 +288,11 @@ func (a *assetExtractor) pageContent(page SiteChapter, pageName, root string) (s
 	}
 	if a.readingPreview {
 		return attachment.RewriteForReadingPreview(body, root, dir, publish), nil
+	}
+	if a.attachmentIssue != nil {
+		return attachment.RewriteTolerant(body, root, dir, "site", publish, func(err error) {
+			a.attachmentIssue(page.SourcePath, err)
+		}), nil
 	}
 	body, err = attachment.Rewrite(body, root, dir, "site", publish)
 	if err != nil {
@@ -350,7 +366,7 @@ func (a *assetExtractor) write(name string, data []byte) error {
 		return fmt.Errorf("create asset directory: %w", err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, data, 0o644); err != nil { //nolint:gosec // G306: published site assets must be world-readable
+	if err := a.writeFile(path, data); err != nil { //nolint:gosec // G306: published site assets must be world-readable
 		return fmt.Errorf("write asset %s: %w", name, err)
 	}
 	return nil
@@ -506,4 +522,15 @@ func copyFile(source, target string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// writeFile reuses identical data only in fresh desktop preview directories.
+// Never hard-link: a later overwrite must leave the visible book unchanged.
+func (a *assetExtractor) writeFile(dest string, data []byte) error {
+	if a.previous != nil {
+		if name, err := filepath.Rel(a.outputDir, dest); err == nil && clonePreviewFile(a.previous, name, dest, data) {
+			return nil
+		}
+	}
+	return os.WriteFile(dest, data, 0o644)
 }

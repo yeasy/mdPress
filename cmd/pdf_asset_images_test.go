@@ -16,6 +16,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/pdf"
+	"github.com/yeasy/mdpress/internal/renderer"
 )
 
 // writePDFImageBook writes a book with a PNG shared by two chapters (one of
@@ -63,12 +64,21 @@ func TestPDFDocumentChaptersServeLocalImages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pdfChapters, err := book.pdfDocumentChapters(context.Background(), cfg, nil)
+	book.Chapters[0].Content += `<a href="part/two.md">Next</a>`
+	htmlParts, pdfParts, err := book.documentParts(t.Context(), cfg, nil, []string{"html", "pdf"}, renderer.RenderParts{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(book.Chapters[0].Content, `href="part/two.md"`) {
+		t.Error("document assembly modified the source chapters")
+	}
+	for _, parts := range []*renderer.RenderParts{htmlParts, pdfParts} {
+		if !strings.Contains(parts.ChaptersHTML[0].Content, `href="#`+book.Chapters[1].ID+`"`) {
+			t.Error("both formats must resolve links within the book")
+		}
+	}
 	var pdfHTML strings.Builder
-	for _, ch := range pdfChapters {
+	for _, ch := range pdfParts.ChaptersHTML {
 		pdfHTML.WriteString(ch.Content)
 	}
 	got := pdfHTML.String()
@@ -94,12 +104,8 @@ func TestPDFDocumentChaptersServeLocalImages(t *testing.T) {
 		t.Errorf("CJK SVG should be inlined into the PDF chapters:\n%s", got)
 	}
 
-	htmlChapters, err := book.singleDocumentChapters(context.Background(), cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var standalone strings.Builder
-	for _, ch := range htmlChapters {
+	for _, ch := range htmlParts.ChaptersHTML {
 		standalone.WriteString(ch.Content)
 	}
 	if strings.Contains(standalone.String(), pdf.AssetURLPrefix) {
@@ -156,3 +162,50 @@ func TestBuildPDFRendersLocalImages(t *testing.T) {
 // pdfImageSizePattern matches the size of an image XObject in the PDFs
 // Chrome writes (uncompressed object dictionaries).
 var pdfImageSizePattern = regexp.MustCompile(`/Subtype /Image\s*/Width (\d+)\s*/Height (\d+)`)
+
+func TestPDFReadmeCoverPrecedence(t *testing.T) {
+	dir := writeImageBook(t)
+	cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = `<p><a href="https://example.org/"><img src="assets/pic.png" alt="Pictures cover"></a></p>`
+	book := builtBook{
+		ChapterFiles: []string{"README.md"},
+		Chapters:     []renderer.ChapterHTML{{Content: original}},
+	}
+	const fallback = "Generated cover"
+	for _, tc := range []struct {
+		name     string
+		cover    config.CoverMeta
+		disabled bool
+		rendered string
+	}{
+		{"default", config.CoverMeta{}, false, fallback},
+		{"background", config.CoverMeta{Background: "#fff"}, false, fallback},
+		{"artwork", config.CoverMeta{Image: "assets/custom.jpg"}, false, fallback},
+		{"disabled", config.CoverMeta{}, true, ""},
+		{"plugin", config.CoverMeta{}, false, "Custom cover"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.Output.Cover = !tc.disabled
+			cfg.Book.Cover = tc.cover
+			html, print, err := book.documentParts(t.Context(), cfg, nil, []string{"html", "pdf"}, renderer.RenderParts{CoverHTML: tc.rendered})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := print.ChaptersHTML[0].Content
+			book.applyPDFCover(cfg, print, fallback)
+			if html.CoverHTML != tc.rendered || !strings.Contains(html.ChaptersHTML[0].Content, "data:image/png") || book.Chapters[0].Content != original {
+				t.Fatal("cover promotion modified the shared chapters or standalone HTML")
+			}
+			if tc.name == "default" {
+				if !strings.Contains(print.CoverHTML, pdf.AssetURLPrefix+"assets/pic.png") || print.ChaptersHTML[0].Content != "" {
+					t.Errorf("missing cover or duplicate image: %+v", print)
+				}
+			} else if print.CoverHTML != tc.rendered || print.ChaptersHTML[0].Content != before {
+				t.Error("explicit presentation was overwritten")
+			}
+		})
+	}
+}

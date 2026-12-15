@@ -1,34 +1,28 @@
 # Headers and Footers
 
-Headers and footers add consistent page information to every page of your PDF output. They are configured in `book.yaml` and support a small set of placeholder tokens.
-
-**Note:** Headers and footers are a PDF-only feature (Chromium backend). They do not appear in HTML, site, or EPUB output.
+Chromium adds headers and footers to PDF output. Use `book.yaml` to customize them.
 
 ## Defaults
 
-Out of the box, PDFs get:
+On body pages, the header shows the book title on the left and the top-level chapter title on the right. Sections retain their parent chapter’s title. Long titles end in an ellipsis in the header only.
 
-- **Footer**: a centered page number in subtle small print
-- **Header**: none
-
-You only need configuration to change this.
+The footer shows a centered page number. The table of contents has a page number but no default header. The cover has neither.
 
 ## Basic Configuration
 
-Define headers and footers in the `style` section of `book.yaml`. Each has three optional cells — `left`, `center`, and `right`:
+Set `style.header` or `style.footer` to replace the corresponding default. Each accepts up to three fields, `left`, `center` and `right`. This example keeps the book title and replaces the chapter title with the author’s name.
 
 ```yaml
 style:
   header:
     left: "{title}"
-    center: ""
-    right: "{page}"
+    right: "{author}"
 
   footer:
     center: "{page} / {pages}"
 ```
 
-Omit cells you don't need. If every cell of a header/footer is empty, it is not rendered.
+To keep the chapter title while customizing the footer, omit `style.header` entirely. Custom headers have no token for the current chapter.
 
 ## Switching Headers and Footers Off
 
@@ -44,9 +38,7 @@ Both default to `true`.
 
 ## The Cover Page
 
-A cover is artwork printed to the edge of the sheet, so mdPress prints no header and no footer on it. Nothing needs configuring: with `output.cover: true` (the default), page one comes out clean.
-
-The cover still counts as page one, so the first page of the table of contents reads `2`, and the page numbers printed in the table of contents count it too. Set `output.cover: false` if you want the folio to start at the table of contents instead.
+The cover counts as page 1 even though its number is hidden. If the table of contents follows the cover, its first page is 2. Set `output.cover: false` to start numbering at the table of contents.
 
 ## Supported Tokens
 
@@ -101,7 +93,7 @@ For a diagonal DRAFT overlay across the page instead, use `output.watermark`.
 
 ## Styling
 
-Header and footer text uses a fixed, deliberately subtle style (9px, muted gray, matching the system font stack). The content is customizable; the styling is not. If headers or footers feel cramped, increase the page margins via `output.margin_top` / `output.margin_bottom` (e.g. `"20mm"`).
+Custom headers and footers use small gray text in the system font. Adjust `output.margin_top` and `output.margin_bottom` to leave more room.
 
 ## Troubleshooting
 
@@ -112,7 +104,7 @@ Header and footer text uses a fixed, deliberately subtle style (9px, muted gray,
 
 ### No Header Appears
 
-The default header is empty. A header renders only when you set `style.header` cells to non-empty values (and `output.header` is not `false`).
+Check a chapter page. The default header needs a top margin of at least 12 mm and at least 60 mm of text width between the side margins. Check that `output.header` is enabled and remove any `style.header` setting to restore the default.
 
 ### Header/Footer Overlaps Content
 
@@ -141,7 +133,7 @@ style:
   theme: technical
   header:
     left: "{title}"
-    right: "{page}"
+    right: "{author}"
   footer:
     center: "Page {page} of {pages}"
 

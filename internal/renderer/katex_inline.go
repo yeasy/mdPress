@@ -28,8 +28,8 @@ var katexFontURL = regexp.MustCompile(`url\((fonts/[^)]+)\)`)
 // the rendered markup draws with embedded as data URIs, ready to drop into a
 // <style> block. Only the families the formulas use are embedded: all twenty
 // faces are ~350 KB of base64, a book of ordinary algebra needs about 150.
-func katexInlineStylesheet(markup string) (string, error) {
-	assets, err := katex.SubsetAssets(markup)
+func katexInlineStylesheet(markup ...string) (string, error) {
+	assets, err := katex.SubsetAssets(markup...)
 	if err != nil {
 		return "", err
 	}

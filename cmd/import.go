@@ -102,8 +102,8 @@ Examples:
 		for _, warning := range result.Warnings {
 			fmt.Fprintf(out, "  ! %s\n", warning)
 		}
-		fmt.Fprintf(out, "\nRead or edit it with `mdpress serve %s`, or build it with `mdpress build %s --format pdf,epub`.\n",
-			shellQuote(result.Output), shellQuote(result.Output))
+		fmt.Fprintf(out, "\nPreview it with `%s`, or export it with `%s`.\n",
+			bookCommand("serve", result.Output), bookCommand("build --format pdf,epub", result.Output))
 		return nil
 	},
 }
@@ -114,13 +114,6 @@ func init() {
 	importCmd.Flags().StringVar(&importFlags.author, "author", "", "book author (default: the page or EPUB author)")
 	importCmd.Flags().BoolVar(&importFlags.noImages, "no-images", false, "link to images on the web instead of saving them")
 	importCmd.Flags().BoolVar(&importFlags.json, "json", false, "print the result as JSON")
-}
-
-func shellQuote(value string) string {
-	if value != "" && !strings.ContainsAny(value, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
-		return value
-	}
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 type importOptions struct {

@@ -3,6 +3,18 @@
   'use strict';
   const zh = /^zh\b/i.test(document.documentElement.lang);
   const t = (english, chinese) => zh ? chinese : english;
+  // The preview's own tools sit together after the reader's, set off by a rule.
+  function authorTools(header) {
+    let group = header.querySelector(':scope > .header-author-tools');
+    if (!group) {
+      group = document.createElement('div');
+      group.className = 'header-author-tools';
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', t('Author tools', '作者工具'));
+      header.append(group);
+    }
+    return group;
+  }
   const label = t('Publish check', '发布检查');
   const dialog = document.createElement('dialog');
   dialog.id = 'mdpress-publish-check-dialog';
@@ -36,12 +48,16 @@
   trigger.setAttribute('aria-label', label);
   trigger.setAttribute('aria-haspopup', 'dialog');
   trigger.setAttribute('aria-controls', dialog.id);
-  trigger.title = label;
+  trigger.dataset.tipDetail = t('Find missing chapters and broken links', '查找遗漏的章节和失效的链接');
   trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 2 2 4-4m3 3h8M3 12l2 2 4-4m3 3h8M3 18l2 2 4-4m3 3h8"/></svg><span></span>';
   trigger.querySelector('span').textContent = label;
+  // An occasional tool: it waits in the toolbar's "more" menu where there is one.
   const header = document.querySelector('.header-right');
-  if (header) header.prepend(trigger);
-  else {
+  if (window.__mdpressMoreTools?.(trigger)) {
+    // Placed in the menu.
+  } else if (header) {
+    authorTools(header).append(trigger);
+  } else {
     trigger.classList.add('publish-check-floating');
     document.body.append(trigger);
   }
@@ -59,6 +75,7 @@
     if (!dialog.open) return;
     const text = t(`${file} was added to ${source}.`, `已将 ${file} 加入 ${source}。`);
     feedback.textContent = text;
+    delete feedback.dataset.state;
     feedback.hidden = false;
     savedChapter = {file, title, text, page: location.pathname, at: Date.now()};
     try { sessionStorage.setItem(flashKey, JSON.stringify(savedChapter)); } catch (_) {}
@@ -86,6 +103,7 @@
     request?.abort();
     request = null;
     feedback.hidden = true;
+    delete feedback.dataset.state;
     savedChapter = null;
     try { sessionStorage.removeItem(flashKey); } catch (_) {}
   });
@@ -175,8 +193,94 @@
           row.append(hint);
         }
       }
+      if (Array.isArray(issue.fixes) && issue.fixes.length) row.append(fixControls(issue.fixes));
       list.append(row);
     }
+  }
+
+  // A fix the check proposed: one button per plausible target, or a field
+  // for a value only the author knows. The server applies only fixes the
+  // check still proposes for the file as it is now.
+  function fixControls(fixes) {
+    const box = document.createElement('div');
+    box.className = 'publish-check-fixes';
+    const choices = fixes.filter(fix => fix.from && fix.to && !fix.input);
+    if (choices.length > 1) {
+      const hint = document.createElement('span');
+      hint.textContent = t('Did you mean:', '可能是：');
+      box.append(hint);
+    }
+    for (const fix of choices) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'publish-check-fix';
+      const target = document.createElement('code');
+      target.textContent = fix.to;
+      button.append(choices.length > 1 ? '' : t('Change to ', '改为 '), target);
+      button.title = `${fix.file}:${fix.line}  ${fix.from} → ${fix.to}`;
+      button.addEventListener('click', () => applyFix(fix, '', box));
+      box.append(button);
+    }
+    for (const fix of fixes.filter(fix => fix.input === 'author')) {
+      const form = document.createElement('form');
+      form.className = 'publish-check-input';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.required = true;
+      input.maxLength = 200;
+      input.autocomplete = 'name';
+      input.placeholder = t('Author name', '作者姓名');
+      input.setAttribute('aria-label', t('Author name', '作者姓名'));
+      const add = document.createElement('button');
+      add.type = 'submit';
+      add.textContent = t(`Add to ${fix.file}`, `写入 ${fix.file}`);
+      form.append(input, add);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (input.value.trim()) applyFix(fix, input.value.trim(), form);
+      });
+      box.append(form);
+    }
+    return box;
+  }
+
+  let fixing = false;
+  async function applyFix(fix, value, controls) {
+    if (fixing || request) return;
+    fixing = true;
+    for (const control of controls.querySelectorAll('button, input')) control.disabled = true;
+    feedback.hidden = true;
+    let done = false;
+    let message = t('Could not apply the fix. Try again.', '无法完成修复，请重试。');
+    try {
+      const response = await fetch(new URL('/__mdpress_publish_check.fix', location.origin), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-Mdpress-Publish-Check': '1'},
+        body: JSON.stringify({id: fix.id, value}),
+        redirect: 'error'
+      });
+      if (response.status === 204) {
+        done = true;
+        message = fix.input === 'author'
+          ? t(`Added the author to ${fix.file}.`, `已在 ${fix.file} 中写入作者。`)
+          : t(`Changed ${fix.file}, line ${fix.line}: ${fix.from} → ${fix.to}`, `已修改 ${fix.file} 第 ${fix.line} 行：${fix.from} → ${fix.to}`);
+      } else if (response.status === 409) {
+        message = t('The source changed after the check. The list is up to date again.', '源文件在检查后有改动，已重新检查。');
+      } else if (response.status === 422) {
+        message = t('Enter the author on one line, up to 200 characters.', '请在一行内填写作者，不超过 200 个字。');
+      } else if (response.status === 429) {
+        message = t('A check is running. Try again in a moment.', '检查正在进行，请稍后再试。');
+      } else {
+        const payload = await response.json().catch(() => null);
+        if (typeof payload?.error === 'string' && payload.error) message = payload.error;
+      }
+    } catch (_) {}
+    fixing = false;
+    feedback.textContent = message;
+    feedback.dataset.state = done ? 'done' : 'error';
+    feedback.hidden = false;
+    rerun.focus();
+    runCheck();
   }
 
   async function runCheck() {

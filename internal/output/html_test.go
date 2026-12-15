@@ -125,9 +125,6 @@ func TestSiteGeneratorInteractiveSidebar(t *testing.T) {
 	if !strings.Contains(html, "margin: 0 !important;") {
 		t.Error("generated site page should reset body margin for site layout")
 	}
-	if !strings.Contains(html, "link.rel = 'prefetch'") {
-		t.Error("generated site page should prefetch adjacent chapter pages")
-	}
 	if !strings.Contains(html, "navigateClientSide(target") {
 		t.Error("generated site page should include client-side chapter navigation")
 	}
@@ -142,9 +139,6 @@ func TestSiteGeneratorInteractiveSidebar(t *testing.T) {
 	}
 	if !strings.Contains(html, "route-progress") {
 		t.Error("generated site page should include a route progress indicator")
-	}
-	if !strings.Contains(html, "saveScrollPosition(window.location.pathname)") {
-		t.Error("generated site page should persist scroll position during client-side navigation")
 	}
 	if !strings.Contains(html, "warmPageCache(link.href)") {
 		t.Error("generated site page should warm the page cache for likely next navigations")

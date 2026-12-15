@@ -7,10 +7,21 @@
   const t = (en, zh) => chinese ? zh : en;
   const chapterLabel = t('Markdown source', 'Markdown 源码');
   const previewLabel = t('Return to preview', '返回预览');
+  const editChapterLabel = t('Edit Markdown source', '编辑 Markdown 源码');
   const sectionLabel = t('Edit section', '编辑本节');
   const passageLabel = t('Edit this passage', '编辑此处正文');
+  const titleLabel = t('Edit chapter title', '编辑章节标题');
   const blockSelector = '[data-mdpress-inline]';
-  const nonEditable = 'a, button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-properties, .build-meta, mark.reader-mark';
+  const diagramSelector = '.mermaid-diagram, .plantuml-diagram, .mermaid';
+  // The passage editor draws Mermaid with the copy the preview server embeds.
+  window.__mdpressLoadMermaid ??= () => new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = '/__mdpress_edit.mermaid.js';
+    script.onload = script.onerror = resolve;
+    document.head.append(script);
+  });
+  const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
+  const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .figure-ref, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
   const graphemes = new Intl.Segmenter();
   const words = new Intl.Segmenter(undefined, {granularity:'word'});
   const drafts = new Map();
@@ -19,14 +30,34 @@
   let current = null;
   let chapterToggle = null;
   let settled = null;
+  // Passages saved on a page that has not been rebuilt yet. Each keeps showing
+  // its saved text until the rebuilt page replaces it.
+  const kept = new Set();
+  // Paragraphs whose rendering is older than their saved source.
+  const outdated = new WeakSet();
   let focusAfterReload = null;
   let nextAfterReload = null;
+  const pendingPassages = [];
+  const pendingKey = 'mdpress:unsaved:' + document.querySelector('[data-mdpress-project]')?.dataset.mdpressProject;
   let deferredReload = false;
   let selectionInput = null;
+  let selectionBackdrop = null;
   let selectionPointer = null;
+  let passageDrag = null;
   let touchSelection = false;
   let restoredSelection = null;
+  let followingLink = false;
+  let titleEdit = null;
   window.__mdpressEditorActive = () => !!current || !!selectionInput?.composing;
+  // Listed with the page's own shortcuts wherever the page can be edited.
+  window.__mdpressShortcuts = mac => !editablePage() ? [] : [
+    [t('Move between paragraphs', '在段落间移动'), ['\u2191', '\u2193']],
+    [t('New paragraph', '另起一段'), ['\u21b5']],
+    [t('Line break', '段内换行'), ['\u21e7 \u21b5']],
+    [t('Join with the paragraph before', '并入上一段'), ['\u232b']],
+    [t('Save and finish', '保存并结束'), [mac ? '\u2318 S' : 'Ctrl S']],
+    [t('Close the editor', '关闭编辑器'), ['Esc']],
+  ];
   window.__mdpressSelectionRange = () => selectionInput?.range;
 
   function element(tag, cls, text) {
@@ -60,14 +91,15 @@
       else sessionStorage.removeItem(key);
     } catch (_) { /* The in-memory copy survives section and chapter navigation. */ }
   }
-  function remember(s) {
+  function remember(s, pendingWrite = false) {
     if (!s.file || !s.revision) return;
     const text = s.closedText ?? s.value();
-    const value = text !== s.original ? {text, revision: s.revision} : null;
+    // When leaving, a write may have reached disk without its revision reaching us.
+    const value = pendingWrite || text !== s.original ? {text, revision: s.revision} : null;
     storeDraft(draftKey(s), value);
     // The range may be gone after a rebuild. Make its draft accessible from
     // the chapter editor without applying it to an unverified range.
-    if (s.block && (s.conflict || deferredReload || s.wrote) && value) {
+    if (s.block && (pendingWrite || s.conflict || deferredReload || s.wrote) && value) {
       storeDraft(recoveryKey(s), {...value, marker:s.marker});
     }
   }
@@ -81,7 +113,7 @@
   function restoreBlock(s) {
     s.passage?.destroy();
     if (!s.host) return;
-    for (const block of s.span?.covered ?? []) block.hidden = false;
+    for (const element of s.span?.hiddenElements ?? []) element.hidden = false;
     if (s.rendered) s.block.replaceChildren(...s.rendered);
     else {
       s.block.hidden = false;
@@ -91,16 +123,21 @@
 
   function closeEditor(s, restoreFocus = true, keepPassage = false) {
     if (s !== current) return;
+    if (s.selection?.replacement || (s.pending && s.pending === pendingPassages[0])) {
+      recoverPassages(s.selection?.replacement);
+    }
+    if (s.chapter && s.reading && s.input?.isConnected && !s.input.hidden) s.reading.place = leaveSourcePlace(s);
     clearTimeout(s.timer);
     clearTimeout(s.waitTimer);
     clearTimeout(s.autosaveTimer);
-    remember(s);
+    remember(s, !!s.writing);
     current = null;
     s.form?.remove();
     if (s.block) {
       const top = (s.host || s.block).getBoundingClientRect().top;
       s.top += top - s.startTop;
-      if (keepPassage) settled = s;
+      if (keepPassage && s.inPlace) kept.add(s);
+      else if (keepPassage) settled = s;
       else restoreBlock(s);
       if (restoreFocus && !keepPassage && s.block.isConnected) focusBlock(s.block);
     } else if (s.chapter) {
@@ -186,7 +223,8 @@
     // Both editors use LF, including when the source uses CRLF.
     if (typeof data.text === 'string') data.text = data.text.replace(/\r\n?/g, '\n');
     if (!response.ok && !(response.status === 409 && options.method === 'PUT')) {
-      throw Error(data.error || t('The source request failed', '源文件请求失败') + ' (' + response.status + ')');
+      throw Object.assign(Error(data.error || t('The source request failed', '源文件请求失败') + ' (' + response.status + ')'),
+        {changed:response.status === 409});
     }
     return {data, code:response.status};
   }
@@ -197,6 +235,7 @@
       clearTimeout(s.waitTimer);
       const message = s.waiting ? t('Source saved. Preview build failed. ', '源文件已保存，预览构建失败。') : t('Preview build failed. ', '预览构建失败。');
       s.waiting = false;
+      if (s.block) recoverPassages();
       if (s.saved && s.wholeChapter) s.wholeChapter.hidden = false;
       status(s, message + (event.message || ''), true);
       syncControls(s);
@@ -259,7 +298,7 @@
 
   function writePassage(s, structure = null) {
     if (s.writing) return s.writing;
-    if (s !== current || !s.revision || s.conflict || s.passage.composing()) return false;
+    if (!s.revision || s.conflict || (s.closedText === undefined && (s !== current || s.passage.composing()))) return false;
     clearTimeout(s.autosaveTimer);
     const text = s.value();
     if (text === s.original && !structure) return true;
@@ -282,6 +321,7 @@
         }
         if (s.previewRevision !== data.previewRevision) s.staleRevisions.add(s.previewRevision);
         s.previewRevision = data.previewRevision;
+        s.previewDelta += data.previewDelta ?? 0;
         s.revision = data.revision;
         s.marker = data.block;
         s.original = text;
@@ -309,14 +349,94 @@
     return s.writing;
   }
 
+  async function flushPassage(s) {
+    while (s.writing || s.value() !== s.original) {
+      if (s.writing) {
+        if (!await s.writing) return false;
+      } else if (emptyParagraph(s)) {
+        s.structuring = true;
+        syncControls(s);
+        try {
+          return !!await writePassage(s, {kind:'remove', anchor:s.span?.marker ?? s.block.dataset.mdpressInline});
+        } finally {
+          s.structuring = false;
+          syncControls(s);
+        }
+      } else if (!await writePassage(s)) return false;
+    }
+    return true;
+  }
+
   function blockDestination(block, hit = null, select = null, edge = null) {
     const text = block.textContent;
     const peers = [...article.querySelectorAll(blockSelector)].filter(el => el.tagName === block.tagName && el.textContent === text);
     return {page:page(), block, tag:block.tagName, text, occurrence:peers.indexOf(block), hit, select, edge};
   }
 
+  // Native input keeps paste and IME preedit intact while a previous PUT,
+  // a preview refresh or the new source request is still in flight. Only
+  // CodeMirror ever edits Markdown, in the order the passages were opened.
+  function capturePassage(next) {
+    const field = next.field = element('textarea', 'mdpress-selection-input');
+    field.tabIndex = -1;
+    field.rows = 1;
+    field.setAttribute('aria-label', passageLabel);
+    const rect = next.block.getBoundingClientRect();
+    field.style.left = Math.max(0, rect.left) + 'px';
+    field.style.top = Math.max(0, rect.top) + 'px';
+    field.addEventListener('compositionstart', () => { next.composing = true; });
+    field.addEventListener('compositionend', () => { next.composing = false; });
+    next.anchor = next.block.dataset.mdpressInline;
+    pendingPassages.push(next);
+    document.body.append(field);
+    field.focus({preventScroll:true});
+  }
+
+  function recoverPassages(replacement) {
+    const early = pendingPassages.splice(0).map(({field}) => {
+      field.remove();
+      return field.value;
+    });
+    keepUnsaved([replacement, ...early].filter(Boolean).join('\n\n'));
+  }
+
+  function keepUnsaved(text) {
+    if (!text) return;
+    const previous = readDraft(pendingKey)?.text;
+    storeDraft(pendingKey, {text:previous ? previous + '\n\n' + text : text, revision:''});
+    showUnsaved();
+  }
+
+  function showUnsaved() {
+    const text = readDraft(pendingKey)?.text;
+    if (!text) return;
+    document.querySelector('.mdpress-unsaved')?.remove();
+    const panel = element('div', 'mdpress-inline-tools mdpress-unsaved');
+    const draft = element('textarea', 'mdpress-inline-copy');
+    draft.value = text;
+    draft.readOnly = true;
+    draft.setAttribute('aria-label', passageLabel);
+    const message = element('span', 'mdpress-inline-status', t('This text was not saved. Copy it before closing.',
+      '这段文字尚未保存，请在关闭前复制。'));
+    message.setAttribute('role', 'status');
+    const tools = {form:panel, status:message, copyField:draft};
+    panel.append(message, draft, button(t('Copy draft', '复制草稿'), '', () => copyPassageDraft(tools, text)),
+      button(t('Close', '关闭'), '', () => {
+        storeDraft(pendingKey, null);
+        panel.remove();
+      }));
+    document.body.append(panel);
+    if (!current && document.activeElement === document.body) draft.select();
+  }
+
   function resumePassage(next) {
-    if (next.page !== page()) return;
+    if (next.field && next !== pendingPassages[0]) return;
+    if (next.page !== page()) { recoverPassages(); return; }
+    if (next.dragSelection) {
+      const [anchor, focus] = next.dragSelection.map(restoreDragPoint);
+      if (selectDrag(anchor, focus)) armSelectionInput();
+      return;
+    }
     if (next.section !== undefined) {
       const trigger = next.section === '' ? chapterToggle
         : [...article.querySelectorAll('.mdpress-edit-trigger')].find(el => el.dataset.section === next.section);
@@ -330,14 +450,120 @@
         ? blocks.find(el => el.dataset.mdpressInline === next.anchor)
         : blocks.filter(el => el.tagName === next.tag && el.textContent === next.text)[next.occurrence];
     }
-    if (!block) return;
+    if (!block || (next.field && next.tag && (block.tagName !== next.tag || block.textContent !== next.text))) {
+      recoverPassages();
+      return;
+    }
     if (next.edge) block.scrollIntoView({block:'nearest', behavior:'instant'});
-    openPassage(block, next.hit, next.select, next.caret ?? next.edge);
+    if (!openPassage(block, next.hit, next.select, next.caret ?? next.edge, next)) recoverPassages();
+  }
+
+  // The server finds a passage in the Markdown file, not in the built page, so
+  // the markers on this page can follow a saved change without a rebuild.
+  function rebasePage(s) {
+    const [revision, from, size] = s.block.dataset.mdpressInline.split(':');
+    const start = +from, end = start + +size;
+    const move = marker => {
+      const [base, offset, length] = marker.split(':');
+      if (base !== revision) return marker;
+      const after = +offset >= end, around = !after && +offset <= start && +offset + +length >= end;
+      return [s.previewRevision, +offset + (after ? s.previewDelta : 0), +length + (around ? s.previewDelta : 0)].join(':');
+    };
+    for (const block of article.querySelectorAll(blockSelector)) block.dataset.mdpressInline = move(block.dataset.mdpressInline);
+    for (const target of pendingPassages) if (target.anchor) target.anchor = move(target.anchor);
+  }
+
+  function release(block) {
+    const s = [...kept].find(s => s.block === block);
+    if (!s) return false;
+    kept.delete(s);
+    restoreBlock(s);
+    outdated.add(block);
+    return true;
+  }
+
+  // The rebuilt page cannot replace this one while a passage is open, but it
+  // can lend the paragraphs saved since then their real rendering.
+  let refreshing = false;
+  async function refreshKept() {
+    if (refreshing || !(kept.size || current?.stale)) return;
+    refreshing = true;
+    try {
+      const response = await fetch(location.pathname, {cache:'no-store', credentials:'same-origin'});
+      if (!response.ok) return;
+      const built = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const fresh = new Map([...built.querySelectorAll(blockSelector)].map(el => [el.dataset.mdpressInline, el]));
+      const adopt = el => [...document.importNode(el, true).childNodes];
+      for (const s of [...kept]) {
+        const match = s.block.isConnected && fresh.get(s.block.dataset.mdpressInline);
+        if (!match) continue;
+        kept.delete(s);
+        s.passage.destroy();
+        s.block.replaceChildren(...adopt(match));
+      }
+      const s = current;
+      const match = s?.stale && s.rendered && !s.wrote && s.block.isConnected && fresh.get(s.block.dataset.mdpressInline);
+      if (match) {
+        s.rendered = adopt(match);
+        s.stale = false;
+        outdated.delete(s.block);
+      }
+    } catch (_) { /* The next rebuild or the reload brings the real page. */ }
+    finally { refreshing = false; }
+  }
+
+  // Waiting for the whole book to rebuild between two paragraphs stalls the
+  // caret, so a plain paragraph hands over at once. Anything whose rendering
+  // reaches beyond its own block still waits for the rebuilt page.
+  function movesInPlace(s, next) {
+    return !!next && !next.dragSelection && next.section === undefined && next.page === page() && s.page === page() &&
+      !s.span && !!s.rendered && !s.block.matches('h1, h2, h3, h4, h5, h6') &&
+      !s.rendered.some(node => node.nodeType === 1 && (node.matches(blockSelector) || node.querySelector(blockSelector)));
+  }
+
+  function moveInPlace(s, next, structure = null, result = null) {
+    const neighbor = structure?.neighbor &&
+      [...article.querySelectorAll(blockSelector)].find(el => el.dataset.mdpressInline === structure.neighbor);
+    rebasePage(s);
+    if (!structure) {
+      if (s.wrote || s.stale) {
+        s.saved = s.inPlace = true;
+        s.passage.settle();
+        syncControls(s);
+      }
+      closeEditor(s, false, !!s.saved);
+    } else {
+      closeEditor(s, false);
+      let merged = null;
+      if (neighbor) {
+        release(neighbor);
+        const [first, second] = structure.kind === 'previous' ? [neighbor, s.block] : [s.block, neighbor];
+        first.append(...second.childNodes);
+        second.remove();
+        merged = first;
+        merged.dataset.mdpressInline = result.anchor;
+      } else s.block.remove();
+      // The joined text is on disk; what the page shows for it is a guess.
+      if (merged) {
+        outdated.add(merged);
+        Object.assign(next, {block:merged, anchor:result.anchor, caret:result.caret});
+      }
+    }
+    resumePassage(next);
   }
 
   function completePassage(s) {
     const next = s.exit?.next;
-    if (next) nextAfterReload = {...next, staleRevisions:s.staleRevisions, previewRevision:s.previewRevision};
+    // Rebase untouched targets by their normalized UTF-16 offsets. Text
+    // alone cannot distinguish identical paragraphs after an insertion.
+    const [revision, start] = s.block.dataset.mdpressInline.split(':');
+    for (const target of pendingPassages) {
+      const [base, offset, length] = (target.anchor ?? '').split(':');
+      if (base !== revision) continue;
+      const shift = +offset > +start ? s.previewDelta : 0;
+      target.anchor = [s.previewRevision, +offset + shift, length].join(':');
+    }
+    if (next) nextAfterReload = Object.assign(next, {staleRevisions:s.staleRevisions, previewRevision:s.previewRevision});
     closeEditor(s, true, !!s.saved);
   }
 
@@ -353,12 +579,13 @@
     try {
       while (s === current && s.passage && (s.writing || s.value() !== s.original)) {
         if (!await writePassage(s)) {
-          if (!s.passage.composing()) s.exit = null;
+          if (s === current && !s.passage.composing()) { s.exit = null; recoverPassages(); }
           return;
         }
       }
       if (s !== current) return;
       const destination = s.exit.next;
+      if (movesInPlace(s, destination)) { moveInPlace(s, destination); return; }
       if (!s.wrote && !deferredReload) {
         closeEditor(s, !destination);
         if (destination) resumePassage(destination);
@@ -390,8 +617,42 @@
     return block?.matches('p[data-mdpress-inline]') && !block.closest('blockquote, li');
   }
 
+  function headingBlock(block) {
+    return !!block?.matches('h1, h2, h3, h4, h5, h6');
+  }
+
+  // A selection across paragraphs may take in headings, list items and
+  // quoted paragraphs, but not tables or code.
+  function spanBlock(block) {
+    return !!block?.matches('p[data-mdpress-inline], li span[data-mdpress-inline], h1, h2, h3, h4, h5, h6') &&
+      !block.closest('table');
+  }
+
+  // Hide a list item or quote whose text the span takes whole, not only its
+  // text, so no empty bullet or quote bar stands in its place.
+  function coveredElements(covered) {
+    const taken = new Set(covered);
+    return covered.map(block => {
+      let element = block;
+      while (element.parentElement !== article && element.parentElement.matches('li, ul, ol, blockquote') &&
+          [...element.parentElement.querySelectorAll(blockSelector)].every(inner => taken.has(inner))) {
+        element = element.parentElement;
+      }
+      return element;
+    });
+  }
+
+  // The generated heading number and permalink are not in the Markdown.
+  const generatedText = '.heading-number, .header-anchor';
+
+  function authoredText(range) {
+    const contents = range.cloneContents();
+    contents.querySelectorAll(generatedText).forEach(extra => extra.remove());
+    return contents.textContent;
+  }
+
   function emptyParagraph(s) {
-    return proseParagraph(s.block) && !s.value().trim() && !!s.original.trim();
+    return (proseParagraph(s.block) || !!s.span) && !s.value().trim() && !!s.original.trim();
   }
 
   function nearbyPassage(block, back) {
@@ -411,6 +672,8 @@
 
   async function changeParagraph(s, structure, next = null) {
     if (s !== current || s.saved || s.conflict || s.structuring || s.passage.composing()) return;
+    if (!next && structure.kind !== 'remove') next = {page:s.page, block:s.block};
+    if (next?.block && !next.field) capturePassage(next);
     s.structuring = true;
     clearTimeout(s.autosaveTimer);
     syncControls(s);
@@ -418,12 +681,14 @@
       if (s.writing && !await s.writing) return;
       const result = await writePassage(s, {...structure, anchor:s.span?.marker ?? s.block.dataset.mdpressInline});
       if (!result || s !== current) return;
-      if (result.anchor) next = {page:s.page, anchor:result.anchor, caret:result.caret};
+      if (movesInPlace(s, next) && (structure.kind === 'remove' || result.anchor)) { moveInPlace(s, next, structure, result); return; }
+      if (result.anchor) Object.assign(next, {block:null, anchor:result.anchor, caret:result.caret});
       s.exit = {next};
       awaitPassagePreview(s);
     } finally {
       s.structuring = false;
       if (s === current && !s.saved) {
+        recoverPassages();
         syncControls(s);
         s.passage.focus();
       }
@@ -437,21 +702,114 @@
     return {scroll:window.scrollY, heading:heading?.id, top:heading?.getBoundingClientRect().top};
   }
 
+  // The passage at the top of the reading area, as a place in the chapter
+  // source, so the source view can open on the same words.
+  function sourcePlace() {
+    const headerBottom = document.querySelector('.page-header')?.getBoundingClientRect().bottom ?? 0;
+    // A passage that starts in view can keep its exact place. One already
+    // scrolled partly past the top can only be lined up by its first line.
+    let partial = null;
+    for (const block of article.querySelectorAll(blockSelector)) {
+      const range = /^[0-9a-f]+:(\d+):\d+$/.exec(block.dataset.mdpressInline);
+      const rect = block.getBoundingClientRect();
+      if (!range || !rect.height || rect.bottom <= headerBottom + 4) continue;
+      if (rect.top >= headerBottom) return rect.top < innerHeight * .6 || !partial ? {offset:+range[1], top:rect.top} : partial;
+      partial ||= {offset:+range[1], top:rect.top};
+    }
+    return partial;
+  }
+
+  // Where each wrapped line of the source view falls, measured in a copy
+  // that wraps the way the field does.
+  function sourceRuler(input) {
+    const copy = element('div', 'mdpress-chapter-source-input');
+    copy.style.cssText = 'position:absolute;inset-inline-start:0;top:0;visibility:hidden;pointer-events:none;' +
+      'height:auto;min-height:0;box-sizing:border-box;border:0;white-space:pre-wrap;';
+    copy.style.width = input.clientWidth + 'px';
+    const text = document.createTextNode(''), mark = element('span', '', '\u200b');
+    copy.append(text, mark);
+    input.parentElement.append(copy);
+    return {
+      top(offset) { text.data = input.value.slice(0, offset); return mark.offsetTop; },
+      done() { copy.remove(); },
+    };
+  }
+
+  function showSourcePlace(s) {
+    const input = s.input, place = s.place;
+    if (!place) return;
+    const offset = Math.min(place.offset, input.value.length);
+    const ruler = sourceRuler(input);
+    const top = ruler.top(offset);
+    ruler.done();
+    input.setSelectionRange(offset, offset);
+    input.scrollTop = Math.max(0, top - Math.max(0, place.top - input.getBoundingClientRect().top));
+    s.placedScroll = input.scrollTop;
+  }
+
+  // The reverse: the source line at the top of the field, or the caret's
+  // when it is in view, as the place to return to in the preview.
+  function leaveSourcePlace(s) {
+    const input = s.input;
+    if (!s.touched && input.scrollTop === s.placedScroll) return null;
+    const value = input.value, ruler = sourceRuler(input), box = input.getBoundingClientRect();
+    const starts = [0];
+    for (let at = value.indexOf('\n'); at >= 0; at = value.indexOf('\n', at + 1)) starts.push(at + 1);
+    let low = 0, high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (ruler.top(starts[middle]) < input.scrollTop) low = middle + 1; else high = middle;
+    }
+    let offset = starts[low], top = ruler.top(offset);
+    const caret = input.selectionStart, caretTop = ruler.top(caret);
+    if (s.touched && caretTop >= input.scrollTop && caretTop < input.scrollTop + input.clientHeight) {
+      offset = caret; top = caretTop;
+    }
+    ruler.done();
+    return {offset, top:box.top + top - input.scrollTop};
+  }
+
   function restoreReadingPosition(position) {
+    if (position.place) {
+      let target = null;
+      for (const block of article.querySelectorAll(blockSelector)) {
+        const range = /^[0-9a-f]+:(\d+):(\d+)$/.exec(block.dataset.mdpressInline);
+        if (!range) continue;
+        target = block;
+        if (+range[1] + +range[2] >= position.place.offset) break;
+      }
+      if (target) {
+        const headerBottom = document.querySelector('.page-header')?.getBoundingClientRect().bottom ?? 0;
+        window.scrollTo({top:Math.max(0, window.scrollY + target.getBoundingClientRect().top - Math.max(position.place.top, headerBottom)), behavior:'instant'});
+        return;
+      }
+    }
     const heading = position.heading && document.getElementById(position.heading);
     const top = heading && article.contains(heading)
       ? window.scrollY + heading.getBoundingClientRect().top - position.top : position.scroll;
     window.scrollTo({top, behavior:'instant'});
   }
 
+  // Shared with publish_check.js, which may install its half of the group first.
+  function authorTools(header) {
+    let group = header.querySelector(':scope > .header-author-tools');
+    if (!group) {
+      group = element('div', 'header-author-tools');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', t('Author tools', '作者工具'));
+      header.append(group);
+    }
+    return group;
+  }
+
   function setChapterToggle(active) {
-    const label = active ? previewLabel : chapterLabel;
+    const label = active ? previewLabel : editChapterLabel;
     chapterToggle.setAttribute('aria-label', label);
     chapterToggle.setAttribute('aria-pressed', String(active));
-    chapterToggle.title = label;
+    chapterToggle.removeAttribute('title');
     chapterToggle.innerHTML = active
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M3 4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v15h-4a5 5 0 0 0-5 2 5 5 0 0 0-5-2H3z"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>';
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L18.5 9.5a2.8 2.8 0 0 0-4-4L4 16zm9-13 4 4"/></svg>';
   }
 
   function autosaveChapter(s) {
@@ -531,7 +889,7 @@
     if (current) closeEditor(current, false);
     const s = {trigger, chapter, page:page(), section:trigger.dataset.section, scroll:window.scrollY, top:trigger.getBoundingClientRect().top,
       index:Array.from(article.querySelectorAll('.mdpress-edit-trigger')).indexOf(trigger), original:'', revision:''};
-    if (chapter) s.reading = readingPosition();
+    if (chapter) { s.reading = readingPosition(); s.place = sourcePlace(); }
     current = s;
     const form = s.form = element('section', chapter ? 'mdpress-chapter-source' : 'mdpress-editor');
     form.id = 'mdpress-inline-editor';
@@ -636,6 +994,7 @@
       s.revision = data.revision;
       const draft = readDraft(draftKey(s));
       input.value = draft ? draft.text : data.text;
+      if (chapter) showSourcePlace(s);
       status(s, draft && draft.text !== data.text
         ? t('Draft restored from this tab.', '已恢复本标签页的草稿。')
         : t('Save with Ctrl/⌘ S. Closing keeps your draft in this tab.', '按 Ctrl/⌘ S 保存。关闭后，草稿保留在本标签页。'));
@@ -657,15 +1016,48 @@
     const prefix = document.createRange();
     prefix.selectNodeContents(block);
     prefix.setEnd(node, offset);
-    return prefix.toString().replace(/\s/g, '').length;
+    // A heading's permalink mark and generated number are not in the Markdown.
+    let added = 0;
+    for (const extra of block.querySelectorAll(':scope > .header-anchor, :scope > .heading-number')) {
+      if (prefix.comparePoint(extra, 0) === 0) added += extra.textContent.replace(/\s/g, '').length;
+    }
+    return prefix.toString().replace(/\s/g, '').length - added;
   }
 
-  function hitText(block, x, y) {
+  function editableLink(target) {
+    const link = target.closest(authoredLink);
+    return link && article.contains(link) && editablePage() && link.closest(blockSelector) &&
+      !target.closest(nonEditable) && link.textContent.trim() ? link : null;
+  }
+  window.__mdpressEditingPassage = link => current?.block?.contains(link);
+
+  function diagramIn(block, target) {
+    const diagram = target.closest(diagramSelector);
+    return !!diagram && block.contains(diagram) && editablePage();
+  }
+
+  function excludedFromEdit(target) {
+    return target.closest(nonEditable) || (target.closest('a') && !editableLink(target));
+  }
+
+  function pointAt(x, y) {
     // Firefox exposes a caret position instead of WebKit's range API.
     const caret = document.caretPositionFromPoint?.(x, y) || document.caretRangeFromPoint?.(x, y);
-    const node = caret?.offsetNode ?? caret?.startContainer;
-    const offset = caret?.offset ?? caret?.startOffset;
-    if (node?.nodeType !== Node.TEXT_NODE || !block.contains(node) || node.parentElement.closest(nonEditable)) return null;
+    return {node:caret?.offsetNode ?? caret?.startContainer, offset:caret?.offset ?? caret?.startOffset};
+  }
+
+  function hitText(block, x, y, link = null) {
+    if (link) {
+      // Mouse events can round down the coordinates of a hit on a fractional link edge.
+      const box = [...link.getClientRects()].find(rect =>
+        x >= rect.left - 1 && x < rect.right && y >= rect.top - 1 && y < rect.bottom);
+      if (box) {
+        x = Math.max(x, box.left + .5);
+        y = Math.max(y, box.top + .5);
+      }
+    }
+    const {node, offset} = pointAt(x, y);
+    if (node?.nodeType !== Node.TEXT_NODE || !block.contains(node) || excludedFromEdit(node.parentElement)) return null;
     const range = document.createRange();
     const segments = graphemes.segment(node.data);
     for (const at of [offset - 1, offset]) {
@@ -688,9 +1080,9 @@
     const range = selection.getRangeAt(0);
     const container = range.commonAncestorContainer;
     const target = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
-    if (!target || !article.contains(target) || target.closest(nonEditable)) return null;
+    if (!target || !article.contains(target) || excludedFromEdit(target)) return null;
     const block = target.closest(blockSelector);
-    const text = range.toString();
+    const text = authoredText(range);
     if (!text.trim()) return null;
     if (block) return {block, text, near:precedingText(block, range.startContainer, range.startOffset)};
 
@@ -702,9 +1094,9 @@
       if (!range.intersectsNode(node)) continue;
       const from = node === range.startContainer ? range.startOffset : 0;
       const to = node === range.endContainer ? range.endOffset : node.length;
-      if (!node.data.slice(from, to).trim()) continue;
+      if (!node.data.slice(from, to).trim() || node.parentElement.closest(generatedText)) continue;
       const paragraph = node.parentElement.closest(blockSelector);
-      if (!proseParagraph(paragraph) || node.parentElement.closest(nonEditable)) return null;
+      if (!spanBlock(paragraph) || excludedFromEdit(node.parentElement)) return null;
       first ??= {paragraph, node, from};
       last = paragraph;
     }
@@ -720,35 +1112,148 @@
     if (start.contains(range.startContainer)) {
       edge.selectNodeContents(start);
       edge.setStart(range.startContainer, range.startOffset);
-      span.leading = edge.toString().match(/^\s*/)[0].length;
+      span.leading = authoredText(edge).match(/^\s*/)[0].length;
     }
     if (last.contains(range.endContainer)) {
       edge.selectNodeContents(last);
       edge.setEnd(range.endContainer, range.endOffset);
-      span.trailing = edge.toString().match(/\s*$/)[0].length;
+      span.trailing = authoredText(edge).match(/\s*$/)[0].length;
     }
     return {block:start, text, near, span};
   }
 
+  function paragraphHasMedia(block) {
+    // A heading's edit button carries an icon, not content.
+    const selector = 'img, svg:not(button svg), math';
+    const rendered = current?.block === block && current.rendered;
+    return rendered
+      ? rendered.some(node => node.nodeType === Node.ELEMENT_NODE && (node.matches(selector) || node.querySelector(selector)))
+      : !!block.querySelector(selector);
+  }
+
   function spanParagraphs(first, last) {
-    if (first.parentElement !== last.parentElement) return null;
+    // Blocks follow one another in the source as on the page, nested or not.
+    const blocks = [...article.querySelectorAll(blockSelector)];
+    const at = blocks.indexOf(first);
+    if (at < 0 || blocks.indexOf(last) <= at) return null;
     const [revision, from, size] = first.dataset.mdpressInline.split(':');
     const start = Number(from);
     let end = start + Number(size);
     const covered = [];
     const gaps = [];
-    for (let block = first; block !== last;) {
-      block = block.nextElementSibling;
-      if (!proseParagraph(block) || block.hidden || block.querySelector('img, svg, math')) return null;
+    for (let index = at; blocks[index] !== last;) {
+      const block = blocks[++index];
+      if (!spanBlock(block) || block.hidden || paragraphHasMedia(block)) return null;
       const [nextRevision, nextFrom, nextSize] = block.dataset.mdpressInline.split(':');
       const next = Number(nextFrom);
-      if (revision !== nextRevision || !(next >= end + 2)) return null;
+      if (revision !== nextRevision || !(next > end)) return null;
       gaps.push([end - start, next - start]);
       end = next + Number(nextSize);
       covered.push(block);
     }
-    if (!(end - start <= 8192) || first.querySelector('img, svg, math')) return null;
+    if (!(end - start <= 8192) || paragraphHasMedia(first)) return null;
     return {marker:`${revision}:${start}:${end - start}`, covered, gaps};
+  }
+
+  function dragPoint(event) {
+    const {clientX, clientY} = event;
+    const range = document.caretRangeFromPoint?.(clientX, clientY);
+    const {node, offset} = range ? {node:range.startContainer, offset:range.startOffset} : pointAt(clientX, clientY);
+    const target = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    const block = target?.closest(blockSelector);
+    if (!proseParagraph(block)) return null;
+    return {block, node, offset};
+  }
+
+  function dragBookmark({block, node, offset}) {
+    const target = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const content = target.closest('.cm-content') || block;
+    const text = range => {
+      const contents = range.cloneContents();
+      contents.querySelectorAll('.md-syntax, .cm-widgetBuffer').forEach(mark => mark.remove());
+      return contents.textContent;
+    };
+    const range = document.createRange();
+    range.selectNodeContents(content);
+    const visible = text(range).replace(/\s/g, '');
+    range.setEnd(node, offset);
+    const prefix = text(range);
+    return {index:[...article.querySelectorAll(blockSelector)].indexOf(block), visible,
+      before:prefix.replace(/\s/g, '').length, spaces:prefix.length - prefix.trimEnd().length};
+  }
+
+  function restoreDragPoint({index, visible, before, spaces}) {
+    const block = article.querySelectorAll(blockSelector)[index];
+    if (!proseParagraph(block) || block.textContent.replace(/\s/g, '') !== visible) return null;
+    const text = block.textContent;
+    let offset = 0;
+    while (before && offset < text.length) {
+      if (!/\s/.test(text[offset++])) before--;
+    }
+    while (spaces && /\s/.test(text[offset] || '')) {
+      offset++;
+      spaces--;
+    }
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (offset <= node.length) return {block, node, offset};
+      offset -= node.length;
+    }
+    return null;
+  }
+
+  function selectDrag(anchor, focus) {
+    if (!anchor?.node.isConnected || !focus?.node.isConnected) return false;
+    window.getSelection().setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    return true;
+  }
+
+  function dragAcrossPassage(event) {
+    const drag = passageDrag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const focus = dragPoint(event);
+    if (!drag.editor) {
+      if (selectDrag(drag.anchor, focus)) event.preventDefault();
+      return;
+    }
+    const {editor, anchor} = drag;
+    drag.focus = null;
+    if (!focus || editor !== current || anchor.block === focus.block || editor.passage.composing()) {
+      clearSelectionBackdrop();
+      return;
+    }
+    const forward = anchor.block.compareDocumentPosition(focus.block) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const [start, end] = forward ? [anchor, focus] : [focus, anchor];
+    // A figure, table or code block between the two cannot join one passage,
+    // but the drag still selects across it as a page selection does.
+    const span = spanParagraphs(start.block, end.block);
+    const blocks = [...article.querySelectorAll(blockSelector)];
+    const spanned = span ? [start.block, ...span.covered]
+      : blocks.slice(blocks.indexOf(start.block), blocks.indexOf(end.block) + 1);
+    if (!spanned.includes(editor.block)) {
+      clearSelectionBackdrop();
+      return;
+    }
+    drag.focus = focus;
+    if (editor.writing || editor.wrote || deferredReload || editor.value() !== editor.original) {
+      // Keep this view while autosave and the preview refresh replace it.
+      if (event.type === 'pointermove' && start.node.isConnected && end.node.isConnected) {
+        const range = document.createRange();
+        range.setStart(start.node, start.offset);
+        range.setEnd(end.node, end.offset);
+        paintSelectionBackdrop(range, spanned);
+      } else clearSelectionBackdrop();
+      return;
+    }
+
+    // A contenteditable selection is clipped to its editing host. Remove the
+    // pristine host once the drag crosses it, and continue with a page range.
+    const bookmarks = [drag.origin, dragBookmark(focus)];
+    clearSelectionBackdrop();
+    closeEditor(editor, false);
+    [drag.anchor, drag.focus] = bookmarks.map(restoreDragPoint);
+    drag.editor = null;
+    if (selectDrag(drag.anchor, drag.focus)) event.preventDefault();
   }
 
   function wordAt(block, hit) {
@@ -759,6 +1264,55 @@
       near += length;
     }
     return null;
+  }
+
+  function drawSelectionBackdrop() {
+    if (!selectionBackdrop) return;
+    const {layer, range, blocks} = selectionBackdrop;
+    const scale = window.devicePixelRatio;
+    const pixel = value => Math.round(value * scale) / scale;
+    const shapes = [];
+    for (const block of blocks) {
+      const lineHeight = parseFloat(getComputedStyle(block).lineHeight);
+      const bounds = block.getBoundingClientRect();
+      const part = document.createRange();
+      part.selectNodeContents(block);
+      if (block.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+      if (block.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
+      for (const rect of part.getClientRects()) {
+        if (!rect.width || !rect.height) continue;
+        const padding = Math.max(0, ((lineHeight || rect.height) - rect.height) / 2);
+        const top = pixel(Math.max(bounds.top, rect.top - padding));
+        const bottom = pixel(Math.min(bounds.bottom, rect.bottom + padding));
+        const left = pixel(rect.left);
+        const right = pixel(rect.right);
+        if (bottom > top && right > left) shapes.push(`M ${left} ${top} H ${right} V ${bottom} H ${left} Z`);
+      }
+    }
+    // Fill the union once so overlapping fragments have the same opacity.
+    layer.style.clipPath = shapes.length ? `path("${shapes.join(' ')}")` : 'inset(50%)';
+  }
+
+  function paintSelectionBackdrop(range, blocks) {
+    if (!selectionBackdrop) {
+      const layer = element('span', 'mdpress-selection-backdrop');
+      layer.setAttribute('aria-hidden', 'true');
+      article.classList.add('mdpress-selection-painted');
+      article.append(layer);
+      selectionBackdrop = {layer};
+    }
+    selectionBackdrop.range = range;
+    selectionBackdrop.blocks = blocks;
+    if (CSS.highlights && window.Highlight) CSS.highlights.set('mdpress-selection', new Highlight(range));
+    drawSelectionBackdrop();
+  }
+
+  function clearSelectionBackdrop() {
+    if (!selectionBackdrop) return;
+    selectionBackdrop.layer.remove();
+    selectionBackdrop = null;
+    article.classList.remove('mdpress-selection-painted');
+    CSS.highlights?.delete('mdpress-selection');
   }
 
   function positionSelectionInput() {
@@ -775,7 +1329,7 @@
     if (!selectionInput) return;
     const {field, range, anchor, focus, composing} = selectionInput;
     selectionInput = null;
-    CSS.highlights.delete('mdpress-selection');
+    clearSelectionBackdrop();
     field.remove();
     if (restore && article.contains(anchor.node) && article.contains(focus.node)) {
       restoredSelection = range;
@@ -790,6 +1344,12 @@
     window.__mdpressLiveReload?.();
   }
 
+  function copySelection(event, text, html) {
+    event.clipboardData.setData('text/plain', text);
+    event.clipboardData.setData('text/html', html);
+    event.preventDefault();
+  }
+
   function commitSelectionInput(state, replacement) {
     if (selectionInput !== state) return;
     const {selected} = state;
@@ -797,19 +1357,26 @@
     openPassage(selected.block, null, {...selected, replacement});
   }
 
+  // Chrome focuses a link the pointer presses, such as a figure reference a
+  // Shift-click extends the selection onto. It takes no typing of its own.
+  function readingLink(focused) {
+    return focused.matches('a[href]') && article.contains(focused) && !focused.closest(nonEditable);
+  }
+
   // Native IMEs need an editable focus before the first keystroke. Keep
   // rendering the prose selection until the input method confirms its text.
   function armSelectionInput() {
+    const focused = document.activeElement;
     if (selectionPointer !== null || touchSelection || current || settled || !editablePage() ||
         !CSS.highlights || !window.Highlight ||
-        (document.activeElement !== selectionInput?.field && document.activeElement?.closest(nonEditable))) return;
+        (focused && focused !== selectionInput?.field && excludedFromEdit(focused) && !readingLink(focused))) return;
     const native = window.getSelection();
     if (!native?.rangeCount || native.isCollapsed) return;
     const range = native.getRangeAt(0).cloneRange();
     if (restoredSelection && range.compareBoundaryPoints(Range.START_TO_START, restoredSelection) === 0 &&
         range.compareBoundaryPoints(Range.END_TO_END, restoredSelection) === 0) return;
     const selected = selectedPassage();
-    if (!selected || !proseParagraph(selected.block)) return;
+    if (!selected) return;
     const anchor = {node:native.anchorNode, offset:native.anchorOffset};
     const focus = {node:native.focusNode, offset:native.focusOffset};
     const text = native.toString();
@@ -823,7 +1390,7 @@
     field.spellcheck = false;
     field.setAttribute('aria-label', passageLabel);
     const state = selectionInput = {field, range, caret, anchor, focus, selected, text, composing:false};
-    CSS.highlights.set('mdpress-selection', new Highlight(state.range));
+    paintSelectionBackdrop(range, [selected.block, ...(selected.span?.covered ?? [])]);
     field.addEventListener('compositionstart', () => { state.composing = true; });
     field.addEventListener('compositionend', event => {
       state.composing = false;
@@ -841,9 +1408,7 @@
       if (selectionInput !== state || !event.clipboardData) return;
       const contents = element('div');
       contents.append(state.range.cloneContents());
-      event.clipboardData.setData('text/plain', state.text);
-      event.clipboardData.setData('text/html', contents.innerHTML);
-      event.preventDefault();
+      copySelection(event, state.text, contents.innerHTML);
     });
     field.addEventListener('blur', () => {
       if (selectionInput === state) releaseSelectionInput();
@@ -905,14 +1470,16 @@
     let typedToOpen = false;
     try {
       const {data} = await source(s);
+      while (s.pending?.composing) {
+        await new Promise(resolve => s.pending.field.addEventListener('compositionend', () => requestAnimationFrame(resolve), {once:true}));
+      }
       if (s !== current || !s.block.isConnected) return;
       const select = s.selection;
-      if (!select && window.getSelection()?.isCollapsed === false) { closeEditor(s, false); return; }
+      if (!select && window.getSelection()?.isCollapsed === false) { recoverPassages(); closeEditor(s, false); return; }
       if (!data.file || !data.revision || typeof data.text !== 'string') throw Error(t('Unexpected source response.', '源文件响应异常。'));
-      if (s.span && !s.span.gaps.every(([from, to]) => {
-        const gap = data.text.slice(from, to);
-        return /^[ \t\n]*$/.test(gap) && gap.split('\n').length >= 3;
-      })) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
+      // Only line breaks, and the > of a quote's blank lines, part the
+      // blocks. Anything else there is source the page does not show.
+      if (s.span && !s.span.gaps.every(([from, to]) => /^[ \t]*\n[ \t>\n]*$/.test(data.text.slice(from, to)))) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
       s.file = data.file;
       s.project = data.project;
       s.original = data.text;
@@ -921,8 +1488,9 @@
       const value = draft?.text ?? s.original;
       typedToOpen = !draft && select?.replacement !== undefined;
       const host = s.host = element('span', 'mdpress-inline-edit');
-      if (s.block.matches('table')) {
+      if (s.block.matches('table') || (s.span && headingBlock(s.block))) {
         // Keep table semantics intact and use the space it already occupies.
+        // A span opening on a heading stays out of the heading's styling.
         const bounds = s.block.getBoundingClientRect();
         host.style.minHeight = `${bounds.height}px`;
         s.block.before(host);
@@ -931,12 +1499,16 @@
         s.rendered = [...s.block.childNodes];
         s.block.replaceChildren(host);
       }
-      for (const block of s.span?.covered ?? []) block.hidden = true;
+      if (s.span) {
+        s.span.hiddenElements = coveredElements(s.span.covered);
+        for (const element of s.span.hiddenElements) element.hidden = true;
+      }
       s.startTop = host.getBoundingClientRect().top;
       s.passage = window.__mdpressCreatePassageEditor(host, value, {
         caret:Number.isInteger(edge) ? Math.min(edge, value.length) : edge === 'end' ? value.length : 0,
         hit, select: draft && s.span ? null : select, label:passageLabel,
-        compactSoftBreaks:s.block.matches('p, span'),
+        compactSoftBreaks:s.block.matches('p, span') || !!s.span,
+        paragraphBreaks:proseParagraph(s.block) || !!s.span,
         onChange() {
           if (!s.passage) return;
           clearTimeout(s.timer);
@@ -956,7 +1528,8 @@
         },
       });
       if (s.span && !draft && !s.passage.matched) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
-      s.value = s.passage.value;
+      if (select?.replacement && !s.passage.matched) keepUnsaved(select.replacement);
+      s.value = () => s.closedText ?? s.passage.value();
       host.addEventListener('compositionend', () => requestAnimationFrame(() => {
         if (s !== current) return;
         if (s.exit) finishPassage(s, s.exit.next);
@@ -965,11 +1538,33 @@
       inlineTools(s);
       syncControls(s);
       positionInlineTools(s);
-      s.passage.focus();
+      if (s.pending && s.pending === pendingPassages[0]) {
+        const text = s.pending.field.value;
+        if (text && (draft || (hit && !s.passage.matched))) recoverPassages();
+        else {
+          if (text) s.passage.insertText(text);
+          pendingPassages.shift().field.remove();
+          if (pendingPassages.length || s.pending.save) s.exit = {next:pendingPassages[0]};
+        }
+      }
+      if (!pendingPassages.length) s.passage.focus();
       if (draft && draft.text !== s.original) status(s, t('Draft restored.', '已恢复草稿。'));
       remember(s);
     } catch (error) {
       if (s !== current || !s.block.isConnected) return;
+      // Someone else changed the file after this page was built, so its
+      // markers no longer fit. The rebuilt page is waiting: find the passage there.
+      if (error.changed && deferredReload && !s.host && s.destination?.tag) {
+        current = null;
+        deferredReload = false;
+        nextAfterReload = Object.assign(blockDestination(s.block), s.destination,
+          {block:null, anchor:null, staleRevisions:new Set(), previewRevision:null});
+        const waiting = pendingPassages.indexOf(s.destination);
+        if (waiting >= 0) pendingPassages[waiting] = nextAfterReload;
+        window.__mdpressLiveReload?.();
+        return;
+      }
+      recoverPassages(s.selection?.replacement);
       if (s.host) restoreBlock(s);
       s.host = null;
       s.passage = null;
@@ -988,24 +1583,31 @@
     }
   }
 
-  function openPassage(block, hit = null, select = null, edge = null) {
-    if (!editablePage() || !window.__mdpressCreatePassageEditor || settled || current?.block === block) return false;
+  function openPassage(block, hit = null, select = null, edge = null, destination = null) {
+    if (!editablePage() || !window.__mdpressCreatePassageEditor || followingLink || current?.block === block) return false;
+    if (current?.conflict || current?.structuring) return false;
+    if (!destination && (hit || edge) && (!current || current.block) && (!settled || pendingPassages.length)) {
+      destination = {page:page(), block, tag:block.tagName, text:block.textContent, hit, select, edge};
+      capturePassage(destination);
+      if (pendingPassages.length > 1) return true;
+    }
+    if (settled) return false;
     if (current?.block) {
-      if (current.conflict || current.structuring) return false;
-      if (current.saved && current.waiting) {
-        current.exit = {next:blockDestination(block, hit, select, edge)};
-        return true;
-      }
-      finishPassage(current, blockDestination(block, hit, select, edge));
+      const next = destination ?? blockDestination(block, hit, select, edge);
+      if (current.saved && current.waiting) current.exit = {next};
+      else finishPassage(current, next);
       return true;
     }
     if (current?.busy || current?.chapter) return false;
     if (current) closeEditor(current, false);
+    const stale = release(block) || outdated.has(block);
+    for (const covered of select?.span?.covered ?? []) release(covered);
     const top = block.getBoundingClientRect().top;
     const span = select?.span;
     const marker = span?.marker ?? block.dataset.mdpressInline;
     const s = current = {block, page:page(), marker, span, top, startTop:top, selection:select,
-      previewRevision:marker.split(':')[0], staleRevisions:new Set(),
+      previewRevision:marker.split(':')[0], previewDelta:0, staleRevisions:new Set(), stale, destination,
+      pending:destination?.field ? destination : null,
       index:[...article.querySelectorAll(blockSelector)].indexOf(block)};
     mountPassage(s, hit, edge);
     return true;
@@ -1033,7 +1635,80 @@
     return adjacent ? openPassage(adjacent, null, null, back ? 'end' : 'start') : false;
   }
 
+  function linkModifier(event) {
+    return (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+  }
+
+  function activeLink(target) {
+    return current?.host?.contains(target) ? target.closest('[data-link-target]') : null;
+  }
+
+  async function linkDestination(href, sourcePage) {
+    const base = sourcePage && !/^[#?]/.test(href) ? new URL(sourcePage, location.origin + '/') : location.href;
+    let destination = new URL(href, base);
+    if (!['http:', 'https:', 'mailto:', 'tel:'].includes(destination.protocol)) throw Error(t('This link cannot be opened.', '无法打开此链接。'));
+    if (sourcePage && !/^(?:[#/?]|[a-z][a-z0-9+.-]*:)/i.test(href) &&
+        /\.(?:md|markdown)$/i.test(decodeURI(destination.pathname))) {
+      const query = new URLSearchParams({page:sourcePage, target:href});
+      const response = await fetch('/__mdpress_edit.link?' + query, {headers:{'X-Mdpress-Editor':'1'}, cache:'no-store'});
+      if (!response.ok) throw Error(t('This chapter is not in the preview.', '这章不在当前预览中。'));
+      destination = new URL((await response.json()).href, base);
+    }
+    return destination.href;
+  }
+
+  async function saveBeforeLink(s) {
+    if (!s) return true;
+    remember(s);
+    if (s.conflict || s.structuring || s.finishing || s.passage?.composing() || s.composing) return false;
+    if (s.block && !s.passage) return s.selection?.replacement === undefined;
+    if (!s.revision) return false;
+    if (s.passage) return await flushPassage(s) && s === current;
+    if (s.chapter) return flushChapter(s);
+    if (s.busy) return false;
+    if (s.value() !== s.original) await save(s);
+    return !s.conflict && s.value() === s.original;
+  }
+
+  async function followLink(href, sourcePage) {
+    if (followingLink) return;
+    followingLink = true;
+    const s = current;
+    const from = page();
+    try {
+      const destination = await linkDestination(href, sourcePage);
+      if (page() !== from || current !== s || !await saveBeforeLink(s)) return;
+      if (page() !== from || (current && current !== s)) return;
+      if (s) closeEditor(s, false);
+      if (deferredReload) {
+        deferredReload = false;
+        await window.__mdpressLiveReload?.();
+        if (page() !== from || current) return;
+      }
+      // Let the normal chapter router handle anchors, history and scroll.
+      const jump = element('a');
+      jump.href = destination;
+      jump.hidden = true;
+      article.append(jump);
+      jump.click();
+      jump.remove();
+    } catch (error) {
+      if (s && s === current) status(s, error.message, true);
+    } finally { followingLink = false; }
+  }
+
+  window.__mdpressFollowEditableLink = link => {
+    if (!editableLink(link)) return false;
+    followLink(link.href);
+    return true;
+  };
+
   article.addEventListener('mousedown', event => {
+    if (event.button === 0 && linkModifier(event) && activeLink(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (!editablePage() || event.defaultPrevented || event.button !== 0 || ![2, 3].includes(event.detail) ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (current?.host?.contains(event.target)) {
@@ -1046,10 +1721,10 @@
       }
       return;
     }
-    if (event.target.closest(nonEditable)) return;
+    if (excludedFromEdit(event.target)) return;
     const block = event.target.closest(blockSelector);
     if (!proseParagraph(block)) return;
-    const hit = hitText(block, event.clientX, event.clientY);
+    const hit = hitText(block, event.clientX, event.clientY, editableLink(event.target));
     if (!hit) return;
     const select = event.detail === 3 ? {whole:true} : wordAt(block, hit);
     if (!select) return;
@@ -1063,15 +1738,149 @@
   }, true);
 
   article.addEventListener('click', event => {
-    if (event.defaultPrevented || event.button !== 0 || event.detail !== 1 || event.metaKey || event.ctrlKey ||
-        event.shiftKey || event.altKey || selectionInput || window.getSelection()?.isCollapsed === false ||
-        event.target.closest(nonEditable)) return;
+    if (event.defaultPrevented || event.button !== 0) return;
+    const link = editableLink(event.target);
+    const active = activeLink(event.target);
+    if ((event.detail === 1 && linkModifier(event) && (link || active)) ||
+        (event.detail === 0 && event.isTrusted && link)) {
+      event.preventDefault();
+      if (link) followLink(link.href);
+      else followLink(active.dataset.linkTarget, page());
+      return;
+    }
+    if (!event.detail || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (link) event.preventDefault();
+    if (event.detail !== 1 || selectionInput || window.getSelection()?.isCollapsed === false) return;
     const block = event.target.closest(blockSelector);
-    const hit = block && hitText(block, event.clientX, event.clientY);
+    // A paragraph saved a moment ago still shows its closed editor.
+    if (!(block && release(block)) && excludedFromEdit(event.target)) return;
+    const hit = block && hitText(block, event.clientX, event.clientY, link);
     if (hit) openPassage(block, hit);
+    // A drawn diagram has few glyphs to hit: a click anywhere on it opens its source.
+    else if (block && diagramIn(block, event.target)) openPassage(block);
     else if (current?.passage && !current.host.contains(event.target) && !current.block.contains(event.target)) {
       finishPassage(current);
     }
+  });
+
+  // The page title comes from the chapter list, not from an editable block.
+  // Editing it changes the list entry and the heading that repeats it.
+  const titleChrome = '.header-anchor, .heading-number, .mdpress-title-trigger';
+  function chapterTitle() {
+    if (!editablePage()?.hasAttribute('data-mdpress-title-editable')) return null;
+    const h = article.querySelector(':scope > [data-reader-chapter] ~ h1');
+    return h && !h.hasAttribute('data-mdpress-inline') ? h : null;
+  }
+  function titleText(h) {
+    const copy = h.cloneNode(true);
+    copy.querySelectorAll(titleChrome + ', .mdpress-title-status').forEach(e => e.remove());
+    return copy.textContent.replace(/\s+/g, ' ').trim();
+  }
+  function titleStatus(h, message) {
+    h.parentNode.querySelector(':scope > .mdpress-title-status')?.remove();
+    if (!message) return;
+    const note = element('p', 'mdpress-title-status', message);
+    note.setAttribute('role', 'alert');
+    h.after(note);
+    setTimeout(() => note.remove(), 8000);
+  }
+  function editTitle(h) {
+    if (titleEdit || current || !h.isConnected) return;
+    titleStatus(h);
+    const from = titleText(h);
+    const field = element('span', 'mdpress-title-field', from);
+    field.contentEditable = 'true';
+    field.spellcheck = false;
+    field.setAttribute('role', 'textbox');
+    field.setAttribute('aria-label', titleLabel);
+    const text = [...h.childNodes].filter(n => !(n.nodeType === Node.ELEMENT_NODE && n.matches(titleChrome)));
+    const state = titleEdit = {h, field, from, text, composing:false, busy:false};
+    text.forEach(n => n.remove());
+    h.insertBefore(field, h.querySelector(':scope > .mdpress-title-trigger'));
+    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'true');
+    field.addEventListener('compositionstart', () => { state.composing = true; });
+    field.addEventListener('compositionend', () => { state.composing = false; });
+    field.addEventListener('keydown', event => {
+      if (event.isComposing || state.composing || event.keyCode === 229) return;
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Enter') commitTitle(state);
+        else restoreTitle(state, true);
+      } else if ((event.metaKey || event.ctrlKey) && /^[biu]$/i.test(event.key)) event.preventDefault();
+    });
+    field.addEventListener('paste', event => {
+      event.preventDefault();
+      const pasted = event.clipboardData?.getData('text/plain') || '';
+      document.execCommand('insertText', false, pasted.replace(/\s+/g, ' '));
+    });
+    field.addEventListener('drop', event => event.preventDefault());
+    field.addEventListener('blur', () => { if (titleEdit === state && !state.busy) commitTitle(state); });
+    field.focus({preventScroll:true});
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    const native = window.getSelection();
+    native.removeAllRanges();
+    native.addRange(range);
+  }
+  function restoreTitle(state, focus = false) {
+    if (titleEdit !== state) return;
+    titleEdit = null;
+    const {h, field, text} = state;
+    if (!field.isConnected) return;
+    field.replaceWith(...text);
+    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'false');
+    if (focus) h.querySelector(':scope > .mdpress-title-trigger')?.focus({preventScroll:true});
+  }
+  async function commitTitle(state) {
+    if (titleEdit !== state || state.busy || state.composing) return;
+    const {h, field, from} = state;
+    const title = field.textContent.replace(/\s+/g, ' ').trim();
+    if (!title || title === from) { restoreTitle(state); return; }
+    state.busy = true;
+    field.contentEditable = 'false';
+    h.setAttribute('aria-busy', 'true');
+    let message = '';
+    try {
+      const response = await fetch('/__mdpress_edit.title', {
+        method:'PUT', cache:'no-store', credentials:'same-origin',
+        headers:{'X-Mdpress-Editor':'1', 'Content-Type':'application/json'},
+        body:JSON.stringify({page:page(), from, title}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) message = data.error || t('The title could not be saved', '标题未能保存') + ' (' + response.status + ')';
+    } catch (_) {
+      message = t('The title could not be saved. Check that the preview is still running.', '标题未能保存，请确认预览服务仍在运行。');
+    }
+    h.removeAttribute('aria-busy');
+    if (message) {
+      state.busy = false;
+      restoreTitle(state);
+      titleStatus(h, message);
+      return;
+    }
+    // Keep the new title in place until the rebuilt page replaces it.
+    titleEdit = null;
+    field.replaceWith(title);
+    h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'false');
+  }
+  function installTitle() {
+    const h = chapterTitle();
+    if (!h || h.querySelector(':scope > .mdpress-title-trigger')) return;
+    const trigger = button('', 'mdpress-title-trigger', () => editTitle(h));
+    trigger.setAttribute('aria-label', titleLabel);
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.title = titleLabel;
+    trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/></svg>';
+    h.append(trigger);
+  }
+  article.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.detail !== 1 || titleEdit || current ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const h = chapterTitle();
+    if (!h?.contains(event.target) || event.target.closest(titleChrome + ', a, button')) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    editTitle(h);
   });
 
   function install() {
@@ -1083,13 +1892,24 @@
         chapterToggle.dataset.section = '';
         chapterToggle.setAttribute('aria-controls', article.id);
         setChapterToggle(false);
-        header.append(chapterToggle);
+        authorTools(header).prepend(chapterToggle);
       }
     }
     if (chapterToggle) chapterToggle.hidden = !meta;
+    if (meta) installTitle();
     if (!meta || article.querySelector('.mdpress-edit-trigger')) return;
+    // A title-only chapter has no inline passage to click. Reuse the source
+    // editor and keep the prompt out of the manuscript and published book.
+    const empty = article.querySelector(':scope > .reader-bookmark-slot + h1 + .page-nav');
+    if (empty && chapterToggle) {
+      const start = button(t('Start writing', '开始写作'), 'mdpress-start-writing reader-primary', () => edit(chapterToggle));
+      empty.before(start);
+    }
+    for (const link of article.querySelectorAll(authoredLink)) {
+      if (editableLink(link)) link.classList.add('mdpress-editable-link');
+    }
     const headings = [...article.querySelectorAll('h2[id],h3[id],h4[id],h5[id],h6[id]')]
-      .filter(h => !h.closest('nav, aside, .reader-backlinks'));
+      .filter(h => !h.closest('nav, aside'));
     for (const h of headings) {
       const trigger = button('', 'mdpress-edit-trigger', () => edit(trigger));
       trigger.dataset.section = h.id;
@@ -1104,12 +1924,18 @@
   document.addEventListener('editor-preview-reload', event => {
     const detail = event.detail || {};
     if (detail.type !== 'reload' && detail.type !== 'error') return;
-    if (detail.type === 'reload') deferredReload = true;
+    if (detail.type === 'reload') {
+      deferredReload = true;
+      refreshKept();
+    }
     if (!current) return;
     if (current.busy && !current.block && !current.chapter) current.eventDuringSave = detail;
     else rebuilt(current, detail);
   });
   document.addEventListener('reader-page-change', () => {
+    if (titleEdit && !titleEdit.busy) titleEdit = null;
+    passageDrag = null;
+    clearSelectionBackdrop();
     releaseSelectionInput();
     restoredSelection = null;
     if (current) {
@@ -1118,8 +1944,13 @@
         flushChapter(current);
       }
       if (current.passage) {
-        if (!current.saved) writePassage(current);
-        current.closedText = current.value();
+        // The router has already replaced this chapter. Freeze the last input
+        // before releasing CodeMirror, then finish any writes in revision order.
+        const s = current;
+        s.closedText = s.value();
+        if (!s.saved && !s.conflict && !s.passage.composing()) {
+          flushPassage(s).then(ok => { if (!ok) keepUnsaved(s.closedText); });
+        }
       }
       closeEditor(current, false);
     }
@@ -1128,18 +1959,25 @@
       settled.passage.destroy();
       settled = null;
     }
+    for (const s of kept) s.passage.destroy();
+    kept.clear();
     install();
     if (deferredReload) {
       deferredReload = false;
       queueMicrotask(() => window.__mdpressLiveReload?.());
     }
     if (nextAfterReload && nextAfterReload.page !== page()) nextAfterReload = null;
+    if (!nextAfterReload) recoverPassages();
     if (nextAfterReload) {
       const next = nextAfterReload;
       const revision = article.querySelector(blockSelector)?.dataset.mdpressInline.split(':')[0];
       if (revision === next.previewRevision || !next.staleRevisions.has(revision)) {
         nextAfterReload = null;
-        requestAnimationFrame(() => { if (!current) resumePassage(next); });
+        requestAnimationFrame(() => {
+          if (next.page !== page()) return;
+          if (!current) resumePassage(next);
+          else if (next === pendingPassages[0]) recoverPassages();
+        });
       }
       focusAfterReload = null;
     }
@@ -1171,14 +2009,33 @@
     // Some engines confirm the unfinished preedit on blur. A click away
     // cancels this pending replacement before focus leaves the input.
     if (!event.target.closest('.reader-selection-tools')) releaseSelectionInput();
+    if (passageDrag?.editor) clearSelectionBackdrop();
+    passageDrag = null;
+    const editor = current;
+    if (touchSelection || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey ||
+        !editor?.passage || editor.saved || editor.structuring || editor.conflict || editor.span ||
+        !proseParagraph(editor.block) || !article.contains(event.target)) return;
+    const anchor = dragPoint(event);
+    if (anchor) passageDrag = {editor, anchor, origin:dragBookmark(anchor), pointer:event.pointerId};
   }, true);
+  document.addEventListener('pointermove', dragAcrossPassage, true);
   document.addEventListener('pointerup', event => {
     if (event.pointerId !== selectionPointer) return;
+    dragAcrossPassage(event);
+    const drag = passageDrag;
+    passageDrag = null;
     selectionPointer = null;
+    if (drag?.editor && drag.editor === current && drag.focus) {
+      finishPassage(current, {page:page(), dragSelection:[drag.origin, dragBookmark(drag.focus)]});
+      return;
+    }
     armSelectionInput();
   });
   document.addEventListener('pointercancel', event => {
-    if (event.pointerId === selectionPointer) selectionPointer = null;
+    if (event.pointerId !== selectionPointer) return;
+    selectionPointer = null;
+    if (passageDrag?.editor) clearSelectionBackdrop();
+    passageDrag = null;
   });
   document.addEventListener('contextmenu', () => releaseSelectionInput(true), true);
   // Preserve keystrokes sent while the selected passage is opening. Once
@@ -1186,7 +2043,7 @@
   document.addEventListener('keydown', event => {
     if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
         (event.target !== selectionInput?.field && event.target.closest('input,textarea,select,[contenteditable="true"]')) ||
-        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), #search-overlay.open')) return;
+        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
     const erase = event.key === 'Backspace' || event.key === 'Delete';
     // Let the focused textarea and the platform handle printable input.
     if (event.target === selectionInput?.field && !erase && event.key !== 'Enter') return;
@@ -1204,6 +2061,23 @@
     event.preventDefault();
     event.stopPropagation();
   }, true);
+  // Cut copies the selected reading text, then removes it as Backspace does.
+  document.addEventListener('cut', event => {
+    if (event.defaultPrevented || !event.clipboardData || current?.selection ||
+        (event.target !== selectionInput?.field && event.target.closest?.('input,textarea,select,[contenteditable="true"]')) ||
+        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
+    const native = window.getSelection();
+    const range = selectionInput?.range ?? (native?.rangeCount ? native.getRangeAt(0) : null);
+    const text = selectionInput?.text ?? native?.toString();
+    const selected = selectionInput?.selected ?? selectedPassage();
+    if (!range || !selected) return;
+    const contents = element('div');
+    contents.append(range.cloneContents());
+    if (!openPassage(selected.block, null, {...selected, replacement:''})) return;
+    releaseSelectionInput();
+    copySelection(event, text, contents.innerHTML);
+    event.stopPropagation();
+  }, true);
   document.addEventListener('paste', event => {
     if (event.defaultPrevented || !current?.selection || current.passage ||
         event.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
@@ -1214,9 +2088,12 @@
     event.stopPropagation();
   }, true);
   document.addEventListener('keydown', event => {
-    if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), #search-overlay.open')) return;
-    if (current && (event.metaKey || event.ctrlKey) && (event.key.toLowerCase() === 's' || event.key === 'Enter')) {
-      event.preventDefault(); save(current); return;
+    if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
+    if ((current || pendingPassages.length) && (event.metaKey || event.ctrlKey) && (event.key.toLowerCase() === 's' || event.key === 'Enter')) {
+      event.preventDefault();
+      if (pendingPassages.length) pendingPassages.at(-1).save = true;
+      else save(current);
+      return;
     }
     if (current && event.key === 'Escape' && (current.form?.contains(event.target) ||
         current.host?.contains(event.target) || event.target === document.body)) {
@@ -1260,12 +2137,18 @@
     positionFrame = requestAnimationFrame(() => {
       positionFrame = null;
       positionSelectionInput();
+      drawSelectionBackdrop();
       if (current?.block && current.form) positionInlineTools(current);
     });
   }
   window.addEventListener('scroll', reposition, {passive:true});
   window.addEventListener('resize', reposition);
   window.visualViewport?.addEventListener('resize', reposition);
-  window.addEventListener('pagehide', () => { if (current) remember(current); });
+  document.addEventListener('editor-preview-reset', () => recoverPassages());
+  window.addEventListener('pagehide', () => {
+    recoverPassages(current?.selection?.replacement);
+    if (current) remember(current, !!current.writing);
+  });
   install();
+  showUnsaved();
 })();

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/attachment"
@@ -78,6 +79,10 @@ type validateResult struct {
 	file   string
 	line   int
 	target string
+	// ref is the reference as the source writes it, and suggestions are the
+	// closest valid values, for the preview's one-click fixes.
+	ref         string
+	suggestions []string
 }
 
 // executeValidate runs the full validation flow.
@@ -227,8 +232,13 @@ func (v *validationRun) checkUnknownConfigKeys(configPath string) {
 	}
 	if data, err := utils.ReadFile(configPath); err == nil {
 		for _, key := range config.FindUnknownKeys(data) {
-			v.warnAt(filepath.Base(configPath), 0, "Unknown config key %q — ignored (%s)", key.Path, key.Hint())
-			v.results[len(v.results)-1].kind = "unknown-config-key"
+			v.warnAt(filepath.Base(configPath), key.Line, "Unknown config key %q — ignored (%s)", key.Path, key.Hint())
+			result := &v.results[len(v.results)-1]
+			result.kind = "unknown-config-key"
+			result.ref = key.Path[strings.LastIndex(key.Path, ".")+1:]
+			if key.Suggestion != "" && !strings.Contains(key.Suggestion, ".") {
+				result.suggestions = []string{key.Suggestion}
+			}
 		}
 	}
 }
@@ -248,6 +258,7 @@ func (v *validationRun) checkRequiredFields(cfg *config.BookConfig) {
 
 	if cfg.Book.Author == "" {
 		v.warn("Missing author (book.author) (recommended)")
+		v.results[len(v.results)-1].kind = "missing-author"
 	} else {
 		v.pass("Author: %s", cfg.Book.Author)
 	}
@@ -332,8 +343,9 @@ func (v *validationRun) checkImageReferences(cfg *config.BookConfig, flatChapter
 			}
 			if !utils.FileExists(imgPath) {
 				v.failAt(ch.File, image.line, "Image not found: %s (referenced from %s)", img, ch.File)
-				v.results[len(v.results)-1].kind = "missing-image"
-				v.results[len(v.results)-1].target = filepath.ToSlash(filepath.Join(filepath.Dir(ch.File), img))
+				result := &v.results[len(v.results)-1]
+				result.kind, result.ref = "missing-image", img
+				result.target = filepath.ToSlash(filepath.Join(filepath.Dir(ch.File), img))
 				imageErrors++
 			}
 		}
@@ -381,16 +393,18 @@ func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchor
 	default:
 		for _, item := range unresolvedLinks {
 			v.failAt(item.Source, item.Line, "Markdown link target is outside the build graph: %s (referenced from %s)", item.Target, item.Source)
-			v.results[len(v.results)-1].kind = "link-target"
-			v.results[len(v.results)-1].target = linkrewrite.NormalizePath(filepath.Join(filepath.Dir(item.Source), item.Target))
+			result := &v.results[len(v.results)-1]
+			result.kind, result.ref = "link-target", item.Target
+			result.target = linkrewrite.NormalizePath(filepath.Join(filepath.Dir(item.Source), item.Target))
 		}
 		// A dead #fragment still renders as a working-looking link; it just
 		// lands the reader at the top of the page. Report it, but as a
 		// warning: raw HTML and plugins can inject ids mdpress cannot see.
 		for _, item := range deadAnchors {
 			v.warnAt(item.Source, item.Line, "Link anchor not found in %s: %s (referenced from %s)", item.Target, item.Link, item.Source)
-			v.results[len(v.results)-1].kind = "link-anchor"
-			v.results[len(v.results)-1].target = item.Target
+			result := &v.results[len(v.results)-1]
+			result.kind, result.ref, result.target = "link-anchor", item.Link, item.Target
+			result.suggestions = item.Suggestions
 		}
 	}
 }
@@ -567,6 +581,8 @@ type deadAnchorLink struct {
 	Link   string // the link exactly as written, e.g. "guide.md#setup" or "#setup"
 	Target string // chapter the fragment was looked up in
 	Line   int
+	// Suggestions are the target's closest anchors, for a one-click fix.
+	Suggestions []string `json:"-"`
 }
 
 // findUnresolvedMarkdownLinks reports only the link-target half of the check.
@@ -667,15 +683,27 @@ func findMarkdownLinkIssuesIn(cfg *config.BookConfig, anchorsByChapter map[strin
 				continue
 			}
 			dead = append(dead, deadAnchorLink{
-				Source: ch.File,
-				Link:   link.Raw,
-				Target: targetPath,
-				Line:   link.Line,
+				Source:      ch.File,
+				Link:        link.Raw,
+				Target:      targetPath,
+				Line:        link.Line,
+				Suggestions: closestAnchors(link.Fragment, anchors[targetPath]),
 			})
 		}
 	}
 
 	return unresolved, dead, nil
+}
+
+// closestAnchors returns the anchors nearest to a fragment that names none,
+// such as a heading id with a typo or one renamed by a word. Short ids allow
+// fewer edits, so "#a" is never "fixed" into "#b".
+func closestAnchors(fragment string, anchors map[string]struct{}) []string {
+	ids := make([]string, 0, len(anchors))
+	for id := range anchors {
+		ids = append(ids, id)
+	}
+	return config.ClosestStrings(fragment, ids, min(3, max(1, utf8.RuneCountInString(fragment)/3)), 3)
 }
 
 // markdownLinkRef is one link that points inside the book.

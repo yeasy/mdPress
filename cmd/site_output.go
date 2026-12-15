@@ -4,10 +4,10 @@ package cmd
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -17,6 +17,7 @@ import (
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/theme"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // sitePageFilenames derives HTML page filenames from the original markdown
@@ -31,18 +32,25 @@ import (
 // (ch_NNN.html) is used instead.
 func sitePageFilenames(chapterFiles []string) []string {
 	files := make([]string, len(chapterFiles))
-	seen := make(map[string]bool)
+	// The home page repeats the first chapter. Keep all other chapters
+	// clear of it, the error page and the preview's standalone download,
+	// including when the site is copied onto a case-insensitive disk.
+	seen := map[string]bool{"index.html": true, "404.html": true, "standalone.html": true}
 
 	for i, src := range chapterFiles {
 		name := mdFileToHTMLName(src)
-		if name == "" || seen[name] {
+		if i == 0 && strings.EqualFold(name, "index.html") {
+			files[i] = "index.html"
+			continue
+		}
+		if name == "" || seen[strings.ToLower(name)] {
 			// Fallback to sequential naming on collision or empty source.
 			name = fmt.Sprintf("ch_%03d.html", i)
 			for suffix := 2; seen[name]; suffix++ {
 				name = fmt.Sprintf("ch_%03d_%d.html", i, suffix)
 			}
 		}
-		seen[name] = true
+		seen[strings.ToLower(name)] = true
 		files[i] = name
 	}
 	return files
@@ -108,8 +116,10 @@ func rewriteChapterLinksForSite(chapters []renderer.ChapterHTML, chapterFiles []
 }
 
 type siteOutputMode struct {
-	readingPreview bool
-	readingFile    bool
+	sharedOutputDir bool
+	live            bool
+	readingPreview  bool
+	readingFile     bool
 }
 
 // generateBookSite writes the multi-page site for a book's chapters into
@@ -150,13 +160,36 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		Copyright:        cfg.Book.Copyright,
 		FooterHTML:       cfg.Output.FooterHTML,
 		ShowThemeBadge:   cfg.Output.ShowThemeBadge,
+		HeadHTML:         cfg.Output.HeadHTML,
+		SidebarHTML:      cfg.Output.SidebarHTML,
+		MenuHTML:         cfg.Output.MenuHTML,
+		Cover:            cfg.Book.Cover.Image,
 	})
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()
+	siteGen.ImageRoot = imageRoot(cfg)
+	siteGen.SharedOutputDir = mode.sharedOutputDir
 	siteGen.ReadingPreview = mode.readingPreview
 	siteGen.ReadingFile = mode.readingFile
+	// A live preview compares the whole menu to keep the page across edits.
+	siteGen.FullSidebar = mode.live
 	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport()
+	if mode.live {
+		// While writing, a link to a file the site cannot publish must not
+		// take the preview down. The page marks the link, and a build or
+		// the publish check still refuses it.
+		siteGen.AttachmentIssue = func(source string, err error) {
+			slog.Warn("A linked file is left out of the preview", slog.String("chapter", source), slog.String("reason", err.Error()))
+		}
+	}
+	if (mode.live || siteGen.ReadingPreview) && !utils.CacheDisabled() {
+		siteGen.MathCache = &previewMathCache{}
+	}
 	if mode.readingPreview {
+		siteGen.NativeSidebar = os.Getenv("MDPRESS_NATIVE_SIDEBAR") == "1"
+		if siteGen.NativeSidebar && !utils.CacheDisabled() {
+			siteGen.PreviousPreview = os.Getenv("MDPRESS_PREVIOUS_PREVIEW")
+		}
 		siteGen.ReaderUILanguage = os.Getenv("MDPRESS_READER_UI_LANGUAGE")
 	}
 	// The screen type profile comes after the theme block (whose print-point
@@ -190,16 +223,18 @@ func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterH
 	byFile := make(map[string]siteChapterData, len(chapters))
 	toSiteChapter := func(data siteChapterData, def config.ChapterDef, children []output.SiteChapter) output.SiteChapter {
 		return output.SiteChapter{
-			Title:      data.html.Title,
-			ID:         data.html.ID,
-			Filename:   data.filename,
-			SourcePath: def.File,
-			Content:    data.html.Content,
-			Markdown:   data.markdown,
-			Section:    def.Section,
-			Depth:      data.html.Depth,
-			Headings:   rendererHeadingsToSiteHeadings(data.html.Headings),
-			Children:   children,
+			Title:       data.html.Title,
+			Number:      data.html.Number,
+			TitleAnchor: data.html.TitleAnchor,
+			ID:          data.html.ID,
+			Filename:    data.filename,
+			SourcePath:  def.File,
+			Content:     data.html.Content,
+			Markdown:    data.markdown,
+			Section:     def.Section,
+			Depth:       data.html.Depth,
+			Headings:    rendererHeadingsToSiteHeadings(data.html.Headings),
+			Children:    children,
 		}
 	}
 	for i, ch := range chapters {
@@ -271,12 +306,6 @@ func buildSiteChapterTree(defs []config.ChapterDef, chapters []renderer.ChapterH
 // opaque "ch_007.html".
 const siteGlossaryPageName = "glossary.html"
 
-// glossarySelfLinkPattern matches the same-document links Glossary.ProcessHTML
-// injects into every chapter. They are correct for the PDF and the single-file
-// HTML, where the glossary shares the document, but on a site each chapter is
-// its own page.
-var glossarySelfLinkPattern = regexp.MustCompile(`href="#glossary-`)
-
 // resolveSiteGlossaryPage gives the synthesized glossary a readable page name
 // and re-points the glossary term links at it. Left alone, every linked term
 // on a published site was a link to nowhere: the anchor it names lives on the
@@ -307,8 +336,8 @@ func resolveSiteGlossaryPage(chapters []renderer.ChapterHTML, chapterFiles, page
 		if i == glossaryIdx || i >= len(pages) {
 			continue
 		}
-		href := `href="` + relativeSitePage(pages[i], pages[glossaryIdx]) + `#glossary-`
-		rewritten[i].Content = glossarySelfLinkPattern.ReplaceAllLiteralString(rewritten[i].Content, href)
+		page := relativeSitePage(pages[i], pages[glossaryIdx])
+		rewritten[i].Content = linkrewrite.RewriteGlossaryLinks(chapters[i].Content, page, chapters[i].TitleAnchor)
 	}
 	return rewritten, pages
 }

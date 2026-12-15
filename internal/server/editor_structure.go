@@ -78,9 +78,23 @@ func removeEditorParagraph(src []byte, bom, start, end int) (editorPatch, error)
 	const whitespace = " \t\r\n"
 	tail := src[end:]
 	if next := bytes.TrimLeft(tail, whitespace); len(next) > 0 {
+		separator := tail[:len(tail)-len(next)]
+		// A block on the line after its neighbor, as a list item is, goes
+		// with that line break when a blank line follows it, so the blank
+		// line still parts the blocks around it.
+		if bytes.Count(separator, []byte("\n")) >= 2 && start > bom && src[start-1] == '\n' {
+			lineBreak := 1
+			if start-2 >= bom && src[start-2] == '\r' {
+				lineBreak = 2
+			}
+			previous := src[bom : start-lineBreak]
+			if line := previous[bytes.LastIndexByte(previous, '\n')+1:]; len(bytes.TrimSpace(line)) > 0 {
+				return editorPatch{start: start - lineBreak, end: end}, nil
+			}
+		}
 		// Drop the separator to the next paragraph, including complete blank
 		// lines only. Retain the indentation of the next source line.
-		lastBreak := bytes.LastIndexAny(tail[:len(tail)-len(next)], "\r\n")
+		lastBreak := bytes.LastIndexAny(separator, "\r\n")
 		if lastBreak < 0 {
 			return editorPatch{}, errEditorBlock
 		}

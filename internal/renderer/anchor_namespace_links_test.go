@@ -147,3 +147,76 @@ func TestRewrite_PercentEncodedFragment(t *testing.T) {
 		t.Errorf("cross-chapter CJK link = %s", link)
 	}
 }
+
+// Anchor handling must leave malformed, unrelated and escaped markup alone,
+// even with a forward local reference before the renamed id.
+func TestRewriteMixedMarkup(t *testing.T) {
+	ns := newAnchorNamespacer()
+	ns.Reserve("old")
+	tail := `</p>&lt;h1 id="old"&gt;<!-- id="old" --><b data-id="old">x</b><span id="old"`
+	input := `<a HREF='#old'>ref</a><H3 ID="old">Heading</H3><svg:use xlink:href="#old"/>` + tail
+	want := `<a HREF='#ch--old'>ref</a><H3 ID="ch--old">Heading</H3><svg:use xlink:href="#ch--old"/>` + tail
+	if got, _ := ns.Rewrite("ch", input); got != want || len(ns.anchors) != 1 || ns.anchors[0].level != 3 {
+		t.Fatalf("unexpected rewrite %s, anchors %+v", got, ns.anchors)
+	}
+}
+
+func TestStandaloneControlsKeepTheirIDs(t *testing.T) {
+	r, err := NewStandaloneHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapters := singlePageChapters(t, []string{"a.md", "b.md"}, []ChapterHTML{
+		{Title: "First", ID: "first", Content: `<a href="b.md">Read</a><a href="b.md#search-input">Find</a>`},
+		{Title: "Main Content", ID: "main-content", TitleAnchor: "main-content",
+			Content: `<a href="#main-content">Top</a><h2 id="search-input">Search Input</h2><a href="#search-input">Here</a>`},
+	})
+	doc, err := r.Render(&RenderParts{ChaptersHTML: chapters})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"main-content", "search-input"} {
+		if got := strings.Count(doc, ` id="`+id+`"`); got != 1 {
+			t.Errorf("reader control %s appears %d times", id, got)
+		}
+	}
+	for _, want := range []string{
+		`<article class="chapter" id="chapter--main-content"`, `href="#chapter--main-content">Read`,
+		`href="#chapter--main-content">Top`, `href="#chapter--main-content" class="nav-next"`,
+		`id="main-content--search-input"`, `href="#main-content--search-input">Find`, `href="#main-content--search-input">Here`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+func TestRewriteQuotedAnchorIDs(t *testing.T) {
+	ns := newAnchorNamespacer()
+	ns.Rewrite("a", `<a id='reused'></a>`)
+	got, _ := ns.Rewrite("b", `<a id='reused'></a><a href="#reused">local</a><a id="a&amp;b"></a><a href="#a%26b">special</a>`)
+	for _, want := range []string{`id='b--reused'`, `href="#b--reused"`, `href="#a&amp;b"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+	link := ns.ResolveLinks(`<a href="#a%26b" data-mdpress-target="b#a%26b">cross</a>`)
+	if link != `<a href="#a&amp;b">cross</a>` {
+		t.Errorf("cross-chapter link escaped twice: %s", link)
+	}
+}
+
+func BenchmarkDocumentAnchors(b *testing.B) {
+	body := strings.Repeat(`<p><strong>正文</strong> <a href="#notes">See notes</a>.</p><svg><path fill="url(#g)"/></svg>`, 128) +
+		`<h2 id="notes">Notes</h2><a href="#notes" data-mdpress-target="ch#notes">x</a><svg><linearGradient id="g"></linearGradient></svg>`
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		ns := newAnchorNamespacer()
+		ns.Reserve("notes")
+		rendered, _ := ns.Rewrite("ch", body)
+		if !strings.Contains(ns.ResolveLinks(rendered), `href="#ch--notes">x`) {
+			b.Fatal("lost cross-chapter link")
+		}
+	}
+}

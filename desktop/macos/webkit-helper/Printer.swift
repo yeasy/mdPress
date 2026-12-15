@@ -93,10 +93,9 @@ struct BookPrinter {
             places = [:]
         }
         let offset = coverPages?.pageCount ?? 0
-        let document = try await compose(cover: coverPages, body: body, title: view.title ?? "",
-                                          margins: margins, firstMargins: firstMargins)
-        let links = addLinks(to: document, plan: plan, places: places, offset: offset)
-        guard document.write(to: job.output) else { throw HelperError("PDFKit could not write \(job.output.path).") }
+        let links = pageLinks(in: body, plan: plan, places: places)
+        try await compose(cover: coverPages, body: body, links: links, title: view.title ?? "",
+                          margins: margins, firstMargins: firstMargins)
 
         var pages: [String: Int] = [:]
         for case let anchor as [Any] in plan["anchors"] as? [Any] ?? [] {
@@ -105,7 +104,8 @@ struct BookPrinter {
             pages[id] = place.page + offset + 1
         }
         let report: [String: Any] = [
-            "pages": pages, "pageCount": document.pageCount, "links": links, "warnings": warnings,
+            "pages": pages, "pageCount": offset + body.pageCount, "warnings": warnings,
+            "links": links.reduce(0) { $0 + $1.internalLinks.count + $1.urls.count },
             "markers": places.count, "marked": (plan["anchors"] as? [Any])?.count ?? 0,
             "outline": job.outline ? outline(plan: plan, places: places, offset: offset) : [],
         ]
@@ -203,8 +203,8 @@ struct BookPrinter {
 
     /// The finished pages: the cover, then the book, each under its running
     /// head and folio.
-    private func compose(cover: PDFDocument?, body: PDFDocument, title: String,
-                         margins: Insets, firstMargins: Insets) async throws -> PDFDocument {
+    private func compose(cover: PDFDocument?, body: PDFDocument, links: [PageLinks], title: String,
+                         margins: Insets, firstMargins: Insets) async throws {
         var pages: [PDFPage] = []
         for document in [cover, body].compactMap({ $0 }) {
             pages += (0..<document.pageCount).compactMap { document.page(at: $0) }
@@ -213,9 +213,6 @@ struct BookPrinter {
         if job.headerFooter && !(job.header.isEmpty && job.footer.isEmpty) {
             bands = try await RunningHeads(paper: job.paper, header: job.header, footer: job.footer, title: title,
                                            count: pages.count, skipFirst: job.skipFirstHeaderFooter).render()
-        }
-        if cover == nil && bands == nil {
-            return body
         }
         let data = NSMutableData()
         var box = CGRect(origin: .zero, size: job.paper)
@@ -239,26 +236,45 @@ struct BookPrinter {
                 context.drawPDFPage(ref)
                 context.restoreGState()
             }
+            let bodyIndex = index - (cover?.pageCount ?? 0)
+            if links.indices.contains(bodyIndex) {
+                links[bodyIndex].draw(in: context)
+            }
             context.endPage()
         }
         context.closePDF()
-        guard let document = PDFDocument(data: data as Data) else { throw HelperError("PDFKit could not read the composed PDF.") }
-        return document
+        try (data as Data).write(to: job.output)
     }
 
-    private func destination(_ mark: Int, in document: PDFDocument, places: [Int: (page: Int, point: CGPoint)], offset: Int) -> PDFDestination? {
-        guard let place = places[mark], let page = document.page(at: place.page + offset) else { return nil }
-        return PDFDestination(page: page, at: CGPoint(x: place.point.x, y: place.point.y + 4))
+    // Emit links in the same pass as the page artwork. A PDFKit rewrite
+    // can serialize a destination as a name instead of a page reference.
+    private struct PageLinks {
+        var destinations: [Int: CGPoint] = [:]
+        var internalLinks: [(CGRect, Int)] = []
+        var urls: [(CGRect, URL)] = []
+
+        func draw(in context: CGContext) {
+            for (mark, point) in destinations {
+                context.addDestination(String(mark) as CFString, at: point)
+            }
+            for (area, mark) in internalLinks {
+                context.setDestination(String(mark) as CFString, for: area)
+            }
+            for (area, url) in urls {
+                context.setURL(url as CFURL, for: area)
+            }
+        }
     }
 
-    private func addLinks(to document: PDFDocument, plan: [String: Any], places: [Int: (page: Int, point: CGPoint)], offset: Int) -> Int {
+    private func pageLinks(in body: PDFDocument, plan: [String: Any], places: [Int: (page: Int, point: CGPoint)]) -> [PageLinks] {
+        var result = Array(repeating: PageLinks(), count: body.pageCount)
         // The scale from the page's CSS pixels to points, from two markers a
         // known distance apart.
         guard let calibration = plan["calibration"] as? [NSNumber], calibration.count == 4,
               let left = places[calibration[0].intValue], let right = places[calibration[1].intValue],
-              left.page == right.page, calibration[3].doubleValue != calibration[2].doubleValue else { return 0 }
+              left.page == right.page, calibration[3].doubleValue != calibration[2].doubleValue else { return result }
         let scale = (right.point.x - left.point.x) / CGFloat(calibration[3].doubleValue - calibration[2].doubleValue)
-        guard scale > 0.1, scale < 4 else { return 0 }
+        guard scale > 0.1, scale < 4 else { return result }
 
         var marksByID: [String: Int] = [:]
         for case let anchor as [Any] in plan["anchors"] as? [Any] ?? [] {
@@ -266,20 +282,15 @@ struct BookPrinter {
                 marksByID[id] = mark
             }
         }
-        var count = 0
         for case let link as [Any] in plan["links"] as? [Any] ?? [] {
             guard link.count == 6, let mark = link[0] as? Int, let kind = link[1] as? String, let target = link[2] as? String,
                   let markX = (link[3] as? NSNumber)?.doubleValue, let markY = (link[4] as? NSNumber)?.doubleValue,
                   let rects = link[5] as? [[NSNumber]], let place = places[mark],
-                  let page = document.page(at: place.page + offset) else { continue }
-            var action: (PDFAnnotation) -> Void
+                  let page = body.page(at: place.page) else { continue }
+            let targetMark = marksByID[target]
             if kind == "internal" {
-                guard let targetMark = marksByID[target],
-                      let destination = destination(targetMark, in: document, places: places, offset: offset) else { continue }
-                action = { $0.destination = destination }
-            } else {
-                guard let url = URL(string: target) else { continue }
-                action = { $0.url = url }
+                guard let targetMark, let dest = places[targetMark], result.indices.contains(dest.page) else { continue }
+                result[dest.page].destinations[targetMark] = CGPoint(x: dest.point.x, y: dest.point.y + 4)
             }
             let pageBounds = page.bounds(for: .mediaBox)
             for rect in rects where rect.count == 4 {
@@ -289,16 +300,14 @@ struct BookPrinter {
                                   width: CGFloat(rect[2].doubleValue) * scale, height: CGFloat(rect[3].doubleValue) * scale)
                     .intersection(pageBounds)
                 guard !area.isNull, area.width > 0.5, area.height > 0.5 else { continue }
-                let annotation = PDFAnnotation(bounds: area, forType: .link, withProperties: nil)
-                let border = PDFBorder()
-                border.lineWidth = 0
-                annotation.border = border
-                action(annotation)
-                page.addAnnotation(annotation)
-                count += 1
+                if kind == "internal", let targetMark {
+                    result[place.page].internalLinks.append((area, targetMark))
+                } else if let url = URL(string: target) {
+                    result[place.page].urls.append((area, url))
+                }
             }
         }
-        return count
+        return result
     }
 
     /// The headings, for the engine to write the PDF's bookmarks from:
@@ -392,6 +401,8 @@ struct BookPrinter {
               }
             }
           }
+          // WebKit resolves vh against the offscreen window, not the paper.
+          for (const box of [document.documentElement, document.body, sheet]) set(box, 'height', '100%');
           set(sheet, 'page-break-after', 'auto');
           set(sheet, 'break-after', 'auto');
         },
@@ -544,16 +555,18 @@ struct RunningHeads {
         window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         let navigation = PageLoad()
         view.navigationDelegate = navigation
+        // Reserve the footer inset outside each sheet. A full-height box
+        // can round past the page boundary and add a blank page on A5.
         let width = paper.width / 0.75, height = paper.height / 0.75
         let html = """
         <!doctype html><html><head><meta charset="utf-8"><style>
         html { zoom: \(BookPrinter.zoom); }
         body { margin: 0; }
-        .mdpress-sheet { position: relative; overflow: hidden; width: \(width)px; height: \(height - 1)px; page-break-after: always; break-after: page; }
+        .mdpress-sheet { position: relative; overflow: hidden; width: \(width)px; height: calc(\(height)px - 0.4cm); page-break-after: always; break-after: page; }
         .mdpress-sheet:last-child { page-break-after: auto; break-after: auto; }
         .mdpress-band { position: absolute; left: 0; right: 0; display: flex; box-sizing: border-box; }
         .mdpress-head { top: 0; padding-top: 0.4cm; align-items: flex-start; }
-        .mdpress-foot { bottom: 0; padding-bottom: 0.4cm; align-items: flex-end; }
+        .mdpress-foot { bottom: 0; align-items: flex-end; }
         </style></head><body></body></html>
         """
         guard await navigation.load(view, html: html) else { throw HelperError("WebKit could not open the running heads.") }

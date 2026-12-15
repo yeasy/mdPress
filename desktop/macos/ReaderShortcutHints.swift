@@ -3,11 +3,11 @@ import Carbon.HIToolbox
 import SwiftUI
 
 enum ReaderShortcut: String, CaseIterable, Identifiable {
-    case open, newTab, quickOpen, find, print, save, markdownMode
+    case open, newTab, quickOpen, find, print, save, markdownMode, previousChapter, nextChapter
 
     var id: Self { self }
 
-    private var character: Character {
+    private var character: Character? {
         switch self {
         case .open, .quickOpen: "o"
         case .newTab: "t"
@@ -15,13 +15,36 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
         case .print: "p"
         case .save: "s"
         case .markdownMode: "e"
+        case .previousChapter, .nextChapter: nil
         }
     }
 
-    var key: KeyEquivalent { KeyEquivalent(character) }
+    var key: KeyEquivalent {
+        switch self {
+        case .previousChapter: .leftArrow
+        case .nextChapter: .rightArrow
+        default: KeyEquivalent(character ?? " ")
+        }
+    }
+
     /// Quick Open is ⇧⌘O, as Open Quickly is in Xcode, so ⌘P stays Print.
-    var modifiers: SwiftUI.EventModifiers { self == .quickOpen ? [.command, .shift] : .command }
-    var keycap: String { (self == .quickOpen ? "⇧⌘" : "⌘") + String(character).uppercased() }
+    /// A bare arrow key moves the caret in a book that can be edited where it
+    /// is read, so turning the page takes ⌥⌘.
+    var modifiers: SwiftUI.EventModifiers {
+        switch self {
+        case .quickOpen: [.command, .shift]
+        case .previousChapter, .nextChapter: [.command, .option]
+        default: .command
+        }
+    }
+
+    var keycap: String {
+        switch self {
+        case .previousChapter: "⌥⌘←"
+        case .nextChapter: "⌥⌘→"
+        default: (self == .quickOpen ? "⇧⌘" : "⌘") + String(character ?? " ").uppercased()
+        }
+    }
 
     var title: String {
         switch self {
@@ -32,6 +55,8 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
         case .print: words("Print", "打印")
         case .save: words("Save", "保存")
         case .markdownMode: words("Switch Markdown Mode", "切换 Markdown 模式")
+        case .previousChapter: words("Previous Chapter", "上一章")
+        case .nextChapter: words("Next Chapter", "下一章")
         }
     }
 

@@ -636,3 +636,13 @@ func TestChapterLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderHTMLAvoidsRepeatedContentsHeading(t *testing.T) {
+	for lang, label := range map[string]string{"zh-Hans": "目录", "en": "Contents"} {
+		entries := []TOCEntry{{Section: label, Title: "Preface", ID: "intro"}, {Section: "Part I", Title: "Chapter", ID: "one"}}
+		out := NewGeneratorForLanguage(lang).RenderHTML(entries)
+		if strings.Count(out, label) != 1 || !strings.Contains(out, "Preface") || !strings.Contains(out, "Part I") || entries[0].Section != label {
+			t.Errorf("keep the preface and real sections, with only one %s heading: %s", label, out)
+		}
+	}
+}

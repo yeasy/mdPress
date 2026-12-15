@@ -95,6 +95,41 @@ func TestBrowserRendersDiagramTypes(t *testing.T) {
 	}
 }
 
+// TestBrowserDrawsBoldLabels: labels are SVG text, where <b> showed up as a
+// tag in the picture.
+func TestBrowserDrawsBoldLabels(t *testing.T) {
+	b := requireChrome(t)
+	resetCaches(t)
+	r := New(Options{Browser: b})
+	defer r.Close()
+	boldText := regexp.MustCompile(`<tspan[^>]* font-weight="bold"[^>]*>([^<]*)</tspan>`)
+	for name, tc := range map[string]struct{ source, bold, text string }{
+		"flowchart": {"flowchart LR\n  A[\"<b>工具层</b><br/>注册\"] --> B[\"前<b>说明</b>后 <strong>two words</strong> end\"]", "工具层|说明|two| words", "工具层注册前说明后 two words end"},
+		"sequence":  {"sequenceDiagram\n  A->>B: <b>消息</b> x", "", "消息 x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svg, err := r.RenderSVG(context.Background(), tc.source, "mermaid-bold-"+name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var bold []string
+			for _, m := range boldText.FindAllStringSubmatch(svg, -1) {
+				bold = append(bold, m[1])
+			}
+			if got := strings.Join(bold, "|"); got != tc.bold {
+				t.Errorf("bold text = %q, want %q", got, tc.bold)
+			}
+			text := regexp.MustCompile(`<[^>]*>`).ReplaceAllString(strings.Join(textPattern.FindAllString(svg, -1), ""), "")
+			if !strings.Contains(text, tc.text) {
+				t.Errorf("label text = %q, want %q", text, tc.text)
+			}
+			if strings.Contains(svg, "&lt;") || strings.ContainsAny(svg, "\u2063\u2064") {
+				t.Error("the diagram still holds a tag or a marker")
+			}
+		})
+	}
+}
+
 func TestBrowserRenderIsDeterministic(t *testing.T) {
 	b := requireChrome(t)
 	source := "gitGraph\n  commit\n  branch develop\n  commit\n  checkout main\n  merge develop"

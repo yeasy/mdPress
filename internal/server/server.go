@@ -129,6 +129,10 @@ type Server struct {
 	PublishCheck func(context.Context) ([]PublishIssue, error)
 	// PublishedPage returns the generated URL from the last successful build.
 	PublishedPage func(string) string
+	// ApplyPublishFix makes the edit of a fix PublishCheck proposed, given
+	// its ID and any value the author entered. An editable preview offers
+	// fixes only when it is set.
+	ApplyPublishFix func(ctx context.Context, id, value string) error
 	// The CLI binds these to the active source of the local editable book.
 	ReadOutline       func(context.Context) (*config.EditableOutline, error)
 	AddOutlineChapter func(context.Context, config.AddOutlineChapterRequest) error
@@ -161,6 +165,10 @@ type Server struct {
 	// buildMu around the whole build ensures BuildFunc (and its output-dir
 	// RemoveAll/Rename swap) never runs concurrently with itself.
 	buildMu sync.Mutex
+
+	// outputMu protects the gap between parking the old output directory
+	// and installing its replacement. Readers only hold it for file lookups.
+	outputMu sync.RWMutex
 
 	// lastBuildErr remembers the most recent failed rebuild so a browser that
 	// connects (or refreshes) after the failure still learns about it. Without
@@ -301,13 +309,16 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 	// Static file server with injected live reload support. Wrap the injection
 	// handler itself with securityHeaders so directly written HTML pages (which
 	// bypass the inner fileServer) also carry the security headers.
-	fileServer := http.FileServer(http.Dir(s.OutputDir))
+	fileServer := http.FileServer(previewFiles{s})
 	mux.Handle("/", securityHeaders(s.injectLiveReload(fileServer)))
 
 	// WebSocket endpoint for reload notifications.
 	mux.HandleFunc("/__mdpress_ws", s.handleWebSocket)
 
 	if s.Editor != nil {
+		// A successful editor PUT has already replaced the file atomically.
+		// Only external writers need the quiet period for partial writes.
+		s.Editor.onSave = func(path string) { s.scheduleRebuild(ctx, path, ".md", 0) }
 		s.Editor.register(mux)
 	}
 	if s.ReaderAI != nil {
@@ -373,6 +384,9 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	err := server.Serve(ln)
 	if err != nil && errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
+		// Do not let a rebuild swap output after the caller begins cleanup.
+		s.buildMu.Lock()
+		defer s.buildMu.Unlock()
 		// The reader pressed Ctrl+C; the banner promised that would stop the
 		// server, so say it happened rather than dying mid-sentence.
 		fmt.Printf("\n  ✓ Server stopped\n")
@@ -559,6 +573,21 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// SwapOutput publishes a staged preview without exposing the gap between renames.
+func (s *Server) SwapOutput(swap func() error) error {
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	return swap()
+}
+
+type previewFiles struct{ *Server }
+
+func (p previewFiles) Open(name string) (http.File, error) {
+	p.outputMu.RLock()
+	defer p.outputMu.RUnlock()
+	return http.Dir(p.OutputDir).Open(name)
+}
+
 // injectLiveReload injects live-reload JavaScript into HTML responses.
 func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 	reloadScript := s.liveReloadScript()
@@ -604,6 +633,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 		// both stay in the same namespace.  When the file does not exist,
 		// EvalSymlinks fails and the output dir may resolve differently (e.g.
 		// /tmp → /private/tmp on macOS), causing a false path-traversal block.
+		s.outputMu.RLock()
 		fileSymlinksResolved := false
 		if resolved, err := filepath.EvalSymlinks(absFilePath); err == nil {
 			absFilePath = resolved
@@ -624,6 +654,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			strings.HasPrefix(caseInsensitiveCheck, caseInsensitiveOutputDir+string(filepath.Separator))
 
 		if !isWithinOutputDir {
+			s.outputMu.RUnlock()
 			s.logger.Warn("Blocked path traversal attempt", slog.String("path", r.URL.Path))
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
@@ -631,6 +662,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 
 		// Use os.Open + Fstat + LimitReader to avoid TOCTOU between stat and read.
 		f, openErr := os.Open(absFilePath)
+		s.outputMu.RUnlock()
 		if openErr != nil {
 			if errors.Is(openErr, fs.ErrNotExist) && r.URL.Path != "/" && isPageRequest(r.URL.Path) {
 				s.serveNotFound(w, r, reloadScript)
@@ -717,6 +749,8 @@ func (s *Server) outputPathExists(urlPath string) bool {
 	if s.OutputDir == "" {
 		return false
 	}
+	s.outputMu.RLock()
+	defer s.outputMu.RUnlock()
 	_, err := os.Stat(filepath.Join(s.OutputDir, filepath.Clean("/"+urlPath)))
 	return err == nil
 }
@@ -728,7 +762,9 @@ func (s *Server) outputPathExists(urlPath string) bool {
 // directory has no 404.html (for example a partially built site).
 func (s *Server) serveNotFound(w http.ResponseWriter, r *http.Request, reloadScript string) {
 	s.logger.Debug("Page not found", slog.String("path", r.URL.Path))
+	s.outputMu.RLock()
 	body, err := os.ReadFile(filepath.Join(s.OutputDir, "404.html"))
+	s.outputMu.RUnlock()
 	if err != nil {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -812,6 +848,7 @@ func (s *Server) networkURLs() []string {
 func (s *Server) stopDebounceTimer() {
 	if s.debounceTimer != nil {
 		s.debounceTimer.Stop()
+		s.debounceTimer = nil
 	}
 }
 
@@ -821,8 +858,12 @@ func (s *Server) stopDebounceTimer() {
 // "" for a directory). Only when every change in the window is a stylesheet is
 // a CSS-only update sent; any other change makes it a full page reload.
 func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) {
+	s.scheduleRebuild(ctx, triggerFile, ext, debounceInterval)
+}
+
+func (s *Server) scheduleRebuild(ctx context.Context, triggerFile, ext string, delay time.Duration) {
 	s.debounceMu.Lock()
-	s.stopDebounceTimer()
+	defer s.debounceMu.Unlock()
 
 	// A non-CSS change escalates the window to a full reload, and nothing
 	// later in the window de-escalates it. An explicit flag is needed because
@@ -832,25 +873,29 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 		s.pendingFullReload = true
 	}
 
-	s.debounceTimer = time.AfterFunc(debounceInterval, func() {
-		if ctx.Err() != nil {
-			return
-		}
+	// An editor save can join a pending batch but must not interrupt
+	// an external writer's quiet period.
+	if delay == 0 && s.debounceTimer != nil {
+		return
+	}
+	s.stopDebounceTimer()
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		s.buildMu.Lock()
+		defer s.buildMu.Unlock()
 		// Snapshot and reset the batched extension at fire time under the
 		// debounce mutex, so escalations that arrived during the window are
 		// honored and the next cycle starts clean even on build failure.
 		s.debounceMu.Lock()
+		// Stop cannot revoke a callback already waiting for a slow build.
+		if s.debounceTimer != timer || ctx.Err() != nil {
+			s.debounceMu.Unlock()
+			return
+		}
+		s.debounceTimer = nil
 		fullReload := s.pendingFullReload
 		s.pendingFullReload = false
 		s.debounceMu.Unlock()
-
-		// Serialize the actual build so a callback scheduled while a slow
-		// build is still running cannot race on the output-dir swap.
-		s.buildMu.Lock()
-		defer s.buildMu.Unlock()
-		if ctx.Err() != nil {
-			return
-		}
 
 		s.logger.Info("File change detected, rebuilding...", slog.String("trigger", filepath.Base(triggerFile)))
 		s.notifyBuildStart()
@@ -880,7 +925,7 @@ func (s *Server) debouncedRebuild(ctx context.Context, triggerFile, ext string) 
 			s.notifyCSSUpdate()
 		}
 	})
-	s.debounceMu.Unlock()
+	s.debounceTimer = timer
 }
 
 // isIgnoredDirName reports whether a single directory name should be excluded
@@ -1070,7 +1115,7 @@ func (s *Server) watchFilesWithFsnotify(ctx context.Context) {
 			// directories inside the watched root; reacting to those (e.g. by
 			// watching or rebuilding) would make every rebuild re-trigger the
 			// watcher in an infinite loop.
-			if s.isIgnoredPath(event.Name) {
+			if s.isIgnoredPath(event.Name) || s.Editor.savedRevision(event.Name) {
 				continue
 			}
 			// Handle newly created directories BEFORE the extension filter:
@@ -1190,6 +1235,9 @@ func (s *Server) checkForChanges(modTimes map[string]time.Time) (bool, string) {
 	// A stylesheet update only refreshes CSS in the browser. Prefer a full
 	// reload when the same poll also sees a chapter or an attachment change.
 	recordChange := func(path string) {
+		if s.Editor.savedRevision(path) {
+			return
+		}
 		if changedFile == "" || strings.EqualFold(filepath.Ext(changedFile), ".css") {
 			changedFile = path
 		}

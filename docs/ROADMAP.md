@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-06
+> Updated: 2026-12-15
 > Maintainer: mdPress product team
 
 ---
@@ -79,6 +79,14 @@ v0.17.15 ███████████████████████�
 v0.17.16 █████████████████████████████████████████ released (2026-12-07)
 v0.17.17 █████████████████████████████████████████ released (2026-12-07)
 v0.18.0  █████████████████████████████████████████ released (2026-12-10)
+v0.19.0  █████████████████████████████████████████ released (2026-12-11)
+v0.20.0  █████████████████████████████████████████ released (2026-12-13)
+v0.20.1  █████████████████████████████████████████ released (2026-12-13)
+v0.21.0  █████████████████████████████████████████ released (2026-12-15)
+v0.22.0  █████████████████████████████████████████ released (2026-12-15)
+v0.23.0  █████████████████████████████████████████ released (2026-12-15)
+v0.23.1  █████████████████████████████████████████ released (2026-12-15)
+v0.24.0  █████████████████████████████████████████ released (2026-12-15)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1424,6 +1432,38 @@ Type over selected text in the Mac reader to replace it in place, with input met
 ## v0.18.0 — Folder knowledge and Mac editing
 
 Search original sources locally and explore focused knowledge graphs. The Mac editor adds Vim and multi-match editing, and the Mac app can render Mermaid and export PDFs without Chrome.
+
+## v0.19.0 — Editing in the browser and faster previews
+
+Edit passages and links in the local browser preview or switch to the full chapter source. Keep typing as changes save. Open the chapter outline on narrow screens and spend less time waiting for Mac previews and repeat PDF exports.
+
+## v0.20.0 — Automatic heading numbers
+
+Chapters and sections are numbered automatically in every output, with numbers written by hand kept as they are. The browser preview gains Cut, and editing in the Mac app responds on the first tap.
+
+## v0.20.1 — Editing without stalls
+
+Joining paragraphs and moving between them in the browser preview no longer waits for the book to rebuild. Return starts a new paragraph while editing in place, a bare arrow key no longer turns the page where it can be edited, and every site page lists its keyboard shortcuts.
+
+## v0.21.0 — A calmer reading page
+
+The toolbar keeps the everyday tools in view and the rest under More. The end of a page leads with the next page, with the previous page and the page count on one row below it. Figure mentions link to their figures, search marks its words on the page, and the publish check fixes certain problems in one click.
+
+## v0.22.0 — One book, several languages
+
+A quiet switch in the toolbar opens the same page in the other language, at the section being read. A published book gains a language without changing its addresses, and the languages can share their images.
+
+## v0.23.0 — Books a website can host
+
+A website adds its own links, settings and scripts to a book without changing the book, and reads the title, cover, languages and pages from `site.json`. Long books are smaller, search answers while its index loads, and a chapter prints whole.
+
+## v0.23.1 — Long books print again
+
+A long book with many diagrams no longer runs Chrome out of memory on a Mac. Bold text in a diagram is drawn bold, and the Mac app prints in WebKit when Chrome fails.
+
+## v0.24.0 — PDF layout for long books
+
+PDFs can use the book’s own cover art. Running heads identify the book and chapter, sections flow together, and wide flowcharts can switch to a vertical layout for legibility.
 
 ## v1.0.0 - Stable Release
 

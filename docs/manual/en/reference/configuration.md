@@ -42,7 +42,9 @@ written to. Use it before assuming a setting did not take effect.
 | `date` | string | EPUB publication date (`dc:date`), ideally `YYYY` or `YYYY-MM-DD`. |
 | `subjects` | list of strings | EPUB subjects (`dc:subject`), e.g. `[Programming, Go]`. |
 
-When neither `cover.image` nor `cover.background` is set, the default cover follows the theme: deep navy for `technical`, deep warm brown for `elegant`, and light with dark ink for `minimal`.
+For Chromium PDF output, `book.cover.image`, `book.cover.background` and a cover supplied by a plugin take precedence over artwork in the manuscript. Set `output.cover: false` to omit the cover page.
+
+Otherwise, if the first chapter is `README.md` in the book root, mdPress moves the first qualifying image to the cover page. The image must be a local PNG or JPEG. Its alt text must contain the word `cover` or `封面`. Use the filename `cover` or `封面` before the extension, or include the full book title in the alt text. If no image qualifies, mdPress generates a [title page in the selected theme](../themes/builtin-themes.md).
 
 ## `chapters`
 
@@ -84,7 +86,7 @@ chapters:
 - `page_size`: `A4`, `A5`, `Letter`, `Legal`, or `B5`.
 - `font_family`, `font_size`, `code_theme`, and `line_height` control typography. Leaving `code_theme` empty inherits the theme's code style; code highlighting automatically gets a dark-mode counterpart (e.g. `github` → `github-dark`) in site/HTML output.
 - `margin` sets top, bottom, left, and right margins in millimeters.
-- `header` and `footer` each take `left`/`center`/`right` strings for the PDF page header/footer. Supported tokens: `{page}`, `{pages}`, `{title}`, `{author}` (the legacy `{{.PageNum}}`, `{{.TotalPages}}`, `{{.Book.Title}}`, `{{.Book.Author}}` forms are also accepted). Any other token is dropped with a warning. By default the footer is a centered page number and there is no header; the `output.header`/`output.footer` booleans switch them off/on.
+- `header` and `footer` override the default PDF layout. Body pages show the book title on the left and the chapter title on the right when space permits. The page number is centered in the footer. Each setting accepts `left`, `center` and `right` strings with [template tokens](template-variables.md) such as `{title}`, `{author}`, `{page}` and `{pages}`. See [Headers and Footers](../themes/headers-footers.md).
 - `custom_css` points to an extra CSS file.
 
 ## `output`
@@ -95,7 +97,9 @@ chapters:
 | `formats` | list[string] | Supported values: `pdf`, `html`, `site`, `epub`, `typst`. |
 | `toc` | bool | Include a table of contents. |
 | `toc_max_depth` | int | Maximum PDF contents depth, from `1` (top-level chapters) to `6`. |
-| `toc_chapter_numbers` | bool | Default `true`. Adds chapter labels such as `Chapter 1` to the PDF contents. Set to `false` to use chapter titles alone. |
+| `toc_chapter_numbers` | bool | Default `true`. Adds chapter labels such as `Chapter 1` to chapters that have no number, in titles, sidebars and contents. Set to `false` to use chapter titles alone. |
+| `section_numbers` | string | Section numbers: `auto` (default), `on` or `off`. See [Automatic numbering](#automatic-numbering). |
+| `section_number_depth` | int | Deepest level that takes a number, from `2` to `6`, counting the chapter as level 1. Default `3`, which numbers down to `1.1.1`. |
 | `cover` | bool | Include the cover page. |
 | `header` | bool | Enable the page header. |
 | `footer` | bool | Enable the page footer. |
@@ -111,9 +115,45 @@ chapters:
 | `edit_base` | string | Base URL for "Edit this page" links (e.g. `https://github.com/user/repo/edit/main/`). When set, each site chapter gets an edit link. |
 | `tagged_pdf` | bool | Generate an accessible tagged PDF (default `true`). Set `false` for noticeably smaller files at the cost of accessibility tagging. |
 | `footer_html` | string | Replaces the site's default "Built with mdPress" footer line. Unset keeps the default; an explicit empty string (`footer_html: ""`) removes the line entirely. The value is emitted as raw HTML, on the same trust footing as raw HTML in your Markdown. |
+| `head_html` | string | Added at the end of every site page's `<head>`, such as a stylesheet or a script for visit statistics. Raw HTML, like `footer_html`. Write addresses in full or from the server's root (`/style.css`), because pages sit at different depths. |
+| `sidebar_html` | string | Shown above the book's title in the site sidebar, such as a link back to your list of books. Raw HTML. |
+| `menu_html` | string | Added at the top of the toolbar's **More** (⋯) menu. A `<button>` or `<a>` looks like the menu's own entries. Raw HTML. |
 | `show_theme_badge` | bool | Render the theme name as a badge in the site sidebar (default `false`). |
 
 `style.margin` and the `output.margin_*` fields are separate. Use `style.margin` for general layout settings and `output.margin_*` for PDF or Typst overrides.
+
+### Automatic numbering
+
+Headings need no hand-written numbers. mdPress numbers chapters and sections in the output and leaves the Markdown as written.
+
+- **Chapter labels**: a top-level chapter without a number is shown as `Chapter 1`, `Chapter 2`. The title page, preface, appendices, afterword and change log take no number.
+- **Section numbers**: headings inside a chapter, and chapters nested under it, are shown as `1.1`, `1.1.1`, three levels deep by default.
+- **Where they appear**: body headings, sidebars, previous and next links, the PDF contents and bookmarks, the ePub contents, and cross-references. Typst output keeps its own numbering.
+
+Numbers you wrote yourself are recognized:
+
+- A chapter titled `Chapter 3`, `3.` or `第三章` stays as written, and later chapters count on from it.
+- With `section_numbers: auto`, a book whose sections are mostly numbered by hand (`1.2 Lifecycle`) takes no section numbers at all. Headings left bare on purpose, such as "Summary", stay bare.
+- With `section_numbers: on`, only sections without a number get one, counting on from the numbers you wrote.
+- A heading that opens with a step number, such as `1. Install` or `2) Run`, is not numbered again.
+
+A chapter's closing "Summary", "Chapter summary" or "Recap" takes no number and is not counted, whether it is a heading or a page of its own.
+
+A plain folder of Markdown files, without `book.yaml` or `SUMMARY.md`, is not numbered by default. Set `section_numbers: on` to number it.
+
+Exclude a single heading with `{.unnumbered}`. The headings below it are not numbered either:
+
+```markdown
+## Acknowledgments {.unnumbered}
+```
+
+To turn numbering off:
+
+```yaml
+output:
+  toc_chapter_numbers: false
+  section_numbers: off
+```
 
 ## `markdown`
 

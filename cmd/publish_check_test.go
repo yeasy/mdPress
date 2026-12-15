@@ -42,7 +42,7 @@ chapters:
 		message, severity, file string
 		line                    int
 	}{
-		{"Unknown config key", "warning", "book.yaml", 0},
+		{"Unknown config key", "warning", "book.yaml", 4},
 		{"Duplicate chapter entry", "warning", "./guides/guide.md", 0},
 		{"Image not found", "error", "intro.md", 3},
 		{"Empty chapter", "error", "empty.md", 0},

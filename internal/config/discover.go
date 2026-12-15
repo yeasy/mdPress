@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -332,6 +333,16 @@ func isSideFileName(name string) bool {
 
 func findMarkdownFiles(dir string) ([]string, error) {
 	var files []string
+	// With one language beside LANGS.md, the folders of the others are not its
+	// chapters.
+	others := map[string]bool{}
+	if langs, err := i18n.ParseLangsFile(filepath.Join(dir, "LANGS.md")); err == nil && i18n.HasRoot(langs) {
+		for _, lang := range langs {
+			if lang.Dir != i18n.RootDir {
+				others[filepath.Join(dir, filepath.FromSlash(lang.Dir))] = true
+			}
+		}
+	}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			slog.Warn("error during directory walk", slog.String("path", path), slog.Any("error", err))
@@ -344,7 +355,7 @@ func findMarkdownFiles(dir string) ([]string, error) {
 			if strings.HasPrefix(base, ".") || base == "node_modules" || base == "_book" || base == "vendor" {
 				return filepath.SkipDir
 			}
-			if path != dir && isWorkingNotesDirectory(path) {
+			if path != dir && (others[path] || isWorkingNotesDirectory(path)) {
 				return filepath.SkipDir
 			}
 			return nil

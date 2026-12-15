@@ -121,7 +121,9 @@ Token 不会被嵌入 clone URL。mdPress 始终 clone 普通的 `https://github
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `output.toc_max_depth` | `2` | PDF 目录的最大层级（1–6）。`1` 列出顶层章节，更深的层级还可包含子章节和正文标题。 |
-| `output.toc_chapter_numbers` | `true` | 在 PDF 目录中自动为顶层章节编号，保留作者已有的章号。 |
+| `output.toc_chapter_numbers` | `true` | 自动为顶层章节加「第一章」等章号，保留作者已有的章号。有章节大纲的书在标题、侧栏和各格式目录中都会显示；普通文件夹只在 PDF 目录中显示。 |
+| `output.section_numbers` | `auto` | 小节编号（`1.1`、`1.1.1`）。`auto` 只为有章节大纲、且小节没有手写编号的书编号；`on` 总是编号并接着手写的编号往下排；`off` 不编号。编号只在输出中显示，不写入 Markdown。 |
+| `output.section_number_depth` | `3` | 编号的最深层级（2–6），章算第 1 级。`3` 编到 `1.1.1`。 |
 | `output.pdf_timeout` | `120` | 等待 Chromium 完成 PDF 页面渲染的最大秒数。对于很大的书籍可以增加此值。 |
 
 ### PDF 水印
@@ -156,6 +158,9 @@ Token 不会被嵌入 clone URL。mdPress 始终 clone 普通的 `https://github
 | `output.site_url` | 未设置 | 部署站点的公开基础 URL（如 `https://user.github.io/repo`）。设置后生成符合规范的 `sitemap.xml`；不设置则不生成。 |
 | `output.edit_base` | 未设置 | "编辑此页"链接的基础 URL（如 `https://github.com/user/repo/edit/main/`）。 |
 | `output.footer_html` | 未设置 | 替换站点页脚默认的 "Built with mdPress" 一行。显式设为空字符串会彻底移除该行。按原始 HTML 输出。 |
+| `output.head_html` | 未设置 | 加在每个站点页面 `<head>` 末尾的原始 HTML。 |
+| `output.sidebar_html` | 未设置 | 显示在站点侧边栏书名上方的原始 HTML。 |
+| `output.menu_html` | 未设置 | 加在工具栏**更多**菜单顶部的原始 HTML。 |
 | `output.show_theme_badge` | `false` | 在站点侧边栏中把主题名渲染成一个徽章。 |
 | `book.favicon` | 未设置 | 站点图标：项目相对的图片路径或绝对 URL。不设置则使用内置的书本 emoji。 |
 | `book.logo` | 未设置 | 站点侧边栏标题上方的图片。 |

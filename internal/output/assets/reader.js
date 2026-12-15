@@ -5,7 +5,8 @@
   if (document.body.hasAttribute('data-reading-preview')) return;
   const article = document.getElementById('main-content');
   if (!article || !article.querySelector('[data-reader-chapter]')) return;
-  const root = new URL('../', document.currentScript.src).href;
+  // Books on one host can share this script, so the page says whose it is.
+  const root = siteRoot ? siteRoot.href : new URL('../', document.currentScript.src).href;
   const book = document.querySelector('meta[property="og:site_name"]').content;
   const chinese = /^zh\b/i.test(document.documentElement.lang);
   const t = (english, zh) => chinese ? zh : english;
@@ -13,10 +14,10 @@
   const meta = () => article.querySelector('[data-reader-chapter]').dataset;
   const chapterUrl = () => new URL(meta().readerChapter.split('/').map(encodeURIComponent).join('/'), root).href;
   const icons = {
-    notes: 'M4 3h13l3 3v15H4zM8 9h7m-7 4h8m-8 4h5',
+    notes: 'M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5zM9 3v18m4-13h3m-3 4h3',
     ask: 'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
     bookmark: 'M6 3h12v18l-6-4-6 4z',
-    settings: 'M3 7h7m5 0h6M3 17h11m5 0h2M10 4v6h5V4zM14 14v6h5v-6z',
+    assistant: 'M11 5Q12 11 18 12 12 13 11 19 10 13 4 12 10 11 11 5zM18 3v4m-2-2h4',
     back: 'm10 5-7 7 7 7M3 12h13q5 0 5-5',
     close: 'm5 5 14 14m0-14L5 19'
   };
@@ -71,7 +72,7 @@
   panel.append(head,body);
   document.querySelector('.main-body').append(panel);
   document.body.append(scrim,status);
-  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar'), document.querySelector('.sidebar-toggle'),document.querySelector('#page-toc')].filter(Boolean);
+  const inertOutside = [article, document.querySelector('.page-header'), document.querySelector('.sidebar-toggle'),document.querySelector('aside.page-toc')].filter(Boolean);
   let opener, timer;
   function syncModal() {
     const modal = !panel.hidden && narrow.matches;
@@ -79,6 +80,7 @@
     panel.setAttribute('role',modal ? 'dialog' : 'complementary');
     if (modal) panel.setAttribute('aria-modal','true'); else panel.removeAttribute('aria-modal');
     inertOutside.forEach(el => { el.inert = modal; });
+    document.dispatchEvent(new Event('reader-modal-change'));
   }
   narrow.addEventListener('change',syncModal);
   function openPanel(label) {
@@ -112,18 +114,21 @@
     if (e.shiftKey && (document.activeElement === first || document.activeElement === title)) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
+  const headingSelector = 'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]';
   function headingFor(el) {
     let heading;
-    for (const h of article.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]')) {
+    for (const h of article.querySelectorAll(headingSelector)) {
       if (h === el || h.contains(el) || (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) heading = h;
       else break;
     }
     const id = heading?.id || '';
-    const label = heading?.textContent.replace(/#\s*$/,'').trim() || meta().readerTitle;
+    const title = heading?.cloneNode(true);
+    title?.querySelector('.header-anchor')?.remove();
+    const label = title?.textContent.trim() || meta().readerTitle;
     return {id, label, url:chapterUrl() + (id ? '#' + encodeURIComponent(id) : '')};
   }
   window.mdpressReader = {
-    root, article, t, openPanel, closePanel, headingFor,
+    root, article, t, openPanel, closePanel, headingSelector, headingFor,
     bookId: JSON.stringify([root, book]),
     get version() { return meta().readerVersion; },
     get chapterId() { return meta().readerChapter; },
@@ -140,10 +145,16 @@
   const ask = action('reader-ask','ask',t('Ask this book','问这本书'),() => window.mdpressAsk.open());
   const back = action('reader-return','back',t('Return to answer','返回回答'),() => window.mdpressAsk.returnToAnswer());
   const notes = action('reader-notes','notes',t('My notes','我的笔记'),() => window.mdpressNotes.list());
-  const settings = action('reader-settings','settings',t('Reading settings','阅读设置'),() => window.mdpressAsk.settings());
+  notes.dataset.tipDetail = t('Highlights, notes and bookmarks', '划线、旁注和书签');
+  const settings = action('reader-settings','assistant',t('Reading assistant settings','阅读助手设置'),() => window.mdpressAsk.settings());
   for (const button of [ask,back,notes,settings]) button.setAttribute('aria-controls',panel.id);
   ask.hidden = back.hidden = true;
-  document.querySelector('.header-right').prepend(back,ask,notes,settings);
+  // Reader tools follow search; the author's preview tools and the "more" menu come after them.
+  const header = document.querySelector('.header-right');
+  const search = header.querySelector('.header-search-btn');
+  if (search) search.after(back,ask,notes); else header.prepend(back,ask,notes);
+  // Settings wait in the toolbar's "more" menu where the page has one.
+  if (!window.__mdpressMoreTools?.(settings)) notes.after(settings);
   function refreshButtons() {
     ask.hidden = !window.mdpressAsk?.enabled();
     back.hidden = !window.mdpressAsk?.canReturn();
@@ -151,8 +162,8 @@
     let bookmark = article.querySelector('.reader-bookmark');
     if (!bookmark) {
       bookmark = action('reader-bookmark','bookmark','',() => { window.mdpressNotes.bookmark(); refreshButtons(); },'reader-bookmark');
-      const h = article.querySelector('h1');
-      if (h) h.after(bookmark); else article.prepend(bookmark);
+      const slot = article.querySelector('.reader-bookmark-slot');
+      if (slot) slot.append(bookmark); else article.prepend(bookmark);
     }
     const label = saved ? t('Chapter bookmarked','已收藏本章') : t('Bookmark chapter','收藏本章');
     bookmark.title = label;

@@ -138,7 +138,7 @@ func FuzzSanitizeSVG(f *testing.F) {
 		// Re-parse the output the way a browser would and verify the
 		// invariants still hold on the tree it builds: sanitizing is
 		// idempotent and nothing active survived.
-		root, err := sanitizeSVGTree(out)
+		root, err := SanitizeSVGTree(out)
 		if err != nil {
 			t.Fatalf("sanitized output no longer parses as svg: %v\n%s", err, out)
 		}

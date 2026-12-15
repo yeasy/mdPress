@@ -42,6 +42,27 @@ Parsing rules, exactly as implemented:
 - An entry may point at the directory (`[English](en/)`) or at a file inside it (`[English](en/README.md)`); a file resolves to its directory.
 - Bullet style does not matter; `-` and `*` both work.
 
+### Adding a language to an existing book
+
+A published book does not have to move into a subdirectory. Write `.` for the directory of `LANGS.md` itself, and put the new language in a folder of its own:
+
+```markdown
+- [English](.)
+- [中文](zh/)
+```
+
+```
+book/
+├── LANGS.md
+├── SUMMARY.md        <- the English book, where it always was
+├── 01_intro/
+└── zh/
+    ├── SUMMARY.md    <- the Chinese book, with the same file names
+    └── 01_intro/
+```
+
+The English pages keep their addresses, and the Chinese ones are under `/zh/`. The site root is then the English home page, and it does not redirect by browser language. Set `book.language` for both languages.
+
 ## Per-Language Configuration
 
 Each language directory is discovered with the same rules as a standalone project: `book.yaml`, then `book.json`, then `SUMMARY.md`, then zero-config discovery of the `.md` files present.
@@ -121,9 +142,32 @@ output:
   filename: "en-docs"     # -> _book/en/en-docs.pdf
 ```
 
-Each generated site page also gets a language-switcher bar injected at the top, linking to the other languages and to the site root.
+### Switching languages
 
-Directory names come from `LANGS.md`, not from the book title, so a title containing spaces or CJK characters never becomes part of a URL path. The switcher's links are percent-encoded.
+Readers see one language at a time. In a two-language book, every site page has a quiet switch in the toolbar, such as `EN` or `中`. On a phone, and in a book with three or more languages, the languages are listed under **More** (⋯).
+
+The switch opens the **same page** in the other language, at the section being read when both pages have the same headings. Pages correspond by file name: `en/guide/setup.md` and `zh/guide/setup.md` are one page in two languages, with nothing to configure. A page that is not translated leads to the opening page of its chapter (`guide/README.md`), or else to the other language's home page.
+
+When every language has a directory of its own, the site root opens the language chosen last time, or else the first of the browser's languages the book has, or else the first language in `LANGS.md`. A link to a page never redirects. To see the list of every output, PDF and ePub included, open the root with `#languages` at the end of its address.
+
+### Search engines
+
+Set `output.site_url` in each language's `book.yaml` to that language's address:
+
+```yaml
+output:
+  site_url: "https://docs.example.com/zh/"
+```
+
+Translated pages then name each other with `hreflang` links, so a search engine offers each reader the right language.
+
+A website that hosts the project can set the address for every language at once, from outside the book. See [Hosting a book](output-formats.md#hosting-a-book).
+
+### Sharing images
+
+The languages can share images kept beside `LANGS.md`, for example `![](../images/court.png)` from `en/guide.md` with the file in `images/court.png`. This also works when you build or preview one language on its own.
+
+Directory names come from `LANGS.md`, not from the book title, so a title containing spaces or CJK characters never becomes part of a URL path.
 
 A root `book.yaml` alongside `LANGS.md` is allowed, and its chapters are not required because each language directory has its own. It is **not** a place for shared metadata: each language is built from its own directory's config alone, so a title, author or theme set at the root is inherited by nothing. The root config is still loaded and validated, so an invalid value there (an unknown theme, say) fails the whole build.
 
@@ -136,6 +180,14 @@ mdpress build ./en --format site --output ./dist/en
 ```
 
 Use this when you deploy each language separately. For a single deployable tree covering every language, prefer the whole-project build above.
+
+### Previewing
+
+Run `mdpress serve` in the directory of `LANGS.md` to preview every language. Editing in the browser works on one language at a time, so point it at that language's directory:
+
+```bash
+mdpress serve ./en --edit
+```
 
 ## Linking Between Languages
 
@@ -162,7 +214,7 @@ https://docs.example.com/en/
 https://docs.example.com/zh/
 ```
 
-The switcher at the root is a real `index.html`, so a web server serves it without extra configuration. After a moment it redirects to the first language's site, or to its single-file HTML when no site was built; every output of every language stays linked from it. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
+The root is a real `index.html`, so a web server serves it without extra configuration. It opens the reader's language at once, or its single-file HTML when no site was built. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
 
 ## Troubleshooting
 

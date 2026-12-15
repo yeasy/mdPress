@@ -23,6 +23,8 @@ import (
 	"unicode/utf8"
 
 	livepreview "github.com/yeasy/mdpress/desktop/macos/live-preview"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -39,15 +41,66 @@ const maxEditorSource = 4 << 20
 // SourceEditor restricts access to files that produced chapters in the last
 // preview build. The browser selects a page and an optional section or block.
 type SourceEditor struct {
-	mu    sync.Mutex
-	dir   string
-	pages map[string]string
+	mu      sync.Mutex
+	dir     string
+	pages   map[string]string
+	targets map[string]linkrewrite.Target
+	onSave  func(string)
+	saves   map[string]string // source path to last revision already scheduled for preview
+	// Retitle changes the title a chapter shows, given its source relative
+	// to the book folder, the title the page showed and the new title.
+	// Configure it before the server starts to let pages edit their title.
+	Retitle func(file, from, title string) error
+	// TitleEditable reports whether the active chapter list lets Retitle
+	// change titles; a page offers title editing only then.
+	TitleEditable func() bool
 }
 
+// Retitle reports these errors so the page can explain them.
+var (
+	// ErrTitleUnsupported marks a chapter title the preview cannot change.
+	ErrTitleUnsupported = errors.New("this chapter title cannot be edited in the preview")
+	// ErrTitleChanged means the title on disk is no longer the one shown.
+	ErrTitleChanged = errors.New("the title changed on disk")
+)
+
 func (e *SourceEditor) SetPages(dir string, pages map[string]string) {
+	targets := make(map[string]linkrewrite.Target, len(pages))
+	for page, file := range pages {
+		targets[linkrewrite.NormalizePath(file)] = linkrewrite.Target{PageFilename: page}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.dir, e.pages = dir, pages
+	e.dir, e.pages, e.targets = dir, pages, targets
+	for path := range e.saves {
+		rel, err := filepath.Rel(dir, path)
+		if _, present := targets[linkrewrite.NormalizePath(rel)]; err != nil || !present {
+			delete(e.saves, path)
+		}
+	}
+}
+
+// An atomic replacement can generate multiple notifications, including a
+// removal. Ignore them only while the file still contains our exact save.
+// The source lock spans replacement and registration of its revision.
+func (e *SourceEditor) savedRevision(path string) bool {
+	if e == nil || !strings.EqualFold(filepath.Ext(path), ".md") {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	digest, ok := e.saves[path]
+	if !ok {
+		return false
+	}
+	if folder, err := os.OpenRoot(filepath.Dir(path)); err == nil {
+		defer folder.Close() //nolint:errcheck
+		if data, _, err := readEditorSource(folder, filepath.Base(path)); err == nil && revision(data) == digest {
+			return true
+		}
+	}
+	delete(e.saves, path)
+	return false
 }
 
 var editorChapterMarker = regexp.MustCompile(`<span hidden data-reader-chapter="([^"]+)"`)
@@ -61,12 +114,17 @@ func (e *SourceEditor) markPage(page string) (string, bool) {
 	}
 	e.mu.Lock()
 	editable := e.pages[html.UnescapeString(page[match[2]:match[3]])] != ""
+	project := revision([]byte(e.dir))
 	e.mu.Unlock()
+	attributes := ` data-mdpress-project="` + project + `"`
 	if editable {
-		pos := match[1]
-		page = page[:pos] + " data-mdpress-editable" + page[pos:]
+		attributes += " data-mdpress-editable"
+		if e.Retitle != nil && (e.TitleEditable == nil || e.TitleEditable()) {
+			attributes += " data-mdpress-title-editable"
+		}
 	}
-	return page, true
+	pos := match[1]
+	return page[:pos] + attributes + page[pos:], true
 }
 
 type sourceResponse struct {
@@ -74,6 +132,7 @@ type sourceResponse struct {
 	Revision        string  `json:"revision,omitempty"`
 	Block           string  `json:"block,omitempty"`
 	PreviewRevision string  `json:"previewRevision,omitempty"`
+	PreviewDelta    int     `json:"previewDelta,omitempty"`
 	Anchor          string  `json:"anchor,omitempty"`
 	Caret           *int    `json:"caret,omitempty"`
 	Project         string  `json:"project,omitempty"`
@@ -111,10 +170,15 @@ func validateEditorWriteHeaders(r *http.Request) (int, string) {
 
 func (e *SourceEditor) register(mux *http.ServeMux) {
 	mux.HandleFunc(editorPath, e.serveSource)
+	mux.HandleFunc("GET "+editorPath+".link", e.serveLink)
+	if e.Retitle != nil {
+		mux.HandleFunc(editorPath+".title", e.serveTitle)
+	}
 	for _, asset := range []struct{ suffix, kind, body string }{
 		{".js", "text/javascript; charset=utf-8", editorScript},
 		{".passage.js", "text/javascript; charset=utf-8", livepreview.Script()},
 		{".css", "text/css; charset=utf-8", editorStyles},
+		{".mermaid.js", "text/javascript; charset=utf-8", string(mermaid.Script())},
 	} {
 		mux.HandleFunc("GET "+editorPath+asset.suffix, func(w http.ResponseWriter, r *http.Request) {
 			if !editorLocalRequest(r) {
@@ -126,6 +190,78 @@ func (e *SourceEditor) register(mux *http.ServeMux) {
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = io.WriteString(w, asset.body)
 		})
+	}
+}
+
+func (e *SourceEditor) serveLink(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !editorPageRequest(r) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	page, target := r.URL.Query().Get("page"), r.URL.Query().Get("target")
+	e.mu.Lock()
+	from := e.pages[page]
+	dest, ok := linkrewrite.SiteDestination(target, from, page, e.targets)
+	e.mu.Unlock()
+	if from == "" || !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Href string `json:"href"`
+	}{dest})
+}
+
+func (e *SourceEditor) serveTitle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	fail := func(status int, msg string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(sourceResponse{Error: msg})
+	}
+	if !editorPageRequest(r) {
+		fail(http.StatusForbidden, "The editor is available from the local preview page.")
+		return
+	}
+	if r.Method != http.MethodPut {
+		w.Header().Set("Allow", "PUT")
+		fail(http.StatusMethodNotAllowed, "Use PUT.")
+		return
+	}
+	if status, message := validateEditorWriteHeaders(r); status != 0 {
+		fail(status, message)
+		return
+	}
+	var edit struct{ Page, From, Title string }
+	var trailing json.RawMessage
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&edit) != nil || dec.Decode(&trailing) != io.EOF || edit.Page == "" || edit.From == "" {
+		fail(http.StatusBadRequest, "Expected the page, its current title and the new title.")
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rel := e.pages[edit.Page]
+	if rel == "" || !filepath.IsLocal(rel) || !strings.EqualFold(filepath.Ext(rel), ".md") {
+		fail(http.StatusNotFound, "This page has no editable Markdown source.")
+		return
+	}
+	err := e.Retitle(rel, edit.From, edit.Title)
+	switch {
+	case err == nil:
+		_ = json.NewEncoder(w).Encode(sourceResponse{Changed: strings.TrimSpace(edit.Title) != strings.TrimSpace(edit.From)})
+	case errors.Is(err, ErrTitleUnsupported):
+		_, reason, _ := strings.Cut(err.Error(), ": ")
+		fail(http.StatusUnprocessableEntity, reason)
+	case errors.Is(err, ErrTitleChanged):
+		fail(http.StatusConflict, "The title changed on disk. The page will show the current title.")
+	default:
+		fail(http.StatusInternalServerError, "Could not change the title: "+err.Error())
 	}
 }
 
@@ -284,9 +420,19 @@ func (e *SourceEditor) serveSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved := sourceResponse{Revision: revision(updated.Bytes()), Changed: true}
+	if e.onSave != nil {
+		path := filepath.Join(e.dir, rel)
+		if e.saves == nil {
+			e.saves = make(map[string]string)
+		}
+		e.saves[path] = saved.Revision
+		e.onSave(path)
+	}
 	if block != "" {
 		saved.Block = fmt.Sprintf("raw:%s:%d:%d", saved.Revision, patch.start, len(patch.text))
 		saved.PreviewRevision = revision(editorPreviewSource(updated.Bytes()))
+		saved.PreviewDelta = editorUTF16Length(editorNormalizeLineEndings([]byte(patch.text))) -
+			editorUTF16Length(editorNormalizeLineEndings(src[patch.start:patch.end]))
 	}
 	if patch.caret != nil {
 		joined := string(editorNormalizeLineEndings([]byte(patch.text)))

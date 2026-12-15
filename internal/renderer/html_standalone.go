@@ -51,6 +51,7 @@ type standaloneData struct {
 // standaloneChapter stores chapter rendering data (with prev/next navigation).
 type standaloneChapter struct {
 	Title     string
+	Number    string
 	ID        string
 	Content   template.HTML
 	PrevTitle string // Previous chapter title (empty if none)
@@ -64,6 +65,10 @@ type standaloneSidebarChapter struct {
 	ChapterHTML
 	Children []standaloneSidebarChapter
 }
+
+// Keep the reader's fixed controls addressable even when a chapter or
+// heading has the same slug. Template expressions such as {{.ID}} are dynamic.
+var standaloneControlIDs = regexp.MustCompile(`\sid="([a-z0-9_-]+)"`).FindAllStringSubmatch(standaloneDocumentTemplate, -1)
 
 // NewStandaloneHTMLRenderer creates a single-page HTML renderer.
 func NewStandaloneHTMLRenderer(cfg *config.BookConfig, thm *theme.Theme) (*StandaloneHTMLRenderer, error) {
@@ -90,21 +95,24 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// reader clicked rather than the first chapter that happens to use that
 	// name.
 	namespacer := newAnchorNamespacer()
+	for _, match := range standaloneControlIDs {
+		namespacer.Reserve(match[1])
+	}
+	navChapters := make([]ChapterHTML, len(parts.ChaptersHTML))
+	copy(navChapters, parts.ChaptersHTML)
 	for i, ch := range parts.ChaptersHTML {
 		id := ch.ID
 		if id == "" {
 			id = fmt.Sprintf("chapter-%d", i+1)
 		}
-		namespacer.Reserve(id)
+		navChapters[i].ID = namespacer.ReserveChapter(id, ch.TitleAnchor)
 	}
-	navChapters := make([]ChapterHTML, len(parts.ChaptersHTML))
-	copy(navChapters, parts.ChaptersHTML)
-	for i := range navChapters {
-		chID := navChapters[i].ID
+	for i, ch := range parts.ChaptersHTML {
+		chID := ch.ID
 		if chID == "" {
 			chID = fmt.Sprintf("chapter-%d", i+1)
 		}
-		content, mapping := namespacer.Rewrite(chID, navChapters[i].Content)
+		content, mapping := namespacer.Rewrite(chID, ch.Content)
 		navChapters[i].Content = content
 		navChapters[i].Headings = remapHeadings(navChapters[i].Headings, mapping)
 	}
@@ -116,7 +124,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 
 	// Convert chapter data and pre-compute prev/next navigation info.
 	chapters := make([]standaloneChapter, 0, len(navChapters))
-	var mathMarkup strings.Builder
+	var mathMarkup []string
+	mathDoc := katex.Document{Cache: parts.MathCache}
 	for i, ch := range navChapters {
 		chID := ch.ID
 		if chID == "" {
@@ -127,7 +136,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		var prevTitle, prevID, nextTitle, nextID string
 		if i > 0 {
 			prev := navChapters[i-1]
-			prevTitle = prev.Title
+			prevTitle = prev.NumberedTitle()
 			prevID = prev.ID
 			if prevID == "" {
 				prevID = fmt.Sprintf("chapter-%d", i)
@@ -135,7 +144,7 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		}
 		if i < len(navChapters)-1 {
 			next := navChapters[i+1]
-			nextTitle = next.Title
+			nextTitle = next.NumberedTitle()
 			nextID = next.ID
 			if nextID == "" {
 				nextID = fmt.Sprintf("chapter-%d", i+2)
@@ -148,17 +157,18 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		// stylesheet and its embedded fonts below.
 		content := ch.Content
 		if strings.Contains(content, `class="math math-`) {
-			rendered, mathErrs := katex.RenderMathSpans(content)
+			rendered, mathErrs := mathDoc.RenderMathSpans(content)
 			for _, mathErr := range mathErrs {
 				slog.Warn("Formula could not be rendered; KaTeX will show it as an error",
 					slog.String("chapter", ch.Title), slog.String("error", mathErr.Error()))
 			}
 			content = rendered
-			mathMarkup.WriteString(content)
+			mathMarkup = append(mathMarkup, content)
 		}
 
 		chapters = append(chapters, standaloneChapter{
 			Title:     ch.Title,
+			Number:    ch.Number,
 			ID:        chID,
 			Content:   template.HTML(content),
 			PrevTitle: prevTitle,
@@ -192,8 +202,8 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 	}
 	// The KaTeX stylesheet carries ~390 KB of base64 fonts, so it is only
 	// worth its weight when the book has a formula to typeset.
-	if mathMarkup.Len() > 0 {
-		mathCSS, err := katexInlineStylesheet(mathMarkup.String())
+	if len(mathMarkup) > 0 {
+		mathCSS, err := katexInlineStylesheet(mathMarkup...)
 		if err != nil {
 			return "", fmt.Errorf("failed to inline KaTeX stylesheet: %w", err)
 		}
@@ -231,7 +241,14 @@ func (r *StandaloneHTMLRenderer) Render(parts *RenderParts) (string, error) {
 		NeedsMermaid: chaptersNeedMermaid(parts.ChaptersHTML),
 	}
 
+	// Avoid copying the entire embedded book as the buffer grows. Leave
+	// a little room for the navigation and template around the chapters.
+	size := len(data.CSS) + len(data.SidebarHTML) + len(data.CoverImage)
+	for _, ch := range chapters {
+		size += len(ch.Content)
+	}
 	var result strings.Builder
+	result.Grow(size + size/16)
 	if err := r.tmpl.Execute(&result, data); err != nil {
 		return "", fmt.Errorf("failed to render standalone HTML: %w", err)
 	}
@@ -317,7 +334,7 @@ func (r *StandaloneHTMLRenderer) renderSidebarChapter(b *strings.Builder, ch sta
 		template.HTMLEscapeString(ch.ID),
 		ch.Depth+1,
 		template.HTMLEscapeString(ch.ID),
-		template.HTMLEscapeString(ch.Title))
+		template.HTMLEscapeString(ch.NumberedTitle()))
 	b.WriteString(`</div>`)
 
 	if hasChildren {
@@ -343,7 +360,7 @@ func (r *StandaloneHTMLRenderer) renderSidebarHeadings(b *strings.Builder, headi
 			template.HTMLEscapeString(h.ID),
 			depth+1,
 			template.HTMLEscapeString(h.ID),
-			template.HTMLEscapeString(h.Title))
+			template.HTMLEscapeString(NumberedTitle(h.Number, h.Title)))
 		if len(h.Children) > 0 {
 			r.renderSidebarHeadings(b, h.Children, depth+1)
 		}

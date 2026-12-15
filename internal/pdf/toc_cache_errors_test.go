@@ -40,15 +40,30 @@ func TestPrefillTOCPagesRewriteFailure(t *testing.T) {
 	}
 }
 
-// When the reprint fails the first pass is kept.
+// An unnumbered first pass remains safe when the reprint fails.
 func TestPrintWithTOCPageNumbersReprintFailure(t *testing.T) {
 	g := NewGenerator()
 	src, _ := tocTestSource(t)
 	first := tocTestPDF(2, 3)
-	out := g.printWithTOCPageNumbers(src, first, src.html, "", namedDestinationPages, func() ([]byte, error) {
+	out, err := g.printWithTOCPageNumbers(src, first, src.html, "", namedDestinationPages, func() ([]byte, error) {
 		return nil, errors.New("chrome went away")
 	})
-	if string(out) != string(first) {
+	if err != nil || string(out) != string(first) {
 		t.Error("a failed reprint should fall back to the first pass")
+	}
+}
+
+func TestUnverifiableTOCRejectsFailedRewrite(t *testing.T) {
+	g := NewGenerator()
+	src, _ := tocTestSource(t)
+	prefilled, _ := fillTOCPageNumbers(src.html, map[string]int{"introduction": 3})
+	failure := errors.New("could not rewrite document")
+	src.rewrite = func(string) error { return failure }
+	out, err := g.printWithTOCPageNumbers(src, []byte("unreadable"), prefilled, "", namedDestinationPages, func() ([]byte, error) {
+		t.Fatal("must not print after the rewrite failed")
+		return nil, nil
+	})
+	if !errors.Is(err, failure) || out != nil {
+		t.Errorf("got PDF %q and error %v, want no PDF and rewrite error", out, err)
 	}
 }

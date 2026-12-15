@@ -91,6 +91,22 @@ struct ReaderLinkWorkflows {
             }
         }
 
+        // While an editor has focus, WebKit can deliver a quick tap's release before its press.
+        try await click(view, in: window, selector: "#main-content p a", label: "Within chapter")
+        try await wait("an editor to tap away from") {
+            (try? await javascript(view, "return !!document.querySelector('.cm-content');")) as? Bool == true
+        }
+        try await click(view, in: window, selector: "#main-content p a", label: "same label", releaseFirst: true)
+        try await wait("the tapped link's editor after a release that arrived first") {
+            (try? await javascript(view,
+                "return document.querySelector('.cm-content')?.textContent.startsWith('First') === true;")) as? Bool == true
+        }
+        try require(actions.hasInlineEdit && view.url?.fragment == nil, "A tap edits another link without following it")
+        try require(await actions.finishInlineEditing(), "Close the unchanged edit")
+        try await wait("the page after the tapped edit") {
+            (try? await javascript(view, "return !document.querySelector('.cm-content');")) as? Bool == true
+        }
+
         try await click(view, in: window, selector: "#main-content p a", label: "same label", occurrence: 1)
         try await wait("inline editing at the second matching link") {
             guard actions.hasInlineEdit else { return false }
@@ -154,6 +170,10 @@ struct ReaderLinkWorkflows {
         try await click(view, in: window, selector: "#main-content .footnote-ref")
         try await wait("the generated footnote link") { view.url?.fragment?.hasPrefix("fn:") == true }
         try require(!actions.hasInlineEdit, "The generated footnote reference remains navigation")
+        try await click(view, in: window, selector: "#main-content .footnote-backref", releaseFirst: true)
+        try await wait("the footnote's return link after a release that arrived first") {
+            view.url?.fragment?.hasPrefix("fnref:") == true
+        }
 
         try await click(view, in: window, selector: "#main-content p a", label: "External reference")
         try await wait("the external link's inline editor") {
@@ -177,7 +197,7 @@ struct ReaderLinkWorkflows {
         let reading = ReaderActions()
         let readOnly = mount(LocalBookReader(directory: site, actions: reading, position: firstChapter))
         defer { unmount(readOnly) }
-        let readOnlyView = try await loadedView(reading)
+        let readOnlyView = try await loadedView(reading, "the read-only book reader")
         try await click(readOnlyView, in: readOnly, selector: "#main-content p a", label: "Within chapter")
         try await wait("a plain click in a read-only book") { readOnlyView.url?.fragment == "same-section" }
         try require(!reading.hasInlineEdit && !NSApplication.shared.isActive, "Read-only links follow without opening the editor")
@@ -201,8 +221,9 @@ struct ReaderLinkWorkflows {
         window.close()
     }
 
-    private static func loadedView(_ actions: ReaderActions) async throws -> WKWebView {
-        try await wait("the book reader") {
+    private static func loadedView(_ actions: ReaderActions, _ label: String = "the book reader") async throws -> WKWebView {
+        // A first page can take a while to load on a busy machine.
+        try await wait(label, for: .seconds(20)) {
             guard let view = actions.webView, !view.isLoading else { return false }
             return (try? await javascript(view, "return !!window.__mdpressCapturePosition?.();")) as? Bool == true
         }
@@ -218,7 +239,8 @@ struct ReaderLinkWorkflows {
     }
 
     private static func click(_ view: WKWebView, in window: NSWindow, selector: String, label: String? = nil,
-                              occurrence: Int = 0, modifiers: NSEvent.ModifierFlags = []) async throws {
+                              occurrence: Int = 0, modifiers: NSEvent.ModifierFlags = [],
+                              releaseFirst: Bool = false) async throws {
         let points = try await javascript(view, """
             const matches = [...document.querySelectorAll(selector)].filter(el => !label || el.textContent === label);
             const link = matches[occurrence];
@@ -235,9 +257,10 @@ struct ReaderLinkWorkflows {
         guard let points, points.count == 2 else { throw Failure("Could not find clickable \(label ?? selector)") }
         let position = NSPoint(x: points[0], y: view.isFlipped ? points[1] : view.bounds.height - points[1])
         let point = view.convert(position, to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let events: [NSEvent.EventType] = releaseFirst ? [.leftMouseUp, .leftMouseDown] : [.leftMouseDown, .leftMouseUp]
+        for type in events {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
-                                                 timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                                                 timestamp: type == .leftMouseDown ? 1 : 1.001, windowNumber: window.windowNumber, context: nil,
                                                  eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
                 throw Failure("Could not create a link click")
             }
@@ -266,8 +289,9 @@ struct ReaderLinkWorkflows {
         try await view.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: ReaderPositionBridge.world)
     }
 
-    private static func wait(_ label: String, until condition: @MainActor () async -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+    private static func wait(_ label: String, for limit: Duration = .seconds(5),
+                             until condition: @MainActor () async -> Bool) async throws {
+        let deadline = ContinuousClock.now + limit
         while !(await condition()) {
             guard ContinuousClock.now < deadline else { throw Failure("Timed out waiting for \(label)") }
             try await Task.sleep(for: .milliseconds(10))

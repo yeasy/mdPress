@@ -35,7 +35,7 @@ func TestNoCodeReadsFieldsOffDefaultConfig(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case ".git", "vendor", "node_modules", "testdata":
+			case ".git", ".cache", "vendor", "node_modules", "testdata":
 				return fs.SkipDir
 			}
 			return nil

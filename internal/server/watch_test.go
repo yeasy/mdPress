@@ -545,3 +545,80 @@ func TestWatchFsnotify_DeletionTriggersRebuild(t *testing.T) {
 	}
 	waitForCondition(t, eventTimeout, func() bool { return builds.Load() > prev }, "rebuild after chapter deletion")
 }
+
+func TestEditorRebuildsOnceAndKeepsExternalChanges(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chapter.md")
+	if err := os.WriteFile(path, []byte("Before\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer("127.0.0.1", 0, dir, t.TempDir(), discardLogger())
+	s.Editor = new(SourceEditor)
+	s.Editor.SetPages(dir, map[string]string{"chapter.html": "chapter.md"})
+	var builds atomic.Int32
+	s.BuildFunc = func() error { builds.Add(1); return nil }
+	ln, err := s.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.StartWithListener(ctx, ln) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitWatching(t, s, dir)
+	times := map[string]time.Time{}
+	s.scanModTimes(times)
+	origin := "http://" + ln.Addr().String()
+	body := fmt.Sprintf(`{"text":"Edited\n","revision":%q}`, revision([]byte("Before\n")))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, origin+editorPath+"?page=chapter.html", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", origin)
+	req.Header.Set("X-Mdpress-Editor", "1")
+	start := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save status %d", resp.StatusCode)
+	}
+	waitForCondition(t, eventTimeout, func() bool { return builds.Load() > 0 }, "editor rebuild")
+	if elapsed := time.Since(start); elapsed >= debounceInterval {
+		t.Errorf("editor save waited for file debounce: %v", elapsed)
+	}
+	if changed, _ := s.checkForChanges(times); changed {
+		t.Error("polling repeated the editor save")
+	}
+	waitBuildsSettled(t, &builds)
+	if n := builds.Load(); n != 1 {
+		t.Errorf("editor save triggered %d builds", n)
+	}
+	if err := os.WriteFile(path, []byte("External\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, eventTimeout, func() bool { return builds.Load() >= 2 }, "external edit after editor save")
+}
+
+func TestEditorSavePreservesExternalDebounce(t *testing.T) {
+	s := NewServer("127.0.0.1", 0, t.TempDir(), t.TempDir(), discardLogger())
+	s.debouncedRebuild(t.Context(), "style.css", ".css")
+	s.debounceMu.Lock()
+	timer := s.debounceTimer
+	s.debounceMu.Unlock()
+	s.scheduleRebuild(t.Context(), "chapter.md", ".md", 0)
+	s.debounceMu.Lock()
+	defer s.debounceMu.Unlock()
+	defer s.stopDebounceTimer()
+	if s.debounceTimer != timer || !s.pendingFullReload {
+		t.Error("an editor save must upgrade the pending update without shortening the external writer's quiet period")
+	}
+}

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/yeasy/mdpress/internal/colorutil"
+	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -36,62 +36,82 @@ func (g *EpubGenerator) synthesizedCoverAsset() *epubAsset {
 }
 
 func (g *EpubGenerator) renderCoverSVG() string {
-	bg := epubCoverBackground(g.meta.CoverBackground)
-	// Same adaptive ink choice as the generated title page.
-	title, secondary, rule := "#f6f8fc", "rgba(255,255,255,0.82)", "rgba(255,255,255,0.35)"
-	if colorutil.IsLight(bg) {
-		title, secondary, rule = "#14304a", "#475569", "rgba(20,48,74,0.30)"
+	style := cover.ResolveStyle(g.thm, g.meta.CoverBackground, false)
+	_, versionLabel, _ := cover.Labels(g.meta.Language)
+	font := utils.EscapeXML(style.FontFamily)
+	secondary := "rgba(255,255,255,0.82)"
+	if style.Light {
+		secondary = "#475569"
 	}
 
-	titleLines := wrapCoverText(defaultString(g.meta.Title, "Untitled"), 15, 4)
-	subtitleLines := wrapCoverText(g.meta.Subtitle, 30, 2)
+	titleLines := wrapCoverText(defaultString(g.meta.Title, "Untitled"), 18, 5)
+	subtitleLines := wrapCoverText(g.meta.Subtitle, 34, 3)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" preserveAspectRatio="xMidYMid meet" role="img">
 `, coverWidth, coverHeight, coverWidth, coverHeight)
 	fmt.Fprintf(&b, "  <title>%s</title>\n", utils.EscapeXML(g.meta.Title))
-	fmt.Fprintf(&b, "  <rect width=\"%d\" height=\"%d\" fill=\"%s\"/>\n", coverWidth, coverHeight, utils.EscapeXML(bg))
+	fmt.Fprintf(&b, "  <rect width=\"%d\" height=\"%d\" fill=\"%s\"/>\n", coverWidth, coverHeight, style.Background)
 	fmt.Fprintf(&b, "  <rect x=\"%d\" y=\"%d\" width=\"180\" height=\"12\" fill=\"%s\"/>\n",
 		coverPadding, coverPadding+40, utils.EscapeXML(secondary))
 
-	// The title block is anchored a little above the optical center so a long
-	// title grows downward into empty space instead of colliding with the byline.
-	y := 900
-	const titleSize, titleLead = 132, 168
+	// The title block is anchored a little above the optical center so a longer
+	// title grows in both directions without colliding with the byline.
+	titleSize := coverFontSize(132, titleLines...)
+	titleLead := titleSize * 5 / 4
+	y := 1000 - titleLead*(len(titleLines)-1)/2
 	for _, line := range titleLines {
 		fmt.Fprintf(&b, "  <text x=\"%d\" y=\"%d\" fill=\"%s\" font-family=\"%s\" font-size=\"%d\" font-weight=\"700\">%s</text>\n",
-			coverPadding, y, utils.EscapeXML(title), coverSansStack, titleSize, utils.EscapeXML(line))
+			coverPadding, y, style.Ink, font, titleSize, utils.EscapeXML(line))
 		y += titleLead
 	}
 
 	if len(subtitleLines) > 0 {
-		y += 100
-		fmt.Fprintf(&b, "  <rect x=\"%d\" y=\"%d\" width=\"420\" height=\"4\" fill=\"%s\"/>\n",
-			coverPadding, y-110, utils.EscapeXML(rule))
+		y += 32
+		subtitleSize := coverFontSize(64, subtitleLines...)
 		for _, line := range subtitleLines {
-			fmt.Fprintf(&b, "  <text x=\"%d\" y=\"%d\" fill=\"%s\" font-family=\"%s\" font-size=\"64\">%s</text>\n",
-				coverPadding, y, utils.EscapeXML(secondary), coverSansStack, utils.EscapeXML(line))
-			y += 86
+			fmt.Fprintf(&b, "  <text x=\"%d\" y=\"%d\" fill=\"%s\" font-family=\"%s\" font-size=\"%d\">%s</text>\n",
+				coverPadding, y, utils.EscapeXML(secondary), font, subtitleSize, utils.EscapeXML(line))
+			y += subtitleSize * 4 / 3
 		}
 	}
 
 	footer := coverHeight - coverPadding - 90
-	if author := strings.TrimSpace(g.meta.Author); author != "" {
-		fmt.Fprintf(&b, "  <text x=\"%d\" y=\"%d\" fill=\"%s\" font-family=\"%s\" font-size=\"62\">%s</text>\n",
-			coverPadding, footer, utils.EscapeXML(title), coverSansStack, utils.EscapeXML(truncateCoverText(author, 34)))
+	if author := truncateCoverText(strings.TrimSpace(g.meta.Author), 34); author != "" {
+		fmt.Fprintf(&b, "  <text x=\"%d\" y=\"%d\" fill=\"%s\" font-family=\"%s\" font-size=\"%d\">%s</text>\n",
+			coverPadding, footer, style.Ink, font, coverFontSize(62, author), utils.EscapeXML(author))
 	}
 	if version := strings.TrimSpace(g.meta.Version); version != "" {
-		fmt.Fprintf(&b, "  <text x=\"%d\" y=\"%d\" fill=\"%s\" font-family=\"%s\" font-size=\"46\">Version %s</text>\n",
-			coverPadding, footer+80, utils.EscapeXML(secondary), coverSansStack, utils.EscapeXML(truncateCoverText(version, 24)))
+		fmt.Fprintf(&b, "  <text x=\"%d\" y=\"%d\" fill=\"%s\" font-family=\"%s\" font-size=\"46\">%s %s</text>\n",
+			coverPadding, footer+80, utils.EscapeXML(secondary), font, versionLabel, utils.EscapeXML(truncateCoverText(version, 24)))
 	}
 
 	b.WriteString("</svg>\n")
 	return b.String()
 }
 
-// coverSansStack is quoted for an SVG attribute, so it uses no double quotes.
-const coverSansStack = "'Noto Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Helvetica, Arial, sans-serif"
+// coverFontSize keeps wide capitals and unbroken names inside the SVG.
+// Estimate advances in tenths of an em and use one size for the whole block.
+func coverFontSize(size int, lines ...string) int {
+	for _, line := range lines {
+		width := 0
+		for _, r := range line {
+			switch {
+			case runeCols(r) == 2 || strings.ContainsRune("MWmw@%", r):
+				width += 10
+			case unicode.IsUpper(r):
+				width += 8
+			default:
+				width += 6
+			}
+		}
+		if width > 0 {
+			size = min(size, (coverWidth-2*coverPadding)*10/width)
+		}
+	}
+	return size
+}
 
 func defaultString(s, fallback string) string {
 	if strings.TrimSpace(s) == "" {

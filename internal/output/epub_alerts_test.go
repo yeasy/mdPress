@@ -15,6 +15,9 @@ func TestEpubStylesheetStylesCalloutsOnlyWhenUsed(t *testing.T) {
 	if !strings.Contains(css, ".alert-note {") {
 		t.Errorf("style.css lacks callout rules for a book that uses them")
 	}
+	if !strings.Contains(css, ".alert { color: inherit; background: transparent;") {
+		t.Error("let the reader set callout ink and paper together in night mode")
+	}
 	if strings.Contains(css, "data-theme") {
 		t.Errorf("style.css carries dark-mode rules the reading system never triggers")
 	}

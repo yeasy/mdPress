@@ -44,15 +44,10 @@
       position: relative;
     }
 
-    .cover-content {
-      padding: 2rem;
-    }
-
-    .cover-title {
-      font-size: 2.5em;
-      font-weight: 700;
-      margin: 1rem 0;
-      line-height: 1.3;
+    .cover-page > a:only-child:has(> img:only-child) {
+      display: block;
+      width: 100%;
+      height: 100%;
     }
 
      
@@ -64,7 +59,9 @@
     .toc-title {
       font-size: 1.7em;
       font-weight: 700;
-      margin: 0 0 1.15em;
+      margin: 0 0 0.85em;
+      padding-bottom: 0.32em;
+      border-bottom: 1.5pt solid var(--color-heading, #12344D);
       text-align: left;
     }
 
@@ -88,12 +85,15 @@
     }
 
     .toc-list > .toc-section {
-      margin-top: 0.95em;
+      margin-top: 1.4em;
     }
 
     .toc-section-title {
       display: block;
-      margin-bottom: 0.28em;
+      margin-bottom: 0.4em;
+      padding-top: 0.45em;
+      border-top: 1px solid var(--color-border, #D1D9E0);
+      font-size: 1.13em;
       color: var(--color-heading, #14263b);
       font-weight: 700;
       page-break-after: avoid;
@@ -118,12 +118,21 @@
       gap: 0.45em;
     }
 
+    .toc li.toc-chapter {
+      margin-block-start: 0.85em;
+    }
+
     .toc-chapter > a {
-      font-weight: 500;
+      color: var(--color-heading, #12344D);
+      font-weight: 650;
+    }
+
+    .toc-chapter:has(> .toc-subentries) > a {
+      break-after: avoid-page;
     }
 
     .toc-subentries a {
-      font-size: 0.95em;
+      font-size: 0.94em;
     }
 
     .toc-entry-number {
@@ -133,6 +142,11 @@
       color: var(--color-heading, #14263b);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
+    }
+
+     
+    .toc-subentries .toc-entry-number {
+      min-width: 2.2em;
     }
 
     .toc-entry-title {
@@ -156,6 +170,10 @@
       font-weight: 400;
       white-space: nowrap;
     }
+    .toc-pageno:empty::before {
+      content: "0";
+      visibility: hidden;
+    }
 
     .toc a:has(.toc-pageno:empty) .toc-leader {
       border-bottom-color: transparent;
@@ -171,21 +189,39 @@
     .chapter:first-of-type {
       page-break-before: avoid;
     }
+    .chapter[data-subchapter] {
+      break-before: auto;
+    }
+
+    .chapter[data-subchapter] > .chapter-title {
+      font-size: 1.72em;
+      margin: 1.25em 0 0.55em;
+    }
 
     .chapter-title {
       font-size: 2.1em;
       font-weight: 700;
-      margin: 0 0 1.6rem 0;
-      padding-bottom: 0.5rem;
-      border-bottom: 2px solid var(--color-accent, #1C5A9E);
+      margin: 0 0 0.8em;
       color: var(--color-heading, #12344D);
       line-height: 1.25;
     }
 
     .chapter-content {
-      line-height: 1.8;
       overflow-wrap: anywhere;
-      word-break: break-word;
+    }
+
+    .chapter-content > :has(+ p.caption) {
+      break-after: avoid-page;
+    }
+    .chapter-content > :has(+ hr + blockquote:last-child),
+    .chapter-content > hr:has(+ blockquote:last-child),
+    .chapter-content > :has(+ p:last-child),
+    .chapter-content > p:has(+ pre) {
+      break-after: avoid-page;
+    }
+
+    h1, h2, h3, h4, h5, h6 {
+      text-wrap: balance;
     }
 
      
@@ -199,7 +235,7 @@
 
     h2 {
       font-size: 1.5em;
-      margin: 1.3rem 0 0.8rem 0;
+      margin: 1.15em 0 0.45em;
       font-weight: 600;
       color: #333;
       page-break-after: avoid;
@@ -207,7 +243,7 @@
 
     h3 {
       font-size: 1.2em;
-      margin: 1rem 0 0.6rem 0;
+      margin: 1.15em 0 0.45em;
       font-weight: 600;
       color: #444;
       page-break-after: avoid;
@@ -222,18 +258,30 @@
     }
 
     p {
-      margin: 0.8rem 0;
+      margin: 0.7em 0;
       text-align: justify;
+      text-wrap: pretty;
        
       hyphens: auto;
       -webkit-hyphens: auto;
+    }
+    p:lang(en) {
+      text-align: start;
+    }
+
+    p:where(:has(a, code)) {
+      text-align: start;
+    }
+
+    a, code {
+      hyphens: none;
+      -webkit-hyphens: none;
     }
 
      
     ul, ol {
       margin: 0.8rem 0;
       padding-left: 2rem;
-      line-height: 1.8;
     }
 
     ul li, ol li {
@@ -272,7 +320,7 @@
       font-size: inherit;
       background: none;
       padding: 0;
-      color: #333;
+      color: inherit;
       white-space: inherit;
       overflow-wrap: inherit;
       word-break: inherit;
@@ -284,14 +332,20 @@
       width: 100%;
       border-collapse: collapse;
       margin: 1rem 0;
-      table-layout: fixed;
+      table-layout: auto;
+      line-height: 1.45;
     }
 
-     
+    .chapter-content :is(th, td) {
+      padding: 0.45em 0.65em;
+      vertical-align: top;
+      font-variant-numeric: lining-nums tabular-nums;
+      word-break: normal;
+    }
+
     table th {
       background-color: #f5f5f5;
       border: 1px solid #ddd;
-      padding: 0.8rem;
       text-align: left;
       font-weight: 600;
       overflow-wrap: anywhere;
@@ -299,7 +353,6 @@
 
     table td {
       border: 1px solid #ddd;
-      padding: 0.8rem;
       overflow-wrap: anywhere;
     }
 
@@ -308,6 +361,26 @@
     }
 
      
+    .chapter-content .alert {
+      background: transparent;
+      border-radius: 0;
+      padding: 0.2em 0 0.2em 1em;
+    }
+
+    .chapter-content .alert-title {
+      color: var(--color-heading, #12344D);
+      text-align: start;
+    }
+
+    .alert-title + p,
+    blockquote > :first-child {
+      margin-top: 0;
+    }
+
+    blockquote > :last-child {
+      margin-bottom: 0;
+    }
+
     blockquote {
       border-left: 4px solid #667eea;
       margin: 1rem 0;
@@ -330,6 +403,11 @@
      
 
      
+    svg text {
+      text-rendering: geometricPrecision;
+    }
+
+     
     p > img:only-child,
     p > a:only-child > img {
       display: block;
@@ -343,18 +421,18 @@
       page-break-inside: avoid;
     }
 
-    figcaption {
+    .chapter-content p.caption,
+    .chapter-content figcaption {
       text-align: center;
-      font-size: 0.9em;
-      color: #666;
-      margin-top: 0.5rem;
-      font-style: italic;
+      text-wrap: balance;
+      font: 0.92em/1.4 var(--mdpress-print-sans, sans-serif);
+      color: #435465;
+      margin-top: 0.45em;
+      break-inside: avoid;
     }
 
-    p.caption {
-      text-align: center;
-      font-size: 0.9em;
-      color: #666;
+    .chapter-content :is(.mermaid-diagram, .plantuml-diagram):has(+ p.caption) {
+      margin-bottom: 0;
     }
 
      
@@ -405,12 +483,25 @@
         orphans: 3;
         widows: 3;
       }
+      .chapter-content pre {
+        margin: 0.85em 0;
+        padding: 0.7em 1em;
+        line-height: 1.5;
+        white-space: break-spaces;
+        box-decoration-break: clone;
+      }
+      .chapter-content > :last-child {
+        margin-bottom: 0;
+      }
       pre.chroma .line {
         display: inline;
       }
       pre, pre code {
         orphans: 4;
         widows: 4;
+      }
+      .chapter-content li:nth-last-child(2):not(:has(ul, ol)) {
+        break-after: avoid-page;
       }
       tr, li, figure, .alert {
         page-break-inside: avoid;
@@ -425,6 +516,15 @@
       .toc-section:not(:has(.toc-subentries)):has(> .toc-part-entries > li:nth-child(-n+3):last-child) {
         break-inside: avoid-page;
       }
+      details::details-content {
+        content-visibility: visible;
+      }
+      details > summary {
+        display: block;
+        font-weight: 600;
+        break-after: avoid-page;
+      }
+
        
       thead {
         display: table-header-group;
@@ -497,6 +597,48 @@ html[data-theme="dark"] .plantuml-diagram svg, html[data-theme="dark"] .mermaid-
 
     @page :first {
       margin: 0;
+    }
+    @page mdpress-1 {
+      @top-left {
+        content: "Golden Test Book";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: left;
+      }
+      @top-right {
+        content: "Chapter 1: Introduction";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: right;
+      }
+    }
+    @page mdpress-2 {
+      @top-left {
+        content: "Golden Test Book";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: left;
+      }
+      @top-right {
+        content: "Chapter 2: Tables and Images";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: right;
+      }
+    }
+    @page mdpress-3 {
+      @top-left {
+        content: "Golden Test Book";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: left;
+      }
+      @top-right {
+        content: "Chapter 3: Chinese Content";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: right;
+      }
     }
 
      
@@ -724,104 +866,73 @@ body {
   
   
   <div class="cover-page">
-    <!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Golden Test Book</title>
-  <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    html, body {
-      width: 100%;
-      height: 100%;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
-      background-color: #ffffff;
-    }
-
+      <style>
     .cover-page {
+      box-sizing: border-box;
+      width: 100%;
+      height: 100vh;
+      padding: 10vh 10%;
+      background-color: #102a43;
+      color: #f6f8fc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
+      page-break-after: always;
+    }
+    .cover-content {
       display: flex;
-      align-items: center;
-      justify-content: center;
+      flex-direction: column;
       width: 100%;
       height: 100%;
-      padding: 60px 40px;
-      background-color: #102a43;
+      text-align: left;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
     }
-
-    .cover-content {
-      text-align: center;
-      color: #f6f8fc;
-      max-width: 800px;
-    }
-
-    .cover-title {
-      font-size: 46px;
-      font-weight: 700;
-      margin-bottom: 18px;
-      letter-spacing: 0.5px;
-      line-height: 1.25;
-    }
-
-    .cover-subtitle {
-      font-size: 21px;
-      font-weight: 400;
-      letter-spacing: 0.3px;
-      margin-bottom: 8px;
-      opacity: 0.85;
-    }
-
     .cover-divider {
-      width: 100px;
-      height: 2px;
+      width: 14%;
+      height: 0.45vh;
       background-color: rgba(255, 255, 255, 0.5);
-      margin: 30px auto;
+      margin-bottom: auto;
     }
-
+    .cover-title {
+      font-size: clamp(32px, 7.8vw, 64px);
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      line-height: 1.23;
+      text-wrap: balance;
+    }
+    .cover-subtitle {
+      margin-top: 1em;
+      font-size: clamp(18px, 3.5vw, 26px);
+      text-wrap: balance;
+      opacity: 0.86;
+    }
     .cover-metadata {
-      margin-top: 50px;
-      font-size: 16px;
-      color: rgba(255,255,255,0.9);
+      margin-top: auto;
+      padding-top: 12vh;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6em 1.8em;
+      font-size: clamp(14px, 2.1vw, 17px);
+      font-variant-numeric: lining-nums tabular-nums;
     }
-
-    .cover-meta-item {
-      margin: 10px 0;
-    }
-
-    .cover-meta-label {
-      display: inline-block;
+    .cover-author {
+      width: 100%;
+      font-size: 1.45em;
       font-weight: 600;
-      margin-right: 10px;
-      min-width: 80px;
+      margin-bottom: 0.25em;
     }
-
-    @media print {
-      html, body {
-        width: 100%;
-        height: 100%;
-        margin: 0;
-        padding: 0;
-      }
-      .cover-page {
-        page-break-after: always;
-      }
+    .cover-meta-label {
+      font-size: 0.8em;
+      font-weight: 400;
+      margin-right: 0.6em;
+      opacity: 0.76;
     }
-
   </style>
-</head>
-<body>
-  <div class="cover-page">
     <div class="cover-content">
+      <div class="cover-divider"></div>
       <div class="cover-title">Golden Test Book</div>
       <div class="cover-subtitle">A Subtitle for Testing</div>
-      <div class="cover-divider"></div>
       <div class="cover-metadata">
-        <div class="cover-meta-item">
+        <div class="cover-meta-item cover-author">
           <span class="cover-meta-label">作者</span>
           <span>Test Author</span>
         </div>
@@ -835,9 +946,6 @@ body {
         </div>
       </div>
     </div>
-  </div>
-</body>
-</html>
 
   </div>
   
@@ -878,7 +986,7 @@ body {
 
   
   
-  <div class="chapter" id="ch01">
+  <div class="chapter" id="ch01" style="page: mdpress-1">
     <h1 class="chapter-title">Chapter 1: Introduction</h1>
     <div class="chapter-content">
       <h1 id="chapter-1-introduction">Chapter 1: Introduction</h1>
@@ -901,7 +1009,7 @@ body {
     </div>
   </div>
   
-  <div class="chapter" id="ch02">
+  <div class="chapter" id="ch02" style="page: mdpress-2">
     <h1 class="chapter-title">Chapter 2: Tables and Images</h1>
     <div class="chapter-content">
       <h1 id="chapter-2-tables-and-images">Chapter 2: Tables and Images</h1>
@@ -951,7 +1059,7 @@ body {
     </div>
   </div>
   
-  <div class="chapter" id="ch03">
+  <div class="chapter" id="ch03" style="page: mdpress-3">
     <h1 class="chapter-title">Chapter 3: Chinese Content</h1>
     <div class="chapter-content">
       <h1 id="第三章中文内容">第三章：中文内容</h1>

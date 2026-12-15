@@ -1,12 +1,76 @@
 package output
 
 import (
+	"bytes"
 	stdhtml "html"
 	"regexp"
 	"strings"
+	"unicode/utf16"
+
+	dom "golang.org/x/net/html"
 
 	"github.com/yeasy/mdpress/pkg/utils"
 )
+
+// searchText records non-overlapping section ranges while extracting the page
+// text. A title can appear in prose or name several sections; the rendered ID
+// identifies the heading. JavaScript slices the text in UTF-16 code units.
+func searchText(body string, headings []searchEntry) string {
+	byID := make(map[string]*searchEntry, len(headings))
+	for i := range headings {
+		byID[headings[i].Fragment] = &headings[i]
+	}
+	var text strings.Builder
+	text.Grow(min(len(body), maxSearchTextLength))
+	var section *searchEntry
+	var runes, units int
+	tokens := dom.NewTokenizer(strings.NewReader(utils.StripNonTextElements(body)))
+	for {
+		switch tokens.Next() {
+		case dom.ErrorToken:
+			return text.String()
+		case dom.StartTagToken:
+			tag, more := tokens.TagName()
+			if len(tag) != 2 || tag[0] != 'h' || tag[1] < '1' || tag[1] > '6' {
+				continue
+			}
+			section = nil
+			for more {
+				key, value, next := tokens.TagAttr()
+				if string(key) == "id" {
+					section = byID[string(value)]
+					break
+				}
+				more = next
+			}
+		case dom.TextToken:
+			for word := range bytes.FieldsSeq(tokens.Text()) {
+				if runes >= maxSearchTextLength-1 {
+					return text.String()
+				}
+				if runes > 0 {
+					text.WriteByte(' ')
+					runes++
+					units++
+				}
+				if section != nil && section.End == 0 {
+					section.Start = units
+				}
+				for _, r := range string(word) {
+					text.WriteRune(r)
+					units += utf16.RuneLen(r)
+					runes++
+					if runes == maxSearchTextLength {
+						break
+					}
+				}
+				if section != nil {
+					section.End = units
+				}
+			}
+		}
+	}
+}
 
 // htmlTagPattern strips HTML tags for plain-text extraction.
 // Uses the shared pattern from pkg/utils to avoid duplication.

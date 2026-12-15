@@ -684,7 +684,7 @@ func TestRenderPrintLayoutAvoidsExtraPaddingAndOverflow(t *testing.T) {
 		".chapter {\n      page-break-before: always;\n      padding: 0;",
 		".toc-page {\n      page-break-after: always;\n      padding: 0;",
 		"white-space: pre-wrap;",
-		"table-layout: fixed;",
+		"table-layout: auto;",
 		"overflow-wrap: anywhere;",
 	} {
 		if !strings.Contains(html, snippet) {

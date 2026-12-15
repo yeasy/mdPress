@@ -30,7 +30,7 @@ mdpress import novel.epub -o novel
 mdpress import guide.epub notes.html https://example.com/faq -o reading
 ```
 
-之后可以像其他书稿一样阅读、编辑或构建：
+导入后可预览或导出书稿。对于来源可信的本地书稿，给预览命令加上 `--edit` 即可在浏览器中编辑。
 
 ```sh
 mdpress serve novel

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,41 @@ import (
 
 	"github.com/yeasy/mdpress/internal/markdown"
 )
+
+func TestSourceEditorResolvesLinksFromTheSourceDirectory(t *testing.T) {
+	editor := new(SourceEditor)
+	editor.SetPages(t.TempDir(), map[string]string{
+		"preview/current.html": "notes/first.md",
+		"reference/index.html": "reference/a guide.md",
+	})
+	query := url.Values{"page": {"preview/current.html"}, "target": {"../reference/a%20guide.md?mode=full#start"}}
+	mux := http.NewServeMux()
+	editor.register(mux)
+	call := func(header bool) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:9000"+editorPath+".link?"+query.Encode(), nil)
+		req.RemoteAddr = "127.0.0.1:9123"
+		if header {
+			req.Header.Set("X-Mdpress-Editor", "1")
+		}
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res
+	}
+	if res := call(false); res.Code != http.StatusForbidden {
+		t.Fatalf("request without editor header: %d", res.Code)
+	}
+	res := call(true)
+	var result struct{ Href string }
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &result) != nil ||
+		result.Href != "../reference/index.html?mode=full#start" {
+		t.Fatalf("generated destination: %d %s", res.Code, res.Body)
+	}
+	query.Set("target", "../unpublished.md")
+	if res := call(true); res.Code != http.StatusNotFound {
+		t.Fatalf("unpublished target: %d", res.Code)
+	}
+}
 
 func TestSourceEditorRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -233,5 +269,74 @@ func TestSourceEditorOnlyMarksEditablePreviewChapters(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "intro.html")); err != nil || string(data) != chapter {
 		t.Fatalf("site output was modified: %q, %v", data, err)
+	}
+}
+
+func TestSourceEditorRetitlesFromTheEditablePreviewOnly(t *testing.T) {
+	type call struct{ file, from, title string }
+	var calls []call
+	editor := new(SourceEditor)
+	editor.SetPages(t.TempDir(), map[string]string{"spec/decisions.html": "spec/decisions.md"})
+	editable := true
+	editor.TitleEditable = func() bool { return editable }
+	page := `<span hidden data-reader-chapter="spec/decisions.html"></span>`
+	if marked, _ := editor.markPage(page); strings.Contains(marked, "data-mdpress-title-editable") {
+		t.Fatal("a page offers title editing without a Retitle handler")
+	}
+	editor.Retitle = func(file, from, title string) error {
+		calls = append(calls, call{file, from, title})
+		if title == "stale" {
+			return ErrTitleChanged
+		}
+		if title == "yaml" {
+			return fmt.Errorf("%w: change this title in book.yaml", ErrTitleUnsupported)
+		}
+		return nil
+	}
+	if marked, _ := editor.markPage(page); !strings.Contains(marked, "data-mdpress-title-editable") {
+		t.Fatal("an editable page does not offer title editing")
+	}
+	editable = false
+	if marked, _ := editor.markPage(page); strings.Contains(marked, "data-mdpress-title-editable") {
+		t.Fatal("a chapter list that cannot be retitled still offers title editing")
+	}
+	mux := http.NewServeMux()
+	editor.register(mux)
+	put := func(body string, header bool) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "http://127.0.0.1:9000"+editorPath+".title", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:9123"
+		req.Header.Set("Origin", "http://127.0.0.1:9000")
+		req.Header.Set("Content-Type", "application/json")
+		if header {
+			req.Header.Set("X-Mdpress-Editor", "1")
+		}
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res
+	}
+	if res := put(`{"page":"spec/decisions.html","from":"Old","title":"New"}`, false); res.Code != http.StatusForbidden {
+		t.Fatalf("request without editor header: %d", res.Code)
+	}
+	if res := put(`{"page":"other.html","from":"Old","title":"New"}`, true); res.Code != http.StatusNotFound {
+		t.Fatalf("page without a source: %d", res.Code)
+	}
+	if res := put(`{"page":"spec/decisions.html","from":"Old","title":"New","extra":1}`, true); res.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field: %d", res.Code)
+	}
+	res := put(`{"page":"spec/decisions.html","from":"Old","title":"New"}`, true)
+	var saved sourceResponse
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &saved) != nil || !saved.Changed {
+		t.Fatalf("retitle: %d %s", res.Code, res.Body)
+	}
+	if len(calls) != 1 || calls[0] != (call{"spec/decisions.md", "Old", "New"}) {
+		t.Fatalf("calls = %+v", calls)
+	}
+	if res := put(`{"page":"spec/decisions.html","from":"Old","title":"stale"}`, true); res.Code != http.StatusConflict {
+		t.Fatalf("stale title: %d", res.Code)
+	}
+	res = put(`{"page":"spec/decisions.html","from":"Old","title":"yaml"}`, true)
+	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), `"change this title in book.yaml"`) {
+		t.Fatalf("unsupported title: %d %s", res.Code, res.Body)
 	}
 }

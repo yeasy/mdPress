@@ -121,7 +121,9 @@ Any GitHub personal access token or fine-grained token with `contents:read` scop
 | Setting | Default | Description |
 | --- | --- | --- |
 | `output.toc_max_depth` | `2` | Maximum nesting level in the PDF contents (1–6). `1` lists top-level chapters. Deeper levels include nested chapters and body headings. |
-| `output.toc_chapter_numbers` | `true` | Automatically number top-level chapters in the PDF contents. Existing chapter numbers are kept. |
+| `output.toc_chapter_numbers` | `true` | Automatically label top-level chapters, such as `Chapter 1`. Existing chapter numbers are kept. A book with a chapter outline shows the label in titles, sidebars and every contents list. A plain folder shows it in the PDF contents only. |
+| `output.section_numbers` | `auto` | Section numbers (`1.1`, `1.1.1`). `auto` numbers a book that has a chapter outline and whose sections are not numbered by hand. `on` always numbers, counting on from numbers the author wrote. `off` never numbers. Numbers appear in the output only and are never written to the Markdown. |
+| `output.section_number_depth` | `3` | Deepest level that takes a number (2–6), counting the chapter as level 1. `3` numbers down to `1.1.1`. |
 | `output.pdf_timeout` | `120` | Maximum seconds to wait for Chromium to finish rendering a PDF page. Increase for very large books. |
 
 ### PDF Watermarks
@@ -156,6 +158,9 @@ Each margin is unset by default and inherits `style.margin` (which the active th
 | `output.site_url` | unset | Public base URL of the deployed site (e.g. `https://user.github.io/repo`). When set, a spec-compliant `sitemap.xml` is generated; without it no sitemap is written. |
 | `output.edit_base` | unset | Base URL for "edit this page" links (e.g. `https://github.com/user/repo/edit/main/`). |
 | `output.footer_html` | unset | Replaces the site's default "Built with mdPress" footer line. An explicit empty string removes the line entirely. Emitted as raw HTML. |
+| `output.head_html` | unset | Raw HTML added at the end of every site page's `<head>`. |
+| `output.sidebar_html` | unset | Raw HTML shown above the book's title in the site sidebar. |
+| `output.menu_html` | unset | Raw HTML added at the top of the toolbar's **More** menu. |
 | `output.show_theme_badge` | `false` | Render the theme name as a badge in the site sidebar. |
 | `book.favicon` | unset | Site icon: a project-relative image path or an absolute URL. Unset keeps the built-in book emoji. |
 | `book.logo` | unset | Image above the title in the site sidebar. |
