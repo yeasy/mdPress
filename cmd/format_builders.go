@@ -175,8 +175,8 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 		pdf.WithPrintBackground(true),
 		pdf.WithMetadata(pdfDocumentMetadata(bc.Config)),
 		pdf.WithTOCSource(bc.Config.BaseDir(), bc.Config.Book.Language, bc.ChapterFiles),
-		// Local images are served from the book root (see PDFParts).
-		pdf.WithAssetRoot(bc.Config.BaseDir()),
+		// Local images are served from their root (see PDFParts).
+		pdf.WithAssetRoot(imageRoot(bc.Config)),
 	}
 	if bookFonts {
 		marginOpts = append(marginOpts, pdf.WithBookFonts())
@@ -837,6 +837,7 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// Use the book root as the image-containment base so chapters can reference
 	// shared assets above their own directory (e.g. ../images/pic.png).
 	epubGen.SetBookRoot(bc.Config.BaseDir())
+	epubGen.SetImageRoot(imageRoot(bc.Config))
 	// EPUB styling contract: SetCSS carries only the user's custom CSS; the
 	// generator derives its own reader-friendly stylesheet from the theme.
 	epubGen.SetCSS(bc.CustomCSS)
@@ -888,7 +889,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 	// Determine the Typst project root: the book source directory, made
 	// absolute. Image paths are rewritten to be root-relative against this
 	// directory so that "typst compile --root <root>" can resolve them.
-	typstRoot, err := filepath.Abs(bc.Config.BaseDir())
+	typstRoot, err := filepath.Abs(imageRoot(bc.Config))
 	if err != nil {
 		return fmt.Errorf("failed to resolve book root directory: %w", err)
 	}

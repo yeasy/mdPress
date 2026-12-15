@@ -41,6 +41,7 @@ type UI struct {
 	ToggleSection  string
 	ThemeSwitcher  string
 	MoreTools      string // the toolbar's menu of less used tools
+	Language       string // names the menu that switches a book's language
 
 	// Site: search.
 	SearchPlaceholder string
@@ -117,6 +118,7 @@ var uiStrings = map[string]UI{
 		ToggleSection:           "Expand or collapse this section",
 		ThemeSwitcher:           "Theme",
 		MoreTools:               "More",
+		Language:                "Language",
 		SearchPlaceholder:       "Type to search…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "No results for",
@@ -181,6 +183,7 @@ var uiStrings = map[string]UI{
 		ToggleSection:           "展开或折叠此章节",
 		ThemeSwitcher:           "主题切换",
 		MoreTools:               "更多",
+		Language:                "语言",
 		SearchPlaceholder:       "输入关键词搜索…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "未找到相关结果：",
@@ -245,6 +248,7 @@ var uiStrings = map[string]UI{
 		ToggleSection:           "このセクションを展開/折りたたむ",
 		ThemeSwitcher:           "テーマ切り替え",
 		MoreTools:               "その他",
+		Language:                "言語",
 		SearchPlaceholder:       "検索…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "結果なし：",
@@ -309,6 +313,7 @@ var uiStrings = map[string]UI{
 		ToggleSection:           "이 섹션 펼치기/접기",
 		ThemeSwitcher:           "테마 전환",
 		MoreTools:               "더 보기",
+		Language:                "언어",
 		SearchPlaceholder:       "검색어 입력…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "검색 결과 없음:",
@@ -373,6 +378,7 @@ var uiStrings = map[string]UI{
 		ToggleSection:           "Développer ou réduire cette section",
 		ThemeSwitcher:           "Choix du thème",
 		MoreTools:               "Plus",
+		Language:                "Langue",
 		SearchPlaceholder:       "Rechercher…",
 		SearchKbd:               "Ctrl/⌘ K",
 		NoResultsFor:            "Aucun résultat pour",

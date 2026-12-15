@@ -43,6 +43,7 @@
   <header class="toolbar">
     <button class="toolbar-btn icon-only" id="btn-sidebar" title="{{.UI.ToggleTOC}}" aria-label="{{.UI.ToggleTOC}}" aria-controls="left-sidebar">☰</button>
     <a class="toolbar-brand" href="#">{{.Title}}</a>
+    <template id="mdpress-language-switcher"></template>
     <button class="toolbar-btn" id="btn-search" title="{{.UI.SearchTitle}}" aria-label="{{.UI.Search}}">🔍 {{.UI.Search}}</button>
     <button class="toolbar-btn icon-only" id="btn-theme" title="{{.UI.ToggleTheme}}" aria-label="{{.UI.ToggleTheme}}">🌙</button>
   </header>
@@ -59,7 +60,6 @@
 
   <!-- Center: main content area -->
   <main id="main-content" tabindex="-1">
-    <template id="mdpress-language-switcher"></template>
     {{if .HasCover}}
     <!-- Cover hero: synthesized from book metadata (excluded from search/TOC).
          Titles use <div> so they never enter the document outline. -->

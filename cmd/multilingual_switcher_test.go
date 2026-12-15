@@ -2,109 +2,325 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 
+	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
-// switcherLinkPattern captures the href of the switcher's link to a language.
-func switcherLink(t *testing.T, page, language string) string {
+// buildLanguages builds a project of the given languages, each a map of
+// Markdown files, and returns the output root.
+func buildLanguages(t *testing.T, siteURL string, formats []string, languages ...[3]any) string {
+	t.Helper()
+	root := t.TempDir()
+	list := "# Languages\n\n"
+	for _, language := range languages {
+		dir, name, files := language[0].(string), language[1].(string), language[2].([][2]string)
+		list += "* [" + name + "](" + dir + "/)\n"
+		config := "book:\n  title: \"" + name + " Book\"\n"
+		if siteURL != "" {
+			config += "output:\n  site_url: " + siteURL + "/" + dir + "\n"
+		}
+		config += "chapters:\n"
+		for _, file := range files {
+			title, _, _ := strings.Cut(strings.TrimPrefix(file[1], "# "), "\n")
+			config += "  - title: \"" + title + "\"\n    file: " + file[0] + "\n"
+			path := filepath.Join(root, dir, filepath.FromSlash(file[0]))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, path, file[1])
+		}
+		writeTestFile(t, filepath.Join(root, dir, "book.yaml"), config)
+	}
+	writeTestFile(t, filepath.Join(root, "LANGS.md"), list)
+	langs, err := i18n.ParseLangsFile(filepath.Join(root, "LANGS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreGlobalFlags(t)
+	quiet = true
+	out := filepath.Join(root, "_book")
+	if err := buildMultilingualTree(context.Background(), root, langs, formats, out, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	return out
+}
+
+func section(title, filler string) string {
+	return "## " + title + "\n\n" + strings.Repeat(filler+"\n\n", 14)
+}
+
+var (
+	englishBook = [3]any{"en", "English", [][2]string{
+		{"README.md", "# Intro\n\nHello.\n"},
+		{"guide/README.md", "# Guide\n\nStart.\n"},
+		{"guide/setup.md", "# Setup\n\n" + section("First step", "Words.") + section("Second step", "Words.") + section("Third step", "Words.")},
+	}}
+	chineseBook = [3]any{"zh", "中文", [][2]string{
+		{"README.md", "# 简介\n\n你好。\n"},
+		{"guide/README.md", "# 指南\n\n开始。\n"},
+		{"guide/setup.md", "# 安装\n\n" + section("第一步", "比英文更长的一段正文。") + section("第二步", "正文。") + section("第三步", "正文。")},
+		{"guide/extra.md", "# 补充\n\n只有中文。\n"},
+		{"notes/extra.md", "# 附注\n\n只有中文。\n"},
+	}}
+)
+
+func languageHref(t *testing.T, page, class string) string {
 	t.Helper()
 	body, err := os.ReadFile(page)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`<nav class="mdpress-lang-switcher".*?<a href="([^"]*)">` + regexp.QuoteMeta(language) + `</a>`).FindSubmatch(body)
+	m := regexp.MustCompile(`class="` + class + `"[^>]*? ?href="([^"]*)"|<nav class="` + class + `"[^>]*>.*?<a href="([^"]*)"`).FindSubmatch(body)
 	if m == nil {
-		t.Fatalf("%s has no switcher link to %s", page, language)
+		t.Fatalf("%s has no %s", page, class)
 	}
-	return string(m[1])
+	href := string(m[1]) + string(m[2])
+	if _, err := os.Stat(filepath.Join(filepath.Dir(page), filepath.FromSlash(href))); err != nil {
+		t.Errorf("%s: %s does not resolve: %v", page, href, err)
+	}
+	return href
 }
 
-// TestLanguageSwitcherStaysWithinTheOutputKind builds a two-language project
-// as both a site and a single-file HTML into the same output root. The zh
-// site's switcher used to link to the English single-file HTML
-// (../en/<Book>.html), throwing the reader out of the site, because the
-// single-file HTML was preferred everywhere once it existed.
-func TestLanguageSwitcherStaysWithinTheOutputKind(t *testing.T) {
-	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, "LANGS.md"), "# Languages\n\n* [English](en/)\n* [中文](zh/)\n")
-	for _, lang := range []struct{ dir, title string }{{"en", "English Book"}, {"zh", "Chinese Book"}} {
-		if err := os.MkdirAll(filepath.Join(root, lang.dir, "guide"), 0o755); err != nil {
-			t.Fatal(err)
+// The switch opens the same page in the other language, else the opening page
+// of its chapter, else the home page. A site links to a site and a single-file
+// HTML to a single-file HTML, though both exist.
+func TestLanguageSwitchOpensTheSamePage(t *testing.T) {
+	out := buildLanguages(t, "", []string{"site", "html"}, englishBook, chineseBook)
+	for _, tt := range []struct{ page, class, want string }{
+		{"zh/index.html", "header-language", "../en/index.html"},
+		{"zh/guide/setup.html", "header-language", "../../en/guide/setup.html"},
+		{"en/guide/setup.html", "header-language", "../../zh/guide/setup.html"},
+		{"zh/guide/setup.html", "header-languages", "../../en/guide/setup.html"},
+		{"zh/guide/extra.html", "header-language", "../../en/guide/index.html"},
+		{"zh/notes/extra.html", "header-language", "../../en/index.html"},
+		{"zh/中文-Book.html", "toolbar-btn toolbar-language", "../en/English-Book.html"},
+		{"zh/404.html", "notfound-language", "../en/index.html"},
+	} {
+		if got := languageHref(t, filepath.Join(out, filepath.FromSlash(tt.page)), tt.class); got != tt.want {
+			t.Errorf("%s: %s leads to %q, want %q", tt.page, tt.class, got, tt.want)
 		}
-		writeTestFile(t, filepath.Join(root, lang.dir, "book.yaml"),
-			"book:\n  title: \""+lang.title+"\"\nchapters:\n  - title: Intro\n    file: README.md\n  - title: Guide\n    file: guide/setup.md\n")
-		writeTestFile(t, filepath.Join(root, lang.dir, "README.md"), "# Intro\n\nHello.\n")
-		writeTestFile(t, filepath.Join(root, lang.dir, "guide", "setup.md"), "# Guide\n\nSetup.\n")
 	}
-	langs, err := i18n.ParseLangsFile(filepath.Join(root, "LANGS.md"))
+	page, err := os.ReadFile(filepath.Join(out, "zh", "guide", "setup.html"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, want := range []string{`title="English" aria-label="English">EN</a>`, `aria-label="语言"><a href="../../en/guide/setup.html"`, `<span lang="zh-CN" aria-current="true">中文</span>`} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	if strings.Contains(string(page), "mdpress-language-link") || strings.Contains(string(page), `hreflang="en-US" href`) {
+		t.Error("a slot was left behind, or alternates were declared without site_url")
+	}
+}
 
+func TestLanguageAlternates(t *testing.T) {
+	out := buildLanguages(t, "https://example.com/book", []string{"site"}, englishBook, chineseBook)
+	for _, tt := range []struct {
+		page         string
+		want, forbid []string
+	}{
+		{"zh/guide/setup.html", []string{
+			`hreflang="en-US" href="https://example.com/book/en/guide/setup.html"`,
+			`hreflang="zh-CN" href="https://example.com/book/zh/guide/setup.html"`,
+		}, []string{"x-default"}},
+		{"en/index.html", []string{
+			`hreflang="en-US" href="https://example.com/book/en/"`, `hreflang="zh-CN" href="https://example.com/book/zh/"`,
+			`hreflang="x-default" href="https://example.com/book/"`,
+		}, nil},
+		{"index.html", []string{`hreflang="x-default" href="https://example.com/book/"`, `hreflang="zh-CN" href="https://example.com/book/zh/"`}, nil},
+		{"zh/guide/extra.html", nil, []string{`rel="alternate"`}},
+	} {
+		body, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(tt.page)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tt.want {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s lacks %s", tt.page, want)
+			}
+		}
+		for _, forbid := range tt.forbid {
+			if strings.Contains(string(body), forbid) {
+				t.Errorf("%s should not contain %s", tt.page, forbid)
+			}
+		}
+	}
+}
+
+func TestLanguageShortName(t *testing.T) {
+	link := func(language string) languageLink {
+		return languageLink{languageBuildSummary: languageBuildSummary{Name: "Name", Language: language}, href: language}
+	}
+	for _, tt := range []struct{ language, other, want string }{
+		{"zh-CN", "en-US", "中"}, {"en-US", "zh-CN", "EN"}, {"ja-JP", "en", "日"}, {"ko", "en", "한"}, {"fr-FR", "en", "FR"},
+		{"zh-CN", "zh-TW", "简"}, {"zh-TW", "zh-CN", "繁"}, {"zh-Hant", "zh-Hans", "繁"}, {"", "en", "Name"},
+	} {
+		if got := languageShortName(link(tt.language), []languageLink{link(tt.language), link(tt.other)}); got != tt.want {
+			t.Errorf("%s beside %s = %q, want %q", tt.language, tt.other, got, tt.want)
+		}
+	}
+}
+
+func TestLanguageSwitchInTheBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test skipped in short mode")
+	}
+	if err := pdf.CheckChromiumAvailable(); err != nil {
+		t.Skipf("Chrome/Chromium unavailable: %v", err)
+	}
+	out := buildLanguages(t, "", []string{"site", "html"}, englishBook, chineseBook)
+	french := [3]any{"fr", "Français", [][2]string{{"README.md", "# Intro\n\nBonjour.\n"}}}
+	three := buildLanguages(t, "", []string{"site"}, englishBook, chineseBook, french)
+	browser, closeBrowser := chromedp.NewContext(t.Context())
+	defer closeBrowser()
+	ctx, cancel := context.WithTimeout(browser, 60*time.Second)
+	defer cancel()
+	if err := chromedp.Do(ctx); err != nil {
+		t.Skipf("Chrome/Chromium failed to start: %v", err)
+	}
+	server := httptest.NewServer(http.FileServer(http.Dir(out)))
+	defer server.Close()
+	many := httptest.NewServer(http.FileServer(http.Dir(three)))
+	defer many.Close()
+
+	speak := func(languages string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+			_, err := cdp.Call(ctx, target, emulation.SetUserAgentOverride, emulation.SetUserAgentOverrideParams{UserAgent: "test", AcceptLanguage: languages})
+			return err
+		})
+	}
+	// A redirect replaces the page a poll runs in, so ask again from outside.
+	opened := func(path string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				ready, err := chromedp.Evaluate[bool](`document.readyState === 'complete' && location.pathname === '`+path+`'`)(ctx, target)
+				if err == nil && ready {
+					return nil
+				}
+				if time.Now().After(deadline) {
+					return fmt.Errorf("%s did not open: %v", path, err)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		})
+	}
+	run := func(step string, actions ...chromedp.Action[chromedp.Void]) {
+		t.Helper()
+		if err := chromedp.Do(ctx, actions...); err != nil {
+			var where string
+			where, _ = chromedp.Run(ctx, chromedp.Evaluate[string](`location.href + ' ' + scrollY`))
+			t.Fatalf("%s: %v (at %s)", step, err, where)
+		}
+	}
+	shown := func(selector string) string {
+		return `(document.querySelector('` + selector + `')?.getClientRects().length > 0)`
+	}
+
+	run("first visit in a Chinese browser", chromedp.EmulateViewport(1200, 800), speak("zh-TW,en"), chromedp.Navigate(server.URL+"/"), opened("/zh/"))
+	run("first visit in a German browser", speak("de"), chromedp.Navigate(server.URL+"/"), opened("/en/"))
+	run("the list of outputs", chromedp.Navigate(server.URL+"/?list#languages"),
+		chromedp.Sleep(200*time.Millisecond), opened("/"))
+
+	// Reach the page without loading it, then switch from its second section.
+	run("switch keeps the page and the section",
+		chromedp.Navigate(server.URL+"/en/index.html"),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.sidebar-nav a[data-file="guide/setup.html"]').click()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/en/guide/setup.html' && !!document.querySelector('#second-step')`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#second-step').scrollIntoView({behavior: 'instant'})`),
+		chromedp.Click(chromedp.CSS(".header-language")),
+		opened("/zh/guide/setup.html"),
+		chromedp.Poll[chromedp.Void](`(() => {
+			const top = document.querySelectorAll('.content h2')[1].getBoundingClientRect().top;
+			return scrollY > 100 && top > 0 && top < 200;
+		})()`, chromedp.WithPollingTimeout(5*time.Second)))
+	run("the choice outlasts the browser's language", chromedp.Navigate(server.URL+"/"), opened("/zh/"))
+	run("a shared link stays in its language", chromedp.Navigate(server.URL+"/en/guide/setup.html"), opened("/en/guide/setup.html"))
+
+	for _, tt := range []struct {
+		name, url  string
+		width      int64
+		link, menu bool
+	}{
+		{"two languages, wide", server.URL + "/zh/guide/setup.html", 1200, true, false},
+		{"two languages, phone", server.URL + "/zh/guide/setup.html", 320, false, true},
+		{"three languages, wide", many.URL + "/zh/guide/setup.html", 1200, false, true},
+	} {
+		run(tt.name, chromedp.EmulateViewport(tt.width, 800), chromedp.Navigate(tt.url),
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('.header-more-btn').click()`))
+		type probe struct{ Link, Menu, Fits bool }
+		got, err := chromedp.Run(ctx, chromedp.Evaluate[probe](`({Link: `+shown(".header-language")+`, Menu: `+shown(".header-languages")+`,
+			Fits: document.documentElement.scrollWidth <= innerWidth})`))
+		if err != nil || got.Link != tt.link || got.Menu != tt.menu || !got.Fits {
+			t.Errorf("%s: %+v, %v; want link %v, menu %v and no overflow", tt.name, got, err, tt.link, tt.menu)
+		}
+	}
+	run("single-file HTML on a phone", chromedp.Navigate(server.URL+"/zh/中文-Book.html"),
+		chromedp.Poll[chromedp.Void](shown(".toolbar-language")+` && document.documentElement.scrollWidth <= innerWidth`, chromedp.WithPollingTimeout(3*time.Second)))
+}
+
+// The languages of a project can share images kept beside LANGS.md, in a whole
+// build and on their own, while anything above that stays out of reach.
+func TestLanguagesShareImages(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "book")
+	for _, dir := range []string{"book/images", "book/en/guide", "book/drafts"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const picture = `<svg xmlns="http://www.w3.org/2000/svg"/>`
+	writeTestFile(t, filepath.Join(project, "images", "court.svg"), picture)
+	writeTestFile(t, filepath.Join(root, "private.svg"), picture+"<!-- private -->")
+	writeTestFile(t, filepath.Join(project, "LANGS.md"), "* [English](en/)\n")
+	writeTestFile(t, filepath.Join(project, "en", "book.yaml"), "book:\n  title: Book\nchapters:\n  - title: Guide\n    file: guide/setup.md\n")
+	writeTestFile(t, filepath.Join(project, "en", "guide", "setup.md"), "# Guide\n\n![Court](../../images/court.svg)\n\n![Private](../../../private.svg)\n")
+
+	cfg, err := config.Discover(t.Context(), filepath.Join(project, "en"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := imageRoot(cfg); got != project {
+		t.Fatalf("image root of a listed language = %q, want %q", got, project)
+	}
+	restoreGlobalFlags(t)
 	quiet = true
-	out := filepath.Join(root, "_book")
-	if err := buildMultilingualTree(context.Background(), root, langs, []string{"site", "html"}, out, slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatalf("build: %v", err)
+	out := filepath.Join(root, "site")
+	if err := executeBuildForConfig(t.Context(), cfg, []string{"site"}, out, out, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile(filepath.Join(out, "guide", "setup.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), `src="../assets/img-`) || !strings.Contains(string(page), `private.svg"`) {
+		t.Errorf("the shared image should be published and the one outside left alone: %s", regexp.MustCompile(`<img[^>]*>`).FindAll(page, -1))
 	}
 
-	if got := switcherLink(t, filepath.Join(out, "zh", "index.html"), "English"); got != "../en/index.html" {
-		t.Errorf("zh site index links English to %q, want the English site ../en/index.html", got)
+	writeTestFile(t, filepath.Join(project, "drafts", "book.yaml"), "book:\n  title: Draft\nchapters:\n  - title: A\n    file: a.md\n")
+	writeTestFile(t, filepath.Join(project, "drafts", "a.md"), "# A\n")
+	draft, err := config.Discover(t.Context(), filepath.Join(project, "drafts"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := switcherLink(t, filepath.Join(out, "zh", "guide", "setup.html"), "English"); got != "../../en/index.html" {
-		t.Errorf("nested zh site page links English to %q, want ../../en/index.html", got)
+	if got := imageRoot(draft); got != draft.BaseDir() {
+		t.Errorf("image root of an unlisted folder = %q, want its own folder", got)
 	}
-	if got := switcherLink(t, filepath.Join(out, "zh", "Chinese-Book.html"), "English"); got != "../en/English-Book.html" {
-		t.Errorf("zh single-file HTML links English to %q, want the English single-file HTML", got)
-	}
-
-	t.Run("narrow screens", func(t *testing.T) {
-		if testing.Short() {
-			t.Skip("browser test skipped in short mode")
-		}
-		if err := pdf.CheckChromiumAvailable(); err != nil {
-			t.Skipf("Chrome/Chromium unavailable: %v", err)
-		}
-		browser, closeBrowser := chromedp.NewContext(t.Context())
-		defer closeBrowser()
-		ctx, cancel := context.WithTimeout(browser, 30*time.Second)
-		defer cancel()
-		if err := chromedp.Do(ctx); err != nil {
-			t.Skipf("Chrome/Chromium failed to start: %v", err)
-		}
-		server := httptest.NewServer(http.FileServer(http.Dir(out)))
-		defer server.Close()
-		for _, path := range []string{"/zh/guide/setup.html", "/zh/Chinese-Book.html"} {
-			type layoutProbe struct {
-				Document int  `json:"document"`
-				Prose    int  `json:"prose"`
-				Banner   bool `json:"banner"`
-			}
-			if err := chromedp.Do(ctx, chromedp.EmulateViewport(320, 800), chromedp.Navigate(server.URL+path)); err != nil {
-				t.Fatalf("load %s: %v", path, err)
-			}
-			layout, err := chromedp.Run(ctx, chromedp.Evaluate[layoutProbe](`(() => ({
-					document: document.documentElement.scrollWidth,
-					prose: document.querySelector('#main-content').clientWidth,
-					banner: !!document.querySelector('#main-content > .mdpress-lang-switcher')
-				}))()`))
-			if err != nil {
-				t.Fatalf("inspect %s: %v", path, err)
-			}
-			if layout.Document != 320 || layout.Prose < 280 || !layout.Banner {
-				t.Errorf("%s at 320px: layout %+v; want no overflow, readable prose, and switcher inside main", path, layout)
-			}
-		}
-	})
 }

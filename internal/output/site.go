@@ -120,6 +120,9 @@ type SiteGenerator struct {
 	// static/ directory whose contents are copied into the site root. Empty
 	// disables that copy.
 	BookRoot string
+	// ImageRoot bounds the images chapters may use when it is wider than
+	// BookRoot: the languages of one project can share theirs.
+	ImageRoot string
 	// SharedOutputDir marks the home page when other exports live beside it.
 	SharedOutputDir bool
 	// ReadingPreview keeps chapter pages available when a local download cannot be published.
@@ -290,6 +293,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 
 	// Deployed pages reference image files; the pipeline hands us data URIs.
 	assets := newAssetExtractor(outputDir)
+	assets.imageRoot = g.ImageRoot
 	assets.readingPreview = g.ReadingPreview
 	assets.attachmentIssue = g.AttachmentIssue
 	if g.ReadingPreview && g.NativeSidebar && g.PreviousPreview != "" {

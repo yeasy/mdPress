@@ -6,6 +6,21 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Upgrading
+
+- The language bar at the top of every page of a `LANGS.md` project is gone, with its `.mdpress-lang-switcher` class. Site pages carry `.header-language` in the toolbar and `.header-languages` in the **More** menu. Check custom CSS or scripts that target the old bar.
+
+### Added
+
+- Switching the language of a book opens the same page in the other language, at the section being read, instead of its home page. A page without a translation leads to its chapter's opening page, or else to the home page.
+- The root of a multi-language site opens the language chosen last time, or else the one the browser asks for. Add `#languages` to its address for the list of every output.
+- Translated pages name each other with `hreflang` links when each language sets `output.site_url`.
+- The languages of a project can share images kept beside `LANGS.md`, such as `../images/court.png`, in every output format.
+
+### Changed
+
+- The language switch is one quiet button in the toolbar, such as `EN` or `中`. On a phone, and with three or more languages, the languages are under **More** (⋯).
+
 ---
 
 ## [0.21.0] - 2026-12-15

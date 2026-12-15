@@ -25,6 +25,7 @@ body {
   background: var(--color-accent, #4285f4); color: #fff; text-decoration: none; font-weight: 500;
 }
 .notfound-home:hover { opacity: 0.9; }
+.notfound-language { display: block; margin-top: 1rem; color: inherit; opacity: .7; }
 html[data-theme="dark"] body { background: #1e1e2e; color: #cdd6f4; }
 html[data-theme="dark"] .notfound-site { color: #9399b2; }
 </style>
@@ -36,11 +37,11 @@ html[data-theme="dark"] .notfound-site { color: #9399b2; }
 </head>
 <body>
   <div class="notfound">
-    <template id="mdpress-language-switcher"></template>
     <p class="notfound-code">404</p>
     <h1 class="notfound-title">{{.Title}}</h1>
     <p class="notfound-site">{{.SiteTitle}}</p>
     <a class="notfound-home" id="notfound-home" href="{{.HomeLink}}">{{.HomeLabel}}</a>
+    <template id="mdpress-language-switcher"></template>
   </div>
   <script>
   /* Hosts serve this page for arbitrary URL depths without redirecting, so a

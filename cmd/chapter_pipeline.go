@@ -241,7 +241,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	// by the book root, so a shared ../assets/ works (matching what the ePub
 	// generator already did) while traversal outside the project does not.
 	if imageOptions.ContainmentRoot == "" {
-		imageOptions.ContainmentRoot = p.Config.BaseDir()
+		imageOptions.ContainmentRoot = imageRoot(p.Config)
 	}
 	if imageOptions.Logger == nil {
 		imageOptions.Logger = p.Logger

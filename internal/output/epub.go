@@ -6,6 +6,7 @@ package output
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/xml"
@@ -96,6 +97,8 @@ type EpubGenerator struct {
 	// ../images referenced from chapters in docs/). When empty, the common
 	// ancestor of all chapter source directories is used instead.
 	bookRoot string
+	// imageRoot, when set, bounds images instead of bookRoot.
+	imageRoot string
 	// thm is the active document theme; when set the generator can derive
 	// EPUB-appropriate CSS from it (reader-friendly, literal values).
 	thm *theme.Theme
@@ -155,6 +158,10 @@ func (g *EpubGenerator) SetTheme(thm *theme.Theme) {
 func (g *EpubGenerator) SetBookRoot(root string) {
 	g.bookRoot = root
 }
+
+// SetImageRoot lets chapters use images outside the book root, below dir: the
+// languages of one project can share theirs.
+func (g *EpubGenerator) SetImageRoot(dir string) { g.imageRoot = dir }
 
 // SetContext bounds the remote image downloads Generate performs: once ctx
 // is canceled (for example on Ctrl+C) in-flight transfers and pending retries
@@ -1585,7 +1592,7 @@ func (g *EpubGenerator) collectChapterAssets() ([]EpubChapter, []*epubAsset, err
 	}
 
 	for i := range chapters {
-		updated, chapterAssets, err := collectImageAssetsFromHTML(chapters[i].HTML, chapters[i].SourceDir, containBase, remoteTempDir, collector)
+		updated, chapterAssets, err := collectImageAssetsFromHTML(chapters[i].HTML, chapters[i].SourceDir, cmp.Or(g.imageRoot, containBase), remoteTempDir, collector)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to collect EPUB assets for chapter %q: %w", chapters[i].Title, err)
 		}

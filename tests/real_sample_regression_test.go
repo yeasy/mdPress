@@ -42,7 +42,7 @@ func TestRealSample_LearningPickleballLangsIndependentOutputs(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "learning")
 	buildFormatIn(t, workDir, "html", "--output", root+".html", "--no-plugins")
 	landing, err := url.PathUnescape(readTextFile(t, filepath.Join(root, "index.html")))
-	if err != nil || !strings.Contains(landing, "Language Variants") {
+	if err != nil || !strings.Contains(landing, "mdpress-language") {
 		t.Fatalf("invalid language landing page in %s (URL decoding error: %v)", root, err)
 	}
 

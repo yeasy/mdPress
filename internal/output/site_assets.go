@@ -126,6 +126,7 @@ var dataURIExtensions = map[string]string{
 type assetExtractor struct {
 	downloads      map[string]string // resolved source to site path, for this build only
 	outputDir      string
+	imageRoot      string // Wider than the book root when languages share images.
 	previous       *os.Root
 	readingPreview bool
 	// attachmentIssue, when set, receives a download that cannot be
@@ -209,7 +210,7 @@ var localImgSrcPattern = regexp.MustCompile(`<img([^>]*?)src="([^"]+)"([^>]*)>`)
 // asked to keep files rather than inline them.
 //
 // chapterDir is the chapter's directory relative to bookRoot; an image is only
-// published when it resolves inside bookRoot, so a chapter cannot pull in a
+// published when it resolves inside bookRoot (or imageRoot, when set), so a chapter cannot pull in a
 // file from elsewhere on the machine.
 func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapterDir string) string {
 	if bookRoot == "" || !strings.Contains(html, "<img") {
@@ -231,7 +232,13 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 		}
 		// Resolve relative to the chapter, but contain within the book root.
 		rel := path.Join(filepath.ToSlash(chapterDir), filepath.ToSlash(decoded))
-		source, err := utils.SafeJoin(bookRoot, rel)
+		root := bookRoot
+		if a.imageRoot != "" {
+			if below, err := filepath.Rel(a.imageRoot, bookRoot); err == nil {
+				root, rel = a.imageRoot, path.Join(filepath.ToSlash(below), rel)
+			}
+		}
+		source, err := utils.SafeJoin(root, rel)
 		if err != nil {
 			slog.Warn("skipping site image that resolves outside the project",
 				slog.String("src", src), slog.String("chapter_dir", chapterDir))

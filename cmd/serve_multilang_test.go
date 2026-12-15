@@ -72,7 +72,7 @@ func TestBuildServeOutputHonorsLangsFile(t *testing.T) {
 	if strings.Contains(string(en), "手册") {
 		t.Error("the other language leaked into the en sidebar")
 	}
-	if !strings.Contains(string(en), "mdpress-lang-switcher") {
+	if !strings.Contains(string(en), `class="header-languages"`) {
 		t.Error("en page is missing the language switcher")
 	}
 	if _, err := os.Stat(filepath.Join(out, "zh", "index.html")); err != nil {

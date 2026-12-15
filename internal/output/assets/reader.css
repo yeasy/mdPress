@@ -89,6 +89,22 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 .page-header .header-right > :is(.reader-action,.header-search-btn) svg { width: 18px; height: 18px; }
 .page-header .header-right > .header-search-btn svg { stroke-width: 1.65; }
 
+/* A book in two languages switches with one quiet tap. */
+.header-language {
+  display: inline-grid; place-items: center; box-sizing: border-box; min-width: 32px; height: 32px; padding: 0 6px;
+  border-radius: 8px; color: var(--reader-tool); font-size: .8rem; font-weight: 500; line-height: 1; text-decoration: none;
+}
+.header-language:hover { background: var(--reader-soft); color: var(--reader-link); }
+.header-language:focus-visible, .header-languages a:focus-visible { outline: 2px solid var(--reader-link); outline-offset: 1px; }
+.header-languages { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 2px 2px 2px .6rem; font-size: .86rem; }
+.header-languages::before { content: attr(aria-label); margin-inline-end: auto; padding-inline-end: .75rem; color: var(--reader-ink); }
+.header-languages > * { padding: .3rem .5rem; border-radius: 6px; line-height: 1.3; text-decoration: none; }
+.header-languages > a { color: var(--reader-ink); }
+.header-languages > a:hover { background: var(--reader-soft); color: var(--reader-link); }
+.header-languages > span { background: var(--reader-soft); color: var(--reader-link); }
+/* Two languages need no second switch in the menu, except on a phone. */
+@media (min-width: 601px) { .header-language ~ .header-more .header-languages { display: none; } }
+
 .header-more { position: relative; order: 1; display: flex; flex: none; }
 .header-more:not(:has(.header-more-menu > :not([hidden]))) { display: none; }
 .header-more-btn {
@@ -243,6 +259,8 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   #reader-panel-body :is(textarea,input,select) { font-size: 1rem; }
 }
 @media (max-width: 600px) {
+  .header-language { display: none; }
+  .header-languages > * { padding: .55rem .6rem; }
   body:not([data-reading-preview], [data-reading-share]) .page-header { gap: 5px; padding-right: 7px; }
   body:not([data-reading-preview], [data-reading-share]) .page-header .header-right { gap: 3px; }
   .reader-action { min-width: 30px; padding-inline: 5px; }

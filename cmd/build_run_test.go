@@ -588,8 +588,7 @@ func TestWriteMultilingualLandingPage_RootOutputUsesRelativeSlashNormalizedLinks
 		`href="zh/book.pdf"`,
 		// English has both a site and a single-file HTML; the landing page
 		// redirects to the site, the browsable edition, not the download.
-		`window.location.href = "en_site/index.html"`,
-		`Open default now`,
+		`"href":"en_site/index.html"`,
 	} {
 		if !strings.Contains(html, expected) {
 			t.Fatalf("landing page missing %q\n%s", expected, html)
@@ -635,7 +634,7 @@ func TestWriteMultilingualLandingPage_FileOverrideWritesBookIndex(t *testing.T) 
 	for _, expected := range []string{
 		`href="en/book.html"`,
 		`href="zh/book.html"`,
-		`window.location.href = "en/book.html"`,
+		`"href":"en/book.html"`,
 	} {
 		if !strings.Contains(html, expected) {
 			t.Fatalf("landing page missing %q\n%s", expected, html)
@@ -652,8 +651,9 @@ func TestWriteMultilingualLandingPage_DirectoryOverrideWritesIndex(t *testing.T)
 
 	summaries := []languageBuildSummary{
 		{
-			Name: "English",
-			Dir:  "en",
+			Name:     "English",
+			Dir:      "en",
+			Language: "en-US",
 			Outputs: map[string]string{
 				"html": filepath.Join(outputDir, "en", "book.html"),
 			},
@@ -680,8 +680,8 @@ func TestWriteMultilingualLandingPage_DirectoryOverrideWritesIndex(t *testing.T)
 	for _, expected := range []string{
 		`href="en/book.html"`,
 		`href="zh/book.html"`,
-		`window.location.href = "en/book.html"`,
-		`Open default now`,
+		`"href":"en/book.html"`,
+		`localStorage.getItem('mdpress-language')`,
 	} {
 		if !strings.Contains(html, expected) {
 			t.Fatalf("landing page missing %q\n%s", expected, html)
@@ -696,24 +696,6 @@ func TestWriteMultilingualLandingPage_DirectoryOverrideWritesIndex(t *testing.T)
 	}
 	if len(tmpMatches) != 0 {
 		t.Fatalf("expected no temp files left behind, found %v", tmpMatches)
-	}
-}
-
-func TestInjectBannerIntoHTML(t *testing.T) {
-	const banner = `<nav class="mdpress-lang-switcher">English</nav>`
-	const outside = `<html><head></head><body>Custom HTML</body></html>`
-	if got := injectBannerIntoHTML(outside, banner); got != outside {
-		t.Fatalf("unmarked HTML changed: %s", got)
-	}
-
-	fixture := `<html><head></head><body><main>` + languageSwitcherSlot + `Content</main></body></html>`
-	got := injectBannerIntoHTML(fixture, banner)
-	if !strings.Contains(got, `<main>`+banner+`Content</main>`) ||
-		!strings.Contains(got, languageSwitcherStyle+`</head>`) || strings.Contains(got, languageSwitcherSlot) {
-		t.Fatalf("switcher should be inside main with its styles in head: %s", got)
-	}
-	if again := injectBannerIntoHTML(got, banner); again != got {
-		t.Fatal("repeated injection changed the document")
 	}
 }
 

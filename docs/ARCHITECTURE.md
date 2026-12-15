@@ -168,7 +168,8 @@ graph TB
 | `project.go` | Resolve source, `--subdir`, `--branch`, `--config` and `--summary` into a loaded config (shared by `build` and `serve`) |
 | `build.go` | Build command: flag handling and dispatch to the build run |
 | `build_run.go` | Core build execution: assemble the book once, then render every requested format |
-| `build_multilingual.go` | `LANGS.md` projects: per-language builds, landing page, language switcher |
+| `build_multilingual.go` | `LANGS.md` projects: per-language builds and the landing page |
+| `language_switch.go` | Links the languages of a project: same-page switch, `hreflang`, redirect from the root |
 | `build_orchestrator.go` | `buildOrchestrator` for concurrent chapter processing |
 | `chapter_source.go` | Read, normalize, expand variables and parse one chapter (shared by build, serve and validate) |
 | `chapter_pipeline.go` | Parallel chapter parsing and post-processing pipeline |

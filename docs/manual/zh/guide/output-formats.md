@@ -65,7 +65,7 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 站点默认输出到项目下的 `_book/`，`mdpress serve` 也使用这个目录。构建成功后，mdPress 会整体替换独立站点目录，清理改名或删除章节留下的旧页面。请把自己的文件另存到别处。如果 mdPress 无法识别独立站点，或发现目录里还有其他格式的成品，请用 `--output ./website` 指定新目录。
 
 **多语言例外：**含 `LANGS.md` 的项目会在输出根目录下为每种语言构建一棵树——
-`<输出目录>/en/`、`<输出目录>/zh/`——语言切换页位于 `<输出目录>/index.html`。
+`<输出目录>/en/`、`<输出目录>/zh/`——`<输出目录>/index.html` 会打开适合读者的语言。
 不传 `--output` 时，根目录就是 `_book/`。
 
 远程 GitHub 构建（例如 `mdpress build https://github.com/user/repo`）在不传

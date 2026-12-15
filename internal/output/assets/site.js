@@ -174,12 +174,28 @@
     return '#';
   }
 
+  // Where each other language's links lead from the page at the given address.
+  function languageTargets(doc, address) {
+    return Array.from(doc.querySelectorAll('.page-header a[data-mdpress-language]'), function(link) {
+      return [link.dataset.mdpressLanguage, new URL(link.getAttribute('href'), address).href];
+    });
+  }
+
+  function setLanguageTargets(targets) {
+    targets.forEach(function(target) {
+      document.querySelectorAll('.page-header a[data-mdpress-language]').forEach(function(link) {
+        if (link.dataset.mdpressLanguage === target[0]) link.href = target[1];
+      });
+    });
+  }
+
   // Keep the server markup before reader controls or heading anchors mutate
   // it. This is also the cached response for Back to the initial page.
   if (!readingPreview && !readingShare && !localPreview && mainContent) {
     pageCache.set(location.origin + location.pathname, {
       title: document.title, contentHTML: mainContent.innerHTML,
       breadcrumbHTML: document.querySelector('.page-breadcrumb')?.innerHTML,
+      languages: languageTargets(document, location.href),
       url: new URL(location.href)
     });
   }
@@ -851,6 +867,7 @@
       title: doc.title || document.title,
       contentHTML: content.innerHTML,
       breadcrumbHTML: breadcrumbHTML,
+      languages: languageTargets(doc, fallbackURL),
       url: fallbackURL
     };
   }
@@ -932,6 +949,7 @@
     }
     var breadcrumbNav = document.querySelector('.page-breadcrumb');
     if (breadcrumbNav && payload.breadcrumbHTML) breadcrumbNav.innerHTML = payload.breadcrumbHTML;
+    setLanguageTargets(payload.languages);
     if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
     if (window.__wrapTables) window.__wrapTables(mainContent);
     if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
@@ -1053,8 +1071,48 @@
     }
   };
 
-  // Language links open a different edition with its own navigation and search index.
-  var chapterLinks = '.sidebar-home-link, .sidebar-nav a, .page-nav a, .content a:not(.mdpress-lang-switcher a)';
+  // A language link opens another edition, with its own navigation and search
+  // index. Remember the choice for the book's front page, and hand over the
+  // section being read: translated headings have their own ids, so the place
+  // is a heading's position among headings of the same levels.
+  function sitePath(path) { return path.replace(/\/$/, '/index.html'); } // Servers drop index.html.
+  function headingOutline() {
+    var headings = Array.from(mainContent.querySelectorAll('h2[id], h3[id], h4[id]'));
+    return { headings: headings, levels: headings.map(function(h) { return h.tagName[1]; }).join('') };
+  }
+  document.addEventListener('click', function(e) {
+    var link = e.target.closest('a[data-mdpress-language]');
+    if (!link || !mainContent) return;
+    try {
+      localStorage.setItem('mdpress-language', link.dataset.mdpressLanguage);
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var path = sitePath(new URL(link.href).pathname);
+      if (!decodeURI(path).endsWith('/' + currentFile)) return;
+      var outline = headingOutline();
+      var line = document.querySelector('.page-header').getBoundingClientRect().bottom + 48;
+      var index = outline.headings.findLastIndex(function(h) { return h.getBoundingClientRect().top <= line; });
+      if (index >= 0) sessionStorage.setItem('mdpress-language-place', JSON.stringify({ path: path, levels: outline.levels, index: index }));
+    } catch (err) { /* Storage can be unavailable; the link still works. */ }
+  });
+  (function() {
+    var place;
+    try {
+      place = JSON.parse(sessionStorage.getItem('mdpress-language-place'));
+      sessionStorage.removeItem('mdpress-language-place');
+    } catch (err) { return; }
+    if (!place || !mainContent || location.hash || place.path !== sitePath(location.pathname)) return;
+    var outline = headingOutline();
+    if (outline.levels !== place.levels) return;
+    var heading = outline.headings[place.index];
+    heading.scrollIntoView({ block: 'start', behavior: 'instant' });
+    // Pictures above may still push it down while they load.
+    var settled = window.scrollY;
+    window.addEventListener('load', function() {
+      if (Math.abs(window.scrollY - settled) < 2) heading.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }, { once: true });
+  })();
+
+  var chapterLinks = '.sidebar-home-link, .sidebar-nav a, .page-nav a, .content a';
 
   document.addEventListener('mouseover', function(e) {
     var link = e.target.closest(chapterLinks);

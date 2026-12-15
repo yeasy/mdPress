@@ -163,6 +163,7 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	})
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()
+	siteGen.ImageRoot = imageRoot(cfg)
 	siteGen.SharedOutputDir = mode.sharedOutputDir
 	siteGen.ReadingPreview = mode.readingPreview
 	siteGen.ReadingFile = mode.readingFile
