@@ -82,6 +82,7 @@ v0.18.0  ███████████████████████�
 v0.19.0  █████████████████████████████████████████ released (2026-12-11)
 v0.20.0  █████████████████████████████████████████ released (2026-12-13)
 v0.20.1  █████████████████████████████████████████ released (2026-12-13)
+v0.21.0  █████████████████████████████████████████ released (2026-12-15)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1439,6 +1440,10 @@ Chapters and sections are numbered automatically in every output, with numbers w
 ## v0.20.1 — Editing without stalls
 
 Joining paragraphs and moving between them in the browser preview no longer waits for the book to rebuild. Return starts a new paragraph while editing in place, a bare arrow key no longer turns the page where it can be edited, and every site page lists its keyboard shortcuts.
+
+## v0.21.0 — A calmer reading page
+
+The toolbar keeps the everyday tools in view and the rest under More. The end of a page leads with the next page, with the previous page and the page count on one row below it. Figure mentions link to their figures, search marks its words on the page, and the publish check fixes certain problems in one click.
 
 ## v1.0.0 - Stable Release
 

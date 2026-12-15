@@ -6,6 +6,14 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.21.0] - 2026-12-15
+
+### Upgrading
+
+- The markup at the end of a site page changed. `.page-nav` lists the next page before the previous one and ends with the page count (`.page-count`). The list of referring sections (`.reader-backlinks`) is gone, and the edit link and credit sit in a new `.page-foot`. Check custom CSS or scripts that target these.
+
 ### Added
 
 - A mention of a numbered figure or table in the text, such as “see Figure 1-2” or “如图 1-2 所示”, becomes a link in web output and the live preview. Selecting it jumps to the figure, and hovering for about a second previews the figure in place. A figure in another chapter is linked when only one caption in the book uses that number.
@@ -18,8 +26,8 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - The toolbar of web output and the live preview keeps only the everyday tools in view, as quiet icons named on hover: search, notes and, in the editable preview, editing. The theme, the reading assistant settings and the publish check are under **More** (⋯).
-- The end of a page in web output and the live preview leads with the next page. The previous page and the passages that refer to the page share one quieter row below it, so opening the references no longer pushes the next page away. The page count and the mdPress credit fit on one line, and the credit links to the project.
-- A previous or next link, or a reference, to a page whose title other pages share names its chapter, as in “Chapter 8 · Summary”. In Chinese books these links now say 上一页 and 下一页, because they often lead to a section rather than a chapter.
+- The end of a page in web output and the live preview leads with the next page. The previous page and the page count share one quieter row below it, and the mdPress credit links to the project. The list of sections that refer to the page is gone, because it drew readers away from the text. Backlinks stay in the Mac app's status bar.
+- A previous or next link to a page whose title other pages share names its chapter, as in “Chapter 8 · Summary”. In Chinese books these links now say 上一页 and 下一页, because they often lead to a section rather than a chapter.
 - Opening a chapter's Markdown source in the browser preview shows the passage you were reading instead of the top of the file. Returning to the preview goes back to the same place, or to the words you just edited.
 
 ### Fixed
@@ -1951,7 +1959,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/yeasy/mdpress/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/yeasy/mdpress/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/yeasy/mdpress/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/yeasy/mdpress/compare/v0.18.0...v0.19.0
