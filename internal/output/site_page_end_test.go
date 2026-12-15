@@ -40,13 +40,13 @@ func TestPageLinkTitlesNameTheChapterOfARepeatedTitle(t *testing.T) {
 	}
 }
 
-// The references open below the row they share with the previous page, and
-// neither may cover the other's click target.
-func TestPageEndKeepsTheNextPageInPlace(t *testing.T) {
+// The previous page and the page count share the row under the next page, and
+// a long title never pushes the count off it.
+func TestPageEndLeadsWithTheNextPage(t *testing.T) {
 	dir := t.TempDir()
 	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
 	long := strings.Repeat("A very long chapter title ", 8)
-	gen.AddChapter(SiteChapter{Title: long, Filename: "a.html", Content: `<p>See <a href="b.html">the next one</a>.</p>`})
+	gen.AddChapter(SiteChapter{Title: long, Filename: "a.html", Content: "<p>First.</p>"})
 	gen.AddChapter(SiteChapter{Title: "B", Filename: "b.html", Content: "<p>Text.</p>"})
 	gen.AddChapter(SiteChapter{Title: "C", Filename: "c.html", Content: "<p>Last.</p>"})
 	if err := gen.Generate(dir); err != nil {
@@ -60,21 +60,17 @@ func TestPageEndKeepsTheNextPageInPlace(t *testing.T) {
 		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(width, 900),
 			chromedp.Navigate(srv.URL+"/b.html"),
-			chromedp.WaitVisible(chromedp.CSS(".reader-backlinks summary")),
+			chromedp.WaitVisible(chromedp.CSS(".page-count")),
 			evalInto(`(() => {
 				const box = s => document.querySelector(s).getBoundingClientRect();
 				const hit = s => { const b = box(s); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest(s); };
-				const next = box('.page-nav .next'), prev = box('.page-nav .prev'), refs = box('.reader-backlinks summary');
+				const next = box('.page-nav .next'), prev = box('.page-nav .prev'), count = box('.page-count');
 				if (document.documentElement.scrollWidth > innerWidth) return 'page scrolls sideways';
 				if (prev.top < next.bottom) return 'next page is not first';
-				if (Math.abs(prev.top - refs.top) > 1) return 'references are not on the previous-page row';
-				if (prev.right > refs.left) return 'previous page runs into the references';
-				if (!hit('.page-nav .prev') || !hit('.reader-backlinks summary')) return 'a click target is covered';
-				document.querySelector('.reader-backlinks details').open = true;
-				if (box('.page-nav .next').top !== next.top) return 'opening the references moved the next page';
-				if (box('.reader-backlinks li').top < prev.bottom) return 'references cover the previous page';
-				const count = box('.page-meta'), credit = box('.build-meta');
-				if (Math.abs(count.bottom - credit.bottom) > 1) return 'page count and credit are on two lines';
+				if (Math.abs(prev.top - count.top) > 1) return 'page count is not on the previous-page row';
+				if (prev.right > count.left) return 'previous page runs into the page count';
+				if (Math.abs(count.right - next.right) > 1) return 'page count does not line up with the next page';
+				if (!hit('.page-nav .prev')) return 'the previous page is covered';
 				return '';
 			})()`, &problem)); err != nil {
 			t.Fatal(err)

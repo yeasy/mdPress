@@ -290,7 +290,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
     margin-left: var(--reader-contents-width) !important;
   }
   body[data-reading-preview] .main-body { grid-template-columns: minmax(0, 1fr); }
-  body[data-reading-preview] :is(.page-header, .page-meta, .sidebar-resize-handle) {
+  body[data-reading-preview] :is(.page-header, .page-meta, .page-count, .sidebar-resize-handle) {
     display: none;
   }
   body[data-reading-preview] .content {

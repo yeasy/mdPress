@@ -14,7 +14,7 @@
   document.body.append(card);
   let anchor, trigger, hoverTimer, hideTimer, generation = 0, pinned = false;
   function target(a) {
-    if (!(a instanceof HTMLAnchorElement) || !a.matches('#main-content a[href],a.reader-ask-citation') || a.closest('.page-nav,.page-meta,.build-meta,.reader-backlinks') ||
+    if (!(a instanceof HTMLAnchorElement) || !a.matches('#main-content a[href],a.reader-ask-citation') || a.closest('.page-nav,.page-meta,.build-meta') ||
         a.matches('[download],.header-anchor,[role="doc-backlink"],[role="doc-noteref"]')) return null;
     let u;
     try { u = new URL(a.href,location.href); } catch { return null; }

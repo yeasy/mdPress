@@ -349,7 +349,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	}
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
 	linkTitles := pageLinkTitles(g.Chapters)
-	backlinks := buildReaderBacklinks(flatPages, linkTitles, bodyLinks)
 	headTitles := pageHeadTitles(g.Chapters)
 	// Pages are independent once their content is extracted, so they are
 	// rendered and written in parallel: a 300-chapter book spent most of a
@@ -407,7 +406,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      extractDescription(extracted[i]),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
-			Backlinks:        backlinks.render(page.Filename, page.Filename, ui),
 			SidebarHTML:      sidebarHTML,
 			HomeLink:         relativeSiteHref(page.Filename, "index.html"),
 			SitemapLink:      sitemapLink,
@@ -496,7 +494,6 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      firstDescription,
 			Breadcrumbs:      nil,
 			Content:          firstContent,
-			Backlinks:        backlinks.render(firstPage.Filename, "index.html", ui),
 			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
@@ -676,7 +673,6 @@ type pageData struct {
 	NativeSidebar    bool
 	ReadingFile      bool
 	ReaderSource     string
-	Backlinks        string
 	BookVersion      string
 	SiteTitle        string
 	SiteSubtitle     string

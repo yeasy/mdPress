@@ -1,19 +1,12 @@
 package output
 
 import (
-	"fmt"
-	"html"
 	"net/url"
 	"path"
 	"strings"
 
 	dom "golang.org/x/net/html"
-
-	"github.com/yeasy/mdpress/internal/i18n"
 )
-
-type readerBacklink struct{ file, section, label, context string }
-type readerBacklinks map[string][]readerBacklink
 
 func readerAttr(n *dom.Node, key string) string {
 	value, _ := attrValue(n, key)
@@ -30,32 +23,6 @@ func readerText(n *dom.Node) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-// Index authored body links before the navigation and reader chrome are added.
-// The current heading is the most precise stable location to return to.
-// titles gives each page the name that tells it apart from its namesakes.
-func buildReaderBacklinks(pages []SiteChapter, titles map[string]string, linksByPage [][]readerBodyLink) readerBacklinks {
-	index := readerBacklinks{}
-	for source, links := range linksByPage {
-		seen := map[[2]string]bool{}
-		for _, link := range links {
-			key := [2]string{link.Target, link.Section}
-			if link.Target == pages[source].Filename || seen[key] {
-				continue
-			}
-			seen[key] = true
-			label := titles[pages[source].Filename]
-			if label == "" {
-				label = pages[source].Title
-			}
-			if link.Heading != "" && link.Heading != pages[source].Title {
-				label += " › " + link.Heading
-			}
-			index[link.Target] = append(index[link.Target], readerBacklink{pages[source].Filename, link.Section, label, link.Context})
-		}
-	}
-	return index
-}
-
 type readerBodyLink struct {
 	Target   string `json:"t"`
 	Fragment string `json:"f,omitempty"`
@@ -65,7 +32,7 @@ type readerBodyLink struct {
 }
 
 // Read from the rendered chapter body so escaped examples, code, and generated
-// navigation never become relationships in the knowledge map or backlinks.
+// navigation never become relationships in the knowledge map.
 func readerBodyLinks(pages []SiteChapter, bodies []string, projectFiles, includeFragments bool) [][]readerBodyLink {
 	known := make(map[string]string, len(pages)+1)
 	for _, p := range pages {
@@ -155,19 +122,4 @@ func readerBodyLinks(pages []SiteChapter, bodies []string, projectFiles, include
 		visit(doc)
 	}
 	return result
-}
-
-func (index readerBacklinks) render(target, from string, ui i18n.UI) string {
-	refs := index[target]
-	if len(refs) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, `<aside class="reader-backlinks"><details><summary>%s</summary><ul>`, html.EscapeString(fmt.Sprintf(ui.ReferencedBy, len(refs))))
-	for _, ref := range refs {
-		u := url.URL{Path: relativeSiteHref(from, ref.file), Fragment: ref.section}
-		fmt.Fprintf(&b, `<li><a href="%s">%s</a><p>%s</p></li>`, html.EscapeString(u.String()), html.EscapeString(ref.label), html.EscapeString(ref.context))
-	}
-	b.WriteString("</ul></details></aside>")
-	return b.String()
 }

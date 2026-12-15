@@ -515,14 +515,15 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 
 /* ===== Page Navigation ===== */
 /* Reading on is the one prominent choice at the end of a page. Going back and
-   the pages that refer here share a quieter row below it. */
-.page-nav { margin-top: 2.6rem; }
+   the place in the book share a quieter row below it. */
+.page-nav { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem 1.25rem; margin-top: 2.6rem; }
 .page-nav:not(:has(a)) { display: none; }
 /* Deepen the book's link color against the tinted navigation surfaces. */
 .nav-item.active, .page-nav .next { color: color-mix(in srgb, var(--reader-link) 88%, black); }
 .page-nav a, .page-nav a:hover { text-decoration: none; }
 .page-nav .nav-label { font-size: .8rem; color: #5f5f5f; }
 .page-nav .next {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -535,12 +536,9 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 .page-nav .next::after { content: "→"; content: "→" / ""; grid-area: 1 / 2 / span 2; font-size: 1.15rem; }
 .page-nav .next .nav-title { font-weight: 600; line-height: 1.5; text-wrap: balance; overflow-wrap: anywhere; }
 .page-nav .prev {
-  display: block;
   position: relative;
-  z-index: 1; /* above the references block that shares this row */
-  width: fit-content;
+  justify-self: start;
   max-width: 100%;
-  margin-top: .35rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -548,6 +546,7 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
   font-size: .88rem;
   line-height: 44px;
 }
+.page-count { grid-column: 2; color: #6a6a6a; font-size: .82rem; line-height: 44px; font-variant-numeric: tabular-nums; }
 .page-nav .prev::before { content: "← "; content: "← " / ""; }
 .page-nav .prev:hover .nav-title { text-decoration: underline; text-underline-offset: .18em; }
 .visually-hidden, .page-nav .prev .nav-label {
@@ -562,7 +561,7 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 /* ===== Page Foot ===== */
 .page-foot { margin-top: 1.6rem; text-align: center; }
 .page-meta, .build-meta { color: #6a6a6a; font-size: .78rem; }
-/* The default credit joins the page count on one line; a book's own copyright
+/* The default credit joins the edit link on one line; a book's own copyright
    or footer keeps a line to itself. */
 .page-foot:has(.build-meta-default:first-child) > * { display: inline; }
 .page-foot:has(.build-meta-default:first-child) > .page-meta + .build-meta::before { content: "· "; }
@@ -584,7 +583,6 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
   text-underline-offset: .22em;
 }
 .build-meta .build-meta-default a:hover { text-decoration-color: currentColor; }
-.page-meta-sep { margin: 0 2px; }
 .edit-page-link { color: var(--color-link, #4285f4); text-decoration: none; }
 .edit-page-link:hover { text-decoration: underline; }
 
@@ -1021,7 +1019,7 @@ html[data-theme="dark"] .content p.caption { color: #a6adc8; }
 html[data-theme="dark"] .content hr { background: #363849; }
 html[data-theme="dark"] .page-nav .next { background: #2a2b3d; }
 html[data-theme="dark"] .page-nav .next:hover { background: #34374c; }
-html[data-theme="dark"] .page-nav :is(.nav-label, .prev) { color: var(--reader-muted); }
+html[data-theme="dark"] .page-nav :is(.nav-label, .prev, .page-count) { color: var(--reader-muted); }
 html[data-theme="dark"] .page-meta, html[data-theme="dark"] .build-meta { color: #9399b2; }
 html[data-theme="dark"] .build-meta a { color: #89b4fa; }
 html[data-theme="dark"] .build-meta .build-meta-default a { color: inherit; }

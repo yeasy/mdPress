@@ -162,8 +162,8 @@ enum ReaderPositionBridge {
                 return true;
             }
 
-            const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .reader-backlinks, .page-properties, .build-meta, .heading-number";
-            const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .reader-backlinks, .page-properties, .build-meta, .heading-number";
+            const notEditable = "a, button, input, select, textarea, summary, nav, [contenteditable], [role='button'], [role='link'], .page-properties, .build-meta, .heading-number";
+            const notSelectable = "button, input, select, textarea, summary, nav, [contenteditable], [role='button'], .page-properties, .build-meta, .heading-number";
             const renderedLink = "a[href]:not(.header-anchor, .footnote-ref, .footnote-backref, [download])";
 
             function manuscriptLink(target) {

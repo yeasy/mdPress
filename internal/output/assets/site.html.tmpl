@@ -116,15 +116,11 @@
         <nav class="page-nav" aria-label="{{.UI.PageNavigation}}">
           {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{end}}
           {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{end}}
+          {{if gt .TotalPages 1}}<span class="page-count"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><span aria-hidden="true">{{.CurrentPage}} / {{.TotalPages}}</span><span class="visually-hidden">{{printf .UI.PageOf .CurrentPage .TotalPages}}</span></span>{{end}}
         </nav>
-        {{safeHTML .Backlinks}}
 
         <footer class="page-foot">
-          {{if or (gt .TotalPages 1) .EditLink}}<div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>
-            {{if gt .TotalPages 1}}<span class="page-count"><span aria-hidden="true">{{.CurrentPage}} / {{.TotalPages}}</span><span class="visually-hidden">{{printf .UI.PageOf .CurrentPage .TotalPages}}</span></span>{{end}}{{if .EditLink}}
-            {{if gt .TotalPages 1}}<span class="page-meta-sep">·</span>
-            {{end}}<a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a>{{end}}
-          </div>{{end}}
+          {{if .EditLink}}<div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}><a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a></div>{{end}}
           {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
             {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}
             {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text build-meta-default">{{safeHTML (printf .UI.BuiltWith `<a href="https://github.com/yeasy/mdpress" target="_blank" rel="noopener">mdPress</a>`)}}</span>{{end}}

@@ -170,6 +170,7 @@ func TestSiteMutedTextMeetsAA(t *testing.T) {
 		{".page-breadcrumb", lightPage},
 		{".page-toc-nav a", lightPage},
 		{".page-meta, .build-meta", lightPage},
+		{".page-count", lightPage},
 		{".page-nav .nav-label", lightNavigation},
 		{".search-result-path", lightPage},
 		{".search-status", lightPage},

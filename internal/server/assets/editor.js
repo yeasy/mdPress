@@ -20,7 +20,7 @@
     script.onload = script.onerror = resolve;
     document.head.append(script);
   });
-  const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .reader-backlinks, .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
+  const nonEditable = 'button, input, select, textarea, summary, nav, aside, [contenteditable], [role="button"], .page-nav, .page-meta, .page-properties, .build-meta, .heading-number, mark.reader-mark';
   const authoredLink = 'a[href]:not(.header-anchor, .glossary-term, .figure-ref, .footnote-ref, .footnote-backref, [role="doc-backlink"], [role="doc-noteref"], [download])';
   const graphemes = new Intl.Segmenter();
   const words = new Intl.Segmenter(undefined, {granularity:'word'});
@@ -1909,7 +1909,7 @@
       if (editableLink(link)) link.classList.add('mdpress-editable-link');
     }
     const headings = [...article.querySelectorAll('h2[id],h3[id],h4[id],h5[id],h6[id]')]
-      .filter(h => !h.closest('nav, aside, .reader-backlinks'));
+      .filter(h => !h.closest('nav, aside'));
     for (const h of headings) {
       const trigger = button('', 'mdpress-edit-trigger', () => edit(trigger));
       trigger.dataset.section = h.id;
