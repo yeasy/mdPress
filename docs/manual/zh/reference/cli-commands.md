@@ -389,8 +389,8 @@ mdpress build --format pdf
 
 ### MDPRESS_PDF_ENGINE
 
-Mac App 内置引擎生成 PDF 的方式。不设置时，装有 Chrome 或 Chromium 就用它们，否则用 macOS 自带的
-WebKit。设为 `webkit` 总是用 WebKit，设为 `chrome` 则从不用 WebKit。单独安装的命令行工具始终用 Chrome
+Mac App 内置引擎生成 PDF 的方式。不设置时，装有 Chrome 或 Chromium 就用它们；没有安装或打印失败时，用
+macOS 自带的 WebKit。设为 `webkit` 总是用 WebKit，设为 `chrome` 则从不用 WebKit。单独安装的命令行工具始终用 Chrome
 或 Chromium 生成 PDF。
 
 ```bash

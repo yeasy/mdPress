@@ -163,6 +163,15 @@ func TestPrintDiagramsFitOnePage(t *testing.T) {
 	}
 }
 
+// TestPrintDiagramTextSharesFontSizes: without geometricPrecision, Chrome on
+// macOS puts a copy of the system font into the PDF for every scale a diagram
+// is drawn at, and a book with many diagrams fails to print.
+func TestPrintDiagramTextSharesFontSizes(t *testing.T) {
+	if !regexp.MustCompile(`svg text \{\s*text-rendering: geometricPrecision;`).MatchString(pdfCSS) {
+		t.Error("diagram text must print with text-rendering: geometricPrecision")
+	}
+}
+
 func TestPrintExampleKeepsItsIntroduction(t *testing.T) {
 	// The Mac helper reads break-after before WebKit switches to print media.
 	shared, _, _ := strings.Cut(pdfCSS, "@media print")

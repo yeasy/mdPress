@@ -16,8 +16,8 @@ import (
 )
 
 // EngineEnv chooses how PDFs are printed: "chrome" or "webkit". Unset, a book
-// is printed in Chrome when it is installed and otherwise in the Mac app's
-// WebKit helper, when there is one.
+// is printed in Chrome when it is installed, and in the Mac app's WebKit helper,
+// when there is one, if Chrome is missing or fails.
 const EngineEnv = "MDPRESS_PDF_ENGINE"
 
 // webKitHelper returns the WebKit helper to print with, or "" to print in
@@ -33,6 +33,17 @@ func (g *Generator) webKitHelper() string {
 		return ""
 	}
 	if _, err := resolveChromiumPath(); err == nil {
+		return ""
+	}
+	return webkit.HelperPath()
+}
+
+// webKitFallback returns the WebKit helper to print with after Chrome failed
+// with err, or "" when there is none, Chrome was asked for by name, or the
+// book's margins are at fault.
+func webKitFallback(err error) string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(EngineEnv)), "chrome") ||
+		strings.Contains(err.Error(), "content area is empty") {
 		return ""
 	}
 	return webkit.HelperPath()

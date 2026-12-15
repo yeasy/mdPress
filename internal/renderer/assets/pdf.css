@@ -375,6 +375,14 @@
     /* The print height cap for images is emitted by buildPrintCSS, which
        knows the page size and margins and can express it in millimeters. */
 
+    /* Chrome gives the text of each scaled diagram a font of its own size. On
+       macOS the PDF then holds a copy of the font file per size, 192 MB for
+       emoji, and printing a long book fails at 4 GB. This keeps the size the
+       text was drawn at and lets the PDF scale it. */
+    svg text {
+      text-rendering: geometricPrecision;
+    }
+
     /* Standalone images (sole child of a paragraph) render as centered blocks
        with a subtle frame. */
     p > img:only-child,

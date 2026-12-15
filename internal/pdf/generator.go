@@ -937,6 +937,14 @@ func (g *Generator) generateFromSource(ctx context.Context, src documentSource, 
 				return nil
 			}
 		}
+		if helper := webKitFallback(err); helper != "" {
+			slog.Warn("Chrome could not print the book; printing it in WebKit instead", slog.String("error", err.Error()))
+			webKitErr := g.generateWithWebKit(ctx, src, outputPath, helper)
+			if webKitErr == nil || ctx.Err() != nil {
+				return webKitErr
+			}
+			err = fmt.Errorf("%w (WebKit: %w)", err, webKitErr)
+		}
 		details := strings.TrimSpace(sess.output.String())
 		if details != "" {
 			return fmt.Errorf("failed to generate PDF with Chrome at %q: %w\nchrome output:\n%s", sess.chromePath, err, details)

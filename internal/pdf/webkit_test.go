@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -224,6 +226,40 @@ func TestWebKitHelperChoice(t *testing.T) {
 	t.Setenv(webkit.HelperEnv, "off")
 	if path := g.webKitHelper(); path != "" {
 		t.Errorf("with the helper off nothing prints in WebKit, got %q", path)
+	}
+}
+
+// TestWebKitPrintsWhatChromeCannot: a Chrome that fails must not leave the
+// Mac app without a PDF, unless Chrome was asked for by name.
+func TestWebKitPrintsWhatChromeCannot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as a stand-in for Chrome")
+	}
+	useFakeWebKit(t)
+	chrome := filepath.Join(t.TempDir(), "broken-chrome")
+	if err := os.WriteFile(chrome, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("MDPRESS_CHROME_PATH", chrome)
+	t.Setenv("MDPRESS_CACHE_DIR", t.TempDir())
+	doc := tocDocument(t, []toc.TOCEntry{{Level: 1, Title: "One", ID: "chapter-one"}})
+
+	t.Setenv(EngineEnv, "")
+	out := filepath.Join(t.TempDir(), "book.pdf")
+	if err := NewGenerator().Generate(t.Context(), doc, out); err != nil {
+		t.Fatalf("WebKit should have printed the book: %v", err)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Error(err)
+	}
+
+	t.Setenv(EngineEnv, "chrome")
+	if err := NewGenerator().Generate(t.Context(), doc, filepath.Join(t.TempDir(), "book.pdf")); err == nil {
+		t.Error("with the engine set to chrome, its failure must be reported")
+	}
+	t.Setenv(EngineEnv, "")
+	if path := webKitFallback(errors.New("content area is empty")); path != "" {
+		t.Errorf("margins that leave no room fail in any engine, got %q", path)
 	}
 }
 
