@@ -170,6 +170,10 @@
       font-weight: 400;
       white-space: nowrap;
     }
+    .toc-pageno:empty::before {
+      content: "0";
+      visibility: hidden;
+    }
 
     .toc a:has(.toc-pageno:empty) .toc-leader {
       border-bottom-color: transparent;

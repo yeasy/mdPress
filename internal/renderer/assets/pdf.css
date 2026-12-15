@@ -166,6 +166,13 @@
       white-space: nowrap;
     }
 
+    {{- /* Reserve a digit's baseline as well as its width. Otherwise
+       adding the sans-serif numbers can make serif entries taller. */}}
+    .toc-pageno:empty::before {
+      content: "0";
+      visibility: hidden;
+    }
+
     .toc a:has(.toc-pageno:empty) .toc-leader {
       border-bottom-color: transparent;
     }
