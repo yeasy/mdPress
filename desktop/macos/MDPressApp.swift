@@ -3045,7 +3045,7 @@ private final class Workspace: ObservableObject {
                 var picture: NSImage?
                 if let stalePreview {
                     async let page = readerActions.pictureOfPage()
-                    let position = await readerActions.capturePosition()
+                    let position = await readerActions.captureBookmarkPosition()
                     picture = await page
                     guard preview == stalePreview, canUseReader, canRefreshSavedPreview, inlineEdits?.token == nil,
                           revision == previewRevision else { return }
@@ -3470,7 +3470,7 @@ private final class Workspace: ObservableObject {
             return true
         }
         guard let directory = preview,
-              let position = await readerActions.capturePosition() else { return true }
+              let position = await readerActions.captureBookmarkPosition() else { return true }
         rememberPosition(position, in: directory)
         readingPosition = position
         return true

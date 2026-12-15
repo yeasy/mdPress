@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- The Mac app keeps its place when an article refreshes after an edit. If the passage being read was the one rewritten, the page could land near the bottom, and more so with more pictures above it.
+- In the Mac app, typing over selected text with an input method such as Pinyin composes from the first key. The first letter came out as plain text, and a quick second letter could replace it.
 - Articles in a collection whose numbers start again each year or part, such as a blog, no longer get section numbers like "33.1". Set `section_numbers: on` to have them.
 - Chapters listed under file-style names such as `30_Title` are shown as "30 Title". They no longer get a second number in front ("Chapter 31 30_Title"), and the count starts again when a new part does.
 - A book with only a `SUMMARY.md` takes its language from its chapters. A Chinese book without a README was treated as English, with "Chapter 3" labels and an English page language.

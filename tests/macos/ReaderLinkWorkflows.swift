@@ -60,6 +60,7 @@ struct ReaderLinkWorkflows {
         let site = try await engine.makePreview(book: book)
         defer { try? files.removeItem(at: site.deletingLastPathComponent()) }
         let snapshot = try FolderProjectSnapshot.scan(in: book)
+        try await verifyComposingOverSelection(site: site, book: book, snapshot: snapshot, root: root)
         let edits = ReaderInlineEditSession(root: book, snapshot: snapshot, autosaveEnabled: false,
                                            storage: root.appendingPathComponent("drafts")) { _, _ in }
         let actions = ReaderActions()
@@ -72,9 +73,7 @@ struct ReaderLinkWorkflows {
         let window = mount(reader)
         defer { unmount(window) }
         let view = try await loadedView(actions)
-        let bundle = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview/editor.bundle.js")
-        guard let script = ReaderInlineEditBridge.editorScript(at: bundle) else { throw Failure("Missing Live Preview bundle") }
+        let script = try editorScript()
         view.configuration.userContentController.addUserScript(script)
         _ = try await javascript(view, script.source + "\nreturn typeof window.__mdpressCreatePassageEditor;")
 
@@ -204,6 +203,64 @@ struct ReaderLinkWorkflows {
         print("Reader link workflows passed")
     }
 
+    /// A word typed over a selection with an input method is composed from its
+    /// first key, also when the second comes before the passage has opened.
+    private static func verifyComposingOverSelection(site: URL, book: URL, snapshot: FolderProjectSnapshot, root: URL) async throws {
+        guard StandInInputMethod.install() else { return print("No input method hook on this macOS: composing not checked") }
+        defer { StandInInputMethod.uninstall() }
+        for pause in [nil, 5, 40] as [Int?] {
+            let edits = ReaderInlineEditSession(root: book, snapshot: snapshot, autosaveEnabled: false,
+                                               storage: root.appendingPathComponent("composing-\(pause ?? 0)")) { _, _ in }
+            let actions = ReaderActions()
+            let window = mount(LocalBookReader(directory: site, actions: actions, position: ReadingPosition(chapter: "chapter.html"),
+                                               inlineEdits: edits))
+            defer { unmount(window) }
+            let view = try await loadedView(actions)
+            _ = try await javascript(view, try editorScript().source + "\nreturn null;")
+            let selected = try await javascript(view, """
+                const paragraph = [...document.querySelectorAll("#main-content p")].find(p => p.textContent === "Intervening paragraph 2.");
+                const range = document.createRange();
+                range.setStart(paragraph.firstChild, 12);
+                range.setEnd(paragraph.firstChild, 21);
+                getSelection().removeAllRanges();
+                getSelection().addRange(range);
+                window.__composed = [];
+                addEventListener("compositionupdate", event => window.__composed.push(event.data), true);
+                return getSelection().toString();
+                """) as? String
+            try require(selected == "paragraph", "Select a word in the page, got \(selected ?? "nothing")")
+            window.makeFirstResponder(view)
+            StandInInputMethod.typed = ""
+            window.sendEvent(try key("n", 45, in: window))
+            if let pause {
+                try await Task.sleep(for: .milliseconds(pause))
+                window.sendEvent(try key("i", 34, in: window))
+            }
+            let word = pause == nil ? "n" : "ni"
+            try await wait("the input method to compose \(word)") {
+                (try? await javascript(view, "return window.__composed.at(-1);")) as? String == word
+            }
+            let text = try await javascript(view, "return document.querySelector('.cm-content')?.textContent;") as? String
+            try require(StandInInputMethod.typed == word && text == "Intervening \(word) 2.",
+                        "Every key reaches the input method, in order: \(StandInInputMethod.typed), \(text ?? "no editor")")
+        }
+    }
+
+    private static func key(_ letter: String, _ code: UInt16, in window: NSWindow) throws -> NSEvent {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                           context: nil, characters: letter, charactersIgnoringModifiers: letter,
+                                           isARepeat: false, keyCode: code) else { throw Failure("Could not create a key press") }
+        return event
+    }
+
+    private static func editorScript() throws -> WKUserScript {
+        let bundle = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview/editor.bundle.js")
+        guard let script = ReaderInlineEditBridge.editorScript(at: bundle) else { throw Failure("Missing Live Preview bundle") }
+        return script
+    }
+
     private static func mount(_ reader: LocalBookReader) -> NSWindow {
         let host = NSHostingView(rootView: reader)
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 780, height: 580),
@@ -305,5 +362,37 @@ struct ReaderLinkWorkflows {
     private struct Failure: Error, CustomStringConvertible {
         let description: String
         init(_ description: String) { self.description = description }
+    }
+}
+
+/// Stands in for an input method such as Pinyin, which a test can't select:
+/// letters become marked text instead of being inserted.
+private enum StandInInputMethod {
+    static var typed = ""
+
+    static func install() -> Bool { exchange() }
+    static func uninstall() { _ = exchange() }
+
+    private static func exchange() -> Bool {
+        let name = NSSelectorFromString("handleEventByInputMethod:completionHandler:")
+        guard let system = class_getInstanceMethod(NSTextInputContext.self, name),
+              let standIn = class_getInstanceMethod(NSTextInputContext.self, #selector(NSTextInputContext.composeForTest(_:completionHandler:)))
+        else { return false }
+        method_exchangeImplementations(system, standIn)
+        return true
+    }
+}
+
+extension NSTextInputContext {
+    @objc fileprivate func composeForTest(_ event: NSEvent, completionHandler done: @escaping (Bool) -> Void) {
+        guard event.type == .keyDown, let letter = event.characters, letter.count == 1, ("a"..."z").contains(letter) else {
+            // Exchanged, so this is the system's own method.
+            return composeForTest(event, completionHandler: done)
+        }
+        StandInInputMethod.typed += letter
+        let word = StandInInputMethod.typed
+        client.setMarkedText(word, selectedRange: NSRange(location: word.count, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        done(true)
     }
 }

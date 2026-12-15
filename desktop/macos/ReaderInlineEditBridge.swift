@@ -301,10 +301,14 @@ enum ReaderInlineEditBridge {
                     }
                     return true;
                 }
+                // The next letters of a word typed over a selection can come
+                // before its passage opens. mdPress hands them over with the first.
+                if (replace && candidate?.replace?.text === replace.text && candidate.node === node &&
+                    performance.now() - candidate.chosen < 2000) return true;
                 dismissNotice();
                 const block = node.parentElement?.closest("[data-mdpress-inline]");
                 const token = "edit-" + (++nextToken);
-                candidate = { token, block: block ?? clickedBlock, node, offset, edit, replace, span, hit };
+                candidate = { token, block: block ?? clickedBlock, node, offset, edit, replace, span, hit, chosen: performance.now() };
                 if (settings.sampleMessage) return showNotice(settings.sampleMessage);
                 if (!block || !block.contains(node) || (span && !span.last.isConnected)) return true;
                 post({ inlineRequest: { token, source: edit.source, marker: span?.marker ?? block.dataset.mdpressInline,

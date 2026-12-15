@@ -112,12 +112,6 @@ final class ReaderActions: ObservableObject {
                                     in: nil, in: .page, completionHandler: nil)
     }
 
-    func capturePosition() async -> ReadingPosition? {
-        await withCheckedContinuation { continuation in
-            capturePosition { continuation.resume(returning: $0) }
-        }
-    }
-
     /// Takes a picture of the page on screen, to keep it showing while a
     /// rebuilt book loads in a new reader.
     func pictureOfPage() async -> NSImage? {
@@ -758,23 +752,28 @@ struct LocalBookReader: NSViewRepresentable {
 
         private func beginInline(_ request: ReaderInlineEditRequest, fallback: ReaderEditTarget, typing: Bool, in view: WKWebView) {
             guard let inlineEdits, inlineEdits.token == nil else { return }
+            let keys = typing ? view as? FileDropWebView : nil
             do {
                 let value = try inlineEdits.begin(request)
+                keys?.holdKeys()
                 let caret = fallback.hit(in: value)?.range(in: value)?.location
                 inlineFallback = fallback
                 inlineValid = true
                 reportInline()
                 let open = { [weak self] in
-                    guard let self, inlineEdits.token == request.token else { return }
+                    guard let self, inlineEdits.token == request.token else { keys?.dropKeys(); return }
                     view.callAsyncJavaScript("return window.__mdpressOpenInline?.(token, value, caret)",
                                              arguments: ["token": request.token, "value": value, "caret": caret as Any? ?? NSNull()],
                                              in: nil, in: ReaderPositionBridge.world) { [weak self] result in
-                        guard let self, inlineEdits.token == request.token else { return }
+                        guard let self, inlineEdits.token == request.token else { keys?.dropKeys(); return }
                         if (try? result.get()) as? Bool == true {
                             reportInline()
-                            // The key typed over the selection now lands in the editor.
-                            if typing { (view as? FileDropWebView)?.replayLastKey() }
-                        } else { _ = closeInline(keepingDraft: false) }
+                            // What was typed over the selection now lands in the editor.
+                            if let keys { Task { await keys.replayKeys() } }
+                        } else {
+                            keys?.dropKeys()
+                            _ = closeInline(keepingDraft: false)
+                        }
                     }
                 }
                 guard ReaderInlineEditBridge.isMermaid(value), let mermaid = ReaderInlineEditBridge.mermaidScript else { return open() }
@@ -785,6 +784,7 @@ struct LocalBookReader: NSViewRepresentable {
                     view.evaluateJavaScript(mermaid, in: nil, in: ReaderPositionBridge.world) { _ in open() }
                 }
             } catch {
+                keys?.dropKeys()
                 view.callAsyncJavaScript("window.__mdpressInlineUnavailable?.(token, message)",
                                          arguments: ["token": request.token, "message": error.localizedDescription],
                                          in: nil, in: ReaderPositionBridge.world, completionHandler: nil)
@@ -1011,10 +1011,16 @@ struct LocalBookReader: NSViewRepresentable {
                 : chapter
             guard chapterURL(path) != nil else { return nil }
             let passageOffset = data["passageOffset"] as? Double
+            let nearby = (data["nearby"] as? [[String: Any]])?.prefix(6).compactMap { entry -> ReadingPosition.Nearby? in
+                guard let text = entry["text"] as? String, !text.isEmpty, text.utf16.count <= 256,
+                      let offset = entry["offset"] as? Double, offset.isFinite else { return nil }
+                return ReadingPosition.Nearby(text: text, offset: offset)
+            }
             return ReadingPosition(chapter: path, anchor: data["anchor"] as? String, offset: offset,
                                    fraction: fraction, chapterTitle: data["chapterTitle"] as? String,
                                    sectionTitle: data["sectionTitle"] as? String, passage: data["passage"] as? String,
-                                   passageOffset: passageOffset?.isFinite == true ? passageOffset : nil)
+                                   passageOffset: passageOffset?.isFinite == true ? passageOffset : nil,
+                                   nearby: nearby)
         }
 
         private func resolveChapter(_ position: ReadingPosition) -> URL? {

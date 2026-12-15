@@ -16,6 +16,7 @@ struct ReadingWorkflows {
         verifyEditCaret()
         try await verifyPDFSearch()
         try await verifyPassageBridge()
+        try await verifyRewrittenPassageKeepsPlace(in: root)
     }
 
     static func verifyNotesMap() {
@@ -285,6 +286,63 @@ struct ReadingWorkflows {
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(!search.isSearching, "PDFKit search did not finish")
+    }
+
+    /// A refresh after an edit stays where it was, although the passage being
+    /// read is gone and the pictures above it have yet to load.
+    @MainActor
+    static func verifyRewrittenPassageKeepsPlace(in root: URL) async throws {
+        let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 600, pixelsHigh: 700, bitsPerSample: 8,
+                                       samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+                                       bytesPerRow: 0, bitsPerPixel: 0)!
+        try picture.representation(using: .png, properties: [:])!.write(to: root.appendingPathComponent("picture.png"))
+        func load(_ rewritten: Set<Int>) async throws -> ReadingTestPage {
+            // Every copy is a new file, so no picture comes from WebKit's cache.
+            let name = UUID().uuidString
+            let body = (1...24).map { index in
+                let text = rewritten.contains(index) ? "Rewritten \(index)." : "Paragraph \(index) of the article."
+                guard index % 4 == 1 else { return "<p id='p\(index)'>\(text)</p>" }
+                try? FileManager.default.copyItem(at: root.appendingPathComponent("picture.png"),
+                                                  to: root.appendingPathComponent("\(name)-\(index).png"))
+                return "<p id='p\(index)'>\(text)</p><p><img loading='lazy' src='\(name)-\(index).png'></p>"
+            }.joined()
+            let url = root.appendingPathComponent(name + ".html")
+            try ("<!doctype html><meta charset='utf-8'><style>p{height:60px;margin:0}p:has(img){height:auto}</style>"
+                 + "<main id='main-content'><span hidden data-reader-chapter='a.html' data-reader-title='A'></span>"
+                 + "<h1 id='title'>Article</h1>\(body)</main>").write(to: url, atomically: true, encoding: .utf8)
+            let page = ReadingTestPage()
+            page.web.loadFileURL(url, allowingReadAccessTo: root)
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !page.loaded && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            precondition(page.loaded)
+            return page
+        }
+
+        let before = try await load([])
+        let saved = try await before.evaluate("""
+        await Promise.all(Array.from(document.images, image => {
+            image.loading = "eager";
+            return image.complete || new Promise(resolve => { image.onload = resolve; });
+        }));
+        window.__mdpressStartPosition("before", null, null);
+        window.scrollTo(0, window.scrollY + document.querySelector("#p15").getBoundingClientRect().top);
+        return window.__mdpressCapturePosition(true);
+        """) as? [String: Any]
+        precondition(saved?["passage"] as? String == "Paragraph 15 of the article.", "Captured \(saved ?? [:])")
+
+        // The passage alone, its neighbors too, and every passage there is.
+        for rewritten: Set<Int> in [[], [15], [13, 14, 15, 16], Set(1...24)] {
+            let after = try await load(rewritten)
+            let top = try await after.evaluate("""
+            const position = { offset: saved.offset, anchor: saved.anchor, fraction: saved.fraction,
+                               passage: saved.passage, passageOffset: saved.passageOffset, nearby: saved.nearby };
+            await window.__mdpressStartPosition("after", position, null);
+            await new Promise(resolve => setTimeout(resolve, 300));
+            return document.querySelector("#p15").getBoundingClientRect().top;
+            """, arguments: ["saved": saved!]) as? Double
+            precondition(top.map { abs($0) <= 2 } == true,
+                         "Rewriting \(rewritten.sorted()) left the passage at \(top ?? .nan), not 0")
+        }
     }
 
     @MainActor

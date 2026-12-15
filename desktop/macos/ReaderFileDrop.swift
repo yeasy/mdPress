@@ -53,34 +53,97 @@ final class FileDropWebView: WKWebView {
     /// Lets the page receive files mdPress can't open, such as images
     /// dropped in the Markdown editor. Readers ignore them.
     var passesOtherFiles = false
-    /// The key last pressed in the page, which the reader hands to an inline
-    /// editor opened by it so that typing over a selection replaces it.
-    private(set) var lastKeyDown: NSEvent?
+    /// The keys that may have been typed over a selection, oldest first. The
+    /// reader hands them to the inline editor the first of them opens.
+    private var typedKeys: [NSEvent] = []
+    /// Since when keys wait for an inline editor to open, if one is opening.
+    private var holdingSince: TimeInterval?
+    private static let keyLifetime: TimeInterval = 2
     private var dropSequence: Int?
 
     override func keyDown(with event: NSEvent) {
-        lastKeyDown = event
-        super.keyDown(with: event)
+        if !hold(event) { super.keyDown(with: event) }
     }
 
     /// Cut and Paste over a selection reach the page as key equivalents.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, window?.firstResponder === self { lastKeyDown = event }
+        if event.type == .keyDown, window?.firstResponder === self, hold(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
-    /// Sends the last key again, once the page has moved focus to where it belongs.
-    func replayLastKey(within seconds: TimeInterval = 2) {
-        guard let event = lastKeyDown, ProcessInfo.processInfo.systemUptime - event.timestamp < seconds else { return }
-        lastKeyDown = nil
+    /// A press selects something else, so earlier keys were not typed over it.
+    override func mouseDown(with event: NSEvent) {
+        typedKeys.removeAll()
+        super.mouseDown(with: event)
+    }
+
+    /// Remembers a key, and returns whether it waits for an inline editor
+    /// instead of going to the page.
+    private func hold(_ event: NSEvent) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let since = holdingSince, now - since >= Self.keyLifetime { holdingSince = nil }
+        typedKeys.removeAll { now - $0.timestamp >= Self.keyLifetime }
+        // One press arrives both as a key equivalent and as a key.
+        if typedKeys.last === event { return holdingSince != nil }
+        guard Self.replacesSelection(event) else {
+            if holdingSince == nil { typedKeys.removeAll() }
+            return false
+        }
+        typedKeys.append(event)
+        return holdingSince != nil
+    }
+
+    private static func replacesSelection(_ event: NSEvent) -> Bool {
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if event.modifierFlags.contains(.command) { return key == "x" || key == "v" }
+        guard !event.modifierFlags.contains(.control), let code = key.unicodeScalars.first?.value else { return false }
+        // Escape, Tab, and the arrow and function keys move on instead.
+        return code != 0x1b && code != 0x09 && !(0xF700...0xF8FF).contains(code)
+    }
+
+    /// Keeps the keys typed from here on for the inline editor about to open.
+    func holdKeys() {
+        holdingSince = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// Forgets the keys held for an editor that did not open.
+    func dropKeys() {
+        holdingSince = nil
+        typedKeys.removeAll()
+    }
+
+    /// Sends the held keys again, now that the page has moved focus to the
+    /// inline editor. WebKit learns a moment later that the focus is in text.
+    /// Until then the view has no input context, and a key would skip the
+    /// input method: the first letter of a Pinyin word came out as a letter.
+    func replayKeys() async {
         window?.makeFirstResponder(self)
-        guard event.modifierFlags.contains(.command) else { return keyDown(with: event) }
-        switch event.charactersIgnoringModifiers?.lowercased() {
-        case "x": NSApp.sendAction(#selector(NSText.cut(_:)), to: self, from: nil)
-        case "v": NSApp.sendAction(#selector(NSText.paste(_:)), to: self, from: nil)
-        default: break
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !acceptsComposition, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(4))
+        }
+        holdingSince = nil
+        let now = ProcessInfo.processInfo.systemUptime
+        let keys = typedKeys.filter { now - $0.timestamp < Self.keyLifetime }
+        typedKeys.removeAll()
+        guard window?.firstResponder === self else { return }
+        for event in keys {
+            guard event.modifierFlags.contains(.command) else { super.keyDown(with: event); continue }
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "x": NSApp.sendAction(#selector(NSText.cut(_:)), to: self, from: nil)
+            case "v": NSApp.sendAction(#selector(NSText.paste(_:)), to: self, from: nil)
+            default: break
+            }
         }
     }
+
+    /// Whether a key sent now goes through the input method. Asking for the
+    /// current context also makes AppKit switch to the one of this view.
+    private var acceptsComposition: Bool {
+        guard let inputContext else { return false }
+        return window?.isKeyWindow != true || NSTextInputContext.current === inputContext
+    }
+
     private var dropOperation: NSDragOperation?
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

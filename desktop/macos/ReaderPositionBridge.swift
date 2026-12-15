@@ -106,17 +106,29 @@ enum ReaderPositionBridge {
             }
 
             function visiblePassage(inset) {
-                const blocks = document.querySelectorAll(passages);
-                for (const block of blocks) {
-                    const bounds = block.getBoundingClientRect();
-                    if (bounds.height <= 0 || bounds.bottom <= inset) continue;
-                    if (bounds.top > inset + 72 || bounds.top >= window.innerHeight) break;
-                    const text = passageText(block);
-                    if (text) {
-                        return uniquePassage(text, blocks) ? { passage: text, passageOffset: inset - bounds.top } : {};
-                    }
+                const blocks = Array.from(document.querySelectorAll(passages))
+                    .map(block => ({ bounds: block.getBoundingClientRect(), text: passageText(block) }))
+                    .filter(({ bounds, text }) => bounds.height > 0 && text);
+                const counts = new Map();
+                for (const { text } of blocks) counts.set(text, (counts.get(text) ?? 0) + 1);
+                const reading = blocks.findIndex(({ bounds }) => bounds.bottom > inset);
+                const current = blocks[reading];
+                const position = {};
+                if (current && current.bounds.top <= inset + 72 && current.bounds.top < window.innerHeight &&
+                    counts.get(current.text) === 1) {
+                    position.passage = current.text;
+                    position.passageOffset = inset - current.bounds.top;
                 }
-                return {};
+                // The passage being read is often the one being rewritten, or
+                // a picture stands in its place. The ones around it still
+                // tell where the page was.
+                const middle = reading < 0 ? blocks.length : reading;
+                position.nearby = blocks
+                    .map(({ bounds, text }, index) => ({ text, offset: inset - bounds.top, distance: Math.abs(index - middle) }))
+                    .filter(({ text }) => counts.get(text) === 1 && text !== position.passage)
+                    .sort((a, b) => a.distance - b.distance).slice(0, 6)
+                    .map(({ text, offset }) => ({ text, offset }));
+                return position;
             }
 
             function sectionTitle(heading) {
@@ -444,14 +456,51 @@ enum ReaderPositionBridge {
                 if (session && timer === undefined) timer = setTimeout(report, 200);
             }
 
+            // Pictures load when they come near the window and have no height
+            // before that. A place measured without them is too far up, and
+            // WebKit then moves the page again as each one arrives above it:
+            // the reader ended up near the bottom. Returns a promise while
+            // some are still to load, and null when the page is settled.
+            function picturesLoaded() {
+                const waiting = Array.from(document.querySelectorAll("#main-content img"))
+                    .filter(image => !image.complete && image.getClientRects().length);
+                if (!waiting.length) return null;
+                return Promise.race([
+                    Promise.all(waiting.map(image => new Promise(resolve => {
+                        image.addEventListener("load", resolve, { once: true });
+                        image.addEventListener("error", resolve, { once: true });
+                        image.loading = "eager";
+                    }))),
+                    new Promise(resolve => setTimeout(resolve, 800))
+                ]);
+            }
+
+            // Runs show once the page has its final layout, unless a later
+            // call takes over first.
+            let showing = 0;
+            function whenSettled(show) {
+                const turn = ++showing;
+                const loaded = picturesLoaded();
+                return loaded ? loaded.then(() => turn === showing && show()) : show();
+            }
+
             function restore(saved) {
                 const inset = readingInset();
                 const block = saved.passage && uniquePassage(saved.passage);
                 const bounds = block && block.getBoundingClientRect();
                 const anchor = saved.anchor && document.getElementById(saved.anchor);
+                let nearby;
+                if (!(bounds?.height > 0)) {
+                    for (const { text, offset } of saved.nearby ?? []) {
+                        const place = uniquePassage(text)?.getBoundingClientRect();
+                        if (place?.height > 0) { nearby = place.top + offset; break; }
+                    }
+                }
                 let top = saved.offset;
                 if (bounds && bounds.height > 0 && saved.passageOffset !== undefined) {
                     top = window.scrollY + bounds.top - inset + Math.min(saved.passageOffset, bounds.height - 1);
+                } else if (nearby !== undefined) {
+                    top = window.scrollY + nearby - inset;
                 } else if (anchor?.matches(`${headings}, #main-content dt[id]`)) {
                     top += window.scrollY + anchor.getBoundingClientRect().top - inset;
                 } else if ((saved.anchor || saved.passage) && saved.fraction !== undefined) {
@@ -550,11 +599,14 @@ enum ReaderPositionBridge {
             window.__mdpressStartPosition = (id, saved, hit, clickDelay = 0, inline = null) => {
                 window.__mdpressConfigureInline?.(inline);
                 manuscriptLinkHint = inline?.linkHint;
-                if (saved) restore(saved);
-                if (hit) revealSearch(hit);
-                session = id;
-                editDelay = clickDelay;
-                return report();
+                const show = () => {
+                    if (saved) restore(saved);
+                    if (hit) revealSearch(hit);
+                    session = id;
+                    editDelay = clickDelay;
+                    return report();
+                };
+                return saved || hit ? whenSettled(show) : show();
             };
             window.__mdpressFollowInlineLink = (id, href) => {
                 if (session === id) followLink(href);
@@ -562,13 +614,15 @@ enum ReaderPositionBridge {
             window.__mdpressJumpPosition = (id, saved) => {
                 if (session !== id) return false;
                 clearSearch();
-                restore(saved);
-                return report();
+                return whenSettled(() => {
+                    restore(saved);
+                    return report();
+                });
             };
             window.__mdpressRevealSearch = (id, hit) => {
                 if (session !== id) return false;
                 if (!hit) { clearSearch(); return true; }
-                return revealSearch(hit) && report();
+                return whenSettled(() => revealSearch(hit) && report());
             };
             window.addEventListener("scroll", scheduleReport, { passive: true });
             // While an editor has focus, WebKit offers a press to the input
@@ -622,6 +676,7 @@ enum ReaderPositionBridge {
             values["passage"] = passage
             values["passageOffset"] = offset
         }
+        if let nearby = position.nearby { values["nearby"] = nearby.map { ["text": $0.text, "offset": $0.offset] as [String: Any] } }
         return values
     }
 

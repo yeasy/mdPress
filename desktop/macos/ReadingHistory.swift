@@ -9,10 +9,18 @@ struct ReadingPosition: Codable, Equatable, Sendable {
     let sectionTitle: String?
     let passage: String?
     let passageOffset: Double?
+    /// Passages around the one being read, nearest first, for when that one
+    /// has been rewritten.
+    let nearby: [Nearby]?
+
+    struct Nearby: Codable, Equatable, Sendable {
+        let text: String
+        let offset: Double
+    }
 
     init(chapter: String, anchor: String? = nil, offset: Double = 0,
          fraction: Double? = nil, chapterTitle: String? = nil, sectionTitle: String? = nil,
-         passage: String? = nil, passageOffset: Double? = nil) {
+         passage: String? = nil, passageOffset: Double? = nil, nearby: [Nearby]? = nil) {
         self.chapter = chapter
         self.anchor = anchor
         self.offset = offset
@@ -21,6 +29,7 @@ struct ReadingPosition: Codable, Equatable, Sendable {
         self.sectionTitle = sectionTitle
         self.passage = passage
         self.passageOffset = passageOffset
+        self.nearby = nearby
     }
 
     func isSameLocation(as other: Self) -> Bool {
