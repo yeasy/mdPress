@@ -133,7 +133,7 @@ func TestNumberBookHeadingsFollowsTheAuthorsChapterCount(t *testing.T) {
 }
 
 // A collection that numbers its articles from one again in every part keeps
-// those numbers, and the sections below follow them.
+// those numbers. Its sections take none unless asked for, and then follow them.
 func TestNumberBookHeadingsRestartsInANewPart(t *testing.T) {
 	headings := []toc.HeadingInfo{
 		{Level: 1, Text: displayTitle("30_智能的半衰期"), Chapter: true, Section: "2026"},
@@ -147,7 +147,23 @@ func TestNumberBookHeadingsRestartsInANewPart(t *testing.T) {
 		{Level: 2, Text: "终点", Subheading: true},
 		{Level: 2, Text: "回看", Subheading: true},
 	}
-	checkLabels(t, headings, bookOptions(), []string{"", "30.1", "", "", "32.2", "", "1.1", "1.2", "1.3", "1.4"})
+	checkLabels(t, headings, bookOptions(), make([]string, len(headings)))
+	opts := bookOptions()
+	opts.Sections = config.SectionNumbersOn
+	checkLabels(t, headings, opts, []string{"", "30.1", "", "", "32.2", "", "1.1", "1.2", "1.3", "1.4"})
+}
+
+// Parts alone do not make a collection: a book whose chapter numbers run on
+// through its parts keeps its section numbers.
+func TestNumberBookHeadingsRunsOnThroughParts(t *testing.T) {
+	headings := []toc.HeadingInfo{
+		{Level: 1, Text: "About this edition", Chapter: true},
+		{Level: 1, Text: "1. Start", Chapter: true, Section: "Part one"},
+		{Level: 2, Text: "Setup", Subheading: true},
+		{Level: 1, Text: "2. Build", Chapter: true, Section: "Part two"},
+		{Level: 2, Text: "Tools", Subheading: true},
+	}
+	checkLabels(t, headings, bookOptions(), []string{"", "", "1.1", "", "2.1"})
 }
 
 func TestDisplayTitle(t *testing.T) {

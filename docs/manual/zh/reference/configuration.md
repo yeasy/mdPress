@@ -138,7 +138,7 @@ chapters:
 
 章末的「本章小结」「小结」「本章总结」不编号也不占号，无论它是章内标题还是单独一页。
 
-没有 `book.yaml` 或 `SUMMARY.md` 的普通 Markdown 文件夹默认不编号。需要时设 `section_numbers: on`。
+章节编号在新的部分里重新开始的合集（例如按年份编号的博客文章）默认不加小节号：每篇文章独立成篇，`1.1` 会同时指向好几篇里的小节。没有 `book.yaml` 或 `SUMMARY.md` 的普通 Markdown 文件夹默认也不编号。需要时设 `section_numbers: on`。
 
 单个标题可以用 `{.unnumbered}` 排除，它下面的标题也不编号：
 

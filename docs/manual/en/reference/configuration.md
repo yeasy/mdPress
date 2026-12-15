@@ -139,7 +139,7 @@ Numbers you wrote yourself are recognized:
 
 A chapter's closing "Summary", "Chapter summary" or "Recap" takes no number and is not counted, whether it is a heading or a page of its own.
 
-A plain folder of Markdown files, without `book.yaml` or `SUMMARY.md`, is not numbered by default. Set `section_numbers: on` to number it.
+A collection whose chapter numbers start again in a later part, such as blog articles numbered by year, takes no section numbers by default: each article stands alone, and `1.1` would name a section in several of them. A plain folder of Markdown files, without `book.yaml` or `SUMMARY.md`, is not numbered by default either. Set `section_numbers: on` to number them.
 
 Exclude a single heading with `{.unnumbered}`. The headings below it are not numbered either:
 

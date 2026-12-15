@@ -912,7 +912,7 @@ func isNonChapterPage(heading toc.HeadingInfo) bool {
 
 func numberTOCChapters(headings []toc.HeadingInfo) []toc.HeadingInfo {
 	numbered := slices.Clone(headings)
-	ordinal, bare := chapterOrdinals(headings)
+	ordinal, bare, _ := chapterOrdinals(headings)
 	for i := range numbered {
 		if bare[i] {
 			numbered[i].Number = ordinal[i]

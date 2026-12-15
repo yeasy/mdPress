@@ -94,8 +94,9 @@ func writtenSectionNumber(text string) (parts []int, written bool) {
 // leaving 0 for the pages around them: the title page, front and back matter.
 // bare marks chapters whose title carries no number of its own. A number the
 // author wrote is kept, and the count goes on from it. Numbers that start
-// again in a new part of the book, such as a year of articles, restart it.
-func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool) {
+// again in a new part of the book, such as a year of articles, restart it,
+// and restarts reports that they did.
+func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool, restarts bool) {
 	ordinal = make([]int, len(headings))
 	bare = make([]bool, len(headings))
 	next := 1
@@ -129,6 +130,7 @@ func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool) {
 					next = value
 				}
 				if newPart {
+					restarts = restarts || written && value < next
 					next = value
 				}
 				next = max(next, value)
@@ -146,7 +148,7 @@ func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool) {
 			counted = append(counted, i)
 		}
 	}
-	return ordinal, bare
+	return ordinal, bare, restarts
 }
 
 // numberBookHeadings numbers the book's headings, given in reading order: a
@@ -156,10 +158,13 @@ func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool) {
 // Headings the author numbered are left as written and the count goes on
 // from them. In auto mode a book whose sections are mostly numbered by hand
 // takes no section numbers at all: its unnumbered headings ("Summary",
-// "Further reading") are unnumbered on purpose.
+// "Further reading") are unnumbered on purpose. Neither does a collection
+// whose chapter numbers start again in a later part, such as a blog with its
+// articles numbered by year: each article stands alone, and "1.1" would name
+// a section in several of them.
 func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []headingNumber {
 	numbers := make([]headingNumber, len(headings))
-	ordinal, bare := chapterOrdinals(headings)
+	ordinal, bare, restarts := chapterOrdinals(headings)
 
 	// A chapter that has chapters of its own under it is an introduction to
 	// them: they are its sections, and its own headings stay unnumbered.
@@ -255,7 +260,7 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 	}
 
 	sections := opts.Sections == config.SectionNumbersOn ||
-		opts.Sections == config.SectionNumbersAuto && opts.Outline && byHand*5 < byHand+byNumber
+		opts.Sections == config.SectionNumbersAuto && opts.Outline && !restarts && byHand*5 < byHand+byNumber
 	if !sections {
 		for i := range numbers {
 			if numbers[i].Label != "" {
