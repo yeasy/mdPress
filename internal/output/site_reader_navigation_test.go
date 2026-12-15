@@ -1,11 +1,14 @@
 package output
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -333,6 +336,14 @@ func TestSiteProgressShowsOnlyForSlowPages(t *testing.T) {
 
 	var fast, slow bool
 	if err := chromedp.Do(ctx,
+		// The bar never shows under reduced motion, which some systems,
+		// hosted macOS and Windows runners among them, turn on.
+		chromedp.Func(func(c context.Context, t *chromedp.Target) error {
+			_, err := cdp.Call(c, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+				Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}},
+			})
+			return err
+		}),
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitReady(chromedp.CSS("#reader-bookmark")),
 		chromedp.Evaluate[chromedp.Void](`(() => {
