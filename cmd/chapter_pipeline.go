@@ -275,6 +275,9 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	}
 
 	flatChapters := flattenChaptersWithDepth(p.Config.Chapters)
+	for i := range flatChapters {
+		flatChapters[i].Def.Title = displayTitle(flatChapters[i].Def.Title)
+	}
 	p.readerEditRanges = options.ReaderEditRanges
 
 	// Parse chapters in parallel
@@ -785,6 +788,7 @@ func (p *chapterPipeline) numberHeadings(flatChapters []flattenedChapter, parsed
 		entries = append(entries, toc.HeadingInfo{
 			Level:      depth + 1,
 			Text:       chapterTOCTitle(parsed.chDef, parsed.headings),
+			Section:    parsed.chDef.Section,
 			Chapter:    depth == 0,
 			SourceFile: filepath.ToSlash(parsed.chDef.File),
 		})

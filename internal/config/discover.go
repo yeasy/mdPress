@@ -172,6 +172,11 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error) {
 			if err := cfg.Validate(); err != nil {
 				return nil, fmt.Errorf("%s config validation failed: %w", summaryName, err)
 			}
+			// Without a README to read, the chapters tell the language.
+			// Leaving the default labeled a Chinese book "Chapter 3".
+			if meta.Language == "" && !cfg.IsSet("book.language") {
+				cfg.Book.Language = DetectContentLanguage(sampleChapterText(contentDir, cfg.Chapters))
+			}
 			return cfg, nil
 		}
 		// If book.json doesn't exist and SUMMARY.md has no chapters, return error

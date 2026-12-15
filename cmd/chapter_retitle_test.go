@@ -125,3 +125,17 @@ func TestRetitleLeadingHeading(t *testing.T) {
 		})
 	}
 }
+
+// The page shows "30_智能" as "30 智能", so that is the title it sends back.
+func TestRetitleChapterShownWithoutUnderscore(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "SUMMARY.md"), "# 目录\n\n- [30_智能](a.md)\n")
+	writeTestFile(t, filepath.Join(dir, "a.md"), "# 智能\n\n正文。\n")
+	cfg := discoverTestBook(t, dir)
+	if err := retitleChapter(cfg, "a.md", "30 智能", "30 智能的半衰期"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readProjectFile(t, dir, "SUMMARY.md"), "# 目录\n\n- [30 智能的半衰期](a.md)\n"; got != want {
+		t.Errorf("SUMMARY.md = %q, want %q", got, want)
+	}
+}

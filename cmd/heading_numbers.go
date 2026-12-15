@@ -46,17 +46,32 @@ var writtenStepNumber = regexp.MustCompile(`^\s*(\d{1,3})(\s*[.)、．:：）]\s
 // or as a heading: books list it bare ("本章小结"), not as "1.6 本章小结".
 var chapterSummaryTitle = regexp.MustCompile(`^\s*(?:本章小结|本章总结|本章回顾|小结|(?i:(?:chapter\s+)?summary|recap))\s*$`)
 
+// A title copied from a file name keeps the underscore after its number:
+// "30_智能的半衰期", "02_Install". A figure such as "10_000 users" is not one.
+var fileNameNumber = regexp.MustCompile(`^\s*(\d{1,3})_+\s*([^\s\d_].*)$`)
+
+// displayTitle returns a chapter title as readers see it. A number taken over
+// from a file name is the author's own, so it is kept, without the underscore.
+func displayTitle(title string) string {
+	return fileNameNumber.ReplaceAllString(title, "$1 $2")
+}
+
+// "一、" and "二." open a section the way "第一节" does.
+var chineseListOrdinal = regexp.MustCompile(`^\s*([一二三四五六七八九十百]+)\s*[、.．]\s*\S`)
+
 var chineseSectionOrdinal = regexp.MustCompile(`^\s*第\s*([一二三四五六七八九十百千零〇两\d]+)\s*节`)
 
 // writtenSectionNumber reports whether a section heading carries a number its
 // author wrote. parts is that number split at its dots, or nil when the
 // number does not say where the section stands ("1. Install").
 func writtenSectionNumber(text string) (parts []int, written bool) {
-	if match := chineseSectionOrdinal.FindStringSubmatch(text); match != nil {
-		if value := parseChineseOrdinal(match[1]); value > 0 {
-			return []int{value}, true
+	for _, pattern := range []*regexp.Regexp{chineseSectionOrdinal, chineseListOrdinal} {
+		if match := pattern.FindStringSubmatch(text); match != nil {
+			if value := parseChineseOrdinal(match[1]); value > 0 {
+				return []int{value}, true
+			}
+			return nil, true
 		}
-		return nil, true
 	}
 	if match := decimalTitleSequencePattern.FindStringSubmatch(text); len(match) >= 2 && strings.Contains(match[1], ".") {
 		for _, field := range strings.Split(match[1], ".") {
@@ -78,15 +93,19 @@ func writtenSectionNumber(text string) (parts []int, written bool) {
 // chapterOrdinals gives every top-level chapter its place among the chapters,
 // leaving 0 for the pages around them: the title page, front and back matter.
 // bare marks chapters whose title carries no number of its own. A number the
-// author wrote is kept, and the count goes on from it.
+// author wrote is kept, and the count goes on from it. Numbers that start
+// again in a new part of the book, such as a year of articles, restart it.
 func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool) {
 	ordinal = make([]int, len(headings))
 	bare = make([]bool, len(headings))
 	next := 1
 	// Chapters counted so far, until the author's own numbering is seen.
 	var counted []int
-	written := false
+	written, newPart := false, false
 	for i, heading := range headings {
+		if heading.Chapter && heading.Section != "" {
+			newPart = true
+		}
 		if !heading.Chapter || isNonChapterPage(heading) {
 			continue
 		}
@@ -109,6 +128,9 @@ func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool) {
 					}
 					next = value
 				}
+				if newPart {
+					next = value
+				}
 				next = max(next, value)
 			}
 			written = true
@@ -117,6 +139,7 @@ func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool) {
 		} else {
 			bare[i] = true
 		}
+		newPart = false
 		ordinal[i] = next
 		next++
 		if !written {

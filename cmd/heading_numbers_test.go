@@ -132,6 +132,42 @@ func TestNumberBookHeadingsFollowsTheAuthorsChapterCount(t *testing.T) {
 	checkLabels(t, headings, bookOptions(), []string{"", "", "", "1.1", "#2", "2.1"})
 }
 
+// A collection that numbers its articles from one again in every part keeps
+// those numbers, and the sections below follow them.
+func TestNumberBookHeadingsRestartsInANewPart(t *testing.T) {
+	headings := []toc.HeadingInfo{
+		{Level: 1, Text: displayTitle("30_智能的半衰期"), Chapter: true, Section: "2026"},
+		{Level: 2, Text: "衰减", Subheading: true},
+		{Level: 1, Text: displayTitle("32_AI的突破"), Chapter: true},
+		{Level: 2, Text: "一、献祭", Subheading: true},
+		{Level: 2, Text: "尾声", Subheading: true},
+		{Level: 1, Text: displayTitle("01_设计思路"), Chapter: true, Section: "2024"},
+		{Level: 2, Text: "起点", Subheading: true},
+		{Level: 2, Text: "过程", Subheading: true},
+		{Level: 2, Text: "终点", Subheading: true},
+		{Level: 2, Text: "回看", Subheading: true},
+	}
+	checkLabels(t, headings, bookOptions(), []string{"", "30.1", "", "", "32.2", "", "1.1", "1.2", "1.3", "1.4"})
+}
+
+func TestDisplayTitle(t *testing.T) {
+	for title, want := range map[string]string{
+		"30_智能的半衰期":    "30 智能的半衰期",
+		"05_ASK 1.0":   "05 ASK 1.0",
+		"1__Install":   "1 Install",
+		"10_000 users": "10_000 users",
+		"2024_review":  "2024_review",
+		"snake_case":   "snake_case",
+		"3.2 Sections": "3.2 Sections",
+		"30_":          "30_",
+		"第三章 a_b":      "第三章 a_b",
+	} {
+		if got := displayTitle(title); got != want {
+			t.Errorf("displayTitle(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
 // A folder of notes is not a book: nothing is numbered unless asked for.
 // With numbering off, chapters still take their labels.
 func TestNumberBookHeadingsModes(t *testing.T) {

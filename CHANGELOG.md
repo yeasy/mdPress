@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Chapters listed under file-style names such as `30_Title` are shown as "30 Title". They no longer get a second number in front ("Chapter 31 30_Title"), and the count starts again when a new part does.
+- A book with only a `SUMMARY.md` takes its language from its chapters. A Chinese book without a README was treated as English, with "Chapter 3" labels and an English page language.
+- Headings that open with "一、" or "二、" count as numbered by the author and get no section number in front.
+
 ---
 
 ## [0.24.0] - 2026-12-15

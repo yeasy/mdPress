@@ -132,10 +132,10 @@ Headings need no hand-written numbers. mdPress numbers chapters and sections in 
 
 Numbers you wrote yourself are recognized:
 
-- A chapter titled `Chapter 3`, `3.` or `第三章` stays as written, and later chapters count on from it.
+- A chapter titled `Chapter 3`, `3.` or `第三章` stays as written, and later chapters count on from it. A number taken from a file name, as in `30_Title`, is shown as `30 Title`. When the chapters of a new part start again at 1, the count does too.
 - With `section_numbers: auto`, a book whose sections are mostly numbered by hand (`1.2 Lifecycle`) takes no section numbers at all. Headings left bare on purpose, such as "Summary", stay bare.
 - With `section_numbers: on`, only sections without a number get one, counting on from the numbers you wrote.
-- A heading that opens with a step number, such as `1. Install` or `2) Run`, is not numbered again.
+- A heading that opens with a step number, such as `1. Install`, `2) Run` or `一、安装`, is not numbered again.
 
 A chapter's closing "Summary", "Chapter summary" or "Recap" takes no number and is not counted, whether it is a heading or a page of its own.
 

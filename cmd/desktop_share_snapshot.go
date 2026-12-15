@@ -116,7 +116,7 @@ func buildDesktopShareSnapshot(ctx context.Context, source, destination string) 
 			return fmt.Errorf("filter chapter %q for sharing: %w", sourceFile, err)
 		}
 		target := targets[linkrewrite.NormalizePath(sourceFile)]
-		title := strings.TrimSpace(chapter.Title)
+		title := displayTitle(strings.TrimSpace(chapter.Title))
 		if title == "" {
 			title = target.ChapterID
 			if len(headings) > 0 && headings[0].Text != "" {
