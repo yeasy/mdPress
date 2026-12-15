@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
@@ -51,30 +52,46 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 		return err
 	}
 	landing := multilingualLandingPath(outputRoot)
+	hasLanding := !i18n.HasRoot(langs)
 	if buildPlanOnly || !quiet {
 		for _, variant := range variants {
 			printOutputPaths("Planned", variant.summary.Outputs)
 		}
-		printOutputPaths("Planned", map[string]string{"index": landing})
+		if hasLanding {
+			printOutputPaths("Planned", map[string]string{"index": landing})
+		}
 	}
 	if buildPlanOnly {
 		return nil
 	}
-	if err := renderLanguageBuilds(ctx, variants, formats, outputRoot, logger); err != nil {
+	if err := renderLanguageBuilds(ctx, variants, formats, outputRoot, logger, nil); err != nil {
 		return err
 	}
-	fmt.Printf("  ✓ Generated index → %s\n", landing)
+	if hasLanding {
+		fmt.Printf("  ✓ Generated index → %s\n", landing)
+	}
 	return nil
 }
 
 // buildMultilingualTree runs the same plan and render steps for local
 // previews without printing a new list of destinations on every live reload.
-func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger) error {
+// renderRoot builds the language beside LANGS.md, if there is one.
+func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig) error) error {
 	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot)
 	if err != nil {
 		return err
 	}
-	return renderLanguageBuilds(ctx, variants, formats, outputRoot, logger)
+	return renderLanguageBuilds(ctx, variants, formats, outputRoot, logger, renderRoot)
+}
+
+// needsLanguageFolder reports whether cfg belongs to a project whose
+// languages all live in folders of their own, so it is not itself a book.
+func needsLanguageFolder(cfg *config.BookConfig) bool {
+	if cfg.LangsFile == "" {
+		return false
+	}
+	langs, _ := i18n.ParseLangsFile(cfg.LangsFile)
+	return len(langs) > 0 && !i18n.HasRoot(langs)
 }
 
 type languageBuild struct {
@@ -85,7 +102,12 @@ type languageBuild struct {
 }
 
 func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string) ([]languageBuild, error) {
-	if err := checkExistingHome(multilingualLandingPath(outputRoot), multilingualLandingIntro); err != nil {
+	if i18n.HasRoot(langs) {
+		// Its site can replace the whole output directory, so it comes first.
+		// The menus list the languages in the same order.
+		root := slices.IndexFunc(langs, func(l i18n.LangDef) bool { return l.Dir == i18n.RootDir })
+		langs = slices.Concat(langs[root:root+1], langs[:root], langs[root+1:])
+	} else if err := checkExistingHome(multilingualLandingPath(outputRoot), multilingualLandingIntro); err != nil {
 		return nil, err
 	}
 	variants := make([]languageBuild, 0, len(langs))
@@ -136,7 +158,7 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 	return variants, nil
 }
 
-func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats []string, outputRoot string, logger *slog.Logger) error {
+func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig) error) error {
 	// Every language prints its own PDF; print them all in one Chrome.
 	var shared buildResources
 	if containsBuildFormat(formats, "pdf") {
@@ -146,13 +168,22 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats
 	summaries := make([]languageBuildSummary, 0, len(variants))
 	for _, variant := range variants {
 		logger.Info("building language variant", slog.String("name", variant.summary.Name), slog.String("dir", variant.config.BaseDir()))
-		if err := executeBuildWithResources(ctx, variant.config, formats, variant.baseOutput, variant.siteDir, logger, shared); err != nil {
+		var err error
+		if variant.summary.Dir == i18n.RootDir && renderRoot != nil {
+			err = renderRoot(variant.config)
+		} else {
+			err = executeBuildWithResources(ctx, variant.config, formats, variant.baseOutput, variant.siteDir, logger, shared)
+		}
+		if err != nil {
 			return fmt.Errorf("failed to build language %s: %w", variant.summary.Dir, err)
 		}
 		summaries = append(summaries, variant.summary)
 	}
-	if err := writeMultilingualLandingPage(outputRoot, summaries); err != nil {
-		return fmt.Errorf("failed to write multilingual landing page: %w", err)
+	// A language beside LANGS.md has its own home page at the root.
+	if summaries[0].Dir != i18n.RootDir {
+		if err := writeMultilingualLandingPage(outputRoot, summaries); err != nil {
+			return fmt.Errorf("failed to write multilingual landing page: %w", err)
+		}
 	}
 	if err := injectMultilingualSwitchers(summaries); err != nil {
 		return fmt.Errorf("failed to inject multilingual switchers: %w", err)

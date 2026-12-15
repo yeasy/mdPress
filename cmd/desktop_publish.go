@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
-	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/server"
 )
@@ -80,10 +79,8 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 	if err != nil {
 		return err
 	}
-	if cfg.LangsFile != "" {
-		if langs, _ := i18n.ParseLangsFile(cfg.LangsFile); len(langs) > 0 {
-			return errors.New("open one of the book’s language folders before running a publish check")
-		}
+	if needsLanguageFolder(cfg) {
+		return errors.New("open one of the book’s language folders before running a publish check")
 	}
 	if contentFolder := cfg.BaseDir(); filepath.Clean(contentFolder) != proj.Dir &&
 		projectRelativePath(proj.Dir, proj.Dir, contentFolder) == "" {

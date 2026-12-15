@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/i18n"
@@ -64,7 +65,7 @@ func injectMultilingualSwitchers(summaries []languageBuildSummary) error {
 		if !ok {
 			continue
 		}
-		site, err := scanLanguageSite(filepath.Dir(index))
+		site, err := scanLanguageSite(filepath.Dir(index), summaries)
 		if err != nil {
 			return fmt.Errorf("read the %s site: %w", summary.Dir, err)
 		}
@@ -90,9 +91,16 @@ func injectMultilingualSwitchers(summaries []languageBuildSummary) error {
 	return nil
 }
 
-func scanLanguageSite(dir string) (*languageSite, error) {
+// scanLanguageSite lists the pages of the site in dir, without those of
+// languages published below it.
+func scanLanguageSite(dir string, summaries []languageBuildSummary) (*languageSite, error) {
 	site := &languageSite{dir: dir, pages: map[string]string{}}
 	err := filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && file != dir && slices.ContainsFunc(summaries, func(s languageBuildSummary) bool {
+			return s.Outputs["site"] != "" && filepath.Dir(s.Outputs["site"]) == file
+		}) {
+			return fs.SkipDir
+		}
 		if err != nil || d.IsDir() || !strings.EqualFold(filepath.Ext(file), ".html") {
 			return err
 		}
@@ -327,7 +335,11 @@ func homeAlternates(summaries []languageBuildSummary) []languageAlternate {
 func multilingualRootURL(summaries []languageBuildSummary) string {
 	root := ""
 	for i, summary := range summaries {
-		base, ok := strings.CutSuffix(siteHomeURL(summary), "/"+filepath.ToSlash(summary.Dir)+"/")
+		below := "/"
+		if summary.Dir != i18n.RootDir {
+			below = "/" + filepath.ToSlash(summary.Dir) + "/"
+		}
+		base, ok := strings.CutSuffix(siteHomeURL(summary), below)
 		if !ok || (i > 0 && base != root) {
 			return ""
 		}

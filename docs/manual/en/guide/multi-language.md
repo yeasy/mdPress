@@ -42,6 +42,27 @@ Parsing rules, exactly as implemented:
 - An entry may point at the directory (`[English](en/)`) or at a file inside it (`[English](en/README.md)`); a file resolves to its directory.
 - Bullet style does not matter; `-` and `*` both work.
 
+### Adding a language to an existing book
+
+A published book does not have to move into a subdirectory. Write `.` for the directory of `LANGS.md` itself, and put the new language in a folder of its own:
+
+```markdown
+- [English](.)
+- [中文](zh/)
+```
+
+```
+book/
+├── LANGS.md
+├── SUMMARY.md        <- the English book, where it always was
+├── 01_intro/
+└── zh/
+    ├── SUMMARY.md    <- the Chinese book, with the same file names
+    └── 01_intro/
+```
+
+The English pages keep their addresses, and the Chinese ones are under `/zh/`. The site root is then the English home page, and it does not redirect by browser language. Set `book.language` for both languages.
+
 ## Per-Language Configuration
 
 Each language directory is discovered with the same rules as a standalone project: `book.yaml`, then `book.json`, then `SUMMARY.md`, then zero-config discovery of the `.md` files present.
@@ -127,7 +148,7 @@ Readers see one language at a time. In a two-language book, every site page has 
 
 The switch opens the **same page** in the other language, at the section being read when both pages have the same headings. Pages correspond by file name: `en/guide/setup.md` and `zh/guide/setup.md` are one page in two languages, with nothing to configure. A page that is not translated leads to the opening page of its chapter (`guide/README.md`), or else to the other language's home page.
 
-The site root opens the language chosen last time, or else the first of the browser's languages the book has, or else the first language in `LANGS.md`. A link to a page never redirects. To see the list of every output, PDF and ePub included, open the root with `#languages` at the end of its address.
+When every language has a directory of its own, the site root opens the language chosen last time, or else the first of the browser's languages the book has, or else the first language in `LANGS.md`. A link to a page never redirects. To see the list of every output, PDF and ePub included, open the root with `#languages` at the end of its address.
 
 ### Search engines
 

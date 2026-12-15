@@ -83,6 +83,7 @@ v0.19.0  ███████████████████████�
 v0.20.0  █████████████████████████████████████████ released (2026-12-13)
 v0.20.1  █████████████████████████████████████████ released (2026-12-13)
 v0.21.0  █████████████████████████████████████████ released (2026-12-15)
+v0.22.0  █████████████████████████████████████████ released (2026-12-15)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1444,6 +1445,10 @@ Joining paragraphs and moving between them in the browser preview no longer wait
 ## v0.21.0 — A calmer reading page
 
 The toolbar keeps the everyday tools in view and the rest under More. The end of a page leads with the next page, with the previous page and the page count on one row below it. Figure mentions link to their figures, search marks its words on the page, and the publish check fixes certain problems in one click.
+
+## v0.22.0 — One book, several languages
+
+A quiet switch in the toolbar opens the same page in the other language, at the section being read. A published book gains a language without changing its addresses, and the languages can share their images.
 
 ## v1.0.0 - Stable Release
 

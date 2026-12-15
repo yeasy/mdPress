@@ -300,10 +300,8 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			if err != nil {
 				return nil, err
 			}
-			if current.LangsFile != "" {
-				if langs, _ := i18n.ParseLangsFile(current.LangsFile); len(langs) > 0 {
-					return nil, fmt.Errorf("select a language directory with --subdir to check a multilingual book")
-				}
+			if needsLanguageFolder(current) {
+				return nil, fmt.Errorf("select a language directory with --subdir to check a multilingual book")
 			}
 			configPath, _ := proj.configLocation()
 			issues, err := collectPublishIssues(ctx, current, configPath)
@@ -390,10 +388,18 @@ func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir str
 		if err != nil {
 			logger.Warn("failed to parse LANGS.md, previewing as a single-language project", slog.Any("error", err))
 		} else if len(langs) > 0 {
-			if editor != nil {
+			if editor != nil && !i18n.HasRoot(langs) {
 				return previewBuild{}, fmt.Errorf("--edit supports one volume at a time. Preview a language directory directly or select it with --subdir")
 			}
-			return previewBuild{}, buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger)
+			// The language beside LANGS.md is the book being previewed and
+			// edited; the others are there to switch to.
+			var root previewBuild
+			err := buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger, func(*config.BookConfig) error {
+				var err error
+				root, err = buildSiteForServe(ctx, cfg, outputDir, logger, editor)
+				return err
+			})
+			return root, err
 		}
 	}
 	return buildSiteForServe(ctx, cfg, outputDir, logger, editor)

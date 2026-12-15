@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.22.0] - 2026-12-15
+
 ### Upgrading
 
 - The language bar at the top of every page of a `LANGS.md` project is gone, with its `.mdpress-lang-switcher` class. Site pages carry `.header-language` in the toolbar and `.header-languages` in the **More** menu. Check custom CSS or scripts that target the old bar.
@@ -13,8 +17,9 @@ All notable changes to this project will be documented in this file. The format 
 ### Added
 
 - Switching the language of a book opens the same page in the other language, at the section being read, instead of its home page. A page without a translation leads to its chapter's opening page, or else to the home page.
-- The root of a multi-language site opens the language chosen last time, or else the one the browser asks for. Add `#languages` to its address for the list of every output.
+- When every language has a directory of its own, the site root opens the language chosen last time, or else the one the browser asks for. Add `#languages` to its address for the list of every output.
 - Translated pages name each other with `hreflang` links when each language sets `output.site_url`.
+- A book can gain a language without moving or changing its addresses: list it as `* [中文](.)` in `LANGS.md`, and put the other language in a folder such as `en/`. `mdpress serve --edit` and the publish check work on the book beside `LANGS.md`.
 - The languages of a project can share images kept beside `LANGS.md`, such as `../images/court.png`, in every output format.
 
 ### Changed
@@ -1975,7 +1980,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/yeasy/mdpress/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/yeasy/mdpress/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/yeasy/mdpress/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/yeasy/mdpress/compare/v0.19.0...v0.20.0

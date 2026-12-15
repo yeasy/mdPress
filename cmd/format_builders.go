@@ -18,6 +18,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -575,7 +576,7 @@ func ensureReplaceableSiteDir(dir string, cfg *config.BookConfig) error {
 	}
 	home := sitePagePrefix(filepath.Join(dir, "index.html"), 64<<10)
 	owned := dedicatedSite(dir, home) || (cfg.LangsFile != "" && dedicatedMultilingualSite(dir, cfg, home))
-	if owned && !hasBookExports(dir, cfg.BaseDir(), entries) {
+	if owned && !hasBookExports(dir, cfg.BaseDir(), entries) && !languagesHaveExports(dir, cfg) {
 		return nil
 	}
 	return &siteDirInUseError{dir: dir}
@@ -671,6 +672,23 @@ func hasBookExports(dir, source string, entries []os.DirEntry) bool {
 		return true
 	}
 	return false
+}
+
+// languagesHaveExports looks for exports in the folders that a language beside
+// LANGS.md has below its own site.
+func languagesHaveExports(dir string, cfg *config.BookConfig) bool {
+	if cfg.LangsFile == "" {
+		return false
+	}
+	langs, _ := i18n.ParseLangsFile(cfg.LangsFile)
+	if !i18n.HasRoot(langs) {
+		return false
+	}
+	return slices.ContainsFunc(langs, func(lang i18n.LangDef) bool {
+		below := filepath.FromSlash(lang.Dir)
+		entries, err := os.ReadDir(filepath.Join(dir, below))
+		return err == nil && hasBookExports(filepath.Join(dir, below), filepath.Join(cfg.BaseDir(), below), entries)
+	})
 }
 
 func sitePagePrefix(path string, limit int64) string {

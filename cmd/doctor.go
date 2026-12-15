@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plantuml"
 	"github.com/yeasy/mdpress/internal/plugin"
@@ -270,8 +271,10 @@ func executeDoctor(ctx context.Context, targetDir string) error {
 	if _, err := os.Stat(langsPath); err == nil {
 		report.LangsFound = true
 		utils.Success("Detected LANGS.md")
-		utils.Warning("Multi-language projects are built per language directory; root-level mixed-book output is not generated")
-		report.Warnings = append(report.Warnings, "Multi-language projects are built per language directory; root-level mixed-book output is not generated")
+		if langs, _ := i18n.ParseLangsFile(langsPath); !i18n.HasRoot(langs) {
+			utils.Warning("Multi-language projects are built per language directory; root-level mixed-book output is not generated")
+			report.Warnings = append(report.Warnings, "Multi-language projects are built per language directory; root-level mixed-book output is not generated")
+		}
 	} else if hasLanguageSubdirs(absDir) {
 		// Only meaningful when the layout actually looks multi-language.
 		utils.Warning("LANGS.md not found, but language-like subdirectories exist — add LANGS.md to build them per language")

@@ -42,6 +42,27 @@ Error: failed to load config: config validation failed: at least one chapter is 
 - 条目可以指向目录（`[English](en/)`），也可以指向目录里的文件（`[English](en/README.md)`）；指向文件时会解析到它所在的目录。
 - 列表符号无所谓，`-` 和 `*` 都可以。
 
+### 给已有的书增加一种语言
+
+已经发布的书不用搬进子目录。用 `.` 表示 `LANGS.md` 所在的目录，把新语言放进自己的文件夹：
+
+```markdown
+- [中文](.)
+- [English](en/)
+```
+
+```
+book/
+├── LANGS.md
+├── SUMMARY.md        <- 中文版，留在原处
+├── 01_intro/
+└── en/
+    ├── SUMMARY.md    <- 英文版，文件名与中文版相同
+    └── 01_intro/
+```
+
+中文版的网址全部不变，英文版在 `/en/` 下。这时站点根就是中文版首页，不会按浏览器语言跳转。两种语言都要设好 `book.language`。
+
 ## 每种语言的配置
 
 每个语言目录都按与独立项目相同的规则被发现：先 `book.yaml`，再 `book.json`，再 `SUMMARY.md`，最后是对目录下 `.md` 文件的零配置发现。
@@ -127,7 +148,7 @@ output:
 
 切换会打开另一种语言的**同一页**；两页标题结构相同时，还会停在正在读的那一节。页面按文件名对应：`en/guide/setup.md` 和 `zh/guide/setup.md` 就是同一页的两种语言，不用配置。没有译文的页面会转到所在章的首页（`guide/README.md`），再没有才转到另一种语言的首页。
 
-打开站点根地址时，先按上次的选择，再按浏览器语言，最后用 `LANGS.md` 中的第一种语言。直接打开某一页的链接不会跳转。想查看包括 PDF 和 ePub 在内的全部成品，在根地址末尾加上 `#languages`。
+各语言都在自己的目录里时，打开站点根地址会先按上次的选择，再按浏览器语言，最后用 `LANGS.md` 中的第一种语言。直接打开某一页的链接不会跳转。想查看包括 PDF 和 ePub 在内的全部成品，在根地址末尾加上 `#languages`。
 
 ### 搜索引擎
 
@@ -160,7 +181,7 @@ mdpress build ./en --format site --output ./dist/en
 
 ### 预览
 
-在 `LANGS.md` 所在目录运行 `mdpress serve`，可以预览全部语言。在浏览器里直接编辑只支持单一语言，请指向该语言的目录：
+在 `LANGS.md` 所在目录运行 `mdpress serve`，可以预览全部语言。在浏览器里直接编辑时，每次编辑一种语言，请指向该语言的目录：
 
 ```bash
 mdpress serve ./en --edit
