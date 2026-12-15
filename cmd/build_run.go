@@ -17,6 +17,7 @@ import (
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
+	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -207,6 +208,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 
 // buildResources holds caller-supplied build resources and preview settings.
 type buildResources struct {
+	printDiagrams *mermaid.PrintLayout
 	// PDFBrowser, when set, is the Chrome every PDF is printed in instead of
 	// one started per PDF. The caller owns it.
 	PDFBrowser       *pdf.Browser
@@ -260,6 +262,9 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	hook(plugin.HookContext{Phase: plugin.PhaseBeforeBuild})
 
 	progress.Start(fmt.Sprintf("Parsing chapters (%d top-level)", len(cfg.Chapters)))
+	if containsBuildFormat(formats, "pdf") {
+		shared.printDiagrams = mermaid.NewPrintLayout(renderer.DiagramBoxMM(cfg))
+	}
 	book, err := assembleBookWith(ctx, orchestrator, shared)
 	if err != nil {
 		progress.Fail()
@@ -291,6 +296,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 
 	// before_render receives the cover page before any document is
 	// assembled, and what it returns is the cover every format uses.
+	defaultCover := coverHTML
 	coverHTML = hook(plugin.HookContext{Phase: plugin.PhaseBeforeRender, Content: coverHTML})
 
 	singlePageParts, pdfParts, err := book.documentParts(ctx, cfg, logger, formats, renderer.RenderParts{
@@ -308,6 +314,15 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	if err := buildCanceled(ctx); err != nil {
 		return err
 	}
+
+	if replace := shared.printDiagrams.Replacer(); replace != nil {
+		for i, ch := range pdfParts.ChaptersHTML {
+			if strings.Contains(ch.Content, "mermaid-diagram") {
+				pdfParts.ChaptersHTML[i].Content = replace.Replace(ch.Content)
+			}
+		}
+	}
+	book.applyPDFCover(cfg, pdfParts, defaultCover)
 
 	progress.Start(fmt.Sprintf("Generating output (%s)", strings.Join(formats, ", ")))
 
@@ -403,6 +418,7 @@ func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shar
 	result, err := orchestrator.ProcessChaptersWithOptions(ctx, chapterPipelineOptions{
 		ImageOptions:     &imageOptions,
 		Browser:          shared.PDFBrowser,
+		PrintDiagrams:    shared.printDiagrams,
 		ReaderEditRanges: shared.ReaderEditRanges || (buildReadingPreview && buildReadingFile == ""),
 	})
 	if err != nil {
@@ -472,6 +488,21 @@ func (b *builtBook) documentParts(ctx context.Context, cfg *config.BookConfig, l
 		pdf = &parts
 	}
 	return standalone, pdf, nil
+}
+
+// applyPDFCover changes only the PDF copy, keeping any plugin replacement
+// and an explicitly configured background or image ahead of README artwork.
+func (b *builtBook) applyPDFCover(cfg *config.BookConfig, parts *renderer.RenderParts, defaultCover string) {
+	if parts == nil || !cfg.Output.Cover || defaultCover == "" || parts.CoverHTML != defaultCover || cfg.Book.Cover != (config.CoverMeta{}) {
+		return
+	}
+	if len(b.ChapterFiles) == 0 || len(parts.ChaptersHTML) == 0 || !strings.EqualFold(filepath.Clean(b.ChapterFiles[0]), "README.md") {
+		return
+	}
+	intro := &parts.ChaptersHTML[0]
+	if art, body := pdf.ReadmeCover(intro.Content, imageRoot(cfg), cfg.Book.Title, cfg.Style.PageSize); art != "" {
+		parts.CoverHTML, intro.Content = art, body
+	}
 }
 
 // buildCanceledOr reports the cancellation when ctx is done, and err otherwise:

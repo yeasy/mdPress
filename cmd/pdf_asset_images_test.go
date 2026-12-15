@@ -162,3 +162,50 @@ func TestBuildPDFRendersLocalImages(t *testing.T) {
 // pdfImageSizePattern matches the size of an image XObject in the PDFs
 // Chrome writes (uncompressed object dictionaries).
 var pdfImageSizePattern = regexp.MustCompile(`/Subtype /Image\s*/Width (\d+)\s*/Height (\d+)`)
+
+func TestPDFReadmeCoverPrecedence(t *testing.T) {
+	dir := writeImageBook(t)
+	cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = `<p><a href="https://example.org/"><img src="assets/pic.png" alt="Pictures cover"></a></p>`
+	book := builtBook{
+		ChapterFiles: []string{"README.md"},
+		Chapters:     []renderer.ChapterHTML{{Content: original}},
+	}
+	const fallback = "Generated cover"
+	for _, tc := range []struct {
+		name     string
+		cover    config.CoverMeta
+		disabled bool
+		rendered string
+	}{
+		{"default", config.CoverMeta{}, false, fallback},
+		{"background", config.CoverMeta{Background: "#fff"}, false, fallback},
+		{"artwork", config.CoverMeta{Image: "assets/custom.jpg"}, false, fallback},
+		{"disabled", config.CoverMeta{}, true, ""},
+		{"plugin", config.CoverMeta{}, false, "Custom cover"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.Output.Cover = !tc.disabled
+			cfg.Book.Cover = tc.cover
+			html, print, err := book.documentParts(t.Context(), cfg, nil, []string{"html", "pdf"}, renderer.RenderParts{CoverHTML: tc.rendered})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := print.ChaptersHTML[0].Content
+			book.applyPDFCover(cfg, print, fallback)
+			if html.CoverHTML != tc.rendered || !strings.Contains(html.ChaptersHTML[0].Content, "data:image/png") || book.Chapters[0].Content != original {
+				t.Fatal("cover promotion modified the shared chapters or standalone HTML")
+			}
+			if tc.name == "default" {
+				if !strings.Contains(print.CoverHTML, pdf.AssetURLPrefix+"assets/pic.png") || print.ChaptersHTML[0].Content != "" {
+					t.Errorf("missing cover or duplicate image: %+v", print)
+				}
+			} else if print.CoverHTML != tc.rendered || print.ChaptersHTML[0].Content != before {
+				t.Error("explicit presentation was overwritten")
+			}
+		})
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/yeasy/mdpress/internal/glossary"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
+	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -36,7 +37,8 @@ type chapterPipelineOptions struct {
 	MaxConcurrency int
 	// Browser, when set, is a running Chrome the build shares; Mermaid
 	// diagrams are drawn in a tab of it instead of a Chrome of their own.
-	Browser *pdf.Browser
+	Browser       *pdf.Browser
+	PrintDiagrams *mermaid.PrintLayout
 }
 
 // parsedChapterData holds the parsed output of a single chapter.
@@ -255,6 +257,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 	// Mermaid diagrams are drawn in Chrome, started on the first diagram
 	// that is not cached and stopped when the chapters are done.
 	p.mermaidBrowser = options.Browser
+	p.mermaid.print = options.PrintDiagrams
 	defer p.mermaid.close()
 
 	resolver := crossref.NewResolverForLanguage(p.Config.Book.Language)

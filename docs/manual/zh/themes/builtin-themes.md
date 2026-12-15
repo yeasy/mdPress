@@ -93,7 +93,7 @@ style:
 
 ## 主题感知封面
 
-当 `book.cover.image` 和 `book.cover.background` 均未设置时，默认封面跟随主题：`technical` 为深海军蓝，`elegant` 为深暖棕色，`minimal` 为浅色配深色文字。把 `cover.background` 设为浅色（包括 `white` 或颜色名/`rgb()` 形式）时，封面文字会自动切换为深色。
+文字封面的配色取决于主题。`technical` 使用深藏青色背景，`elegant` 使用深暖棕色背景，`minimal` 使用浅底深色文字。将 `book.cover.background` 设为浅色时，封面文字也会自动切换为深色。PDF 采用书稿自带封面图的条件见[配置参考](../reference/configuration.md)。
 
 ## 自定义主题
 

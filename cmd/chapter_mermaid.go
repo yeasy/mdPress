@@ -56,6 +56,7 @@ func mermaidUnavailableMessage(diagrams int, reason error) string {
 // parse workers and collects what could not be rendered, so the pipeline can
 // report it once, in chapter order.
 type mermaidStage struct {
+	print    *mermaid.PrintLayout
 	once     sync.Once
 	renderer *mermaid.Renderer
 
@@ -67,7 +68,9 @@ type mermaidStage struct {
 
 func (s *mermaidStage) rendererFor(browser *pdf.Browser) *mermaid.Renderer {
 	s.once.Do(func() {
-		s.renderer = newMermaidRenderer(mermaidOptions(browser))
+		opts := mermaidOptions(browser)
+		opts.Print = s.print
+		s.renderer = newMermaidRenderer(opts)
 	})
 	return s.renderer
 }

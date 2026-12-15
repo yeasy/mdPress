@@ -42,9 +42,24 @@
       margin: 0;
     }
 
-    /* ============================================
-       Custom styles
-       ============================================ */
+    {{- range .Chapters}}{{if and .Head (not .Depth)}}
+    @page mdpress-{{.Head.Page}} {
+      @top-left {
+        content: {{.Head.Book}};
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: left;
+      }
+      @top-right {
+        content: {{.Head.Chapter}};
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: right;
+      }
+    }
+    {{- end}}{{end}}
+
+    /* Custom styles */
     {{.CSS}}
   </style>
 </head>
@@ -70,7 +85,7 @@
 
   <!-- Chapter content -->
   {{range .Chapters}}
-  <div class="chapter" id="{{.ID}}">
+  <div class="chapter" id="{{.ID}}"{{if .Depth}} data-subchapter{{end}}{{with .Head}} style="page: mdpress-{{.Page}}"{{end}}>
     <h1 class="chapter-title">{{if .Number}}<span class="heading-number">{{.Number}} </span>{{end}}{{.Title}}</h1>
     <div class="chapter-content">
       {{.Content}}

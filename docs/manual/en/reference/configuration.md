@@ -42,7 +42,9 @@ written to. Use it before assuming a setting did not take effect.
 | `date` | string | EPUB publication date (`dc:date`), ideally `YYYY` or `YYYY-MM-DD`. |
 | `subjects` | list of strings | EPUB subjects (`dc:subject`), e.g. `[Programming, Go]`. |
 
-When neither `cover.image` nor `cover.background` is set, the default cover follows the theme: deep navy for `technical`, deep warm brown for `elegant`, and light with dark ink for `minimal`.
+For Chromium PDF output, `book.cover.image`, `book.cover.background` and a cover supplied by a plugin take precedence over artwork in the manuscript. Set `output.cover: false` to omit the cover page.
+
+Otherwise, if the first chapter is `README.md` in the book root, mdPress moves the first qualifying image to the cover page. The image must be a local PNG or JPEG. Its alt text must contain the word `cover` or `封面`. Use the filename `cover` or `封面` before the extension, or include the full book title in the alt text. If no image qualifies, mdPress generates a [title page in the selected theme](../themes/builtin-themes.md).
 
 ## `chapters`
 
@@ -84,7 +86,7 @@ chapters:
 - `page_size`: `A4`, `A5`, `Letter`, `Legal`, or `B5`.
 - `font_family`, `font_size`, `code_theme`, and `line_height` control typography. Leaving `code_theme` empty inherits the theme's code style; code highlighting automatically gets a dark-mode counterpart (e.g. `github` → `github-dark`) in site/HTML output.
 - `margin` sets top, bottom, left, and right margins in millimeters.
-- `header` and `footer` each take `left`/`center`/`right` strings for the PDF page header/footer. Supported tokens: `{page}`, `{pages}`, `{title}`, `{author}` (the legacy `{{.PageNum}}`, `{{.TotalPages}}`, `{{.Book.Title}}`, `{{.Book.Author}}` forms are also accepted). Any other token is dropped with a warning. By default the footer is a centered page number and there is no header; the `output.header`/`output.footer` booleans switch them off/on.
+- `header` and `footer` override the default PDF layout. Body pages show the book title on the left and the chapter title on the right when space permits. The page number is centered in the footer. Each setting accepts `left`, `center` and `right` strings with [template tokens](template-variables.md) such as `{title}`, `{author}`, `{page}` and `{pages}`. See [Headers and Footers](../themes/headers-footers.md).
 - `custom_css` points to an extra CSS file.
 
 ## `output`

@@ -44,6 +44,12 @@
       position: relative;
     }
 
+    .cover-page > a:only-child:has(> img:only-child) {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
      
     .toc-page {
       page-break-after: always;
@@ -53,7 +59,9 @@
     .toc-title {
       font-size: 1.7em;
       font-weight: 700;
-      margin: 0 0 1.15em;
+      margin: 0 0 0.85em;
+      padding-bottom: 0.32em;
+      border-bottom: 1.5pt solid var(--color-heading, #12344D);
       text-align: left;
     }
 
@@ -77,12 +85,15 @@
     }
 
     .toc-list > .toc-section {
-      margin-top: 0.95em;
+      margin-top: 1.4em;
     }
 
     .toc-section-title {
       display: block;
-      margin-bottom: 0.28em;
+      margin-bottom: 0.4em;
+      padding-top: 0.45em;
+      border-top: 1px solid var(--color-border, #D1D9E0);
+      font-size: 1.13em;
       color: var(--color-heading, #14263b);
       font-weight: 700;
       page-break-after: avoid;
@@ -107,12 +118,21 @@
       gap: 0.45em;
     }
 
+    .toc li.toc-chapter {
+      margin-block-start: 0.85em;
+    }
+
     .toc-chapter > a {
-      font-weight: 500;
+      color: var(--color-heading, #12344D);
+      font-weight: 650;
+    }
+
+    .toc-chapter:has(> .toc-subentries) > a {
+      break-after: avoid-page;
     }
 
     .toc-subentries a {
-      font-size: 0.95em;
+      font-size: 0.94em;
     }
 
     .toc-entry-number {
@@ -165,6 +185,14 @@
     .chapter:first-of-type {
       page-break-before: avoid;
     }
+    .chapter[data-subchapter] {
+      break-before: auto;
+    }
+
+    .chapter[data-subchapter] > .chapter-title {
+      font-size: 1.72em;
+      margin: 1.25em 0 0.55em;
+    }
 
     .chapter-title {
       font-size: 2.1em;
@@ -178,6 +206,11 @@
       overflow-wrap: anywhere;
     }
 
+    .chapter-content > :has(+ p.caption) {
+      break-after: avoid-page;
+    }
+    .chapter-content > :has(+ hr + blockquote:last-child),
+    .chapter-content > hr:has(+ blockquote:last-child),
     .chapter-content > :has(+ p:last-child),
     .chapter-content > p:has(+ pre) {
       break-after: avoid-page;
@@ -227,6 +260,9 @@
        
       hyphens: auto;
       -webkit-hyphens: auto;
+    }
+    p:lang(en) {
+      text-align: start;
     }
 
     p:where(:has(a, code)) {
@@ -381,18 +417,18 @@
       page-break-inside: avoid;
     }
 
-    figcaption {
+    .chapter-content p.caption,
+    .chapter-content figcaption {
       text-align: center;
-      font-size: 0.9em;
-      color: #666;
-      margin-top: 0.5rem;
-      font-style: italic;
+      text-wrap: balance;
+      font: 0.92em/1.4 var(--mdpress-print-sans, sans-serif);
+      color: #435465;
+      margin-top: 0.45em;
+      break-inside: avoid;
     }
 
-    p.caption {
-      text-align: center;
-      font-size: 0.9em;
-      color: #666;
+    .chapter-content :is(.mermaid-diagram, .plantuml-diagram):has(+ p.caption) {
+      margin-bottom: 0;
     }
 
      
@@ -460,6 +496,9 @@
         orphans: 4;
         widows: 4;
       }
+      .chapter-content li:nth-last-child(2):not(:has(ul, ol)) {
+        break-after: avoid-page;
+      }
       tr, li, figure, .alert {
         page-break-inside: avoid;
       }
@@ -473,6 +512,15 @@
       .toc-section:not(:has(.toc-subentries)):has(> .toc-part-entries > li:nth-child(-n+3):last-child) {
         break-inside: avoid-page;
       }
+      details::details-content {
+        content-visibility: visible;
+      }
+      details > summary {
+        display: block;
+        font-weight: 600;
+        break-after: avoid-page;
+      }
+
        
       thead {
         display: table-header-group;
@@ -545,6 +593,48 @@ html[data-theme="dark"] .plantuml-diagram svg, html[data-theme="dark"] .mermaid-
 
     @page :first {
       margin: 0;
+    }
+    @page mdpress-1 {
+      @top-left {
+        content: "Golden Test Book";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: left;
+      }
+      @top-right {
+        content: "Chapter 1: Introduction";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: right;
+      }
+    }
+    @page mdpress-2 {
+      @top-left {
+        content: "Golden Test Book";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: left;
+      }
+      @top-right {
+        content: "Chapter 2: Tables and Images";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: right;
+      }
+    }
+    @page mdpress-3 {
+      @top-left {
+        content: "Golden Test Book";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: left;
+      }
+      @top-right {
+        content: "Chapter 3: Chinese Content";
+        font: 8.5pt var(--mdpress-print-sans, sans-serif);
+        color: #52606d;
+        text-align: right;
+      }
     }
 
      
@@ -892,7 +982,7 @@ body {
 
   
   
-  <div class="chapter" id="ch01">
+  <div class="chapter" id="ch01" style="page: mdpress-1">
     <h1 class="chapter-title">Chapter 1: Introduction</h1>
     <div class="chapter-content">
       <h1 id="chapter-1-introduction">Chapter 1: Introduction</h1>
@@ -915,7 +1005,7 @@ body {
     </div>
   </div>
   
-  <div class="chapter" id="ch02">
+  <div class="chapter" id="ch02" style="page: mdpress-2">
     <h1 class="chapter-title">Chapter 2: Tables and Images</h1>
     <div class="chapter-content">
       <h1 id="chapter-2-tables-and-images">Chapter 2: Tables and Images</h1>
@@ -965,7 +1055,7 @@ body {
     </div>
   </div>
   
-  <div class="chapter" id="ch03">
+  <div class="chapter" id="ch03" style="page: mdpress-3">
     <h1 class="chapter-title">Chapter 3: Chinese Content</h1>
     <div class="chapter-content">
       <h1 id="第三章中文内容">第三章：中文内容</h1>

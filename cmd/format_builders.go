@@ -303,8 +303,8 @@ const defaultPDFFooterTemplate = `<div style='width:100%;text-align:center;font-
 // pdfHeaderFooterTemplates derives the Chrome print header/footer templates
 // from the book configuration. The output.header/output.footer booleans act
 // as on/off switches; style.header/style.footer customize the content (with
-// {page}/{title} token expansion). By default PDFs get a centered page-number
-// footer and no header. An empty return value means "no header/footer".
+// {page}/{title} token expansion). The default chapter headers use CSS page
+// margins, so Chrome only supplies the centered page number by default.
 func pdfHeaderFooterTemplates(cfg *config.BookConfig) (headerTmpl, footerTmpl string) {
 	if cfg.Output.Footer {
 		if isCustomHeaderFooterStyle(cfg.Style.Footer) {
@@ -315,7 +315,7 @@ func pdfHeaderFooterTemplates(cfg *config.BookConfig) (headerTmpl, footerTmpl st
 		}
 	}
 	if cfg.Output.Header {
-		// Default: no header. Only a configured style.header renders one.
+		// Leave the header template empty for the renderer’s chapter headers.
 		if isCustomHeaderFooterStyle(cfg.Style.Header) {
 			headerTmpl = renderPDFHeaderFooter(cfg.Style.Header, cfg.Book)
 		}

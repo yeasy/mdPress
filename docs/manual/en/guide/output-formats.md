@@ -172,11 +172,15 @@ Portable attachments support CSV, TSV, TXT, PDF, ZIP, DOCX, XLSX, PPTX, ODT, ODS
 
 ## PDF Options
 
-By default the PDF footer is a centered page number and there is no header; customize
-both via `style.header`/`style.footer` (see the
-[configuration reference](../reference/configuration.md)). The new `output.tagged_pdf`
-option defaults to `true` (accessible tagged PDF); set it to `false` for noticeably
-smaller files.
+In a Chromium PDF, each top-level chapter starts on a new page. Files nested under it in the outline continue on the same page if space permits. English paragraphs align left. The table of contents distinguishes chapters from sections and keeps each chapter heading with its first entry where possible. Figure captions are centered and stay with the figure when space permits.
+
+The PDF expands collapsible sections. If a left-to-right Mermaid flowchart is too wide to read, mdPress tries a top-to-bottom layout and uses it only if the labels become substantially larger. This leaves the source and web editions unchanged.
+
+The default header shows the book title on the left and the current chapter on the right. The page number appears at the bottom center. See [Headers and Footers](../themes/headers-footers.md) for examples and margin requirements.
+
+If the first chapter is the book’s `README.md`, you can use its cover art as the first page. For example, include `![Book cover](cover.png)` in that file. mdPress moves the image to the cover in the PDF and leaves the source unchanged. See the [configuration reference](../reference/configuration.md) for the selection rules.
+
+By default, `output.tagged_pdf` is `true`. Set it to `false` to reduce file size at the cost of accessibility.
 
 With the built-in `technical` or `elegant` theme, Chromium PDF uses offline print fonts by default.
 Chapter titles and prose use Source Serif 4 and, for Simplified Chinese, Noto Serif SC.

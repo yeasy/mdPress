@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // PageMargins are the effective page margins in millimeters.
@@ -96,4 +97,11 @@ func parseLengthMM(raw string) (float64, bool) {
 		return 0, false
 	}
 	return value, true
+}
+
+// DiagramBoxMM returns the width and height available to a printed diagram,
+// including the same height cap applied by the PDF stylesheet.
+func DiagramBoxMM(cfg *config.BookConfig) (float64, float64) {
+	m := ResolveMargins(cfg)
+	return utils.GetPageDimensions(cfg.Style.PageSize).Width - m.Left - m.Right, printableImageHeightMM(cfg.Style.PageSize, m)
 }

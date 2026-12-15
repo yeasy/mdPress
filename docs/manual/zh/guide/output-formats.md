@@ -169,9 +169,15 @@ mdpress build ./cooking --format site --overlay hosting.yaml --output public/boo
 
 ## PDF 选项
 
-默认情况下 PDF 页脚是居中页码，且没有页眉；可通过 `style.header`/`style.footer`
-自定义（见[配置参考](../reference/configuration.md)）。新的 `output.tagged_pdf`
-选项默认 `true`（生成可访问的带标签 PDF）；设为 `false` 可显著减小文件体积。
+使用 Chromium 生成 PDF 时，顶层章节另起一页，目录中隶属该章的文件接续排版。英文段落左对齐。目录按层级区分章和节，分页时尽量让章名与首个小节排在同一页。图注居中，尽量与图片同页。
+
+打印时会展开折叠内容。对于过宽的 Mermaid 横向流程图，如果改为从上到下排列能明显放大文字，PDF 会采用纵向布局。网页和源文件保持原样。
+
+默认页眉左侧显示书名，右侧显示当前章名，页脚居中显示页码。配置示例和页边距要求见[页眉和页脚](../themes/headers-footers.md)。
+
+如果首章是书稿根目录下的 `README.md`，可以直接用其中的图片作封面。例如，在文件中写入 `![图书封面](cover.png)`。mdPress 会将这张图移到 PDF 首页，正文中不再重复，源文件保持不变。选图规则见[配置参考](../reference/configuration.md)。
+
+`output.tagged_pdf` 默认为 `true`。设为 `false` 可减小文件体积，但会丢失辅助阅读所需的结构标签。
 
 使用内置 `technical` 或 `elegant` 主题时，Chromium PDF 默认采用随程序分发的印刷字体。
 章名和正文的西文用 Source Serif 4，简体中文用 Noto Serif SC。

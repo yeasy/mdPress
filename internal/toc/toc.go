@@ -237,6 +237,10 @@ func (g *Generator) renderEntries(buf *strings.Builder, entries []TOCEntry, list
 	itemIndent := indent + "  "
 	for i := 0; i < len(entries); {
 		entry := entries[i]
+		// A SUMMARY may start with its own localized Contents label.
+		if listClass == "toc-list" && i == 0 && strings.EqualFold(strings.TrimSpace(entry.Section), contentsHeading(g.language)) {
+			entry.Section = ""
+		}
 		if listClass == "toc-list" && entry.Section != "" {
 			end := i + 1
 			for end < len(entries) && entries[end].Section == "" && !entries[end].Ungrouped {

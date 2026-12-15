@@ -21,6 +21,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/toc"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // tagNamePattern matches the name at the start of a tag. Text the Markdown renderer emitted as
@@ -58,6 +59,7 @@ type documentAnchor struct {
 // anchorNamespacer rewrites element ids and same-document links so that every
 // anchor in the assembled document is unique.
 type anchorNamespacer struct {
+	printPDF bool
 	// used tracks every id handed out across the whole book.
 	used map[string]bool
 	// anchors records every heading destination in document order, for RemapTOC.
@@ -85,7 +87,7 @@ func (a *anchorNamespacer) ReserveChapter(id, titleAnchor string) string {
 	if id == "" {
 		return ""
 	}
-	dest := a.claim("chapter", id)
+	dest := a.claim("chapter", id, true)
 	refs := make(map[string]string)
 	if dest != id {
 		refs[""] = dest
@@ -105,7 +107,14 @@ func (a *anchorNamespacer) MarkChapter(id string) {
 	if id == "" {
 		return
 	}
-	a.anchors = append(a.anchors, documentAnchor{original: id, unique: id, level: 1})
+	a.anchors = append(a.anchors, documentAnchor{original: id, unique: a.chapterDest(id), level: 1})
+}
+
+func (a *anchorNamespacer) chapterDest(id string) string {
+	if dest := a.chapters[id][""]; dest != "" {
+		return dest
+	}
+	return id
 }
 
 // Rewrite returns chapter HTML whose ids are unique document-wide, along with
@@ -140,10 +149,11 @@ func (a *anchorNamespacer) Rewrite(chapterID, html string) (string, map[string]s
 		original := tag[start:end]
 		unique, ok := mapping[original]
 		if !ok {
-			unique = a.claim(chapterID, original)
+			level := headingLevel(name)
+			unique = a.claim(chapterID, original, level > 0)
 			mapping[original] = unique
 			decoded[anchorKey(original)] = stdhtml.UnescapeString(unique)
-			if level := headingLevel(name); level > 0 {
+			if level > 0 {
 				a.anchors = append(a.anchors, documentAnchor{original: original, unique: unique, level: level})
 			}
 		}
@@ -347,7 +357,9 @@ func (a *anchorNamespacer) RemapTOC(tocHTML string, maxDepth int) string {
 		original := parts[2]
 		unique := original
 		if source := tocSourcePattern.FindStringSubmatch(parts[3]); len(source) == 3 {
-			if source[1] == toc.SubheadingTargetAttr {
+			if source[1] == toc.ChapterTargetAttr {
+				unique = stdhtml.EscapeString(a.chapterDest(stdhtml.UnescapeString(original)))
+			} else {
 				if renamed, ok := a.chapters[stdhtml.UnescapeString(source[2])][anchorKey(original)]; ok {
 					unique = stdhtml.EscapeString(renamed)
 				}
@@ -377,7 +389,14 @@ func (a *anchorNamespacer) RemapTOC(tocHTML string, maxDepth int) string {
 
 // claim returns an unused id for original, preferring the original spelling and
 // falling back to a chapter-qualified form.
-func (a *anchorNamespacer) claim(chapterID, original string) string {
+func (a *anchorNamespacer) claim(chapterID, original string, heading bool) string {
+	// Chrome percent-encodes destination names. A short CJK heading can
+	// exceed the 127-byte name limit in PDF readers after encoding.
+	if heading && a.printPDF && (len(url.PathEscape(original)) > 127 ||
+		(a.used[original] && len(url.PathEscape(chapterID+"--"+original)) > 127)) {
+		original = "dest-" + utils.StableHash(chapterID, original)[:16]
+		chapterID = ""
+	}
 	if !a.used[original] {
 		a.used[original] = true
 		return original

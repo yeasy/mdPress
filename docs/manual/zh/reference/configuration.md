@@ -41,7 +41,9 @@
 | `date` | string | EPUB 出版日期（`dc:date`），建议 `YYYY` 或 `YYYY-MM-DD`。 |
 | `subjects` | 字符串列表 | EPUB 主题（`dc:subject`），例如 `[编程, Go]`。 |
 
-当 `cover.image` 和 `cover.background` 均未设置时，默认封面跟随主题：`technical` 为深海军蓝，`elegant` 为深暖棕色，`minimal` 为浅色配深色文字。
+使用 Chromium 生成 PDF 时，优先采用 `book.cover.image`、`book.cover.background` 指定的封面设置或插件提供的封面。设为 `output.cover: false` 可省略封面页。
+
+未指定封面时，如果首章是书稿根目录下的 `README.md`，mdPress 会将其中第一张符合条件的图片移到封面页。图片须为本地 PNG 或 JPEG 文件，替代文本须包含英文单词 `cover` 或中文「封面」。文件名去掉扩展名后应为 `cover` 或「封面」。使用其他文件名时，替代文本还须包含完整书名。没有符合条件的图片时，mdPress 按[所选主题](../themes/builtin-themes.md)生成文字封面。
 
 ## `chapters`
 
@@ -83,7 +85,7 @@ chapters:
 - `page_size`：`A4`、`A5`、`Letter`、`Legal` 或 `B5`。
 - `font_family`、`font_size`、`code_theme` 和 `line_height` 控制排版。`code_theme` 留空时继承主题的代码配色；站点/HTML 输出中代码高亮会自动匹配深色模式的对应样式（如 `github` → `github-dark`）。
 - `margin` 设置上、下、左、右页边距，单位为毫米。
-- `header` 和 `footer` 各接受 `left`/`center`/`right` 字符串，用于 PDF 页眉/页脚。支持的占位符：`{page}`、`{pages}`、`{title}`、`{author}`（旧式的 `{{.PageNum}}`、`{{.TotalPages}}`、`{{.Book.Title}}`、`{{.Book.Author}}` 也接受）。其他令牌会被丢弃并给出告警。默认页脚为居中页码，默认没有页眉；`output.header`/`output.footer` 布尔开关控制启停。
+- `header` 和 `footer` 分别用于自定义 PDF 页眉和页脚。空间足够时，默认正文页眉左侧显示书名，右侧显示章名。默认页脚居中显示页码。两项均可设置 `left`、`center` 和 `right`，支持 `{title}`、`{author}`、`{page}`、`{pages}` 等[占位符](template-variables.md)。示例见[页眉和页脚](../themes/headers-footers.md)。
 - `custom_css` 指向额外的 CSS 文件。
 
 ## `output`

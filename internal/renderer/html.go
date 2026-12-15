@@ -89,6 +89,8 @@ type templateData struct {
 }
 
 type templateChapter struct {
+	Depth   int
+	Head    *runningHead
 	Title   string
 	Number  string
 	ID      string
@@ -129,6 +131,7 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 	// themselves, show the right page, so the document contradicts itself.
 	// Make the ids unique document-wide and remap the TOC to match.
 	namespacer := newAnchorNamespacer()
+	namespacer.printPDF = true
 	for _, ch := range parts.ChaptersHTML {
 		namespacer.ReserveChapter(ch.ID, ch.TitleAnchor)
 	}
@@ -160,12 +163,14 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 			mathMarkup = append(mathMarkup, content)
 		}
 		chapters[i] = templateChapter{
+			Depth:   ch.Depth,
 			Title:   ch.Title,
 			Number:  ch.Number,
-			ID:      ch.ID,
+			ID:      namespacer.chapterDest(ch.ID),
 			Content: template.HTML(content),
 		}
 	}
+	setRunningHeads(r.config, chapters)
 	// The KaTeX stylesheet carries its fonts as data URIs, so only a book
 	// with a formula pays for it.
 	if len(mathMarkup) > 0 {

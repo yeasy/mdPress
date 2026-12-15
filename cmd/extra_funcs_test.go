@@ -958,9 +958,9 @@ func TestPDFHeaderFooterHonorsDocumentedExample(t *testing.T) {
 	}
 }
 
-// TestPDFHeaderDefaultsToNone keeps the documented default: no header unless
-// style.header is configured.
-func TestPDFHeaderDefaultsToNone(t *testing.T) {
+// The default chapter heading is printed by CSS. Chrome needs a separate
+// header template only for a custom style.header.
+func TestPDFDefaultSkipsChromeHeaderTemplate(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Output.Header = true
 
