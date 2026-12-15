@@ -31,6 +31,8 @@ type UI struct {
 	SystemDefault string
 	Copy          string // code copy button
 	Copied        string
+	Print         string // prints the page
+	PrintFailed   string
 	NotFoundTitle string // 404 page
 	NotFoundHome  string
 
@@ -48,6 +50,7 @@ type UI struct {
 	SearchKbd         string // keyboard shortcut hint
 	NoResultsFor      string // followed by the quoted query
 	SearchUnavailable string
+	SearchPending     string // only chapter titles were searched so far
 	RecentPages       string
 	RecentEmpty       string
 	SearchNavigate    string // keyboard legend
@@ -110,6 +113,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "System default",
 		Copy:                    "Copy",
 		Copied:                  "Copied!",
+		Print:                   "Print this page",
+		PrintFailed:             "Some images could not be loaded. Try printing again.",
+		SearchPending:           "Searching the full text…",
 		NotFoundTitle:           "Page not found",
 		NotFoundHome:            "Back to home",
 		NavToggle:               "Toggle navigation menu",
@@ -175,6 +181,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "跟随系统",
 		Copy:                    "复制",
 		Copied:                  "已复制！",
+		Print:                   "打印本页",
+		PrintFailed:             "有图片加载失败，请重试打印。",
+		SearchPending:           "正在搜索全文…",
 		NotFoundTitle:           "页面未找到",
 		NotFoundHome:            "返回首页",
 		NavToggle:               "切换导航菜单",
@@ -240,6 +249,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "システムデフォルト",
 		Copy:                    "コピー",
 		Copied:                  "コピー済み！",
+		Print:                   "このページを印刷",
+		PrintFailed:             "読み込めない画像があります。もう一度印刷してください。",
+		SearchPending:           "全文を検索中…",
 		NotFoundTitle:           "ページが見つかりません",
 		NotFoundHome:            "ホームに戻る",
 		NavToggle:               "ナビゲーションメニューを切り替え",
@@ -305,6 +317,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "시스템 기본값",
 		Copy:                    "복사",
 		Copied:                  "복사됨!",
+		Print:                   "이 페이지 인쇄",
+		PrintFailed:             "불러오지 못한 이미지가 있습니다. 다시 인쇄해 주세요.",
+		SearchPending:           "전체 본문 검색 중…",
 		NotFoundTitle:           "페이지를 찾을 수 없습니다",
 		NotFoundHome:            "홈으로 돌아가기",
 		NavToggle:               "탐색 메뉴 전환",
@@ -370,6 +385,9 @@ var uiStrings = map[string]UI{
 		SystemDefault:           "Réglage système",
 		Copy:                    "Copier",
 		Copied:                  "Copié !",
+		Print:                   "Imprimer cette page",
+		PrintFailed:             "Certaines images n’ont pas pu être chargées. Réessayez l’impression.",
+		SearchPending:           "Recherche dans tout le texte…",
 		NotFoundTitle:           "Page introuvable",
 		NotFoundHome:            "Retour à l'accueil",
 		NavToggle:               "Basculer le menu de navigation",

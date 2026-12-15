@@ -330,6 +330,13 @@ type OutputConfig struct {
 	// Its value is emitted as raw HTML, on the same trust footing as raw HTML
 	// in the Markdown sources (see BookConfig.AllowRawHTML).
 	FooterHTML *string `yaml:"footer_html"`
+	// HeadHTML, SidebarHTML and MenuHTML are places for the site that hosts
+	// the book to add its own: at the end of every page's head, above the
+	// book's title in the sidebar, and at the top of the toolbar's More menu.
+	// Like FooterHTML they are emitted as raw HTML, the same on every page.
+	HeadHTML    string `yaml:"head_html"`
+	SidebarHTML string `yaml:"sidebar_html"`
+	MenuHTML    string `yaml:"menu_html"`
 	// ShowThemeBadge renders the theme name as a badge in the site sidebar.
 	// Off by default: it is mdpress advertising itself on someone else's
 	// published site, and removing it used to require a CSS hack.

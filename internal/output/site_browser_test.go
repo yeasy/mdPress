@@ -149,8 +149,10 @@ func runSearch(t *testing.T, ctx context.Context, pageURL, query string) searchP
 		chromedp.Navigate(pageURL),
 		chromedp.WaitReady(chromedp.CSS(".search-input")),
 		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(enterQuery, quoted)),
-		// Recent pages remain visible but inert until this query finishes.
-		chromedp.Poll[chromedp.Void](`!document.querySelector('.search-results').inert`),
+		// Recent pages remain visible but inert until this query finishes,
+		// and the menu's titles show while the index is on its way.
+		chromedp.Poll[chromedp.Void](`!document.querySelector('.search-results').inert &&
+			document.querySelector('.search-status').textContent !== __ui.searchPending`),
 		evalInto(readResults, &probe),
 	)
 	if err != nil {

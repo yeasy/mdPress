@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/server"
 )
@@ -409,5 +411,70 @@ func executeMultilingualBuildQuietly(t *testing.T, cfg *config.BookConfig, forma
 	if err != nil {
 		t.Fatal(err)
 	}
-	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), langs, formats, "", slog.New(slog.DiscardHandler))
+	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), langs, formats, "", nil, slog.New(slog.DiscardHandler))
+}
+
+// A host's overlay reaches every language, with each one's own address, and
+// the root site.json lists the languages.
+func TestMultilingualOverlayAndSiteInfo(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("LANGS.md", "* [English](en/)\n* [中文](zh/)\n")
+	for lang, title := range map[string]string{"en": "Court", "zh": "球场"} {
+		write(lang+"/README.md", "# "+title+"\n\nText.\n")
+		write(lang+"/SUMMARY.md", "* ["+title+"](README.md)\n")
+	}
+	write("hosting.yaml", "output:\n  site_url: https://example.com/court/\n  menu_html: <a href=\"/books/\">Books</a>\n"+
+		"languages:\n  zh:\n    output:\n      menu_html: <a href=\"/zh/books/\">书架</a>\n")
+	overlay, err := config.LoadOverlay(filepath.Join(dir, "hosting.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	langs, err := i18n.ParseLangsFile(filepath.Join(dir, "LANGS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := executeMultilingualBuild(t.Context(), dir, langs, []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for lang, shelf := range map[string]string{"en": `<a href="/books/">Books</a>`, "zh": `<a href="/zh/books/">书架</a>`} {
+		page := read(lang + "/index.html")
+		if !strings.Contains(page, shelf) || !strings.Contains(page, `<link rel="canonical" href="https://example.com/court/`+lang+`/">`) {
+			t.Errorf("%s: the overlay was not applied", lang)
+		}
+	}
+	for name, want := range map[string]string{"site.json": "en/ zh/", "en/site.json": "./ ../zh/", "zh/site.json": "../en/ ./"} {
+		var info output.SiteInfo
+		if err := json.Unmarshal([]byte(read(name)), &info); err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, language := range info.Languages {
+			paths = append(paths, language.Path)
+			if dir := strings.Trim(language.Path, "./"); dir != "" && language.URL != "https://example.com/court/"+dir+"/" {
+				t.Errorf("%s: %s is at %q", name, language.Path, language.URL)
+			}
+		}
+		if got := strings.Join(paths, " "); got != want || (len(info.Pages) == 0) != (name == "site.json") {
+			t.Errorf("%s: languages %q, %d pages", name, got, len(info.Pages))
+		}
+	}
 }

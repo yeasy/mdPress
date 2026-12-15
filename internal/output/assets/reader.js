@@ -5,7 +5,8 @@
   if (document.body.hasAttribute('data-reading-preview')) return;
   const article = document.getElementById('main-content');
   if (!article || !article.querySelector('[data-reader-chapter]')) return;
-  const root = new URL('../', document.currentScript.src).href;
+  // Books on one host can share this script, so the page says whose it is.
+  const root = siteRoot ? siteRoot.href : new URL('../', document.currentScript.src).href;
   const book = document.querySelector('meta[property="og:site_name"]').content;
   const chinese = /^zh\b/i.test(document.documentElement.lang);
   const t = (english, zh) => chinese ? zh : english;

@@ -41,6 +41,8 @@ var (
 	buildReadingFile string
 	buildFile        string
 	buildPlanOnly    bool
+	// buildOverlay is the file of settings laid over the book's own.
+	buildOverlay string
 )
 
 // buildCmd is the main build subcommand.
@@ -80,6 +82,7 @@ Examples:
   mdpress build --format html,epub,site --output release/manual --plan
   mdpress build --format all
   mdpress build --config path/to/book.yaml
+  mdpress build --format site --overlay hosting.yaml
   mdpress build https://github.com/yeasy/agentic_ai_guide
   mdpress build github.com/yeasy/agentic_ai_guide --branch main
   mdpress build https://github.com/yeasy/mdPress --subdir docs/manual/en --format html
@@ -164,6 +167,7 @@ func init() {
 	buildCmd.Flags().StringVarP(&buildOutput, "output", "o", "", "Output file path, directory, or base name. With --format site alone, names the site directory (default: _book/)")
 	buildCmd.Flags().BoolVar(&buildPlanOnly, "plan", false, "List final output paths and stop before rendering or writing artifacts")
 	buildCmd.Flags().StringVar(&buildSummary, "summary", "", "Path to SUMMARY.md file")
+	buildCmd.Flags().StringVar(&buildOverlay, "overlay", "", "YAML file of book and output settings that win over the book's own")
 	buildCmd.Flags().BoolVar(&allowPlugins, "allow-plugins", false, "Execute plugins declared by a remote project (arbitrary code)")
 	buildCmd.Flags().BoolVar(&allowRemoteHTML, "allow-html", false, "Render raw HTML from a remote project's Markdown (it can run scripts in the PDF renderer)")
 	buildCmd.Flags().BoolVar(&noBuildPlugins, "no-plugins", false, "Build without executing plugins declared by the book")
@@ -183,6 +187,7 @@ func init() {
 	// --summary names a Markdown file; --output can be either a file or a
 	// directory depending on the format, so it keeps plain file completion.
 	_ = buildCmd.MarkFlagFilename("summary", "md")
+	_ = buildCmd.MarkFlagFilename("overlay", "yaml", "yml")
 }
 
 // executeBuild runs the full build flow.
@@ -237,6 +242,15 @@ func executeBuild(ctx context.Context, inputSource string) error {
 	}
 	if err != nil {
 		return err
+	}
+	var overlay *config.Overlay
+	if buildOverlay != "" {
+		if overlay, err = config.LoadOverlay(buildOverlay); err != nil {
+			return err
+		}
+		if err := overlay.Apply(cfg, i18n.RootDir); err != nil {
+			return err
+		}
 	}
 	for _, missing := range cfg.MissingChapters {
 		logger.Warn("chapter file is missing; leaving it out", slog.String("file", missing.File))
@@ -329,7 +343,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		if langsErr != nil {
 			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
-			return executeMultilingualBuild(ctx, cfg.BaseDir(), langs, formats, outputOverride, logger)
+			return executeMultilingualBuild(ctx, cfg.BaseDir(), langs, formats, outputOverride, overlay, logger)
 		}
 	}
 

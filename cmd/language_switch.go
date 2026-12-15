@@ -309,12 +309,15 @@ func languageAlternates(alternates []languageAlternate, fallback string) string 
 	return b.String()
 }
 
-func siteHomeURL(summary languageBuildSummary) string {
+// siteHomeURL is the public address of a language's site, escaped for HTML.
+func siteHomeURL(summary languageBuildSummary) string { return utils.EscapeHTML(siteBaseURL(summary)) }
+
+func siteBaseURL(summary languageBuildSummary) string {
 	base := strings.TrimRight(strings.TrimSpace(summary.SiteURL), "/")
 	if base == "" {
 		return ""
 	}
-	return utils.EscapeHTML(base + "/")
+	return base + "/"
 }
 
 func homeAlternates(summaries []languageBuildSummary) []languageAlternate {

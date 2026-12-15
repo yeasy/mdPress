@@ -33,6 +33,7 @@ Key flags:
 - `--subdir` names the book's directory inside the source (the current directory when no source is given). It must exist and stay inside the source.
 - `-o, --output` sets the output target: an existing directory (or a path with a trailing slash) receives the files, and site pages are written into it directly; any other path acts as a filename base (`manual.pdf`, `manual.html`, `manual_site/`). When `site` is the only requested format, the path is used as the site directory as-is (`--format site -o ./dist` writes `dist/index.html`). Without `--output`, the site format goes to `_book/` under the project directory.
 - `--plan` lists the resolved artifact paths and exits. For example, `mdpress build --format html,epub,site --output release/manual --plan` shows the filenames and site entry point before export.
+- `--overlay` names a YAML file of `book` and `output` settings that win over the book's own, for a website that hosts a book without changing it. See [Hosting a book](../guide/output-formats.md#hosting-a-book).
 - `--summary` loads chapters from a specific `SUMMARY.md`.
 - `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins.
 - `--allow-html` renders raw HTML from a remote book's Markdown. Without it, a remote book's raw HTML is omitted.

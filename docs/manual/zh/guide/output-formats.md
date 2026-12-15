@@ -86,6 +86,52 @@ mdpress build --format site --output ./dist   # -> dist/index.html
 - `edit_base`：形如 `https://github.com/user/repo/edit/main/` 的基础 URL。
   设置后每个章节页面都会带一个“编辑此页”链接。
 
+设置 `site_url` 后，每个页面还带有供搜索引擎读取的结构化数据（schema.org 的 `Book`、`Chapter`，以及目录中的层级路径）。
+
+### 托管图书
+
+发布图书的网站可以加上自己的内容，不用改动书稿，也不用修改生成的页面。
+
+**加入自己的内容。**`output.head_html`、`output.sidebar_html` 和 `output.menu_html` 分别把原始 HTML 加在每个页面的 `<head>` 末尾、侧边栏书名上方和**更多**（⋯）菜单顶部。
+
+**设置放在书稿之外。**把设置写进自己的文件，构建时传入。无论书稿有没有 `book.yaml`，这些设置都优先于书稿自己的设置：
+
+```yaml
+# hosting.yaml
+output:
+  site_url: https://example.com/books/cooking/
+  head_html: <script src="/statistics.js" defer></script>
+  sidebar_html: <a href="/books/">← All books</a>
+languages:            # 仅用于含 LANGS.md 的项目
+  zh:
+    output:
+      sidebar_html: <a href="/zh/books/">← 书架</a>
+```
+
+```bash
+mdpress build ./cooking --format site --overlay hosting.yaml --output public/books/cooking
+```
+
+文件中可以写 `book` 和 `output` 下的任何设置。对多语言项目，`site_url` 是整个项目的地址，mdPress 会为每种语言加上它的目录。
+
+**供网站读取的图书信息。**站点中的 `site.json` 列出书名、副标题、简介、作者、语言、版本、封面，以及按阅读顺序排列的全部页面。多语言项目还会列出各种语言。在另一种语言的 `site.json` 中，`path` 相同的页面就是译文。各语言都在自己的目录里时，输出根目录也有一份 `site.json` 列出它们。路径都相对于该文件，设置了 `site_url` 时还有 `url` 字段：
+
+```json
+{
+  "title": "烹饪",
+  "language": "zh-CN",
+  "cover": "assets/cover-1f0c….png",
+  "languages": [
+    { "name": "English", "language": "en-US", "path": "../en/" },
+    { "name": "中文", "language": "zh-CN", "path": "./" }
+  ],
+  "pages": [
+    { "path": "index.html", "title": "烹饪", "source": "README.md" },
+    { "path": "01_knives.html", "title": "刀具", "number": "1", "source": "01_knives.md" }
+  ]
+}
+```
+
 ### 阅读工具
 
 在阅读站点中，鼠标在书内链接上停留约一秒，可预览目标小节的说明和示例。触屏上点链接旁的预览图标，使用键盘时用 Tab 聚焦预览按钮，再按 Enter。点击正文链接或预览中的标题可跳转，按 Esc 收起预览。问答出处也能预览。

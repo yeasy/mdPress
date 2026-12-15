@@ -28,7 +28,7 @@ type languageBuildSummary struct {
 	Outputs  map[string]string
 }
 
-func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputOverride string, logger *slog.Logger) error {
+func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputOverride string, overlay *config.Overlay, logger *slog.Logger) error {
 	rootDir, err := normalizeMultilingualRootDir(rootDir)
 	if err != nil {
 		return fmt.Errorf("normalize multilingual root dir: %w", err)
@@ -47,7 +47,7 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 		outputRoot = multilingualOutputRoot(outputOverride)
 	}
 
-	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot)
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot, overlay)
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 // previews without printing a new list of destinations on every live reload.
 // renderRoot builds the language beside LANGS.md, if there is one.
 func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig) error) error {
-	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot)
+	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot, nil)
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ type languageBuild struct {
 	summary    languageBuildSummary
 }
 
-func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string) ([]languageBuild, error) {
+func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, overlay *config.Overlay) ([]languageBuild, error) {
 	if i18n.HasRoot(langs) {
 		// Its site can replace the whole output directory, so it comes first.
 		// The menus list the languages in the same order.
@@ -129,6 +129,10 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 			if guessed := guessLanguageCode(lang.Dir); guessed != "" {
 				langCfg.Book.Language = guessed
 			}
+		}
+
+		if err := overlay.Apply(langCfg, lang.Dir); err != nil {
+			return nil, err
 		}
 
 		// Every language lands in <root>/<langDir>/ under one output root, so
@@ -187,6 +191,9 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats
 	}
 	if err := injectMultilingualSwitchers(summaries); err != nil {
 		return fmt.Errorf("failed to inject multilingual switchers: %w", err)
+	}
+	if err := describeLanguages(outputRoot, summaries, variants); err != nil {
+		return fmt.Errorf("failed to describe the languages: %w", err)
 	}
 	return nil
 }

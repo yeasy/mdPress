@@ -6,6 +6,24 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- A website can add its own content to the books it hosts: `output.head_html`, `output.sidebar_html` and `output.menu_html` go into every page's head, above the book's title in the sidebar, and into the **More** (⋯) menu.
+- `mdpress build --overlay hosting.yaml` lays `book` and `output` settings over the book's own, so a host needs no change in the book. One `site_url` covers every language of a `LANGS.md` project.
+- Every site has a `site.json` with the title, description, author, language, version, cover, languages and pages of the book, for a list of books or a check after publishing.
+- **Print this page** in the **More** menu. Printing from the menu or with Ctrl/⌘P waits for the pictures further down the page, and folded passages print open.
+- Pages carry structured data for search engines when `output.site_url` is set. A book without a logo uses its cover on social cards.
+
+### Changed
+
+- In a long book, pages no longer repeat the whole table of contents. Each page has the chapter list and its own section, and the rest comes from one file shared by every page, loaded before it is needed. The pages of a 200-page book are about half the size.
+- Search shows matching chapter titles at once while the full text loads. A result you are already choosing stays in place when the rest arrives.
+
+### Fixed
+
+- Moving to another chapter updates the page's description, canonical address and other head data, not just its title.
+- Links to a folder, such as `guide/`, open without reloading the page. A link to a book published below this one, such as its English edition in `en/`, opens that book with its own contents and search.
+
 ---
 
 ## [0.22.0] - 2026-12-15

@@ -113,6 +113,9 @@ chapters:
 | `edit_base` | string | Base URL for "Edit this page" links (e.g. `https://github.com/user/repo/edit/main/`). When set, each site chapter gets an edit link. |
 | `tagged_pdf` | bool | Generate an accessible tagged PDF (default `true`). Set `false` for noticeably smaller files at the cost of accessibility tagging. |
 | `footer_html` | string | Replaces the site's default "Built with mdPress" footer line. Unset keeps the default; an explicit empty string (`footer_html: ""`) removes the line entirely. The value is emitted as raw HTML, on the same trust footing as raw HTML in your Markdown. |
+| `head_html` | string | Added at the end of every site page's `<head>`, such as a stylesheet or a script for visit statistics. Raw HTML, like `footer_html`. Write addresses in full or from the server's root (`/style.css`), because pages sit at different depths. |
+| `sidebar_html` | string | Shown above the book's title in the site sidebar, such as a link back to your list of books. Raw HTML. |
+| `menu_html` | string | Added at the top of the toolbar's **More** (⋯) menu. A `<button>` or `<a>` looks like the menu's own entries. Raw HTML. |
 | `show_theme_badge` | bool | Render the theme name as a badge in the site sidebar (default `false`). |
 
 `style.margin` and the `output.margin_*` fields are separate. Use `style.margin` for general layout settings and `output.margin_*` for PDF or Typst overrides.

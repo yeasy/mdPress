@@ -109,6 +109,14 @@ type SiteMeta struct {
 	FooterHTML *string
 	// ShowThemeBadge renders the theme name in the sidebar. Off by default.
 	ShowThemeBadge bool
+	// HeadHTML, SidebarHTML and MenuHTML are the host's own markup, added to
+	// the page's head, above the sidebar's title and to the More menu.
+	HeadHTML    string
+	SidebarHTML string
+	MenuHTML    string
+	// Cover is the book's cover picture, given like Logo. It stands for the
+	// book in site.json and, without a logo, on social cards.
+	Cover string
 }
 
 // SiteGenerator generates the static site.
@@ -138,6 +146,9 @@ type SiteGenerator struct {
 	ReadingFile bool
 	// A single-file export publishes referenced downloads without the rest of static/.
 	SkipUnreferencedStatic bool
+	// FullSidebar repeats a long menu on every page instead of loading the
+	// parts away from the page from one shared file.
+	FullSidebar bool
 	// ReaderUILanguage sets the desktop controls' language independently of the book.
 	ReaderUILanguage string
 	readingShare     bool
@@ -354,6 +365,10 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
 	linkTitles := pageLinkTitles(g.Chapters)
 	headTitles := pageHeadTitles(g.Chapters)
+	contentsScript, err := g.writeContents(assets)
+	if err != nil {
+		return err
+	}
 	// Pages are independent once their content is extracted, so they are
 	// rendered and written in parallel: a 300-chapter book spent most of a
 	// rebuild here, one page at a time, and the desktop app rebuilds the book
@@ -387,7 +402,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		if i == 0 {
 			canonical = g.canonicalURL("")
 		}
-		sidebarHTML := g.buildSidebar(g.Chapters, page.Filename)
+		sidebarHTML := g.pageSidebar(page.Filename, contentsScript != "")
 		startsWithTitle := page.TitleAnchor == "" && contentStartsWithTitle(pageContent, page.Title)
 		if g.ReadingPreview {
 			pageContent = withReaderProperties(pageContent, readerPropertiesHTML(page.Markdown, ui.Properties), startsWithTitle)
@@ -428,6 +443,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			CurrentPage:      i + 1,
 			ShowTitle:        !startsWithTitle,
 		}
+		data.ContentsLink = relativeSiteHref(page.Filename, contentsScript)
 		g.applyBranding(&data, branding, page.Filename)
 
 		var buf strings.Builder
@@ -498,7 +514,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      firstDescription,
 			Breadcrumbs:      nil,
 			Content:          firstContent,
-			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
+			SidebarHTML:      g.pageSidebar("index.html", contentsScript != ""),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
 			NextLink:         relativeSiteHref("index.html", nextLink),
@@ -517,6 +533,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			CurrentPage:  1,
 			ShowTitle:    !firstStartsWithTitle,
 		}
+		idxData.ContentsLink = contentsScript
 		g.applyBranding(&idxData, branding, "index.html")
 		var buf strings.Builder
 		if err := tmpl.Execute(&buf, idxData); err != nil {
@@ -567,6 +584,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		}
 		if err := g.writeHostingFiles(assets, hasSitemap && len(flatPages) > 0); err != nil {
 			return err
+		}
+		if !g.ReadingPreview {
+			if err := g.writeSiteInfo(assets, flatPages, branding); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -736,6 +758,15 @@ type pageData struct {
 	FooterHTML        string
 	ShowDefaultFooter bool
 	ShowThemeBadge    bool
+	// The host's own markup, emitted as raw HTML.
+	HeadHTML         string
+	SidebarExtraHTML string
+	MenuHTML         string
+	// StructuredData is the page's JSON-LD script elements.
+	StructuredData string
+	// ContentsLink is the script holding the whole menu, when SidebarHTML
+	// leaves parts of it out.
+	ContentsLink string
 
 	// UILanguage is set when the interface uses a different language from the book.
 	UILanguage string
@@ -939,6 +970,7 @@ func relativeSiteHref(fromFile, target string) string {
 type siteBranding struct {
 	favicon string
 	logo    string
+	cover   string
 }
 
 // resolveBranding copies the configured favicon and logo into the site's asset
@@ -947,6 +979,7 @@ func (g *SiteGenerator) resolveBranding(assets *assetExtractor) siteBranding {
 	return siteBranding{
 		favicon: assets.BrandingAsset(g.BookRoot, g.Meta.Favicon, "favicon"),
 		logo:    assets.BrandingAsset(g.BookRoot, g.Meta.Logo, "logo"),
+		cover:   g.coverAsset(assets),
 	}
 }
 
@@ -958,7 +991,13 @@ func (g *SiteGenerator) applyBranding(d *pageData, b siteBranding, pageFilename 
 	d.ReadingFile = g.ReadingFile
 	d.FaviconHref = brandingHref(b.favicon, pageFilename)
 	d.LogoHref = brandingHref(b.logo, pageFilename)
-	d.OGImageURL = g.ogImageURL(b.logo)
+	d.OGImageURL = g.ogImageURL(firstNonEmpty(b.logo, b.cover))
+	if !g.readingShare && !g.ReadingPreview {
+		d.HeadHTML = strings.TrimSpace(g.Meta.HeadHTML)
+		d.SidebarExtraHTML = strings.TrimSpace(g.Meta.SidebarHTML)
+		d.MenuHTML = strings.TrimSpace(g.Meta.MenuHTML)
+		d.StructuredData = g.structuredData(*d)
+	}
 	d.Copyright = strings.TrimSpace(g.Meta.Copyright)
 	d.ShowThemeBadge = g.Meta.ShowThemeBadge
 	if g.Meta.FooterHTML == nil {

@@ -160,6 +160,10 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 		Copyright:        cfg.Book.Copyright,
 		FooterHTML:       cfg.Output.FooterHTML,
 		ShowThemeBadge:   cfg.Output.ShowThemeBadge,
+		HeadHTML:         cfg.Output.HeadHTML,
+		SidebarHTML:      cfg.Output.SidebarHTML,
+		MenuHTML:         cfg.Output.MenuHTML,
+		Cover:            cfg.Book.Cover.Image,
 	})
 	// Lets the generator find the project's optional static/ directory.
 	siteGen.BookRoot = cfg.BaseDir()
@@ -167,6 +171,8 @@ func generateSiteOutput(cfg *config.BookConfig, thm *theme.Theme, customCSS, out
 	siteGen.SharedOutputDir = mode.sharedOutputDir
 	siteGen.ReadingPreview = mode.readingPreview
 	siteGen.ReadingFile = mode.readingFile
+	// A live preview compares the whole menu to keep the page across edits.
+	siteGen.FullSidebar = mode.live
 	siteGen.SkipUnreferencedStatic = cfg.IsSingleFileExport()
 	if mode.live {
 		// While writing, a link to a file the site cannot publish must not

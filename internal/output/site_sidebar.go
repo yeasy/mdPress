@@ -11,6 +11,12 @@ import (
 
 // buildSidebar renders the sidebar navigation HTML.
 func (g *SiteGenerator) buildSidebar(chapters []SiteChapter, activeFile string) string {
+	return g.sidebarHTML(chapters, activeFile, false)
+}
+
+// sidebarHTML renders the menu of the page activeFile. A branch menu leaves
+// out the entries of the groups that do not lead to that page.
+func (g *SiteGenerator) sidebarHTML(chapters []SiteChapter, activeFile string, branch bool) string {
 	if g.ReadingPreview && g.NativeSidebar {
 		return ""
 	}
@@ -18,7 +24,7 @@ func (g *SiteGenerator) buildSidebar(chapters []SiteChapter, activeFile string) 
 	if !g.readingShare {
 		chapters = sidebarChapters(chapters, g.Meta.Title)
 	}
-	g.renderSidebarItems(&b, chapters, activeFile, 0)
+	g.renderSidebarItems(&b, chapters, activeFile, 0, branch)
 	return b.String()
 }
 
@@ -122,7 +128,7 @@ func chapterFolder(ch SiteChapter) string {
 // The depth argument counts nesting levels actually rendered so far; it only
 // guards against a malformed chapter tree recursing forever, it is not a
 // display limit.
-func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteChapter, activeFile string, depth int) {
+func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteChapter, activeFile string, depth int, branch bool) {
 	if depth >= maxSidebarChapterDepth {
 		return
 	}
@@ -179,14 +185,16 @@ func (g *SiteGenerator) renderSidebarItems(b *strings.Builder, chapters []SiteCh
 			template.HTMLEscapeString(numberedTitle(ch)))
 		b.WriteString(`</div>`)
 
-		if hasChildren {
+		if hasChildren && branch && !g.isChapterBranchActive(ch, activeFile) {
+			b.WriteString(`<div class="nav-children"><div class="nav-children-inner" data-lazy></div></div>`)
+		} else if hasChildren {
 			b.WriteString(`<div class="nav-children">`)
 			b.WriteString(`<div class="nav-children-inner">`)
 			if len(ch.Headings) > 0 {
 				g.renderSidebarHeadings(b, activeFile, ch.Filename, ch.Headings, 0)
 			}
 			if len(ch.Children) > 0 {
-				g.renderSidebarItems(b, ch.Children, activeFile, depth+1)
+				g.renderSidebarItems(b, ch.Children, activeFile, depth+1, branch)
 			}
 			b.WriteString(`</div>`)
 			b.WriteString(`</div>`)

@@ -189,11 +189,34 @@
     });
   }
 
+  // Hosts serve x/index.html at x/ as well. One page has one name here.
+  function sitePath(pathname) { return pathname.replace(/\/$/, '/index.html'); }
+  function pageKey(url) { return url.origin + sitePath(url.pathname); }
+  function isSitePage(url) {
+    return url.origin === window.location.origin && /(?:\.html|\/)$/i.test(url.pathname) &&
+      (!siteRoot || url.pathname.indexOf(siteRoot.pathname) === 0);
+  }
+
+  // What a page says about itself in its head, beyond its title.
+  var pageMetadata = 'meta[name="description"],meta[name="robots"],meta[name="source"],meta[name^="twitter:"],meta[property],meta[itemprop],' +
+    'link[rel="canonical"],link[rel="alternate"],link[rel="image_src"],script[type="application/ld+json"]';
+  function readMetadata(doc) {
+    return {
+      language: doc.documentElement.lang,
+      tags: Array.from(doc.head.querySelectorAll(pageMetadata), function(tag) { return document.importNode(tag, true); })
+    };
+  }
+  function showMetadata(metadata) {
+    if (metadata.language) document.documentElement.lang = metadata.language;
+    document.head.querySelectorAll(pageMetadata).forEach(function(tag) { tag.remove(); });
+    metadata.tags.forEach(function(tag) { document.head.append(tag.cloneNode(true)); });
+  }
+
   // Keep the server markup before reader controls or heading anchors mutate
   // it. This is also the cached response for Back to the initial page.
   if (!readingPreview && !readingShare && !localPreview && mainContent) {
-    pageCache.set(location.origin + location.pathname, {
-      title: document.title, contentHTML: mainContent.innerHTML,
+    pageCache.set(pageKey(location), {
+      title: document.title, metadata: readMetadata(document), contentHTML: mainContent.innerHTML,
       breadcrumbHTML: document.querySelector('.page-breadcrumb')?.innerHTML,
       languages: languageTargets(document, location.href),
       url: new URL(location.href)
@@ -205,22 +228,20 @@
      Rewrite them to absolute URLs once at load so they stay correct after
      SPA navigation changes the document URL (the sidebar HTML is not
      re-rendered during SPA page swaps). */
-  (function() {
-    var links = document.querySelectorAll('.sidebar a[href], .page-breadcrumb a[href]');
-    for (var i = 0; i < links.length; i++) {
-      var raw = links[i].getAttribute('href');
-      if (!raw || raw.charAt(0) === '#' || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
-      links[i].setAttribute('href', links[i].href);
-    }
-  })();
+  function makeLinksAbsolute(links, base) {
+    links.forEach(function(link) {
+      var raw = link.getAttribute('href');
+      if (!raw || raw.charAt(0) === '#' || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return;
+      link.setAttribute('href', new URL(raw, base).href);
+    });
+  }
+  makeLinksAbsolute(document.querySelectorAll('.sidebar a[href], .page-breadcrumb a[href]'), window.location.href);
 
   function getInternalPageURL(href) {
     if (!managesHistory || !href) return null;
     try {
       var url = new URL(href, window.location.href);
-      if (url.origin !== window.location.origin) return null;
-      if (url.pathname === window.location.pathname) return null;
-      if (!/\.html$/i.test(url.pathname)) return null;
+      if (!isSitePage(url) || pageKey(url) === pageKey(window.location)) return null;
       url.hash = '';
       return url.toString();
     } catch (e) {
@@ -242,7 +263,7 @@
     if (clean.indexOf(rootPath) === 0) {
       clean = clean.slice(rootPath.length);
     }
-    clean = clean.replace(/\/+$/, '').replace(/^\/+/, '');
+    clean = sitePath(clean).replace(/^\/+/, '');
     try { clean = decodeURIComponent(clean); } catch (e) {}
     return clean || 'index.html';
   }
@@ -440,33 +461,80 @@
     scrollToTopImmediate();
   }
 
-  document.querySelectorAll('.nav-group').forEach(function(group) {
-    var toggle = group.querySelector('.nav-toggle');
-    var chapterLink = group.querySelector('.nav-chapter[data-group-link="true"]');
-
+  var sidebarNav = document.querySelector('.sidebar-nav');
+  if (sidebarNav) sidebarNav.addEventListener('click', function(e) {
+    var toggle = e.target.closest('.nav-toggle');
     if (toggle) {
-      toggle.addEventListener('click', function(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleGroup(group);
-      });
+      e.preventDefault();
+      e.stopPropagation();
+      toggleGroup(toggle.closest('.nav-group'));
+      return;
     }
-
-    if (chapterLink) {
-      chapterLink.addEventListener('click', function(e) {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        if (group.classList.contains('expanded')) {
-          toggleGroup(group);
-        } else {
-          expandGroupChain(group);
-        }
-        if (chapterLink.getAttribute('data-file') === currentFile) {
-          e.preventDefault();
-          goToChapterStart();
-        }
-      });
+    var chapterLink = e.target.closest('.nav-chapter[data-group-link="true"]');
+    if (!chapterLink || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var group = chapterLink.closest('.nav-group');
+    if (group.classList.contains('expanded')) {
+      toggleGroup(group);
+    } else {
+      expandGroupChain(group);
+    }
+    if (chapterLink.getAttribute('data-file') === currentFile) {
+      e.preventDefault();
+      goToChapterStart();
     }
   });
+
+  // A page of a long book carries only the part of the menu that leads to it.
+  // The whole menu is one script shared by every page; fill the other groups
+  // from it before the reader can open them.
+  var contentsRequest = null;
+  function loadSidebarContents() {
+    if (!sidebarNav || !sidebarNav.dataset.contents || !sidebarNav.querySelector('[data-lazy]')) return Promise.resolve();
+    if (contentsRequest) return contentsRequest;
+    contentsRequest = new Promise(function(resolve, reject) {
+      var script = document.createElement('script');
+      // The page's address may have changed since the link was written.
+      script.src = new URL(sidebarNav.dataset.contents, initialURL).href;
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.append(script);
+    }).then(function() {
+      var menu = document.createElement('template');
+      menu.innerHTML = window.__mdpressContents;
+      delete window.__mdpressContents;
+      makeLinksAbsolute(menu.content.querySelectorAll('a[href]'), siteRoot || initialURL);
+      var lists = new Map();
+      menu.content.querySelectorAll('.nav-group').forEach(function(group) {
+        lists.set(group.dataset.groupFile, group.querySelector(':scope > .nav-children > .nav-children-inner'));
+      });
+      sidebarNav.querySelectorAll('[data-lazy]').forEach(function(list) {
+        var full = lists.get(list.closest('.nav-group').dataset.groupFile);
+        if (!full) return;
+        list.replaceChildren.apply(list, Array.from(full.childNodes));
+        list.removeAttribute('data-lazy');
+      });
+      refreshPageContext();
+      syncSidebarForCurrentFile();
+      updateActiveNavigation();
+      document.dispatchEvent(new Event('reader-contents-ready'));
+    }).catch(function(err) {
+      contentsRequest = null; // Opening a group tries again.
+      console.warn('[mdpress] Failed to load the menu:', err);
+    });
+    return contentsRequest;
+  }
+  if (sidebarNav && sidebarNav.dataset.contents) {
+    ['pointerover', 'focusin', 'click'].forEach(function(type) {
+      sidebarNav.addEventListener(type, loadSidebarContents, { passive: true });
+    });
+    if (sidebarToggle) sidebarToggle.addEventListener('click', loadSidebarContents);
+    var loadIdleContents = function() {
+      if (window.requestIdleCallback) requestIdleCallback(loadSidebarContents, { timeout: 4000 });
+      else setTimeout(loadSidebarContents, 2000);
+    };
+    if (document.readyState === 'complete') loadIdleContents();
+    else window.addEventListener('load', loadIdleContents, { once: true });
+  }
 
   // --- Heading tracking via IntersectionObserver ---
   var headingObserver = null;
@@ -818,8 +886,7 @@
     if (!managesHistory || !anchor || !anchor.href) return null;
     try {
       var url = new URL(anchor.href, window.location.href);
-      if (url.origin !== window.location.origin) return null;
-      if (!/\.html$/i.test(url.pathname) && url.pathname !== window.location.pathname) return null;
+      if (!isSitePage(url) && (url.origin !== window.location.origin || url.pathname !== window.location.pathname)) return null;
       return {
         url: url,
         file: getFileFromPathname(url.pathname),
@@ -840,11 +907,18 @@
           doc.querySelector('.content [data-reader-version]')?.dataset.readerVersion) return false;
     var css = document.querySelectorAll('link[rel="stylesheet"]');
     var nextCSS = doc.querySelectorAll('link[rel="stylesheet"]');
+    // Pages that keep the menu in a shared file name that file by its contents.
+    var contents = document.querySelector('.sidebar-nav')?.dataset.contents;
+    var nextContents = doc.querySelector('.sidebar-nav')?.dataset.contents;
+    if (contents || nextContents) {
+      if (!contents || !nextContents || contents.split('/').pop() !== nextContents.split('/').pop()) return false;
+    }
     if (css.length !== nextCSS.length || Array.from(css).some(function(link, i) {
       var url = new URL(link.getAttribute('href'), initialURL);
       url.searchParams.delete('t'); // Added by the live stylesheet refresher.
       return url.href !== nextCSS[i].href;
     })) return false;
+    if (contents) return true;
     var selector = '.sidebar-nav .nav-section, .sidebar-nav .nav-chapter';
     var current = document.querySelectorAll(selector);
     var next = doc.querySelectorAll(selector);
@@ -861,10 +935,17 @@
     var doc = new DOMParser().parseFromString(html, 'text/html');
     var content = doc.querySelector('.content');
     if (!content || (rebuilding && !sameBookShell(doc))) return null;
+    // Another site can sit below this one, such as a book's English edition
+    // in en/. Its pages name their chapter from their own root, and need
+    // their own menu, search and notes.
+    var file = getFileFromPathname(fallbackURL.pathname);
+    var chapter = content.querySelector('[data-reader-chapter]');
+    if (file !== 'index.html' && chapter && chapter.dataset.readerChapter !== file) return null;
     var breadcrumbNav = doc.querySelector('.page-breadcrumb');
     var breadcrumbHTML = breadcrumbNav ? breadcrumbNav.innerHTML : '';
     return {
       title: doc.title || document.title,
+      metadata: readMetadata(doc),
       contentHTML: content.innerHTML,
       breadcrumbHTML: breadcrumbHTML,
       languages: languageTargets(doc, fallbackURL),
@@ -875,7 +956,7 @@
   // Hover, preview and click share one request. Only its owner may publish
   // the result: an aborted request or a pre-rebuild response can finish late.
   function fetchPagePayload(targetURL, signal, rebuilding) {
-    var cacheKey = targetURL.origin + targetURL.pathname;
+    var cacheKey = pageKey(targetURL);
     var cached = pageCache.get(cacheKey);
     if (cached) {
       pageCache.delete(cacheKey);
@@ -886,14 +967,14 @@
     if (pending && !pending.signal?.aborted) return pending.promise;
 
     var request = { signal: signal };
-    request.promise = fetch(cacheKey, {
+    request.promise = fetch(targetURL.origin + targetURL.pathname, {
       mode: 'same-origin',
       credentials: 'same-origin',
       signal: signal
     }).then(function(response) {
       if (!response.ok) throw new Error('HTTP ' + response.status);
       return response.text().then(function(html) {
-        var responseURL = new URL(response.url || cacheKey, window.location.href);
+        var responseURL = new URL(response.url || targetURL.href, window.location.href);
         var payload = parseFetchedPage(html, responseURL, rebuilding);
         if (!payload) throw new Error('Full page required');
         if (!rebuilding && pageRequests.get(cacheKey) === request && !signal?.aborted) {
@@ -917,6 +998,9 @@
     navFile = mainContent.querySelector('[data-reader-chapter]')?.dataset.readerChapter || currentFile;
     refreshPageContext();
     syncSidebarForCurrentFile();
+    // A page reached from the pager or a search can lie in a part of the menu
+    // that has not been loaded. Loading it selects the page again.
+    if (!navChapterLinks.length) loadSidebarContents();
     setupHeadingObserver();
     buildPageTOC();
     updateActiveNavigation();
@@ -941,6 +1025,7 @@
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     mainContent.innerHTML = payload.contentHTML;
     document.title = payload.title;
+    showMetadata(payload.metadata);
     closeChapterMenu();
     if (chapterLocation) {
       chapterLocation.querySelector('.search-jump-notice')?.remove();
@@ -963,6 +1048,18 @@
     endRouteProgress();
   }
 
+  // A page is published as x/ or x/index.html, whichever its canonical link
+  // says. Show that address, however the link to it was written.
+  function publishedAddress(payload, url) {
+    var canonical = payload.metadata.tags.find(function(tag) { return tag.rel === 'canonical'; });
+    if (!canonical) return url;
+    var address = new URL(canonical.href);
+    if (sitePath(address.pathname) !== sitePath(url.pathname)) return url;
+    var shown = new URL(url);
+    shown.pathname = address.pathname;
+    return shown;
+  }
+
   function navigateClientSide(target, fromHistory = false) {
     if (!mainContent) {
       window.location.href = target.url.toString();
@@ -980,7 +1077,7 @@
         // On popstate the browser already changed location. Never push a
         // duplicate entry or save the outgoing scroll under the incoming URL.
         if (fromHistory) visit = history.state.mdpressVisit;
-        else pushVisit(target.url.href);
+        else pushVisit(publishedAddress(payload, target.url).href);
         // Resolve relative image and breadcrumb URLs against the new page.
         replacePageContent(payload);
         finalizeNavigation(target.url);
@@ -1037,7 +1134,7 @@
     var revision = ++rebuild;
     while (pendingNavigation) await pendingNavigation.finished;
     if (revision !== rebuild || editorDefersReload()) return;
-    var prior = pageCache.get(location.origin + location.pathname);
+    var prior = pageCache.get(pageKey(location));
     pageCache.clear();
     pageRequests.clear();
     var targetURL = new URL(window.location.href);
@@ -1045,7 +1142,7 @@
       var payload = await fetchPagePayload(targetURL, undefined, true);
       if (revision !== rebuild || editorDefersReload()) return;
       if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
-      pageCache.set(location.origin + location.pathname, payload);
+      pageCache.set(pageKey(location), payload);
       var savedScroll = window.scrollY || document.documentElement.scrollTop;
       document.dispatchEvent(new Event('reader-book-rebuild'));
       // A different chapter can change the index without changing this page.
@@ -1075,7 +1172,6 @@
   // index. Remember the choice for the book's front page, and hand over the
   // section being read: translated headings have their own ids, so the place
   // is a heading's position among headings of the same levels.
-  function sitePath(path) { return path.replace(/\/$/, '/index.html'); } // Servers drop index.html.
   function headingOutline() {
     var headings = Array.from(mainContent.querySelectorAll('h2[id], h3[id], h4[id]'));
     return { headings: headings, levels: headings.map(function(h) { return h.tagName[1]; }).join('') };
@@ -1524,6 +1620,59 @@
     };
   })();
 
+  // Printing takes the chapter as it stands, but a picture below the fold may
+  // not have been asked for yet, and a folded passage would print as its title.
+  // The page that client-side navigation shows later has its own pictures.
+  if (!readingPreview && !readingShare && mainContent) (function() {
+    var button = document.getElementById('mdpress-print');
+    var opened = [];
+    var printing = false;
+    var unprintable = null; // The page whose missing pictures were reported.
+    function pictures() { return Array.from(mainContent.querySelectorAll('img')); }
+    function loadPictures() {
+      pictures().forEach(function(image) {
+        image.loading = 'eager';
+        if (image.complete && !image.naturalWidth) image.src = image.src; // Retry one that failed.
+      });
+    }
+    window.addEventListener('beforeprint', function() {
+      loadPictures();
+      mainContent.querySelectorAll('details:not([open], .diagram-source)').forEach(function(details) {
+        details.open = true;
+        opened.push(details);
+      });
+    });
+    window.addEventListener('afterprint', function() {
+      opened.forEach(function(details) { details.open = false; });
+      opened = [];
+    });
+    window.matchMedia('print').addEventListener('change', function(e) { if (e.matches) loadPictures(); });
+    function printPage() {
+      if (printing) return;
+      printing = true;
+      loadPictures();
+      var waiting = pictures();
+      Promise.all(waiting.map(function(image) { return image.decode(); })).then(function() {
+        if (waiting.every(function(image) { return image.isConnected; })) window.print();
+      }, function() {
+        // Asked again, print what there is: a picture can be gone for good.
+        if (unprintable === location.pathname) return window.print();
+        unprintable = location.pathname;
+        window.mdpressReader?.notify(__ui.printFailed);
+      }).finally(function() { printing = false; });
+    }
+    if (button) {
+      button.hidden = false;
+      button.addEventListener('click', printPage);
+    }
+    document.addEventListener('keydown', function(e) {
+      if (e.defaultPrevented || e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'p' ||
+          pictures().every(function(image) { return image.complete && image.naturalWidth; })) return;
+      e.preventDefault();
+      printPage();
+    });
+  })();
+
   // A phone has no room for the theme in the toolbar; it heads the sidebar.
   var themeSwitch = moreMenu && moreMenu.querySelector('.theme-toggle');
   if (sidebar && themeSwitch && !readingPreview) {
@@ -1691,6 +1840,8 @@
     var recentPagesKey = siteStorageKey('mdpress-recent-pages');
     var searchJumpKey = siteStorageKey('mdpress-search-jump');
     var searchIndexRequest = null;
+    var readyIndex = null; // The whole index, once it has arrived.
+    var resultChosen = false; // The reader is already picking a result.
     var indexFailed = false;
     var activeIdx = -1;
     var searchFrame;
@@ -1744,7 +1895,11 @@
           return r.json();
         });
       indexFailed = false;
-      var shared = request.then(expandSearchIndex).catch(function(err) {
+      var shared = request.then(function(data) {
+        var index = expandSearchIndex(data);
+        if (searchIndexRequest === shared) readyIndex = index;
+        return index;
+      }).catch(function(err) {
         if (searchIndexRequest === shared) indexFailed = true;
         console.warn('[mdpress] Failed to load search index:', err);
         throw err;
@@ -1755,7 +1910,7 @@
 
     window.__loadSearchIndex = loadIndex;
     document.addEventListener('reader-book-rebuild', function() {
-      searchIndexRequest = null;
+      searchIndexRequest = readyIndex = null;
       if (overlay.open) scheduleSearch();
     });
 
@@ -2000,6 +2155,7 @@
       if (e.isComposing || e.keyCode === 229) return;
       if (activeIdx < 0) return;
       var items = resultsBox.querySelectorAll('.search-result');
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') resultChosen = true;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         activeIdx = Math.min(activeIdx + 1, items.length - 1);
@@ -2098,11 +2254,28 @@
         return;
       }
       var request = loadIndex();
+      var wasReady = readyIndex !== null;
       function stillCurrent() {
         return overlay.open && request === searchIndexRequest && query === modalInput.value.trim();
       }
+      if (wasReady) return renderMatches(readyIndex, false);
+      // The menu's titles answer at once while the index is on its way.
+      resultChosen = false;
+      renderMatches(Array.from(document.querySelectorAll('.sidebar-nav a.nav-chapter[data-file]'), function(link) {
+        return { t: link.textContent.trim(), f: link.dataset.file, x: '' };
+      }), true);
       request.then(function(index) {
+        if (stillCurrent()) renderMatches(index, false);
+      }, function() {
         if (!stillCurrent()) return;
+        if (!resultsBox.querySelector('.search-result')) {
+          resultsBox.innerHTML = '<div class="search-empty">' + __ui.searchUnavailable + '</div>';
+        }
+        resultsBox.inert = false;
+        updateSearchStatus(__ui.searchUnavailable);
+      });
+
+      function renderMatches(index, pending) {
         var qLower = query.toLowerCase();
         // Split into terms and require all of them. A single indexOf on the
         // whole query meant any multi-word search ("plugin hooks") returned
@@ -2151,8 +2324,22 @@
         }
         var matches = ranked.flat().slice(0, 20);
         resultsBox.inert = false;
-        updateSearchStatus(totalMatches);
-        if (searchStatus && totalMatches > matches.length) {
+        // Titles the reader is already choosing from stay where they are, and
+        // the matches in the text follow them.
+        var keepTitles = !pending && !wasReady && activeIdx >= 0 && (resultChosen ||
+          resultsBox.contains(document.activeElement) || resultsBox.querySelector('.search-result:hover') !== null);
+        updateSearchStatus(pending ? __ui.searchPending : totalMatches);
+        if (pending && !matches.length) {
+          resultsBox.inert = true;
+          resultsBox.replaceChildren();
+          activeIdx = -1;
+          return;
+        }
+        if (keepTitles) {
+          var shown = new Set(Array.from(resultsBox.querySelectorAll('.search-result'), function(link) { return link.href; }));
+          matches = matches.filter(function(match) { return !shown.has(resolveSiteHref(match.entry.f)); });
+          if (!matches.length) return;
+        } else if (!pending && searchStatus && totalMatches > matches.length) {
           searchStatus.textContent = '1–' + matches.length + ' / ' + searchStatus.textContent;
         }
 
@@ -2185,15 +2372,14 @@
           if (snippet) html += '<div class="search-result-snippet">' + snippet + '</div>';
           html += '</a>';
         }
+        if (keepTitles) {
+          resultsBox.insertAdjacentHTML('beforeend', html);
+          return;
+        }
         resultsBox.innerHTML = html;
         activeIdx = 0;
         updateActive(resultsBox.querySelectorAll('.search-result'));
-      }).catch(function() {
-        if (!stillCurrent()) return;
-        resultsBox.inert = false;
-        resultsBox.innerHTML = '<div class="search-empty">' + __ui.searchUnavailable + '</div>';
-        updateSearchStatus(-1);
-      });
+      }
     }
 
     saveRecentPage();
@@ -2201,6 +2387,7 @@
     window.__showSearchJumpNotice = showSearchJumpNotice;
     showSearchJumpNotice();
 
+    resultsBox.addEventListener('pointerdown', function() { resultChosen = true; });
     // Click result → navigate via SPA
     resultsBox.addEventListener('click', function(e) {
       var link = e.target.closest('.search-result');

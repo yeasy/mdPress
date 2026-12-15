@@ -1450,6 +1450,10 @@ The toolbar keeps the everyday tools in view and the rest under More. The end of
 
 A quiet switch in the toolbar opens the same page in the other language, at the section being read. A published book gains a language without changing its addresses, and the languages can share their images.
 
+## v0.23.0 — Books a website can host
+
+A website adds its own links, settings and scripts to a book without changing the book, and reads the title, cover, languages and pages from `site.json`. Long books are smaller, search answers while its index loads, and a chapter prints whole.
+
 ## v1.0.0 - Stable Release
 
 **Target release**: 2027-Q1

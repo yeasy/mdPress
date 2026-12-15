@@ -93,7 +93,7 @@ func TestSearchIndexHeadingRecordsAreCompact(t *testing.T) {
 
 	// The browser rebuilds the full records from the pointers.
 	js := readSiteBundle(t, dir, "intro.html")
-	if !strings.Contains(js, "function expandSearchIndex(") || !strings.Contains(js, "request.then(expandSearchIndex)") {
+	if !strings.Contains(js, "function expandSearchIndex(") || !strings.Contains(js, "expandSearchIndex(data)") {
 		t.Error("site JavaScript must expand compact heading records")
 	}
 }

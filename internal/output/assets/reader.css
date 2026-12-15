@@ -119,17 +119,17 @@ body:not([data-reading-preview], [data-reading-share]) .page-header .page-breadc
 }
 html[data-theme="dark"] .header-more-menu { box-shadow: 0 8px 24px #00000059; }
 .header-more-menu[hidden], .header-more-menu > [hidden] { display: none; }
-.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) {
+.page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) {
   display: flex; align-items: center; justify-content: flex-start; gap: .65rem;
   box-sizing: border-box; width: 100%; height: 34px; min-height: 34px; padding: 0 .6rem;
   border: 0; border-radius: 6px; background: transparent; box-shadow: none;
-  color: var(--reader-ink); font-family: inherit; font-size: .86rem; font-weight: 400; line-height: 1.3; text-align: start;
+  color: var(--reader-ink); font-family: inherit; font-size: .86rem; font-weight: 400; line-height: 1.3; text-align: start; text-decoration: none;
 }
-.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger):is(:hover,:focus-visible) {
+.page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger):is(:hover,:focus-visible) {
   background: var(--reader-soft); color: var(--reader-link);
 }
-.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) span { display: inline; }
-.page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) svg {
+.page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) span { display: inline; }
+.page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) svg {
   flex: none; width: 17px; height: 17px; color: var(--reader-tool);
 }
 .page-header .header-more-menu > .theme-toggle {
@@ -268,7 +268,7 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
   .page-header .header-right > :is(.reader-action,.header-search-btn),
   .page-header .header-author-tools > :is(.mdpress-source-toggle,[id="mdpress-publish-check-trigger"]),
   .page-header .header-more-btn { width: 36px; min-width: 36px; height: 36px; }
-  .page-header .header-more-menu > :is(button,#reader-settings,#mdpress-publish-check-trigger) { height: 40px; }
+  .page-header .header-more-menu > :is(button,a,#reader-settings,#mdpress-publish-check-trigger) { height: 40px; }
   .reader-reread-bar { gap: .2rem; flex-wrap: wrap; }
 }
 @media (max-width: 480px) {

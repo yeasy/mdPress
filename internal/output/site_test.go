@@ -751,7 +751,7 @@ func TestSiteGeneratorMarkdownAndLLMSOutputs(t *testing.T) {
 	if !strings.Contains(html, "matches = ranked.flat().slice(0, 20)") {
 		t.Error("search script should cap the rendered results after ranking")
 	}
-	if !strings.Contains(html, "updateSearchStatus(totalMatches)") {
+	if !strings.Contains(html, "updateSearchStatus(pending ? __ui.searchPending : totalMatches)") {
 		t.Error("search status should report the true match count, not the capped one")
 	}
 	if !strings.Contains(html, "Ctrl/⌘ K") {

@@ -32,6 +32,7 @@ mdpress build [source] [flags]
 | `--allow-plugins` | 关闭 | 允许构建时运行远程书稿中的插件。 |
 | `--no-plugins` | 关闭 | 此次构建跳过书稿中的所有插件。 |
 | `--config <path>` | `book.yaml` | 整本书的构建配置文件。 |
+| `--overlay <path>` | 无 | 一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置。见[托管图书](../manual/zh/guide/output-formats.md#托管图书)。 |
 | `-v, --verbose` | 关闭 | 输出详细日志和逐条警告。 |
 | `-q, --quiet` | 关闭 | 省略进度和警告，构建成功后仍显示输出路径。 |
 | `--cache-dir <path>` | 系统默认 | 自定义构建缓存目录。 |

@@ -8,7 +8,7 @@
 <meta name="generator" content="mdPress">
 <meta property="og:title" content="{{.HeadTitle}}">
 <meta property="og:description" content="{{.Description}}">
-<meta property="og:type" content="article">
+<meta property="og:type" content="{{if .NavFile}}book{{else}}article{{end}}">
 {{if .CanonicalURL}}<meta property="og:url" content="{{.CanonicalURL}}">{{end}}
 <meta property="og:site_name" content="{{.SiteTitle}}">
 {{if .OGImageURL}}<meta property="og:image" content="{{.OGImageURL}}">{{end}}
@@ -26,7 +26,9 @@
    against html.dark. */
 (function(){var t;try{t=localStorage.getItem('mdpress-theme')}catch(e){}if(t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme:dark)').matches)){var d=document.documentElement;d.setAttribute('data-theme','dark');d.classList.add('dark')}})();
 </script>{{end}}
-</head>
+{{with .StructuredData}}{{safeHTML .}}
+{{end}}{{with .HeadHTML}}{{safeHTML .}}
+{{end}}</head>
 <body{{if .ReadingShare}} data-reading-share{{end}}{{if .ReadingPreview}} data-reading-preview{{end}}{{if .ReadingFile}} data-reading-file{{end}}>
   <a href="#main-content" class="skip-link"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.SkipToContent}}</a>
 
@@ -61,6 +63,7 @@
   <nav id="mdpress:sidebar-nav" class="sidebar"{{if .ReadingPreview}} inert{{end}}>
     <div class="sidebar-resize-handle"></div>
     <div class="sidebar-header">
+      {{with .SidebarExtraHTML}}{{safeHTML .}}{{end}}
       {{if .LogoHref}}<a class="sidebar-logo-link" href="{{.HomeLink}}"><img class="sidebar-logo" src="{{.LogoHref}}" alt="{{.SiteTitle}}"></a>{{end}}
       <div class="sidebar-title-row">
         <h1><a class="sidebar-home-link" href="{{.HomeLink}}">{{.SiteTitle}}</a></h1>
@@ -74,7 +77,7 @@
       </div>{{end}}
       {{if .SiteDescription}}<div class="sidebar-description">{{.SiteDescription}}</div>{{end}}
     </div>
-    <div class="sidebar-nav">
+    <div class="sidebar-nav"{{with .ContentsLink}} data-contents="{{.}}"{{end}}>
       {{safeHTML .SidebarHTML}}
     </div>
   </nav>
@@ -98,6 +101,8 @@
         <div class="header-more">
           <button class="header-more-btn" type="button" aria-label="{{.UI.MoreTools}}" aria-expanded="false" aria-controls="mdpress-more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg></button>
           <div class="header-more-menu" id="mdpress-more-menu" hidden>
+            {{with .MenuHTML}}{{safeHTML .}}{{end}}
+            {{if not .ReadingShare}}<button type="button" class="reader-action" id="mdpress-print" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v8H6z"></path></svg><span>{{.UI.Print}}</span></button>{{end}}
             <div class="theme-toggle" role="group" aria-label="{{.UI.ThemeSwitcher}}">
               <button type="button" data-theme="light" title="{{.UI.LightMode}}" aria-label="{{.UI.LightMode}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg></button>
               <button type="button" data-theme="system" title="{{.UI.SystemDefault}}" aria-label="{{.UI.SystemDefault}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg></button>
@@ -158,6 +163,8 @@
     searchMatchPath: "{{.UI.SearchMatchPath}}",
     searchMatchText: "{{.UI.SearchMatchText}}",
     searchMatched: "{{.UI.SearchMatched}}",
+    searchPending: "{{.UI.SearchPending}}",
+    printFailed: "{{.UI.PrintFailed}}",
     copy: "{{.UI.Copy}}",
     copied: "{{.UI.Copied}}",
     assetsMermaidFailed: "{{.UI.MermaidFailed}}",

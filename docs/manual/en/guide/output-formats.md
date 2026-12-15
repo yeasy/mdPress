@@ -89,6 +89,52 @@ Two `output` config fields extend the site:
 - `edit_base`: a base URL such as `https://github.com/user/repo/edit/main/`. When
   set, every chapter page gets an "Edit this page" link.
 
+With `site_url` set, every page also carries structured data (schema.org `Book`, `Chapter` and the path through the contents) for search engines.
+
+### Hosting a book
+
+A website that publishes books can add to them without changing the books or editing the generated pages.
+
+**Its own markup.** `output.head_html`, `output.sidebar_html` and `output.menu_html` add raw HTML at the end of each page's `<head>`, above the book's title in the sidebar, and at the top of the **More** (⋯) menu.
+
+**Settings kept outside the book.** Put them in a file of your own and pass it to the build. They win over the book's settings, whether the book has a `book.yaml` or not:
+
+```yaml
+# hosting.yaml
+output:
+  site_url: https://example.com/books/cooking/
+  head_html: <script src="/statistics.js" defer></script>
+  sidebar_html: <a href="/books/">← All books</a>
+languages:            # only for a project with LANGS.md
+  zh:
+    output:
+      sidebar_html: <a href="/zh/books/">← 书架</a>
+```
+
+```bash
+mdpress build ./cooking --format site --overlay hosting.yaml --output public/books/cooking
+```
+
+The file can set anything under `book` and `output`. In a multi-language project, `site_url` is the address of the whole project: mdPress adds each language's directory to it.
+
+**A description for your pages.** The site contains `site.json`, with the book's title, subtitle, description, author, language, version, cover and every page in reading order. In a multi-language project it also lists the languages. The page with the same `path` in another language's `site.json` is the translation. When every language has a directory of its own, the output root has a `site.json` that lists them. Paths are relative to the file, and `url` fields are present when `site_url` is set:
+
+```json
+{
+  "title": "Cooking",
+  "language": "en-US",
+  "cover": "assets/cover-1f0c….png",
+  "languages": [
+    { "name": "English", "language": "en-US", "path": "./" },
+    { "name": "中文", "language": "zh-CN", "path": "../zh/" }
+  ],
+  "pages": [
+    { "path": "index.html", "title": "Cooking", "source": "README.md" },
+    { "path": "01_knives.html", "title": "Knives", "number": "1", "source": "01_knives.md" }
+  ]
+}
+```
+
 ### Reading tools
 
 In a reading site, hover over an internal link for about a second to preview the passage and a nearby example. On a touch screen, tap the preview icon beside the link. With a keyboard, Tab to the preview button and press Enter. Click the original link or the title in the preview to jump to the passage. Press Escape to dismiss the preview. Answer citations also offer previews.

@@ -6,6 +6,9 @@
   const {article,t} = reader;
   const files = new Set([...document.querySelectorAll('.sidebar-nav a.nav-chapter')].map(a=>new URL(a.href).pathname));
   files.add(new URL('index.html',reader.root).pathname);
+  document.addEventListener('reader-contents-ready',() => {
+    for (const a of document.querySelectorAll('.sidebar-nav a.nav-chapter')) files.add(new URL(a.href).pathname);
+  });
   const card = document.createElement('section');
   card.className = 'reader-preview-popover';
   card.id = 'reader-preview';
@@ -18,7 +21,7 @@
         a.matches('[download],.header-anchor,[role="doc-backlink"],[role="doc-noteref"]')) return null;
     let u;
     try { u = new URL(a.href,location.href); } catch { return null; }
-    if (u.origin !== location.origin || u.protocol !== location.protocol || !files.has(u.pathname) && u.pathname !== location.pathname) return null;
+    if (u.origin !== location.origin || u.protocol !== location.protocol || !files.has(sitePath(u.pathname)) && u.pathname !== location.pathname) return null;
     if (u.pathname === location.pathname && !u.hash) return null;
     return u;
   }

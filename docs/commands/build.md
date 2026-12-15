@@ -32,6 +32,7 @@ mdpress build [source] [flags]
 | `--allow-plugins` | off | Allow the build to run plugins from a remote book. |
 | `--no-plugins` | off | Skip all book plugins for this build. |
 | `--config <path>` | `book.yaml` | Configuration file for a whole-book build. |
+| `--overlay <path>` | — | YAML file of `book` and `output` settings that win over the book's own. See [Hosting a book](../manual/en/guide/output-formats.md#hosting-a-book). |
 | `-v, --verbose` | off | Print detailed logs and warning-by-warning output. |
 | `-q, --quiet` | off | Suppress progress and warnings. A successful build still prints the output paths. |
 | `--cache-dir <path>` | system default | Custom cache directory for build artifacts. |

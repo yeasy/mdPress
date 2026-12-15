@@ -161,6 +161,8 @@ output:
 
 Translated pages then name each other with `hreflang` links, so a search engine offers each reader the right language.
 
+A website that hosts the project can set the address for every language at once, from outside the book. See [Hosting a book](output-formats.md#hosting-a-book).
+
 ### Sharing images
 
 The languages can share images kept beside `LANGS.md`, for example `![](../images/court.png)` from `en/guide.md` with the file in `images/court.png`. This also works when you build or preview one language on its own.
