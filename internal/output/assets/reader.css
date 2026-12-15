@@ -379,19 +379,6 @@ body:has(.reader-reread-bar:not([hidden])) #reader-status { bottom: 4.5rem; }
     font-weight: 600;
   }
   body[data-reading-preview] :is(.page-toc-header, .page-nav .nav-label) { color: var(--reader-muted); }
-  body[data-reading-preview] .page-nav {
-    padding-top: .65rem;
-    margin-top: 2.6rem;
-    border-top: 1px solid var(--reader-line);
-  }
-  body[data-reading-preview] .page-nav a {
-    gap: .15rem;
-    padding: .55rem 0;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    transition: none;
-  }
 }
 
 @media screen and (min-width: 74rem) {

@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - The toolbar of web output and the live preview keeps only the everyday tools in view, as quiet icons named on hover: search, notes and, in the editable preview, editing. The theme, the reading assistant settings and the publish check are under **More** (⋯).
+- The end of a page in web output and the live preview leads with the next page. The previous page and the passages that refer to the page share one quieter row below it, so opening the references no longer pushes the next page away. The page count and the mdPress credit fit on one line, and the credit links to the project.
+- A previous or next link, or a reference, to a page whose title other pages share names its chapter, as in “Chapter 8 · Summary”. In Chinese books these links now say 上一页 and 下一页, because they often lead to a section rather than a chapter.
 - Opening a chapter's Markdown source in the browser preview shows the passage you were reading instead of the top of the file. Returning to the preview goes back to the same place, or to the words you just edited.
 
 ### Fixed

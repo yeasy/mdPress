@@ -113,23 +113,23 @@
         {{if not (or .ReadingPreview .ReadingShare)}}<span class="reader-bookmark-slot"></span>{{end}}
         {{if .ShowTitle}}<h1{{if and .TitleAnchor (ne .TitleAnchor "main-content")}} id="{{.TitleAnchor}}"{{end}}>{{if .PageNumber}}<span class="heading-number">{{.PageNumber}} </span>{{end}}{{.PageTitle}}</h1>{{end}}
         {{safeHTML .Content}}
+        <nav class="page-nav" aria-label="{{.UI.PageNavigation}}">
+          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{end}}
+          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{end}}
+        </nav>
         {{safeHTML .Backlinks}}
 
-        <nav class="page-nav" aria-label="{{.UI.PageNavigation}}">
-          {{if .PrevLink}}<a class="prev" href="{{.PrevLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Previous}}</span><span class="nav-title">{{.PrevTitle}}</span></a>{{else}}<span></span>{{end}}
-          {{if .NextLink}}<a class="next" href="{{.NextLink}}"><span class="nav-label"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.Next}}</span><span class="nav-title">{{.NextTitle}}</span></a>{{else}}<span></span>{{end}}
-        </nav>
-
-        <div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>
-          <span>{{printf .UI.PageOf .CurrentPage .TotalPages}}</span>{{if .EditLink}}
-          <span class="page-meta-sep">·</span>
-          <a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a>{{end}}
-        </div>
-
-        {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
-          {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}
-          {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text">{{printf .UI.BuiltWith "mdPress"}}</span>{{end}}
-        </div>{{end}}
+        <footer class="page-foot">
+          {{if or (gt .TotalPages 1) .EditLink}}<div class="page-meta"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>
+            {{if gt .TotalPages 1}}<span class="page-count"><span aria-hidden="true">{{.CurrentPage}} / {{.TotalPages}}</span><span class="visually-hidden">{{printf .UI.PageOf .CurrentPage .TotalPages}}</span></span>{{end}}{{if .EditLink}}
+            {{if gt .TotalPages 1}}<span class="page-meta-sep">·</span>
+            {{end}}<a class="edit-page-link" href="{{.EditLink}}" target="_blank" rel="noopener">{{.UI.EditPage}}</a>{{end}}
+          </div>{{end}}
+          {{if or .Copyright .FooterHTML .ShowDefaultFooter}}<div class="build-meta">
+            {{if .Copyright}}<span class="build-meta-copyright">{{.Copyright}}</span>{{end}}
+            {{if .FooterHTML}}<span class="build-meta-text">{{safeHTML .FooterHTML}}</span>{{else if .ShowDefaultFooter}}<span class="build-meta-text build-meta-default">{{safeHTML (printf .UI.BuiltWith `<a href="https://github.com/yeasy/mdpress" target="_blank" rel="noopener">mdPress</a>`)}}</span>{{end}}
+          </div>{{end}}
+        </footer>
       </div>
       <aside class="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
         <div class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.OnThisPage}}</div>

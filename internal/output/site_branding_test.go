@@ -71,8 +71,8 @@ func TestSiteDefaultBrandingKeepsFooterAndDropsThemeBadge(t *testing.T) {
 	}, "")
 	page := readSitePage(t, dir, "ch1.html")
 
-	if !strings.Contains(page, "Built with mdPress") {
-		t.Error("the default footer line should still be rendered")
+	if !strings.Contains(page, `Built with <a href="https://github.com/yeasy/mdpress" target="_blank" rel="noopener">mdPress</a>`) {
+		t.Error("the default footer line should link to the project")
 	}
 	if strings.Contains(page, `class="theme-badge"`) {
 		t.Error("the theme badge must not be rendered unless it is turned on")
@@ -125,7 +125,7 @@ func TestSiteBrandingConfiguration(t *testing.T) {
 	if !strings.Contains(page, `<a href="https://example.com">Acme Docs</a>`) {
 		t.Error("configured footer HTML is missing")
 	}
-	if strings.Contains(page, "Built with mdPress") {
+	if strings.Contains(page, "Built with") {
 		t.Error("a configured footer should replace the default mdPress line")
 	}
 	if !strings.Contains(page, `<div class="theme-badge">technical</div>`) {
@@ -165,7 +165,7 @@ func TestSiteFooterCanBeRemovedEntirely(t *testing.T) {
 	}, "")
 	page := readSitePage(t, dir, "ch1.html")
 
-	if strings.Contains(page, "Built with mdPress") {
+	if strings.Contains(page, "Built with") {
 		t.Error("an explicitly empty footer should remove the mdPress line")
 	}
 	if strings.Contains(page, `class="build-meta"`) {

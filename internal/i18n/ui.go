@@ -25,6 +25,7 @@ type UI struct {
 	EditPage      string
 	PageOf        string // "%d" is the page, then the page count
 	BuiltWith     string // "%s" is the generator
+	ReferencedBy  string // "%d" is the number of passages that link to the page
 	HideSidebar   string
 	LightMode     string
 	DarkMode      string
@@ -103,6 +104,7 @@ var uiStrings = map[string]UI{
 		EditPage:                "Edit this page",
 		PageOf:                  "Page %d of %d",
 		BuiltWith:               "Built with %s",
+		ReferencedBy:            "Referenced by %d",
 		HideSidebar:             "Hide sidebar",
 		LightMode:               "Light mode",
 		DarkMode:                "Dark mode",
@@ -162,11 +164,12 @@ var uiStrings = map[string]UI{
 		SearchResultsOne:        "1 个结果",
 		SearchResults:           "%d 个结果",
 		MermaidFailed:           "图表未渲染：无法加载 Mermaid 库（可能处于离线状态或该 CDN 被拦截），以下为图表源码。",
-		Previous:                "上一章",
-		Next:                    "下一章",
+		Previous:                "上一页",
+		Next:                    "下一页",
 		EditPage:                "编辑此页",
 		PageOf:                  "第 %d 页，共 %d 页",
 		BuiltWith:               "使用 %s 构建",
+		ReferencedBy:            "被 %d 处引用",
 		HideSidebar:             "隐藏侧边栏",
 		LightMode:               "浅色模式",
 		DarkMode:                "深色模式",
@@ -231,6 +234,7 @@ var uiStrings = map[string]UI{
 		EditPage:                "このページを編集",
 		PageOf:                  "%d / %d ページ",
 		BuiltWith:               "%s で構築",
+		ReferencedBy:            "参照元 %d 件",
 		HideSidebar:             "サイドバーを隠す",
 		LightMode:               "ライトモード",
 		DarkMode:                "ダークモード",
@@ -295,6 +299,7 @@ var uiStrings = map[string]UI{
 		EditPage:                "이 페이지 편집",
 		PageOf:                  "%d / %d 페이지",
 		BuiltWith:               "%s(으)로 제작",
+		ReferencedBy:            "참조한 곳 %d개",
 		HideSidebar:             "사이드바 숨기기",
 		LightMode:               "라이트 모드",
 		DarkMode:                "다크 모드",
@@ -359,6 +364,7 @@ var uiStrings = map[string]UI{
 		EditPage:                "Modifier cette page",
 		PageOf:                  "Page %d sur %d",
 		BuiltWith:               "Créé avec %s",
+		ReferencedBy:            "Cité par %d",
 		HideSidebar:             "Masquer la barre latérale",
 		LightMode:               "Mode clair",
 		DarkMode:                "Mode sombre",

@@ -348,7 +348,8 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		extracted[i] = pageContent
 	}
 	bodyLinks := readerBodyLinks(flatPages, extracted, false, g.ReadingPreview && !g.ReadingFile)
-	backlinks := buildReaderBacklinks(flatPages, bodyLinks)
+	linkTitles := pageLinkTitles(g.Chapters)
+	backlinks := buildReaderBacklinks(flatPages, linkTitles, bodyLinks)
 	headTitles := pageHeadTitles(g.Chapters)
 	// Pages are independent once their content is extracted, so they are
 	// rendered and written in parallel: a 300-chapter book spent most of a
@@ -365,11 +366,11 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		var prevLink, nextLink, prevTitle, nextTitle string
 		if i > 0 {
 			prevLink = flatPages[i-1].Filename
-			prevTitle = numberedTitle(flatPages[i-1])
+			prevTitle = pageTurnTitle(flatPages[i-1], linkTitles)
 		}
 		if i < len(flatPages)-1 {
 			nextLink = flatPages[i+1].Filename
-			nextTitle = numberedTitle(flatPages[i+1])
+			nextTitle = pageTurnTitle(flatPages[i+1], linkTitles)
 		}
 
 		sitemapLink := ""
@@ -406,7 +407,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      extractDescription(extracted[i]),
 			Breadcrumbs:      resolveBreadcrumbs(g.buildBreadcrumbs(g.Chapters, page.Filename), page.Filename),
 			Content:          pageContent,
-			Backlinks:        backlinks.render(page.Filename, page.Filename, uiLanguage),
+			Backlinks:        backlinks.render(page.Filename, page.Filename, ui),
 			SidebarHTML:      sidebarHTML,
 			HomeLink:         relativeSiteHref(page.Filename, "index.html"),
 			SitemapLink:      sitemapLink,
@@ -465,7 +466,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 		var nextLink, nextTitle string
 		if len(flatPages) > 1 {
 			nextLink = flatPages[1].Filename
-			nextTitle = numberedTitle(flatPages[1])
+			nextTitle = pageTurnTitle(flatPages[1], linkTitles)
 		}
 		firstStartsWithTitle := firstPage.TitleAnchor == "" && contentStartsWithTitle(firstContent, firstPage.Title)
 		firstDescription := firstNonEmpty(g.Meta.Description, extractDescription(stripKaTeX(firstContent)))
@@ -495,7 +496,7 @@ func (g *SiteGenerator) Generate(outputDir string) error {
 			Description:      firstDescription,
 			Breadcrumbs:      nil,
 			Content:          firstContent,
-			Backlinks:        backlinks.render(firstPage.Filename, "index.html", uiLanguage),
+			Backlinks:        backlinks.render(firstPage.Filename, "index.html", ui),
 			SidebarHTML:      g.buildSidebar(g.Chapters, "index.html"),
 			HomeLink:         "index.html",
 			SitemapLink:      idxSitemapLink,
@@ -1036,6 +1037,14 @@ func (g *SiteGenerator) editPageLink(ch SiteChapter) string {
 // follows it. A top-level duplicate has no parent to tell it apart and keeps
 // its title.
 func pageHeadTitles(chapters []SiteChapter) map[string]string {
+	return distinctTitles(chapters, func(ch, parent SiteChapter) string {
+		return strings.TrimSpace(ch.Title) + " - " + strings.TrimSpace(parent.Title)
+	})
+}
+
+// distinctTitles returns each page's own title by output file name, or what
+// qualify makes of it and its parent when another page has the same title.
+func distinctTitles(chapters []SiteChapter, qualify func(ch, parent SiteChapter) string) map[string]string {
 	count := map[string]int{}
 	var countTitles func([]SiteChapter)
 	countTitles = func(chs []SiteChapter) {
@@ -1047,22 +1056,55 @@ func pageHeadTitles(chapters []SiteChapter) map[string]string {
 	countTitles(chapters)
 
 	titles := map[string]string{}
-	var walk func([]SiteChapter, string)
-	walk = func(chs []SiteChapter, parent string) {
+	var walk func([]SiteChapter, SiteChapter)
+	walk = func(chs []SiteChapter, parent SiteChapter) {
+		parentTitle := strings.TrimSpace(parent.Title)
 		for _, ch := range chs {
 			title := strings.TrimSpace(ch.Title)
 			if _, seen := titles[ch.Filename]; !seen {
-				if title != "" && count[title] > 1 && parent != "" && parent != title {
-					titles[ch.Filename] = title + " - " + parent
+				if title != "" && count[title] > 1 && parentTitle != "" && parentTitle != title {
+					titles[ch.Filename] = qualify(ch, parent)
 				} else {
 					titles[ch.Filename] = title
 				}
 			}
-			walk(ch.Children, title)
+			walk(ch.Children, ch)
 		}
 	}
-	walk(chapters, "")
+	walk(chapters, SiteChapter{})
 	return titles
+}
+
+// chapterMark matches the number an author wrote at the start of a chapter
+// title, as in "第八章：多智能体协作" or "Chapter 8: Agents".
+var chapterMark = regexp.MustCompile(`^(第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*[章部篇编回讲课]|(?i:chapter|part|appendix)\s+[0-9A-Za-z]+)(?:[\s:：.、—-]|$)`)
+
+// pageLinkTitles returns, by output file name, the title a link to the page
+// shows away from the sidebar. There, every chapter's "Summary" reads the same,
+// so a repeated title follows its chapter: "Chapter 8 · Summary". The chapter's
+// number is enough when it has one, and keeps the link short.
+func pageLinkTitles(chapters []SiteChapter) map[string]string {
+	return distinctTitles(chapters, func(ch, parent SiteChapter) string {
+		if ch.Number != "" {
+			return strings.TrimSpace(ch.Title) // The number already tells it apart.
+		}
+		name := parent.Number
+		if name == "" {
+			name = strings.TrimSpace(parent.Title)
+			if mark := chapterMark.FindStringSubmatch(name); mark != nil {
+				name = mark[1]
+			}
+		}
+		return name + " · " + strings.TrimSpace(ch.Title)
+	})
+}
+
+// pageTurnTitle is the title shown on a previous or next link.
+func pageTurnTitle(page SiteChapter, linkTitles map[string]string) string {
+	if page.Number == "" && linkTitles[page.Filename] != "" {
+		return linkTitles[page.Filename]
+	}
+	return numberedTitle(page)
 }
 
 // numberedTitle returns a chapter's title with its generated number in front.

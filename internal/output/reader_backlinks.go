@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	dom "golang.org/x/net/html"
+
+	"github.com/yeasy/mdpress/internal/i18n"
 )
 
 type readerBacklink struct{ file, section, label, context string }
@@ -30,7 +32,8 @@ func readerText(n *dom.Node) string {
 
 // Index authored body links before the navigation and reader chrome are added.
 // The current heading is the most precise stable location to return to.
-func buildReaderBacklinks(pages []SiteChapter, linksByPage [][]readerBodyLink) readerBacklinks {
+// titles gives each page the name that tells it apart from its namesakes.
+func buildReaderBacklinks(pages []SiteChapter, titles map[string]string, linksByPage [][]readerBodyLink) readerBacklinks {
 	index := readerBacklinks{}
 	for source, links := range linksByPage {
 		seen := map[[2]string]bool{}
@@ -40,8 +43,11 @@ func buildReaderBacklinks(pages []SiteChapter, linksByPage [][]readerBodyLink) r
 				continue
 			}
 			seen[key] = true
-			label := pages[source].Title
-			if link.Heading != "" && link.Heading != label {
+			label := titles[pages[source].Filename]
+			if label == "" {
+				label = pages[source].Title
+			}
+			if link.Heading != "" && link.Heading != pages[source].Title {
 				label += " › " + link.Heading
 			}
 			index[link.Target] = append(index[link.Target], readerBacklink{pages[source].Filename, link.Section, label, link.Context})
@@ -151,17 +157,13 @@ func readerBodyLinks(pages []SiteChapter, bodies []string, projectFiles, include
 	return result
 }
 
-func (index readerBacklinks) render(target, from, lang string) string {
+func (index readerBacklinks) render(target, from string, ui i18n.UI) string {
 	refs := index[target]
 	if len(refs) == 0 {
 		return ""
 	}
-	caption := "Referenced from"
-	if strings.HasPrefix(strings.ToLower(lang), "zh") {
-		caption = "哪些小节引用了本章"
-	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<aside class="reader-backlinks"><details><summary>%s (%d)</summary><ul>`, caption, len(refs))
+	fmt.Fprintf(&b, `<aside class="reader-backlinks"><details><summary>%s</summary><ul>`, html.EscapeString(fmt.Sprintf(ui.ReferencedBy, len(refs))))
 	for _, ref := range refs {
 		u := url.URL{Path: relativeSiteHref(from, ref.file), Fragment: ref.section}
 		fmt.Fprintf(&b, `<li><a href="%s">%s</a><p>%s</p></li>`, html.EscapeString(u.String()), html.EscapeString(ref.label), html.EscapeString(ref.context))

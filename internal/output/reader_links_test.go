@@ -19,7 +19,7 @@ func TestReaderLinksRoundTrip(t *testing.T) {
 	}
 	for _, f := range []string{"index.html", "ref/types.html"} {
 		page := readSiteFile(t, dir, f)
-		if !strings.Contains(page, "Referenced from (1)") || !strings.Contains(page, "guide.html#migration") || !strings.Contains(page, "See notes.") {
+		if !strings.Contains(page, "Referenced by 1") || !strings.Contains(page, "guide.html#migration") || !strings.Contains(page, "See notes.") {
 			t.Errorf("missing backlink in %s", f)
 		}
 	}

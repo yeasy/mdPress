@@ -56,10 +56,27 @@ a:hover + .reader-preview-toggle, .reader-preview-toggle:hover, .reader-preview-
 @media (hover: hover) and (pointer: fine) {
   .reader-preview-toggle:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 }
-.content .reader-backlinks { margin: 2rem 0 1rem; border-top: 1px solid var(--reader-line); padding-top: .8rem; color: var(--reader-muted); font-size: .88rem; }
-.reader-backlinks summary { cursor: pointer; width: fit-content; }
-.reader-backlinks li { margin-block: .6rem; }
-.reader-backlinks li p { margin: .2rem 0; font-size: inherit; }
+.content .reader-backlinks { margin: .35rem 0 0; color: var(--reader-muted); font-size: .88rem; }
+.reader-backlinks summary {
+  display: flex; align-items: center; gap: .55em; width: fit-content; min-height: 44px;
+  margin-inline-start: auto; cursor: pointer; list-style: none;
+}
+.reader-backlinks summary::-webkit-details-marker { display: none; }
+.reader-backlinks summary::after {
+  content: ""; width: .42em; height: .42em; margin-inline-end: 2px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg);
+}
+.reader-backlinks details[open] summary::after { transform: translateY(1px) rotate(225deg); }
+.reader-backlinks summary:hover { color: var(--reader-ink); }
+/* The count sits at the end of the previous-page row and opens below it. */
+.page-nav:has(.prev) + .reader-backlinks { margin-top: -44px; }
+.page-nav:has(+ .reader-backlinks) .prev { max-width: calc(100% - 9.5rem); }
+.content .reader-backlinks ul { list-style: none; margin: 0; padding: 0; }
+.content .reader-backlinks li { margin: 0; padding-block: .55rem; }
+.content .reader-backlinks li p {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden;
+  margin: .15rem 0 0; font-size: inherit;
+}
 @media print { .reader-backlinks { display:none; } }
 .reader-preview-alert { white-space: normal; border-inline-start: 3px solid var(--reader-link); }
 .reader-preview-alert-label { display: block; margin-bottom: .25rem; color: var(--reader-link); }

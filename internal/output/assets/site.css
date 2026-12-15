@@ -514,58 +514,58 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 }
 
 /* ===== Page Navigation ===== */
-.page-nav {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
-  margin-top: 2.5em;
-}
-.page-nav:not(:has(a)),
-.page-nav:not(:has(a)) + .page-meta:not(:has(a)) { display: none; }
+/* Reading on is the one prominent choice at the end of a page. Going back and
+   the pages that refer here share a quieter row below it. */
+.page-nav { margin-top: 2.6rem; }
+.page-nav:not(:has(a)) { display: none; }
 /* Deepen the book's link color against the tinted navigation surfaces. */
-.nav-item.active, .page-nav a { color: color-mix(in srgb, var(--reader-link) 88%, black); }
-.page-nav a {
-  text-decoration: none;
-  display: flex;
-  flex-direction: column;
-  gap: .25rem;
-  padding: .85rem 1.15rem;
-  background: var(--color-code-bg, #f6f8fa);
+.nav-item.active, .page-nav .next { color: color-mix(in srgb, var(--reader-link) 88%, black); }
+.page-nav a, .page-nav a:hover { text-decoration: none; }
+.page-nav .nav-label { font-size: .8rem; color: #5f5f5f; }
+.page-nav .next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .15rem 1rem;
+  padding: 1rem 1.1rem;
+  background: color-mix(in srgb, var(--color-code-bg, #f6f8fa), black 3%);
   border-radius: 10px;
 }
-.page-nav a:hover {
-  background: color-mix(in srgb, var(--color-background, white), currentColor 7%);
-  text-decoration: none;
+.page-nav .next:hover { background: color-mix(in srgb, var(--color-code-bg, #f6f8fa), black 7%); }
+.page-nav .next::after { content: "→"; content: "→" / ""; grid-area: 1 / 2 / span 2; font-size: 1.15rem; }
+.page-nav .next .nav-title { font-weight: 600; line-height: 1.5; text-wrap: balance; overflow-wrap: anywhere; }
+.page-nav .prev {
+  display: block;
+  position: relative;
+  z-index: 1; /* above the references block that shares this row */
+  width: fit-content;
+  max-width: 100%;
+  margin-top: .35rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--reader-muted);
+  font-size: .88rem;
+  line-height: 44px;
 }
-.page-nav a:hover .nav-title { text-decoration: underline; text-underline-offset: .18em; }
-.page-nav .nav-label {
-  font-size: 0.75rem;
-  color: #6a6a6a;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
+.page-nav .prev::before { content: "← "; content: "← " / ""; }
+.page-nav .prev:hover .nav-title { text-decoration: underline; text-underline-offset: .18em; }
+.visually-hidden, .page-nav .prev .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.page-nav .nav-title {
-  color: inherit;
-  font-weight: 600;
-  font-size: 0.95rem;
-  line-height: 1.5;
-  text-wrap: balance;
-}
-.page-nav .prev { grid-column: 1; }
-.page-nav .prev .nav-label::before { content: "← "; }
-.page-nav .next {
-  grid-column: 2;
-  text-align: right;
-}
-.page-nav .next .nav-label::after { content: " →"; }
 
-/* ===== Build Meta ===== */
-.build-meta {
-  margin-top: .4rem;
-  color: #6a6a6a;
-  font-size: 0.82rem;
-  text-align: center;
-}
+/* ===== Page Foot ===== */
+.page-foot { margin-top: 1.6rem; text-align: center; }
+.page-meta, .build-meta { color: #6a6a6a; font-size: .78rem; }
+/* The default credit joins the page count on one line; a book's own copyright
+   or footer keeps a line to itself. */
+.page-foot:has(.build-meta-default:first-child) > * { display: inline; }
+.page-foot:has(.build-meta-default:first-child) > .page-meta + .build-meta::before { content: "· "; }
 .build-meta .build-meta-copyright { display: block; }
 .build-meta .build-meta-copyright + .build-meta-text { display: block; margin-top: 4px; }
 .build-meta a {
@@ -576,13 +576,15 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 .build-meta a:hover {
   text-decoration: underline;
 }
-.page-meta {
-  margin-top: 1.5rem;
-  color: #6a6a6a;
-  font-size: 0.78rem;
-  text-align: center;
+.build-meta .build-meta-default a {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--reader-line);
+  text-underline-offset: .22em;
 }
-.page-meta-sep { margin: 0 6px; }
+.build-meta .build-meta-default a:hover { text-decoration-color: currentColor; }
+.page-meta-sep { margin: 0 2px; }
 .edit-page-link { color: var(--color-link, #4285f4); text-decoration: none; }
 .edit-page-link:hover { text-decoration: underline; }
 
@@ -725,10 +727,6 @@ body.sidebar-collapsed .page-header { padding-left: 56px; }
   .page-breadcrumb a:last-child { flex: 1 1 auto; }
   .header-search-btn span { display: none; }
   .header-search-btn kbd { display: none; }
-  .page-nav { gap: .65rem; }
-  .page-nav a { padding: .75rem; }
-  .page-nav > span { display: none; }
-  .page-nav a:only-of-type { grid-column: 1 / -1; }
   .content :is(td, th) { padding: .55em .65em; text-wrap: balance; }
   .sidebar-header {
     padding: 12px 16px;
@@ -1021,11 +1019,12 @@ html[data-theme="dark"] .content img { border-color: #363849; }
 html[data-theme="dark"] .content figcaption { color: #a6adc8; }
 html[data-theme="dark"] .content p.caption { color: #a6adc8; }
 html[data-theme="dark"] .content hr { background: #363849; }
-html[data-theme="dark"] .page-nav a { background: #262637; }
-html[data-theme="dark"] .page-nav a:hover { background: #303348; }
-html[data-theme="dark"] .page-nav .nav-label { color: var(--reader-muted); }
+html[data-theme="dark"] .page-nav .next { background: #2a2b3d; }
+html[data-theme="dark"] .page-nav .next:hover { background: #34374c; }
+html[data-theme="dark"] .page-nav :is(.nav-label, .prev) { color: var(--reader-muted); }
 html[data-theme="dark"] .page-meta, html[data-theme="dark"] .build-meta { color: #9399b2; }
 html[data-theme="dark"] .build-meta a { color: #89b4fa; }
+html[data-theme="dark"] .build-meta .build-meta-default a { color: inherit; }
 html[data-theme="dark"] .edit-page-link { color: #89b4fa; }
 html[data-theme="dark"] .sidebar-resize-handle:hover, html[data-theme="dark"] .sidebar-resize-handle.active { background: rgba(137,180,250,.3); }
 html[data-theme="dark"] body.sidebar-open::before { background: rgba(0,0,0,.5); }
