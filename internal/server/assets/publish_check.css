@@ -154,6 +154,16 @@ html[data-theme="dark"] #mdpress-publish-check-dialog {
 
 #mdpress-publish-check-feedback { margin: .65rem 1.1rem; color: var(--publish-check-clean); }
 #mdpress-publish-check-issues .publish-check-add { display: flex; margin-block-start: .45rem; }
+#mdpress-publish-check-feedback[data-state="error"] { color: var(--publish-check-error); }
+.publish-check-fixes { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block-start: .45rem; }
+.publish-check-fixes > span { color: var(--reader-muted, #566575); font-size: .82rem; }
+.publish-check-fixes code { font: .78rem/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
+.publish-check-input { display: flex; flex-wrap: wrap; gap: .4rem; width: 100%; }
+.publish-check-input input {
+  flex: 1 1 12rem; min-width: 0; box-sizing: border-box; padding: .35rem .5rem;
+  background: var(--reader-paper, #fff); color: inherit; border: 1px solid var(--reader-line, #d8dfe6); border-radius: 6px; font: inherit;
+}
+#mdpress-publish-check-dialog .publish-check-fixes button:disabled { opacity: .55; cursor: default; }
 .publish-outline-form { margin-block-start: .65rem; }
 .publish-outline-form fieldset { display: grid; gap: .5rem; margin: .5rem 0; padding: 0; border: 0; }
 .publish-outline-form label { display: grid; gap: .18rem; }

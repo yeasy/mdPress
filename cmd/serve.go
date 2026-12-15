@@ -313,6 +313,16 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			}
 			return issues, err
 		}
+		if srv.Editor != nil {
+			srv.ApplyPublishFix = func(ctx context.Context, id, value string) error {
+				current, err := loadConfig(ctx)
+				if err != nil {
+					return err
+				}
+				configPath, _ := proj.configLocation()
+				return applyPublishFix(ctx, current, configPath, id, value)
+			}
+		}
 	}
 
 	// before_serve and after_serve bracket the server's life. Each rebuild

@@ -26,6 +26,12 @@ func collectPublishIssues(ctx context.Context, cfg *config.BookConfig, configPat
 		return nil, err
 	}
 
+	// Fixes are planned only for the preview; a project that cannot be
+	// opened is still checked.
+	fixer, fixErr := newPublishFixer(cfg, configPath)
+	if fixErr == nil {
+		defer fixer.Close()
+	}
 	var issues []server.PublishIssue
 	for _, result := range run.results {
 		if result.OK && !result.Warning {
@@ -45,6 +51,9 @@ func collectPublishIssues(ctx context.Context, cfg *config.BookConfig, configPat
 		}
 		if result.kind == "unlisted-chapter" && cfg.OutlineFile != "" {
 			issue.OutlineSource = cfg.OutlineSourceName()
+		}
+		if fixErr == nil {
+			issue.Fixes = fixer.propose(result)
 		}
 		issues = append(issues, issue)
 	}

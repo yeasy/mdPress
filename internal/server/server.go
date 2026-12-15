@@ -129,6 +129,10 @@ type Server struct {
 	PublishCheck func(context.Context) ([]PublishIssue, error)
 	// PublishedPage returns the generated URL from the last successful build.
 	PublishedPage func(string) string
+	// ApplyPublishFix makes the edit of a fix PublishCheck proposed, given
+	// its ID and any value the author entered. An editable preview offers
+	// fixes only when it is set.
+	ApplyPublishFix func(ctx context.Context, id, value string) error
 	// The CLI binds these to the active source of the local editable book.
 	ReadOutline       func(context.Context) (*config.EditableOutline, error)
 	AddOutlineChapter func(context.Context, config.AddOutlineChapterRequest) error

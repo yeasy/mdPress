@@ -10,6 +10,7 @@ package config
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -21,7 +22,11 @@ type UnknownKey struct {
 	// Path is the dotted location in the document, e.g. "style.them".
 	Path string
 	// Suggestion is the closest known sibling key, or "" if none is close.
+	// A suggestion that names another level, such as "book.title" for a
+	// top-level title, contains a dot.
 	Suggestion string
+	// Line is the key's 1-based line in the document.
+	Line int
 }
 
 // Hint renders the "did you mean" text for a warning, or a generic note.
@@ -61,7 +66,8 @@ func walkUnknownKeys(node *yaml.Node, t reflect.Type, prefix string, seen map[re
 	defer delete(seen, t)
 
 	known := yamlFields(t)
-	forEachMappingPair(node, func(key string, value *yaml.Node) {
+	forEachMappingKey(node, func(keyNode, value *yaml.Node) {
+		key := keyNode.Value
 		field, ok := known[key]
 		if !ok {
 			// An exact match one level down beats sibling edit-distance:
@@ -76,6 +82,7 @@ func walkUnknownKeys(node *yaml.Node, t reflect.Type, prefix string, seen map[re
 			*out = append(*out, UnknownKey{
 				Path:       prefix + key,
 				Suggestion: suggestion,
+				Line:       keyNode.Line,
 			})
 			return
 		}
@@ -194,6 +201,28 @@ func ClosestString(name string, candidates []string) string {
 	}
 	if bestDist > maxSuggestionDistance {
 		return ""
+	}
+	return best
+}
+
+// ClosestStrings returns every candidate at the smallest edit distance from
+// name, when that distance is at most maxDistance, sorted and capped at limit.
+// Callers that act on a match use it to tell one clear match from a tie.
+func ClosestStrings(name string, candidates []string, maxDistance, limit int) []string {
+	var best []string
+	bestDist := maxDistance + 1
+	for _, candidate := range candidates {
+		d := editDistance(name, candidate)
+		switch {
+		case d < bestDist:
+			best, bestDist = []string{candidate}, d
+		case d == bestDist && !slices.Contains(best, candidate):
+			best = append(best, candidate)
+		}
+	}
+	sort.Strings(best)
+	if len(best) > limit {
+		best = best[:limit]
 	}
 	return best
 }

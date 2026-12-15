@@ -84,10 +84,16 @@ func resolveYAMLNode(n *yaml.Node) *yaml.Node {
 // a merged one, and among merged sources the earlier one wins. Nodes that are
 // not mappings have no pairs.
 func forEachMappingPair(n *yaml.Node, fn func(key string, value *yaml.Node)) {
+	forEachMappingPairSeen(n, map[string]bool{}, func(k, v *yaml.Node) { fn(k.Value, v) })
+}
+
+// forEachMappingKey is forEachMappingPair with the key's node, for callers
+// that report where a key is written.
+func forEachMappingKey(n *yaml.Node, fn func(key, value *yaml.Node)) {
 	forEachMappingPairSeen(n, map[string]bool{}, fn)
 }
 
-func forEachMappingPairSeen(n *yaml.Node, seen map[string]bool, fn func(key string, value *yaml.Node)) {
+func forEachMappingPairSeen(n *yaml.Node, seen map[string]bool, fn func(key, value *yaml.Node)) {
 	n = resolveYAMLNode(n)
 	if n == nil || n.Kind != yaml.MappingNode {
 		return
@@ -103,7 +109,7 @@ func forEachMappingPairSeen(n *yaml.Node, seen map[string]bool, fn func(key stri
 			continue
 		}
 		seen[k.Value] = true
-		fn(k.Value, v)
+		fn(k, v)
 	}
 	for _, m := range merged {
 		m = resolveYAMLNode(m)

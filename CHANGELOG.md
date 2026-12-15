@@ -13,9 +13,11 @@ All notable changes to this project will be documented in this file. The format 
 - Opening a search result paints the words searched for on the page and scrolls to the first match in the chosen section. `n` and `N` step through the matches, and Escape clears the marks.
 - The chapter title at the top of a page can be edited in place in the browser preview: click it, or its pencil button, type the new title and press Return. The entry in `SUMMARY.md` changes, and so does the chapter's first heading when it repeats the old title. A book without an outline file changes that heading alone. Escape keeps the old title. Titles listed in `book.yaml`, `book.json` or `mkdocs.yml` are still changed there.
 - Pressing Return while editing a list item in place, in the browser preview or the Mac app, starts the next item with its marker or number. Return on an item left empty ends the list.
+- The publish check in `mdpress serve --edit` offers one-click fixes when the change is certain. A missing image can point at the project file with the same name, a broken chapter link or heading anchor at its closest match, and a misspelled `book.yaml` key at the right name, but only if the book still loads that way. A missing author can be filled in from the dialog. When several targets are equally likely, all are listed. A fix changes only the place it names, and it is refused if the file changed after the check.
 
 ### Changed
 
+- The toolbar of web output and the live preview keeps only the everyday tools in view, as quiet icons named on hover: search, notes and, in the editable preview, editing. The theme, the reading assistant settings and the publish check are under **More** (⋯).
 - Opening a chapter's Markdown source in the browser preview shows the passage you were reading instead of the top of the file. Returning to the preview goes back to the same place, or to the words you just edited.
 
 ### Fixed

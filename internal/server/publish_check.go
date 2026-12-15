@@ -3,8 +3,10 @@ package server
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 )
 
 //go:embed assets/publish_check.js
@@ -17,6 +19,7 @@ var publishCheckStyles string
 var outlineEditorScript string
 
 const publishCheckPath = "/__mdpress_publish_check"
+const publishFixPath = publishCheckPath + ".fix"
 const publishCheckAssets = `<link rel="stylesheet" href="/__mdpress_publish_check.css"><script defer src="/__mdpress_publish_check.js"></script>`
 
 // PublishIssue is a diagnostic from checking the saved source. Page is the
@@ -30,12 +33,42 @@ type PublishIssue struct {
 	Target        string `json:"target,omitempty"`
 	Page          string `json:"page,omitempty"`
 	Line          int    `json:"line,omitempty"`
+	// Fixes are the edits that would resolve the issue. Several mean the
+	// check found more than one plausible target and the author chooses.
+	Fixes []PublishFix `json:"fixes,omitempty"`
+}
+
+// PublishFix is one edit the preview can make for a publish issue. ID names
+// the edit and the file content it was planned against, so a fix applies
+// only while the check still proposes it. Input names the value the author
+// supplies, such as "author", for a fix that adds a missing setting.
+type PublishFix struct {
+	ID    string `json:"id"`
+	File  string `json:"file"`
+	Line  int    `json:"line,omitempty"`
+	From  string `json:"from,omitempty"`
+	To    string `json:"to,omitempty"`
+	Input string `json:"input,omitempty"`
+}
+
+// ErrPublishFixStale means the fix is no longer proposed, usually because
+// its file changed since the check ran.
+var ErrPublishFixStale = errors.New("the source changed since the check ran")
+
+// ErrPublishFixValue means the value supplied for an Input fix is unusable.
+var ErrPublishFixValue = errors.New("enter a value on one line")
+
+func (s *Server) canFixPublishIssues() bool {
+	return s.Editor != nil && s.ApplyPublishFix != nil
 }
 
 func (s *Server) registerPublishCheck(mux *http.ServeMux) {
 	mux.Handle(publishCheckPath, securityHeaders(http.HandlerFunc(s.servePublishCheck)))
 	if s.canEditOutline() {
 		mux.Handle(outlinePath, securityHeaders(http.HandlerFunc(s.serveOutline)))
+	}
+	if s.canFixPublishIssues() {
+		mux.Handle("POST "+publishFixPath, securityHeaders(http.HandlerFunc(s.servePublishFix)))
 	}
 	for _, asset := range []struct{ suffix, kind, body string }{
 		{".js", "text/javascript; charset=utf-8", publishCheckScript},
@@ -87,6 +120,12 @@ func (s *Server) servePublishCheck(w http.ResponseWriter, r *http.Request) {
 	if issues == nil {
 		issues = []PublishIssue{}
 	}
+	if !s.canFixPublishIssues() {
+		// Only an editable preview writes source.
+		for i := range issues {
+			issues[i].Fixes = nil
+		}
+	}
 	var page string
 	if file := r.URL.Query().Get("chapter"); file != "" && s.PublishedPage != nil {
 		page = s.PublishedPage(file)
@@ -97,4 +136,50 @@ func (s *Server) servePublishCheck(w http.ResponseWriter, r *http.Request) {
 		EditMode        bool           `json:"editMode,omitempty"`
 		OutlineEditable bool           `json:"outlineEditable,omitempty"`
 	}{Page: page, Issues: issues, EditMode: s.Editor != nil, OutlineEditable: s.canEditOutline()})
+}
+
+// servePublishFix applies one fix the publish check proposed.
+func (s *Server) servePublishFix(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	fail := func(status int, message string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+	}
+	if !editorLocalRequest(r) || r.Header.Get("X-Mdpress-Publish-Check") != "1" {
+		fail(http.StatusForbidden, "Fix issues from the local preview page.")
+		return
+	}
+	if status, message := validateEditorWriteHeaders(r); status != 0 {
+		fail(status, message)
+		return
+	}
+	var request struct {
+		ID    string `json:"id"`
+		Value string `json:"value"`
+	}
+	var trailing json.RawMessage
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&request) != nil || dec.Decode(&trailing) != io.EOF || request.ID == "" || len(request.ID) > 128 {
+		fail(http.StatusBadRequest, "Expected the id of a proposed fix.")
+		return
+	}
+	if !s.publishCheckMu.TryLock() {
+		fail(http.StatusTooManyRequests, "A publish check is already running.")
+		return
+	}
+	defer s.publishCheckMu.Unlock()
+	switch err := s.ApplyPublishFix(r.Context(), request.ID, request.Value); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, ErrPublishFixStale):
+		fail(http.StatusConflict, err.Error())
+	case errors.Is(err, ErrPublishFixValue):
+		fail(http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, os.ErrPermission):
+		fail(http.StatusForbidden, "The file could not be written. Check its permissions.")
+	default:
+		fail(http.StatusInternalServerError, err.Error())
+	}
 }

@@ -67,6 +67,8 @@ In a local preview, open **More** (⋯) in the page header and choose **Publish 
 
 Start the local preview with `mdpress serve --edit`. Beside an unlisted file, choose **Add to outline…**, review the chapter title, then select the start or end of the book or a position before or after another chapter. Outlines that support child chapters also offer a parent picker. Choose **Add chapter** to save to the displayed outline file, rerun the check and refresh the sidebar. If someone changed the outline, choose **Reload positions** and check the placement again.
 
+In edit mode, an issue with a certain fix shows a button for it. **Change to …** points a missing image at the project file with the same name, a broken chapter link or heading anchor at its closest match, or a misspelled `book.yaml` key at the right name. A key is offered only when the book still loads under the corrected name. When several targets are equally likely, the dialog lists them all for you to choose. For a missing author, enter the name and choose **Add to book.yaml**. A fix changes only the place its button names, then reruns the check. If the file changed after the check, the fix is not applied and the list refreshes.
+
 Publish check works when `mdpress serve` previews a local book on the loopback address. For a multilingual book, preview one volume with a command such as `mdpress serve --subdir en`. Review layout in the exported files and use `mdpress validate --strict` to run source checks in CI.
 
 ## What Triggers A Rebuild
