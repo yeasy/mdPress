@@ -821,6 +821,9 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
   });
   let matched = false;
   if (select || hit) {
+    // The first parse stops after a few milliseconds. Cut short on a slow
+    // machine, it leaves marks unfolded and the page's text unmatched.
+    forceParsing(view, view.state.doc.length, 1000);
     const target = select ?? hit;
     const range = select?.whole ? { anchor: 0, head: view.state.doc.length }
       : visibleRange(view, target.text ?? "", target.near ?? 0, !!select && !select.preserveMarks, select?.span);

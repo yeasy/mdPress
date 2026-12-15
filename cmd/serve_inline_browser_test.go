@@ -147,7 +147,8 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			clip := func(text string) string { return text[from:min(len(text), from+160)] }
 			page, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({
 				editor: document.querySelector('.mdpress-inline-edit .cm-content')?.textContent ?? null,
-				status: document.querySelector('.mdpress-inline-tools [role="status"]')?.textContent ?? null,
+				status: [...document.querySelectorAll('.mdpress-inline-tools [role="status"]')].map(el => el.textContent),
+				unsaved: document.querySelector('.mdpress-unsaved textarea')?.value ?? null,
 				focus: document.activeElement?.className ?? null,
 			})`))
 			t.Fatalf("Markdown did not match after autosave: %v\nsaved: %q\nwant:  %q\npage:  %s",
@@ -1041,7 +1042,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, strings.Replace(original, before, "Please **keep** this", 1))
 	})
 
-	composeAcrossParagraphs := func(t *testing.T, active, reverse bool, prefix string) {
+	composeAcrossParagraphs := func(t *testing.T, active, reverse bool, prefix string, slow bool) {
 		t.Helper()
 		const left = "Please **keep this** intact."
 		const right = "The **next paragraph** stays put."
@@ -1257,6 +1258,16 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			t.Fatalf("cancel native composition: %v", err)
 		}
 		waitForSource(t, ctx, draft)
+		if slow {
+			// Every look at the clock finds the first parse out of time.
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+				const now = Date.now;
+				let late = 0;
+				Date.now = () => now() + (late += 25);
+			})()`)); err != nil {
+				t.Fatalf("slow the page's clock down: %v", err)
+			}
+		}
 		if err := chromedp.Do(ctx, setComposition("gaichengzhongwen"), waitForPreedit("gaichengzhongwen"),
 			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "改成中文"})
@@ -1269,16 +1280,21 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 		waitForSource(t, ctx, want)
 	}
 	t.Run("compose Chinese over a selection across paragraphs", func(t *testing.T) {
-		composeAcrossParagraphs(t, false, false, "")
+		composeAcrossParagraphs(t, false, false, "", false)
+	})
+	// The first editor on a page is parsed cold: a slow machine used to match
+	// the selection before its bold text was recognized, and drop the input.
+	t.Run("compose Chinese over a selection on a slow machine", func(t *testing.T) {
+		composeAcrossParagraphs(t, false, false, "", true)
 	})
 	t.Run("drag into the next paragraph from the active editor", func(t *testing.T) {
-		composeAcrossParagraphs(t, true, false, "")
+		composeAcrossParagraphs(t, true, false, "", false)
 	})
 	t.Run("drag into the previous paragraph from the active editor", func(t *testing.T) {
-		composeAcrossParagraphs(t, true, true, "")
+		composeAcrossParagraphs(t, true, true, "", false)
 	})
 	t.Run("drag into the next paragraph during an autosave", func(t *testing.T) {
-		composeAcrossParagraphs(t, true, false, "Prefix ")
+		composeAcrossParagraphs(t, true, false, "Prefix ", false)
 	})
 
 	for _, navigation := range []struct{ name, key, text string }{
