@@ -429,6 +429,8 @@ func TestMultilingualOverlayAndSiteInfo(t *testing.T) {
 		}
 	}
 	write("LANGS.md", "* [English](en/)\n* [中文](zh/)\n")
+	write("book.json", `{"title": "Court", "author": "Ada"}`)
+	write("zh/book.json", `{"author": "林"}`)
 	for lang, title := range map[string]string{"en": "Court", "zh": "球场"} {
 		write(lang+"/README.md", "# "+title+"\n\nText.\n")
 		write(lang+"/SUMMARY.md", "* ["+title+"](README.md)\n")
@@ -459,6 +461,16 @@ func TestMultilingualOverlayAndSiteInfo(t *testing.T) {
 		page := read(lang + "/index.html")
 		if !strings.Contains(page, shelf) || !strings.Contains(page, `<link rel="canonical" href="https://example.com/court/`+lang+`/">`) {
 			t.Errorf("%s: the overlay was not applied", lang)
+		}
+		author := map[string]string{"en": "Ada", "zh": "林"}[lang]
+		if !strings.Contains(page, `<meta name="author" content="`+author+`">`) {
+			t.Errorf("%s: want author %s", lang, author)
+		}
+	}
+	home := read("index.html")
+	for _, want := range []string{"<title>Court · 球场</title>", `<p><a href="en/index.html">Court</a></p>`, `<p><a href="zh/index.html">球场</a></p>`} {
+		if !strings.Contains(home, want) {
+			t.Errorf("landing page lacks %s", want)
 		}
 	}
 	for name, want := range map[string]string{"site.json": "en/ zh/", "en/site.json": "./ ../zh/", "zh/site.json": "../en/ ./"} {

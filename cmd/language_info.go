@@ -71,7 +71,7 @@ func describeLanguages(outputRoot string, summaries []languageBuildSummary, vari
 		return err
 	}
 	return writeSiteInfo(filepath.Join(outputRoot, output.SiteInfoFile), output.SiteInfo{
-		Title: sites[0].Title, URL: html.UnescapeString(multilingualRootURL(summaries)), Languages: list,
+		Title: landingTitle(sites), URL: html.UnescapeString(multilingualRootURL(summaries)), Languages: list,
 	})
 }
 

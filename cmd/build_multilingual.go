@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -107,8 +108,14 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		// The menus list the languages in the same order.
 		root := slices.IndexFunc(langs, func(l i18n.LangDef) bool { return l.Dir == i18n.RootDir })
 		langs = slices.Concat(langs[root:root+1], langs[:root], langs[root+1:])
-	} else if err := checkExistingHome(multilingualLandingPath(outputRoot), multilingualLandingIntro); err != nil {
+	} else if err := checkExistingHome(multilingualLandingPath(outputRoot), landingGenerator, oldLandingIntro); err != nil {
 		return nil, err
+	}
+	// The project may name the author once, beside LANGS.md. That beats a
+	// guess from the repository in a language that names none.
+	author := ""
+	if project, err := config.Discover(ctx, rootDir); err == nil && project.IsSet("book.author") {
+		author = project.Book.Author
 	}
 	variants := make([]languageBuild, 0, len(langs))
 	for _, lang := range langs {
@@ -129,6 +136,10 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 			if guessed := guessLanguageCode(lang.Dir); guessed != "" {
 				langCfg.Book.Language = guessed
 			}
+		}
+
+		if author != "" && !langCfg.IsSet("book.author") {
+			langCfg.Book.Author = author
 		}
 
 		if err := overlay.Apply(langCfg, lang.Dir); err != nil {
@@ -232,12 +243,19 @@ func multilingualLandingPath(outputRoot string) string {
 	return filepath.Join(outputRoot, "index.html")
 }
 
-const multilingualLandingIntro = "Select a language output generated from this multi-language project."
+// landingGenerator marks the page as mdPress's own, to be replaced by the
+// next build. Releases before v0.23.0 are known by their description.
+const (
+	landingGenerator = `<meta name="generator" content="mdPress languages">`
+	oldLandingIntro  = "Select a language output generated from this multi-language project."
+	landingSiteLink  = `<p><a href="`
+)
 
 // A multilingual preview has a language picker and one site per language.
 // Older pickers also list the downloads in a shared output directory.
 func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) bool {
-	if !strings.Contains(home, multilingualLandingIntro) || !strings.Contains(home, ">SITE</a>") {
+	current := strings.Contains(home, landingGenerator) && strings.Contains(home, landingSiteLink)
+	if !current && (!strings.Contains(home, oldLandingIntro) || !strings.Contains(home, ">SITE</a>")) {
 		return false
 	}
 	for _, format := range []string{"HTML", "PDF", "EPUB"} {
@@ -281,15 +299,12 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	if err := utils.EnsureDir(landingDir); err != nil {
 		return fmt.Errorf("create landing directory: %w", err)
 	}
-	title := summaries[0].Title
-	if title == "" {
-		title = summaries[0].Name
-	}
+	title := landingTitle(summaries)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "<!DOCTYPE html>\n<html lang=\"%s\">\n<head>\n<meta charset=\"UTF-8\">\n", utils.EscapeHTML(summaries[0].Language))
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<meta name=\"color-scheme\" content=\"light dark\">\n")
-	b.WriteString("<meta name=\"description\" content=\"" + multilingualLandingIntro + "\">\n")
+	b.WriteString(landingGenerator + "\n")
 	fmt.Fprintf(&b, "<title>%s</title>\n", utils.EscapeHTML(title))
 	b.WriteString(languageAlternates(homeAlternates(summaries), multilingualRootURL(summaries)))
 	script, err := languageRedirectScript(landingDir, summaries)
@@ -300,22 +315,29 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	b.WriteString(landingStyle + "</head>\n<body>\n<main>\n")
 	for _, summary := range summaries {
 		fmt.Fprintf(&b, "<section lang=\"%s\">\n<h2>%s</h2>\n", utils.EscapeHTML(summary.Language), utils.EscapeHTML(summary.Name))
-		if summary.Title != "" {
-			fmt.Fprintf(&b, "<p>%s</p>\n", utils.EscapeHTML(summary.Title))
-		}
-		b.WriteString("<ul>\n")
-		for _, key := range []string{"site", "html", "pdf", "epub"} {
-			target, ok := summary.Outputs[key]
-			if !ok {
-				continue
-			}
-			rel, err := filepath.Rel(landingDir, target)
+		link := func(key string) string {
+			rel, err := filepath.Rel(landingDir, summary.Outputs[key])
 			if err != nil {
-				rel = target
+				rel = summary.Outputs[key]
 			}
-			fmt.Fprintf(&b, "<li><a href=\"%s\">%s</a></li>\n", utils.EscapeHTML(filepath.ToSlash(rel)), strings.ToUpper(key))
+			return utils.EscapeHTML(filepath.ToSlash(rel))
 		}
-		b.WriteString("</ul>\n</section>\n")
+		title := utils.EscapeHTML(cmp.Or(summary.Title, summary.Name))
+		if _, ok := summary.Outputs["site"]; ok {
+			fmt.Fprintf(&b, "%s%s\">%s</a></p>\n", landingSiteLink, link("site"), title)
+		} else {
+			fmt.Fprintf(&b, "<p>%s</p>\n", title)
+		}
+		var downloads strings.Builder
+		for _, key := range []string{"html", "pdf", "epub"} {
+			if _, ok := summary.Outputs[key]; ok {
+				fmt.Fprintf(&downloads, "<li><a href=\"%s\">%s</a></li>\n", link(key), strings.ToUpper(key))
+			}
+		}
+		if downloads.Len() > 0 {
+			fmt.Fprintf(&b, "<ul>\n%s</ul>\n", downloads.String())
+		}
+		b.WriteString("</section>\n")
 	}
 	b.WriteString("</main>\n</body>\n</html>\n")
 	tmpFile, err := os.CreateTemp(filepath.Dir(landingPath), "landing-*.tmp")
@@ -337,6 +359,20 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 		return fmt.Errorf("install landing page: %w", err)
 	}
 	return nil
+}
+
+// landingTitle names the book in each of its languages.
+func landingTitle(summaries []languageBuildSummary) string {
+	var titles []string
+	for _, summary := range summaries {
+		if summary.Title != "" && !slices.Contains(titles, summary.Title) {
+			titles = append(titles, summary.Title)
+		}
+	}
+	if len(titles) == 0 {
+		return summaries[0].Name
+	}
+	return strings.Join(titles, " · ")
 }
 
 func guessLanguageCode(langDir string) string {

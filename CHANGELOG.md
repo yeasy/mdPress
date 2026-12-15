@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.23.0] - 2026-12-15
+
 ### Added
 
 - A website can add its own content to the books it hosts: `output.head_html`, `output.sidebar_html` and `output.menu_html` go into every page's head, above the book's title in the sidebar, and into the **More** (⋯) menu.
@@ -17,6 +21,8 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - In a long book, pages no longer repeat the whole table of contents. Each page has the chapter list and its own section, and the rest comes from one file shared by every page, loaded before it is needed. The pages of a 200-page book are about half the size.
+- The root page of a project whose languages each have a directory is titled with the book's name in every language, and each name links to that language.
+- A language that names no author takes the author given beside `LANGS.md`, before one guessed from the repository.
 - Search shows matching chapter titles at once while the full text loads. A result you are already choosing stays in place when the rest arrives.
 
 ### Fixed
@@ -1998,7 +2004,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/yeasy/mdpress/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/yeasy/mdpress/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/yeasy/mdpress/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/yeasy/mdpress/compare/v0.20.0...v0.20.1

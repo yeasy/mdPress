@@ -625,14 +625,15 @@ const siteGenerator = `<meta name="generator" content="mdPress">`
 
 // In-place builds also write index.html. Check all destinations before the
 // first language or a sibling file format can publish anything.
-func checkExistingHome(path, marker string) error {
+func checkExistingHome(path string, markers ...string) error {
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if marker == siteGenerator && previousSite(filepath.Dir(path)) {
+	if slices.Contains(markers, siteGenerator) && previousSite(filepath.Dir(path)) {
 		return nil
 	}
-	if !strings.Contains(sitePagePrefix(path, 64<<10), marker) {
+	home := sitePagePrefix(path, 64<<10)
+	if !slices.ContainsFunc(markers, func(marker string) bool { return strings.Contains(home, marker) }) {
 		return fmt.Errorf("refusing to replace %s: choose a separate --output directory for this site", path)
 	}
 	return nil
