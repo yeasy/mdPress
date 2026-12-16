@@ -266,11 +266,11 @@ struct ReaderPageTabBar: View {
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2, perform: newFile)
                 .contextMenu {
-                    Button(words("New Markdown Draft", "新建 Markdown 草稿"), action: newFile)
+                    Button(words("New Markdown File", "新建 Markdown 文件"), action: newFile)
                 }
                 .help(words("Double-click for a new Markdown file in a tab of its own", "双击在新标签页中新建 Markdown 文件"))
                 .accessibilityElement()
-                .accessibilityLabel(words("New Markdown Draft", "新建 Markdown 草稿"))
+                .accessibilityLabel(words("New Markdown File", "新建 Markdown 文件"))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { newFile() }
         }

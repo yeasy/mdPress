@@ -185,7 +185,7 @@ struct ProjectHomeView: View {
     private var hints: some View {
         let items: [(String, String, () -> Void)] = [
             showGraph.map { ("", words("Project Graph", "项目图谱"), $0) },
-            newDraft.map { ("", words("New Markdown Draft", "新建 Markdown 草稿"), $0) },
+            newDraft.map { (ReaderShortcut.newFile.keycap, ReaderShortcut.newFile.title, $0) },
         ].compactMap { $0 }
         if !items.isEmpty {
             HStack(spacing: 18) {

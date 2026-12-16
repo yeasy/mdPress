@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- **New Markdown File** (⌘N) is now the first item in the Mac app's File menu. It was called "New Markdown Draft" and had no shortcut. It also works with every window closed, and the welcome page always offers it. **New Blank Manuscript** moves to ⇧⌘N.
+
 ---
 
 ## [0.24.1] - 2026-12-16

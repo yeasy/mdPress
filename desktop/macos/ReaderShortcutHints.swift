@@ -3,13 +3,14 @@ import Carbon.HIToolbox
 import SwiftUI
 
 enum ReaderShortcut: String, CaseIterable, Identifiable {
-    case open, newTab, quickOpen, find, print, save, markdownMode, previousChapter, nextChapter
+    case newFile, open, newTab, quickOpen, find, print, save, markdownMode, previousChapter, nextChapter
 
     var id: Self { self }
 
     private var character: Character? {
         switch self {
         case .open, .quickOpen: "o"
+        case .newFile: "n"
         case .newTab: "t"
         case .find: "f"
         case .print: "p"
@@ -49,6 +50,7 @@ enum ReaderShortcut: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .open: words("Open", "打开")
+        case .newFile: words("New Markdown File", "新建 Markdown 文件")
         case .newTab: words("New Tab", "新建标签页")
         case .quickOpen: words("Quick Open", "快速打开")
         case .find: words("Find", "查找")

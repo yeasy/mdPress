@@ -5351,11 +5351,9 @@ private struct WorkspaceView: View {
         } else {
             open.buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-            if primary == nil {
-                Button(words("New Markdown Draft", "新建 Markdown 草稿")) { workspace.openDraftInTab?() }
-                    .buttonStyle(.bordered)
-            }
         }
+        Button(ReaderShortcut.newFile.title) { workspace.openDraftInTab?() }
+            .buttonStyle(.bordered)
     }
 
     private func missingBookNotice(_ book: RecentBook) -> some View {
@@ -5659,6 +5657,17 @@ private struct ReaderCommands: Commands {
             }
         }
         CommandGroup(replacing: .newItem) {
+            // Works with every window closed, as in other editors.
+            Button(ReaderShortcut.newFile.title) {
+                if lifecycle.currentWorkspace == nil {
+                    openWindow(id: "book", value: ReaderWindowLaunch(parentWindowNumber: nil, opensDraft: true))
+                } else {
+                    lifecycle.newMarkdownDraft()
+                }
+            }
+            .keyboardShortcut(ReaderShortcut.newFile.key)
+            .disabled(menuState?.canChooseBook == false)
+
             Button(words("Open…", "打开…")) { workspace.chooseManuscript() }
                 .keyboardShortcut(ReaderShortcut.open.key)
                 .disabled(menuState?.canChooseBook != true)
@@ -5674,9 +5683,6 @@ private struct ReaderCommands: Commands {
 
             Button(words("New Tab", "新建标签页")) { lifecycle.newWindowForTab(nil) }
                 .keyboardShortcut(ReaderShortcut.newTab.key)
-                .disabled(menuState?.canChooseBook != true)
-
-            Button(words("New Markdown Draft", "新建 Markdown 草稿"), action: lifecycle.newMarkdownDraft)
                 .disabled(menuState?.canChooseBook != true)
 
             Button(words("Close Document Tab", "关闭文档标签")) {
@@ -5712,7 +5718,7 @@ private struct ReaderCommands: Commands {
             Button(words("Open Sample Book", "打开示例书")) { workspace.useSample() }
                 .disabled(menuState?.canChooseBook != true)
             Button(words("New Blank Manuscript…", "新建空白书稿…"), action: workspace.createManuscript)
-                .keyboardShortcut("n")
+                .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(menuState?.canChooseBook != true)
             Button(words("Create from Sample…", "从示例创建书稿…"), action: workspace.createManuscriptFromSample)
                 .disabled(menuState?.canChooseBook != true)
@@ -6310,7 +6316,7 @@ func verifyUntitledMarkdownWorkflow() async {
     var request: ReaderWindowLaunch?
     lifecycle.register(origin, workspace: first, launch: nil, updates: updates) { request = $0 }
     lifecycle.newMarkdownDraft()
-    guard let request else { preconditionFailure("New Markdown Draft must request a scene") }
+    guard let request else { preconditionFailure("New Markdown File must request a scene") }
     precondition(request.parentWindowNumber == origin.windowNumber && request.draftDirectory == nil)
 
     let workspace = Workspace()
