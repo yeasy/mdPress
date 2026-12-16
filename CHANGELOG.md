@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.24.1] - 2026-12-16
+
 ### Fixed
 
 - The Mac app keeps its place when an article refreshes after an edit. If the passage being read was the one rewritten, the page could land near the bottom, and more so with more pictures above it.
@@ -2038,7 +2042,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.24.1...HEAD
+[0.24.1]: https://github.com/yeasy/mdpress/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/yeasy/mdpress/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/yeasy/mdpress/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/yeasy/mdpress/compare/v0.22.0...v0.23.0

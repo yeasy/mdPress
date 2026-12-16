@@ -87,6 +87,7 @@ v0.22.0  ███████████████████████�
 v0.23.0  █████████████████████████████████████████ released (2026-12-15)
 v0.23.1  █████████████████████████████████████████ released (2026-12-15)
 v0.24.0  █████████████████████████████████████████ released (2026-12-15)
+v0.24.1  █████████████████████████████████████████ released (2026-12-16)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1464,6 +1465,10 @@ A long book with many diagrams no longer runs Chrome out of memory on a Mac. Bol
 ## v0.24.0 — PDF layout for long books
 
 PDFs can use the book’s own cover art. Running heads identify the book and chapter, sections flow together, and wide flowcharts can switch to a vertical layout for legibility.
+
+## v0.24.1 — Editing in place and numbering for collections
+
+The Mac app keeps the reading place when an article refreshes after an edit, and an input method composes over a selection from its first key. Collections that restart their article numbers by year or part take no section numbers by default, and file-style chapter names read as written.
 
 ## v1.0.0 - Stable Release
 

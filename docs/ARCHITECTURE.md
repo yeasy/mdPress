@@ -2,8 +2,8 @@
 
 [中文说明](ARCHITECTURE_zh.md)
 
-> Version: v0.24.0
-> Updated: 2026-12-15
+> Version: v0.24.1
+> Updated: 2026-12-16
 
 ## 1. System Overview
 
