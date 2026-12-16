@@ -1541,6 +1541,8 @@
       const value = draft?.text ?? s.original;
       typedToOpen = !draft && select?.replacement !== undefined;
       const host = s.host = element('span', 'mdpress-inline-edit');
+      const code = s.block.querySelector('pre code, code');
+      if (code) host.style.setProperty('--mdpress-code-font', getComputedStyle(code).fontFamily);
       if (s.block.matches('table') || (s.span && headingBlock(s.block))) {
         // Keep table semantics intact and use the space it already occupies.
         // A span opening on a heading stays out of the heading's styling.

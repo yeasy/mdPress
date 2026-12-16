@@ -69,7 +69,10 @@ func TestServeEditsCodeAndTablesWhereClicked(t *testing.T) {
 				return at
 			}
 			if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 900), chromedp.Navigate(url),
-				chromedp.WaitReady(chromedp.CSS(".mdpress-unfold"))); err != nil {
+				chromedp.WaitReady(chromedp.CSS(".mdpress-unfold")),
+				// Code is edited in the font it is read in, whatever that is.
+				chromedp.Evaluate[chromedp.Void](`document.head.insertAdjacentHTML('beforeend', '<style>.content code { font-family: Georgia, "DejaVu Serif", serif !important; }</style>')`),
+			); err != nil {
 				t.Fatal(err)
 			}
 			before := locate()

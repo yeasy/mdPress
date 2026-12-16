@@ -146,7 +146,7 @@
 .mdpress-inline-edit .md-emphasis { font-style: italic; }
 .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
 .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); }
-.mdpress-inline-edit :is(.md-code, .md-code-line) { font-family: ui-monospace, monospace; }
+.mdpress-inline-edit :is(.md-code, .md-code-line) { font-family: var(--mdpress-code-font, ui-monospace, monospace); }
 /* A code block keeps its box, its lines where they were: the fence takes the
    place of the language name. */
 .mdpress-inline-edit:has(.cm-content > .md-code-line:first-child) { margin: 1.1rem 0; }
