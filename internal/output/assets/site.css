@@ -489,8 +489,10 @@ html[data-theme="dark"] .copy-btn.copied { background: #a6e3a1; color: #1e1e2e; 
 pre .selection-highlight { background: rgba(255, 140, 0, 0.35); border-radius: 2px; box-shadow: 0 0 0 1px rgba(255, 140, 0, 0.2); }
 html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50, 0.3); box-shadow: 0 0 0 1px rgba(255, 180, 50, 0.15); }
 
-.content table { border-collapse: collapse; width: 100%; margin: 1em 0; table-layout: auto; border-radius: 6px; overflow: hidden; border: 1px solid #e8e8e8; }
-.content th, .content td { border: 1px solid #e8e8e8; padding: 10px 16px; text-align: left; overflow-wrap: normal; word-break: normal; }
+.content table { border-collapse: collapse; width: 100%; font-size: 0.92em; margin: 1em 0; table-layout: auto; border-radius: 6px; overflow: hidden; border: 1px solid #e8e8e8; }
+.content th, .content td { border: 1px solid #e8e8e8; padding: 8px 12px; text-align: left; line-height: 1.6; overflow-wrap: normal; word-break: normal; }
+/* Lines of similar length, rather than one last character on its own. */
+.content td { text-wrap: balance; }
 .content th code, .content td code { overflow-wrap: normal; word-break: normal; }
 /* Wide tables scroll sideways inside their wrapper instead of crushing the
    columns and shredding identifiers character by character on a phone. */

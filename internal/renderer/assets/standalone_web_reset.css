@@ -19,10 +19,18 @@ pre {
    borders inside it; keep the theme's accent header underline. */
 .table-wrapper table {
   margin: 0;
+  font-size: 0.92em;
+}
+
+/* Lines of similar length, rather than one last character on its own. */
+.table-wrapper td {
+  text-wrap: balance;
 }
 
 .table-wrapper th,
 .table-wrapper td {
+  padding: 8px 12px;
+  line-height: 1.6;
   border: none;
   border-bottom: 1px solid var(--color-border);
 }

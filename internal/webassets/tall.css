@@ -1,0 +1,28 @@
+/* Blocks longer than a screen, for the outputs read in a browser: the site
+   and the single-file HTML. mdpress.fitTallBlocks in common.js adds the
+   classes, so a page without scripts shows everything. */
+
+/* A diagram drawn anew loses its button, and with it the fold. */
+.mdpress-folded:has(> .mdpress-unfold) { position: relative; max-height: var(--mdpress-fold); overflow: hidden !important; }
+/* The site's copy button and language name hang from the top of the code. */
+.code-wrapper.mdpress-folded { margin: 1.1rem 0; }
+.code-wrapper.mdpress-folded > pre { margin: 0; }
+/* Fading the block itself suits any background behind it. */
+.mdpress-folded:has(> .mdpress-unfold) > :is(pre, svg) {
+  -webkit-mask-image: linear-gradient(#000 calc(var(--mdpress-fold) - var(--mdpress-fold-head) - 9rem), transparent calc(var(--mdpress-fold) - var(--mdpress-fold-head) - 2rem));
+  mask-image: linear-gradient(#000 calc(var(--mdpress-fold) - var(--mdpress-fold-head) - 9rem), transparent calc(var(--mdpress-fold) - var(--mdpress-fold-head) - 2rem));
+}
+.mdpress-unfold {
+  position: absolute; bottom: .75rem; left: 50%; transform: translateX(-50%); z-index: 1;
+  padding: .4rem .9rem; border: 1px solid #d0d7de; border-radius: 999px;
+  background: #fff; color: #444; font: inherit; font-size: .8rem; line-height: 1.4; white-space: nowrap; cursor: pointer;
+}
+.mdpress-unfold:hover { border-color: #8c959f; color: #111; }
+.mdpress-unfold:focus-visible { outline: 2px solid var(--color-link, #4285f4); outline-offset: 2px; }
+html[data-theme="dark"] .mdpress-unfold { background: #1e1e2e; border-color: #45475a; color: #cdd6f4; }
+html[data-theme="dark"] .mdpress-unfold:hover { border-color: #7f849c; color: #fff; }
+@media print {
+  .mdpress-folded:has(> .mdpress-unfold) { max-height: none; overflow: visible !important; }
+  .mdpress-folded:has(> .mdpress-unfold) > :is(pre, svg) { -webkit-mask-image: none; mask-image: none; }
+  .mdpress-unfold { display: none !important; }
+}

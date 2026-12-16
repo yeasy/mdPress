@@ -88,7 +88,92 @@ var mdpress = (function() {
     }
   }
 
+  // fitTallBlocks keeps one block from filling several screens. A diagram or
+  // picture taller than a screen is drawn smaller, as far as its text stays
+  // readable. A long code block, or a diagram still too tall, shows its
+  // beginning and a button for the rest.
+  var screenful = 640;
+  var opened = {}; // blocks the reader opened, kept through a live reload
+  function fitTallBlocks(root, ui) {
+    function shrunk(height) { return Math.max(screenful, height * 0.7); }
+
+    function fold(box, limit, label, key) {
+      key = location.pathname + ' ' + key;
+      if (opened[key] || box.classList.contains('mdpress-folded')) return;
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mdpress-unfold';
+      button.textContent = label;
+      function open() {
+        opened[key] = true;
+        var passed = box.scrollTop;
+        box.classList.remove('mdpress-folded');
+        box.removeEventListener('scroll', open);
+        box.removeEventListener('focusin', reveal);
+        box.removeEventListener('mdpress-reveal', open);
+        button.remove();
+        // Stay on what the box had scrolled to.
+        if (!passed) return;
+        var pane = box.parentElement;
+        while (pane && !/auto|scroll/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+        (pane || window).scrollBy({ top: passed, behavior: 'instant' });
+      }
+      function reveal(event) { if (event.target !== button) open(); }
+      button.addEventListener('click', function(event) {
+        event.stopPropagation();
+        open();
+      });
+      // Find in page, a link, a note or a selection that reaches the hidden
+      // part scrolls or focuses it.
+      box.addEventListener('scroll', open);
+      box.addEventListener('focusin', reveal);
+      box.addEventListener('mdpress-reveal', open);
+      box.style.setProperty('--mdpress-fold', limit);
+      box.classList.add('mdpress-folded');
+      box.appendChild(button);
+      // The fade is measured from the block, which may have a header above it.
+      var head = box.querySelector(':scope > pre, :scope > svg').getBoundingClientRect().top - box.getBoundingClientRect().top;
+      box.style.setProperty('--mdpress-fold-head', Math.max(0, Math.round(head)) + 'px');
+    }
+
+    root.querySelectorAll('.code-wrapper, .code-block-wrapper').forEach(function(box, index) {
+      var pre = box.querySelector('pre');
+      var lines = pre ? pre.textContent.replace(/\n$/, '').split('\n').length : 0;
+      if (lines > 60) fold(box, '31rem', ui.showAllLines.replace('%d', lines), 'code ' + index);
+    });
+
+    root.querySelectorAll('.mermaid-diagram, .plantuml-diagram').forEach(function(box, index) {
+      var svg = box.querySelector(':scope > svg');
+      var width = svg ? parseFloat(svg.getAttribute('width')) : 0;
+      var height = svg ? parseFloat(svg.getAttribute('height')) : 0;
+      if (!(width > 0 && height > screenful) || !svg.hasAttribute('viewBox')) return;
+      svg.style.width = Math.round(width * shrunk(height) / height) + 'px';
+      if (svg.getBoundingClientRect().height > screenful * 1.5) {
+        fold(box, screenful + 'px', ui.showWholeDiagram, 'diagram ' + index);
+      }
+    });
+
+    root.querySelectorAll('p > img:only-child, p > a:only-child > img:only-child, figure img').forEach(function(img) {
+      function fit() {
+        var height = img.getBoundingClientRect().height;
+        if (height <= screenful || img.style.width || img.style.height || img.style.maxHeight) return;
+        img.style.width = 'auto';
+        img.style.maxHeight = Math.round(shrunk(height)) + 'px';
+      }
+      if (img.complete) fit();
+      else img.addEventListener('load', fit, { once: true });
+    });
+  }
+
+  // reveal opens the folded block around a node that is about to be shown.
+  function reveal(node) {
+    var element = node.nodeType === 1 ? node : node.parentElement;
+    if (element) element.dispatchEvent(new Event('mdpress-reveal', { bubbles: true }));
+  }
+
   return {
+    fitTallBlocks: fitTallBlocks,
+    reveal: reveal,
     escapeHTML: escapeHTML,
     escapeRegExp: escapeRegExp,
     highlightText: highlightText,

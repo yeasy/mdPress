@@ -101,6 +101,7 @@ func newStandaloneTemplate(resolve func(string) string) (*template.Template, err
 	return parseDocumentTemplate(t, resolve, standaloneDocumentTemplate,
 		templatePartial{"standalone.css", standaloneCSS},
 		templatePartial{"content.css", webassets.ContentCSS()},
+		templatePartial{"tall.css", webassets.TallBlocksCSS()},
 		templatePartial{"common.js", webassets.CommonJS()},
 		templatePartial{"standalone.js", standaloneJS})
 }

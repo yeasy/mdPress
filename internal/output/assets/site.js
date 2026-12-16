@@ -1969,6 +1969,7 @@
     function showSearchMatch(index, scroll) {
       var range = searchMatches[index];
       if (!range) return;
+      mdpress.reveal(range.startContainer);
       searchMatch = index;
       CSS.highlights.set('mdpress-search-current', new Highlight(range));
       var box = range.getBoundingClientRect();
@@ -2460,6 +2461,7 @@
         btn.setAttribute('aria-label', __ui.copy);
         wrapper.appendChild(btn);
       }
+      mdpress.fitTallBlocks(document.querySelector('.content') || document, __ui);
     }
     document.addEventListener('click', function(e) {
       var btn = e.target.closest('.copy-btn');

@@ -14,6 +14,15 @@
 
 For offline reading, HTML and EPUB include typeset formulas. mdPress also embeds Mermaid diagrams it can draw during the build, with Chrome or Chromium, or in the Mac app with the WebKit built into macOS. If a diagram cannot be embedded, for example a user journey diagram, the HTML tries to load Mermaid from a public CDN when opened and the EPUB shows the diagram source. Links to external resources still need a connection. [Math and diagrams](markdown-extensions.md)
 
+## Long Code and Diagrams
+
+In the site and the single-file HTML, one block does not fill several screens:
+
+- A code block of more than 60 lines shows about its first 20, with a button for the rest. The copy button always copies all of it.
+- A figure taller than a screen is drawn smaller, down to 70% of its size so that its text stays readable. A Mermaid or PlantUML diagram that is still too tall shows its upper part, with a button for the whole diagram.
+
+Finding text in the page, following a link, or opening a note opens the block when its target is in the hidden part. Print shows everything, and PDF and EPUB are not affected.
+
 ## Building Multiple Formats
 
 ```bash

@@ -489,6 +489,7 @@
       pre.parentNode.insertBefore(wrapper, pre);
       wrapper.appendChild(pre);
     });
+    mdpress.fitTallBlocks(document, __ui);
   }
 
   // ============================================================

@@ -575,6 +575,8 @@ enum ReaderPositionBridge {
                     if (best && best.score >= before.length + after.length) break;
                 }
                 if (!best) return false;
+                // Opens the block if the page shows only its beginning.
+                best.block.dispatchEvent(new Event("mdpress-reveal", { bubbles: true }));
 
                 if (!document.getElementById("mdpress-folder-result-style")) {
                     const style = document.createElement("style");

@@ -16,6 +16,9 @@ import (
 //go:embed content.css
 var contentCSS string
 
+//go:embed tall.css
+var tallCSS string
+
 //go:embed common.js
 var commonJS string
 
@@ -38,8 +41,14 @@ func ContentLightCSS() string {
 	return b.String()
 }
 
+// TallBlocksCSS returns the styles of long code blocks and diagrams that show
+// their beginning and a button for the rest. Only for outputs that run
+// CommonJS.
+func TallBlocksCSS() string { return tallCSS }
+
 // CommonJS returns the helpers both web outputs' scripts use — HTML escaping,
-// search-match highlighting, copy to clipboard, CDN failure notices — as a
+// search-match highlighting, copy to clipboard, CDN failure notices, fitting of
+// tall blocks — as a
 // script defining the single global "mdpress". Include it before the script
 // that uses it.
 func CommonJS() string { return commonJS }
