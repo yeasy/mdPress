@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.25.1] - 2026-12-16
+
 ### Fixed
 
 - A single-page HTML book keeps the place when its contents list is scrolled just as the page finishes loading. Marking the current chapter could scroll the list back to the top.
@@ -2059,7 +2063,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.25.1...HEAD
+[0.25.1]: https://github.com/yeasy/mdpress/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/yeasy/mdpress/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/yeasy/mdpress/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/yeasy/mdpress/compare/v0.23.1...v0.24.0

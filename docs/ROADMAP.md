@@ -89,6 +89,7 @@ v0.23.1  ███████████████████████�
 v0.24.0  █████████████████████████████████████████ released (2026-12-15)
 v0.24.1  █████████████████████████████████████████ released (2026-12-16)
 v0.25.0  █████████████████████████████████████████ released (2026-12-16)
+v0.25.1  █████████████████████████████████████████ released (2026-12-16)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1474,6 +1475,10 @@ The Mac app keeps the reading place when an article refreshes after an edit, and
 ## v0.25.0 — New Markdown files on the Mac
 
 The Mac app starts a Markdown file with ⌘N, also with no window open, and edits it in Live Preview before it is first saved. A fast Pinyin word typed over selected text no longer gains a stray letter.
+
+## v0.25.1 — Contents list keeps its place
+
+A single-page HTML book keeps the place when its contents list is scrolled just as the page finishes loading.
 
 ## v1.0.0 - Stable Release
 
