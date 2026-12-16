@@ -1066,6 +1066,23 @@
     return {node:caret?.offsetNode ?? caret?.startContainer, offset:caret?.offset ?? caret?.startOffset};
   }
 
+  // Anywhere inside a code block is in its code: beside a line is the end of
+  // that line, as in any editor.
+  function hitCode(block, node, offset) {
+    const pre = node.parentElement.closest('pre');
+    const before = document.createRange();
+    before.selectNodeContents(pre);
+    before.setEnd(node, offset);
+    const letters = pre.textContent.replace(/\s/g, '');
+    const head = before.toString().split('\n').at(-1);
+    const rest = pre.textContent.slice(before.toString().length).split('\n')[0];
+    const near = precedingText(block, node, offset);
+    const after = near > 0 && (!rest.trim() || /\S$/.test(head));
+    const place = after ? near - 1 : near;
+    const text = graphemes.segment(letters).containing(place)?.segment;
+    return text ? {text, near:place, after} : null;
+  }
+
   function hitText(block, x, y, link = null) {
     if (link) {
       // Mouse events can round down the coordinates of a hit on a fractional link edge.
@@ -1078,6 +1095,7 @@
     }
     const {node, offset} = pointAt(x, y);
     if (node?.nodeType !== Node.TEXT_NODE || !block.contains(node) || excludedFromEdit(node.parentElement)) return null;
+    if (node.parentElement.closest('pre') && !link) return hitCode(block, node, offset);
     const range = document.createRange();
     const segments = graphemes.segment(node.data);
     for (const at of [offset - 1, offset]) {
@@ -1642,6 +1660,8 @@
       } else finishPassage(current, next);
       return true;
     }
+    // Its source opens whole, and the page shows it whole again afterwards.
+    for (const code of block.querySelectorAll('.code-wrapper.mdpress-folded')) code.dispatchEvent(new Event('mdpress-reveal'));
     const stale = release(block) || outdated.has(block);
     for (const covered of select?.span?.covered ?? []) release(covered);
     const top = block.getBoundingClientRect().top;

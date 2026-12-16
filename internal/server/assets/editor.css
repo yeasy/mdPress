@@ -147,6 +147,16 @@
 .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
 .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); }
 .mdpress-inline-edit :is(.md-code, .md-code-line) { font-family: ui-monospace, monospace; }
+/* A code block keeps its box, its lines where they were: the fence takes the
+   place of the language name. */
+.mdpress-inline-edit:has(.cm-content > .md-code-line:first-child) { margin: 1.1rem 0; }
+.mdpress-inline-edit .cm-content:has(> .md-code-line:first-child) {
+  box-sizing: border-box; padding: 13px 20px 16px; border: 1px solid #e6e9ef; border-radius: 10px;
+  background: #f6f8fa; color: #24292e; font-size: .88em; line-height: 1.6; tab-size: 8 !important;
+}
+html[data-theme="dark"] .mdpress-inline-edit .cm-content:has(> .md-code-line:first-child) {
+  background: #262637; color: #cdd6f4; border-color: #363849;
+}
 .mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 58%, transparent); text-decoration: none; }
 .mdpress-inline-tools {
   position: fixed; z-index: 1300; box-sizing: border-box;

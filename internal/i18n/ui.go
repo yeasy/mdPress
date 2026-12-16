@@ -87,6 +87,7 @@ type UI struct {
 	CopyCode                string
 	ShowAllLines            string // "%d" is the number of lines in a code block
 	ShowWholeDiagram        string
+	ShowLess                string
 }
 
 // uiStrings holds the UI per primary language subtag. English is the fallback.
@@ -160,6 +161,7 @@ var uiStrings = map[string]UI{
 		CopyCode:                "Copy code",
 		ShowAllLines:            "Show all %d lines",
 		ShowWholeDiagram:        "Show the whole diagram",
+		ShowLess:                "Show less",
 	},
 	"zh": { // Chinese (Simplified)
 		SkipToContent:           "跳到正文",
@@ -230,6 +232,7 @@ var uiStrings = map[string]UI{
 		CopyCode:                "复制代码",
 		ShowAllLines:            "展开全部 %d 行",
 		ShowWholeDiagram:        "展开全图",
+		ShowLess:                "收起",
 	},
 	"ja": { // Japanese
 		SkipToContent:           "本文へスキップ",
@@ -300,6 +303,7 @@ var uiStrings = map[string]UI{
 		CopyCode:                "コードをコピー",
 		ShowAllLines:            "全 %d 行を表示",
 		ShowWholeDiagram:        "図全体を表示",
+		ShowLess:                "折りたたむ",
 	},
 	"ko": { // Korean
 		SkipToContent:           "본문으로 건너뛰기",
@@ -370,6 +374,7 @@ var uiStrings = map[string]UI{
 		CopyCode:                "코드 복사",
 		ShowAllLines:            "전체 %d줄 보기",
 		ShowWholeDiagram:        "전체 그림 보기",
+		ShowLess:                "접기",
 	},
 	"fr": { // French
 		SkipToContent:           "Aller au contenu",
@@ -440,6 +445,7 @@ var uiStrings = map[string]UI{
 		CopyCode:                "Copier le code",
 		ShowAllLines:            "Afficher les %d lignes",
 		ShowWholeDiagram:        "Afficher tout le schéma",
+		ShowLess:                "Réduire",
 	},
 }
 

@@ -93,47 +93,75 @@ var mdpress = (function() {
   // readable. A long code block, or a diagram still too tall, shows its
   // beginning and a button for the rest.
   var screenful = 640;
-  var opened = {}; // blocks the reader opened, kept through a live reload
+  // The blocks the reader opened stay open through a live reload and a
+  // refresh, which otherwise would return to another place in the page.
+  var openedKey = 'mdpress:opened';
+  var opened = {};
+  try { opened = JSON.parse(sessionStorage.getItem(openedKey)) || {}; } catch (_) { /* Kept for this page only. */ }
+  function keepOpened(key, open) {
+    if (open) opened[key] = 1;
+    else delete opened[key];
+    try { sessionStorage.setItem(openedKey, JSON.stringify(opened)); } catch (_) { /* Kept for this page only. */ }
+  }
+
   function fitTallBlocks(root, ui) {
     function shrunk(height) { return Math.max(screenful, height * 0.7); }
 
     function fold(box, limit, label, key) {
       key = location.pathname + ' ' + key;
-      if (opened[key] || box.classList.contains('mdpress-folded')) return;
+      if (box.querySelector(':scope > .mdpress-unfold')) return;
       var button = document.createElement('button');
       button.type = 'button';
       button.className = 'mdpress-unfold';
-      button.textContent = label;
-      function open() {
-        opened[key] = true;
-        var passed = box.scrollTop;
-        box.classList.remove('mdpress-folded');
-        box.removeEventListener('scroll', open);
-        box.removeEventListener('focusin', reveal);
-        box.removeEventListener('mdpress-reveal', open);
-        button.remove();
-        // Stay on what the box had scrolled to.
-        if (!passed) return;
+
+      function folded() { return box.classList.contains('mdpress-folded'); }
+      function show(open) {
+        box.classList.toggle('mdpress-folded', !open);
+        button.textContent = open ? ui.showLess : label;
+        button.setAttribute('aria-expanded', String(open));
+        // The browser brings back where the box was when a jump opened it.
+        if (!open) box.scrollTop = 0;
+      }
+      function scrollPage(distance) {
+        if (!distance) return;
         var pane = box.parentElement;
         while (pane && !/auto|scroll/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
-        (pane || window).scrollBy({ top: passed, behavior: 'instant' });
+        (pane || window).scrollBy({ top: distance, behavior: 'instant' });
       }
-      function reveal(event) { if (event.target !== button) open(); }
+      function open() {
+        if (!folded()) return;
+        var passed = box.scrollTop;
+        show(true);
+        keepOpened(key, true);
+        // Stay on what the box had scrolled to.
+        scrollPage(passed);
+      }
       button.addEventListener('click', function(event) {
         event.stopPropagation();
-        open();
+        if (folded()) { open(); return; }
+        // A button in view stays under the pointer, with what follows the
+        // block. Pressed again by key, it can be far below the screen.
+        var top = button.getBoundingClientRect().top;
+        show(false);
+        keepOpened(key, false);
+        if (top < window.innerHeight) scrollPage(button.getBoundingClientRect().top - top);
       });
       // Find in page, a link, a note or a selection that reaches the hidden
       // part scrolls or focuses it.
-      box.addEventListener('scroll', open);
-      box.addEventListener('focusin', reveal);
+      box.addEventListener('scroll', function() { if (box.scrollTop) open(); });
+      box.addEventListener('focusin', function(event) {
+        // Copying leaves the block folded, and so does passing it by key,
+        // which can scroll to the button.
+        if (event.target.parentElement.closest('pre, svg')) open();
+        else if (folded()) box.scrollTop = 0;
+      });
       box.addEventListener('mdpress-reveal', open);
       box.style.setProperty('--mdpress-fold', limit);
-      box.classList.add('mdpress-folded');
       box.appendChild(button);
       // The fade is measured from the block, which may have a header above it.
       var head = box.querySelector(':scope > pre, :scope > svg').getBoundingClientRect().top - box.getBoundingClientRect().top;
       box.style.setProperty('--mdpress-fold-head', Math.max(0, Math.round(head)) + 'px');
+      show(!!opened[key]);
     }
 
     root.querySelectorAll('.code-wrapper, .code-block-wrapper').forEach(function(box, index) {
@@ -149,6 +177,8 @@ var mdpress = (function() {
       if (!(width > 0 && height > screenful) || !svg.hasAttribute('viewBox')) return;
       svg.style.width = Math.round(width * shrunk(height) / height) + 'px';
       if (svg.getBoundingClientRect().height > screenful * 1.5) {
+        // Opened on purpose, it is worth its full size.
+        svg.style.width = '';
         fold(box, screenful + 'px', ui.showWholeDiagram, 'diagram ' + index);
       }
     });

@@ -33,7 +33,8 @@ func TestServeEditsFoldedCode(t *testing.T) {
 		t.Helper()
 		at, err := chromedp.Run(ctx, chromedp.Evaluate[[2]float64](fmt.Sprintf(`(() => {
 			const target = %s;
-			target.scrollIntoView({block: 'center', behavior: 'instant'});
+			// Scrolling to the button itself would scroll its block, and open it.
+			target.closest('.code-wrapper').scrollIntoView({block: 'center', behavior: 'instant'});
 			const text = document.createRange();
 			text.selectNodeContents(target);
 			const box = text.getClientRects()[0];

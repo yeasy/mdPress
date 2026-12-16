@@ -12,15 +12,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
-- Long blocks no longer fill several screens in the site, the single-file HTML and the Mac app. A code block of more than 60 lines shows about its first 20 and a button for the rest. A diagram or picture taller than a screen is drawn smaller, down to 70%, and a diagram still too tall shows its upper part and a button for the whole. Find, links and notes open the block they lead into. Print, PDF and ePub show everything.
+- Long blocks no longer fill several screens in the site, the single-file HTML and the Mac app. A code block of more than 60 lines shows about its first 20 and a button for the rest. A diagram or picture taller than a screen is drawn smaller, down to 70%, and a diagram still too tall shows its upper part and a button for the whole. Find, links and notes open the block they lead into, a button at its end folds it again, and a refresh keeps it as it was. Print, PDF and ePub show everything.
 
 ### Changed
 
+- In the browser preview, a code block keeps its box and its lines stay where they are when it opens for editing.
 - Tables in the site and the single-file HTML take less room: smaller padding and line spacing, slightly smaller text, and lines of similar length in each cell instead of one last character on its own.
 - A book whose sections are numbered by hand now gets numbers on the level below when that level has none: the headings under "3.4 Changes" show "3.4.1" and "3.4.2". Such a book took no automatic numbers at all before. Levels numbered by hand, and headings left bare among them, stay as written. Set `section_numbers: off` to keep the previous output.
 
 ### Fixed
 
+- In the browser preview, a click in a code block or a table puts the caret where it was made. It landed before the opening fence or the first border, where typing broke the block. A click beside a line of code goes to the end of that line.
 - In the browser preview, typing Pinyin over selected text while another passage was still open composes from the first key. The first letter replaced the selection as plain text. The same holds while that passage is being saved, and for the next word typed right after the first one.
 - Text typed over a selection in the browser preview is no longer lost when the selected paragraphs cannot be found again after a rebuild. It is kept in the notice for unsaved text.
 - In the browser preview, a failed build no longer interrupts text being typed into the next paragraph while the one before it is being saved. The text was moved to the notice for unsaved text. On Windows this could happen at random, when a build met the file as it was being replaced.

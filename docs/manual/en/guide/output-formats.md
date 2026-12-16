@@ -18,10 +18,10 @@ For offline reading, HTML and EPUB include typeset formulas. mdPress also embeds
 
 In the site and the single-file HTML, one block does not fill several screens:
 
-- A code block of more than 60 lines shows about its first 20, with a button for the rest. The copy button always copies all of it.
-- A figure taller than a screen is drawn smaller, down to 70% of its size so that its text stays readable. A Mermaid or PlantUML diagram that is still too tall shows its upper part, with a button for the whole diagram.
+- A code block of more than 60 lines shows about its first 20, with a button for the rest and one at its end to fold it again. The copy button always copies all of it.
+- A figure taller than a screen is drawn smaller, down to 70% of its size so that its text stays readable. A Mermaid or PlantUML diagram that is still too tall shows its upper part, with a button for the whole diagram at full size.
 
-Finding text in the page, following a link, or opening a note opens the block when its target is in the hidden part. Print shows everything, and PDF and EPUB are not affected.
+Finding text in the page, following a link, or opening a note opens the block when its target is in the hidden part. Opened blocks stay open after a refresh, which returns to the same place. Print shows everything, and PDF and EPUB are not affected.
 
 ## Building Multiple Formats
 

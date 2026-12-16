@@ -607,12 +607,30 @@ function visibleRange(view, text, near, includeMarks, span = null) {
   if (!wanted) return null;
   let keep = "";
   const places = [];
+  const source = view.state.doc.toString();
   let visible = "";
   const marks = blockMarkRanges(view.state);
   const inMark = position => marks.some(([from, to]) => position >= from && position < to);
   const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
+  let cell = null;
+  let at = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.closest(".md-syntax")) continue;
+    if (node.parentElement?.closest(".md-syntax, .md-block-label")) continue;
+    // A drawn code block or table says where each line or cell starts in the
+    // Markdown. From there its letters follow in order, between any marks.
+    const row = node.parentElement?.closest(".md-block [data-offset]");
+    if (row) {
+      if (row !== cell) at = view.posAtDOM(row.closest(".md-block")) + Number(row.dataset.offset);
+      cell = row;
+      for (const letter of node.data) {
+        if (/\s/.test(letter)) continue;
+        const found = source.indexOf(letter, at);
+        for (let index = 0; index < letter.length; index++) places.push([row, (found < 0 ? at : found) + index]);
+        if (found >= 0) at = found + letter.length;
+        visible += letter;
+      }
+      continue;
+    }
     // A widget's text all stands at the position it replaces.
     const widget = !!node.parentElement?.closest('[contenteditable="false"]');
     const base = view.posAtDOM(node, 0);
@@ -633,8 +651,11 @@ function visibleRange(view, text, near, includeMarks, span = null) {
   if (best < 0) return null;
   const [first, start] = places[best];
   const [last, end] = places[best + wanted.length - 1];
-  let from = view.posAtDOM(first, start);
-  let to = view.posAtDOM(last, end + 1);
+  const drawn = node => node.nodeType === Node.ELEMENT_NODE;
+  // Text typed over two cells would take the border between them along.
+  if (first !== last && [first, last].some(node => drawn(node) && node.matches("th, td"))) return null;
+  let from = drawn(first) ? start : view.posAtDOM(first, start);
+  let to = drawn(last) ? end + 1 : view.posAtDOM(last, end + 1);
   if (span) {
     const leading = span.leading ?? 0;
     const trailing = span.trailing ?? 0;
