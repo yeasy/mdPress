@@ -234,8 +234,10 @@
     if (event.type === 'error') {
       clearTimeout(s.waitTimer);
       const message = s.waiting ? t('Source saved. Preview build failed. ', '源文件已保存，预览构建失败。') : t('Preview build failed. ', '预览构建失败。');
+      // Only a passage that needs the rebuilt page to hand over is stuck. Any
+      // other goes on from its source, with the text typed for the next one.
+      if (s.block && s.waiting) recoverPassages();
       s.waiting = false;
-      if (s.block) recoverPassages();
       if (s.saved && s.wholeChapter) s.wholeChapter.hidden = false;
       status(s, message + (event.message || ''), true);
       syncControls(s);

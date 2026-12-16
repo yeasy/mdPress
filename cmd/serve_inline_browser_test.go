@@ -426,6 +426,9 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 			// Both earlier paragraphs hand over as soon as they are saved,
 			// without waiting for the book to be rebuilt.
 			chromedp.Poll[chromedp.Void](`window.saves >= 2 && !document.querySelector('.mdpress-inline-edit:not([inert])')`, chromedp.WithPollingTimeout(6*time.Second)),
+			// A failed build, such as one that met the file being replaced on
+			// Windows, leaves the text being typed alone: its source is saved.
+			chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new CustomEvent('editor-preview-reload', {detail:{type:'error', message:'busy'}}))`),
 			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 				_, err := cdp.Call(ctx, target, input.InsertText, input.InsertTextParams{Text: "中文"})
 				return err

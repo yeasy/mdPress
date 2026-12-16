@@ -27,14 +27,17 @@ func TestServeEditsFoldedCode(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "README.md"), "# Book\n\n"+code("first")+"Between.\n\n"+code("second"))
 	url := startBrowserPreview(t, root, true)
 
-	// clickOn clicks the middle of what the expression finds.
+	// clickOn clicks the middle of what the expression finds. Only a click on
+	// the text itself edits it, so the target is a word, not its line.
 	clickOn := func(expression string) {
 		t.Helper()
 		at, err := chromedp.Run(ctx, chromedp.Evaluate[[2]float64](fmt.Sprintf(`(() => {
 			const target = %s;
 			target.scrollIntoView({block: 'center', behavior: 'instant'});
-			const box = target.getBoundingClientRect();
-			return [box.left + Math.min(40, box.width / 2), box.top + Math.min(60, box.height / 2)];
+			const text = document.createRange();
+			text.selectNodeContents(target);
+			const box = text.getClientRects()[0];
+			return [box.left + box.width / 2, box.top + box.height / 2];
 		})()`, expression)))
 		if err != nil {
 			t.Fatalf("find %s: %v", expression, err)
@@ -62,7 +65,7 @@ func TestServeEditsFoldedCode(t *testing.T) {
 		t.Fatalf("the button must not start editing (editing=%v, err=%v)", editing, err)
 	}
 
-	clickOn(`document.querySelector('.mdpress-folded')`)
+	clickOn(`document.querySelector('.mdpress-folded .cl')`)
 	poll("folded code is edited in full", `(() => {
 		const editor = document.querySelector('.mdpress-inline-edit');
 		if (!editor || !editor.textContent.includes('second1')) return false;

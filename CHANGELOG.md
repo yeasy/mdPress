@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file. The format 
 
 - In the browser preview, typing Pinyin over selected text while another passage was still open composes from the first key. The first letter replaced the selection as plain text. The same holds while that passage is being saved, and for the next word typed right after the first one.
 - Text typed over a selection in the browser preview is no longer lost when the selected paragraphs cannot be found again after a rebuild. It is kept in the notice for unsaved text.
+- In the browser preview, a failed build no longer interrupts text being typed into the next paragraph while the one before it is being saved. The text was moved to the notice for unsaved text. On Windows this could happen at random, when a build met the file as it was being replaced.
 
 ---
 

@@ -2,6 +2,7 @@ package output
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -325,7 +326,7 @@ func TestSiteProgressShowsOnlyForSlowPages(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
 	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
-	for _, name := range []string{"intro", "a", "b"} {
+	for _, name := range []string{"intro", "a", "b", "c", "d", "e", "slow"} {
 		gen.AddChapter(SiteChapter{Title: name, Filename: name + ".html", Content: "<h1>" + name + "</h1>"})
 	}
 	if err := gen.Generate(dir); err != nil {
@@ -351,23 +352,42 @@ func TestSiteProgressShowsOnlyForSlowPages(t *testing.T) {
 			window.progressShown = false;
 			new MutationObserver(() => { if (bar.classList.contains('is-active')) window.progressShown = true; })
 				.observe(bar, {attributes:true});
-			document.querySelector('.nav-chapter[data-file="a.html"]').click();
 		})()`),
-		chromedp.Poll[chromedp.Void](`location.pathname === '/a.html' && document.querySelector('.content h1').textContent === 'a'`),
-		chromedp.Sleep(300*time.Millisecond),
-		evalInto(`!window.progressShown`, &fast),
+	); err != nil {
+		t.Fatal(err)
+	}
+	// A busy machine can take longer than the bar's delay over one page, but
+	// not over each of several.
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+				window.progressShown = false;
+				document.querySelector('.nav-chapter[data-file="%s.html"]').click();
+			})()`, name)),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.querySelector('.content h1').textContent === '%s'`, name)),
+			chromedp.Sleep(300*time.Millisecond),
+			evalInto(`!window.progressShown`, &fast),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if fast {
+			break
+		}
+	}
+	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`(() => {
+			window.progressShown = false;
 			const original = window.fetch;
 			window.fetch = (...args) => new Promise(resolve => setTimeout(() => resolve(original(...args)), 400));
-			document.querySelector('.nav-chapter[data-file="b.html"]').click();
+			document.querySelector('.nav-chapter[data-file="slow.html"]').click();
 		})()`),
-		chromedp.Poll[chromedp.Void](`location.pathname === '/b.html' && document.querySelector('.content h1').textContent === 'b'`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/slow.html' && document.querySelector('.content h1').textContent === 'slow'`),
 		evalInto(`window.progressShown`, &slow),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !fast {
-		t.Error("a page that loaded at once flashed the progress bar")
+		t.Error("every page flashed the progress bar, however soon it loaded")
 	}
 	if !slow {
 		t.Error("a page that kept the reader waiting showed no progress bar")
