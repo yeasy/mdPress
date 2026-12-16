@@ -204,13 +204,14 @@ struct ReaderLinkWorkflows {
     }
 
     /// A word typed over a selection with an input method is composed from its
-    /// first key, also when the second comes before the passage has opened.
+    /// first key, also when the second comes before the passage has opened,
+    /// or while the page still handles the first.
     private static func verifyComposingOverSelection(site: URL, book: URL, snapshot: FolderProjectSnapshot, root: URL) async throws {
         guard StandInInputMethod.install() else { return print("No input method hook on this macOS: composing not checked") }
         defer { StandInInputMethod.uninstall() }
-        for pause in [nil, 5, 40] as [Int?] {
+        for pause in [nil, 0, 5, 40] as [Int?] {
             let edits = ReaderInlineEditSession(root: book, snapshot: snapshot, autosaveEnabled: false,
-                                               storage: root.appendingPathComponent("composing-\(pause ?? 0)")) { _, _ in }
+                                               storage: root.appendingPathComponent("composing-\(pause ?? -1)")) { _, _ in }
             let actions = ReaderActions()
             let window = mount(LocalBookReader(directory: site, actions: actions, position: ReadingPosition(chapter: "chapter.html"),
                                                inlineEdits: edits))
@@ -233,7 +234,7 @@ struct ReaderLinkWorkflows {
             StandInInputMethod.typed = ""
             window.sendEvent(try key("n", 45, in: window))
             if let pause {
-                try await Task.sleep(for: .milliseconds(pause))
+                if pause > 0 { try await Task.sleep(for: .milliseconds(pause)) }
                 window.sendEvent(try key("i", 34, in: window))
             }
             let word = pause == nil ? "n" : "ni"
@@ -244,6 +245,29 @@ struct ReaderLinkWorkflows {
             try require(StandInInputMethod.typed == word && text == "Intervening \(word) 2.",
                         "Every key reaches the input method, in order: \(StandInInputMethod.typed), \(text ?? "no editor")")
         }
+        try await verifyKeysWithoutSelection(site: site)
+    }
+
+    /// Keys typed with nothing selected all reach the page, once and in order.
+    private static func verifyKeysWithoutSelection(site: URL) async throws {
+        let actions = ReaderActions()
+        let window = mount(LocalBookReader(directory: site, actions: actions, position: ReadingPosition(chapter: "chapter.html")))
+        defer { unmount(window) }
+        let view = try await loadedView(actions)
+        _ = try await javascript(view, """
+            window.__pressed = "";
+            addEventListener("keydown", event => { window.__pressed += event.key; }, true);
+            """)
+        window.makeFirstResponder(view)
+        for (letter, code) in [("n", 45), ("i", 34), ("h", 4), ("a", 0), ("o", 31)] as [(String, UInt16)] {
+            window.sendEvent(try key(letter, code, in: window))
+        }
+        try await wait("every key to reach the page") {
+            ((try? await javascript(view, "return window.__pressed;")) as? String ?? "").count >= 5
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let pressed = try await javascript(view, "return window.__pressed;") as? String
+        try require(pressed == "nihao", "Keys typed while reading arrive once and in order: \(pressed ?? "none")")
     }
 
     private static func key(_ letter: String, _ code: UInt16, in window: NSWindow) throws -> NSEvent {

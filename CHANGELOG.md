@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file. The format 
 - A new Markdown file in the Mac app opens in Live Preview before it is first saved. ⌘E or the toolbar button switches to the Markdown source and back, and the file keeps that mode once saved.
 - **New Markdown File** (⌘N) is now the first item in the Mac app's File menu. It was called "New Markdown Draft" and had no shortcut. It also works with every window closed, and the welcome page always offers it. **New Blank Manuscript** moves to ⇧⌘N.
 
+### Fixed
+
+- In the Mac app, typing a Pinyin word quickly over selected text no longer adds a stray letter, such as "ini" for "ni". A second key pressed while the page was still handling the first could arrive twice.
+
 ---
 
 ## [0.24.1] - 2026-12-16

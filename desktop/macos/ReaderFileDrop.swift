@@ -59,20 +59,33 @@ final class FileDropWebView: WKWebView {
     /// Since when keys wait for an inline editor to open, if one is opening.
     private var holdingSince: TimeInterval?
     private static let keyLifetime: TimeInterval = 2
+    /// Keys typed while the page still handles an earlier one, oldest first.
+    /// WebKit would queue them, and if the earlier key opened an inline editor
+    /// they reached it as plain letters, ahead of the same keys sent again.
+    private var waitingKeys: [NSEvent] = []
+    /// Counts the times the page was asked whether it is done with a key.
+    private var pageChecks = 0
+    private var isPageHandlingKey = false
     private var dropSequence: Int?
 
     override func keyDown(with event: NSEvent) {
-        if !hold(event) { super.keyDown(with: event) }
+        guard !hold(event) else { return }
+        super.keyDown(with: event)
+        if typedKeys.last === event { waitForPage() }
     }
 
     /// Cut and Paste over a selection reach the page as key equivalents.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, window?.firstResponder === self, hold(event) { return true }
-        return super.performKeyEquivalent(with: event)
+        guard event.type == .keyDown, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        if hold(event) { return true }
+        let handled = super.performKeyEquivalent(with: event)
+        if typedKeys.last === event { waitForPage() }
+        return handled
     }
 
     /// A press selects something else, so earlier keys were not typed over it.
     override func mouseDown(with event: NSEvent) {
+        sendWaitingKeys()
         typedKeys.removeAll()
         super.mouseDown(with: event)
     }
@@ -84,13 +97,52 @@ final class FileDropWebView: WKWebView {
         if let since = holdingSince, now - since >= Self.keyLifetime { holdingSince = nil }
         typedKeys.removeAll { now - $0.timestamp >= Self.keyLifetime }
         // One press arrives both as a key equivalent and as a key.
-        if typedKeys.last === event { return holdingSince != nil }
+        if typedKeys.last === event { return holdingSince != nil || waitingKeys.last === event }
         guard Self.replacesSelection(event) else {
-            if holdingSince == nil { typedKeys.removeAll() }
+            if holdingSince == nil {
+                sendWaitingKeys()
+                typedKeys.removeAll()
+            }
             return false
         }
         typedKeys.append(event)
-        return holdingSince != nil
+        if holdingSince != nil { return true }
+        if isPageHandlingKey { waitingKeys.append(event) }
+        return isPageHandlingKey
+    }
+
+    /// Keeps later keys until the page has handled the one just sent to it. By
+    /// then it has asked for an inline editor if the key was typed over a
+    /// selection. Text being edited takes its keys at once.
+    private func waitForPage() {
+        guard holdingSince == nil, inputContext == nil else { return }
+        isPageHandlingKey = true
+        pageChecks += 1
+        let check = pageChecks
+        // WebKit runs this after the key, in the order they were sent.
+        callAsyncJavaScript("return true", arguments: [:], in: nil, in: .defaultClient) { [weak self] _ in
+            guard let self, check == pageChecks else { return }
+            sendWaitingKeys()
+        }
+    }
+
+    /// Sends the keys that waited on to the page, which opened no editor.
+    private func sendWaitingKeys() {
+        isPageHandlingKey = false
+        let keys = waitingKeys
+        waitingKeys.removeAll()
+        guard !keys.isEmpty, window?.firstResponder === self else { return }
+        keys.forEach(send)
+        if typedKeys.last === keys.last { waitForPage() }
+    }
+
+    private func send(_ event: NSEvent) {
+        guard event.modifierFlags.contains(.command) else { return super.keyDown(with: event) }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "x": NSApp.sendAction(#selector(NSText.cut(_:)), to: self, from: nil)
+        case "v": NSApp.sendAction(#selector(NSText.paste(_:)), to: self, from: nil)
+        default: break
+        }
     }
 
     private static func replacesSelection(_ event: NSEvent) -> Bool {
@@ -104,6 +156,9 @@ final class FileDropWebView: WKWebView {
     /// Keeps the keys typed from here on for the inline editor about to open.
     func holdKeys() {
         holdingSince = ProcessInfo.processInfo.systemUptime
+        // They are among the typed keys, which the editor gets.
+        isPageHandlingKey = false
+        waitingKeys.removeAll()
     }
 
     /// Forgets the keys held for an editor that did not open.
@@ -127,14 +182,7 @@ final class FileDropWebView: WKWebView {
         let keys = typedKeys.filter { now - $0.timestamp < Self.keyLifetime }
         typedKeys.removeAll()
         guard window?.firstResponder === self else { return }
-        for event in keys {
-            guard event.modifierFlags.contains(.command) else { super.keyDown(with: event); continue }
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "x": NSApp.sendAction(#selector(NSText.cut(_:)), to: self, from: nil)
-            case "v": NSApp.sendAction(#selector(NSText.paste(_:)), to: self, from: nil)
-            default: break
-            }
-        }
+        keys.forEach(send)
     }
 
     /// Whether a key sent now goes through the input method. Asking for the
