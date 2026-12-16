@@ -50,14 +50,42 @@ func writeLongTOCStandalone(t *testing.T) string {
 func TestStandaloneSidebarScrollSurvivesReload(t *testing.T) {
 	ctx := newOfflineStandaloneBrowser(t)
 	path := writeLongTOCStandalone(t)
-	var restored float64
+	// What the page finds stored, before its own script runs.
+	const found = `window.storedAtStart = String(localStorage.getItem('mdpress-sidebar-scroll-current'));`
 	if err := chromedp.Do(ctx,
+		func(c context.Context, target *chromedp.Target) (chromedp.Void, error) {
+			_, err := cdp.Call(c, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: found})
+			return chromedp.Void{}, err
+		},
 		chromedp.EmulateViewport(1280, 600),
 		chromedp.Navigate("file://"+path),
-		chromedp.WaitReady(chromedp.CSS("#left-sidebar")),
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('left-sidebar').scrollTop = 300`),
-		chromedp.Poll[chromedp.Void](`localStorage.getItem('mdpress-sidebar-scroll-current') === '300'`),
-		chromedp.Reload(),
+	); err != nil {
+		t.Fatal(err)
+	}
+	// On a busy runner, Chrome 158 gives a few reloads in a hundred an empty
+	// localStorage that never receives the stored values. The page has nothing
+	// to restore then, so reload again. Any other value is the page's doing.
+	var stored string
+	for attempt := 0; attempt < 5; attempt++ {
+		if err := chromedp.Do(ctx,
+			chromedp.WaitReady(chromedp.CSS("#left-sidebar")),
+			chromedp.Evaluate[chromedp.Void](`document.getElementById('left-sidebar').scrollTop = 300`),
+			chromedp.Poll[chromedp.Void](`localStorage.getItem('mdpress-sidebar-scroll-current') === '300'`),
+			chromedp.Reload(),
+			evalInto(`window.storedAtStart`, &stored),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if stored != "null" {
+			break
+		}
+		t.Log("Chrome reloaded the page without its localStorage; reloading again")
+	}
+	if stored != "300" {
+		t.Fatalf("sidebar position stored across the reload = %q, want 300", stored)
+	}
+	var restored float64
+	if err := chromedp.Do(ctx,
 		chromedp.WaitReady(chromedp.CSS("#left-sidebar")),
 		// Another layout pass can change the visible chapter without moving
 		// the reading pane. Keep the restored position through both passes.
@@ -117,6 +145,49 @@ func TestStandaloneSidebarScrollBeforeLayoutIsKept(t *testing.T) {
 	}
 	if active != 1 {
 		t.Errorf("active links = %v, want the scroll spy to have marked one", active)
+	}
+}
+
+// The scroll spy's first pass can also run between the reader's scroll and the
+// event that reports it. It took the scroll for none and brought the active
+// link back into view.
+func TestStandaloneSidebarScrollBeforeItsEventIsKept(t *testing.T) {
+	ctx := newOfflineStandaloneBrowser(t)
+	path := writeLongTOCStandalone(t)
+	// Scroll right before the first pass, in the same task.
+	between := `(() => {
+		const Observer = window.IntersectionObserver;
+		window.IntersectionObserver = function(callback, options) {
+			return new Observer((entries, observer) => {
+				if (!window.scrolledBeforePass) {
+					window.scrolledBeforePass = true;
+					document.getElementById('left-sidebar').scrollTop = 300;
+				}
+				callback(entries, observer);
+			}, options);
+		};
+	})();`
+	var position float64
+	if err := chromedp.Do(ctx,
+		func(c context.Context, target *chromedp.Target) (chromedp.Void, error) {
+			_, err := cdp.Call(c, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: between})
+			return chromedp.Void{}, err
+		},
+		chromedp.EmulateViewport(1280, 600),
+		chromedp.Navigate("file://"+path),
+		chromedp.Poll[chromedp.Void](`window.scrolledBeforePass && document.querySelector('#sidebar-nav .toc-link.active') !== null`,
+			chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(800*time.Millisecond),
+		evalInto(`document.getElementById('left-sidebar').scrollTop`, &position),
+		// Once the reader moves, the active chapter should follow again.
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ch60').scrollIntoView()`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('left-sidebar').scrollTop > 1000`),
+		chromedp.EmulateViewport(0, 0),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if position < 295 || position > 305 {
+		t.Errorf("sidebar scrollTop = %v, want the reader's 300 kept", position)
 	}
 }
 

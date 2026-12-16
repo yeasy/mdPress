@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- A single-page HTML book keeps the place when its contents list is scrolled just as the page finishes loading. Marking the current chapter could scroll the list back to the top.
+
 ---
 
 ## [0.25.0] - 2026-12-16

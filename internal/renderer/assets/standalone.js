@@ -328,6 +328,9 @@
         group = parent ? parent.closest('.toc-group') : null;
       }
 
+      // Nothing moves the sidebar before this first runs but the reader, whose
+      // scroll may not have been reported yet.
+      if (readingTopAtSidebarScroll === null && leftSidebar.scrollTop > 0) keepSidebarPosition();
       if (mainContent.scrollTop !== readingTopAtSidebarScroll) {
         activeLink.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
