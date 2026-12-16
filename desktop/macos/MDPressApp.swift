@@ -2,6 +2,9 @@ import AppKit
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+#if MDPRESS_WORKFLOW_TESTS
+import WebKit
+#endif
 
 extension BookFormat {
     var displayName: String {
@@ -662,8 +665,12 @@ private final class Workspace: ObservableObject {
         return readingChapter
     }
     var canShowProjectBook: Bool { hasBookView && projectView != .reading && canSwitchProjectViews }
-    var showsMarkdownSource: Bool { projectView == .files && folder?.showsMarkdownSource == true }
+    var showsMarkdownSource: Bool {
+        if let untitledMarkdown { return untitledMarkdown.showsSource }
+        return projectView == .files && folder?.showsMarkdownSource == true
+    }
     var canToggleMarkdownMode: Bool {
+        if untitledMarkdown != nil { return canChooseBook }
         guard canSwitchProjectViews, let folder else { return false }
         if canUseReader { return true }
         guard projectView == .files, folder.selected?.kind == .markdown, !folder.isComposingMarkdown else { return false }
@@ -694,7 +701,7 @@ private final class Workspace: ObservableObject {
 
     func findInMarkdown(_ action: NSTextFinder.Action) {
         guard canFindInMarkdown else { return }
-        if let untitledMarkdown { untitledMarkdown.editor.find(action) }
+        if let untitledMarkdown { untitledMarkdown.find(action) }
         else { folder?.findInMarkdown(action) }
     }
 
@@ -753,8 +760,9 @@ private final class Workspace: ObservableObject {
     }
 
     func closeTab() { window?.performClose(nil) }
-    /// Shows a saved draft in an open project that contains it; set by the app delegate.
-    var showSavedDraft: ((URL) -> Bool)?
+    /// Shows a saved draft in an open project that contains it, as source or
+    /// in Live Preview; set by the app delegate.
+    var showSavedDraft: ((URL, _ sourceMode: Bool) -> Bool)?
 
     /// Where a draft opened from this tab is saved by default: the folder of
     /// the open file, or the project's top level.
@@ -766,7 +774,7 @@ private final class Workspace: ObservableObject {
     }
 
     /// Opens the file a draft was just saved to when this project contains it.
-    func showSavedFile(_ url: URL) -> Bool {
+    func showSavedFile(_ url: URL, sourceMode: Bool) -> Bool {
         guard !isUsingSample, canSwitchProjectViews, let folder else { return false }
         let root = folder.root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -780,10 +788,27 @@ private final class Workspace: ObservableObject {
                     folder.issue = words("The file was saved. Reopen the folder to find it.", "文件已保存。请重新打开文件夹查找。")
                     return
                 }
-                openWorkspaceFile(item, editing: true, sourceMode: true)
+                openWorkspaceFile(item, editing: true, sourceMode: sourceMode)
             }
         }
         return true
+    }
+
+    func fallBackToUntitledSource() {
+        guard let untitledMarkdown else { return }
+        objectWillChange.send()
+        untitledMarkdown.fallBackToSource()
+    }
+
+    /// Takes in the draft's latest text, or says why it could not.
+    private func synchronizeUntitledMarkdown(_ draft: UntitledMarkdown, in window: NSWindow) async -> Bool {
+        if await draft.synchronize() { return untitledMarkdown === draft }
+        guard untitledMarkdown === draft, !draft.isComposing, window.attachedSheet == nil else { return false }
+        let alert = NSAlert()
+        alert.messageText = words("The editor couldn’t finish syncing.", "编辑器未能完成同步。")
+        alert.informativeText = words("Your text is still here. Try again.", "内容仍保留在编辑器中，请重试。")
+        await alert.beginSheetModal(for: window)
+        return false
     }
 
     func updateUntitledMarkdown(_ text: String) {
@@ -801,19 +826,19 @@ private final class Workspace: ObservableObject {
         guard let draft = untitledMarkdown, let window, !isSavingUntitledMarkdown,
               !draft.isComposing, window.attachedSheet == nil else { return false }
         isSavingUntitledMarkdown = true
-        let destination = await draft.save(in: window)
+        let destination = await synchronizeUntitledMarkdown(draft, in: window) ? await draft.save(in: window) : nil
         isSavingUntitledMarkdown = false
         guard let destination else { return false }
         window.isDocumentEdited = false
         onSourceSaved?(destination, ReaderSourceMonitor.Revision.read(at: destination))
-        if showSavedDraft?(destination) == true {
+        if showSavedDraft?(destination, draft.showsSource) == true {
             untitledMarkdown = nil
             if !closing { window.close() }
             return true
         }
         if !closing {
             openManuscript(destination.deletingLastPathComponent(), selecting: destination.lastPathComponent,
-                           editing: true, sourceMode: true)
+                           editing: true, sourceMode: draft.showsSource)
         }
         return true
     }
@@ -2513,6 +2538,7 @@ private final class Workspace: ObservableObject {
         guard !isApplyingProjectChanges else { return false }
         if let draft = untitledMarkdown {
             guard !isSavingUntitledMarkdown, !draft.isComposing else { return false }
+            if let window, !(await synchronizeUntitledMarkdown(draft, in: window)) { return false }
             if !draft.contents.isDirty { return true }
             guard let window, window.attachedSheet == nil else { return false }
             window.tabGroup?.selectedWindow = window
@@ -2686,6 +2712,12 @@ private final class Workspace: ObservableObject {
     }
 
     func toggleMarkdownMode() {
+        if let untitledMarkdown {
+            guard canToggleMarkdownMode, !untitledMarkdown.isComposing else { return }
+            objectWillChange.send()
+            untitledMarkdown.toggleSource()
+            return
+        }
         guard canToggleMarkdownMode, let folder else { return }
         if showsMarkdownSource {
             folder.showMarkdownPreview()
@@ -2952,7 +2984,8 @@ private final class Workspace: ObservableObject {
         Task { [self] in
             guard await saveCurrentPosition(), self.folder === folder else { return }
             folder.createUntitledMarkdown { [weak self] item in
-                self?.openWorkspaceFile(item, editing: true, sourceMode: true)
+                // The empty match puts the caret in the new file.
+                self?.openWorkspaceFile(item, hit: ReaderEditTarget.caret(at: 0), editing: true, sourceMode: false)
             }
         }
     }
@@ -3987,9 +4020,9 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             guard let self, let workspace else { return }
             openKnowledgeTab(for: workspace)
         }
-        workspace.showSavedDraft = { [weak self, weak workspace] url in
+        workspace.showSavedDraft = { [weak self, weak workspace] url, sourceMode in
             guard let self, let workspace else { return false }
-            return showSavedDraft(url, from: workspace)
+            return showSavedDraft(url, sourceMode: sourceMode, from: workspace)
         }
         workspace.onSourceSaved = { [weak self, weak workspace] source, revision in
             guard let self, let workspace else { return }
@@ -4094,7 +4127,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     /// Shows a just-saved draft in an open project holding it, preferring the
     /// tab the draft came from.
-    private func showSavedDraft(_ url: URL, from draft: Workspace) -> Bool {
+    private func showSavedDraft(_ url: URL, sourceMode: Bool, from draft: Workspace) -> Bool {
         let parent = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
         let candidates = scenes.values.compactMap { scene -> (NSWindow, Workspace, Workspace)? in
             guard let window = scene.window, let owner = scene.workspace, owner !== draft else { return nil }
@@ -4106,7 +4139,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             return left && !right
         }
         for (window, owner, active) in preferred {
-            for workspace in [active, owner, owner.split.right].compactMap({ $0 }) where workspace.showSavedFile(url) {
+            for workspace in [active, owner, owner.split.right].compactMap({ $0 }) 
+                where workspace.showSavedFile(url, sourceMode: sourceMode) {
                 activate(window)
                 if owner.split.right === workspace { owner.split.rightIsActive = true }
                 return true
@@ -4525,6 +4559,13 @@ private struct ReaderWindowLayout<Document: View>: View {
             buttons.append(.init(id: .find, title: words("Find", "查找"), symbol: "magnifyingglass",
                                  help: words("Find (⌘F)", "查找（⌘F）"), action: workspace.findFromToolbar))
         }
+        if workspace.untitledMarkdown != nil {
+            let source = workspace.showsMarkdownSource
+            let title = source ? words("Open Live Preview", "打开实时预览") : words("Show Markdown Source", "显示 Markdown 源码")
+            buttons.append(.init(id: .markdownMode, title: title,
+                                 symbol: source ? "doc.richtext" : "chevron.left.forwardslash.chevron.right",
+                                 help: title + words(" (⌘E)", "（⌘E）"), action: workspace.toggleMarkdownMode))
+        }
         if workspace.canUseReader {
             buttons.append(.init(id: .relations, title: words("Section Relations", "本节关系"),
                                  symbol: "point.3.connected.trianglepath.dotted",
@@ -4870,10 +4911,19 @@ private struct WorkspaceView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if let draft = workspace.untitledMarkdown {
-            MarkdownSourceEditor(text: draft.contents.text, search: nil, caret: nil, initialScroll: nil,
-                                 revision: 0, restoresFocus: true, actions: draft.editor, outline: nil,
-                                 onChange: workspace.updateUntitledMarkdown,
-                                 onCompositionChange: { draft.isComposing = $0 }, onCaret: nil, polish: nil)
+            if draft.usesNativeEditor {
+                MarkdownSourceEditor(text: draft.contents.text, search: nil, caret: draft.caret, initialScroll: nil,
+                                     revision: 0, restoresFocus: true, actions: draft.editor, outline: nil,
+                                     onChange: workspace.updateUntitledMarkdown,
+                                     onCompositionChange: { draft.isComposing = $0 }, onCaret: { draft.caret = $0 }, polish: nil)
+            } else {
+                LiveMarkdownEditor(text: draft.contents.text, sourceMode: draft.showsSource, search: nil,
+                                   initialCaret: draft.caret, actions: draft.liveActions,
+                                   onChange: workspace.updateUntitledMarkdown, onSave: workspace.saveCurrentMarkdown,
+                                   onLink: UntitledMarkdown.openLink, onCaret: { draft.caret = $0 },
+                                   onCompositionChange: { draft.isComposing = $0 },
+                                   onLoadError: workspace.fallBackToUntitledSource)
+            }
         } else if let document = workspace.standalone {
             let revision = workspace.standaloneRevision
             StandaloneReaderView(document: document, actions: workspace.standaloneActions) {
@@ -6369,8 +6419,95 @@ func verifyUntitledMarkdownWorkflow() async {
     placed.openDraftInTab?()
     precondition(nextRequest?.opensDraft == true && nextRequest?.draftDirectory == folder,
                  "A draft opened from a draft must keep its folder")
-    precondition(placed.showSavedDraft?(folder.appendingPathComponent("Untitled.md")) == false,
+    precondition(placed.showSavedDraft?(folder.appendingPathComponent("Untitled.md"), false) == false,
                  "A saved draft outside any open project stays in its own tab")
     precondition(!application.isActive)
+}
+
+/// Types in a draft's live editor, with the editor page beside the test as
+/// the app has it in its bundle.
+@MainActor
+func verifyUntitledLivePreviewWorkflow() async throws {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("live-preview", isDirectory: true)
+    guard let page = Bundle.main.resourceURL?.appendingPathComponent("LivePreview", isDirectory: true) else {
+        preconditionFailure("The test needs a resource folder")
+    }
+    try? FileManager.default.removeItem(at: page)
+    try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: page) }
+    for name in ["index.html", "editor.css", "editor.bundle.js"] {
+        try FileManager.default.copyItem(at: sources.appendingPathComponent(name), to: page.appendingPathComponent(name))
+    }
+
+    let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 720, height: 500),
+                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    defer { window.close() }
+    let lifecycle = ApplicationDelegate()
+    let updates = DesktopUpdates(bundle: .main)
+    let workspace = Workspace()
+    lifecycle.register(window, workspace: workspace, launch: ReaderWindowLaunch(parentWindowNumber: nil, opensDraft: true),
+                       updates: updates) { _ in }
+    guard let draft = workspace.untitledMarkdown else { preconditionFailure("The tab must hold a draft") }
+    window.contentView = NSHostingView(rootView: ReaderWorkspaceWindow(
+        owner: workspace, split: workspace.split, updates: updates, lifecycle: lifecycle,
+        shortcutHints: ReaderShortcutHints(), windowIdentity: nil
+    ))
+    window.orderBack(nil)
+    func wait(_ what: String, until done: () async -> Bool) async {
+        for _ in 0..<400 {
+            if await done() { return }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        preconditionFailure(what)
+    }
+    func webView(in view: NSView?) -> WKWebView? {
+        guard let view else { return nil }
+        return view as? WKWebView ?? view.subviews.lazy.compactMap { webView(in: $0) }.first
+    }
+    await wait("A new file opens in Live Preview with the caret in it") {
+        draft.liveActions.isReady && draft.liveActions.hasKeyboardFocus
+    }
+    precondition(!draft.usesNativeEditor && !workspace.showsMarkdownSource && workspace.canToggleMarkdownMode)
+    guard let editor = webView(in: window.contentView) else { preconditionFailure("Live Preview has no page") }
+    func rendersMarkers() async -> Bool {
+        let text = try? await editor.evaluateJavaScript("document.querySelector('.cm-content').innerText") as? String
+        return text?.contains("# Title") == true
+    }
+
+    _ = try await editor.callAsyncJavaScript(
+        "return document.execCommand('insertText', false, text)", arguments: ["text": "# Title\n\nBody"],
+        in: nil, contentWorld: .page)
+    await wait("Typing in Live Preview must reach the draft") { draft.contents.text == "# Title\n\nBody" }
+    precondition(window.isDocumentEdited)
+    await wait("Live Preview hides the heading marker away from the caret") { !(await rendersMarkers()) }
+    workspace.toggleMarkdownMode()
+    precondition(workspace.showsMarkdownSource && !draft.usesNativeEditor)
+    await wait("The source shows the heading marker") { await rendersMarkers() }
+    workspace.toggleMarkdownMode()
+    await wait("Switching back renders the heading again") { !(await rendersMarkers()) }
+    precondition(draft.contents.text == "# Title\n\nBody", "Switching modes must not change the text")
+
+    // Text typed just before closing is part of what the close asks about.
+    let close = Task { await workspace.confirmWindowClose() }
+    await wait("Closing a draft with text must ask what to do") { window.attachedSheet != nil }
+    if let alert = window.attachedSheet { window.endSheet(alert, returnCode: .alertSecondButtonReturn) }
+    let didClose = await close.value
+    precondition(!didClose)
+
+    // A page that fails leaves the text in the plain source editor.
+    workspace.fallBackToUntitledSource()
+    await wait("The plain editor takes over with the text") {
+        (window.firstResponder as? NSTextView)?.string == "# Title\n\nBody"
+    }
+    workspace.updateUntitledMarkdown("# Title\r\n\r\nBody")
+    workspace.toggleMarkdownMode()
+    precondition(draft.contents.text == "# Title\n\nBody", "Live Preview needs lines that end in \\n")
+    await wait("⌘E tries Live Preview again") { draft.liveActions.isReady && !draft.usesNativeEditor }
+    precondition(!NSApplication.shared.isActive)
 }
 #endif

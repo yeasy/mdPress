@@ -18,6 +18,7 @@ final class LiveMarkdownEditorActions: ObservableObject {
     func find(_ action: NSTextFinder.Action) { editor?.find(action) }
     func jump(to heading: MarkdownOutline.Heading) { editor?.jump(to: heading) }
     var hasAttachedEditor: Bool { editor != nil }
+    var isReady: Bool { editor?.isReady == true }
     var hasKeyboardFocus: Bool { editor?.hasKeyboardFocus == true }
 
     @discardableResult
@@ -138,6 +139,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         }
 
         private var isCurrent: Bool { actions?.editor === self && view != nil && !failed }
+        var isReady: Bool { ready && isCurrent }
         var hasKeyboardFocus: Bool {
             guard let view, let responder = view.window?.firstResponder as? NSView else { return false }
             return responder.isDescendant(of: view)

@@ -6,12 +6,50 @@ final class UntitledMarkdown {
     static var title: String { words("Untitled", "无标题") }
 
     let editor = MarkdownEditorActions()
+    let liveActions = LiveMarkdownEditorActions()
+    private(set) var showsSource = false
+    /// The plain source editor stands in when Live Preview cannot load.
+    private(set) var usesNativeEditor = false
+    var caret = 0
     var contents = MarkdownDraft()
     var isComposing = false
     /// The folder the save panel starts in: the one the draft was opened from.
     let directory: URL?
 
     init(directory: URL? = nil) { self.directory = directory }
+
+    func find(_ action: NSTextFinder.Action) {
+        if usesNativeEditor { editor.find(action) } else { liveActions.find(action) }
+    }
+
+    /// Reads the text still in the live editor into `contents`.
+    func synchronize() async -> Bool {
+        guard !usesNativeEditor, liveActions.isReady else { return true }
+        if await liveActions.synchronize() { return true }
+        // Every edit was reported as it was made, so a failed page loses none.
+        return usesNativeEditor
+    }
+
+    func toggleSource() {
+        showsSource.toggle()
+        guard usesNativeEditor, !showsSource else { return }
+        // The live editor counts positions in text whose lines end in \n.
+        contents.text = contents.text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        caret = min(caret, contents.text.utf16.count)
+        usesNativeEditor = false
+    }
+
+    func fallBackToSource() {
+        usesNativeEditor = true
+        showsSource = true
+        isComposing = false
+    }
+
+    static func openLink(_ target: String) {
+        guard let url = URL(string: target.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["https", "http", "mailto"].contains(url.scheme?.lowercased()) else { return }
+        NSWorkspace.shared.open(url)
+    }
 
     func save(in window: NSWindow) async -> URL? {
         let panel = NSSavePanel()

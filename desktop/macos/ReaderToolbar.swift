@@ -97,6 +97,7 @@ struct ReaderToolbar: NSViewRepresentable {
 extension NSToolbarItem.Identifier {
     static let sidebar = Self("mdPress.reader.sidebar")
     static let find = Self("mdPress.reader.find")
+    static let markdownMode = Self("mdPress.reader.markdownMode")
     static let back = Self("mdPress.reader.back")
     static let assistant = Self("mdPress.reader.assistant")
     static let relations = Self("mdPress.reader.relations")

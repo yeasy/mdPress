@@ -34,6 +34,7 @@ struct AuthorWorkflows {
     @MainActor
     static func main() async throws {
         await verifyUntitledMarkdownWorkflow()
+        try await verifyUntitledLivePreviewWorkflow()
         let files = FileManager.default
         let root = try DesktopExport.scratchFolder()
         defer { try? files.removeItem(at: root) }
