@@ -156,12 +156,13 @@ func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool, re
 // A chapter nested under another in the outline is a section of it.
 //
 // Headings the author numbered are left as written and the count goes on
-// from them. In auto mode a book whose sections are mostly numbered by hand
-// takes no section numbers at all: its unnumbered headings ("Summary",
-// "Further reading") are unnumbered on purpose. Neither does a collection
-// whose chapter numbers start again in a later part, such as a blog with its
-// articles numbered by year: each article stands alone, and "1.1" would name
-// a section in several of them.
+// from them. Auto mode looks at each level of a book numbered by hand on its
+// own. Where its author numbers the sections, the bare ones among them ("Summary", "Further reading") are
+// bare on purpose, and so is all that stands below those. The subsections of
+// "3.4" still become "3.4.1" if the author numbered none. A collection whose
+// chapter numbers start again in a later part, such as a blog with its
+// articles numbered by year, takes no section numbers: each article stands
+// alone, and "1.1" would name a section in several of them.
 func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []headingNumber {
 	numbers := make([]headingNumber, len(headings))
 	ordinal, bare, restarts := chapterOrdinals(headings)
@@ -187,21 +188,25 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 
 	type open struct {
 		level int
+		index int
 		// counted is false below a heading that stands outside the count.
 		counted bool
 	}
 	var (
-		stack    []open
-		counts   = map[int]int{} // by depth, the chapter being 1
-		chapter  int
-		intro    bool
-		byHand   int
-		byNumber int
+		stack   []open
+		counts  = map[int]int{} // by depth, the chapter being 1
+		chapter int
+		intro   bool
+		// Sections at each depth the author numbered, and all of them.
+		byHand, total = map[int]int{}, map[int]int{}
+		// Where a generated number stands: its depth and the heading above it.
+		depths  = make([]int, len(headings))
+		parents = make([]int, len(headings))
 	)
 	for i, heading := range headings {
 		if heading.Chapter {
 			chapter = ordinal[i]
-			stack = append(stack[:0], open{level: heading.Level, counted: true})
+			stack = append(stack[:0], open{level: heading.Level, index: i, counted: true})
 			clear(counts)
 			intro = introduces[i]
 			if chapter > 0 {
@@ -222,7 +227,7 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 			stack = stack[:len(stack)-1]
 		}
 		parent := stack[len(stack)-1]
-		stack = append(stack, open{level: heading.Level})
+		stack = append(stack, open{level: heading.Level, index: i})
 		depth := len(stack)
 		if !heading.Subheading {
 			intro = introduces[i]
@@ -235,8 +240,9 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 				delete(counts, deeper)
 			}
 		}
+		total[depth]++
 		if parts, written := writtenSectionNumber(heading.Text); written {
-			byHand++
+			byHand[depth]++
 			// "3.2" two levels down in chapter 3, or "第二节": the count
 			// goes on from it. Any other number is left alone, with nothing
 			// counted below it.
@@ -252,20 +258,35 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 			numbers[i].Ref = sectionLabel(chapter, counts, depth)
 			continue
 		}
-		byNumber++
+		depths[i], parents[i] = depth, parent.index
 		counts[depth]++
 		stack[len(stack)-1].counted = true
 		numbers[i].Label = sectionLabel(chapter, counts, depth)
 		numbers[i].Ref = numbers[i].Label
 	}
 
-	sections := opts.Sections == config.SectionNumbersOn ||
-		opts.Sections == config.SectionNumbersAuto && opts.Outline && !restarts && byHand*5 < byHand+byNumber
-	if !sections {
-		for i := range numbers {
-			if numbers[i].Label != "" {
-				numbers[i].Label, numbers[i].Ref = "", ""
-			}
+	// The deepest level the author numbers: nothing is added at it or above.
+	// Numbers on the sections over "1.1 Setup" could repeat that "1.1". A few
+	// written numbers in a book that has hardly any do not count.
+	authored, written, sections := 0, 0, 0
+	for depth, all := range total {
+		written += byHand[depth]
+		sections += all
+		if byHand[depth]*5 >= all {
+			authored = max(authored, depth)
+		}
+	}
+	if written*5 < sections {
+		authored = 0
+	}
+	auto := opts.Sections == config.SectionNumbersAuto && opts.Outline && !restarts
+	for i := range numbers {
+		if numbers[i].Label == "" || opts.Sections == config.SectionNumbersOn {
+			continue
+		}
+		// A parent that shows no number leaves its sections without one.
+		if parent := parents[i]; !auto || depths[i] <= authored || numbers[parent].Ref == "" {
+			numbers[i].Label, numbers[i].Ref = "", ""
 		}
 	}
 	return numbers

@@ -122,7 +122,7 @@ Token 不会被嵌入 clone URL。mdPress 始终 clone 普通的 `https://github
 | --- | --- | --- |
 | `output.toc_max_depth` | `2` | PDF 目录的最大层级（1–6）。`1` 列出顶层章节，更深的层级还可包含子章节和正文标题。 |
 | `output.toc_chapter_numbers` | `true` | 自动为顶层章节加「第一章」等章号，保留作者已有的章号。有章节大纲的书在标题、侧栏和各格式目录中都会显示；普通文件夹只在 PDF 目录中显示。 |
-| `output.section_numbers` | `auto` | 小节编号（`1.1`、`1.1.1`）。`auto` 只为有章节大纲、且小节没有手写编号的书编号；`on` 总是编号并接着手写的编号往下排；`off` 不编号。编号只在输出中显示，不写入 Markdown。 |
+| `output.section_numbers` | `auto` | 小节编号（`1.1`、`1.1.1`）。`auto` 只为有章节大纲的书编号，并跳过作者已手写编号的层级；`on` 总是编号并接着手写的编号往下排；`off` 不编号。编号只在输出中显示，不写入 Markdown。 |
 | `output.section_number_depth` | `3` | 编号的最深层级（2–6），章算第 1 级。`3` 编到 `1.1.1`。 |
 | `output.pdf_timeout` | `120` | 等待 Chromium 完成 PDF 页面渲染的最大秒数。对于很大的书籍可以增加此值。 |
 

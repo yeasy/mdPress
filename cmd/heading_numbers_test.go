@@ -86,7 +86,7 @@ func TestNumberBookHeadingsNumbersAnUnnumberedBook(t *testing.T) {
 	}
 }
 
-// A book whose author numbered it is left exactly as written in auto mode:
+// A book whose author numbered every level is left exactly as written in auto mode:
 // its unnumbered headings ("Summary") are unnumbered on purpose. References
 // print the numbers the author wrote.
 func TestNumberBookHeadingsLeavesAHandNumberedBookAlone(t *testing.T) {
@@ -116,6 +116,58 @@ func TestNumberBookHeadingsLeavesAHandNumberedBookAlone(t *testing.T) {
 	opts := bookOptions()
 	opts.Sections = config.SectionNumbersOn
 	checkLabels(t, headings, opts, []string{"", "", "", "", "", "", "1.1.3", "", "", "", "", ""})
+}
+
+// An author who numbers the sections and leaves the level below bare gets
+// numbers there, following the written ones. Sections left bare among the
+// numbered ones stay bare, with everything under them.
+func TestNumberBookHeadingsGoesOnBelowTheAuthorsNumbers(t *testing.T) {
+	headings := []toc.HeadingInfo{
+		{Level: 1, Text: "第三章：意图", Chapter: true},
+		{Level: 2, Text: "3.1 需求"},
+		{Level: 2, Text: "3.4 需求变更"},
+		{Level: 3, Text: "常见变更事故", Subheading: true},
+		{Level: 3, Text: "合理的流程", Subheading: true},
+		{Level: 2, Text: "延伸阅读"},
+		{Level: 3, Text: "书籍", Subheading: true},
+		{Level: 2, Text: "本章小结"},
+		{Level: 1, Text: "第四章：架构", Chapter: true},
+		{Level: 2, Text: "4.1 边界"},
+		{Level: 3, Text: "划分", Subheading: true},
+	}
+	numbers := checkLabels(t, headings, bookOptions(), []string{"", "", "", "3.4.1", "3.4.2", "", "", "", "", "", "4.1.1"})
+	if numbers[3].Ref != "3.4.1" || numbers[5].Ref != "" || numbers[6].Ref != "" {
+		t.Errorf("cross-reference numbers = %q, %q, %q; want 3.4.1 and none", numbers[3].Ref, numbers[5].Ref, numbers[6].Ref)
+	}
+	off := bookOptions()
+	off.Sections = config.SectionNumbersOff
+	checkLabels(t, headings, off, make([]string, len(headings)))
+}
+
+// Numbers written only below the sections leave the sections bare: "1.1"
+// over the author's own "1.1" would name two things.
+func TestNumberBookHeadingsAddsNothingAboveTheAuthorsNumbers(t *testing.T) {
+	headings := []toc.HeadingInfo{
+		{Level: 1, Text: "Start", Chapter: true},
+		{Level: 2, Text: "Basics", Subheading: true},
+		{Level: 3, Text: "1.1 Setup", Subheading: true},
+		{Level: 3, Text: "1.2 Run", Subheading: true},
+	}
+	checkLabels(t, headings, bookOptions(), []string{"#1", "", "", ""})
+}
+
+// A few numbered steps in a book without section numbers change nothing.
+func TestNumberBookHeadingsIgnoresAFewWrittenSteps(t *testing.T) {
+	headings := []toc.HeadingInfo{
+		{Level: 1, Text: "Start", Chapter: true},
+		{Level: 2, Text: "Basics", Subheading: true},
+		{Level: 3, Text: "1. Install", Subheading: true},
+		{Level: 2, Text: "Use", Subheading: true},
+		{Level: 2, Text: "Tune", Subheading: true},
+		{Level: 2, Text: "Extend", Subheading: true},
+		{Level: 2, Text: "Debug", Subheading: true},
+	}
+	checkLabels(t, headings, bookOptions(), []string{"#1", "1.1", "", "1.2", "1.3", "1.4", "1.5"})
 }
 
 // Pages listed before the author's first numbered chapter come before the

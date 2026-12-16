@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- A book whose sections are numbered by hand now gets numbers on the level below when that level has none: the headings under "3.4 Changes" show "3.4.1" and "3.4.2". Such a book took no automatic numbers at all before. Levels numbered by hand, and headings left bare among them, stay as written. Set `section_numbers: off` to keep the previous output.
+
 ### Fixed
 
 - In the browser preview, typing Pinyin over selected text while another passage was still open composes from the first key. The first letter replaced the selection as plain text. The same holds while that passage is being saved, and for the next word typed right after the first one.
