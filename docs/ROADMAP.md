@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-15
+> Updated: 2026-12-16
 > Maintainer: mdPress product team
 
 ---
@@ -88,6 +88,7 @@ v0.23.0  ███████████████████████�
 v0.23.1  █████████████████████████████████████████ released (2026-12-15)
 v0.24.0  █████████████████████████████████████████ released (2026-12-15)
 v0.24.1  █████████████████████████████████████████ released (2026-12-16)
+v0.25.0  █████████████████████████████████████████ released (2026-12-16)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1469,6 +1470,10 @@ PDFs can use the book’s own cover art. Running heads identify the book and cha
 ## v0.24.1 — Editing in place and numbering for collections
 
 The Mac app keeps the reading place when an article refreshes after an edit, and an input method composes over a selection from its first key. Collections that restart their article numbers by year or part take no section numbers by default, and file-style chapter names read as written.
+
+## v0.25.0 — New Markdown files on the Mac
+
+The Mac app starts a Markdown file with ⌘N, also with no window open, and edits it in Live Preview before it is first saved. A fast Pinyin word typed over selected text no longer gains a stray letter.
 
 ## v1.0.0 - Stable Release
 

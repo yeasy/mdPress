@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.25.0] - 2026-12-16
+
 ### Changed
 
 - A new Markdown file in the Mac app opens in Live Preview before it is first saved. ⌘E or the toolbar button switches to the Markdown source and back, and the file keeps that mode once saved.
@@ -2051,7 +2055,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/yeasy/mdpress/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/yeasy/mdpress/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/yeasy/mdpress/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/yeasy/mdpress/compare/v0.23.0...v0.23.1
