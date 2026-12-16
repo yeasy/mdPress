@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.26.0] - 2026-12-16
+
 ### Added
 
 - Long blocks no longer fill several screens in the site, the single-file HTML and the Mac app. A code block of more than 60 lines shows about its first 20 and a button for the rest. A diagram or picture taller than a screen is drawn smaller, down to 70%, and a diagram still too tall shows its upper part and a button for the whole. Find, links and notes open the block they lead into. Print, PDF and ePub show everything.
@@ -13,7 +17,6 @@ All notable changes to this project will be documented in this file. The format 
 ### Changed
 
 - Tables in the site and the single-file HTML take less room: smaller padding and line spacing, slightly smaller text, and lines of similar length in each cell instead of one last character on its own.
-
 - A book whose sections are numbered by hand now gets numbers on the level below when that level has none: the headings under "3.4 Changes" show "3.4.1" and "3.4.2". Such a book took no automatic numbers at all before. Levels numbered by hand, and headings left bare among them, stay as written. Set `section_numbers: off` to keep the previous output.
 
 ### Fixed
@@ -2079,7 +2082,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.25.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/yeasy/mdpress/compare/v0.25.1...v0.26.0
 [0.25.1]: https://github.com/yeasy/mdpress/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/yeasy/mdpress/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/yeasy/mdpress/compare/v0.24.0...v0.24.1
