@@ -124,7 +124,7 @@
   function closeEditor(s, restoreFocus = true, keepPassage = false) {
     if (s !== current) return;
     if (s.selection?.replacement || (s.pending && s.pending === pendingPassages[0])) {
-      recoverPassages(s.selection?.replacement);
+      recoverPassages(s.selection);
     }
     if (s.chapter && s.reading && s.input?.isConnected && !s.input.hidden) s.reading.place = leaveSourcePlace(s);
     clearTimeout(s.timer);
@@ -156,7 +156,7 @@
         window.scrollTo({top: s.scroll, behavior: 'instant'});
       }
     }
-    if (deferredReload && restoreFocus) {
+    if (deferredReload && restoreFocus && !selectionInput?.composing) {
       deferredReload = false;
       if (!s.chapter) focusAfterReload = {page:s.page, section:s.section, block:!!s.block, index:s.index, top:s.top};
       window.__mdpressLiveReload?.();
@@ -242,6 +242,8 @@
       return;
     }
     deferredReload = true;
+    // The rebuilt page would end a composition over the selected text.
+    if (selectionInput?.composing) return;
     if (s.block && s.saved) completePassage(s);
     else if (s.waiting) closeEditor(s);
     else if (!s.block && !s.conflict) status(s, t('The preview changed. You can keep editing this draft.', '预览已更新，可以继续编辑当前草稿。'));
@@ -290,8 +292,11 @@
     clearTimeout(s.autosaveTimer);
     if (s === current && !s.exit && !s.conflict && !s.saved && !s.structuring && s.value() !== s.original) {
       s.autosaveTimer = setTimeout(() => {
-        if (emptyParagraph(s)) changeParagraph(s, {kind:'remove'}, emptyDestination(s));
-        else writePassage(s);
+        if (!emptyParagraph(s)) writePassage(s);
+        // Removing the paragraph moves the caret away from a selection
+        // that is about to be typed over.
+        else if (selectionInput) autosavePassage(s);
+        else changeParagraph(s, {kind:'remove'}, emptyDestination(s));
       }, 650);
     }
   }
@@ -392,10 +397,11 @@
     field.focus({preventScroll:true});
   }
 
-  function recoverPassages(replacement) {
-    const early = pendingPassages.splice(0).map(({field}) => {
+  function recoverPassages(selection = null) {
+    const replacement = pendingPassages.some(({select}) => select && select === selection) ? '' : selection?.replacement;
+    const early = pendingPassages.splice(0).map(({field, select}) => {
       field.remove();
-      return field.value;
+      return (select?.replacement ?? '') + field.value;
     });
     keepUnsaved([replacement, ...early].filter(Boolean).join('\n\n'));
   }
@@ -453,6 +459,18 @@
     if (!block || (next.field && next.tag && (block.tagName !== next.tag || block.textContent !== next.text))) {
       recoverPassages();
       return;
+    }
+    if (next.select?.span) {
+      // The paragraph left behind may have moved or rebuilt the ones selected.
+      const {covered, leading, trailing} = next.select.span;
+      const blocks = [...article.querySelectorAll(blockSelector)];
+      const last = blocks[blocks.indexOf(block) + covered.length];
+      const span = last && spanParagraphs(block, last);
+      if (!span || span.covered.some((el, index) => el.textContent !== covered[index].textContent)) {
+        recoverPassages();
+        return;
+      }
+      Object.assign(next.select.span, span, {leading, trailing});
     }
     if (next.edge) block.scrollIntoView({block:'nearest', behavior:'instant'});
     if (!openPassage(block, next.hit, next.select, next.caret ?? next.edge, next)) recoverPassages();
@@ -602,7 +620,7 @@
       s.saved = true;
       s.passage.settle();
     }
-    if (deferredReload) { completePassage(s); return; }
+    if (deferredReload && !selectionInput?.composing) { completePassage(s); return; }
     s.waiting = true;
     s.waitTimer = setTimeout(() => {
       if (s !== current || !s.waiting) return;
@@ -1339,7 +1357,8 @@
   }
 
   function reloadAfterSelection() {
-    if (!deferredReload || current || selectionInput?.composing) return;
+    if (!deferredReload || selectionInput?.composing) return;
+    if (current) { rebuilt(current, {type:'reload'}); return; }
     deferredReload = false;
     window.__mdpressLiveReload?.();
   }
@@ -1354,7 +1373,8 @@
     if (selectionInput !== state) return;
     const {selected} = state;
     releaseSelectionInput();
-    openPassage(selected.block, null, {...selected, replacement});
+    if (!openPassage(selected.block, null, {...selected, replacement})) keepUnsaved(replacement);
+    if (!current) reloadAfterSelection();
   }
 
   // Chrome focuses a link the pointer presses, such as a figure reference a
@@ -1363,11 +1383,19 @@
     return focused.matches('a[href]') && article.contains(focused) && !focused.closest(nonEditable);
   }
 
+  // Whether the open editor can hand over to text typed over a selection
+  // outside it. It stays open until the input method confirms that text.
+  function editorHandsOver() {
+    if (!current) return true;
+    if (current.chapter || current.conflict || current.structuring || (current.saved && !current.waiting)) return false;
+    return current.block ? !!current.passage : !current.busy;
+  }
+
   // Native IMEs need an editable focus before the first keystroke. Keep
   // rendering the prose selection until the input method confirms its text.
   function armSelectionInput() {
     const focused = document.activeElement;
-    if (selectionPointer !== null || touchSelection || current || settled || !editablePage() ||
+    if (selectionPointer !== null || touchSelection || !editorHandsOver() || settled || !editablePage() ||
         !CSS.highlights || !window.Highlight ||
         (focused && focused !== selectionInput?.field && excludedFromEdit(focused) && !readingLink(focused))) return;
     const native = window.getSelection();
@@ -1475,7 +1503,12 @@
       }
       if (s !== current || !s.block.isConnected) return;
       const select = s.selection;
-      if (!select && window.getSelection()?.isCollapsed === false) { recoverPassages(); closeEditor(s, false); return; }
+      if (!select && window.getSelection()?.isCollapsed === false) {
+        recoverPassages();
+        closeEditor(s, false);
+        armSelectionInput();
+        return;
+      }
       if (!data.file || !data.revision || typeof data.text !== 'string') throw Error(t('Unexpected source response.', '源文件响应异常。'));
       // Only line breaks, and the > of a quote's blank lines, part the
       // blocks. Anything else there is source the page does not show.
@@ -1540,7 +1573,9 @@
       positionInlineTools(s);
       if (s.pending && s.pending === pendingPassages[0]) {
         const text = s.pending.field.value;
-        if (text && (draft || (hit && !s.passage.matched))) recoverPassages();
+        // The passage has taken the text typed first, or kept it as unsaved.
+        s.pending.select = null;
+        if (text && (draft || ((hit || select) && !s.passage.matched))) recoverPassages();
         else {
           if (text) s.passage.insertText(text);
           pendingPassages.shift().field.remove();
@@ -1564,7 +1599,7 @@
         window.__mdpressLiveReload?.();
         return;
       }
-      recoverPassages(s.selection?.replacement);
+      recoverPassages(s.selection);
       if (s.host) restoreBlock(s);
       s.host = null;
       s.passage = null;
@@ -1586,7 +1621,11 @@
   function openPassage(block, hit = null, select = null, edge = null, destination = null) {
     if (!editablePage() || !window.__mdpressCreatePassageEditor || followingLink || current?.block === block) return false;
     if (current?.conflict || current?.structuring) return false;
-    if (!destination && (hit || edge) && (!current || current.block) && (!settled || pendingPassages.length)) {
+    if (current && !current.block) {
+      if (settled || current.busy || current.chapter) return false;
+      closeEditor(current, false);
+    }
+    if (!destination && (hit || edge || select?.replacement !== undefined) && (!settled || pendingPassages.length)) {
       destination = {page:page(), block, tag:block.tagName, text:block.textContent, hit, select, edge};
       capturePassage(destination);
       if (pendingPassages.length > 1) return true;
@@ -1594,12 +1633,13 @@
     if (settled) return false;
     if (current?.block) {
       const next = destination ?? blockDestination(block, hit, select, edge);
-      if (current.saved && current.waiting) current.exit = {next};
-      else finishPassage(current, next);
+      if (current.saved && current.waiting) {
+        current.exit = {next};
+        // A rebuild that arrived during a composition has waited for it.
+        if (deferredReload) completePassage(current);
+      } else finishPassage(current, next);
       return true;
     }
-    if (current?.busy || current?.chapter) return false;
-    if (current) closeEditor(current, false);
     const stale = release(block) || outdated.has(block);
     for (const covered of select?.span?.covered ?? []) release(covered);
     const top = block.getBoundingClientRect().top;
@@ -2041,6 +2081,12 @@
   // Preserve keystrokes sent while the selected passage is opening. Once
   // mounted, CodeMirror handles input and composition normally.
   document.addEventListener('keydown', event => {
+    const queued = pendingPassages.at(-1);
+    if (event.key === 'Backspace' && !event.isComposing && event.target === queued?.field && !queued.field.value && queued.select?.replacement) {
+      queued.select.replacement = [...queued.select.replacement].slice(0, -1).join('');
+      event.preventDefault();
+      return;
+    }
     if (event.isComposing || selectionInput?.composing || event.keyCode === 229 || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
         (event.target !== selectionInput?.field && event.target.closest('input,textarea,select,[contenteditable="true"]')) ||
         document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
@@ -2146,7 +2192,7 @@
   window.visualViewport?.addEventListener('resize', reposition);
   document.addEventListener('editor-preview-reset', () => recoverPassages());
   window.addEventListener('pagehide', () => {
-    recoverPassages(current?.selection?.replacement);
+    recoverPassages(current?.selection);
     if (current) remember(current, !!current.writing);
   });
   install();
