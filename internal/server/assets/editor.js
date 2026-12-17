@@ -104,6 +104,10 @@
     }
   }
 
+  // A block changed on screen is put in again by the next rebuild, which
+  // otherwise keeps every block whose built markup is unchanged.
+  function touch(element) { element.setAttribute('data-mdpress-touched', ''); }
+
   function focusBlock(block) {
     block.setAttribute('tabindex', '-1');
     block.focus({preventScroll:true});
@@ -315,6 +319,7 @@
     syncControls(s);
     const body = {text, revision:s.revision};
     if (structure) body.structure = structure;
+    s.writingText = text;
     s.writing = source(s, {method:'PUT', body:JSON.stringify(body)})
       .then(({data, code}) => {
         if (code === 409) {
@@ -562,6 +567,7 @@
         second.remove();
         merged = first;
         merged.dataset.mdpressInline = result.anchor;
+        touch(merged);
       } else s.block.remove();
       // The joined text is on disk; what the page shows for it is a guess.
       if (merged) {
@@ -1514,6 +1520,30 @@
     document.body.append(s.form);
   }
 
+  // The box a code block is read in, for its source to open in.
+  function frameCode(host, s) {
+    const pre = !s.span && s.block.querySelector('pre');
+    if (!pre || s.block.querySelector('table, ' + diagramSelector)) return;
+    const style = getComputedStyle(pre);
+    const unfold = s.block.querySelector('.mdpress-unfold');
+    host.classList.add('mdpress-inline-code');
+    host.style.setProperty('--code-head', style.paddingTop);
+    host.style.setProperty('--code-foot', style.paddingBottom);
+    host.style.setProperty('--code-above', style.marginTop);
+    // The button that folds long code goes while the source is open.
+    host.style.setProperty('--code-below', unfold
+      ? unfold.getBoundingClientRect().bottom - pre.getBoundingClientRect().bottom + parseFloat(getComputedStyle(unfold).marginBottom) + 'px'
+      : style.marginBottom);
+  }
+
+  function markFences(host, text) {
+    const lines = text.split('\n');
+    const open = /^[ \t]*(`{3,}|~{3,})/.exec(lines[0])?.[1];
+    const last = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(lines.at(-1))?.[1];
+    host.classList.toggle('mdpress-fence-open', !!open);
+    host.classList.toggle('mdpress-fence-closed', !!open && lines.length > 1 && !!last && last[0] === open[0] && last.length >= open.length);
+  }
+
   async function mountPassage(s, hit, edge) {
     let typedToOpen = false;
     try {
@@ -1543,6 +1573,8 @@
       const host = s.host = element('span', 'mdpress-inline-edit');
       const code = s.block.querySelector('pre code, code');
       if (code) host.style.setProperty('--mdpress-code-font', getComputedStyle(code).fontFamily);
+      frameCode(host, s);
+      markFences(host, value);
       if (s.block.matches('table') || (s.span && headingBlock(s.block))) {
         // Keep table semantics intact and use the space it already occupies.
         // A span opening on a heading stays out of the heading's styling.
@@ -1554,7 +1586,9 @@
         s.rendered = [...s.block.childNodes];
         s.block.replaceChildren(host);
       }
+      touch(s.block);
       if (s.span) {
+        s.span.covered.forEach(touch);
         s.span.hiddenElements = coveredElements(s.span.covered);
         for (const element of s.span.hiddenElements) element.hidden = true;
       }
@@ -1566,6 +1600,7 @@
         paragraphBreaks:proseParagraph(s.block) || !!s.span,
         onChange() {
           if (!s.passage) return;
+          markFences(host, s.passage.value());
           clearTimeout(s.timer);
           s.timer = setTimeout(() => remember(s), 300);
           autosavePassage(s);
@@ -1859,6 +1894,7 @@
     field.setAttribute('aria-label', titleLabel);
     const text = [...h.childNodes].filter(n => !(n.nodeType === Node.ELEMENT_NODE && n.matches(titleChrome)));
     const state = titleEdit = {h, field, from, text, composing:false, busy:false};
+    touch(h);
     text.forEach(n => n.remove());
     h.insertBefore(field, h.querySelector(':scope > .mdpress-title-trigger'));
     h.querySelector(':scope > .mdpress-title-trigger')?.setAttribute('aria-expanded', 'true');
@@ -1961,11 +1997,12 @@
     }
     if (chapterToggle) chapterToggle.hidden = !meta;
     if (meta) installTitle();
-    if (!meta || article.querySelector('.mdpress-edit-trigger')) return;
+    if (!meta) return;
     // A title-only chapter has no inline passage to click. Reuse the source
     // editor and keep the prompt out of the manuscript and published book.
+    // A rebuild keeps the blocks it did not change, with their controls.
     const empty = article.querySelector(':scope > .reader-bookmark-slot + h1 + .page-nav');
-    if (empty && chapterToggle) {
+    if (empty && chapterToggle && !article.querySelector(':scope > .mdpress-start-writing')) {
       const start = button(t('Start writing', '开始写作'), 'mdpress-start-writing reader-primary', () => edit(chapterToggle));
       empty.before(start);
     }
@@ -1973,7 +2010,7 @@
       if (editableLink(link)) link.classList.add('mdpress-editable-link');
     }
     const headings = [...article.querySelectorAll('h2[id],h3[id],h4[id],h5[id],h6[id]')]
-      .filter(h => !h.closest('nav, aside'));
+      .filter(h => !h.closest('nav, aside') && !h.querySelector(':scope > .mdpress-edit-trigger'));
     for (const h of headings) {
       const trigger = button('', 'mdpress-edit-trigger', () => edit(trigger));
       trigger.dataset.section = h.id;
@@ -2169,7 +2206,12 @@
         current.host?.contains(event.target) || event.target === document.body)) {
       event.preventDefault();
       if (current.chapter) finishChapter(current);
-      else if (!current.busy && !current.cancel?.disabled && !current.passage?.composing()) closeEditor(current);
+      // Words already saved stay on screen until the rebuilt page shows
+      // them: putting the old rendering back would flash the old words.
+      else if (current.passage && !current.saved && !current.conflict && !current.structuring && !current.passage.composing() &&
+               (current.writing ? current.value() === current.writingText : current.wrote && current.value() === current.original)) {
+        finishPassage(current);
+      } else if (!current.busy && !current.cancel?.disabled && !current.passage?.composing()) closeEditor(current);
       return;
     }
     if (event.target === selectionInput?.field) {

@@ -6,6 +6,16 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- When the browser preview shows a rebuilt page, only the blocks that changed are put in. The rest of the page stays as it was: pictures do not load again, opened code stays open, and the passage being read keeps its place on the screen even when text above it grew or shrank. The page outline keeps the current section marked.
+- A code block opened for editing in the browser preview takes the same room as when it is read: the fences sit in the space above and below the code, and long lines scroll instead of wrapping. The text after it no longer moves when it opens and closes. A table or diagram left for a moment looks as the rebuilt page will show it.
+
+### Fixed
+
+- Escape in a passage of the browser preview no longer shows the words from before the edit for a moment. What was saved stays on screen until the rebuilt page shows it.
+- A saved code block in the browser preview showed all its lines run together on one line until the page was rebuilt.
+
 ---
 
 ## [0.26.0] - 2026-12-16

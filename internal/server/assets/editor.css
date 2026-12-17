@@ -146,17 +146,40 @@
 .mdpress-inline-edit .md-emphasis { font-style: italic; }
 .mdpress-inline-edit .md-strikethrough { text-decoration: line-through; }
 .mdpress-inline-edit .md-link { color: var(--color-link, LinkText); }
-.mdpress-inline-edit :is(.md-code, .md-code-line) { font-family: var(--mdpress-code-font, ui-monospace, monospace); }
-/* A code block keeps its box, its lines where they were: the fence takes the
-   place of the language name. */
-.mdpress-inline-edit:has(.cm-content > .md-code-line:first-child) { margin: 1.1rem 0; }
-.mdpress-inline-edit .cm-content:has(> .md-code-line:first-child) {
-  box-sizing: border-box; padding: 13px 20px 16px; border: 1px solid #e6e9ef; border-radius: 10px;
-  background: #f6f8fa; color: #24292e; font-size: .88em; line-height: 1.6; tab-size: 8 !important;
+.mdpress-inline-edit .md-code { font-family: var(--mdpress-code-font, ui-monospace, monospace); }
+/* A code block keeps its box, with its lines where they were. The fences take
+   the room the box already has above and below the code, which editor.js
+   measures, so the text after the block does not move either. */
+.mdpress-inline-edit:is(.mdpress-inline-code, .mdpress-fence-open) { margin: var(--code-above, 1.1rem) 0 var(--code-below, 1.1rem); }
+:is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
+  box-sizing: border-box; border: 1px solid #e6e9ef; border-radius: 10px; overflow: hidden;
+  background: #f6f8fa; color: #24292e;
 }
-html[data-theme="dark"] .mdpress-inline-edit .cm-content:has(> .md-code-line:first-child) {
+html[data-theme="dark"] :is(.mdpress-inline-code, .mdpress-fence-open) .cm-editor:not(:has(.cm-content > .md-block:first-child)) {
   background: #262637; color: #cdd6f4; border-color: #363849;
 }
+:is(.mdpress-inline-code, .mdpress-fence-open) .cm-content:not(:has(> .md-block:first-child)) {
+  box-sizing: border-box; padding: var(--code-head, 16px) 20px var(--code-foot, 16px);
+  font-family: var(--mdpress-code-font, ui-monospace, monospace); font-size: .88em; line-height: 1.6; tab-size: 8 !important;
+}
+.mdpress-fence-open .cm-content:has(> .md-code-line:first-child) { padding-top: max(0px, var(--code-head, 36px) - 1lh); }
+.mdpress-fence-open .md-code-line:first-child { line-height: min(1lh, var(--code-head, 36px)); }
+.mdpress-fence-closed .cm-content:has(> .md-code-line:last-child) { padding-bottom: max(0px, var(--code-foot, 16px) - 1lh); }
+.mdpress-fence-closed .md-code-line:last-child { line-height: min(1lh, var(--code-foot, 16px)); }
+/* Long lines run on and scroll, as they do when read. */
+.mdpress-inline-code .cm-content { flex: 1 0 auto; min-width: 100%; white-space: pre; word-break: normal; overflow-wrap: normal; }
+/* Left or saved, code, tables and diagrams look as the rebuilt page will show them. */
+.mdpress-inline-edit .md-block-code { position: relative; }
+.mdpress-inline-edit .md-block-code > pre { margin: 0; padding-top: var(--code-head, 16px); }
+.mdpress-inline-edit .md-block-code > pre > span { display: block; min-height: 1lh; }
+.mdpress-inline-edit .md-block-code > .md-block-label {
+  position: absolute; top: 10px; left: 20px; pointer-events: none;
+  font-size: .68rem; line-height: 1.75; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #5f5f5f;
+}
+html[data-theme="dark"] .mdpress-inline-edit .md-block-code > .md-block-label { color: #9399b2; }
+.mdpress-inline-edit .md-block-table > table { margin: 0; }
+.mdpress-inline-edit:has(.cm-content > .md-block-mermaid:first-child) { margin: 1em 0; }
+.mdpress-inline-edit .md-block-mermaid > svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
 .mdpress-inline-edit .md-syntax { color: color-mix(in srgb, currentColor 58%, transparent); text-decoration: none; }
 .mdpress-inline-tools {
   position: fixed; z-index: 1300; box-sizing: border-box;

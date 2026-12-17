@@ -212,6 +212,32 @@
     metadata.tags.forEach(function(tag) { document.head.append(tag.cloneNode(true)); });
   }
 
+  // --- Rebuilt pages change block by block ---
+  // A live reload puts in only the blocks whose markup changed, so the rest
+  // of the page, its pictures, diagrams and opened code included, stays as
+  // it is on screen. Blocks are compared as the build wrote them: the reader
+  // scripts change the page after it arrives, and the source offsets an
+  // author preview marks every block with move whenever text above changes.
+  var sourceMarker = 'data-mdpress-inline';
+  var builtBlocks = [];
+  function markedIn(node) {
+    if (node.nodeType !== 1) return [];
+    var marked = Array.from(node.querySelectorAll('[' + sourceMarker + ']'));
+    if (node.hasAttribute(sourceMarker)) marked.unshift(node);
+    return marked;
+  }
+  function builtBlock(node) {
+    if (node.nodeType !== 1) return { node: node, key: node.nodeType + ':' + node.nodeValue, marks: 0 };
+    var marked = markedIn(node);
+    if (!marked.length) return { node: node, key: node.outerHTML, marks: 0 };
+    var copy = node.cloneNode(true);
+    markedIn(copy).forEach(function(el) { el.removeAttribute(sourceMarker); });
+    return { node: node, key: copy.outerHTML, marks: marked.length };
+  }
+  function recordBlocks() {
+    builtBlocks = mainContent ? Array.from(mainContent.childNodes, builtBlock) : [];
+  }
+
   // Keep the server markup before reader controls or heading anchors mutate
   // it. This is also the cached response for Back to the initial page.
   if (!readingPreview && !readingShare && !localPreview && mainContent) {
@@ -222,6 +248,7 @@
       url: new URL(location.href)
     });
   }
+  recordBlocks();
   window.__addHeaderAnchors();
 
   /* The static sidebar and header links are emitted relative to this page.
@@ -723,6 +750,7 @@
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  var builtOutline = '';
   function buildPageTOC() {
     if (!pageTocNav || !pageToc) return;
     var tocHeadings = Array.from(document.querySelectorAll('.content h2[id], .content h3[id], .content h4[id]'));
@@ -732,12 +760,15 @@
       pageToc.classList.add('toc-hidden');
       if (mainBody) mainBody.classList.add('toc-collapsed');
       pageTocNav.innerHTML = '';
+      builtOutline = '';
       placeDesktopPageOutline();
       return;
     }
     pageToc.classList.remove('toc-hidden');
     if (mainBody) mainBody.classList.remove('toc-collapsed');
     var html = '';
+    var active = pageTocNav.querySelector('.toc-link.toc-active');
+    active = active && active.getAttribute('data-toc-target');
     for (var i = 0; i < tocHeadings.length; i++) {
       var h = tocHeadings[i];
       var tag = h.tagName.toLowerCase();
@@ -745,7 +776,13 @@
       var safeId = h.id.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       html += '<a href="#' + safeId + '" data-toc-target="' + safeId + '" class="toc-link' + depthClass + '">' + headingTextForTOC(h) + '</a>';
     }
-    pageTocNav.innerHTML = html;
+    // A rebuild that leaves the headings as they were leaves the outline as
+    // it was, with the current section still marked.
+    if (builtOutline !== html) {
+      pageTocNav.innerHTML = html;
+      builtOutline = html;
+      if (active) pageTocNav.querySelector('[data-toc-target="' + CSS.escape(active) + '"]')?.classList.add('toc-active');
+    }
     placeDesktopPageOutline();
     setupTocObserver(tocHeadings);
   }
@@ -1021,9 +1058,120 @@
     }
   }
 
-  function replacePageContent(payload) {
+  // The block of the page that shows a built node: reader scripts wrap
+  // tables and code in boxes of their own.
+  function shownBlock(node) {
+    while (node && node.parentNode !== mainContent) node = node.parentNode;
+    return node || null;
+  }
+  // Pairs the blocks that stay. Only a block still showing what was built
+  // can stay: the editor marks those it has changed on screen.
+  function pairBlocks(old, next, media) {
+    var blocks = old.map(function(entry) { return shownBlock(entry.node); });
+    var shown = blocks.map(function(block, i) {
+      var entry = old[i];
+      if (!block || (block.nodeType === 1 && (block.matches('[data-mdpress-touched], .mdpress-inline-edit') ||
+          block.querySelector('[data-mdpress-touched], .mdpress-inline-edit, .mdpress-title-field') ||
+          (media && block.querySelector(media)) || markedIn(block).length !== entry.marks))) return null;
+      return block;
+    });
+    shown.forEach(function(block, i) {
+      if (block && shown.indexOf(block) !== i) shown[i] = shown[shown.indexOf(block)] = null;
+    });
+    function same(i, j) { return shown[i] && old[i].key === next[j].key; }
+    var pairs = new Array(next.length).fill(-1);
+    var start = 0, endOld = old.length, endNew = next.length;
+    while (start < endOld && start < endNew && same(start, start)) { pairs[start] = start; start++; }
+    while (endOld > start && endNew > start && same(endOld - 1, endNew - 1)) pairs[--endNew] = --endOld;
+    var rows = endOld - start, columns = endNew - start;
+    if (rows && columns && rows * columns <= 250000) {
+      // The longest run of blocks in the same order, on what is left.
+      var width = columns + 1, length = new Int32Array((rows + 1) * width);
+      for (var i = rows - 1; i >= 0; i--) {
+        for (var j = columns - 1; j >= 0; j--) {
+          length[i * width + j] = same(start + i, start + j) ? length[(i + 1) * width + j + 1] + 1
+            : Math.max(length[(i + 1) * width + j], length[i * width + j + 1]);
+        }
+      }
+      for (var a = 0, b = 0; a < rows && b < columns;) {
+        if (same(start + a, start + b)) { pairs[start + b] = start + a; a++; b++; }
+        else if (length[(a + 1) * width + b] >= length[a * width + b + 1]) a++;
+        else b++;
+      }
+    }
+    return { pairs: pairs, shown: shown, blocks: blocks };
+  }
+  // The block whose place on screen the reader is following: the first one
+  // in view, or the block that takes its place.
+  function placeHeld(plan) {
+    var line = Math.max(0, document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0);
+    var nodes = Array.from(mainContent.childNodes);
+    var first = nodes.find(function(node) {
+      if (node.nodeType !== 1) return false;
+      var rect = node.getBoundingClientRect();
+      return rect.height && rect.bottom > line;
+    });
+    if (!first || first.getBoundingClientRect().top > window.innerHeight) return null;
+    var top = first.getBoundingClientRect().top;
+    var index = plan.blocks.indexOf(first);
+    if (index < 0) {
+      // Not a built block: hold the built block after it instead.
+      for (var node = first.nextSibling; node && index < 0; node = node.nextSibling) index = plan.blocks.indexOf(node);
+      if (index < 0) return null;
+      top = plan.blocks[index].getBoundingClientRect().top;
+    }
+    var stays = plan.pairs.indexOf(index) >= 0;
+    return { top: top, find: function(nodes) {
+      if (stays) return plan.blocks[index];
+      // The first new block after the last one that stayed above it.
+      var before = -1;
+      plan.pairs.forEach(function(from, to) { if (from >= 0 && from < index) before = to; });
+      for (var to = before + 1; to < nodes.length; to++) {
+        if (nodes[to].nodeType === 1) return nodes[to];
+      }
+      return null;
+    } };
+  }
+  function patchContent(contentHTML, media) {
+    var template = document.createElement('template');
+    template.innerHTML = contentHTML;
+    var next = Array.from(template.content.childNodes, builtBlock);
+    var plan = pairBlocks(builtBlocks, next, media);
+    var held = placeHeld(plan);
+    var nodes = next.map(function(entry, to) {
+      var from = plan.pairs[to];
+      if (from < 0) return entry.node;
+      // The block stays; only its offsets in the source move.
+      var marked = markedIn(plan.shown[from]);
+      markedIn(entry.node).forEach(function(el, k) { marked[k].setAttribute(sourceMarker, el.getAttribute(sourceMarker)); });
+      next[to] = { node: builtBlocks[from].node, key: entry.key, marks: entry.marks };
+      return plan.shown[from];
+    });
+    // The browser's own scroll anchoring would follow a block of its choosing.
+    var root = document.documentElement;
+    if (!root.style.overflowAnchor) {
+      root.style.overflowAnchor = 'none';
+      requestAnimationFrame(function() { requestAnimationFrame(function() { root.style.overflowAnchor = ''; }); });
+    }
+    var staying = new Set(nodes);
+    Array.from(mainContent.childNodes).forEach(function(node) { if (!staying.has(node)) node.remove(); });
+    var at = mainContent.firstChild;
+    nodes.forEach(function(node) {
+      if (node === at) at = at.nextSibling;
+      else mainContent.insertBefore(node, at);
+    });
+    builtBlocks = next;
+    return held && { top: held.top, block: held.find(nodes) };
+  }
+
+  function replacePageContent(payload, patch) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
-    mainContent.innerHTML = payload.contentHTML;
+    var held = null;
+    if (patch) held = patchContent(payload.contentHTML, patch.media);
+    else {
+      mainContent.innerHTML = payload.contentHTML;
+      recordBlocks();
+    }
     document.title = payload.title;
     showMetadata(payload.metadata);
     closeChapterMenu();
@@ -1033,11 +1181,14 @@
         mainContent.querySelector('[data-reader-title]')?.dataset.readerTitle || payload.title;
     }
     var breadcrumbNav = document.querySelector('.page-breadcrumb');
-    if (breadcrumbNav && payload.breadcrumbHTML) breadcrumbNav.innerHTML = payload.breadcrumbHTML;
+    if (breadcrumbNav && payload.breadcrumbHTML && (!patch || patch.breadcrumbHTML !== payload.breadcrumbHTML)) {
+      breadcrumbNav.innerHTML = payload.breadcrumbHTML;
+    }
     setLanguageTargets(payload.languages);
     if (window.__addCopyButtons) window.__addCopyButtons(mainContent);
     if (window.__wrapTables) window.__wrapTables(mainContent);
     if (window.__addHeaderAnchors) window.__addHeaderAnchors(mainContent);
+    return held;
   }
 
   function cancelNavigation() {
@@ -1148,18 +1299,26 @@
       // A different chapter can change the index without changing this page.
       // Keep selection, notes and scroll intact. External media may have
       // changed in place; an inline edit may need to hand off pending input.
-      if (prior && prior.contentHTML === payload.contentHTML && prior.title === payload.title &&
-          prior.breadcrumbHTML === payload.breadcrumbHTML &&
-          !mainContent.querySelector('img, video, audio, iframe, object, embed, [src], .mdpress-inline-edit')) return;
-      replacePageContent(payload);
-      // The old headings are detached now; scroll-spy must watch the new ones.
+      var unchanged = prior && prior.contentHTML === payload.contentHTML;
+      var media = 'img, video, audio, iframe, object, embed, [src]';
+      if (unchanged && prior.title === payload.title && prior.breadcrumbHTML === payload.breadcrumbHTML &&
+          !mainContent.querySelector(media + ', [data-mdpress-touched], .mdpress-inline-edit')) return;
+      // Media keep their address when their file changes in place, so an
+      // unchanged page still loads its media again.
+      var held = replacePageContent(payload, { media: unchanged ? media : '', breadcrumbHTML: prior && prior.breadcrumbHTML });
+      // Scroll-spy must watch the headings put in.
       refreshPageContext();
       buildPageTOC();
       setupHeadingObserver();
       updateActiveNavigation();
       ensureMermaid();
       document.dispatchEvent(new Event('reader-page-change'));
-      window.scrollTo({ top: savedScroll, behavior: 'instant' });
+      if (held && held.block && held.block.isConnected) {
+        var moved = held.block.getBoundingClientRect().top - held.top;
+        if (moved) window.scrollBy({ top: moved, behavior: 'instant' });
+      } else {
+        window.scrollTo({ top: savedScroll, behavior: 'instant' });
+      }
     } catch (err) {
       if (revision !== rebuild || editorDefersReload()) return;
       if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
