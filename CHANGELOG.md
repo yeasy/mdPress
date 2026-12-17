@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file. The format 
 
 - Escape in a passage of the browser preview no longer shows the words from before the edit for a moment. What was saved stays on screen until the rebuilt page shows it.
 - A saved code block in the browser preview showed all its lines run together on one line until the page was rebuilt.
+- Opening a heading for editing in the browser preview made the text below it move up a little, by up to 2 pixels on Linux: the edit button beside the heading made its line taller.
 
 ---
 
