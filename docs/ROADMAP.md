@@ -2,7 +2,7 @@
 
 [中文说明](ROADMAP_zh.md)
 
-> Updated: 2026-12-16
+> Updated: 2026-12-17
 > Maintainer: mdPress product team
 
 ---
@@ -91,6 +91,7 @@ v0.24.1  ███████████████████████�
 v0.25.0  █████████████████████████████████████████ released (2026-12-16)
 v0.25.1  █████████████████████████████████████████ released (2026-12-16)
 v0.26.0  █████████████████████████████████████████ released (2026-12-16)
+v0.26.1  █████████████████████████████████████████ released (2026-12-17)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1484,6 +1485,10 @@ A single-page HTML book keeps the place when its contents list is scrolled just 
 ## v0.26.0 — Long blocks that fit the page
 
 Long code blocks and tall diagrams no longer fill several screens, and tables take less room. Books numbered by hand get automatic numbers on the level below. In the browser preview, Pinyin typed over selected text composes from its first key, and a failed build no longer interrupts typing.
+
+## v0.26.1 — A rebuilt page that stays still
+
+In the browser preview, a rebuilt page changes only the blocks that changed: pictures do not load again and the passage being read keeps its place. Escape no longer flashes the old words, and a code block takes the same room while it is edited.
 
 ## v1.0.0 - Stable Release
 

@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.26.1] - 2026-12-17
+
 ### Changed
 
 - When the browser preview shows a rebuilt page, only the blocks that changed are put in. The rest of the page stays as it was: pictures do not load again, opened code stays open, and the passage being read keeps its place on the screen even when text above it grew or shrank. The page outline keeps the current section marked.
@@ -2094,7 +2098,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.26.1...HEAD
+[0.26.1]: https://github.com/yeasy/mdpress/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/yeasy/mdpress/compare/v0.25.1...v0.26.0
 [0.25.1]: https://github.com/yeasy/mdpress/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/yeasy/mdpress/compare/v0.24.1...v0.25.0
