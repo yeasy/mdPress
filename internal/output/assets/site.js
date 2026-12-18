@@ -730,7 +730,9 @@
   function headingTextForTOC(heading) {
     if (!heading) return '';
     var clone = heading.cloneNode(true);
-    clone.querySelectorAll('.header-anchor').forEach(function(anchor) {
+    // Footnote references are left out, as in the search index's titles:
+    // "Footnotes1" is not the heading's name.
+    clone.querySelectorAll('.header-anchor, .footnote-ref, sup[id^="fnref"]').forEach(function(anchor) {
       anchor.remove();
     });
     var text = (clone.textContent || '').trim();

@@ -843,7 +843,8 @@ func TestSiteWideTablesScrollOnMobile(t *testing.T) {
 // TestSiteContentIsKeyboardAndScreenReaderReachable covers what axe-core
 // reported on the example book: a heading's permalink took the focus while
 // hidden from assistive technology, a code block that scrolled could not be
-// reached from the keyboard, and task list checkboxes had no name.
+// reached from the keyboard, task list checkboxes had no name, and the page
+// outline spelled a footnote marker into its heading ("Notes1").
 func TestSiteContentIsKeyboardAndScreenReaderReachable(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
@@ -873,6 +874,7 @@ func TestSiteContentIsKeyboardAndScreenReaderReachable(t *testing.T) {
 			return JSON.stringify({
 				anchorHidden: anchor.getAttribute('aria-hidden'),
 				anchorLabel: anchor.getAttribute('aria-label'),
+				toc: Array.from(document.querySelectorAll('.page-toc-nav a')).map(function(a) { return a.textContent; }),
 				checkbox: document.querySelector('.content li > input').getAttribute('aria-label'),
 				wide: [wide.tabIndex, wide.getAttribute('role'), wide.getAttribute('aria-label')],
 				shortFocusable: short.hasAttribute('tabindex'),
@@ -884,6 +886,7 @@ func TestSiteContentIsKeyboardAndScreenReaderReachable(t *testing.T) {
 	}
 	var r struct {
 		AnchorHidden, AnchorLabel, Checkbox, Underline string
+		TOC                                            []string
 		Wide                                           []any
 		ShortFocusable                                 bool
 	}
@@ -892,6 +895,9 @@ func TestSiteContentIsKeyboardAndScreenReaderReachable(t *testing.T) {
 	}
 	if r.AnchorHidden != "" || r.AnchorLabel != "Link to this section" {
 		t.Errorf("heading permalink: aria-hidden=%q aria-label=%q, want a labeled, visible anchor", r.AnchorHidden, r.AnchorLabel)
+	}
+	if len(r.TOC) != 1 || r.TOC[0] != "Notes" {
+		t.Errorf("page outline = %q, want [Notes] without the footnote number", r.TOC)
 	}
 	if r.Checkbox != "Install mdpress" {
 		t.Errorf("task checkbox label = %q, want the item's text", r.Checkbox)
