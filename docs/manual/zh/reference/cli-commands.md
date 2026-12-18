@@ -35,7 +35,7 @@ mdpress build [source] [flags]
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
 - `--overlay` 指定一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置，适合网站在不改动书稿的情况下托管图书。见[托管图书](../guide/output-formats.md#托管图书)。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
-- `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件。
+- `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件，也不运行书稿自带的 `plantuml.jar` 或本机上的 PlantUML 服务器。
 - `--allow-html` 渲染远程书稿 Markdown 中的原始 HTML。不加时，远程书稿的原始 HTML 会被省略。
 
 中断构建（Ctrl+C）会在下一个阶段边界停止，并以状态码 130 退出。已经完成的格式会被保留并列出；被中断的构建只写了一部分的文件会被删除。

@@ -35,7 +35,7 @@ Key flags:
 - `--plan` lists the resolved artifact paths and exits. For example, `mdpress build --format html,epub,site --output release/manual --plan` shows the filenames and site entry point before export.
 - `--overlay` names a YAML file of `book` and `output` settings that win over the book's own, for a website that hosts a book without changing it. See [Hosting a book](../guide/output-formats.md#hosting-a-book).
 - `--summary` loads chapters from a specific `SUMMARY.md`.
-- `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins.
+- `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins, and the book's own `plantuml.jar` and any PlantUML server on this machine.
 - `--allow-html` renders raw HTML from a remote book's Markdown. Without it, a remote book's raw HTML is omitted.
 
 Interrupting a build (Ctrl+C) stops it at the next stage boundary and exits with status 130. Formats that had already finished are kept and listed; a file the interrupted build had only partly written is removed.

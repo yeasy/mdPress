@@ -130,7 +130,7 @@ Headings need no hand-written numbers. mdPress numbers chapters and sections in 
 
 - **Chapter labels**: a top-level chapter without a number is shown as `Chapter 1`, `Chapter 2`. The title page, preface, appendices, afterword and change log take no number.
 - **Section numbers**: headings inside a chapter, and chapters nested under it, are shown as `1.1`, `1.1.1`, three levels deep by default.
-- **Where they appear**: body headings, sidebars, previous and next links, the PDF contents and bookmarks, the ePub contents, and cross-references. Typst output keeps its own numbering.
+- **Where they appear**: body headings, sidebars, previous and next links, the PDF contents and bookmarks, the ePub contents, cross-references, and the Typst PDF.
 
 Numbers you wrote yourself are recognized:
 
