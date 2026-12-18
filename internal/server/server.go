@@ -701,7 +701,7 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			var chapter bool
 			html, chapter = s.Editor.markPage(html)
 			if chapter {
-				scripts += editorAssets
+				scripts += editorAssets()
 			}
 		}
 		if s.PublishCheck != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
