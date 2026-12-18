@@ -147,7 +147,7 @@ func TestEPUBChapterFilenamesStayShortForLongTitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "long.epub")
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := zip.OpenReader(out)
@@ -206,7 +206,7 @@ func TestEPUBDefaultCoverIsRasterizedWhenPossible(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := filepath.Join(dir, "covered.epub")
-			if err := executeBuildForConfig(context.Background(), cfg, []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+			if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(gotSVG, "Covered") {
