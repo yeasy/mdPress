@@ -16,7 +16,7 @@ func TestAuthoredGlossaryLinksRemainDistinctFromTerms(t *testing.T) {
 	writeTestFile(t, filepath.Join(cfg.BaseDir(), "intro.md"), "# Intro\n\n[Local](#glossary-api) [Notes](notes.md) [Title](notes.md#glossary)\n\n## Glossary API\n\nAPI.\n")
 	writeTestFile(t, filepath.Join(cfg.BaseDir(), "notes.md"), "# Glossary\n\nWritten by the author.\n")
 	dir := t.TempDir()
-	if err := executeBuildForConfig(t.Context(), cfg, []string{"html", "site"}, filepath.Join(dir, "manual"), "", discardLogger()); err != nil {
+	if err := executeBuildForConfig(t.Context(), cfg, localTrust(), []string{"html", "site"}, filepath.Join(dir, "manual"), "", discardLogger()); err != nil {
 		t.Fatal(err)
 	}
 	for file, links := range map[string][]string{

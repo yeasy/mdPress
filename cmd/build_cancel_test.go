@@ -61,7 +61,7 @@ func TestCanceledBuildFailsWithoutWritingOutput(t *testing.T) {
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	quiet = true
-	err = executeBuildForConfig(ctx, cfg, []string{"html"}, "", "", logger)
+	err = executeBuildForConfig(ctx, cfg, localTrust(), []string{"html"}, "", "", logger)
 	if !errors.Is(err, errBuildCanceled) {
 		t.Fatalf("executeBuildForConfig() error = %v, want it to wrap %v", err, errBuildCanceled)
 	}
@@ -166,7 +166,7 @@ func TestCanceledBuildKeepsFinishedFormats(t *testing.T) {
 	}}
 	quiet = true
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
-	err = executeBuildForConfig(ctx, cfg, []string{"html", "pdf"}, out, "", slog.New(handler))
+	err = executeBuildForConfig(ctx, cfg, localTrust(), []string{"html", "pdf"}, out, "", slog.New(handler))
 	if !errors.Is(err, errBuildCanceled) {
 		t.Fatalf("executeBuildForConfig() error = %v, want it to wrap %v", err, errBuildCanceled)
 	}

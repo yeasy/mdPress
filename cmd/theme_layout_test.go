@@ -73,7 +73,7 @@ chapters:
     file: one.md
 `)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if _, err := newBuildOrchestrator(cfg, logger); err != nil {
+	if _, err := newBuildOrchestrator(cfg, localTrust(), logger); err != nil {
 		t.Fatalf("newBuildOrchestrator: %v", err)
 	}
 
@@ -101,7 +101,7 @@ chapters:
     file: one.md
 `)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if _, err := newBuildOrchestrator(cfg, logger); err != nil {
+	if _, err := newBuildOrchestrator(cfg, localTrust(), logger); err != nil {
 		t.Fatalf("newBuildOrchestrator: %v", err)
 	}
 

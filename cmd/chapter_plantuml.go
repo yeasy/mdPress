@@ -23,24 +23,24 @@ const plantUMLCacheSubdir = "plantuml"
 // process, however many builds a serve session runs.
 var plantUMLJarWarning sync.Once
 
-// plantUMLConfigUntrusted reports whether book.yaml may not choose what PlantUML
-// runs or reaches on this machine: a remote project whose plugins are not
-// trusted, since plantuml.jar is code it could ship. A local project, the
-// desktop's included, is the user's own and keeps its jar.
-func plantUMLConfigUntrusted() bool {
-	return buildSourceIsRemote && !allowPlugins
-}
-
 // plantUMLOptions maps book.yaml's plantuml section onto renderer options.
-func plantUMLOptions(cfg *config.BookConfig) plantuml.Options {
+// book.yaml may choose what PlantUML runs or reaches on this machine only when
+// trust lets the book run code: plantuml.jar is code it could ship, so a
+// remote project without --allow-plugins, --no-plugins and the reading
+// preview all leave it out.
+func plantUMLOptions(cfg *config.BookConfig, trust trustPolicy) plantuml.Options {
 	opts := plantuml.Options{Server: cfg.PlantUML.Server, Jar: cfg.PlantUMLJarPath()}
-	if plantUMLConfigUntrusted() {
+	if !trust.Code {
 		// `java -jar` on a jar the project chose is arbitrary code execution;
 		// fall back to PLANTUML_JAR or plantuml on PATH, which the user chose.
 		if opts.Jar != "" {
+			hint := "this build runs none of the book's code"
+			if !trust.Local && !trust.codeOff {
+				hint = "pass --allow-plugins to trust a remote project"
+			}
 			plantUMLJarWarning.Do(func() {
 				slog.Warn("Ignoring plantuml.jar from book.yaml: it would run code the project chose. "+
-					"Using PLANTUML_JAR or plantuml on PATH instead (pass --allow-plugins to trust a remote project).",
+					"Using PLANTUML_JAR or plantuml on PATH instead ("+hint+").",
 					slog.String("jar", cfg.PlantUML.Jar))
 			})
 			opts.Jar = ""
@@ -74,7 +74,7 @@ func plantUMLAvailabilityWarning(cfg *config.BookConfig, diagrams int) string {
 	if diagrams == 0 {
 		return ""
 	}
-	r := plantuml.New(plantUMLOptions(cfg))
+	r := plantuml.New(plantUMLOptions(cfg, localTrust()))
 	if r.Available() {
 		return ""
 	}
@@ -95,9 +95,9 @@ type plantUMLStage struct {
 
 // rendererFor discovers the renderer on first use, so a book without
 // diagrams never looks for one.
-func (s *plantUMLStage) rendererFor(cfg *config.BookConfig, logger *slog.Logger) *plantuml.Renderer {
+func (s *plantUMLStage) rendererFor(cfg *config.BookConfig, trust trustPolicy, logger *slog.Logger) *plantuml.Renderer {
 	s.once.Do(func() {
-		s.renderer = plantuml.New(plantUMLOptions(cfg))
+		s.renderer = plantuml.New(plantUMLOptions(cfg, trust))
 		switch s.renderer.Backend() {
 		case plantuml.BackendServer:
 			logger.Info("Rendering PlantUML diagrams on the configured server; their source is sent to it",
@@ -120,7 +120,7 @@ func (p *chapterPipeline) renderPlantUML(ctx context.Context, job *parsedChapter
 		return
 	}
 	s := &p.plantUML
-	r := s.rendererFor(p.Config, p.Logger)
+	r := s.rendererFor(p.Config, p.trust, p.Logger)
 	if !r.Available() {
 		s.mu.Lock()
 		if s.unrendered == nil {
@@ -207,11 +207,11 @@ func chapterFileAt(parsed []parsedChapterData, idx int) string {
 // from Markdown rather than from the chapter HTML. The image is a data: URI,
 // which the Typst generator stages into a file under its root. Without a
 // renderer the fences stay code blocks (the build has already said so).
-func typstPlantUML(ctx context.Context, cfg *config.BookConfig, md string, logger *slog.Logger) string {
+func typstPlantUML(ctx context.Context, cfg *config.BookConfig, trust trustPolicy, md string, logger *slog.Logger) string {
 	if !strings.Contains(md, "plantuml") {
 		return md
 	}
-	r := plantuml.New(plantUMLOptions(cfg))
+	r := plantuml.New(plantUMLOptions(cfg, trust))
 	if !r.Available() {
 		return md
 	}

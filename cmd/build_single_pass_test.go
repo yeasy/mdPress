@@ -90,7 +90,7 @@ func TestBuildRunsChapterPipelineOnce(t *testing.T) {
 		}
 	}}
 	quiet = true
-	_ = executeBuildForConfig(ctx, cfg, []string{"pdf", "html"}, filepath.Join(dir, "out")+string(os.PathSeparator), "", slog.New(handler))
+	_ = executeBuildForConfig(ctx, cfg, localTrust(), []string{"pdf", "html"}, filepath.Join(dir, "out")+string(os.PathSeparator), "", slog.New(handler))
 
 	if got := handler.count("Processing chapter"); got != len(cfg.Chapters) {
 		t.Errorf("chapters were processed %d times for %d chapters; the pipeline must run once", got, len(cfg.Chapters))
@@ -112,7 +112,7 @@ func TestBuildEmbedsImagesOnlyInTheSingleDocument(t *testing.T) {
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
 	siteDir := filepath.Join(dir, "site")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"html", "site"}, out, siteDir, logger); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"html", "site"}, out, siteDir, logger); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 

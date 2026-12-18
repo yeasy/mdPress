@@ -188,7 +188,7 @@ func printCanceledBuildOutputs(baseOutput, siteDir string, completed []string) {
 	printBuildOutputs(baseOutput, siteDir, completed)
 }
 
-func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
+func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, trust trustPolicy, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
 	baseOutput, err := resolveBuildBaseOutput(cfg, outputOverride)
 	if err != nil {
 		return fmt.Errorf("resolve output path: %w", err)
@@ -203,7 +203,7 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, formats 
 	if buildPlanOnly {
 		return nil
 	}
-	return executeBuildWithResources(ctx, cfg, formats, baseOutput, siteDir, logger, buildResources{})
+	return executeBuildWithResources(ctx, cfg, formats, baseOutput, siteDir, logger, buildResources{Trust: trust})
 }
 
 // buildResources holds caller-supplied build resources and preview settings.
@@ -213,6 +213,8 @@ type buildResources struct {
 	// one started per PDF. The caller owns it.
 	PDFBrowser       *pdf.Browser
 	ReaderEditRanges bool
+	// Trust is what the book may run or render; see trustPolicy.
+	Trust trustPolicy
 }
 
 // executeBuildWithResources is executeBuildForConfig with shared resources.
@@ -233,9 +235,9 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	}
 
 	progress.Start("Initializing theme system")
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, shared.Trust, logger)
 	if err != nil {
-		return fmt.Errorf("initialize theme: %w", err)
+		return fmt.Errorf("initialize build: %w", err)
 	}
 	// Ensure plugin resources are released even on build failure.
 	defer orchestrator.cleanupPlugins()
@@ -341,6 +343,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		// necessary there.
 		SharesOutputDir: len(formats) > 1,
 		ReadingPreview:  buildReadingPreview,
+		Trust:           orchestrator.Trust,
 		Logger:          logger,
 		PDFBrowser:      shared.PDFBrowser,
 		// after_render receives each single-document format (html, pdf) as

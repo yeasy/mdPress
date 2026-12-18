@@ -40,7 +40,7 @@ func writeGlossaryBook(t *testing.T) *config.BookConfig {
 func TestGlossaryAppendixHasMarkdownForTypst(t *testing.T) {
 	cfg := writeGlossaryBook(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatal(err)
 	}

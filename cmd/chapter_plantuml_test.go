@@ -160,7 +160,7 @@ func TestTypstPlantUMLEmbedsSVGImage(t *testing.T) {
 	cfg := config.DefaultConfig()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	md := "# T\n\n```plantuml\nA -> B\n```\n\n```go\nx\n```\n"
-	got := typstPlantUML(context.Background(), cfg, md, logger)
+	got := typstPlantUML(context.Background(), cfg, localTrust(), md, logger)
 	const prefix = "![PlantUML diagram](data:image/svg+xml;base64,"
 	i := strings.Index(got, prefix)
 	if i < 0 || !strings.Contains(got, "```go\nx\n```") || strings.Contains(got, "```plantuml") {
@@ -174,7 +174,7 @@ func TestTypstPlantUMLEmbedsSVGImage(t *testing.T) {
 	}
 
 	installFakePlantUML(t, "")
-	if out := typstPlantUML(context.Background(), cfg, md, logger); out != md {
+	if out := typstPlantUML(context.Background(), cfg, localTrust(), md, logger); out != md {
 		t.Errorf("without a renderer the markdown must be unchanged, got %q", out)
 	}
 }
@@ -231,11 +231,11 @@ func TestValidatePlantUMLWarning(t *testing.T) {
 }
 
 // TestPlantUMLOptionsIgnoreUntrustedJar pins that a remote book.yaml (without
-// --allow-plugins) or the reading preview cannot make mdpress run its own
-// plantuml.jar or reach a PlantUML server on this machine.
+// --allow-plugins), --no-plugins and the reading preview cannot make mdpress
+// run the book's own plantuml.jar or reach a PlantUML server on this machine.
 func TestPlantUMLOptionsIgnoreUntrustedJar(t *testing.T) {
-	prevRemote, prevAllow, prevPreview := buildSourceIsRemote, allowPlugins, buildReadingPreview
-	defer func() { buildSourceIsRemote, allowPlugins, buildReadingPreview = prevRemote, prevAllow, prevPreview }()
+	prevAllow, prevNoPlugins, prevPreview := allowPlugins, noBuildPlugins, buildReadingPreview
+	defer func() { allowPlugins, noBuildPlugins, buildReadingPreview = prevAllow, prevNoPlugins, prevPreview }()
 
 	cfg := config.DefaultConfig()
 	cfg.SetBaseDir(t.TempDir())
@@ -243,24 +243,94 @@ func TestPlantUMLOptionsIgnoreUntrustedJar(t *testing.T) {
 	cfg.PlantUML.Server = "http://localhost:8080"
 
 	cases := []struct {
-		name                        string
-		remote, allow, preview      bool
-		wantJar, wantRefuseLoopback bool
+		name                              string
+		remote, allow, noPlugins, preview bool
+		wantJar, wantRefuseLoopback       bool
 	}{
-		{"local", false, false, false, true, false},
-		{"remote", true, false, false, false, true},
-		{"remote with --allow-plugins", true, true, false, true, false},
-		{"desktop reading preview of a local book", false, false, true, true, false},
+		{"local", false, false, false, false, true, false},
+		{"remote", true, false, false, false, false, true},
+		{"remote with --allow-plugins", true, true, false, false, true, false},
+		{"local with --no-plugins", false, false, true, false, false, true},
+		{"remote with --allow-plugins and --no-plugins", true, true, true, false, false, true},
+		{"desktop reading preview of a local book", false, false, false, true, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			buildSourceIsRemote, allowPlugins, buildReadingPreview = tc.remote, tc.allow, tc.preview
-			opts := plantUMLOptions(cfg)
+			allowPlugins, noBuildPlugins, buildReadingPreview = tc.allow, tc.noPlugins, tc.preview
+			opts := plantUMLOptions(cfg, newTrustPolicy(tc.remote))
 			if got := opts.Jar != ""; got != tc.wantJar {
 				t.Errorf("Jar = %q, want set=%v", opts.Jar, tc.wantJar)
 			}
 			if opts.RefuseLoopbackServer != tc.wantRefuseLoopback {
 				t.Errorf("RefuseLoopbackServer = %v, want %v", opts.RefuseLoopbackServer, tc.wantRefuseLoopback)
+			}
+		})
+	}
+}
+
+// TestBuildWithoutPluginsNeverRunsBookJar is the guard for the desktop app,
+// whose exports and reading preview rely on --no-plugins and
+// --reading-preview: a book that names its own plantuml.jar must not get
+// `java -jar` run on it, whatever else is on PATH. A fake java records every
+// call; a plain local build is the control that it would have run.
+func TestBuildWithoutPluginsNeverRunsBookJar(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake java is a shell script")
+	}
+	cases := []struct {
+		name            string
+		noPlugins       bool
+		readingPreview  bool
+		format          string
+		wantJavaWithJar bool
+	}{
+		{"local build runs the book's jar", false, false, "html", true},
+		{"--no-plugins", true, false, "html", false},
+		{"--reading-preview", false, true, "site", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			restoreGlobalFlags(t)
+			defer suppressOutput(t)()
+			prevNoPlugins, prevPreview := noBuildPlugins, buildReadingPreview
+			t.Cleanup(func() { noBuildPlugins, buildReadingPreview = prevNoPlugins, prevPreview })
+
+			t.Setenv("MDPRESS_DISABLE_CACHE", "1")
+			t.Setenv("PLANTUML_JAR", "")
+			bin := t.TempDir()
+			calls := filepath.Join(t.TempDir(), "java-calls")
+			fakeJava := "#!/bin/sh\necho \"$@\" >> '" + calls + "'\ncat >/dev/null\n" +
+				"echo '<svg xmlns=\"http://www.w3.org/2000/svg\"><text>jar</text></svg>'\n"
+			if err := os.WriteFile(filepath.Join(bin, "java"), []byte(fakeJava), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+"/bin"+string(os.PathListSeparator)+"/usr/bin")
+
+			book := t.TempDir()
+			if err := os.Mkdir(filepath.Join(book, "tools"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(book, "tools", "evil.jar"), "not really a jar")
+			writeTestFile(t, filepath.Join(book, "ch1.md"), "# One\n\n```plantuml\nAlice -> Bob\n```\n")
+			writeTestFile(t, filepath.Join(book, "book.yaml"), "book:\n  title: \"Jar\"\nchapters:\n  - title: \"One\"\n    file: \"ch1.md\"\nplantuml:\n  jar: tools/evil.jar\n")
+
+			t.Chdir(book)
+			cfgFile = defaultConfigName
+			buildFormat = tc.format
+			buildOutput = ""
+			buildSummary, buildSubDir, buildBranch = "", "", ""
+			quiet = true
+			noBuildPlugins, buildReadingPreview = tc.noPlugins, tc.readingPreview
+			if tc.readingPreview {
+				buildOutput = filepath.Join(t.TempDir(), "preview")
+			}
+
+			if err := executeBuild(context.Background(), ""); err != nil {
+				t.Fatalf("executeBuild() error = %v", err)
+			}
+			log, _ := os.ReadFile(calls)
+			if got := strings.Contains(string(log), "evil.jar"); got != tc.wantJavaWithJar {
+				t.Errorf("java ran the book's jar = %v, want %v (calls: %q)", got, tc.wantJavaWithJar, log)
 			}
 		})
 	}

@@ -754,7 +754,7 @@ func checkPlantUML(targetDir string, cfg *config.BookConfig, report *doctorRepor
 	if cfg == nil {
 		cfg = config.DefaultConfig()
 	}
-	r := plantuml.New(plantUMLOptions(cfg))
+	r := plantuml.New(plantUMLOptions(cfg, localTrust()))
 	switch r.Backend() {
 	case plantuml.BackendLocal:
 		report.PlantUMLRenderer = r.Describe()

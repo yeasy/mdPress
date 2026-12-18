@@ -34,7 +34,7 @@ func TestDuplicateChapterTitlesKeepTheirOwnNavigation(t *testing.T) {
 		{Title: "Overview", File: "b.md"},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

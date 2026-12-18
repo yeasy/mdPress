@@ -23,7 +23,7 @@ func TestBuildReportsMissingImageOnce(t *testing.T) {
 	quiet = true
 	handler := &recordingHandler{counts: map[string]int{}}
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"html"}, out, "", slog.New(handler)); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"html"}, out, "", slog.New(handler)); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	const msg = "Image reference could not be resolved; it will be broken in the output"

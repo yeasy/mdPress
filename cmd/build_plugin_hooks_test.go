@@ -56,7 +56,7 @@ func TestBuildRunsRenderAndBuildHooksWithTheirPayloads(t *testing.T) {
 	quiet = true
 	t.Cleanup(func() { quiet = false })
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"html"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"html"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 

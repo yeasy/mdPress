@@ -20,6 +20,7 @@ import (
 // and serve commands.  Plugins are executed at load time (probe), so building
 // or serving an untrusted remote repository would otherwise run arbitrary code
 // from that repository's book.yaml.  For local sources plugins always load.
+// Only newTrustPolicy reads it.
 var allowPlugins bool
 
 // allowRemoteHTML opts in to rendering raw HTML from a remote project's
@@ -27,20 +28,52 @@ var allowPlugins bool
 // remote source renders with markdown.allow_html forced off, whatever its own
 // book.yaml says: the repository is not the user's, and its <script>,
 // <iframe> or <object> would otherwise run in the PDF renderer's Chrome and
-// in the preview server's pages.
+// in the preview server's pages. Only newTrustPolicy reads it.
 var allowRemoteHTML bool
 
 // remoteHTMLWarning keeps the "raw HTML not rendered" notice to one line per
 // process, since serve rebuilds the orchestrator on every change.
 var remoteHTMLWarning sync.Once
 
-// buildSourceIsRemote signals that the currently resolved build/serve source is
-// a remote (e.g. GitHub) repository rather than a local path.  It is set by the
-// build and serve commands right after source.Detect resolves the input and is
-// consulted by newBuildOrchestrator when deciding whether to load book.yaml
-// plugins.  Using a package-level flag keeps newBuildOrchestrator's signature
-// unchanged for existing callers.
-var buildSourceIsRemote bool
+// trustPolicy says what a book may make mdpress run or render on this
+// machine. openProject computes it once, from the source and the command's
+// flags, and it is passed down from there: plugin loading, PlantUML's jar and
+// loopback server, raw HTML and the remote-only checks all read this value
+// and nothing else. The zero value trusts nothing.
+type trustPolicy struct {
+	// Local reports a source on this machine rather than a clone of a
+	// remote repository, whose book.yaml may not name files outside it and
+	// whose PDF may not reach the network around it.
+	Local bool
+	// Code lets the book run programs it chose: the plugins in its
+	// book.yaml, its plantuml.jar, and a PlantUML server on this machine.
+	Code bool
+	// RawHTML lets the book's markdown.allow_html take effect.
+	RawHTML bool
+	// codeOff reports that the user turned the book's code off
+	// (--no-plugins, the reading preview), so leaving it out needs no
+	// warning.
+	codeOff bool
+}
+
+// newTrustPolicy computes the policy for a local or remote source from the
+// command's flags. It is the only reader of those flags.
+func newTrustPolicy(remote bool) trustPolicy {
+	off := noBuildPlugins || buildReadingPreview
+	return trustPolicy{
+		Local:   !remote,
+		Code:    !off && (!remote || allowPlugins),
+		RawHTML: !remote || allowRemoteHTML,
+		codeOff: off,
+	}
+}
+
+// localTrust is the policy of the user's own project when no build flag
+// restricts it: everything book.yaml asks for. validate and doctor, which
+// only read local directories, use it.
+func localTrust() trustPolicy {
+	return trustPolicy{Local: true, Code: true, RawHTML: true}
+}
 
 // BuildOrchestrator encapsulates the shared build initialization workflow
 // used by both `build` and `serve` commands.
@@ -52,6 +85,8 @@ type buildOrchestrator struct {
 	// PluginManager manages loaded plugins and dispatches hook calls throughout the
 	// build pipeline.  It is an empty (no-op) Manager when no plugins are configured.
 	PluginManager *plugin.Manager
+	// Trust is what the book may run or render; see trustPolicy.
+	Trust trustPolicy
 }
 
 // customThemePath returns the on-disk YAML file the configured theme should
@@ -91,12 +126,12 @@ func customThemePath(cfg *config.BookConfig) string {
 
 // NewBuildOrchestrator creates a fully initialized orchestrator from config.
 // It loads the theme (custom theme file, or built-in with fallback), creates
-// the parser, and loads the glossary.
-func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOrchestrator, error) {
+// the parser, and loads the glossary and, as trust allows, the plugins.
+func newBuildOrchestrator(cfg *config.BookConfig, trust trustPolicy, logger *slog.Logger) (*buildOrchestrator, error) {
 	// A remote project's book.yaml must not name files outside the clone:
 	// the custom CSS, cover image and theme file below are read from disk
 	// and published.
-	if buildSourceIsRemote && cfg != nil {
+	if !trust.Local && cfg != nil {
 		if err := cfg.ValidateRemoteSource(); err != nil {
 			return nil, fmt.Errorf("remote project configuration: %w", err)
 		}
@@ -155,7 +190,7 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 		thm.CodeTheme = cfg.Style.CodeTheme
 	}
 
-	restrictRemoteRawHTML(cfg, logger)
+	restrictRemoteRawHTML(cfg, trust, logger)
 
 	// Load the glossary when configured.
 	var gloss *glossary.Glossary
@@ -166,7 +201,7 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 		}
 	}
 
-	pluginMgr := loadBookPlugins(cfg, logger)
+	pluginMgr := loadBookPlugins(cfg, trust, logger)
 
 	return &buildOrchestrator{
 		Config:        cfg,
@@ -174,14 +209,15 @@ func newBuildOrchestrator(cfg *config.BookConfig, logger *slog.Logger) (*buildOr
 		Gloss:         gloss,
 		Logger:        logger,
 		PluginManager: pluginMgr,
+		Trust:         trust,
 	}, nil
 }
 
-// restrictRemoteRawHTML turns raw HTML off for a remote source unless the
-// user passed --allow-html. It overrides the project's own book.yaml, which
-// is as untrusted as its Markdown.
-func restrictRemoteRawHTML(cfg *config.BookConfig, logger *slog.Logger) {
-	if !buildSourceIsRemote || allowRemoteHTML || cfg == nil || !cfg.AllowRawHTML() {
+// restrictRemoteRawHTML turns raw HTML off unless trust allows it: for a
+// remote source, unless the user passed --allow-html. It overrides the
+// project's own book.yaml, which is as untrusted as its Markdown.
+func restrictRemoteRawHTML(cfg *config.BookConfig, trust trustPolicy, logger *slog.Logger) {
+	if trust.RawHTML || cfg == nil || !cfg.AllowRawHTML() {
 		return
 	}
 	off := false
@@ -191,24 +227,25 @@ func restrictRemoteRawHTML(cfg *config.BookConfig, logger *slog.Logger) {
 	})
 }
 
-// loadBookPlugins loads the plugins declared in book.yaml. A loading error
-// produces a warning but does not abort the build.
+// loadBookPlugins loads the plugins declared in book.yaml, as trust allows.
+// A loading error produces a warning but does not abort the build.
 //
 // Plugins execute at load time (probe), so refuse to run plugins declared
 // by a remote project unless the user explicitly opts in with
 // --allow-plugins. Desktop exports opt out for local books too.
-func loadBookPlugins(cfg *config.BookConfig, logger *slog.Logger) *plugin.Manager {
-	switch {
-	case noBuildPlugins || buildReadingPreview:
+func loadBookPlugins(cfg *config.BookConfig, trust trustPolicy, logger *slog.Logger) *plugin.Manager {
+	if cfg == nil || len(cfg.Plugins) == 0 {
 		return plugin.NewManager()
-	case buildSourceIsRemote && !allowPlugins && cfg != nil && len(cfg.Plugins) > 0:
-		logger.Warn(fmt.Sprintf("Refusing to run %d plugin(s) from a remote project; pass --allow-plugins to trust and execute them.", len(cfg.Plugins)))
-		return plugin.NewManager()
-	default:
-		return plugin.MustLoadPlugins(cfg, func(msg string) {
-			logger.Warn(msg)
-		})
 	}
+	if !trust.Code {
+		if !trust.Local && !trust.codeOff {
+			logger.Warn(fmt.Sprintf("Refusing to run %d plugin(s) from a remote project; pass --allow-plugins to trust and execute them.", len(cfg.Plugins)))
+		}
+		return plugin.NewManager()
+	}
+	return plugin.MustLoadPlugins(cfg, func(msg string) {
+		logger.Warn(msg)
+	})
 }
 
 // ProcessChapters runs the ChapterPipeline and returns results.
@@ -226,6 +263,7 @@ func (o *buildOrchestrator) ProcessChaptersWithOptions(ctx context.Context, opti
 		ctx = context.Background()
 	}
 	pipeline := newChapterPipeline(o.Config, o.Theme, o.Gloss, o.Logger, o.PluginManager)
+	pipeline.trust = o.Trust
 	return pipeline.ProcessWithOptions(ctx, options)
 }
 

@@ -79,6 +79,9 @@ type chapterPipeline struct {
 	mermaid          mermaidStage
 	mermaidBrowser   *pdf.Browser
 	readerEditRanges bool
+	// trust decides what the book may run, such as its plantuml.jar. A
+	// pipeline made outside an orchestrator trusts nothing.
+	trust trustPolicy
 }
 
 // NewChapterPipeline creates a new chapter pipeline with the given configuration.

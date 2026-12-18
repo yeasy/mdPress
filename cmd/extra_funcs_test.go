@@ -416,7 +416,7 @@ func TestNewBuildOrchestrator_MinimalConfig(t *testing.T) {
 	cfg := config.DefaultConfig()
 	logger := slog.Default()
 
-	orch, err := newBuildOrchestrator(cfg, logger)
+	orch, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -441,7 +441,7 @@ func TestNewBuildOrchestrator_InvalidThemeFallback(t *testing.T) {
 	logger := slog.Default()
 
 	// Should fall back to "technical" and succeed.
-	orch, err := newBuildOrchestrator(cfg, logger)
+	orch, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
