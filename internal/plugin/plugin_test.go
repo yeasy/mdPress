@@ -3,7 +3,11 @@ package plugin_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/plugin"
@@ -268,5 +272,39 @@ func TestPhaseConstants(t *testing.T) {
 	}
 	if len(seen) != 7 {
 		t.Errorf("expected 7 distinct phases, got %d", len(seen))
+	}
+}
+
+// TestManager_RunHook_SerializesEachPlugin pins that RunHook may be called
+// from several goroutines (after_parse runs in the parallel chapter workers)
+// while each plugin still sees one call at a time.
+func TestManager_RunHook_SerializesEachPlugin(t *testing.T) {
+	mgr := plugin.NewManager()
+	var inside, overlaps atomic.Int32
+	mgr.Register(&mockPlugin{
+		name:  "slow",
+		hooks: []plugin.Phase{plugin.PhaseAfterParse},
+		execFn: func(ctx *plugin.HookContext) (*plugin.HookResult, error) {
+			if inside.Add(1) > 1 {
+				overlaps.Add(1)
+			}
+			time.Sleep(time.Millisecond)
+			inside.Add(-1)
+			return &plugin.HookResult{Content: ctx.Content + "!"}, nil
+		},
+	})
+
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			ctx := &plugin.HookContext{Context: context.Background(), Phase: plugin.PhaseAfterParse, Content: fmt.Sprint(i)}
+			if err := mgr.RunHook(ctx); err != nil || ctx.Content != fmt.Sprint(i)+"!" {
+				t.Errorf("chapter %d: content %q, err %v", i, ctx.Content, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := overlaps.Load(); n != 0 {
+		t.Errorf("the plugin ran %d calls concurrently", n)
 	}
 }

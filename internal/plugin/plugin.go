@@ -13,6 +13,7 @@ package plugin
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/yeasy/mdpress/internal/config"
 )
@@ -133,8 +134,13 @@ type Plugin interface {
 }
 
 // Manager registers plugins and dispatches hook calls to them in order.
+// RunHook may be called from several goroutines at once (the after_parse
+// phase runs in the parallel chapter workers); each plugin still handles one
+// call at a time.
 type Manager struct {
 	plugins []Plugin
+	// busy serializes the calls to each plugin, by index in plugins.
+	busy []*sync.Mutex
 }
 
 // NewManager creates an empty Manager.
@@ -148,6 +154,7 @@ func NewManager() *Manager {
 // Plugins are executed in registration order.
 func (m *Manager) Register(p Plugin) {
 	m.plugins = append(m.plugins, p)
+	m.busy = append(m.busy, &sync.Mutex{})
 }
 
 // InitAll calls Init on every registered plugin.
@@ -170,11 +177,13 @@ func (m *Manager) InitAll(cfg *config.BookConfig) error {
 // HookResult.Stop the remaining plugins are skipped.
 // The first plugin error is returned wrapped in a PluginError.
 func (m *Manager) RunHook(hookCtx *HookContext) error {
-	for _, p := range m.plugins {
+	for i, p := range m.plugins {
 		if !m.pluginHandlesPhase(p, hookCtx.Phase) {
 			continue
 		}
+		m.busy[i].Lock()
 		result, err := p.Execute(hookCtx)
+		m.busy[i].Unlock()
 		if err != nil {
 			return &PluginError{
 				PluginName: p.Name(),
