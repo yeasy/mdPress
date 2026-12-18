@@ -918,28 +918,32 @@
     }
   }
 
-  // Compare the generated menu, ignoring absolute href rewrites, expansion
-  // state and the current-page highlight. Group ownership matters even when
-  // the order and labels did not change.
-  function sameBookShell(doc) {
+  // The page around the menu: language, book title, reader and styles. A
+  // rebuild that changes any of these needs the whole page.
+  function sameBookFrame(doc) {
     if (document.documentElement.lang !== doc.documentElement.lang ||
         document.querySelector('.sidebar-header')?.textContent !== doc.querySelector('.sidebar-header')?.textContent ||
         mainContent.querySelector('[data-reader-version]')?.dataset.readerVersion !==
           doc.querySelector('.content [data-reader-version]')?.dataset.readerVersion) return false;
     var css = document.querySelectorAll('link[rel="stylesheet"]');
     var nextCSS = doc.querySelectorAll('link[rel="stylesheet"]');
+    return css.length === nextCSS.length && !Array.from(css).some(function(link, i) {
+      var url = new URL(link.getAttribute('href'), initialURL);
+      url.searchParams.delete('t'); // Added by the live stylesheet refresher.
+      return url.href !== nextCSS[i].href;
+    });
+  }
+
+  // Compare the generated menu, ignoring absolute href rewrites, expansion
+  // state and the current-page highlight. Group ownership matters even when
+  // the order and labels did not change.
+  function sameMenu(doc) {
     // Pages that keep the menu in a shared file name that file by its contents.
     var contents = document.querySelector('.sidebar-nav')?.dataset.contents;
     var nextContents = doc.querySelector('.sidebar-nav')?.dataset.contents;
     if (contents || nextContents) {
-      if (!contents || !nextContents || contents.split('/').pop() !== nextContents.split('/').pop()) return false;
+      return !!contents && !!nextContents && contents.split('/').pop() === nextContents.split('/').pop();
     }
-    if (css.length !== nextCSS.length || Array.from(css).some(function(link, i) {
-      var url = new URL(link.getAttribute('href'), initialURL);
-      url.searchParams.delete('t'); // Added by the live stylesheet refresher.
-      return url.href !== nextCSS[i].href;
-    })) return false;
-    if (contents) return true;
     var selector = '.sidebar-nav .nav-section, .sidebar-nav .nav-chapter';
     var current = document.querySelectorAll(selector);
     var next = doc.querySelectorAll(selector);
@@ -952,10 +956,41 @@
     });
   }
 
+  // A rebuild that renamed or moved a chapter changes only the menu. It is
+  // put in place, so the page does not reload and lose its scroll.
+  function rebuiltMenu(doc, base) {
+    var nav = doc.querySelector('.sidebar-nav');
+    if (!sidebarNav || !nav || !sameBookFrame(doc)) return null;
+    makeLinksAbsolute(nav.querySelectorAll('a[href]'), base);
+    return { html: nav.innerHTML, contents: nav.dataset.contents || '' };
+  }
+
+  function replaceMenu(menu) {
+    var expanded = Array.from(sidebarNav.querySelectorAll('.nav-group.expanded[data-group-file]'), function(group) {
+      return group.dataset.groupFile;
+    });
+    var scroller = sidebarNav.closest('.sidebar') || sidebarNav;
+    var top = scroller.scrollTop;
+    sidebarNav.innerHTML = menu.html;
+    if (menu.contents) sidebarNav.dataset.contents = menu.contents;
+    else delete sidebarNav.dataset.contents;
+    contentsRequest = null;
+    sidebarNav.querySelectorAll('.nav-group[data-group-file]').forEach(function(group) {
+      if (expanded.indexOf(group.dataset.groupFile) >= 0) expandGroupChain(group);
+    });
+    scroller.scrollTop = top;
+    refreshPageContext();
+    syncSidebarForCurrentFile();
+    updateActiveNavigation();
+    if (sidebarNav.querySelector('[data-lazy]')) loadSidebarContents();
+  }
+
   function parseFetchedPage(html, fallbackURL, rebuilding) {
     var doc = new DOMParser().parseFromString(html, 'text/html');
     var content = doc.querySelector('.content');
-    if (!content || (rebuilding && !sameBookShell(doc))) return null;
+    if (!content) return null;
+    var menu = null;
+    if (rebuilding && !(sameBookFrame(doc) && sameMenu(doc)) && !(menu = rebuiltMenu(doc, fallbackURL))) return null;
     // Another site can sit below this one, such as a book's English edition
     // in en/. Its pages name their chapter from their own root, and need
     // their own menu, search and notes.
@@ -970,6 +1005,7 @@
       contentHTML: content.innerHTML,
       breadcrumbHTML: breadcrumbHTML,
       languages: languageTargets(doc, fallbackURL),
+      menu: menu,
       url: fallbackURL
     };
   }
@@ -1171,6 +1207,7 @@
       if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
       pageCache.set(pageKey(location), payload);
       var savedScroll = window.scrollY || document.documentElement.scrollTop;
+      if (payload.menu) replaceMenu(payload.menu);
       document.dispatchEvent(new Event('reader-book-rebuild'));
       // A different chapter can change the index without changing this page.
       // Keep selection, notes and scroll intact. External media may have

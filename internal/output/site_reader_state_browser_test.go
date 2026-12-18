@@ -145,7 +145,7 @@ func TestSiteLiveReloadPreservesArticleAndUpdatesMenu(t *testing.T) {
 		files.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
-	var deferred, kept bool
+	var deferred, kept, inPlace bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/start.html"),
 		chromedp.WaitReady(chromedp.CSS("#reader-bookmark")),
@@ -179,13 +179,19 @@ func TestSiteLiveReloadPreservesArticleAndUpdatesMenu(t *testing.T) {
 			active = false;
 			return held && window.paragraph.isConnected;
 		})()`, &deferred, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
-		chromedp.Evaluate[chromedp.Void](`document.body.dataset.beforeReload = 'true'; void window.__mdpressLiveReload()`),
-		chromedp.WaitReady(chromedp.CSS(`body:not([data-before-reload]) #reader-bookmark`)),
+		// A renamed chapter changes only the menu, which is put in place.
+		chromedp.Evaluate[chromedp.Void](`document.body.dataset.beforeReload = 'true'`),
+		chromedp.Evaluate[chromedp.Void](`window.__mdpressLiveReload()`, func(p *runtime.EvaluateParams) { p.AwaitPromise = new(true) }),
 		chromedp.Poll[chromedp.Void](`document.querySelector('.nav-chapter[data-file="other.html"]')?.textContent === 'Renamed'`),
+		evalInto(`document.body.dataset.beforeReload === 'true' &&
+			document.querySelector('.nav-chapter[data-file="guide/read.html"]').getAttribute('aria-current') === 'page'`, &inPlace),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !deferred {
 		t.Fatal("chapter refresh overwrote an editor opened during the request")
+	}
+	if !inPlace {
+		t.Fatal("renaming a chapter reloaded the page instead of updating the menu in place")
 	}
 }
