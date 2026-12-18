@@ -20,6 +20,8 @@ func TestLiveReloadScriptFillsPlaceholders(t *testing.T) {
 		`msg.type === "` + msgTypeBuildStart + `"`,
 		`#mdpress-serve-tools`,
 		"/__mdpress_ws",
+		// The block patcher ships with the preview, not in every book's reader.
+		"window.__mdpressPatchContent = function",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("injected script missing %q", want)

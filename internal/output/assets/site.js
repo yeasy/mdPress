@@ -213,47 +213,12 @@
   }
 
   // --- Rebuilt pages change block by block ---
-  // A live reload puts in only the blocks whose markup changed, so the rest
-  // of the page, its pictures, diagrams and opened code included, stays as
-  // it is on screen. Blocks are compared as the build wrote them: the reader
-  // scripts change the page after it arrives, and the source offsets an
-  // author preview marks every block with move whenever text above changes.
-  var sourceMarker = 'data-mdpress-inline';
-  var builtBlocks = [];
-  function markedIn(node) {
-    if (node.nodeType !== 1) return [];
-    var marked = Array.from(node.querySelectorAll('[' + sourceMarker + ']'));
-    if (node.hasAttribute(sourceMarker)) marked.unshift(node);
-    return marked;
-  }
-  function builtBlock(node) {
-    if (node.nodeType !== 1) return { node: node, key: node.nodeType + ':' + node.nodeValue, marks: 0 };
-    var marked = markedIn(node);
-    if (!marked.length) return { node: node, key: node.outerHTML, marks: 0 };
-    var copy = node.cloneNode(true);
-    markedIn(copy).forEach(function(el) { el.removeAttribute(sourceMarker); });
-    return { node: node, key: copy.outerHTML, marks: marked.length };
-  }
-  // Only a live reload compares blocks, so a page notes just its nodes and
-  // the markup they were built from, and works out the keys when asked.
-  var builtNodes = [], builtMarkup = '';
+  // The preview server's patcher puts in only the blocks a rebuild changed.
+  // It compares blocks as the build wrote them, so the page notes its nodes
+  // and the markup they were built from before reader scripts change them.
+  var built = { nodes: [], markup: '' };
   function recordBlocks(markup) {
-    builtNodes = mainContent ? Array.from(mainContent.childNodes) : [];
-    builtMarkup = markup;
-    builtBlocks = null;
-  }
-  function recordedBlocks() {
-    if (builtBlocks) return builtBlocks;
-    var template = document.createElement('template');
-    template.innerHTML = builtMarkup;
-    var parsed = template.content.childNodes;
-    builtBlocks = builtNodes.map(function(node, i) {
-      // Markup that does not part the same way matches nothing.
-      var entry = parsed.length === builtNodes.length ? builtBlock(parsed[i]) : { key: '\u0000' + i, marks: 0 };
-      entry.node = node;
-      return entry;
-    });
-    return builtBlocks;
+    built = { nodes: mainContent ? Array.from(mainContent.childNodes) : [], markup: markup };
   }
 
   // Keep the server markup before reader controls or heading anchors mutate
@@ -1077,121 +1042,12 @@
     }
   }
 
-  // The block of the page that shows a built node: reader scripts wrap
-  // tables and code in boxes of their own.
-  function shownBlock(node) {
-    while (node && node.parentNode !== mainContent) node = node.parentNode;
-    return node || null;
-  }
-  // Pairs the blocks that stay. Only a block still showing what was built
-  // can stay: the editor marks those it has changed on screen.
-  function pairBlocks(old, next, media) {
-    var blocks = old.map(function(entry) { return shownBlock(entry.node); });
-    var shown = blocks.map(function(block, i) {
-      var entry = old[i];
-      if (!block || (block.nodeType === 1 && (block.matches('[data-mdpress-touched], .mdpress-inline-edit') ||
-          block.querySelector('[data-mdpress-touched], .mdpress-inline-edit, .mdpress-title-field') ||
-          (media && block.querySelector(media)) || markedIn(block).length !== entry.marks))) return null;
-      return block;
-    });
-    shown.forEach(function(block, i) {
-      if (block && shown.indexOf(block) !== i) shown[i] = shown[shown.indexOf(block)] = null;
-    });
-    function same(i, j) { return shown[i] && old[i].key === next[j].key; }
-    var pairs = new Array(next.length).fill(-1);
-    var start = 0, endOld = old.length, endNew = next.length;
-    while (start < endOld && start < endNew && same(start, start)) { pairs[start] = start; start++; }
-    while (endOld > start && endNew > start && same(endOld - 1, endNew - 1)) pairs[--endNew] = --endOld;
-    var rows = endOld - start, columns = endNew - start;
-    if (rows && columns && rows * columns <= 250000) {
-      // The longest run of blocks in the same order, on what is left.
-      var width = columns + 1, length = new Int32Array((rows + 1) * width);
-      for (var i = rows - 1; i >= 0; i--) {
-        for (var j = columns - 1; j >= 0; j--) {
-          length[i * width + j] = same(start + i, start + j) ? length[(i + 1) * width + j + 1] + 1
-            : Math.max(length[(i + 1) * width + j], length[i * width + j + 1]);
-        }
-      }
-      for (var a = 0, b = 0; a < rows && b < columns;) {
-        if (same(start + a, start + b)) { pairs[start + b] = start + a; a++; b++; }
-        else if (length[(a + 1) * width + b] >= length[a * width + b + 1]) a++;
-        else b++;
-      }
-    }
-    return { pairs: pairs, shown: shown, blocks: blocks };
-  }
-  // The block whose place on screen the reader is following: the first one
-  // in view, or the block that takes its place.
-  function placeHeld(plan) {
-    var line = Math.max(0, document.querySelector('.page-header')?.getBoundingClientRect().bottom || 0);
-    var nodes = Array.from(mainContent.childNodes);
-    var first = nodes.find(function(node) {
-      if (node.nodeType !== 1) return false;
-      var rect = node.getBoundingClientRect();
-      return rect.height && rect.bottom > line;
-    });
-    if (!first || first.getBoundingClientRect().top > window.innerHeight) return null;
-    var top = first.getBoundingClientRect().top;
-    var index = plan.blocks.indexOf(first);
-    if (index < 0) {
-      // Not a built block: hold the built block after it instead.
-      for (var node = first.nextSibling; node && index < 0; node = node.nextSibling) index = plan.blocks.indexOf(node);
-      if (index < 0) return null;
-      top = plan.blocks[index].getBoundingClientRect().top;
-    }
-    var stays = plan.pairs.indexOf(index) >= 0;
-    return { top: top, find: function(nodes) {
-      if (stays) return plan.blocks[index];
-      // The first new block after the last one that stayed above it.
-      var before = -1;
-      plan.pairs.forEach(function(from, to) { if (from >= 0 && from < index) before = to; });
-      for (var to = before + 1; to < nodes.length; to++) {
-        if (nodes[to].nodeType === 1) return nodes[to];
-      }
-      return null;
-    } };
-  }
-  function patchContent(contentHTML, media) {
-    var template = document.createElement('template');
-    template.innerHTML = contentHTML;
-    var next = Array.from(template.content.childNodes, builtBlock);
-    var built = recordedBlocks();
-    var plan = pairBlocks(built, next, media);
-    var held = placeHeld(plan);
-    var nodes = next.map(function(entry, to) {
-      var from = plan.pairs[to];
-      if (from < 0) return entry.node;
-      // The block stays; only its offsets in the source move.
-      var marked = markedIn(plan.shown[from]);
-      markedIn(entry.node).forEach(function(el, k) { marked[k].setAttribute(sourceMarker, el.getAttribute(sourceMarker)); });
-      next[to] = { node: built[from].node, key: entry.key, marks: entry.marks };
-      return plan.shown[from];
-    });
-    // The browser's own scroll anchoring would follow a block of its choosing.
-    var root = document.documentElement;
-    if (!root.style.overflowAnchor) {
-      root.style.overflowAnchor = 'none';
-      requestAnimationFrame(function() { requestAnimationFrame(function() { root.style.overflowAnchor = ''; }); });
-    }
-    var staying = new Set(nodes);
-    Array.from(mainContent.childNodes).forEach(function(node) { if (!staying.has(node)) node.remove(); });
-    var at = mainContent.firstChild;
-    nodes.forEach(function(node) {
-      if (node === at) at = at.nextSibling;
-      else mainContent.insertBefore(node, at);
-    });
-    builtBlocks = next;
-    return held && { top: held.top, block: held.find(nodes) };
-  }
-
   function replacePageContent(payload, patch) {
     if (window.__clearSelectionHighlights) window.__clearSelectionHighlights();
     var held = null;
-    if (patch) held = patchContent(payload.contentHTML, patch.media);
-    else {
-      mainContent.innerHTML = payload.contentHTML;
-      recordBlocks(payload.contentHTML);
-    }
+    if (patch && window.__mdpressPatchContent) held = window.__mdpressPatchContent(mainContent, built, payload.contentHTML, patch.media);
+    else mainContent.innerHTML = payload.contentHTML;
+    recordBlocks(payload.contentHTML);
     document.title = payload.title;
     showMetadata(payload.metadata);
     closeChapterMenu();

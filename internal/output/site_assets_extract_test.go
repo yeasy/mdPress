@@ -198,3 +198,16 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 		}
 	})
 }
+
+// Only the preview server patches a rebuilt chapter block by block; the
+// reader every published book ships just calls its patcher when it is there.
+func TestSiteScriptLeavesBlockPatchingToThePreview(t *testing.T) {
+	for _, preview := range []string{"function pairBlocks", "function placeHeld", "__mdpressPatchContent = "} {
+		if strings.Contains(siteScriptFile, preview) {
+			t.Errorf("site.js carries preview-only code %q", preview)
+		}
+	}
+	if !strings.Contains(siteScriptFile, "window.__mdpressPatchContent(") {
+		t.Error("site.js no longer hands rebuilt chapters to the preview's patcher")
+	}
+}

@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
-- A page no longer works out, as it loads, how its blocks compare for the browser preview's rebuilds. It keeps the markup it was built from and compares only when a rebuild arrives, so published sites do no extra work.
+- The code that puts in only the changed blocks of a rebuilt page now comes with the browser preview instead of with every book's reader. Published sites and single-file books are back to their 0.26.0 size and do no extra work as a page loads.
 
 ---
 
