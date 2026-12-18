@@ -29,6 +29,7 @@ type ReaderAI struct {
 	chatGPT   *readerai.ChatGPT
 	providers *readerai.Providers
 
+	keys     readerAIKeys
 	mu       sync.Mutex
 	profiles map[string]*readerAIProfile
 }
