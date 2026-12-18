@@ -184,13 +184,32 @@ func TestExtractLocalFilesPublishesChapterImages(t *testing.T) {
 		}
 	})
 
+	t.Run("single-quoted src is published too", func(t *testing.T) {
+		a := newAssetExtractor(t.TempDir())
+		got := a.ExtractLocalFiles(`<img alt='q' src='../images/banner.png'>`, "chapters/ch1.html", book, "chapters")
+		if strings.Contains(got, "banner.png") || !strings.Contains(got, `src="../assets/img-`) {
+			t.Errorf("single-quoted image was not published: %s", got)
+		}
+		if !strings.Contains(got, `alt='q'`) {
+			t.Errorf("surrounding attributes were lost: %s", got)
+		}
+	})
+
 	t.Run("leaves references it must not publish", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "secret.png")
+		if err := os.WriteFile(outside, img, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(book, "images", "link.png")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
 		a := newAssetExtractor(t.TempDir())
 		for name, in := range map[string]string{
 			"escapes the project": `<img src="../../../../etc/passwd">`,
 			"remote":              `<img src="https://example.com/a.png">`,
 			"data uri":            `<img src="data:image/png;base64,AAAA">`,
 			"missing file":        `<img src="../images/absent.png">`,
+			"symlink out of root": `<img src="../images/link.png">`,
 		} {
 			if got := a.ExtractLocalFiles(in, "chapters/ch1.html", book, "chapters"); got != in {
 				t.Errorf("%s: expected the reference untouched\n got: %s\nwant: %s", name, got, in)

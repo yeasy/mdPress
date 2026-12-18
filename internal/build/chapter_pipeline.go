@@ -239,6 +239,10 @@ func (p *chapterPipeline) parseChapterWorker(
 	htmlContent := doc.HTML
 	chapterDir := filepath.Dir(chapterPath)
 	imageOptions.Logger = p.Logger
+	// This is the one pass that reports an image it cannot resolve, so the
+	// warning names the chapter; the formats resolve the same references
+	// again (internal/assets) without repeating it.
+	imageOptions.Chapter = chDef.File
 	processedHTML, err := utils.ProcessImagesWithOptions(htmlContent, chapterDir, imageOptions)
 	if err != nil {
 		p.Logger.Warn("failed to process images", slog.String("file", chDef.File), slog.Any("error", err))

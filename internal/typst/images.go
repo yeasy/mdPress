@@ -20,6 +20,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/yeasy/mdpress/internal/assets"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -449,27 +450,13 @@ func bookImagePath(dest, chapterDir, root string) (string, error) {
 }
 
 // relativeInside returns path relative to root when path lies inside root,
-// both before and after resolving symlinks.
+// both as spelled and with symlinks followed.
 func relativeInside(root, path string) (string, bool) {
-	inside := func(root, path string) (string, bool) {
-		rel, err := filepath.Rel(root, path)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-			return "", false
-		}
-		return rel, true
-	}
-	rel, ok := inside(root, path)
-	if !ok {
+	if !assets.Within(root, path) {
 		return "", false
 	}
-	realRoot, errRoot := filepath.EvalSymlinks(root)
-	realPath, errPath := filepath.EvalSymlinks(path)
-	if errRoot == nil && errPath == nil {
-		if _, ok := inside(realRoot, realPath); !ok {
-			return "", false
-		}
-	}
-	return rel, true
+	rel, err := filepath.Rel(root, path)
+	return rel, err == nil
 }
 
 // ---- Staging images Typst cannot read itself ----

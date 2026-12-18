@@ -1061,8 +1061,9 @@ func navHeadingNumbers(headings []renderer.NavHeading, numbers map[string]string
 // brackets, escapes and percent-encoding are understood rather than taken as
 // part of the file name. Each local image is resolved relative to chapterDir
 // (see typst.BookImagePath) and rewritten to a root-relative path; one that is
-// missing or outside the root is replaced with its alt text and a warning, so
-// a single broken image does not abort the whole PDF build. Remote and data:
+// missing or outside the root is replaced with its alt text, so a single
+// broken image does not abort the whole PDF build; the chapter pipeline has
+// reported it. Remote and data:
 // images are left for the Typst generator, which downloads or decodes them.
 func rewriteTypstImagePaths(md, chapterDir, root string, logger *slog.Logger) string {
 	if md == "" {
@@ -1072,7 +1073,13 @@ func rewriteTypstImagePaths(md, chapterDir, root string, logger *slog.Logger) st
 		path, err := typst.BookImagePath(dest, chapterDir, root)
 		if err != nil {
 			if logger != nil {
-				logger.Warn("Typst: skipping image, using its alt text",
+				// The chapter pipeline has already reported a missing image
+				// and one outside the book, with its chapter.
+				level := slog.LevelWarn
+				if errors.Is(err, typst.ErrImageNotFound) || errors.Is(err, typst.ErrImageOutsideRoot) {
+					level = slog.LevelDebug
+				}
+				logger.Log(context.Background(), level, "Typst: skipping image, using its alt text",
 					slog.String("path", dest), slog.String("reason", err.Error()))
 			}
 			return "", false
