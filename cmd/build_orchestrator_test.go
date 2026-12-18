@@ -696,12 +696,11 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-		orch, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true), logger)
-		if err != nil {
-			t.Fatalf("newBuildOrchestrator failed: %v", err)
-		}
-		if orch.PluginManager == nil {
-			t.Fatal("PluginManager should not be nil")
+		// The declared plugin does not exist, so trying to load it fails
+		// the build instead of quietly publishing without it.
+		_, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true), logger)
+		if err == nil || !strings.Contains(err.Error(), `plugin "sample" failed to load`) {
+			t.Fatalf("newBuildOrchestrator error = %v, want a load failure naming the plugin", err)
 		}
 		if strings.Contains(buf.String(), "Refusing to run") {
 			t.Errorf("did not expect refusal warning when --allow-plugins is set, got: %q", buf.String())
@@ -714,8 +713,8 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-		if _, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(false), logger); err != nil {
-			t.Fatalf("newBuildOrchestrator failed: %v", err)
+		if _, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(false), logger); err == nil || !strings.Contains(err.Error(), `"sample"`) {
+			t.Fatalf("newBuildOrchestrator error = %v, want a load failure naming the plugin", err)
 		}
 		if strings.Contains(buf.String(), "Refusing to run") {
 			t.Errorf("local source should not be gated, got: %q", buf.String())

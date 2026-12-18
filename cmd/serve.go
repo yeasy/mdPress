@@ -326,7 +326,10 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// before_serve and after_serve bracket the server's life. Each rebuild
 	// loads and releases plugins of its own, so these two phases use a set
 	// loaded once, under the same trust rules as a build.
-	servePlugins := loadBookPlugins(cfg, proj.Trust, logger)
+	servePlugins, err := loadBookPlugins(cfg, proj.Trust, logger)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		if err := servePlugins.CleanupAll(); err != nil {
 			logger.Warn("plugin cleanup failed", slog.Any("error", err))

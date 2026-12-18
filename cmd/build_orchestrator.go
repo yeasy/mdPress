@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -201,7 +202,10 @@ func newBuildOrchestrator(cfg *config.BookConfig, trust trustPolicy, logger *slo
 		}
 	}
 
-	pluginMgr := loadBookPlugins(cfg, trust, logger)
+	pluginMgr, err := loadBookPlugins(cfg, trust, logger)
+	if err != nil {
+		return nil, err
+	}
 
 	return &buildOrchestrator{
 		Config:        cfg,
@@ -228,24 +232,42 @@ func restrictRemoteRawHTML(cfg *config.BookConfig, trust trustPolicy, logger *sl
 }
 
 // loadBookPlugins loads the plugins declared in book.yaml, as trust allows.
-// A loading error produces a warning but does not abort the build.
 //
 // Plugins execute at load time (probe), so refuse to run plugins declared
 // by a remote project unless the user explicitly opts in with
 // --allow-plugins. Desktop exports opt out for local books too.
-func loadBookPlugins(cfg *config.BookConfig, trust trustPolicy, logger *slog.Logger) *plugin.Manager {
+//
+// Each plugin loads on its own and each failure is reported, but a declared
+// plugin that cannot load fails the build: publishing without it would
+// silently leave out whatever it adds.
+func loadBookPlugins(cfg *config.BookConfig, trust trustPolicy, logger *slog.Logger) (*plugin.Manager, error) {
 	if cfg == nil || len(cfg.Plugins) == 0 {
-		return plugin.NewManager()
+		return plugin.NewManager(), nil
 	}
 	if !trust.Code {
 		if !trust.Local && !trust.codeOff {
 			logger.Warn(fmt.Sprintf("Refusing to run %d plugin(s) from a remote project; pass --allow-plugins to trust and execute them.", len(cfg.Plugins)))
 		}
-		return plugin.NewManager()
+		return plugin.NewManager(), nil
 	}
-	return plugin.MustLoadPlugins(cfg, func(msg string) {
-		logger.Warn(msg)
-	})
+	mgr, err := plugin.LoadPlugins(cfg)
+	if err == nil {
+		return mgr, nil
+	}
+	var names []string
+	for _, loadErr := range plugin.LoadErrors(err) {
+		logger.Warn("plugin failed to load", slog.String("plugin", loadErr.Name), slog.Any("error", loadErr.Err))
+		names = append(names, strconv.Quote(loadErr.Name))
+	}
+	if cleanupErr := mgr.CleanupAll(); cleanupErr != nil {
+		logger.Warn("plugin cleanup failed", slog.Any("error", cleanupErr))
+	}
+	subject := "plugin " + names[0]
+	if len(names) > 1 {
+		subject = "plugins " + strings.Join(names, ", ")
+	}
+	return nil, fmt.Errorf("%s failed to load (see the warnings above): fix the path or program under plugins: in book.yaml, remove the entry, or build with --no-plugins to skip every plugin",
+		subject)
 }
 
 // ProcessChapters runs the ChapterPipeline and returns results.
