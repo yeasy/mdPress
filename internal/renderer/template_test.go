@@ -132,7 +132,7 @@ func TestTemplateChaptersSection(t *testing.T) {
 	if !strings.Contains(htmlTemplate, "<div class=\"chapter\" id=\"{{.ID}}\"") {
 		t.Error("htmlTemplate should render chapter with ID attribute")
 	}
-	if !strings.Contains(htmlTemplate, "<h1 class=\"chapter-title\">{{if .Number}}<span class=\"heading-number\">{{.Number}} </span>{{end}}{{.Title}}</h1>") {
+	if !strings.Contains(htmlTemplate, "<h1 class=\"chapter-title\"{{if .Depth}} aria-level=\"{{.Level}}\"{{end}}>{{if .Number}}<span class=\"heading-number\">{{.Number}} </span>{{end}}{{.Title}}</h1>") {
 		t.Error("htmlTemplate should render chapter title")
 	}
 	if !strings.Contains(htmlTemplate, "<div class=\"chapter-content\">") {

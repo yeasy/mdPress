@@ -78,7 +78,7 @@ func TestNumberBookHeadingsNumbersAnUnnumberedBook(t *testing.T) {
 	numbers := checkLabels(t, headings, opts, []string{
 		"", "", "", "",
 		"#1", "1.1", "1.1.1", "", "1.2", "", "", "1.3", "",
-		"#2", "", "2.1", "2.1.1", "", "2.2", "2.2.1", "", "",
+		"#2", "2.1", "2.2", "2.2.1", "", "2.3", "2.3.1", "", "",
 		"", "",
 	})
 	if numbers[4].Ref != "1" || numbers[6].Ref != "1.1.1" || numbers[9].Ref != "" {
@@ -115,7 +115,7 @@ func TestNumberBookHeadingsLeavesAHandNumberedBookAlone(t *testing.T) {
 	// what the author wrote. A list-like "1. 安装" stays as it is.
 	opts := bookOptions()
 	opts.Sections = config.SectionNumbersOn
-	checkLabels(t, headings, opts, []string{"", "", "", "", "", "", "1.1.3", "", "", "", "", ""})
+	checkLabels(t, headings, opts, []string{"", "", "1.1", "", "", "", "1.1.3", "", "", "", "", ""})
 }
 
 // An author who numbers the sections and leaves the level below bare gets
@@ -319,23 +319,27 @@ output:
 		`class="ref-section">§1.2</a>`,
 		`>Chapter 1 Start</a>`,
 		`>Chapter 2 Advanced</a>`,
-		`>2.1 Install</a>`,
+		`>2.2 Install</a>`,
 		`<span class="nav-title">Chapter 2 Advanced</span>`,
 	} {
 		if !strings.Contains(start, want) {
 			t.Errorf("the site page lacks %s", want)
 		}
 	}
-	if strings.Contains(read(filepath.Join(site, "index.html")), `class="heading-number"`) ||
-		strings.Contains(read(filepath.Join(site, "advanced.html")), `<span class="heading-number">2.1 </span>In this chapter`) {
-		t.Error("the title page and a chapter's introduction must stay unnumbered")
+	if strings.Contains(read(filepath.Join(site, "index.html")), `class="heading-number"`) {
+		t.Error("the title page must stay unnumbered")
+	}
+	// A chapter with chapters under it numbers its own sections like any
+	// other, and the chapters under it go on from them.
+	if !strings.Contains(read(filepath.Join(site, "advanced.html")), `<span class="heading-number">2.1 </span>In this chapter`) {
+		t.Error("a chapter's own sections must be numbered when chapters are nested under it")
 	}
 	single := read(filepath.Join(dir, "out.html"))
 	for _, want := range []string{
 		`<h1 class="chapter-title"><span class="heading-number">Chapter 2 </span>Advanced</h1>`,
-		`<h1 class="chapter-title"><span class="heading-number">2.1 </span>Install</h1>`,
+		`<h1 class="chapter-title"><span class="heading-number">2.2 </span>Install</h1>`,
 		`>1.1.1 Details</a>`,
-		`<div class="nav-title">2.1 Install</div>`,
+		`<div class="nav-title">2.2 Install</div>`,
 	} {
 		if !strings.Contains(single, want) {
 			t.Errorf("the single HTML file lacks %s", want)
