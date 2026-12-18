@@ -60,7 +60,7 @@
     </svg>
   </button>
 
-  <nav id="mdpress:sidebar-nav" class="sidebar"{{if .ReadingPreview}} inert{{end}}>
+  <nav id="mdpress:sidebar-nav" class="sidebar" aria-label="{{.UI.TableOfContents}}"{{if .ReadingPreview}} inert{{end}}>
     <div class="sidebar-resize-handle"></div>
     <div class="sidebar-header">
       {{with .SidebarExtraHTML}}{{safeHTML .}}{{end}}
@@ -133,9 +133,9 @@
           </div>{{end}}
         </footer>
       </div>
-      <aside class="page-toc" role="navigation" aria-label="{{.UI.OnThisPage}}">
+      <aside class="page-toc">
         <div class="page-toc-header"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}}>{{.UI.OnThisPage}}</div>
-        <nav class="page-toc-nav"></nav>
+        <nav class="page-toc-nav" aria-label="{{.UI.OnThisPage}}"></nav>
       </aside>
     </div>
   </main>
