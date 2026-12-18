@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -112,6 +113,50 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 		if !embedded {
 			t.Errorf("%s was not embedded in the PDF:\n%s", want, out)
 		}
+	}
+}
+
+// A link to a Markdown file outside the build used to resolve against the
+// local print server and ship as http://127.0.0.1:<port>/missing.md.
+func TestBuildPDFUnlinksUnresolvedMarkdownLinks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("renders a PDF with Chromium; skipped in -short mode")
+	}
+	if err := pdf.CheckChromiumAvailable(); err != nil {
+		t.Skipf("Chromium is not available: %v", err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.Book.Title = "Links"
+	cfg.SetBaseDir(t.TempDir())
+	thm, err := theme.NewThemeManager().Get(defaultThemeName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(cfg.BaseDir(), "links")
+	bc := &buildContext{
+		Config: cfg,
+		Theme:  thm,
+		Logger: slog.Default(),
+		PDFParts: &renderer.RenderParts{
+			ChaptersHTML: []renderer.ChapterHTML{{
+				ID: "one", Title: "One",
+				Content: `<p><a href="missing.md" data-mdpress-link="unresolved-markdown">Missing</a> ` +
+					`<a href="https://example.test/kept">kept</a></p>`,
+			}},
+		},
+	}
+	if err := (&pdfBuilder{}).Build(t.Context(), bc, base); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(base + ".pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("missing.md")) {
+		t.Error("the PDF links to a Markdown file outside the build")
+	}
+	if !bytes.Contains(data, []byte("https://example.test/kept")) {
+		t.Error("an ordinary link was dropped")
 	}
 }
 

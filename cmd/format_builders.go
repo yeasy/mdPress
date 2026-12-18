@@ -19,6 +19,7 @@ import (
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -140,6 +141,9 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	// Chrome's PrintToPDF does not trigger lazy loading for off-screen images,
 	// so strip loading="lazy" to ensure all images render in the PDF.
 	fullHTML = strings.ReplaceAll(fullHTML, " loading=\"lazy\"", "")
+	// A link to a Markdown file outside the build has nowhere to go in a PDF;
+	// left alone it pointed at the local print server. Keep its text.
+	fullHTML = linkrewrite.UnlinkUnresolved(fullHTML)
 	outputPath := formatOutputPath(b.Name(), baseName, bc.SiteDir)
 	if err := utils.EnsureDir(filepath.Dir(outputPath)); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)

@@ -549,3 +549,18 @@ func TestRewriteLinks_QueryString(t *testing.T) {
 		})
 	}
 }
+
+func TestUnlinkUnresolved(t *testing.T) {
+	in := `<p>See <a href="a.md">A</a>, <a href="missing.md"><em>Missing</em></a> and <a href="https://example.com">web</a>.</p>` +
+		`<pre><code>&lt;a href="missing.md"` + unresolvedMarker + `&gt;</code></pre>`
+	marked := RewriteLinks(in, "intro.md", map[string]Target{"a.md": {PageFilename: "ch001.xhtml"}}, ModeEpub)
+	got := UnlinkUnresolved(marked)
+	want := `<p>See <a href="ch001.xhtml">A</a>, <span><em>Missing</em></span> and <a href="https://example.com">web</a>.</p>` +
+		`<pre><code>&lt;a href="missing.md"` + unresolvedMarker + `&gt;</code></pre>`
+	if got != want {
+		t.Errorf("UnlinkUnresolved =\n%s\nwant\n%s", got, want)
+	}
+	if plain := `<p><a href="x.html">x</a></p>`; UnlinkUnresolved(plain) != plain {
+		t.Error("a document without unresolved links changed")
+	}
+}

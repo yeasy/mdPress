@@ -386,7 +386,7 @@ func rewriteEpubLinks(chapters []EpubChapter) {
 	}
 	for i := range chapters {
 		ch := &chapters[i]
-		ch.HTML = linkrewrite.RewriteLinks(ch.HTML, ch.SourceFile, targets, linkrewrite.ModeEpub)
+		ch.HTML = linkrewrite.UnlinkUnresolved(linkrewrite.RewriteLinks(ch.HTML, ch.SourceFile, targets, linkrewrite.ModeEpub))
 		if glossary != "" && !ch.Glossary {
 			ch.HTML = linkrewrite.RewriteGlossaryLinks(ch.HTML, glossary, ch.TitleAnchor)
 		}
