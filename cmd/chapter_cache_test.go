@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -189,5 +190,39 @@ func TestParsedChapterCacheKeyIncludesVersion(t *testing.T) {
 	fp := rendererFingerprint()
 	if fp == Version {
 		t.Errorf("fingerprint is only the version (%q); source rebuilds will reuse stale HTML", fp)
+	}
+}
+
+// TestParsedChapterCacheSurvivesAMovedBook pins that the cache is keyed by
+// the chapter's path within the book, not on disk: a remote source is cloned
+// into a new temporary directory on every build, and keying by absolute path
+// meant its chapters were never found in the cache.
+func TestParsedChapterCacheSurvivesAMovedBook(t *testing.T) {
+	cacheRoot := t.TempDir()
+	t.Setenv("MDPRESS_CACHE_DIR", cacheRoot)
+	t.Setenv("MDPRESS_DISABLE_CACHE", "")
+
+	entries := func() int {
+		matches, _ := filepath.Glob(filepath.Join(cacheRoot, "parsed-chapters", "*", "*.json"))
+		return len(matches)
+	}
+	load := func() {
+		t.Helper()
+		dir := t.TempDir()
+		writeCacheFixtureFile(t, filepath.Join(dir, "part", "ch.md"), "# Title\n\nBody.\n")
+		cfg := config.DefaultConfig()
+		cfg.SetBaseDir(dir)
+		parser := newChapterParser(cfg, nil, nil)
+		if _, err := parser.Load(cfg.ResolvePath("part/ch.md"), "part/ch.md"); err != nil {
+			t.Fatal(err)
+		}
+		if got := parser.cacheName(cfg.ResolvePath("part/ch.md")); got != "part/ch.md" {
+			t.Errorf("cache name = %q, want the path within the book", got)
+		}
+	}
+	load()
+	load()
+	if n := entries(); n != 1 {
+		t.Errorf("two copies of one book made %d cache entries, want 1", n)
 	}
 }

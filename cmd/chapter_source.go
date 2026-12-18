@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
@@ -116,7 +117,8 @@ func (p *chapterParser) Load(path, name string) (*chapterDocument, error) {
 	doc := &chapterDocument{Markdown: content, UnknownVars: unknownVars}
 
 	expanded := string(content)
-	cached, hit, cacheErr := loadParsedChapterCache(path, expanded, p.cacheKey)
+	cacheName := p.cacheName(path)
+	cached, hit, cacheErr := loadParsedChapterCache(cacheName, expanded, p.cacheKey)
 	if cacheErr != nil {
 		p.logger.Debug("Parsed chapter cache read failed", slog.String("file", name), slog.Any("error", cacheErr))
 	}
@@ -127,7 +129,7 @@ func (p *chapterParser) Load(path, name string) (*chapterDocument, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse chapter %q: %w", name, err)
 		}
-		if storeErr := storeParsedChapterCache(path, expanded, p.cacheKey, &cachedParsedChapter{
+		if storeErr := storeParsedChapterCache(cacheName, expanded, p.cacheKey, &cachedParsedChapter{
 			HTML:        doc.HTML,
 			Headings:    doc.Headings,
 			Diagnostics: doc.Diagnostics,
@@ -139,6 +141,19 @@ func (p *chapterParser) Load(path, name string) (*chapterDocument, error) {
 		return resolveWikiImage(p.cfg.BaseDir(), name, image)
 	})
 	return doc, nil
+}
+
+// cacheName names the chapter at path in the parsed-chapter cache: its path
+// relative to the book root. A remote source is cloned into a new temporary
+// directory on every run, so an absolute path never hit; the content is in
+// the key already.
+func (p *chapterParser) cacheName(path string) string {
+	if p.cfg != nil && p.cfg.BaseDir() != "" {
+		if rel, err := filepath.Rel(p.cfg.BaseDir(), path); err == nil {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return path
 }
 
 // normalizeLineEndings converts CRLF and lone CR line endings to LF, as
