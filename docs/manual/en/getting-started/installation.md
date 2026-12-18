@@ -134,7 +134,7 @@ Both images run as an in-image `mdpress` user whose UID does not exist on your h
 
 ## Install or build with Go (for developers)
 
-If you have Go 1.26 or newer, install from source with this command.
+If you have Go 1.26.0 or newer, install from source with this command.
 
 ```bash
 go install github.com/yeasy/mdpress@latest

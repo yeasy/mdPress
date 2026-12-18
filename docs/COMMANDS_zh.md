@@ -21,6 +21,7 @@ flowchart TD
     root --> config["config<br/>查看解析后的配置"]
     root --> cache["cache<br/>构建缓存"]
     root --> upgrade["upgrade<br/>更新 mdpress"]
+    root --> kb["kb &lt;command&gt;<br/>查询知识库"]
     root --> themes["themes<br/>主题管理"]
     root --> completion["completion &lt;shell&gt;<br/>补全脚本"]
     root --> version["version<br/>版本信息"]
@@ -56,6 +57,7 @@ flowchart TD
 | `mdpress config show [directory]` | 打印构建时实际生效的配置 | [config](commands/config_zh.md) |
 | `mdpress cache info` | 查看缓存位置、条目数和占用大小 | [cache](commands/cache_zh.md) |
 | `mdpress cache clear` | 删除全部缓存条目 | [cache](commands/cache_zh.md) |
+| `mdpress kb <command> <folder>` | 只读查询 mdPress for Mac 编译的文件夹知识库 | [kb](commands/kb_zh.md) |
 | `mdpress upgrade [flags]` | 检查并安装 mdpress 的新版本 | [upgrade](commands/upgrade_zh.md) |
 | `mdpress themes list` | 列出内置主题 | [themes](commands/themes_zh.md) |
 | `mdpress themes show <theme-name>` | 查看主题详情和配置提示 | [themes](commands/themes_zh.md) |

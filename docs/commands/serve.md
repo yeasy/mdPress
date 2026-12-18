@@ -32,6 +32,7 @@ mdpress serve [source] [flags]
 | `--branch <name>` | repository default branch | GitHub branch name. Only applies to remote repository inputs. |
 | `--subdir <path>` | source root | Subdirectory of the source (a local folder or a remote repository) that holds the book. Must stay inside the source. |
 | `--allow-plugins` | off | Execute plugins declared by a remote project's `book.yaml` (arbitrary code). Local sources always run plugins. |
+| `--allow-html` | off | Render raw HTML from a remote project's Markdown. Without it a remote project previews with `markdown.allow_html` off, whatever its `book.yaml` says, because its scripts would run in the preview pages. Local sources always render it unless `book.yaml` turns it off. |
 | `--config <path>` | `book.yaml` | Project configuration file. |
 | `-v, --verbose` | off | Print detailed logs. |
 | `-q, --quiet` | off | Print errors only. |

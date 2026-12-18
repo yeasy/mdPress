@@ -21,6 +21,7 @@ flowchart TD
     root --> config["config<br/>Inspect resolved config"]
     root --> cache["cache<br/>Build cache"]
     root --> upgrade["upgrade<br/>Update mdpress"]
+    root --> kb["kb &lt;command&gt;<br/>Query a knowledge base"]
     root --> themes["themes<br/>Theme management"]
     root --> completion["completion &lt;shell&gt;<br/>Shell completion"]
     root --> version["version<br/>Print version"]
@@ -56,6 +57,7 @@ flowchart TD
 | `mdpress config show [directory]` | Print the effective configuration a build would use | [config](commands/config.md) |
 | `mdpress cache info` | Show the cache location, entry count, and size | [cache](commands/cache.md) |
 | `mdpress cache clear` | Delete every cached entry | [cache](commands/cache.md) |
+| `mdpress kb <command> <folder>` | Query a folder knowledge base compiled by mdPress for Mac (read-only) | [kb](commands/kb.md) |
 | `mdpress upgrade [flags]` | Check for and install a newer version of mdpress | [upgrade](commands/upgrade.md) |
 | `mdpress themes list` | List built-in themes | [themes](commands/themes.md) |
 | `mdpress themes show <theme-name>` | Show theme details and config hints | [themes](commands/themes.md) |
