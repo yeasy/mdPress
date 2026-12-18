@@ -33,7 +33,7 @@ plugins:
 
 Plugins run in declaration order.
 
-If any entry fails to load, mdPress warns once and builds with **no plugins at all**.
+If an entry fails to load, mdPress warns about it and **stops the build** (and `serve`), so a book is never published without a plugin it declares. Fix or remove the entry, or pass `--no-plugins` to `mdpress build` to build without any plugin.
 
 ## Protocol
 
