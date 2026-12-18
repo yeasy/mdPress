@@ -396,7 +396,7 @@ func rewriteEpubLinks(chapters []EpubChapter) {
 // resolveNameCollisions gives every chapter an archive name and a navigation id
 // that nothing else in the package already uses.
 //
-// Chapter documents are named after their titles, so a book with a front-matter
+// Chapter documents used to be named after their titles, so a book with a front-matter
 // chapter called "Cover" or "Nav" wrote a second OEBPS/cover.xhtml or
 // OEBPS/nav.xhtml into the archive. OCF forbids duplicate ZIP entries outright,
 // and readers take the last one, so the generated navigation document was

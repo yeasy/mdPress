@@ -880,7 +880,7 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 			Title:       ch.NumberedTitle(),
 			TitleAnchor: ch.TitleAnchor,
 			ID:          ch.ID,
-			Filename:    ch.ID + ".xhtml",
+			Filename:    epubChapterFilename(i),
 			HTML:        ch.Content,
 			SourceFile:  sourceFile,
 			SourceDir:   sourceDir,
@@ -893,6 +893,15 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "ePub"), slog.String("path", outputPath))
 	return nil
+}
+
+// epubChapterFilename names the archive document of the index-th chapter
+// (0-based) by its position: ch001.xhtml, ch002.xhtml, …. Naming documents
+// after their heading slugs gave a long CJK title a file name of several
+// hundred bytes, which readers that unpack the book (Calibre) cannot create,
+// and renaming a chapter lost readers' positions and highlights.
+func epubChapterFilename(index int) string {
+	return fmt.Sprintf("ch%03d.xhtml", index+1)
 }
 
 // ---- Typst PDF ----
