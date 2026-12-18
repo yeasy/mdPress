@@ -153,8 +153,8 @@ func TestLoadPlugins_MissingName(t *testing.T) {
 	if err == nil {
 		t.Fatal("LoadPlugins should return an error for missing name")
 	}
-	if mgr != nil {
-		t.Error("LoadPlugins should return nil Manager on error")
+	if mgr == nil || len(mgr.Plugins()) != 0 {
+		t.Error("LoadPlugins should return an empty Manager when its only plugin fails")
 	}
 	if !strings.Contains(err.Error(), "missing the required 'name' field") {
 		t.Errorf("error message should mention missing name field, got: %v", err)
@@ -175,8 +175,8 @@ func TestLoadPlugins_MissingPath(t *testing.T) {
 	if err == nil {
 		t.Fatal("LoadPlugins should return an error for missing path")
 	}
-	if mgr != nil {
-		t.Error("LoadPlugins should return nil Manager on error")
+	if mgr == nil || len(mgr.Plugins()) != 0 {
+		t.Error("LoadPlugins should return an empty Manager when its only plugin fails")
 	}
 	if !strings.Contains(err.Error(), "missing the required 'path' field") {
 		t.Errorf("error message should mention missing path field, got: %v", err)
@@ -199,15 +199,16 @@ func TestLoadPlugins_NonExistentPlugin(t *testing.T) {
 	if err == nil {
 		t.Fatal("LoadPlugins should return an error for non-existent plugin")
 	}
-	if mgr != nil {
-		t.Error("LoadPlugins should return nil Manager on error")
+	if mgr == nil || len(mgr.Plugins()) != 0 {
+		t.Error("LoadPlugins should return an empty Manager when its only plugin fails")
 	}
 	if !strings.Contains(err.Error(), "failed to load plugin") {
 		t.Errorf("error should wrap load failure, got: %v", err)
 	}
 }
 
-// TestLoadPlugins_PartialFailure tests LoadPlugins stops at first plugin load error.
+// TestLoadPlugins_PartialFailure tests that a plugin that fails to load is
+// reported by name without keeping the others out.
 func TestLoadPlugins_PartialFailure(t *testing.T) {
 	stubLoaderMetaQueries(t)
 	dir := t.TempDir()
@@ -224,8 +225,12 @@ func TestLoadPlugins_PartialFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("LoadPlugins should return an error when second plugin fails")
 	}
-	if mgr != nil {
-		t.Error("LoadPlugins should return nil Manager on error")
+	if mgr == nil || len(mgr.Plugins()) != 1 || mgr.Plugins()[0].Name() != "plugin1" {
+		t.Fatalf("the plugin that loaded should be kept, got %v", mgr)
+	}
+	loadErrs := LoadErrors(err)
+	if len(loadErrs) != 1 || loadErrs[0].Name != "plugin2" {
+		t.Errorf("LoadErrors = %v, want one for plugin2", loadErrs)
 	}
 }
 
@@ -342,8 +347,8 @@ func TestLoadPlugins_ErrorWrapping(t *testing.T) {
 	if err == nil {
 		t.Fatal("LoadPlugins should return an error")
 	}
-	if mgr != nil {
-		t.Error("LoadPlugins should return nil Manager on error")
+	if mgr == nil || len(mgr.Plugins()) != 0 {
+		t.Error("LoadPlugins should return an empty Manager when its only plugin fails")
 	}
 	// Error should be wrapped with plugin loading context
 	errMsg := err.Error()
@@ -370,8 +375,8 @@ func TestLoadPlugins_RejectAbsolutePath(t *testing.T) {
 	if err == nil {
 		t.Fatal("LoadPlugins should reject absolute plugin paths")
 	}
-	if mgr != nil {
-		t.Error("LoadPlugins should return nil Manager on error")
+	if mgr == nil || len(mgr.Plugins()) != 0 {
+		t.Error("LoadPlugins should return an empty Manager when its only plugin fails")
 	}
 	if !strings.Contains(err.Error(), "absolute paths are not allowed") {
 		t.Errorf("error should mention absolute paths, got: %v", err)
@@ -518,8 +523,8 @@ func TestMustLoadPlugins_WarnMessage(t *testing.T) {
 	if !strings.Contains(capturedMsg, "plugin loading failed") {
 		t.Errorf("message should contain 'plugin loading failed', got: %q", capturedMsg)
 	}
-	if !strings.Contains(capturedMsg, "continuing without plugins") {
-		t.Errorf("message should mention continuing without plugins, got: %q", capturedMsg)
+	if !strings.Contains(capturedMsg, "continuing without this plugin") || !strings.Contains(capturedMsg, `"broken"`) {
+		t.Errorf("message should name the plugin left out, got: %q", capturedMsg)
 	}
 }
 
@@ -659,5 +664,34 @@ func TestResolvePluginPath(t *testing.T) {
 	}
 	if _, err := ResolvePluginPath(filepath.Join(project, "missing"), "tool"); err == nil || !strings.Contains(err.Error(), "cannot resolve project directory") {
 		t.Errorf("missing project directory: %v, want a fail-closed refusal", err)
+	}
+}
+
+// TestMustLoadPlugins_KeepsPluginsThatLoad pins that one broken declaration
+// costs only itself: every failure is reported on its own and the plugins
+// before and after it still load.
+func TestMustLoadPlugins_KeepsPluginsThatLoad(t *testing.T) {
+	stubLoaderMetaQueries(t)
+	dir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.SetBaseDir(dir)
+	cfg.Plugins = []config.PluginConfig{
+		{Name: "first", Path: createTestPlugin(t, dir, "first")},
+		{Name: "broken", Path: "no-such-plugin"},
+		{Name: "escape", Path: "../outside"},
+		{Name: "last", Path: createTestPlugin(t, dir, "last")},
+	}
+
+	var warnings []string
+	mgr := MustLoadPlugins(cfg, func(msg string) { warnings = append(warnings, msg) })
+	var names []string
+	for _, p := range mgr.Plugins() {
+		names = append(names, p.Name())
+	}
+	if strings.Join(names, ",") != "first,last" {
+		t.Errorf("loaded plugins = %v, want [first last]", names)
+	}
+	if len(warnings) != 2 || !strings.Contains(warnings[0], `"broken"`) || !strings.Contains(warnings[1], `"escape"`) {
+		t.Errorf("warnings = %q, want one per failed plugin, in order", warnings)
 	}
 }

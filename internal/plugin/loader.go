@@ -12,10 +12,50 @@ import (
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
+// LoadError reports one declared plugin that could not be loaded.
+type LoadError struct {
+	// Name is the plugin's name in book.yaml, or "plugins[i]" when the
+	// entry has none.
+	Name string
+	Err  error
+}
+
+// Error implements the error interface.
+func (e *LoadError) Error() string {
+	return fmt.Sprintf("failed to load plugin %q: %v", e.Name, e.Err)
+}
+
+// Unwrap supports errors.Is / errors.As unwrapping.
+func (e *LoadError) Unwrap() error {
+	return e.Err
+}
+
+// LoadErrors returns the per-plugin failures joined in an error returned by
+// LoadPlugins, in declaration order.
+func LoadErrors(err error) []*LoadError {
+	var out []*LoadError
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range joined.Unwrap() {
+			out = append(out, LoadErrors(e)...)
+		}
+		return out
+	}
+	var loadErr *LoadError
+	if errors.As(err, &loadErr) {
+		out = append(out, loadErr)
+	}
+	return out
+}
+
 // LoadPlugins reads the plugin declarations from cfg.Plugins, creates an
 // ExternalPlugin for each entry, registers them with a new Manager, and
-// initializes the whole set.  Returns an empty (no-op) Manager when no plugins
-// are configured.  Plugins are registered and executed in declaration order.
+// initializes them.  Returns an empty (no-op) Manager when no plugins are
+// configured.  Plugins are registered and executed in declaration order.
+//
+// Each plugin loads on its own: one that fails does not keep the others out.
+// The Manager returned is never nil and holds every plugin that loaded; the
+// error, when not nil, joins one *LoadError per plugin that did not (see
+// LoadErrors). The caller owns the Manager either way.
 func LoadPlugins(cfg *config.BookConfig) (*Manager, error) {
 	mgr := NewManager()
 
@@ -23,32 +63,46 @@ func LoadPlugins(cfg *config.BookConfig) (*Manager, error) {
 		return mgr, nil
 	}
 
-	for _, pc := range cfg.Plugins {
-		if pc.Name == "" {
-			return nil, errors.New("plugin config is missing the required 'name' field")
-		}
-		if pc.Path == "" {
-			return nil, fmt.Errorf("plugin %q is missing the required 'path' field", pc.Name)
-		}
-
-		resolvedPath, err := ResolvePluginPath(cfg.BaseDir(), pc.Path)
+	var errs []error
+	for i, pc := range cfg.Plugins {
+		p, err := loadPlugin(cfg, pc)
 		if err != nil {
-			return nil, fmt.Errorf("plugin %q: %w", pc.Name, err)
+			name := pc.Name
+			if name == "" {
+				name = fmt.Sprintf("plugins[%d]", i)
+			}
+			errs = append(errs, &LoadError{Name: name, Err: err})
+			continue
 		}
+		mgr.Register(p)
+	}
+	return mgr, errors.Join(errs...)
+}
 
-		ep, err := NewExternalPlugin(pc.Name, resolvedPath, pc.Config)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load plugin %q: %w", pc.Name, err)
-		}
-
-		mgr.Register(ep)
+// loadPlugin loads and initializes one declared plugin.
+func loadPlugin(cfg *config.BookConfig, pc config.PluginConfig) (Plugin, error) {
+	if pc.Name == "" {
+		return nil, errors.New("plugin config is missing the required 'name' field")
+	}
+	if pc.Path == "" {
+		return nil, errors.New("plugin config is missing the required 'path' field")
 	}
 
-	if err := mgr.InitAll(cfg); err != nil {
-		return nil, fmt.Errorf("plugin initialisation failed: %w", err)
+	resolvedPath, err := ResolvePluginPath(cfg.BaseDir(), pc.Path)
+	if err != nil {
+		return nil, err
 	}
 
-	return mgr, nil
+	ep, err := NewExternalPlugin(pc.Name, resolvedPath, pc.Config)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := ep.Init(cfg); err != nil {
+		_ = ep.Cleanup()
+		return nil, fmt.Errorf("initialisation failed: %w", err)
+	}
+	return ep, nil
 }
 
 // ResolvePluginPath resolves a plugin path from book.yaml against the project
@@ -77,15 +131,15 @@ func ResolvePluginPath(baseDir, path string) (string, error) {
 	return filepath.Join(baseDir, path), nil
 }
 
-// MustLoadPlugins is like LoadPlugins but never fails the build.  Any loading
-// error is passed to warnFn (if non-nil) and an empty Manager is returned.
+// MustLoadPlugins is like LoadPlugins but never fails the build.  Each
+// plugin that cannot be loaded is reported to warnFn (if non-nil) and left
+// out; the others are kept.
 func MustLoadPlugins(cfg *config.BookConfig, warnFn func(msg string)) *Manager {
 	mgr, err := LoadPlugins(cfg)
-	if err != nil {
-		if warnFn != nil {
-			warnFn(fmt.Sprintf("plugin loading failed (continuing without plugins): %v", err))
+	if err != nil && warnFn != nil {
+		for _, loadErr := range LoadErrors(err) {
+			warnFn(fmt.Sprintf("plugin loading failed (continuing without this plugin): %v", loadErr))
 		}
-		return NewManager()
 	}
 	return mgr
 }
