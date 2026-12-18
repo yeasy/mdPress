@@ -365,3 +365,15 @@ func TestConverterOutputIsValidTypst(t *testing.T) {
 		}
 	}
 }
+
+// A ```math block is display math, as in the HTML output; other fences and
+// an empty math block stay code.
+func TestConvertMathFence(t *testing.T) {
+	got := convert("```math\n\\frac{a}{b}\n```\n\n```text\n\\frac{a}{b}\n```")
+	if !strings.HasPrefix(got, "$ ") || !strings.Contains(got, "frac(a, b)") {
+		t.Errorf("```math was not converted to display math:\n%s", got)
+	}
+	if !strings.Contains(got, "```text\n\\frac{a}{b}\n```") {
+		t.Errorf("other fences must stay code:\n%s", got)
+	}
+}

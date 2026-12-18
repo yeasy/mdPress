@@ -578,3 +578,18 @@ func TestProcessAlertsEmitValidParagraphTags(t *testing.T) {
 		})
 	}
 }
+
+func TestMathFenceRendersAsDisplayMath(t *testing.T) {
+	p := NewParser()
+	got, _, err := p.Parse([]byte("```math\n\\frac{a}{b} < c\n```\n\n$$\n\\frac{a}{b} < c\n$$\n\n````markdown\n```math\nx\n```\n````\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "<span class=\"math math-display\">$$\n\\frac{a}{b} &lt; c\n$$</span>"
+	if strings.Count(got, want) != 2 {
+		t.Errorf("a ```math block should render like a $$ block:\n%s", got)
+	}
+	if !strings.Contains(got, "```math") {
+		t.Errorf("a ```math fence inside a code sample must stay code:\n%s", got)
+	}
+}

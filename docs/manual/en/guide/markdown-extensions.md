@@ -32,6 +32,15 @@ The area of a circle of radius $r$ is
 $$A = \pi r^2$$
 ```
 
+A fenced code block with the language `math`, as GitHub and GitLab write it,
+is display math too, in every output format:
+
+````markdown
+```math
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+```
+````
+
 ### Complex Equations
 
 Here are examples of an integral, a derivative and a matrix product.

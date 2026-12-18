@@ -208,7 +208,13 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 		if n.Info != nil {
 			lang = string(n.Info.Segment.Value(r.src))
 		}
-		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), lang))
+		code := r.source(blockLines(n, r.src))
+		if name, _, _ := strings.Cut(strings.TrimSpace(lang), " "); name == "math" && strings.TrimSpace(code) != "" {
+			// A ```math block is display math, as in the HTML output.
+			r.renderMath(mathFormula{src: code, display: true})
+			break
+		}
+		r.w.raw(convertCodeBlock(code, lang))
 		r.w.afterCall = false
 	case *ast.CodeBlock:
 		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), ""))
