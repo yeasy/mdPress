@@ -23,7 +23,13 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 	restoreGlobalFlags(t)
 	quiet = true
 
-	external := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// Another site opens in a tab of its own, which the test sees arrive here.
+	opened := make(chan string, 16)
+	external := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case opened <- r.URL.Path:
+		default:
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = fmt.Fprint(w, "<title>External documentation</title><h1 id='external-destination'>External documentation</h1>")
 	}))
@@ -50,6 +56,9 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 	}
 	start := func(t *testing.T, edit bool) (context.Context, string, string) {
 		t.Helper()
+		for len(opened) > 0 {
+			<-opened
+		}
 		root := t.TempDir()
 		source := filepath.Join(root, "chapter.md")
 		writeTestFile(t, source, original)
@@ -83,6 +92,24 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 			})
 		}
 		return check
+	}
+	// openedInNewTab waits for the external page to load in another tab while
+	// the preview stays on its chapter.
+	openedInNewTab := func(address string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+			select {
+			case path := <-opened:
+				if path != "/manual" {
+					return fmt.Errorf("opened %s, want /manual", path)
+				}
+			case <-time.After(6 * time.Second):
+				return fmt.Errorf("the external link did not open in a new tab")
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			_, err := assertPage(address+"/chapter.html")(ctx, target)
+			return err
+		})
 	}
 	const editorFocused = `document.activeElement?.matches('.mdpress-inline-edit .cm-content')`
 	readyToEdit := func(markdown string) chromedp.Action[chromedp.Void] {
@@ -127,7 +154,11 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 				destination = address + destination
 			}
 			point := linkTextPoint(t, ctx, fmt.Sprintf(`#main-content a[href=%q]`, link.href), 4)
-			if err := chromedp.Do(ctx, point.click(1, link.modifier), assertPage(destination)); err != nil {
+			follow := assertPage(destination)
+			if link.name == "external link" {
+				follow = openedInNewTab(address)
+			}
+			if err := chromedp.Do(ctx, point.click(1, link.modifier), follow); err != nil {
 				t.Fatalf("follow the intended URL with click modifier %d: %v", link.modifier, err)
 			}
 		})
@@ -284,8 +315,26 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 			if strings.HasPrefix(dest, "/") {
 				dest = address + dest
 			}
+			changed := "[" + link.label[:4] + "X" + link.label[4:] + "](" + link.raw + ")"
 			// Edit between the letters so the link target remains in an active editor.
 			from := linkTextPoint(t, ctx, fmt.Sprintf(`#main-content a[href=%q]`, link.href), 4)
+			if link.name == "external link" {
+				// Another site opens in a new tab, so the chapter and its draft
+				// stay open here, unsaved, as they were.
+				if err := chromedp.Do(ctx, from.click(1, 0), readyToEdit("["+link.label+"]("+link.raw+")"),
+					browsertest.Keys("X"),
+				); err != nil {
+					t.Fatalf("leave a draft in the same paragraph as the link: %v", err)
+				}
+				target := linkTextPoint(t, ctx, fmt.Sprintf(`.mdpress-inline-edit [data-link-target=%q]`, link.raw), 2)
+				if err := chromedp.Do(ctx, target.click(1, link.modifier), openedInNewTab(address),
+					chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.querySelector('.mdpress-inline-edit .cm-content')?.textContent.includes(%q)`, changed),
+						chromedp.WithPollingTimeout(4*time.Second)),
+				); err != nil {
+					t.Fatalf("open the external link beside the draft: %v", err)
+				}
+				return
+			}
 			if err := chromedp.Do(ctx, holdSource("PUT"), from.click(1, 0), readyToEdit("["+link.label+"]("+link.raw+")"),
 				browsertest.Keys("X"),
 			); err != nil {
@@ -300,14 +349,7 @@ func TestServeEditableLinksBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, releaseHeldSource, assertPage(dest)); err != nil {
 				t.Fatalf("follow the link once the draft is saved: %v", err)
 			}
-			changed := "[" + link.label[:4] + "X" + link.label[4:] + "](" + link.raw + ")"
 			want := strings.Replace(original, "["+link.label+"]("+link.raw+")", changed, 1)
-			if link.name == "external link" {
-				// Read the original preview through its normal source endpoint in a new tab.
-				if err := chromedp.Do(ctx, chromedp.Navigate(address+"/chapter.html")); err != nil {
-					t.Fatalf("return to the preview to read the saved source: %v", err)
-				}
-			}
 			waitForLinkTestSource(t, ctx, want)
 		})
 	}
