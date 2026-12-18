@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.28.1] - 2026-12-18
+
 ### Fixed
 
 - Tables on the site and in single-file HTML no longer squeeze a column of short Chinese or Japanese labels to one character per line, or split inline code such as `存款服务` across two lines. Words break only at spaces and punctuation, so columns take the width their phrases need, and a table wider than a phone scrolls sideways. A cell with an unusually long run that has no punctuation still breaks between characters.
@@ -2125,7 +2129,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.28.1...HEAD
+[0.28.1]: https://github.com/yeasy/mdpress/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/yeasy/mdpress/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/yeasy/mdpress/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/yeasy/mdpress/compare/v0.26.0...v0.26.1

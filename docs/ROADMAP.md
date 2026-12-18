@@ -94,6 +94,7 @@ v0.26.0  ███████████████████████�
 v0.26.1  █████████████████████████████████████████ released (2026-12-17)
 v0.27.0  █████████████████████████████████████████ released (2026-12-18)
 v0.28.0  █████████████████████████████████████████ released (2026-12-18)
+v0.28.1  █████████████████████████████████████████ released (2026-12-18)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1499,6 +1500,10 @@ In the browser preview, a rebuilt page changes only the blocks that changed: pic
 ## v0.28.0 — Languages and where they are published
 
 `LANGS.md` lists only a book's languages and their sources. Where each language is published and which one the site root opens are settings of whoever publishes the book, `output.language_paths` and `output.default_language`, so a host can give every language a folder while the repository keeps its own layout.
+
+## v0.28.1 — Tables that keep Chinese phrases whole
+
+On the site and in single-file HTML, a table no longer squeezes short Chinese labels to one character per line or splits inline code across lines. Words break at spaces and punctuation, and a wide table scrolls sideways on a phone.
 
 ## v1.0.0 - Stable Release
 
