@@ -97,11 +97,10 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 	// interpreting example links inside code or guessing raw line syntax.
 	noteConfig := config.DefaultConfig()
 	noteConfig.SetBaseDir(directory)
-	notes := wikiLinkResolver{config: noteConfig, projectGraph: true}
-	notes.indexNotes()
-	files := make([]string, 1, len(notes.notes)+2)
+	notes, partial := newWikiLinkResolver(noteConfig, true).Notes()
+	files := make([]string, 1, len(notes)+2)
 	files[0] = from
-	for _, file := range notes.notes {
+	for _, file := range notes {
 		if file != from {
 			files = append(files, file)
 		}
@@ -112,7 +111,7 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 	parser := markdown.NewParser(markdown.WithAllowHTML(true))
 	const fileLimit, maximumFile, referenceLimit = 2_000, 2 << 20, 2_000
 	remaining := 32 << 20
-	result.Partial = notes.partial
+	result.Partial = partial
 	for i, file := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, err

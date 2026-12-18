@@ -28,6 +28,34 @@ type wikiLinkResolver struct {
 	partial      bool
 }
 
+// newWikiLinkResolver resolves [[links]] between the chapters of cfg's book
+// or, with projectGraph, between every note in its folder.
+func newWikiLinkResolver(cfg *config.BookConfig, projectGraph bool) *wikiLinkResolver {
+	r := &wikiLinkResolver{config: cfg, projectGraph: projectGraph}
+	if projectGraph {
+		r.headings = make(map[string][]markdown.HeadingInfo)
+	}
+	return r
+}
+
+// Notes lists the project's notes, walking its folder. partial reports that
+// the walk stopped early. Call it once.
+func (r *wikiLinkResolver) Notes() (notes []string, partial bool) {
+	r.indexNotes()
+	return r.notes, r.partial
+}
+
+// SetHeadings records the headings of a note, so links can name them.
+func (r *wikiLinkResolver) SetHeadings(file string, headings []markdown.HeadingInfo) {
+	r.headings[file] = headings
+}
+
+// ResolverFor returns the resolver of links written in the note file.
+func (r *wikiLinkResolver) ResolverFor(file string) func(target string) (string, string) {
+	r.current = file
+	return r.resolve
+}
+
 func (r *wikiLinkResolver) resolve(target string) (string, string) {
 	file, heading, hasHeading := strings.Cut(target, "#")
 	file, heading = strings.TrimSpace(file), strings.TrimSpace(heading)
@@ -168,7 +196,9 @@ func (r *wikiLinkResolver) addNote(relative string) {
 	}
 }
 
-func (r *wikiLinkResolver) publishedContent(file, content string, warn func(string)) string {
+// PublishedContent resolves the [[links]] of a chapter as the build
+// publishes them, reporting each one it cannot resolve to warn.
+func (r *wikiLinkResolver) PublishedContent(file, content string, warn func(string)) string {
 	r.current = filepath.ToSlash(filepath.Clean(file))
 	return markdown.ResolveWikiLinks(content, func(target string) (string, string) {
 		href, reason := r.resolve(target)

@@ -384,7 +384,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 		chDef := parsed.chDef
 		htmlContent := parsed.htmlContent
 		if !p.Config.IsFilePreview() {
-			htmlContent = wiki.publishedContent(chDef.File, htmlContent, func(message string) {
+			htmlContent = wiki.PublishedContent(chDef.File, htmlContent, func(message string) {
 				issues = append(issues, projectIssue{Rule: "unresolved-wikilink", File: chDef.File, Message: message})
 			})
 		}

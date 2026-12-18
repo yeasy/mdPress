@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/yeasy/mdpress/internal/config"
 )
@@ -24,7 +23,7 @@ func TestServeKeepsSourceTitleAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), false); err != nil {
 		t.Fatal(err)
 	}
 	for file, id := range map[string]string{"index.html": "overview", "part/first.html": "overview", "second.html": "overview", "end.html": "回程"} {
@@ -52,7 +51,7 @@ func TestSiteTitlesDoNotDuplicateReadingControlsOrExistingTargets(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), false); err != nil {
 		t.Fatal(err)
 	}
 	home := readProjectFile(t, out, "index.html")
@@ -82,7 +81,7 @@ func TestServeReservedChapterPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil)
+	built, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +107,7 @@ func TestServeReservedChapterPaths(t *testing.T) {
 func TestServeSitePublishesTheGlossaryPage(t *testing.T) {
 	cfg := writeGlossaryBook(t)
 	out := filepath.Join(t.TempDir(), "_book")
-	if _, err := buildSiteForServe(context.Background(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(context.Background(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), false); err != nil {
 		t.Fatalf("buildSiteForServe: %v", err)
 	}
 
@@ -148,7 +147,7 @@ func TestServeSiteBuildLeavesImagesAsFiles(t *testing.T) {
 
 	handler := &recordingHandler{counts: map[string]int{}}
 	out := filepath.Join(t.TempDir(), "_book")
-	built, err := buildSiteForServe(context.Background(), cfg, localTrust(), out, slog.New(handler), nil)
+	built, err := buildSiteForServe(context.Background(), cfg, localTrust(), out, slog.New(handler), false)
 	if err != nil {
 		t.Fatalf("buildSiteForServe: %v", err)
 	}
@@ -168,44 +167,6 @@ func TestServeSiteBuildLeavesImagesAsFiles(t *testing.T) {
 	}
 }
 
-// TestStandaloneWriter checks the background writer: it writes the file once
-// the render finishes, and only the latest render ever writes.
-func TestStandaloneWriter(t *testing.T) {
-	dir := t.TempDir()
-	w := &standaloneWriter{logger: slog.New(slog.DiscardHandler)}
-	page := filepath.Join(dir, "standalone.html")
-
-	w.Start(context.Background(), func(context.Context) ([]byte, error) { return []byte("<html>ok</html>"), nil }, dir)
-	w.Wait()
-	got, err := os.ReadFile(page)
-	if err != nil || string(got) != "<html>ok</html>" {
-		t.Fatalf("standalone.html = %q, %v; want the rendered page", got, err)
-	}
-
-	// A render that ignores cancellation and finishes late must not
-	// overwrite the page of the render that superseded it, and Cancel must
-	// not wait for it: the rebuild that cancels it would otherwise stall
-	// behind a render of a book that is already stale.
-	release := make(chan struct{})
-	w.Start(context.Background(), func(context.Context) ([]byte, error) {
-		<-release
-		return []byte("stale"), nil
-	}, dir)
-	canceled := make(chan struct{})
-	go func() { w.Cancel(); close(canceled) }()
-	select {
-	case <-canceled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Cancel waited for a superseded render to finish")
-	}
-	w.Start(context.Background(), func(context.Context) ([]byte, error) { return []byte("fresh"), nil }, dir)
-	close(release)
-	w.Wait()
-	if got, _ := os.ReadFile(page); string(got) != "fresh" {
-		t.Errorf("standalone.html = %q, want the latest render's page", got)
-	}
-}
-
 // The live preview keeps a page whose link points at a file a site does not
 // publish, marking the link with the reason. A build still refuses it.
 func TestServeToleratesUnpublishableAttachment(t *testing.T) {
@@ -220,7 +181,7 @@ func TestServeToleratesUnpublishableAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), false); err != nil {
 		t.Fatalf("the live preview must survive the link: %v", err)
 	}
 	page, err := os.ReadFile(filepath.Join(out, "one.html"))

@@ -150,18 +150,18 @@ func TestParseFormatFlag(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseFormatFlag(tt.raw)
+			got, err := ParseFormats(tt.raw)
 			if tt.wantErr {
 				if err == nil {
-					t.Fatalf("parseFormatFlag(%q) should fail, got %v", tt.raw, got)
+					t.Fatalf("ParseFormats(%q) should fail, got %v", tt.raw, got)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("parseFormatFlag(%q) returned error: %v", tt.raw, err)
+				t.Fatalf("ParseFormats(%q) returned error: %v", tt.raw, err)
 			}
 			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
-				t.Errorf("parseFormatFlag(%q) = %v, want %v", tt.raw, got, tt.want)
+				t.Errorf("ParseFormats(%q) = %v, want %v", tt.raw, got, tt.want)
 			}
 		})
 	}

@@ -203,7 +203,7 @@ func TestPlantUMLOptionsIgnoreUntrustedJar(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			opts := plantUMLOptions(cfg, newTrustPolicy(tc.remote, trustFlags{AllowPlugins: tc.allow, NoPlugins: tc.noPlugins, ReadingPreview: tc.preview}))
+			opts := plantUMLOptions(cfg, newTrustPolicy(tc.remote, trustFlags{AllowPlugins: tc.allow, NoPlugins: tc.noPlugins || tc.preview}))
 			if got := opts.Jar != ""; got != tc.wantJar {
 				t.Errorf("Jar = %q, want set=%v", opts.Jar, tc.wantJar)
 			}

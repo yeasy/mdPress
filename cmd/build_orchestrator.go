@@ -54,16 +54,15 @@ type trustFlags struct {
 	AllowPlugins bool
 	// AllowRawHTML is --allow-html: render a remote project's raw HTML.
 	AllowRawHTML bool
-	// NoPlugins is --no-plugins: run no plugins, even a local book's.
+	// NoPlugins is --no-plugins, which the desktop reader's preview implies:
+	// run none of the book's code, even a local book's.
 	NoPlugins bool
-	// ReadingPreview is the desktop reader's preview, which runs none either.
-	ReadingPreview bool
 }
 
 // newTrustPolicy computes the policy for a local or remote source from the
 // command's flags.
 func newTrustPolicy(remote bool, flags trustFlags) trustPolicy {
-	off := flags.NoPlugins || flags.ReadingPreview
+	off := flags.NoPlugins
 	return trustPolicy{
 		Local:   !remote,
 		Code:    !off && (!remote || flags.AllowPlugins),

@@ -600,7 +600,7 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 	// parser options) produced heading ids the published page does not have,
 	// and the link check then reported live anchors as dead.
 	chapters := newChapterParser(cfg, nil, nil)
-	wiki := wikiLinkResolver{config: cfg}
+	wiki := newWikiLinkResolver(cfg, false)
 	headingIDs = make(map[string]map[string]struct{})
 	attachmentFormat := "site"
 	if containsBuildFormat(cfg.Output.Formats, "epub") {
@@ -622,7 +622,7 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 			return issues, warnings, headingIDs, loadErr
 		}
 		htmlContent, headings, diagnostics := doc.HTML, doc.Headings, doc.Diagnostics
-		htmlContent = wiki.publishedContent(file, htmlContent, func(message string) {
+		htmlContent = wiki.PublishedContent(file, htmlContent, func(message string) {
 			warnings = append(warnings, chapterFindingAt(file, 0, "%s: %s", file, message))
 		})
 		attachment.Check(htmlContent, cfg.BaseDir(), filepath.Dir(file), attachmentFormat, func(err error) {

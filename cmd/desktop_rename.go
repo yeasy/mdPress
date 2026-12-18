@@ -172,12 +172,11 @@ func renameReferences(ctx context.Context, root *os.Root, project, outline strin
 	}
 	noteConfig := config.DefaultConfig()
 	noteConfig.SetBaseDir(project)
-	notes := wikiLinkResolver{config: noteConfig, projectGraph: true}
-	notes.indexNotes()
-	if notes.partial {
+	notes, partial := newWikiLinkResolver(noteConfig, true).Notes()
+	if partial {
 		return nil, errors.New("the project has too many files to update its links safely")
 	}
-	files := slices.Clone(notes.notes)
+	files := slices.Clone(notes)
 	if !slices.Contains(files, outline) {
 		files = append(files, outline)
 	}
