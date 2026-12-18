@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
 
@@ -715,6 +716,38 @@ func TestChromiumAllocatorOptionsIncludeRuntimeOverrides(t *testing.T) {
 	opts := chromiumAllocatorOptions(chromePath, runtime, &output)
 	if len(opts) == 0 {
 		t.Fatal("chromiumAllocatorOptions returned no options")
+	}
+}
+
+// TestChromiumAllocatorOptionsDisableComponentUpdate launches a stand-in
+// browser that records its arguments, so the test sees the exact command line
+// chromedp builds from chromiumAllocatorOptions.
+func TestChromiumAllocatorOptionsDisableComponentUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the browser")
+	}
+	tmpDir := t.TempDir()
+	argsFile := filepath.Join(tmpDir, "args")
+	chromePath := filepath.Join(tmpDir, "chrome")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + argsFile + "\n"
+	if err := os.WriteFile(chromePath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dirs := chromiumRuntimeDirs{userData: filepath.Join(tmpDir, "user-data")}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, chromiumAllocatorOptions(chromePath, dirs, nil)...)
+	defer allocCancel()
+	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
+	defer browserCancel()
+	_, _ = chromedp.Run(browserCtx, chromedp.Navigate("about:blank")) // the stand-in exits at once
+
+	data, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("stand-in browser was not started: %v", err)
+	}
+	if !strings.Contains(string(data), "--disable-component-update\n") {
+		t.Errorf("browser arguments lack --disable-component-update:\n%s", data)
 	}
 }
 
