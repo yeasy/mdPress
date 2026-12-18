@@ -266,3 +266,24 @@ func TestSiteCodeBlocksShowLanguageLabel(t *testing.T) {
 		t.Error("addCopyButtons should copy the fence language onto the wrapper")
 	}
 }
+
+// Each page's landmarks are distinguishable by screen readers and axe-core:
+// the two navigation regions carry names, the page outline is a named <nav>
+// rather than an <aside> given role="navigation", and the 404 page has a
+// <main>.
+func TestSiteLandmarks(t *testing.T) {
+	for _, want := range []string{
+		`<nav id="mdpress:sidebar-nav" class="sidebar" aria-label="{{.UI.TableOfContents}}"`,
+		`<nav class="page-toc-nav" aria-label="{{.UI.OnThisPage}}">`,
+	} {
+		if !strings.Contains(siteHTMLTemplateFile, want) {
+			t.Errorf("site template lacks %s", want)
+		}
+	}
+	if strings.Contains(siteHTMLTemplateFile, `role="navigation"`) {
+		t.Error(`site template gives an element role="navigation"; use <nav>`)
+	}
+	if !strings.Contains(site404TemplateFile, `<main class="notfound">`) {
+		t.Error("404 page has no <main> landmark")
+	}
+}

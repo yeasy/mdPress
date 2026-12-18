@@ -694,6 +694,9 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), `plugin "sample" failed to load`) {
 			t.Fatalf("newBuildOrchestrator error = %v, want a load failure naming the plugin", err)
 		}
+		if strings.Contains(err.Error(), "--no-plugins") {
+			t.Errorf("error %q names --no-plugins, which serve does not have", err)
+		}
 		if strings.Contains(buf.String(), "Refusing to run") {
 			t.Errorf("did not expect refusal warning when --allow-plugins is set, got: %q", buf.String())
 		}

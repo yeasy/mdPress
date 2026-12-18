@@ -35,7 +35,7 @@ mdpress build [source] [flags]
 - `--plan` 列出各成品的最终路径后退出。例如，`mdpress build --format html,epub,site --output release/manual --plan` 可在导出前核对文件名和站点入口。
 - `--overlay` 指定一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置，适合网站在不改动书稿的情况下托管图书。见[托管图书](../guide/output-formats.md#托管图书)。
 - `--summary` 从指定的 `SUMMARY.md` 加载章节。
-- `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件。
+- `--allow-plugins` 允许运行远程书稿中的插件，`--no-plugins` 跳过书稿中的所有插件，也不运行书稿自带的 `plantuml.jar` 或本机上的 PlantUML 服务器。
 - `--allow-html` 渲染远程书稿 Markdown 中的原始 HTML。不加时，远程书稿的原始 HTML 会被省略。
 
 中断构建（Ctrl+C）会在下一个阶段边界停止，并以状态码 130 退出。已经完成的格式会被保留并列出；被中断的构建只写了一部分的文件会被删除。
@@ -188,6 +188,7 @@ mdpress upgrade [flags]
 | `--check` | off | 仅检查更新，不安装 |
 | `--force` | off | 即使二进制归包管理器或容器镜像所有，也强制替换 |
 | `--skip-checksum` | off | 跳过对下载内容的校验和与签名验证（不推荐） |
+| `--allow-unverified` | off | cosign 和 Homebrew tap 都无法确认发布的校验和时仍然安装（不推荐） |
 | `-v, --verbose` | off | 启用详细输出 |
 | `-q, --quiet` | off | 仅打印错误 |
 
@@ -210,10 +211,14 @@ Homebrew 为 `brew upgrade --cask yeasy/tap/mdpress-cli`，`go install` 为 `go 
 在 mdpress 容器镜像中则为 `docker pull`。`--force` 会无视这一点强制替换。通过符号链接安装的
 （例如 `~/bin/mdpress` 指向某个带版本号的目录）会保留链接，被替换的是链接指向的文件。
 
-**验证。** 下载内容会与发布页的 `checksums.txt` 比对。如果 `PATH` 中有
-[cosign](https://docs.sigstore.dev/cosign/system_config/installation/)，还会验证 `checksums.txt`
-的签名；签名缺失或并非由 mdpress 发布工作流生成时，升级会被拒绝。没有 cosign 时，`upgrade`
-会打印手动验证的命令：
+**验证。** 下载内容会与发布页的 `checksums.txt` 比对，`checksums.txt` 还要由第二个来源确认，
+因为能替换发布文件的人也能同时替换它。如果 `PATH` 中有
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/)，会验证 `checksums.txt`
+的签名；签名缺失或并非由 mdpress 发布工作流生成时，升级会被拒绝。没有 cosign 时，下载内容的
+SHA-256 必须与 Homebrew tap 中 `mdpress-cli` cask 为同一版本列出的值一致；两者不一致时升级中止。
+cask 只覆盖 macOS 和 Linux，并可能比发布晚几分钟更新，因此在 Windows 上，或 tap 尚未更新时，
+需要安装 cosign，或传 `--allow-unverified` 只信任 `checksums.txt`。此时 `upgrade`
+会打印手动验证签名的命令：
 
 ```bash
 cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \

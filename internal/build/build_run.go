@@ -256,6 +256,9 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 
 	progress.Start("Initializing theme system")
 	orchestrator, err := newBuildOrchestrator(cfg, shared.Trust, logger)
+	if errors.Is(err, errPluginLoad) {
+		return fmt.Errorf("initialize build: %w, or build with --no-plugins to skip every plugin", err)
+	}
 	if err != nil {
 		return fmt.Errorf("initialize build: %w", err)
 	}

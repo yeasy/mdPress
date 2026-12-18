@@ -189,6 +189,7 @@ func TestRewriteFencedBlocks(t *testing.T) {
 		{"other language", "```go\nmermaid := 1\n```\n", "```go\nmermaid := 1\n```\n"},
 		{"unclosed fence runs to the end", "```mermaid\nU\n", "IMG(U)"},
 		{"CRLF line endings", "```mermaid\r\nC\r\n```\r\nafter\r\n", "IMG(C)\r\nafter\r\n"},
+		{"language in another case", "```Mermaid\nM\n```\n", "IMG(M)\n"},
 		{"two blocks in order", "```mermaid\n1\n```\n\n```mermaid\n2\n```\n", "IMG(1)\n\nIMG(2)\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

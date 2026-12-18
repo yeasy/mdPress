@@ -148,8 +148,8 @@ $ echo '{"phase":"after_parse","content":"<p>hello world</p>","chapter_index":0,
 {"content": "<p class=\"reading-time\">1 min read</p>\n<p>hello world</p>"}
 ```
 
-把插件接进构建之前先这么做一遍。在 mdPress 里插件失败永远只是一条警告，坏掉的插
-件在构建输出里很容易被忽略。
+把插件接进构建之前先这么做一遍。在 mdPress 里钩子失败只是一条警告，坏掉的插件在
+构建输出里很容易被忽略。
 
 ## 第 5 步：在 `book.yaml` 中注册
 
@@ -230,16 +230,22 @@ with open("/tmp/reading-time.log", "a") as fh:
 3. **多余的 stdout。** 响应必须是 stdout 上*唯一*的东西。一句多余的 `print()` 就
    会让响应无法解析，报成 `failed to parse plugin response`。
 
+### 构建因 "failed to load" 停止
+
+声明的插件无法加载——`path` 写错、缺少可执行位、路径在项目之外——会让 `build` 和
+`serve` 停止，每个坏条目各有一条警告：
+
+```
+WARN plugin failed to load: plugin executable not found at ".../does-not-exist": file does not exist (plugin: missing)
+Error: initialize build: plugin "missing" failed to load (see the warnings above): fix the path or program under plugins: in book.yaml, or remove the entry, or build with --no-plugins to skip every plugin
+```
+
+修正路径或程序，或删除该条目。在此期间可用 `mdpress build --no-plugins` 在不加载
+任何插件的情况下构建。
+
 ### 只有一部分插件运行了
 
-插件加载是全有或全无的。一个坏条目会让这次构建的所有插件都不加载：
-
-```
-WARN plugin loading failed (continuing without plugins): failed to load
-     plugin "missing": plugin executable not found at ".../does-not-exist"
-```
-
-也检查一下前面的插件是不是返回了 `"stop": true`——它会跳过在它之后声明的、订阅了
+检查一下前面的插件是不是返回了 `"stop": true`——它会跳过在它之后声明的、订阅了
 同一阶段的所有插件。
 
 ### 我的插件需要知道输出路径

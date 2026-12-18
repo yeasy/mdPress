@@ -90,6 +90,7 @@ func newBrowser(t *testing.T) context.Context {
 	} else if executable := os.Getenv("CHROME_BIN"); executable != "" {
 		opts = append(opts, chromedp.ExecPath(executable))
 	}
+	opts = append(opts, chromedp.Flag("disable-component-update", true))
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(opts, chromedp.Flag("allow-file-access-from-files", false))...)
 	t.Cleanup(cancelAlloc)

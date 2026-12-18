@@ -30,7 +30,7 @@ mdpress build [source] [flags]
 | `--file <path>` | — | Publish one Markdown file. The path is relative to the local source directory, which can also contain shared assets. |
 | `--plan` | off | List the output paths without rendering or writing files. |
 | `--allow-plugins` | off | Allow the build to run plugins from a remote book. |
-| `--no-plugins` | off | Skip all book plugins for this build. |
+| `--no-plugins` | off | Skip all book plugins for this build, along with the book's own `plantuml.jar` and any PlantUML server on this machine. |
 | `--allow-html` | off | Render raw HTML from a remote (GitHub) book's Markdown. Without it a remote book renders with `markdown.allow_html` off, whatever its `book.yaml` says, because its scripts would run in the PDF renderer. Local sources follow their own `book.yaml`. |
 | `--config <path>` | `book.yaml` | Configuration file for a whole-book build. |
 | `--overlay <path>` | — | YAML file of `book` and `output` settings that win over the book's own. See [Hosting a book](../manual/en/guide/output-formats.md#hosting-a-book). |

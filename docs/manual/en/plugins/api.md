@@ -43,13 +43,18 @@ Path rules, enforced when plugins are loaded:
 - Outside Windows the file must carry the execute bit.
 - On Windows an extension-less path also tries the suffixes in `PATHEXT`.
 
-If **any** entry fails these checks, mdPress logs one warning and runs the
-build with **no plugins at all** — plugin loading is all-or-nothing:
+Each entry is loaded on its own, and each one that fails these checks (or
+lacks `name` or `path`) gets a warning of its own. Any failure then **stops the build**,
+because publishing without the plugin would silently leave out whatever it
+adds:
 
 ```
-WARN plugin loading failed (continuing without plugins): failed to load
-     plugin "missing": plugin executable not found at ".../does-not-exist"
+WARN plugin failed to load: plugin executable not found at ".../does-not-exist": file does not exist (plugin: missing)
+Error: initialize build: plugin "missing" failed to load (see the warnings above): fix the path or program under plugins: in book.yaml, or remove the entry, or build with --no-plugins to skip every plugin
 ```
+
+`mdpress serve` stops the same way; it has no `--no-plugins`, so fix or remove
+the entry.
 
 Plugins run in declaration order.
 
@@ -203,8 +208,9 @@ build.
 
 ## Failure Handling
 
-A plugin failure is always a **warning**. It never fails the build and never
-changes the exit code.
+A plugin that fails while running a hook produces a **warning**. It never fails
+the build and never changes the exit code. (A plugin that cannot be *loaded*
+does fail the build; see [Declaring A Plugin](#declaring-a-plugin).)
 
 | Situation | What mdPress does |
 | --- | --- |
@@ -230,8 +236,9 @@ A plugin is an executable that mdPress runs during `build` and `serve` —
 including at load time, for the `--mdpress-info` / `--mdpress-hooks` probes.
 Opening a project therefore runs code that the project ships.
 
-- **Local sources always run their plugins.** There is no flag that turns this
-  off; if you do not trust a directory, do not build it.
+- **Local sources always run their plugins.** `mdpress build --no-plugins`
+  skips them for one build; `serve` has no such switch. If you do not trust a
+  directory, do not open it.
 - **Remote sources refuse to run plugins** unless you opt in:
 
   ```bash

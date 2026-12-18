@@ -1051,6 +1051,10 @@ var typstTextSpecials = [256]bool{
 // character is reproduced exactly and none is interpreted as syntax. Line
 // breaks become spaces: a newline inside text would let the next line start
 // a heading or list.
+//
+// Hyphens that open a word ("--force", "-v") are joined to it: Typst may
+// otherwise break the line after them, leaving "--" at the end of one line
+// and "force" on the next, which reads (and copies) as a hyphenated word.
 func escapeTypstText(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + len(s)/8)
@@ -1064,8 +1068,28 @@ func escapeTypstText(s string) string {
 			b.WriteByte('\\')
 		}
 		b.WriteByte(c)
+		if c == '-' && opensWord(s, i) {
+			b.WriteString(`\u{2060}`) // word joiner
+		}
 	}
 	return b.String()
+}
+
+// opensWord reports whether s[i] is the last of a run of hyphens that starts
+// a word and is followed by more of it (a letter, not a digit: Typst never
+// breaks between "-" and "1").
+func opensWord(s string, i int) bool {
+	if i+1 >= len(s) {
+		return false
+	}
+	if next := s[i+1]; next == '-' || next == ' ' || next == '\t' || next == '\n' || next == '\r' || (next >= '0' && next <= '9') {
+		return false
+	}
+	start := i
+	for start > 0 && s[start-1] == '-' {
+		start--
+	}
+	return start == 0 || strings.IndexByte(" \t\n\r", s[start-1]) >= 0
 }
 
 // typstStringReplacer escapes a value for a Typst double-quoted string literal.
