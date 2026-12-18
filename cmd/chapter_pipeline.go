@@ -134,10 +134,11 @@ func (p *chapterPipeline) parseChaptersParallel(
 
 	// Launch workers. They share one parser: building a goldmark instance
 	// with its extensions is not free, and nothing in it is per-document —
-	// goldmark keeps parse state on the parser context, the highlighter
-	// builds a formatter per code block, and mdpress's heading-ID transformer,
-	// math preprocessor and heading collector keep theirs on the context or
-	// the stack. TestSharedChapterParserIsConcurrencySafe guards this.
+	// goldmark keeps parse state on the parser context, the code-block
+	// renderer's shared Chroma formatters lock their style cache, and
+	// mdpress's heading-ID transformer, math preprocessor and heading
+	// collector keep theirs on the context or the stack.
+	// TestSharedChapterParserIsConcurrencySafe guards this.
 	chapters := newChapterParserWithReaderRanges(p.Config, p.Theme, p.Logger, p.readerEditRanges)
 	var wg sync.WaitGroup
 	for range min(computeMaxConcurrency(maxConcurrency), len(flatChapters)) {
