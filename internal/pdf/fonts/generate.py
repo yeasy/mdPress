@@ -29,6 +29,12 @@ FONTS = (
     ("noto-sans-sc", "notosanssc", "NotoSansSC[wght].ttf", "MD Press Sans SC", "MDPressSansSC"),
 )
 
+# Each variable font becomes one static font per weight: Chromium embeds a
+# variable font in a PDF as Type 3 glyph procedures, which print shops reject
+# and some viewers render blurred, but a static instance as a TrueType font.
+# Axes other than wght (Source Serif 4's optical size) stay at their default.
+WEIGHTS = ((400, ""), (700, "-bold"))
+
 
 def download(url):
     with urlopen(url, timeout=60) as response:
@@ -53,21 +59,23 @@ def chinese_repertoire():
     return codepoints
 
 
-def rename(font, family, prefix, license_text):
+def rename(font, family, prefix, style, license_text):
     names = font["name"]
-    original_prefix = names.getDebugName(25)
-    postscript = names.getDebugName(6).replace(original_prefix, prefix, 1)
-    style = names.getDebugName(2)
+    postscript = f"{prefix}-{style.replace(' ', '')}"
     full_name = f"{family} {style}"
+    # Static faces need only the legacy family/style pair: drop the typographic
+    # and variation names the instancer may leave behind.
+    for name_id in (16, 17, 21, 22, 25):
+        names.removeNames(nameID=name_id)
+    names.names = [record for record in names.names if record.nameID < 256]
     replacements = {
-        1: family, 3: postscript, 4: full_name, 6: postscript,
-        13: license_text, 16: family, 18: full_name, 21: family, 25: prefix,
+        1: family, 2: style, 3: postscript, 4: full_name, 6: postscript, 13: license_text,
     }
     for record in names.names:
         if record.nameID in replacements:
             record.string = replacements[record.nameID]
-        elif record.nameID >= 256 and record.toUnicode().startswith(original_prefix):
-            record.string = record.toUnicode().replace(original_prefix, prefix, 1)
+    if "STAT" in font:
+        del font["STAT"]
 
 
 def build(spec, license_text):
@@ -81,12 +89,29 @@ def build(spec, license_text):
         subsetter = subset.Subsetter(options)
         subsetter.populate(unicodes=chinese_repertoire())
         subsetter.subset(font)
-    instantiateVariableFont(font, {"wght": (400, 700)}, inplace=True, updateFontNames=True)
-    rename(font, family, prefix, license_text)
-    font.flavor = "woff2"
-    output = OUTPUT / f"{stem}.woff2"
-    font.save(output)
-    print(f"{output.name}: {output.stat().st_size:,} bytes", flush=True)
+        data = BytesIO()
+        font.save(data)
+        data = data.getvalue()
+    italic = stem.endswith("-italic")
+    for weight, suffix in WEIGHTS:
+        font = TTFont(BytesIO(data), recalcTimestamp=False)
+        location = {axis.axisTag: axis.defaultValue for axis in font["fvar"].axes}
+        location["wght"] = weight
+        instantiateVariableFont(font, location, inplace=True)
+        bold = weight >= 700
+        style = {(False, False): "Regular", (True, False): "Bold",
+                 (False, True): "Italic", (True, True): "Bold Italic"}[(bold, italic)]
+        rename(font, family, prefix, style, license_text)
+        font["OS/2"].usWeightClass = weight
+        # fsSelection: ITALIC 0x01, BOLD 0x20, REGULAR 0x40; macStyle: bold 1, italic 2.
+        selection = font["OS/2"].fsSelection & ~0x61
+        font["OS/2"].fsSelection = selection | (0x01 if italic else 0) | (0x20 if bold else 0) | (0 if bold or italic else 0x40)
+        font["head"].macStyle = (1 if bold else 0) | (2 if italic else 0)
+        font.flavor = "woff2"
+        base = stem.removesuffix("-italic")
+        output = OUTPUT / f"{base}{suffix}{'-italic' if italic else ''}.woff2"
+        font.save(output)
+        print(f"{output.name}: {output.stat().st_size:,} bytes", flush=True)
 
 
 def main():

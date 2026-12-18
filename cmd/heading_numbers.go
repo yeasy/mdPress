@@ -153,7 +153,8 @@ func chapterOrdinals(headings []toc.HeadingInfo) (ordinal []int, bare []bool, re
 
 // numberBookHeadings numbers the book's headings, given in reading order: a
 // chapter's own entry (Subheading false) followed by the headings inside it.
-// A chapter nested under another in the outline is a section of it.
+// A chapter nested under another in the outline is a section of it, numbered
+// after the parent's own sections, which are numbered like any chapter's.
 //
 // Headings the author numbered are left as written and the count goes on
 // from them. Auto mode looks at each level of a book numbered by hand on its
@@ -167,25 +168,6 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 	numbers := make([]headingNumber, len(headings))
 	ordinal, bare, restarts := chapterOrdinals(headings)
 
-	// A chapter that has chapters of its own under it is an introduction to
-	// them: they are its sections, and its own headings stay unnumbered.
-	introduces := make([]bool, len(headings))
-	last := map[int]int{}
-	for i, heading := range headings {
-		if heading.Subheading {
-			continue
-		}
-		if parent, ok := last[heading.Level-1]; ok {
-			introduces[parent] = true
-		}
-		last[heading.Level] = i
-		for level := range last {
-			if level > heading.Level {
-				delete(last, level)
-			}
-		}
-	}
-
 	type open struct {
 		level int
 		index int
@@ -196,7 +178,6 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 		stack   []open
 		counts  = map[int]int{} // by depth, the chapter being 1
 		chapter int
-		intro   bool
 		// Sections at each depth the author numbered, and all of them.
 		byHand, total = map[int]int{}, map[int]int{}
 		// Where a generated number stands: its depth and the heading above it.
@@ -208,7 +189,6 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 			chapter = ordinal[i]
 			stack = append(stack[:0], open{level: heading.Level, index: i, counted: true})
 			clear(counts)
-			intro = introduces[i]
 			if chapter > 0 {
 				numbers[i].Ref = strconv.Itoa(chapter)
 				if bare[i] && opts.Chapters {
@@ -220,18 +200,12 @@ func numberBookHeadings(headings []toc.HeadingInfo, opts numberingOptions) []hea
 		if chapter == 0 || len(stack) == 0 {
 			continue
 		}
-		if heading.Subheading && intro {
-			continue
-		}
 		for len(stack) > 1 && stack[len(stack)-1].level >= heading.Level {
 			stack = stack[:len(stack)-1]
 		}
 		parent := stack[len(stack)-1]
 		stack = append(stack, open{level: heading.Level, index: i})
 		depth := len(stack)
-		if !heading.Subheading {
-			intro = introduces[i]
-		}
 		if !parent.counted || depth > opts.Depth || opts.Unnumbered[i] || chapterSummaryTitle.MatchString(heading.Text) {
 			continue
 		}

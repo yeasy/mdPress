@@ -18,7 +18,9 @@ import (
 
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/crossref"
 	"github.com/yeasy/mdpress/internal/i18n"
+	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/renderer"
@@ -53,7 +55,10 @@ type buildContext struct {
 	ChaptersHTML    []renderer.ChapterHTML
 	ChapterFiles    []string
 	ChapterMarkdown []string
-	CustomCSS       string
+	// References is the cross-reference index the chapters' HTML was
+	// resolved with; nil when there is none.
+	References *crossref.Resolver
+	CustomCSS  string
 	// SiteDir is the directory the "site" format writes into. When empty the
 	// site builder falls back to "<baseName>_site" (used for multi-language
 	// builds, where each language needs a distinct directory). Single-language
@@ -142,6 +147,9 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	// Chrome's PrintToPDF does not trigger lazy loading for off-screen images,
 	// so strip loading="lazy" to ensure all images render in the PDF.
 	fullHTML = strings.ReplaceAll(fullHTML, " loading=\"lazy\"", "")
+	// A link to a Markdown file outside the build has nowhere to go in a PDF;
+	// left alone it pointed at the local print server. Keep its text.
+	fullHTML = linkrewrite.UnlinkUnresolved(fullHTML)
 	outputPath := formatOutputPath(b.Name(), baseName, bc.SiteDir)
 	if err := utils.EnsureDir(filepath.Dir(outputPath)); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
@@ -252,6 +260,10 @@ func useDefaultPDFTypography(cfg *config.BookConfig) bool {
 	return (style.Theme == "" || style.Theme == defaultThemeName || style.Theme == "elegant") &&
 		style.FontFamily == "" && style.CustomCSS == "" && customThemePath(cfg) == ""
 }
+
+// rasterizeEPUBCover draws the default ePub cover; a variable so tests can
+// replace Chrome.
+var rasterizeEPUBCover = pdf.RasterizeSVG
 
 // startPDFBrowser starts Chrome; a variable so tests can observe it.
 var startPDFBrowser = pdf.StartBrowser
@@ -869,6 +881,11 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// Remote images are downloaded while packaging; an interrupted build
 	// must not keep waiting on them.
 	epubGen.SetContext(ctx)
+	// Draw the default cover as a PNG too, in the build's Chrome or one
+	// started for it; without Chrome the ePub keeps the SVG cover.
+	epubGen.SetCoverRasterizer(func(svg []byte, width, height int) ([]byte, error) {
+		return rasterizeEPUBCover(ctx, bc.PDFBrowser, svg, width, height)
+	})
 	// Keep source paths until the EPUB writer knows the final archive names.
 	for i, ch := range bc.ChaptersHTML {
 		var sourceFile, sourceDir string
@@ -882,7 +899,7 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 			Title:       ch.NumberedTitle(),
 			TitleAnchor: ch.TitleAnchor,
 			ID:          ch.ID,
-			Filename:    ch.ID + ".xhtml",
+			Filename:    epubChapterFilename(i),
 			HTML:        ch.Content,
 			SourceFile:  sourceFile,
 			SourceDir:   sourceDir,
@@ -895,6 +912,15 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	}
 	bc.Logger.Info("Output ready", slog.String("format", "ePub"), slog.String("path", outputPath))
 	return nil
+}
+
+// epubChapterFilename names the archive document of the index-th chapter
+// (0-based) by its position: ch001.xhtml, ch002.xhtml, …. Naming documents
+// after their heading slugs gave a long CJK title a file name of several
+// hundred bytes, which readers that unpack the book (Calibre) cannot create,
+// and renaming a chapter lost readers' positions and highlights.
+func epubChapterFilename(index int) string {
+	return fmt.Sprintf("ch%03d.xhtml", index+1)
 }
 
 // ---- Typst PDF ----
@@ -929,7 +955,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		typstTimeout = defaultTypstTimeout
 	}
 
-	typstGen := typst.NewGenerator(
+	typstOpts := []typst.GeneratorOption{
 		typst.WithTimeout(typstTimeout),
 		typst.WithPageSize(bc.Config.Style.PageSize),
 		typst.WithTitle(bc.Config.Book.Title),
@@ -945,7 +971,11 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		typst.WithLineHeight(bc.Theme.LineHeight),
 		typst.WithRootDir(typstRoot),
 		typst.WithMargins(typstMargins(bc.Config)),
-	)
+	}
+	if bc.References != nil {
+		typstOpts = append(typstOpts, typst.WithReferences(bc.References))
+	}
+	typstGen := typst.NewGenerator(typstOpts...)
 
 	if err := typstGen.GenerateBook(ctx, chapters, outputPath); err != nil {
 		return fmt.Errorf("failed to generate PDF via Typst: %w", err)
@@ -997,9 +1027,29 @@ func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.C
 		md = typstPlantUML(ctx, bc.Config, bc.Trust, md, bc.Logger)
 		md = typstMermaid(ctx, diagrams, md, mermaidScope(i, file), bc.Logger)
 		md = rewriteTypstImagePaths(md, chapterDir, root, bc.Logger)
-		chapters = append(chapters, typst.Chapter{File: file, Title: ch.Title, Markdown: md})
+		chapters = append(chapters, typst.Chapter{
+			File: file, Title: ch.Title, Markdown: md,
+			// The PDF numbers and nests headings as the book's other
+			// formats do, rather than by Typst's own count.
+			Number: ch.Number, HeadingNumbers: navHeadingNumbers(ch.Headings, nil), Depth: ch.Depth,
+		})
 	}
 	return chapters
+}
+
+// navHeadingNumbers adds the numbered headings of a chapter's navigation tree
+// to numbers, by heading id.
+func navHeadingNumbers(headings []renderer.NavHeading, numbers map[string]string) map[string]string {
+	for _, h := range headings {
+		if h.Number != "" && h.ID != "" {
+			if numbers == nil {
+				numbers = make(map[string]string)
+			}
+			numbers[h.ID] = h.Number
+		}
+		numbers = navHeadingNumbers(h.Children, numbers)
+	}
+	return numbers
 }
 
 // rewriteTypstImagePaths rewrites chapter-relative Markdown image paths so they

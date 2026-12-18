@@ -23,7 +23,7 @@ import (
 // Version is the vendored KaTeX release. It must match the version in the CDN
 // URLs in pkg/utils/constants.go so a book renders the same math whether it is
 // read on the web or out of an EPUB; TestVendoredVersionMatchesCDN pins that.
-const Version = "0.16.44"
+const Version = "0.19.1"
 
 //go:embed assets
 var assets embed.FS

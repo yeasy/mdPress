@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -23,21 +24,25 @@ func TestTypstChaptersKeepFilesAndTitles(t *testing.T) {
 	cfg.SetBaseDir(root)
 	cfg.Book.Title = "Book"
 	bc := &buildContext{
-		Config:          cfg,
-		ChaptersHTML:    []renderer.ChapterHTML{{Title: "One"}, {Title: "Glossary"}},
+		Config: cfg,
+		ChaptersHTML: []renderer.ChapterHTML{
+			{Title: "One", Number: "1", Depth: 1, Headings: []renderer.NavHeading{{ID: "a", Number: "1.1", Children: []renderer.NavHeading{{ID: "b", Number: "1.1.1"}, {ID: "c"}}}}},
+			{Title: "Glossary"},
+		},
 		ChapterFiles:    []string{"chapters/one.md", ""},
 		ChapterMarkdown: []string{"![a](local.png) [two](two.md)", "**API**: x"},
 	}
 	got := typstChapters(context.Background(), bc, root)
 	want := []typst.Chapter{
-		{File: "chapters/one.md", Title: "One", Markdown: "![a](</chapters/local.png>) [two](two.md)"},
+		{File: "chapters/one.md", Title: "One", Markdown: "![a](</chapters/local.png>) [two](two.md)",
+			Number: "1", HeadingNumbers: map[string]string{"a": "1.1", "b": "1.1.1"}, Depth: 1},
 		{Title: "Glossary", Markdown: "**API**: x"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d chapters, want %d: %+v", len(got), len(want), got)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("chapter %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}

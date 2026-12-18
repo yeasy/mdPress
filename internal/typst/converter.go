@@ -18,6 +18,8 @@ import (
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+
+	"github.com/yeasy/mdpress/internal/markdown"
 )
 
 // MarkdownToTypstConverter converts CommonMark + GFM Markdown to Typst markup.
@@ -52,10 +54,25 @@ type MarkdownToTypstConverter struct {
 	// with '\' separators normalized) and remote or data: URLs — which Typst
 	// cannot load — fall back to the alt text.
 	ResolveImage func(dest string) (path string, ok bool)
+	// References numbers the figures and tables marked with "{#id}" and
+	// resolves {{ref:id}} placeholders exactly as the HTML output does. When
+	// nil, placeholders stay literal and a figure's caption is its alt text.
+	References References
 	// Logger receives warnings about content the PDF cannot reproduce, such
 	// as a link to a heading that does not exist. Each distinct warning is
 	// logged once per conversion. When nil, slog.Default() is used.
 	Logger *slog.Logger
+}
+
+// References is the book's cross-reference index, built from the HTML
+// output (crossref.Resolver), so the Typst PDF prints the same numbers.
+type References interface {
+	// ReferenceText returns the text of a {{ref:id}} placeholder written in
+	// the chapter file chapter ("Figure 1", "§1.2").
+	ReferenceText(chapter, id string) (string, bool)
+	// CaptionText returns the numbered caption of the figure or table id
+	// ("Figure 1: Architecture").
+	CaptionText(id string) (string, bool)
 }
 
 // newMarkdownParser returns a goldmark instance configured with the same
@@ -72,7 +89,7 @@ func newMarkdownParser() goldmark.Markdown {
 		),
 		// "## Heading {#custom-id}" sets the heading id instead of printing
 		// the braces, exactly as in the HTML output.
-		goldmark.WithParserOptions(parser.WithAttribute()),
+		goldmark.WithParserOptions(parser.WithAttribute(), markdown.CrossRefTargets()),
 	)
 }
 
@@ -93,7 +110,7 @@ func (c *MarkdownToTypstConverter) Convert(markdown string) string {
 func (c *MarkdownToTypstConverter) ConvertBook(chapters []Chapter) string {
 	w := &warner{logger: c.Logger}
 	r := &typstRenderer{
-		book:         newBook(chapters, w.warn),
+		book:         newBook(chapters, c.References, w.warn),
 		resolveImage: c.ResolveImage,
 		warn:         w.warn,
 	}
@@ -208,11 +225,21 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 		if n.Info != nil {
 			lang = string(n.Info.Segment.Value(r.src))
 		}
-		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), lang))
+		code := r.source(blockLines(n, r.src))
+		if name, _, _ := strings.Cut(strings.TrimSpace(lang), " "); name == "math" && strings.TrimSpace(code) != "" {
+			// A ```math block is display math, as in the HTML output.
+			r.renderMath(mathFormula{src: code, display: true})
+			break
+		}
+		r.w.raw(convertCodeBlock(code, lang))
 		r.w.afterCall = false
 	case *ast.CodeBlock:
 		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), ""))
 	case *ast.Blockquote:
+		if kind, end, offset := r.alertMarker(n); kind != "" {
+			r.renderAlert(n, kind, end, offset)
+			break
+		}
 		r.w.raw("#quote(block: true)[")
 		r.renderBlockChildren(n, false, false)
 		r.w.raw("]")
@@ -225,6 +252,8 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 		r.w.afterCall = out.afterCall
 	case *extast.Table:
 		r.renderTable(n)
+	case *markdown.Figure:
+		r.renderFigure(n)
 	default:
 		r.renderBlockChildren(n, false, false)
 	}
@@ -234,10 +263,17 @@ func (r *typstRenderer) renderHeading(n *ast.Heading, topLevel bool) {
 	r.writeHeading(n, topLevel, r.ch.headingLabels[n])
 }
 
-// writeHeading writes a heading carrying label (none when empty).
+// writeHeading writes a heading carrying label (none when empty). A heading
+// of a sub-chapter is set as many levels deeper as the chapter is nested,
+// and the number the book shows for it, if any, is written before its text.
 func (r *typstRenderer) writeHeading(n *ast.Heading, topLevel bool, label string) {
+	level := min(n.Level+r.ch.Depth, 6)
+	number := r.ch.numbers[n]
 	if topLevel {
-		r.w.raw(strings.Repeat("=", n.Level) + " ")
+		r.w.raw(strings.Repeat("=", level) + " ")
+		if number != "" {
+			r.w.text(number + " ")
+		}
 		r.renderInlineChildren(n)
 		if label != "" {
 			markup := typstLabelMarkup(label)
@@ -253,7 +289,10 @@ func (r *typstRenderer) writeHeading(n *ast.Heading, topLevel bool, label string
 	} else {
 		// Heading markup is only recognized at the start of a line, which a
 		// heading nested in a list item or quote is not guaranteed to be.
-		r.w.raw("#heading(level: " + strconv.Itoa(n.Level) + ")[")
+		r.w.raw("#heading(level: " + strconv.Itoa(level) + ")[")
+		if number != "" {
+			r.w.text(number + " ")
+		}
 		r.renderInlineChildren(n)
 		r.w.raw("]")
 		r.w.afterCall = true
@@ -282,10 +321,139 @@ func (r *typstRenderer) renderList(n *ast.List) {
 	r.w.afterCall = true
 }
 
+// alertMarkerPattern matches the GitHub alert marker that opens a
+// blockquote ("> [!NOTE]"), the types the HTML output styles.
+var alertMarkerPattern = regexp.MustCompile(`^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]`)
+
+// alertStyles are the HTML output's alert titles and colors.
+var alertStyles = map[string]struct{ title, fill, accent, text string }{
+	"NOTE":      {"Note", "#ddf4ff", "#54aeff", "#0969da"},
+	"TIP":       {"Tip", "#dafbe1", "#4ac26b", "#1a7f37"},
+	"IMPORTANT": {"Important", "#fbefff", "#c297ff", "#8250df"},
+	"WARNING":   {"Warning", "#fff8c5", "#d4a72c", "#9a6700"},
+	"CAUTION":   {"Caution", "#ffebe9", "#ff8182", "#cf222e"},
+}
+
+// alertMarker reports whether blockquote n is a GitHub alert. It returns the
+// alert type, the text node in which the marker ends and the offset in that
+// node's text just past the marker; kind is "" for an ordinary quote.
+func (r *typstRenderer) alertMarker(n *ast.Blockquote) (kind string, end *ast.Text, offset int) {
+	p, ok := n.FirstChild().(*ast.Paragraph)
+	if !ok {
+		return "", nil, 0
+	}
+	var text []byte
+	for c := p.FirstChild(); c != nil; c = c.NextSibling() {
+		t, ok := c.(*ast.Text)
+		if !ok {
+			return "", nil, 0
+		}
+		start := len(text)
+		text = append(text, t.Segment.Value(r.src)...)
+		if m := alertMarkerPattern.FindSubmatch(text); m != nil {
+			return string(m[1]), t, len(m[0]) - start
+		}
+		if len(text) >= len("[!IMPORTANT]") || t.SoftLineBreak() || t.HardLineBreak() {
+			return "", nil, 0
+		}
+	}
+	return "", nil, 0
+}
+
+// renderAlert writes a GitHub alert as a tinted box with its title, as the
+// HTML output shows it, instead of a quote that starts with "[!NOTE]".
+func (r *typstRenderer) renderAlert(n *ast.Blockquote, kind string, end *ast.Text, offset int) {
+	style := alertStyles[kind]
+	r.w.raw(`#block(width: 100%, fill: rgb("` + style.fill + `"), stroke: (left: 4pt + rgb("` + style.accent +
+		`")), inset: (x: 12pt, y: 8pt), radius: (right: 6pt))[`)
+	r.w.call(`#text(fill: rgb("` + style.text + `"), weight: "bold")[` + style.title + `]`)
+	// The rest of the marker's paragraph is the first paragraph of the body.
+	rest := strings.TrimLeft(string(end.Segment.Value(r.src))[offset:], " \t")
+	for next, ok := end.NextSibling().(*ast.Text); rest == "" && ok && !end.SoftLineBreak() && !end.HardLineBreak(); next, ok = end.NextSibling().(*ast.Text) {
+		// "[!TIP] Text" on one line: the text may start in the next node.
+		end = next
+		rest = strings.TrimLeft(string(end.Segment.Value(r.src)), " \t")
+	}
+	if rest != "" || end.NextSibling() != nil {
+		r.w.raw("\n\n")
+		if rest != "" {
+			r.prose(unescapeMarkdownText([]byte(rest)))
+			switch {
+			case end.HardLineBreak():
+				r.w.call("#linebreak()")
+			case end.SoftLineBreak():
+				r.softBreak(end)
+			}
+		}
+		r.renderInlineRange(end.NextSibling(), nil)
+	}
+	for c := n.FirstChild().NextSibling(); c != nil; c = c.NextSibling() {
+		if r.emitsBlock(c) {
+			r.w.raw("\n\n")
+			r.renderBlock(c, false)
+		}
+	}
+	r.w.raw("]")
+	r.w.afterCall = true
+}
+
+// renderFigure writes an image marked "{#id}" as a figure with the caption
+// the HTML output gives it, carrying the label {{ref:id}} links to.
+func (r *typstRenderer) renderFigure(n *markdown.Figure) {
+	id := attributeString(n, "id")
+	caption, ok := r.book.caption(id)
+	if !ok {
+		if img := figureImage(n); img != nil {
+			caption = r.source(plainText(img, r.src))
+		}
+	}
+	r.w.raw("#figure([")
+	r.renderInlineChildren(n)
+	r.w.raw("]")
+	if caption != "" {
+		r.w.raw(", caption: [" + escapeTypstText(caption) + "]")
+	}
+	r.w.raw(", numbering: none)")
+	r.w.afterCall = true
+	r.w.call(typstLabelMarkup(targetLabel(id)))
+}
+
+// figureImage returns the image a Figure shows.
+func figureImage(n *markdown.Figure) *ast.Image {
+	c := n.FirstChild()
+	if link, ok := c.(*ast.Link); ok {
+		c = link.FirstChild()
+	}
+	img, _ := c.(*ast.Image)
+	return img
+}
+
+// attributeString returns a node attribute set from Markdown, or "".
+func attributeString(n ast.Node, name string) string {
+	v, ok := n.AttributeString(name)
+	if !ok {
+		return ""
+	}
+	b, _ := v.([]byte)
+	return string(b)
+}
+
 func (r *typstRenderer) renderTable(n *extast.Table) {
 	columns := len(n.Alignments)
 	if columns == 0 {
 		return
+	}
+	if id := attributeString(n, "id"); id != "" {
+		// A table marked "{#id}" is a cross-reference target: its caption,
+		// above it as in the HTML output, carries the label.
+		if caption, ok := r.book.caption(id); ok {
+			r.w.raw("#align(center)[" + escapeTypstText(caption) + "]")
+		} else {
+			r.w.raw("#metadata(none)")
+		}
+		r.w.afterCall = true
+		r.w.call(typstLabelMarkup(targetLabel(id)))
+		r.w.raw("\n")
 	}
 	aligns := make([]string, columns)
 	for i, a := range n.Alignments {

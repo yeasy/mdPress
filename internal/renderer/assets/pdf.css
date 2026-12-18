@@ -224,8 +224,12 @@
       break-after: avoid-page;
     }
 
+    {{- /* Clip the glyphs' ascent to the heading box. When a heading starts a
+       page, ink rising above a tight line box is also painted, clipped away,
+       on the page before, and Chromium then spells its bookmark twice. */}}
     h1, h2, h3, h4, h5, h6 {
       text-wrap: balance;
+      overflow-y: clip;
     }
 
     /* ============================================

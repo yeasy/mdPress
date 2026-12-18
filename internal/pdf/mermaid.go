@@ -16,8 +16,8 @@ import (
 //
 // The page's load event has already fired when this runs, and a <script> the
 // page inserts while it is being parsed delays that event, so by now the
-// library has either run or failed. If window.mermaid is still undefined after
-// a short grace period it is not coming (offline, CDN blocked); polling for
+// library has either run or failed. If window.mermaid.render is still missing
+// after a short grace period it is not coming (offline, CDN blocked); polling for
 // the full 15 seconds — on each of the two print passes — only made an
 // unreachable CDN cost half a minute per PDF.
 const mermaidWaitJS = `(function() {
@@ -28,12 +28,17 @@ const mermaidWaitJS = `(function() {
 		return el.querySelector('svg') !== null ||
 			el.getAttribute('data-mdpress-asset-error') === 'true';
 	}
+	// An element with id="mermaid" (the anchor of a "Mermaid" heading) is
+	// also window.mermaid, so look for the library's API, not the name.
+	function loaded() {
+		return typeof (window.mermaid && window.mermaid.render) === 'function';
+	}
 	return new Promise(function(resolve) {
 		function check() {
 			var done = true;
 			els.forEach(function(el) { if (!settled(el)) done = false; });
 			if (done) return resolve('ok');
-			if (typeof window.mermaid === 'undefined' && elapsed >= grace) return resolve('unavailable');
+			if (!loaded() && elapsed >= grace) return resolve('unavailable');
 			elapsed += interval;
 			if (elapsed >= maxWait) return resolve('timeout');
 			setTimeout(check, interval);

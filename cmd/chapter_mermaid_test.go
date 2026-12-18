@@ -175,8 +175,8 @@ func TestPipelineReportsEachRejectedMermaidDiagram(t *testing.T) {
 		t.Errorf("issue = %+v", issues[0])
 	}
 	three := result.Chapters[2].Content
-	if strings.Count(three, `<div class="mermaid-diagram">`) != 1 || !strings.Contains(three, `<div class="mermaid">`) {
-		t.Errorf("chapter three should hold one rendered and one source diagram:\n%s", three)
+	if strings.Count(three, `<div class="mermaid-diagram">`) != 1 || !strings.Contains(three, `<pre class="mermaid-source">`) {
+		t.Errorf("chapter three should hold one rendered and one source code block:\n%s", three)
 	}
 }
 

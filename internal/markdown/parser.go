@@ -120,6 +120,9 @@ func (p *Parser) initGoldmark() {
 			parser.WithASTTransformers(
 				util.Prioritized(newHeadingIDTransformer(), 100),
 			),
+			// "![caption](img){#fig-id}" and a "{#tab-id}" row below a table
+			// make cross-reference targets.
+			CrossRefTargets(),
 		),
 		goldmark.WithRendererOptions(append(p.rendererOptions(),
 			// Ahead of goldmark-highlighting (200), to skip its lexer lookup
@@ -130,7 +133,7 @@ func (p *Parser) initGoldmark() {
 
 // rendererOptions returns the goldmark renderer options for this parser.
 func (p *Parser) rendererOptions() []renderer.Option {
-	var options []renderer.Option
+	options := []renderer.Option{renderer.WithNodeRenderers(util.Prioritized(figureRenderer{}, 100))}
 	if p.readerRanges {
 		options = append(options, renderer.WithNodeRenderers(util.Prioritized(readerInlineRenderer{}, 100)))
 	}

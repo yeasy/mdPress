@@ -24,6 +24,39 @@ import (
 // epubScriptWarningOnce ensures the dropped-script warning is logged only once.
 var epubScriptWarningOnce sync.Once
 
+// epubElements are the HTML elements an EPUB content document may contain.
+// Anything else an author writes as raw HTML (a misspelt tag, a custom
+// element, a word in angle brackets) fails epubcheck, so it is unwrapped and
+// only its content kept. Obsolete presentational elements are rewritten
+// before this check (see rewriteObsoleteHTML) and <script> is dropped.
+var epubElements = map[string]bool{
+	"a": true, "abbr": true, "address": true, "area": true, "article": true,
+	"aside": true, "audio": true, "b": true, "bdi": true, "bdo": true,
+	"blockquote": true, "br": true, "button": true, "canvas": true,
+	"caption": true, "cite": true, "code": true, "col": true, "colgroup": true,
+	"data": true, "datalist": true, "dd": true, "del": true, "details": true,
+	"dfn": true, "dialog": true, "div": true, "dl": true, "dt": true, "em": true,
+	"embed": true, "fieldset": true, "figcaption": true, "figure": true,
+	"footer": true, "form": true, "h1": true, "h2": true, "h3": true, "h4": true,
+	"h5": true, "h6": true, "header": true, "hgroup": true, "hr": true, "i": true,
+	"iframe": true, "img": true, "input": true, "ins": true, "kbd": true,
+	"label": true, "legend": true, "li": true, "link": true, "main": true,
+	"map": true, "mark": true, "menu": true, "meta": true, "meter": true,
+	"nav": true, "object": true, "ol": true, "optgroup": true, "option": true,
+	"output": true, "p": true, "param": true, "picture": true, "pre": true,
+	"progress": true, "q": true, "rp": true, "rt": true, "ruby": true, "s": true,
+	"samp": true, "section": true, "select": true, "slot": true, "small": true,
+	"source": true, "span": true, "strong": true, "style": true, "sub": true,
+	"summary": true, "sup": true, "table": true, "tbody": true, "td": true,
+	"template": true, "textarea": true, "tfoot": true, "th": true, "thead": true,
+	"time": true, "tr": true, "track": true, "u": true, "ul": true, "var": true,
+	"video": true, "wbr": true,
+}
+
+// epubUnwrappedWarned records the element names already reported as
+// unwrapped, so a book that uses one throughout warns once.
+var epubUnwrappedWarned sync.Map
+
 // epubVoidElements are HTML elements that never have content and must be
 // written as self-closing tags in XHTML.
 var epubVoidElements = map[string]bool{
@@ -335,6 +368,14 @@ func writeXHTMLElement(b *strings.Builder, n *html.Node) {
 
 	if !xmlNamePattern.MatchString(name) {
 		// Unrepresentable element: keep the children, drop the wrapper.
+		writeXHTMLChildren(b, n)
+		return
+	}
+	if n.Namespace == "" && !strings.Contains(name, ":") && !epubElements[name] {
+		if _, warned := epubUnwrappedWarned.LoadOrStore(name, true); !warned {
+			slog.Warn("Removed <"+name+"> tags from ePub chapter: not an XHTML element. Its content is kept.",
+				slog.String("element", name))
+		}
 		writeXHTMLChildren(b, n)
 		return
 	}

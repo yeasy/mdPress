@@ -2366,3 +2366,21 @@ func TestEpubThemeCover(t *testing.T) {
 		}
 	}
 }
+
+// A link to a Markdown file outside the book has no document to point at in
+// the package; it keeps its text instead of shipping a dead href (RSC-007).
+func TestEpubUnlinksUnresolvedMarkdownLinks(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "links.epub")
+	gen := NewEpubGenerator(EpubMeta{Title: "Links"})
+	gen.AddChapter(EpubChapter{Title: "One", Filename: "ch001.xhtml", SourceFile: "one.md",
+		HTML: `<p><a href="two.md#top">Two</a> and <a href="missing.md">Missing</a></p>`})
+	gen.AddChapter(EpubChapter{Title: "Two", Filename: "ch002.xhtml", SourceFile: "two.md", HTML: `<p id="top">Two</p>`})
+	if err := gen.Generate(out); err != nil {
+		t.Fatal(err)
+	}
+	one := readEpubFile(t, out, "OEBPS/ch001.xhtml")
+	if !strings.Contains(one, `<a href="ch002.xhtml#top">Two</a>`) || !strings.Contains(one, `<span>Missing</span>`) ||
+		strings.Contains(one, "missing.md") {
+		t.Errorf("unexpected links:\n%s", one)
+	}
+}

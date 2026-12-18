@@ -104,6 +104,8 @@ type EpubGenerator struct {
 	thm *theme.Theme
 	// ctx bounds remote image downloads; nil means context.Background().
 	ctx context.Context
+	// rasterizeCover, when set, draws the default cover as a PNG.
+	rasterizeCover CoverRasterizer
 }
 
 type epubAsset struct {
@@ -386,7 +388,7 @@ func rewriteEpubLinks(chapters []EpubChapter) {
 	}
 	for i := range chapters {
 		ch := &chapters[i]
-		ch.HTML = linkrewrite.RewriteLinks(ch.HTML, ch.SourceFile, targets, linkrewrite.ModeEpub)
+		ch.HTML = linkrewrite.UnlinkUnresolved(linkrewrite.RewriteLinks(ch.HTML, ch.SourceFile, targets, linkrewrite.ModeEpub))
 		if glossary != "" && !ch.Glossary {
 			ch.HTML = linkrewrite.RewriteGlossaryLinks(ch.HTML, glossary, ch.TitleAnchor)
 		}
@@ -396,7 +398,7 @@ func rewriteEpubLinks(chapters []EpubChapter) {
 // resolveNameCollisions gives every chapter an archive name and a navigation id
 // that nothing else in the package already uses.
 //
-// Chapter documents are named after their titles, so a book with a front-matter
+// Chapter documents used to be named after their titles, so a book with a front-matter
 // chapter called "Cover" or "Nav" wrote a second OEBPS/cover.xhtml or
 // OEBPS/nav.xhtml into the archive. OCF forbids duplicate ZIP entries outright,
 // and readers take the last one, so the generated navigation document was

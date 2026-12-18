@@ -228,3 +228,25 @@ func TestConvertBookCompiles(t *testing.T) {
 	out, _ := convertBook(t, chapters...)
 	compileTypst(t, out)
 }
+
+// Headings carry the numbers the book shows in its other formats, and a
+// sub-chapter's headings sit below its parent's.
+func TestConvertBookHeadingNumbersAndDepth(t *testing.T) {
+	chapters := []Chapter{
+		{File: "preface.md", Markdown: "# Preface\n\n## Why"},
+		{File: "one.md", Number: "1", Markdown: "# One\n\n## Setup\n\n### Detail", HeadingNumbers: map[string]string{"setup": "1.1", "detail": "1.1.1"}},
+		{File: "one/sub.md", Number: "1.2", Depth: 1, Markdown: "# Sub\n\n### Skipped level", HeadingNumbers: map[string]string{"skipped-level": "1.2.1"}},
+		{File: "two.md", Title: "Two", Number: "2", Markdown: "Text first."},
+	}
+	got := (&MarkdownToTypstConverter{}).ConvertBook(chapters)
+	for _, want := range []string{
+		"= Preface <mdpress:0:preface>\n\n== Why <mdpress:0:why>",
+		"= 1 One <mdpress:1:one>\n\n== 1.1 Setup <mdpress:1:setup>\n\n=== 1.1.1 Detail <mdpress:1:detail>",
+		"== 1.2 Sub <mdpress:2:sub>\n\n==== 1.2.1 Skipped level <mdpress:2:skipped-level>",
+		"== 2 Two <mdpress-ch:3>",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing\n%s\nin\n%s", want, got)
+		}
+	}
+}

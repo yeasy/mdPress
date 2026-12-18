@@ -365,3 +365,76 @@ func TestConverterOutputIsValidTypst(t *testing.T) {
 		}
 	}
 }
+
+// A ```math block is display math, as in the HTML output; other fences and
+// an empty math block stay code.
+func TestConvertMathFence(t *testing.T) {
+	got := convert("```math\n\\frac{a}{b}\n```\n\n```text\n\\frac{a}{b}\n```")
+	if !strings.HasPrefix(got, "$ ") || !strings.Contains(got, "frac(a, b)") {
+		t.Errorf("```math was not converted to display math:\n%s", got)
+	}
+	if !strings.Contains(got, "```text\n\\frac{a}{b}\n```") {
+		t.Errorf("other fences must stay code:\n%s", got)
+	}
+}
+
+// fakeReferences numbers targets the way crossref.Resolver does.
+type fakeReferences map[string]string
+
+func (f fakeReferences) ReferenceText(_, id string) (string, bool) {
+	label, ok := f[id]
+	return label, ok
+}
+
+func (f fakeReferences) CaptionText(id string) (string, bool) {
+	label, ok := f[id]
+	if !ok || !strings.HasPrefix(id, "fig-") && !strings.HasPrefix(id, "tab-") {
+		return "", false
+	}
+	if id == "fig-a" {
+		label += ": Arch"
+	}
+	return label, true
+}
+
+// Figures and tables marked "{#id}" carry the HTML output's numbered caption
+// and a label that {{ref:id}} and "#id" links reach.
+func TestConvertCrossReferenceTargets(t *testing.T) {
+	md := "# Intro\n\n![Arch](a.png){#fig-a}\n\n| A | B |\n|---|---|\n| 1 | 2 |\n{#tab-b}\n\n" +
+		"See {{ref:fig-a}}, {{ref:tab-b}}, {{ref:intro}} and [the table](#tab-b); `{{ref:fig-a}}` is code; {{ref:nope}} is unknown.\n"
+	c := &MarkdownToTypstConverter{
+		References:   fakeReferences{"fig-a": "Figure 1", "tab-b": "Table 1", "intro": "§1"},
+		ResolveImage: func(dest string) (string, bool) { return dest, true },
+	}
+	got := c.ConvertBook([]Chapter{{File: "a.md", Markdown: md}})
+	for _, want := range []string{
+		`#figure([#image("a.png", alt: "Arch")], caption: [Figure 1: Arch], numbering: none)<mdpress-ref:fig-a>`,
+		"#align(center)[Table 1]<mdpress-ref:tab-b>\n#table(",
+		"See #link(<mdpress-ref:fig-a>)[Figure 1], #link(<mdpress-ref:tab-b>)[Table 1], #link(<mdpress:0:intro>)[§1] and #link(<mdpress-ref:tab-b>)[the table]",
+		"`{{ref:fig-a}}` is code",
+		"{{ref:nope}} is unknown",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "{#") {
+		t.Errorf("an attribute was printed as text:\n%s", got)
+	}
+}
+
+// GitHub alerts are boxes titled like the HTML output's, not quotes that
+// start with "[!NOTE]".
+func TestConvertAlerts(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"> [!NOTE]\n> Read *this*.", `#block(width: 100%, fill: rgb("#ddf4ff"), stroke: (left: 4pt + rgb("#54aeff")), inset: (x: 12pt, y: 8pt), radius: (right: 6pt))[#text(fill: rgb("#0969da"), weight: "bold")[Note]` + "\n\nRead #emph[this];.]"},
+		{"> [!WARNING] Hot\n> stove\n>\n> Second.", `#text(fill: rgb("#9a6700"), weight: "bold")[Warning]` + "\n\nHot stove\n\nSecond.]"},
+		{"> [!TIP]", `#text(fill: rgb("#1a7f37"), weight: "bold")[Tip]]`},
+		{"> [!note]\n> lower case is a quote", `#quote(block: true)[\[!note\] lower case is a quote]`},
+	}
+	for _, tt := range tests {
+		if got := convert(tt.in); !strings.Contains(got, tt.want) {
+			t.Errorf("convert(%q) =\n%s\nwant it to contain\n%s", tt.in, got, tt.want)
+		}
+	}
+}

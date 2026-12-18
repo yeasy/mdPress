@@ -226,7 +226,8 @@ type HTMLResult struct {
 	// them were replaced with SVG.
 	Diagrams, Rendered int
 	// Failures holds one *DiagramError-wrapping error per diagram that
-	// Mermaid rejected ("diagram 2: …"); those stay source blocks.
+	// Mermaid rejected ("diagram 2: …"); those become FailedSource code
+	// blocks.
 	Failures []error
 	// Unavailable is set when nothing could be rendered because Chrome is
 	// missing or failed to start; every remaining diagram stays a source
@@ -262,11 +263,12 @@ func (r *Renderer) RenderHTML(ctx context.Context, htmlContent, scope string) (H
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return HTMLResult{HTML: htmlContent}, ctxErr
 			}
-			b.WriteString(htmlContent[m[0]:m[1]])
 			if errors.Is(err, ErrUnavailable) {
+				b.WriteString(htmlContent[m[0]:m[1]])
 				res.Unavailable = err
 				continue
 			}
+			b.WriteString(FailedSource(source))
 			res.Failures = append(res.Failures, fmt.Errorf("diagram %d%s: %w", i+1, diagramKind(source), err))
 			continue
 		}
@@ -308,6 +310,14 @@ func diagramKind(source string) string {
 // Wrap returns the markup a rendered diagram is published as.
 func Wrap(svg string) string {
 	return `<div class="mermaid-diagram">` + svg + `</div>`
+}
+
+// FailedSource returns the markup a diagram Mermaid rejected at build time is
+// published as: its source in a code block. It is deliberately not a
+// <div class="mermaid">, which would make the site, HTML and PDF load Mermaid
+// from the CDN only to fail on the same syntax error, and the PDF wait for it.
+func FailedSource(source string) string {
+	return `<pre class="mermaid-source"><code>` + html.EscapeString(source) + `</code></pre>`
 }
 
 // DiagramID returns the SVG id of the index-th diagram (0-based) of the

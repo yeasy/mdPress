@@ -28,15 +28,15 @@ const (
 	MermaidSRI = "sha384-T/0lMUdJpd2S1ZHtRiofG3htU3xPCrFVeAQ1UUE2TJwlEJSV5NUwn30kP28n238E"
 
 	// KaTeXCSSURL is the CDN URL for the KaTeX stylesheet.
-	KaTeXCSSURL = "https://cdn.jsdelivr.net/npm/katex@0.16.44/dist/katex.min.css"
+	KaTeXCSSURL = "https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css"
 	// KaTeXCSSSRI is the Subresource Integrity digest of KaTeXCSSURL.
-	KaTeXCSSSRI = "sha384-irXK0JiCGinqGL+slwVklbhJetrjczNwaP2lANewD8lKAs9n61SbQ3As28iSqXUE"
+	KaTeXCSSSRI = "sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG"
 	// KaTeXJSURL is the CDN URL for the KaTeX core JavaScript library.
-	KaTeXJSURL = "https://cdn.jsdelivr.net/npm/katex@0.16.44/dist/katex.min.js"
+	KaTeXJSURL = "https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"
 	// KaTeXJSSRI is the Subresource Integrity digest of KaTeXJSURL.
-	KaTeXJSSRI = "sha384-m/s9umSlhJbqEdA/j7pQVdGCMx2fHf7GXtgCVhNGOwLuu+1qJQES5AzIE8pn3nKQ"
+	KaTeXJSSRI = "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE"
 	// KaTeXAutoRenderURL is the CDN URL for the KaTeX auto-render extension, which scans for $...$ and $$...$$ in the document and renders them.
-	KaTeXAutoRenderURL = "https://cdn.jsdelivr.net/npm/katex@0.16.44/dist/contrib/auto-render.min.js"
+	KaTeXAutoRenderURL = "https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js"
 	// KaTeXAutoRenderSRI is the Subresource Integrity digest of KaTeXAutoRenderURL.
 	KaTeXAutoRenderSRI = "sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz"
 )

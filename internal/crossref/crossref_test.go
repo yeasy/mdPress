@@ -653,3 +653,25 @@ func TestCaptionWithoutTitle(t *testing.T) {
 		t.Errorf("untitled figure should get a bare label, got: %s", result)
 	}
 }
+
+func TestReferenceAndCaptionText(t *testing.T) {
+	r := NewResolverForLanguage("zh")
+	r.RegisterFromHTML(`<figure id="fig-a"><img src="a.png" alt="架构"></figure><table id="tab-b"><tr><td>1</td></tr></table>`)
+	r.RegisterChapterSection("a.md", "intro", "Intro", 1)
+	for id, want := range map[string]string{"fig-a": "图1", "tab-b": "表1", "intro": "§1"} {
+		if got, ok := r.ReferenceText("a.md", id); !ok || got != want {
+			t.Errorf("ReferenceText(%q) = %q, %v; want %q", id, got, ok, want)
+		}
+	}
+	if _, ok := r.ReferenceText("a.md", "missing"); ok {
+		t.Error("an unknown id resolved")
+	}
+	for id, want := range map[string]string{"fig-a": "图1: 架构", "tab-b": "表1"} {
+		if got, ok := r.CaptionText(id); !ok || got != want {
+			t.Errorf("CaptionText(%q) = %q, %v; want %q", id, got, ok, want)
+		}
+	}
+	if _, ok := r.CaptionText("intro"); ok {
+		t.Error("a section has no caption")
+	}
+}

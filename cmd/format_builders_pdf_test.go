@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"bytes"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -83,7 +85,7 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 		PDFParts: &renderer.RenderParts{
 			ChaptersHTML: []renderer.ChapterHTML{{
 				ID: "test", Title: "第一章 Documentation",
-				Content: "<p>中文正文 and <em>English emphasis</em>.</p>" +
+				Content: "<p>中文正文 and <em>English emphasis</em>, <strong>粗体 bold</strong>.</p>" +
 					"<table><tr><th>参数 Option</th><td>123</td></tr></table>" +
 					"<pre><code>status = 123 // 注释</code></pre>",
 			}},
@@ -96,7 +98,8 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pdffonts: %v", err)
 	}
-	for _, want := range []string{"MDPressSerifRoman", "MDPressSerifItalic", "MDPressSans", "MDPressSerifSC", "MDPressSansSC"} {
+	for _, want := range []string{"MDPressSerifRoman", "MDPressSerifRoman-Bold", "MDPressSerifItalic", "MDPressSans",
+		"MDPressSerifSC", "MDPressSerifSC-Bold", "MDPressSansSC"} {
 		embedded := false
 		for _, line := range strings.Split(string(out), "\n") {
 			fields := strings.Fields(line)
@@ -104,7 +107,15 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 				continue
 			}
 			_, name, ok := strings.Cut(fields[0], "+")
-			if ok && strings.HasPrefix(name, want+"-") && fields[len(fields)-5] == "yes" {
+			if !ok || !strings.HasPrefix(name, want+"-") && name != want {
+				continue
+			}
+			// The bundled fonts are static, so Chromium embeds them as
+			// TrueType; a variable font would print as Type 3 glyphs.
+			if kind := strings.Join(fields[1:len(fields)-6], " "); kind != "CID TrueType" {
+				t.Errorf("%s is embedded as %q, want CID TrueType", name, kind)
+			}
+			if fields[len(fields)-5] == "yes" {
 				embedded = true
 				break
 			}
@@ -112,6 +123,113 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 		if !embedded {
 			t.Errorf("%s was not embedded in the PDF:\n%s", want, out)
 		}
+	}
+}
+
+// A link to a Markdown file outside the build used to resolve against the
+// local print server and ship as http://127.0.0.1:<port>/missing.md.
+func TestBuildPDFUnlinksUnresolvedMarkdownLinks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("renders a PDF with Chromium; skipped in -short mode")
+	}
+	if err := pdf.CheckChromiumAvailable(); err != nil {
+		t.Skipf("Chromium is not available: %v", err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.Book.Title = "Links"
+	cfg.SetBaseDir(t.TempDir())
+	thm, err := theme.NewThemeManager().Get(defaultThemeName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(cfg.BaseDir(), "links")
+	bc := &buildContext{
+		Config: cfg,
+		Theme:  thm,
+		Logger: slog.Default(),
+		PDFParts: &renderer.RenderParts{
+			ChaptersHTML: []renderer.ChapterHTML{{
+				ID: "one", Title: "One",
+				Content: `<p><a href="missing.md" data-mdpress-link="unresolved-markdown">Missing</a> ` +
+					`<a href="https://example.test/kept">kept</a></p>`,
+			}},
+		},
+	}
+	if err := (&pdfBuilder{}).Build(t.Context(), bc, base); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(base + ".pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("missing.md")) {
+		t.Error("the PDF links to a Markdown file outside the build")
+	}
+	if !bytes.Contains(data, []byte("https://example.test/kept")) {
+		t.Error("an ordinary link was dropped")
+	}
+}
+
+// The PDF bookmarks follow the book's outline: a nested chapter sits under
+// its parent, and a title that starts a page is not spelled twice.
+func TestBuildPDFBookmarksFollowTheOutline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("renders a PDF with Chromium; skipped in -short mode")
+	}
+	if err := pdf.CheckChromiumAvailable(); err != nil {
+		t.Skipf("Chromium is not available: %v", err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.Book.Title = "Bookmarks"
+	cfg.SetBaseDir(t.TempDir())
+	thm, err := theme.NewThemeManager().Get(defaultThemeName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(cfg.BaseDir(), "bookmarks")
+	bc := &buildContext{
+		Config: cfg,
+		Theme:  thm,
+		Logger: slog.Default(),
+		PDFParts: &renderer.RenderParts{
+			ChaptersHTML: []renderer.ChapterHTML{
+				{ID: "one", Title: "Alpha", Content: "<p>First.</p>"},
+				{ID: "two", Title: "Beta", Content: "<p>Second.</p>"},
+				{ID: "two-a", Title: "Gamma", Depth: 1, Content: `<h2 id="delta">Delta</h2><p>Nested.</p>`},
+			},
+		},
+	}
+	if err := (&pdfBuilder{}).Build(t.Context(), bc, base); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(base + ".pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := map[string]string{}   // title -> parent object number
+	objects := map[string]string{} // object number -> title
+	for _, m := range regexp.MustCompile(`(?s)(\d+) 0 obj\s*<<(.*?)>>\s*endobj`).FindAllSubmatch(data, -1) {
+		title := regexp.MustCompile(`/Title \(([^)]*)\)`).FindSubmatch(m[2])
+		if title == nil {
+			continue
+		}
+		parent := regexp.MustCompile(`/Parent (\d+) 0 R`).FindSubmatch(m[2])
+		if parent == nil {
+			continue
+		}
+		items[string(title[1])] = string(parent[1])
+		objects[string(m[1])] = string(title[1])
+	}
+	for _, title := range []string{"Alpha", "Beta", "Gamma", "Delta"} {
+		if _, ok := items[title]; !ok {
+			t.Errorf("no bookmark titled %q; bookmarks: %v", title, items)
+		}
+	}
+	if got := objects[items["Gamma"]]; got != "Beta" {
+		t.Errorf("Gamma is nested under %q, want Beta", got)
+	}
+	if got := objects[items["Delta"]]; got != "Gamma" {
+		t.Errorf("Delta is nested under %q, want Gamma", got)
 	}
 }
 

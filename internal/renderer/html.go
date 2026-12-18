@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/yeasy/mdpress/internal/config"
@@ -89,7 +91,10 @@ type templateData struct {
 }
 
 type templateChapter struct {
-	Depth   int
+	Depth int
+	// Level is the PDF outline level of the chapter title: 1, or deeper for
+	// a chapter nested in the book's outline.
+	Level   int
 	Head    *runningHead
 	Title   string
 	Number  string
@@ -162,8 +167,12 @@ func (r *HTMLRenderer) Render(parts *RenderParts) (string, error) {
 			content = rendered
 			mathMarkup = append(mathMarkup, content)
 		}
+		if ch.Depth > 0 {
+			content = nestHeadings(content, ch.Depth)
+		}
 		chapters[i] = templateChapter{
 			Depth:   ch.Depth,
+			Level:   ch.Depth + 1,
 			Title:   ch.Title,
 			Number:  ch.Number,
 			ID:      namespacer.chapterDest(ch.ID),
@@ -351,4 +360,23 @@ func chaptersNeedMermaid(chapters []ChapterHTML) bool {
 		}
 	}
 	return false
+}
+
+// headingStartTag matches the opening tag of a heading element.
+var headingStartTag = regexp.MustCompile(`<h([1-6])(\s[^>]*)?>`)
+
+// nestHeadings places the headings of a chapter nested depth levels deep in
+// the book's outline below its title, as the table of contents and the ePub
+// navigation do: Chrome builds the PDF bookmarks from heading levels, and
+// every chapter title is an <h1>, so a sub-chapter and its sections used to
+// become top-level bookmarks. aria-level changes the level Chrome and screen
+// readers use, not how the heading looks.
+func nestHeadings(content string, depth int) string {
+	return headingStartTag.ReplaceAllStringFunc(content, func(tag string) string {
+		if strings.Contains(tag, "aria-level") {
+			return tag
+		}
+		level := min(depth+max(2, int(tag[2]-'0')), 6)
+		return tag[:3] + ` aria-level="` + strconv.Itoa(level) + `"` + tag[3:]
+	})
 }

@@ -391,8 +391,20 @@ func BookImagePath(dest, chapterDir, root string) (string, error) {
 		}
 	}
 	if i := strings.IndexAny(dest, "?#"); i >= 0 {
+		// "wide#1.png" may name a file with '#' in its name, which the HTML
+		// output finds; only when it does not is the rest a query or
+		// fragment.
+		if path, err := bookImagePath(dest, chapterDir, root); err == nil {
+			return path, nil
+		}
 		dest = dest[:i]
 	}
+	return bookImagePath(dest, chapterDir, root)
+}
+
+// bookImagePath resolves a local image destination without a query or
+// fragment; see BookImagePath.
+func bookImagePath(dest, chapterDir, root string) (string, error) {
 	p := localImagePath(dest)
 	if p == "" {
 		return "", ErrImageNotFound

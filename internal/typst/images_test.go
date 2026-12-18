@@ -251,6 +251,9 @@ func TestBookImagePath(t *testing.T) {
 		{"../" + filepath.Base(root) + "/a%20b/c%23d.png", "/a%20b/c%23d.png"},
 		{fileURL(img), "/a%20b/c%23d.png"},
 		{"https://e.com/x.png", "https://e.com/x.png"},
+		// A '#' or space written as is, as the HTML output accepts them.
+		{"a b/c#d.png", "/a%20b/c%23d.png"},
+		{"a%20b/c%23d.png#frag", "/a%20b/c%23d.png"},
 	}
 	for _, tt := range ok {
 		if got, err := BookImagePath(tt.dest, root, root); err != nil || got != tt.want {

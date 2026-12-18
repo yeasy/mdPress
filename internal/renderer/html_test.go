@@ -189,6 +189,37 @@ func TestRender_WithChapters(t *testing.T) {
 	}
 }
 
+// Chrome builds the PDF bookmarks from heading levels, so a chapter nested
+// in the outline must not present its title and sections as top-level ones.
+func TestRenderNestsSubChapterHeadings(t *testing.T) {
+	r, err := NewHTMLRenderer(newTestConfig(), newTestTheme(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, err := r.Render(&RenderParts{ChaptersHTML: []ChapterHTML{
+		{Title: "Parent", ID: "parent", Content: `<h2 id="a">A</h2>`},
+		{Title: "Child", ID: "child", Depth: 1, Content: `<h2 id="b">B</h2><h3>C</h3><h6>F</h6>`},
+		{Title: "Grandchild", ID: "grandchild", Depth: 2, Content: `<h2 aria-level="2">Kept</h2>`},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<h1 class="chapter-title">Parent</h1>`,
+		`<h2 id="a">A</h2>`,
+		`<h1 class="chapter-title" aria-level="2">Child</h1>`,
+		`<h2 aria-level="3" id="b">B</h2>`,
+		`<h3 aria-level="4">C</h3>`,
+		`<h6 aria-level="6">F</h6>`,
+		`<h1 class="chapter-title" aria-level="3">Grandchild</h1>`,
+		`<h2 aria-level="2">Kept</h2>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("rendered HTML lacks %s", want)
+		}
+	}
+}
+
 // TestRender_WithCustomCSS tests rendering with custom CSS
 func TestRender_WithCustomCSS(t *testing.T) {
 	cfg := newTestConfig()
