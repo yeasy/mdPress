@@ -835,6 +835,71 @@ func TestSiteWideTablesScrollOnMobile(t *testing.T) {
 	}
 }
 
+// TestSiteTableKeepsCJKPhrasesWhole: Chinese may break between any two
+// characters, so automatic table layout squeezed a column of two-character
+// labels to one character per line and split inline code such as 存款服务
+// across lines. Short phrases and code now stay whole; a cell with a run too
+// long for a phone still breaks between characters.
+func TestSiteTableKeepsCJKPhrasesWhole(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "表格", Language: "zh-CN"})
+	gen.AddChapter(SiteChapter{
+		Title: "表格", Filename: "cjk.html",
+		Content: `<h1>表格</h1><table><tr><th>阶段</th><th>做什么</th><th>要回答的问题</th></tr>` +
+			`<tr><td id="label">规划</td><td>合入代码，构建制品，分析影响范围</td>` +
+			`<td>这次部署哪份镜像、用哪份配置？除了 <code id="code">存款服务</code>，夜里补发交易的定时任务也会来记账吗？</td></tr>` +
+			`<tr><td>收尾</td><td>清理旧代码、旧开关和旧数据结构</td>` +
+			`<td id="long">很长的无标点中文单元格内容测试一下表格在窄屏的时候会不会被撑得非常宽</td></tr></table>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1000, 900, chromedp.EmulateScale(1)),
+		chromedp.Navigate(srv.URL+"/cjk.html"),
+		chromedp.WaitReady(chromedp.CSS("#label")),
+		evalInto(`(function() {
+			function lines(el) {
+				var range = document.createRange();
+				range.selectNodeContents(el);
+				var tops = {};
+				Array.prototype.forEach.call(range.getClientRects(), function(r) { tops[Math.round(r.top)] = true; });
+				return Object.keys(tops).length;
+			}
+			return JSON.stringify({
+				label: lines(document.getElementById('label')),
+				code: lines(document.getElementById('code')),
+				longRun: document.getElementById('long').classList.contains('cell-long-run'),
+				labelRun: document.getElementById('label').classList.contains('cell-long-run')
+			});
+		})()`, &raw),
+		chromedp.EmulateViewport(0, 0),
+	); err != nil {
+		t.Fatalf("probe failed: %v", err)
+	}
+	var r struct {
+		Label, Code       int
+		LongRun, LabelRun bool
+	}
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	if r.Label != 1 {
+		t.Errorf("two-character label spans %d lines, want 1", r.Label)
+	}
+	if r.Code != 1 {
+		t.Errorf("inline code in a table cell spans %d lines, want 1", r.Code)
+	}
+	if !r.LongRun || r.LabelRun {
+		t.Errorf("only the cell with a long unpunctuated run should fall back to normal breaking (long=%v, label=%v)", r.LongRun, r.LabelRun)
+	}
+}
+
 // TestSiteCopyButtonKeyboardAndFallback covers two silent failures: the copy
 // button was hover-revealed only, so a keyboard user tabbing onto it focused
 // an invisible control; and when navigator.clipboard.writeText rejected (as it

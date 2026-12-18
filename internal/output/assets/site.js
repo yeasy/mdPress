@@ -2549,6 +2549,16 @@
       mdpress.copyText(text, markCopied);
     });
     addCopyButtons();
+    // Table cells keep Chinese and Japanese phrases whole (word-break:
+    // keep-all in site.css). A run with no space or punctuation longer than
+    // this would hold its column wider than a phone, so that cell breaks
+    // between characters as usual.
+    var longCJKRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
+    function markLongRunCells(root) {
+      root.querySelectorAll('.content td, .content th').forEach(function(cell) {
+        cell.classList.toggle('cell-long-run', longCJKRun.test(cell.textContent));
+      });
+    }
     // Wide tables get a horizontal scroll container so a phone-width
     // viewport scrolls them instead of breaking cell text mid-word.
     function wrapTables(root) {
@@ -2561,6 +2571,7 @@
         table.parentNode.insertBefore(wrap, table);
         wrap.appendChild(table);
       });
+      markLongRunCells(root);
     }
     // The SPA mount points run before this block, so their guarded calls
     // are no-ops on the initial load — wrap what the server rendered here,

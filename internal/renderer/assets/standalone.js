@@ -603,6 +603,14 @@
       table.parentNode.insertBefore(wrapper, table);
       wrapper.appendChild(table);
     });
+    // Cells keep Chinese and Japanese phrases whole (keep-all in
+    // standalone_web_reset.css). A run with no space or punctuation longer
+    // than this would hold its column wider than a phone, so that cell
+    // breaks between characters as usual.
+    var longCJKRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{25,}/u;
+    document.querySelectorAll('.chapter-content td, .chapter-content th').forEach(function(cell) {
+      cell.classList.toggle('cell-long-run', longCJKRun.test(cell.textContent));
+    });
   }
 
   // ============================================================

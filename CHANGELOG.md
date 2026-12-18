@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Tables on the site and in single-file HTML no longer squeeze a column of short Chinese or Japanese labels to one character per line, or split inline code such as `存款服务` across two lines. Words break only at spaces and punctuation, so columns take the width their phrases need, and a table wider than a phone scrolls sideways. A cell with an unusually long run that has no punctuation still breaks between characters.
+
 ---
 
 ## [0.28.0] - 2026-12-18

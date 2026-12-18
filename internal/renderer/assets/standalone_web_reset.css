@@ -27,6 +27,25 @@ pre {
   text-wrap: balance;
 }
 
+/* keep-all breaks Chinese and Japanese only at spaces and punctuation, so a
+   short label such as 规划 or `存款服务` is never split one character per
+   line; a wide table scrolls inside its wrapper instead. standalone.js hands
+   a cell whose run is too long for a phone back to normal breaking
+   (.cell-long-run); inline code always stays whole. */
+.table-wrapper {
+  overflow-x: auto;
+}
+
+.table-wrapper :is(th, td),
+.table-wrapper :is(th, td) code {
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+.table-wrapper :is(th, td).cell-long-run {
+  word-break: normal;
+}
+
 .table-wrapper th,
 .table-wrapper td {
   padding: 8px 12px;

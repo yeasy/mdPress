@@ -926,6 +926,7 @@ func TestStandaloneWebResetOrdering(t *testing.T) {
 	for _, marker := range []string{
 		"white-space: pre;",
 		".table-wrapper table {",
+		"word-break: keep-all;",
 		".code-block-wrapper pre {",
 	} {
 		if !strings.Contains(html, marker) {
