@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.28.0] - 2026-12-18
+
 ### Changed
 
 - `LANGS.md` now says only which languages a book has and where their sources are. Where each language is published, and which one the site root opens, belong to whoever publishes the book: `output.language_paths` and `output.default_language`, in the `book.yaml` beside `LANGS.md` or in a hosting overlay. A site that hosts a book can give every language a folder of its own (`language_paths: {.: zh/}`, `default_language: zh-CN`) while the repository's own site and PDFs keep their layout. The arrow and `(default)` that 0.27.0 read in `LANGS.md` are refused with a message that names the new settings.
@@ -2117,7 +2121,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/yeasy/mdpress/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/yeasy/mdpress/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/yeasy/mdpress/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/yeasy/mdpress/compare/v0.25.1...v0.26.0

@@ -93,6 +93,7 @@ v0.25.1  ███████████████████████�
 v0.26.0  █████████████████████████████████████████ released (2026-12-16)
 v0.26.1  █████████████████████████████████████████ released (2026-12-17)
 v0.27.0  █████████████████████████████████████████ released (2026-12-18)
+v0.28.0  █████████████████████████████████████████ released (2026-12-18)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1494,6 +1495,10 @@ In the browser preview, a rebuilt page changes only the blocks that changed: pic
 ## v0.27.0 — A folder for every language
 
 `LANGS.md` can publish each language in a folder of its own and point the site root at one of them, without moving the sources. In the browser preview, Command shows which links open, and renaming a chapter keeps the page where it was.
+
+## v0.28.0 — Languages and where they are published
+
+`LANGS.md` lists only a book's languages and their sources. Where each language is published and which one the site root opens are settings of whoever publishes the book, `output.language_paths` and `output.default_language`, so a host can give every language a folder while the repository keeps its own layout.
 
 ## v1.0.0 - Stable Release
 
