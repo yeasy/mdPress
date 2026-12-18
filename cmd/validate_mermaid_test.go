@@ -14,8 +14,8 @@ func TestValidateReportsRejectedMermaidDiagram(t *testing.T) {
 	// A fresh tag keeps -count=N runs from being answered by the process-wide
 	// diagram cache instead of the engine.
 	tag := rand.Text()
-	pipeline := mermaidBook(t, tag, "graph TD\n  "+tag+rejectMarker+" -->")
-	issues, warnings, _, err := validateChapterContentAndSequence(pipeline.Config)
+	cfg := mermaidBook(t, tag, "graph TD\n  "+tag+rejectMarker+" -->")
+	issues, warnings, _, err := validateChapterContentAndSequence(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +43,8 @@ func TestValidateReportsRejectedMermaidDiagram(t *testing.T) {
 // warning instead of failing every chapter that has one.
 func TestValidateWarnsOnceWhenMermaidCannotBeChecked(t *testing.T) {
 	installFakeMermaid(t, errors.New("chrome not found"))
-	pipeline := mermaidBook(t, "validate-nochrome", "graph LR\n  C --> D")
-	issues, warnings, _, err := validateChapterContentAndSequence(pipeline.Config)
+	cfg := mermaidBook(t, "validate-nochrome", "graph LR\n  C --> D")
+	issues, warnings, _, err := validateChapterContentAndSequence(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

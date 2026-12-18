@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 )
@@ -47,7 +48,7 @@ func TestValidateAnchorsMatchTheBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validateChapterContentAndSequence: %v", err)
 	}
-	unresolved, dead, err := findMarkdownLinkIssues(cfg, anchors)
+	unresolved, dead, err := build.FindMarkdownLinkIssues(cfg, anchors)
 	if err != nil {
 		t.Fatalf("findMarkdownLinkIssues: %v", err)
 	}

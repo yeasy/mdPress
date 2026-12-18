@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -851,63 +850,6 @@ func TestLooksLikeSVG(t *testing.T) {
 	}
 }
 
-// TestResolveLocalImagePath tests relative and absolute path resolution
-func TestResolveLocalImagePath(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	tests := []struct {
-		name       string
-		baseDir    string
-		src        string
-		checkValid bool // Whether to check if path stays within baseDir
-	}{
-		{
-			name:       "relative path in subdir",
-			baseDir:    tmpDir,
-			src:        "images/pic.png",
-			checkValid: true,
-		},
-		{
-			name:       "relative path current dir",
-			baseDir:    tmpDir,
-			src:        "pic.png",
-			checkValid: true,
-		},
-		{
-			name:    "parent directory traversal",
-			baseDir: filepath.Join(tmpDir, "subdir"),
-			src:     "../pic.png",
-			// May return empty if function blocks traversal — don't assert non-empty.
-		},
-		{
-			name:       "empty path",
-			baseDir:    tmpDir,
-			src:        "",
-			checkValid: true,
-		},
-		{
-			name:       "absolute path",
-			baseDir:    tmpDir,
-			src:        "/absolute/path/pic.png",
-			checkValid: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := resolveLocalImagePath(tt.baseDir, "", tt.src)
-			// For normal relative paths, result should be non-empty.
-			// Skip assertion for parent traversal ("..") since the function may
-			// legitimately return empty to block directory escapes.
-			if tt.checkValid && tt.src != "" && !filepath.IsAbs(tt.src) {
-				if result == "" {
-					t.Errorf("resolveLocalImagePath() = empty for relative path %q", tt.src)
-				}
-			}
-		})
-	}
-}
-
 // TestFilePathToURL tests file path to file:// URL conversion
 func TestFilePathToURL(t *testing.T) {
 	tests := []struct {
@@ -1174,58 +1116,6 @@ func TestSSRFSafeTransport(t *testing.T) {
 	}
 }
 
-// TestResolveLocalImagePathContainmentRoot covers shared asset directories.
-//
-// Images resolve against the chapter's own directory, but a book commonly
-// keeps them in one place and references them with `../assets/…`. Validating
-// containment against the chapter directory silently dropped every such
-// reference — no embed, no copy, no warning — while validating against the
-// book root keeps traversal outside the project blocked.
-func TestResolveLocalImagePathContainmentRoot(t *testing.T) {
-	root := t.TempDir()
-	chapterDir := filepath.Join(root, "chap")
-	assetDir := filepath.Join(root, "assets")
-	for _, d := range []string{chapterDir, assetDir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	shared := filepath.Join(assetDir, "shared.png")
-	if err := os.WriteFile(shared, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("parent-relative asset resolves within the book root", func(t *testing.T) {
-		got := resolveLocalImagePath(chapterDir, root, "../assets/shared.png")
-		if got == "" {
-			t.Fatal("shared asset was rejected; it would be silently dropped from the output")
-		}
-		if filepath.Clean(got) != filepath.Clean(shared) {
-			t.Errorf("resolved to %q, want %q", got, shared)
-		}
-	})
-
-	t.Run("traversal outside the root is still rejected", func(t *testing.T) {
-		if got := resolveLocalImagePath(chapterDir, root, "../../../../etc/passwd"); got != "" {
-			t.Errorf("traversal escaped containment: %q", got)
-		}
-	})
-
-	t.Run("absolute paths are still rejected", func(t *testing.T) {
-		// "/etc/passwd" is absolute on Unix but merely rooted on Windows, where
-		// it carries no volume and joins to <root>\etc\passwd — inside the book,
-		// so accepting it is correct there. Name a genuinely absolute path per
-		// platform, or this asserts nothing on Windows.
-		absolute := "/etc/passwd"
-		if runtime.GOOS == "windows" {
-			absolute = `C:\Windows\win.ini`
-		}
-		if got := resolveLocalImagePath(chapterDir, root, absolute); got != "" {
-			t.Errorf("absolute path accepted: %q", got)
-		}
-	})
-}
-
 // TestProcessImagesPercentEncodedSrc guards the case where goldmark
 // percent-encodes a filename with a space: the build used to warn "file not
 // found" about a file that exists and ship a broken <img>.
@@ -1280,46 +1170,6 @@ func TestProcessImagesInvalidPercentEscape(t *testing.T) {
 	}
 	if !strings.Contains(result, "data:image/png;base64,") {
 		t.Errorf("src with a stray %% should fall back to the raw value; got %q", result)
-	}
-}
-
-// TestIsRootedImagePath pins the platform-independent rule. Before it existed,
-// resolveLocalImagePath relied on filepath.IsAbs, which is platform-dependent:
-// "/assets/logo.png" is absolute on Unix but not on Windows, so the same book
-// produced different HTML depending on which machine ran the build.
-func TestIsRootedImagePath(t *testing.T) {
-	rooted := []string{
-		"/assets/logo.png",
-		`\assets\logo.png`,
-		`\\server\share\logo.png`,
-		`C:\assets\logo.png`,
-		"c:/assets/logo.png",
-		"C:logo.png",
-		"a:b/logo.png", // drive-relative on Windows, so never chapter-relative anywhere
-	}
-	for _, src := range rooted {
-		if !isRootedImagePath(src) {
-			t.Errorf("isRootedImagePath(%q) = false, want true on every platform", src)
-		}
-	}
-
-	relative := []string{"", "logo.png", "assets/logo.png", "../assets/logo.png", "shot 10:14.png"}
-	for _, src := range relative {
-		if isRootedImagePath(src) {
-			t.Errorf("isRootedImagePath(%q) = true, want false", src)
-		}
-	}
-}
-
-// TestResolveLocalImagePathRejectsWindowsRootedPaths is the executable half of
-// the platform-independence fix: these forms are not absolute under Unix's
-// filepath.IsAbs, so they used to be joined onto the chapter directory.
-func TestResolveLocalImagePathRejectsWindowsRootedPaths(t *testing.T) {
-	tmpDir := t.TempDir()
-	for _, src := range []string{`\\server\share\logo.png`, `C:\assets\logo.png`, `\assets\logo.png`} {
-		if got := resolveLocalImagePath(tmpDir, "", src); got != "" {
-			t.Errorf("resolveLocalImagePath(%q) = %q, want \"\" (rooted paths are never chapter-relative)", src, got)
-		}
 	}
 }
 

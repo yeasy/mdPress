@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 )
 
@@ -116,7 +117,7 @@ func chapterTitle(f discoveredFile, fallback string) string {
 	if fallback != "" {
 		return fallback
 	}
-	return inferTitleFromPath(f.RelPath)
+	return build.InferTitleFromPath(f.RelPath)
 }
 
 func readmeName(g *dirGroup) string {

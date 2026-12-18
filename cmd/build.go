@@ -6,20 +6,10 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"log/slog"
-	"os"
-	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/spf13/cobra"
-	"github.com/yeasy/mdpress/internal/config"
-	"github.com/yeasy/mdpress/internal/i18n"
-	"github.com/yeasy/mdpress/internal/linkrewrite"
-	"github.com/yeasy/mdpress/internal/renderer"
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 var (
@@ -34,7 +24,7 @@ var (
 	// buildSummary stores the path to a SUMMARY.md file.
 	buildSummary string
 	// noBuildPlugins lets callers render a book without running its plugins
-	// or its plantuml.jar. Only newTrustPolicy reads it.
+	// or its plantuml.jar. Only commandTrustFlags reads it.
 	noBuildPlugins bool
 	// buildReadingPreview makes local attachment failures nonfatal for the desktop reader.
 	buildReadingPreview bool
@@ -45,6 +35,43 @@ var (
 	// buildOverlay is the file of settings laid over the book's own.
 	buildOverlay string
 )
+
+// allowPlugins opts in to executing plugins declared in a remote project's
+// book.yaml.  It is registered as the --allow-plugins flag on both the build
+// and serve commands.  Plugins are executed at load time (probe), so building
+// or serving an untrusted remote repository would otherwise run arbitrary code
+// from that repository's book.yaml.  For local sources plugins always load.
+// Only commandTrustFlags reads it.
+var allowPlugins bool
+
+// allowRemoteHTML opts in to rendering raw HTML from a remote project's
+// Markdown. It is the --allow-html flag on build and serve. Without it a
+// remote source renders with markdown.allow_html forced off, whatever its own
+// book.yaml says: the repository is not the user's, and its <script>,
+// <iframe> or <object> would otherwise run in the PDF renderer's Chrome and
+// in the preview server's pages. Only commandTrustFlags reads it.
+var allowRemoteHTML bool
+
+// commandTrustFlags collects the flags the trust policy is computed from.
+func commandTrustFlags() build.TrustFlags {
+	return build.TrustFlags{
+		AllowPlugins: allowPlugins,
+		AllowRawHTML: allowRemoteHTML,
+		NoPlugins:    noBuildPlugins,
+	}
+}
+
+// commandRunSettings collects the flags that change how a build reports and
+// what it publishes.
+func commandRunSettings() build.RunSettings {
+	return build.RunSettings{
+		Quiet:          quiet,
+		Verbose:        verbose,
+		PlanOnly:       buildPlanOnly,
+		ReadingPreview: buildReadingPreview,
+		ReadingFile:    buildReadingFile,
+	}
+}
 
 // buildCmd is the main build subcommand.
 var buildCmd = &cobra.Command{
@@ -98,7 +125,7 @@ Examples:
 		// executeBuild runs, so `--format ""` used to quietly build a PDF
 		// instead of reporting the typo (usually an unset shell variable).
 		if cmd.Flags().Changed("format") && strings.TrimSpace(buildFormat) == "" {
-			return errEmptyFormatFlag()
+			return build.EmptyFormatError()
 		}
 		if cmd.Flags().Changed("reading-file") && buildReadingFile == "" {
 			return fmt.Errorf("--reading-file requires a relative Markdown path")
@@ -108,57 +135,6 @@ Examples:
 		}
 		return executeBuild(cmd.Context(), inputSource)
 	},
-}
-
-// buildFormatNames lists every value --format accepts, with the descriptions
-// shells display next to a candidate. It is the single source of truth for
-// what is valid: the validation below and the shell completions both read it,
-// so a new format cannot be completable but rejected, or vice versa.
-var buildFormatNames = []string{
-	"pdf\tPDF document",
-	"html\tSelf-contained single-page HTML",
-	"site\tMulti-page static site",
-	"epub\tePub ebook",
-	"typst\tPDF via the Typst CLI (Chromium-free)",
-	"all\tpdf, html, site and epub",
-}
-
-// supportedBuildFormats returns the accepted --format values without their
-// completion descriptions.
-func supportedBuildFormats() []string {
-	names := make([]string, 0, len(buildFormatNames))
-	for _, entry := range buildFormatNames {
-		names = append(names, completionValue(entry))
-	}
-	return names
-}
-
-// errEmptyFormatFlag is returned when --format is present but names nothing.
-func errEmptyFormatFlag() error {
-	return fmt.Errorf("--format was given but names no output format (supported: %s)",
-		strings.Join(supportedBuildFormats(), ", "))
-}
-
-// parseFormatFlag splits a --format value into normalized format names.
-//
-// Values are lower-cased and trimmed because "PDF" and " html " are what
-// people type, and empty elements are dropped: a stray comma ("pdf,,html", or
-// a trailing one produced by a shell loop) used to abort the build with
-// `unsupported format ""`, which named nothing the user had written.
-func parseFormatFlag(raw string) ([]string, error) {
-	requested := strings.Split(raw, ",")
-	formats := make([]string, 0, len(requested))
-	for _, f := range requested {
-		f = strings.ToLower(strings.TrimSpace(f))
-		if f == "" {
-			continue
-		}
-		formats = append(formats, f)
-	}
-	if len(formats) == 0 {
-		return nil, errEmptyFormatFlag()
-	}
-	return formats, nil
 }
 
 func init() {
@@ -183,7 +159,7 @@ func init() {
 
 	// --format takes a comma-separated list, so complete element by element.
 	_ = buildCmd.RegisterFlagCompletionFunc("format", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return completeCommaSeparated(buildFormatNames, toComplete), cobra.ShellCompDirectiveNoFileComp
+		return completeCommaSeparated(build.FormatNames, toComplete), cobra.ShellCompDirectiveNoFileComp
 	})
 	// --summary names a Markdown file; --output can be either a file or a
 	// directory depending on the format, so it keeps plain file completion.
@@ -191,306 +167,19 @@ func init() {
 	_ = buildCmd.MarkFlagFilename("overlay", "yaml", "yml")
 }
 
-// executeBuild runs the full build flow.
+// executeBuild runs `mdpress build` with the command's flags.
 func executeBuild(ctx context.Context, inputSource string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	logger := initLogger()
-
-	// ========== 1. Resolve the source and load its config ==========
-	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
-	file := buildFile
-	ext := strings.ToLower(filepath.Ext(inputSource))
-	if ext == ".md" || ext == ".markdown" {
-		if info, err := os.Stat(inputSource); err == nil && !info.IsDir() {
-			if file != "" || buildReadingPreview || req.SubDir != "" {
-				return fmt.Errorf("a Markdown file source cannot be combined with --file, --reading-preview or --subdir")
-			}
-			req.Source, file = filepath.Dir(inputSource), filepath.Base(inputSource)
-		}
-	}
-	if file != "" {
-		if req.Summary != "" || configExplicitlySet() {
-			return fmt.Errorf("single-file builds cannot use --summary or --config")
-		}
-		req.LocalOnly = true
-	}
-	if buildReadingFile != "" {
-		if !buildReadingPreview || strings.TrimSpace(buildOutput) == "" {
-			return fmt.Errorf("--reading-file requires --reading-preview and --output")
-		}
-		req.LocalOnly = true
-	}
-	proj, err := openProject(req, logger)
-	if err != nil {
-		return err
-	}
-	defer proj.Close(logger)
-
-	var cfg *config.BookConfig
-	if buildReadingFile != "" {
-		cfg, err = config.PreviewFile(proj.Dir, buildReadingFile)
-	} else if file != "" {
-		cfg, err = config.ExportFile(proj.Dir, file)
-	} else if buildReadingPreview {
-		// The desktop reader opens a book even when SUMMARY.md still lists a
-		// post that was deleted or renamed, and offers to sync the outline.
-		cfg, err = proj.loadConfig(config.WithMissingChapters(ctx), req, logger)
-	} else {
-		cfg, err = proj.loadConfig(ctx, req, logger)
-	}
-	if err != nil {
-		return err
-	}
-	var overlay *config.Overlay
-	if buildOverlay != "" {
-		if overlay, err = config.LoadOverlay(buildOverlay); err != nil {
-			return err
-		}
-		if err := overlay.Apply(cfg, i18n.RootDir); err != nil {
-			return err
-		}
-	}
-	for _, missing := range cfg.MissingChapters {
-		logger.Warn("chapter file is missing; leaving it out", slog.String("file", missing.File))
-	}
-
-	// ========== 3. Resolve output formats ==========
-	// CLI --format overrides the config file.
-	// Special value "all" expands to all supported formats.
-	formats := cfg.Output.Formats
-	if buildFormat != "" {
-		formats, err = parseFormatFlag(buildFormat)
-		if err != nil {
-			return err
-		}
-	}
-	// Expand the "all" alias to the full set of supported formats.
-	expandedFormats := make([]string, 0, len(formats))
-	for _, f := range formats {
-		if f == "all" {
-			// "typst" is deliberately excluded: it is an opt-in alternative
-			// PDF backend that needs the optional Typst CLI and produces the
-			// same artifact as "pdf". Including it made `--format all` fail on
-			// any machine without Typst, including the project's own CI recipe.
-			expandedFormats = append(expandedFormats, "pdf", "html", "site", "epub")
-		} else {
-			expandedFormats = append(expandedFormats, f)
-		}
-	}
-	formats = make([]string, 0, len(expandedFormats))
-	for _, format := range expandedFormats {
-		if !containsBuildFormat(formats, format) {
-			formats = append(formats, format)
-		}
-	}
-	if len(formats) == 0 {
-		formats = []string{"pdf"}
-	}
-
-	// Validate format names when specified via CLI flag.
-	if buildFormat != "" {
-		// "all" was expanded above, so it is not a valid element here.
-		validFormats := make(map[string]bool, len(buildFormatNames))
-		concrete := make([]string, 0, len(buildFormatNames))
-		for _, name := range supportedBuildFormats() {
-			if name == "all" {
-				continue
-			}
-			validFormats[name] = true
-			concrete = append(concrete, name)
-		}
-		for _, f := range formats {
-			if !validFormats[f] {
-				// Misspelled subcommands already get cobra's "Did you mean";
-				// a misspelled format value deserves the same courtesy.
-				if suggestion := config.ClosestString(f, concrete); suggestion != "" {
-					return fmt.Errorf("unsupported format %q — did you mean %q? (supported: %s)", f, suggestion, strings.Join(concrete, ", "))
-				}
-				return fmt.Errorf("unsupported format %q (supported: %s)", f, strings.Join(concrete, ", "))
-			}
-		}
-	}
-
-	if buildReadingPreview && (len(formats) != 1 || formats[0] != "site") {
-		return fmt.Errorf("--reading-preview requires --format site")
-	}
-	logger.Info("starting build", slog.Any("formats", formats))
-
-	outputOverride, err := resolveRequestedBuildOutput(buildOutput)
-	if err != nil {
-		return fmt.Errorf("failed to resolve build output: %w", err)
-	}
-
-	// Remote sources are cloned into a temporary directory that is deleted
-	// when the build finishes, so default outputs must land in the user's
-	// working directory to survive cleanup.
-	remoteOutputDir := ""
-	if proj.Remote && outputOverride == "" {
-		cwd, cwdErr := os.Getwd()
-		if cwdErr != nil {
-			return fmt.Errorf("failed to resolve current directory for remote build output: %w", cwdErr)
-		}
-		remoteOutputDir = cwd
-		// Trailing separator marks explicit directory intent for file formats.
-		outputOverride = cwd + string(os.PathSeparator)
-		logger.Info("remote source: writing outputs to the current directory", slog.String("dir", cwd))
-	}
-
-	if cfg.LangsFile != "" {
-		langs, langsErr, err := projectLanguages(cfg)
-		if err != nil {
-			return err
-		}
-		if langsErr != nil {
-			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
-		} else if len(langs) > 0 {
-			return executeMultilingualBuild(ctx, cfg.BaseDir(), proj.Trust, langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
-		}
-	}
-
-	// A --summary override or an alternate config can deliberately build
-	// just part of a larger book. Check only the project's normal chapter
-	// list, once for all formats; directory discovery already walks the tree.
-	if !buildPlanOnly && !quiet && req.Summary == "" && (!configExplicitlySet() || filepath.Base(cfgFile) == defaultConfigName) &&
-		(cfg.IsSet("chapters") || cfg.SummaryFile != "") {
-		if files, err := config.UnlistedMarkdownFiles(cfg); err == nil && len(files) > 0 {
-			logger.Warn("Markdown file outside the chapter list will be skipped",
-				slog.String("file", files[0]), slog.Int("unlisted", len(files)),
-				slog.String("hint", "add intended chapters to the list and run mdpress validate --strict in the book directory"))
-		}
-	}
-
-	siteDir := resolveSiteOutputDir(cfg.BaseDir(), outputOverride, formats, logger)
-	if remoteOutputDir != "" {
-		// Keep the site in "<cwd>/_book" rather than spilling its pages into
-		// the working directory itself.
-		siteDir = filepath.Join(remoteOutputDir, "_book")
-	}
-	return executeBuildForConfig(ctx, cfg, proj.Trust, formats, outputOverride, siteDir, logger)
-}
-
-// resolveSiteOutputDir picks the directory the "site" format writes into for a
-// single-language build:
-//   - no --output: the GitBook-style "_book" directory under the project,
-//     matching `mdpress serve` and the CI deploy examples;
-//   - --output with only "site" requested: used verbatim. The site is the
-//     whole output, so the path the user named is the directory they want.
-//     This used to depend on whether the path already existed — a clean CI
-//     checkout got "dist_site" while the developer's second local run got
-//     "dist", which is the worst possible way for a path to be decided;
-//   - --output alongside other formats: the site goes to a "<base>_site"
-//     sibling so pdf/html/epub can keep using the base path for their files,
-//     and a warning names the directory actually used. The warning is only
-//     printed when "site" is actually one of the requested formats: a plain
-//     `build --format pdf -o book.pdf` used to warn about a "book_site"
-//     directory it was never going to create, which sent users looking for
-//     output that does not exist and tripped every CI job that greps stderr.
-func resolveSiteOutputDir(baseDir, outputOverride string, formats []string, logger *slog.Logger) string {
-	if outputOverride == "" {
-		return filepath.Join(baseDir, "_book")
-	}
-	if hasTrailingPathSeparator(outputOverride) {
-		return filepath.Clean(outputOverride)
-	}
-	if onlySiteFormat(formats) {
-		return filepath.Clean(outputOverride)
-	}
-	if info, err := os.Stat(outputOverride); err == nil && info.IsDir() {
-		return outputOverride
-	}
-	siteDir := strings.TrimSuffix(outputOverride, filepath.Ext(outputOverride)) + "_site"
-	if logger != nil && containsBuildFormat(formats, "site") {
-		logger.Warn("--output is shared with other formats, so the site goes to a sibling directory",
-			slog.String("site_dir", siteDir),
-			slog.String("hint", "build the site on its own to write straight into --output"))
-	}
-	return siteDir
-}
-
-// onlySiteFormat reports whether "site" is the only requested format.
-func onlySiteFormat(formats []string) bool {
-	seen := false
-	for _, f := range formats {
-		if !strings.EqualFold(strings.TrimSpace(f), "site") {
-			return false
-		}
-		seen = true
-	}
-	return seen
-}
-
-func rewriteChapterLinks(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeSingle)
-}
-
-// The site needs page filenames to resolve relative links between nested
-// pages. EPUB links are resolved after the archive names are assigned.
-func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, pages []string, mode linkrewrite.Mode) []renderer.ChapterHTML {
-	if len(chapters) == 0 || len(chapters) != len(chapterFiles) || (mode == linkrewrite.ModeSite && len(chapters) != len(pages)) {
-		return chapters
-	}
-
-	targets := make(map[string]linkrewrite.Target, len(chapters))
-	hasGlossary := false
-	for i, ch := range chapters {
-		if chapterFiles[i] == "" && ch.ID == glossaryChapterID {
-			hasGlossary = true
-		}
-		if chapterFiles[i] == "" || ch.ID == "" {
-			continue
-		}
-		target := linkrewrite.Target{ChapterID: ch.ID}
-		if mode == linkrewrite.ModeSite {
-			target.PageFilename = pages[i]
-		}
-		targets[linkrewrite.NormalizePath(chapterFiles[i])] = target
-	}
-
-	// Each chapter is rewritten on its own, reading the shared targets. On a
-	// long book this was the slowest serial step of a preview rebuild, which
-	// the editor waits for after every saved change.
-	rewritten := slices.Clone(chapters)
-	var group sync.WaitGroup
-	next := atomic.Int64{}
-	for range min(runtime.GOMAXPROCS(0), len(chapters)) {
-		group.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(chapters) {
-					return
-				}
-				content := chapters[i].Content
-				if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
-					content = linkrewrite.RewriteGlossaryLinks(content, "", chapters[i].TitleAnchor)
-				}
-				rewritten[i].Content = linkrewrite.RewriteLinks(content, chapterFiles[i], targets, mode)
-			}
-		})
-	}
-	group.Wait()
-	if mode == linkrewrite.ModeSite {
-		// Single documents are left alone: there two chapters that both
-		// number a "Figure 1" would end up sharing an anchor.
-		contents := make([]string, len(rewritten))
-		for i := range rewritten {
-			contents[i] = rewritten[i].Content
-		}
-		for i, content := range linkrewrite.LinkFigureReferences(contents, pages) {
-			rewritten[i].Content = content
-		}
-	}
-	return rewritten
-}
-
-// rewriteMarkdownLinksInHTML is a backward-compatible wrapper around linkrewrite.RewriteLinks
-// that accepts the legacy map[string]string target format. Used by build_links_test.go.
-func rewriteMarkdownLinksInHTML(htmlContent string, currentFile string, targets map[string]string) string {
-	typedTargets := make(map[string]linkrewrite.Target, len(targets))
-	for path, targetID := range targets {
-		typedTargets[path] = linkrewrite.Target{ChapterID: targetID}
-	}
-	return linkrewrite.RewriteLinks(htmlContent, currentFile, typedTargets, linkrewrite.ModeSingle)
+	return build.Build(ctx, build.Options{
+		Source:  inputSource,
+		Branch:  buildBranch,
+		SubDir:  buildSubDir,
+		Summary: buildSummary,
+		Config:  commandConfigFile(),
+		Trust:   commandTrustFlags(),
+		Run:     commandRunSettings(),
+		Formats: buildFormat,
+		Output:  buildOutput,
+		Overlay: buildOverlay,
+		File:    buildFile,
+	}, initLogger())
 }

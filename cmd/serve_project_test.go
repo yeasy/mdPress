@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 // waitForFile polls until path exists or the deadline passes.
@@ -68,7 +70,7 @@ func TestServeHonorsSubdirForLocalProject(t *testing.T) {
 	writeTestFile(t, filepath.Join(bookDir, "book.yaml"), "book:\n  title: \"Sub Book\"\nchapters:\n  - title: \"Chapter One\"\n    file: \"ch1.md\"\n")
 
 	t.Chdir(workspace)
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	buildSubDir = "mybook"
 	buildBranch = ""
 	buildSummary = ""
@@ -95,7 +97,7 @@ func TestServeRejectsBranchWithoutSource(t *testing.T) {
 	defer suppressOutput(t)()
 
 	t.Chdir(t.TempDir())
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	buildSubDir = ""
 	buildBranch = "main"
 	quiet = true

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/mermaid"
 )
 
@@ -20,13 +21,13 @@ type mermaidValidator struct {
 }
 
 func newMermaidValidator() *mermaidValidator {
-	return &mermaidValidator{renderer: newMermaidRenderer(mermaidOptions(nil))}
+	return &mermaidValidator{renderer: build.NewMermaidRenderer(build.MermaidOptions(nil))}
 }
 
 // check renders the diagrams of one chapter and returns an issue for each
 // one Mermaid rejects.
 func (v *mermaidValidator) check(ctx context.Context, htmlContent string, index int, file string) []string {
-	res, err := v.renderer.RenderHTML(ctx, htmlContent, mermaidScope(index, file))
+	res, err := v.renderer.RenderHTML(ctx, htmlContent, build.MermaidScope(index, file))
 	if err != nil {
 		return []string{fmt.Sprintf("Mermaid render check failed in %s: %v", file, err)}
 	}
@@ -46,7 +47,7 @@ func (v *mermaidValidator) warning() string {
 	if v.unavailable == nil || v.unchecked == 0 {
 		return ""
 	}
-	return mermaidUnavailableMessage(v.unchecked, v.unavailable) +
+	return build.MermaidUnavailableMessage(v.unchecked, v.unavailable) +
 		"; their syntax was not checked"
 }
 

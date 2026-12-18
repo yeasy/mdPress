@@ -20,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/yeasy/mdpress/internal/assets"
 )
 
 // fnv32a computes a simple FNV-1a hash to generate unique identifiers from strings.
@@ -371,6 +373,10 @@ type ImageProcessingOptions struct {
 	// reference is reported once rather than once per pass. Other warnings
 	// (an image that exists but cannot be embedded) are still logged.
 	QuietUnresolved bool
+	// Chapter names the chapter file the HTML comes from, as book.yaml lists
+	// it. The warning about an image that cannot be resolved names it; without
+	// it, the warning names the chapter's directory.
+	Chapter string
 }
 
 // ImageToBase64 converts an image file to a base64 data URI.
@@ -705,26 +711,18 @@ func ProcessImagesWithOptions(htmlContent string, baseDir string, options ImageP
 		// misses, and the build then warns "file not found" about a file that is
 		// sitting right there while shipping a broken <img>. A stray "%" that is
 		// not a valid escape leaves the value alone rather than dropping the link.
-		decodedSrc := src
-		if decoded, decodeErr := url.PathUnescape(src); decodeErr == nil {
-			decodedSrc = decoded
-		}
-
-		targetPath := resolveLocalImagePath(baseDir, options.ContainmentRoot, decodedSrc)
-		if !FileExists(targetPath) {
+		targetPath, resolveErr := assets.Resolve(options.ContainmentRoot, baseDir, assets.Decode(src))
+		if resolveErr != nil {
 			// Silence here is how a broken image reaches the reader: the <img>
 			// tag looks right in view-source and nothing in the build says
 			// otherwise.
 			if options.Logger != nil && !options.QuietUnresolved {
-				reason := "file not found"
-				switch {
-				case targetPath == "" && isRootedImagePath(decodedSrc):
-					reason = "absolute and site-root paths are not resolved; use a path relative to the chapter"
-				case targetPath == "":
-					reason = "path resolves outside the book directory"
+				where := slog.String("chapter_dir", baseDir)
+				if options.Chapter != "" {
+					where = slog.String("file", options.Chapter)
 				}
 				options.Logger.Warn("Image reference could not be resolved; it will be broken in the output",
-					slog.String("src", src), slog.String("chapter_dir", baseDir), slog.String("reason", reason))
+					where, slog.String("src", src), slog.String("reason", resolveErr.Error()))
 			}
 			return match
 		}
@@ -835,68 +833,6 @@ func prefetchRemoteImages(matches [][]string, options ImageProcessingOptions) ma
 	}
 	wg.Wait()
 	return results
-}
-
-// resolveLocalImagePath resolves src against baseDir (the chapter's directory)
-// and verifies the result stays inside containmentRoot. Passing a root above
-// baseDir is what allows a shared assets directory to be referenced with `../`
-// without opening up arbitrary filesystem reads. An empty root means baseDir.
-func resolveLocalImagePath(baseDir, containmentRoot, src string) string {
-	if isRootedImagePath(src) {
-		return "" // reject rooted paths to prevent reading arbitrary files
-	}
-	if containmentRoot == "" {
-		containmentRoot = baseDir
-	}
-	resolved := filepath.Clean(filepath.Join(baseDir, src))
-	// Ensure the resolved path stays within the containment root.
-	// Use EvalSymlinks to prevent symlink-based containment bypass.
-	absBase, err := filepath.Abs(containmentRoot)
-	if err != nil {
-		return "" // cannot verify containment; reject
-	}
-	absResolved, err := filepath.Abs(resolved)
-	if err != nil {
-		return "" // cannot verify containment; reject
-	}
-	// Resolve symlinks to prevent containment bypass. Only apply symlink
-	// resolution when both paths can be resolved to keep them comparable.
-	evaledResolved, errR := filepath.EvalSymlinks(absResolved)
-	evaledBase, errB := filepath.EvalSymlinks(absBase)
-	if errR == nil && errB == nil {
-		absResolved = evaledResolved
-		absBase = evaledBase
-	}
-	if !strings.HasPrefix(absResolved, absBase+string(filepath.Separator)) && absResolved != absBase {
-		// Path escapes the containment root, return empty to prevent traversal
-		return ""
-	}
-	return resolved
-}
-
-// isRootedImagePath reports whether src names a location that must not be
-// resolved against the chapter directory: a Unix absolute path, a site-root
-// reference the deployment supplies itself (the rule IsExternalAssetRef already
-// applies to branding assets), or a Windows drive-letter or UNC path.
-//
-// filepath.IsAbs on its own is not enough because it is platform-dependent:
-// on Windows "/assets/logo.png" is not absolute, so the same book emitted
-// different HTML depending on who built it — a contributor's Windows build
-// inlined the image and rewrote the src, while the Linux CI build that actually
-// publishes the site left src="/assets/logo.png" and copied nothing.
-func isRootedImagePath(src string) bool {
-	if src == "" {
-		return false
-	}
-	if filepath.IsAbs(src) || src[0] == '/' || src[0] == '\\' {
-		return true
-	}
-	// Windows drive-relative ("C:logo.png") and drive-absolute ("C:\logo.png").
-	if len(src) >= 2 && src[1] == ':' &&
-		((src[0] >= 'a' && src[0] <= 'z') || (src[0] >= 'A' && src[0] <= 'Z')) {
-		return true
-	}
-	return false
 }
 
 // escapeImageHref percent-encodes a filesystem-derived relative path so it is a

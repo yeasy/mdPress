@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/output"
@@ -33,12 +34,11 @@ func writeProjectGraph(ctx context.Context, directory string, destination io.Wri
 
 	cfg := config.DefaultConfig()
 	cfg.SetBaseDir(directory)
-	wiki := wikiLinkResolver{config: cfg, projectGraph: true,
-		headings: make(map[string][]markdown.HeadingInfo)}
-	wiki.indexNotes()
+	wiki := build.NewWikiLinkResolver(cfg, true)
+	notes, walkPartial := wiki.Notes()
 	// Start at the root so the project outline and readme stay visible even
 	// when an archive tree holds more notes than the graph's source budget.
-	slices.SortStableFunc(wiki.notes, func(left, right string) int {
+	slices.SortStableFunc(notes, func(left, right string) int {
 		rank := func(file string) int {
 			if strings.EqualFold(file, "SUMMARY.md") {
 				return -1
@@ -51,10 +51,10 @@ func writeProjectGraph(ctx context.Context, directory string, destination io.Wri
 	const fileLimit = 320
 	const noteByteLimit = 512 * 1024
 	remaining := 8 * 1024 * 1024
-	partial := wiki.partial || len(wiki.notes) > fileLimit
-	pages := make([]output.SiteChapter, 0, min(len(wiki.notes), fileLimit))
+	partial := walkPartial || len(notes) > fileLimit
+	pages := make([]output.SiteChapter, 0, min(len(notes), fileLimit))
 	tagsByFile := make(map[string][]string)
-	for i, file := range wiki.notes {
+	for i, file := range notes {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -68,13 +68,13 @@ func writeProjectGraph(ctx context.Context, directory string, destination io.Wri
 			continue
 		}
 		remaining -= len(content)
-		content = normalizeLineEndings(content)
+		content = build.NormalizeLineEndings(content)
 		body, headings, err := parser.Parse(content)
 		if err != nil {
 			partial = true
 			continue
 		}
-		wiki.headings[file] = headings
+		wiki.SetHeadings(file, headings)
 		_, metadata := markdown.StripLeadingMetadata(content)
 		tagsByFile[file] = metadata.Tags
 		title := metadata.Title
@@ -97,8 +97,7 @@ func writeProjectGraph(ctx context.Context, directory string, destination io.Wri
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		wiki.current = pages[i].Filename
-		pages[i].Content = markdown.ResolveWikiLinks(pages[i].Content, wiki.resolve)
+		pages[i].Content = markdown.ResolveWikiLinks(pages[i].Content, wiki.ResolverFor(pages[i].Filename))
 	}
 	return output.WriteProjectKnowledgeIndex(destination, pages, tagsByFile, partial)
 }

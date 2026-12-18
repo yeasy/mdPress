@@ -1015,3 +1015,16 @@ func TestQuickstartBookYAMLUsesDefaultCover(t *testing.T) {
 		t.Errorf("cover background should be unset so the default cover is used, got %q", cfg.Book.Cover.Background)
 	}
 }
+
+// TestQuickstartSampleMatchesPDFTestdata keeps internal/build's copy of the
+// sample's first chapter, which its code pagination test prints, in step with
+// the sample quickstart writes.
+func TestQuickstartSampleMatchesPDFTestdata(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("..", "internal", "build", "testdata", "quickstart_chapter01.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := generateQuickstartChapter01(); got != string(want) {
+		t.Error("internal/build/testdata/quickstart_chapter01.md differs from the quickstart sample; copy the sample's first chapter there")
+	}
+}

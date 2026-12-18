@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 // captureDoctorRun runs `doctor` against dir and returns everything it printed
@@ -99,7 +101,7 @@ func TestDoctorReportsPlainMarkdownDirAsBuildable(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "a.md"), "# A\n\nBody.\n")
 
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	doctorReportPath = ""
 	doctorStrict = false
 	t.Chdir(dir)
@@ -131,7 +133,7 @@ chapters:
     file: "README.md"
 `)
 
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	doctorReportPath = ""
 	doctorStrict = false
 	t.Chdir(dir)
@@ -207,7 +209,7 @@ plugins:
     path: "./hello.sh"
 `)
 
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	doctorReportPath = ""
 	doctorStrict = true
 	t.Chdir(dir)
@@ -249,7 +251,7 @@ plugins:
     path: "./good.sh"
 `)
 
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	doctorReportPath = ""
 	doctorStrict = true
 	t.Chdir(dir)

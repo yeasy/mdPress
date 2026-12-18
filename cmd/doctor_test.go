@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 )
 
@@ -431,7 +432,7 @@ func TestRenderDoctorMarkdown(t *testing.T) {
 			report: doctorReport{
 				Platform:  "windows/amd64",
 				GoVersion: "go1.24.0",
-				UnresolvedMarkdown: []unresolvedMarkdownLink{
+				UnresolvedMarkdown: []build.UnresolvedMarkdownLink{
 					{Source: "ch1.md", Target: "missing.md"},
 					{Source: "ch2.md", Target: "notfound.md"},
 				},
@@ -589,7 +590,7 @@ func TestDoctorReport_JSONSerialization(t *testing.T) {
 			"Warning 1",
 			"Warning 2",
 		},
-		UnresolvedMarkdown: []unresolvedMarkdownLink{
+		UnresolvedMarkdown: []build.UnresolvedMarkdownLink{
 			{Source: "ch1.md", Target: "missing.md"},
 		},
 	}
