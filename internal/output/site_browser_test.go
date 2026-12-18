@@ -913,6 +913,49 @@ func TestSiteContentIsKeyboardAndScreenReaderReachable(t *testing.T) {
 	}
 }
 
+// TestSiteDarkModeMermaidIsNotAWhiteBlock: a diagram drawn at build time for
+// a white page used to sit on a white card in dark mode, the brightest thing
+// on the screen. It now keeps the page's background and turns its colors
+// around; a PlantUML diagram, whose authored colors may matter, keeps the card.
+func TestSiteDarkModeMermaidIsNotAWhiteBlock(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Diagrams", Language: "en-US"})
+	gen.AddChapter(SiteChapter{
+		Title: "Diagrams", Filename: "diagrams.html",
+		Content: `<h1>Diagrams</h1><div class="mermaid-diagram"><svg id="m" viewBox="0 0 10 10" width="10" height="10"><rect width="10" height="10" fill="#ececff"/></svg></div>` +
+			`<div class="plantuml-diagram"><svg id="p" viewBox="0 0 10 10" width="10" height="10"></svg></div>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/diagrams.html"),
+		chromedp.WaitReady(chromedp.CSS("#m")),
+		evalInto(`(function() {
+			document.documentElement.setAttribute('data-theme', 'dark');
+			var m = getComputedStyle(document.getElementById('m')), p = getComputedStyle(document.getElementById('p'));
+			return JSON.stringify({mermaidBackground: m.backgroundColor, mermaidFilter: m.filter, plantumlBackground: p.backgroundColor});
+		})()`, &raw),
+	); err != nil {
+		t.Fatalf("probe failed: %v", err)
+	}
+	var r struct{ MermaidBackground, MermaidFilter, PlantumlBackground string }
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	if r.MermaidBackground != "rgba(0, 0, 0, 0)" || !strings.Contains(r.MermaidFilter, "invert") {
+		t.Errorf("dark Mermaid diagram: background %s, filter %q; want transparent and inverted", r.MermaidBackground, r.MermaidFilter)
+	}
+	if r.PlantumlBackground != "rgb(255, 255, 255)" {
+		t.Errorf("dark PlantUML diagram background = %s, want its white card", r.PlantumlBackground)
+	}
+}
+
 // TestSiteTableKeepsCJKPhrasesWhole: Chinese may break between any two
 // characters, so automatic table layout squeezed a column of two-character
 // labels to one character per line and split inline code such as 存款服务
