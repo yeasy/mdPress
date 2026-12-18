@@ -35,6 +35,7 @@ import (
 var (
 	errChecksumMismatch = errors.New("checksum mismatch")
 	errNoChecksumEntry  = errors.New("no matching checksum entry")
+	errUnverifiedSource = errors.New("checksums not confirmed by a second source")
 
 	// mdpressUserAgent is the User-Agent header sent with upgrade HTTP requests.
 	mdpressUserAgent = "mdpress/" + Version
@@ -90,6 +91,11 @@ var upgradeForce bool
 // this flag exists only as an explicit escape hatch.
 var upgradeSkipChecksum bool
 
+// upgradeAllowUnverified installs a download that matches the release's own
+// checksums.txt when nothing independent of that release can confirm them:
+// cosign is not installed and the Homebrew tap does not list this build.
+var upgradeAllowUnverified bool
+
 var upgradeCmd = &cobra.Command{
 	Use:   "upgrade",
 	Short: "Check for and install a newer version of mdpress",
@@ -108,7 +114,11 @@ The upgrade command:
     the container image) and prints the command that upgrades them instead
   - Downloads the appropriate binary for your OS/arch
   - Verifies the download against the published checksums, and the checksums
-    against the release workflow's cosign signature when cosign is installed
+    against a second source: the release workflow's cosign signature when
+    cosign is installed, otherwise the SHA-256 that the Homebrew tap's
+    mdpress-cli cask publishes for the same build (macOS and Linux only).
+    When neither can confirm them the upgrade stops; install cosign, or pass
+    --allow-unverified to trust the release's checksums.txt alone
   - Replaces the current mdpress binary
   - Shows progress during the download`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -120,6 +130,7 @@ func init() {
 	upgradeCmd.Flags().BoolVar(&upgradeCheckOnly, "check", false, "Only check for updates, do not install")
 	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "Replace the binary even when a package manager or container image owns it")
 	upgradeCmd.Flags().BoolVar(&upgradeSkipChecksum, "skip-checksum", false, "Skip checksum and signature verification of the download (not recommended)")
+	upgradeCmd.Flags().BoolVar(&upgradeAllowUnverified, "allow-unverified", false, "Install when neither cosign nor the Homebrew tap can confirm the release's checksums (not recommended)")
 }
 
 // gitHubRelease represents a GitHub release from the API.
@@ -1077,6 +1088,19 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 		return fmt.Errorf("failed to download checksum file: %w", err)
 	}
 
+	expectedHash, err := checksumFor(checksumData, assetName)
+	if err != nil {
+		return err
+	}
+	// Compute SHA256 of the downloaded binary.
+	actualHash := sha256.Sum256(binaryData)
+	actualHashStr := hex.EncodeToString(actualHash[:])
+	if !strings.EqualFold(actualHashStr, expectedHash) {
+		return fmt.Errorf("expected %s, got %s: %w", expectedHash, actualHashStr, errChecksumMismatch)
+	}
+	slog.Info("checksum verified", slog.String("hash", actualHashStr))
+	utils.Success("Checksum verified")
+
 	// The checksum file is only as trustworthy as its origin: anyone able to
 	// replace a release asset can replace checksums.txt too. Check its
 	// signature before believing it.
@@ -1086,11 +1110,33 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 	}
 	if signatureVerified {
 		utils.Success("Signature verified: %s was signed by the mdpress release workflow", checksumFileName)
+		return nil
 	}
 
-	// Parse the checksum file and look for a matching entry.
-	checksumContent := string(checksumData)
-	for _, line := range strings.Split(checksumContent, "\n") {
+	// Without cosign, confirm the hash with a file published apart from the
+	// release: the tap's cask is pushed with a token of its own, so replacing
+	// the download means replacing both. The desktop app's updater relies on
+	// the same pair (desktop/macos/ReleaseDesktopInstallation.swift).
+	confirmed, reason, err := crossCheckHomebrewCask(ctx, release.TagName, assetName, actualHashStr)
+	if err != nil {
+		return err
+	}
+	if confirmed {
+		utils.Success("Checksum confirmed by the Homebrew tap's %s cask", homebrewCaskName)
+		return nil
+	}
+	printManualSignatureVerification(checksumFileName, release.TagName)
+	if upgradeAllowUnverified {
+		utils.Warning("Installing with only the release's own %s (--allow-unverified): %s", checksumFileName, reason)
+		return nil
+	}
+	return fmt.Errorf("%w: cosign is not installed and %s. Install cosign to verify the release signature, "+
+		"or pass --allow-unverified to trust %s alone (not recommended)", errUnverifiedSource, reason, checksumFileName)
+}
+
+// checksumFor returns the SHA-256 that a checksum listing gives for assetName.
+func checksumFor(checksumData []byte, assetName string) (string, error) {
+	for _, line := range strings.Split(string(checksumData), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -1102,32 +1148,112 @@ func verifyChecksum(ctx context.Context, release *gitHubRelease, assetName strin
 			continue
 		}
 
-		expectedHash := parts[0]
-		checksumAssetName := parts[1]
-
 		// Match by exact basename to avoid substring false positives
 		// (e.g., "mdpress-linux-amd64" matching "mdpress-linux-amd64-musl").
-		checksumBase := filepath.Base(checksumAssetName)
-		assetBase := filepath.Base(assetName)
-		if checksumBase == assetBase {
-			// Compute SHA256 of the downloaded binary.
-			actualHash := sha256.Sum256(binaryData)
-			actualHashStr := hex.EncodeToString(actualHash[:])
-
-			if strings.EqualFold(actualHashStr, expectedHash) {
-				slog.Info("checksum verified", slog.String("hash", actualHashStr))
-				utils.Success("Checksum verified")
-				if !signatureVerified {
-					printManualSignatureVerification(checksumFileName, release.TagName)
-				}
-				return nil
-			}
-
-			return fmt.Errorf("expected %s, got %s: %w", expectedHash, actualHashStr, errChecksumMismatch)
+		if filepath.Base(parts[1]) == filepath.Base(assetName) {
+			return parts[0], nil
 		}
 	}
 
-	return fmt.Errorf("%s: %w", assetName, errNoChecksumEntry)
+	return "", fmt.Errorf("%s: %w", assetName, errNoChecksumEntry)
+}
+
+// The tap's cask for the CLI (.goreleaser.yml homebrew_casks) lists the
+// SHA-256 of each macOS and Linux archive of the release it was generated
+// for. Windows builds are not in it.
+const (
+	homebrewCaskName     = "mdpress-cli"
+	homebrewCaskURL      = "https://raw.githubusercontent.com/yeasy/homebrew-tap/HEAD/Casks/" + homebrewCaskName + ".rb"
+	maxHomebrewCaskSize  = 1 << 20
+	homebrewCaskTimeout  = 30 * time.Second
+	releaseDownloadsBase = "https://github.com/yeasy/mdpress/releases/download/"
+)
+
+var (
+	caskVersionPattern = regexp.MustCompile(`^version\s+"([^"]+)"`)
+	caskSHA256Pattern  = regexp.MustCompile(`^sha256\s+"([0-9a-fA-F]{64})"`)
+	caskURLPattern     = regexp.MustCompile(`^url\s+"([^"]+)"`)
+)
+
+// crossCheckHomebrewCask compares digest, the download's SHA-256, with the one
+// the tap's cask gives for assetName in release tag. It reports true when they
+// agree, and false with the reason when the cask cannot say: it could not be
+// fetched, lists another version, or has no such build (Windows). A cask that
+// lists this very build with another hash is an error, whatever the flags:
+// one of the two sources has been tampered with.
+func crossCheckHomebrewCask(ctx context.Context, tag, assetName, digest string) (bool, string, error) {
+	cask, err := fetchHomebrewCask(ctx)
+	if err != nil {
+		slog.Debug("Homebrew cask unavailable", slog.Any("error", err))
+		return false, fmt.Sprintf("the Homebrew tap's %s cask could not be read (%v)", homebrewCaskName, err), nil
+	}
+	version, builds := parseHomebrewCask(cask)
+	if want := strings.TrimPrefix(tag, "v"); version != want {
+		return false, fmt.Sprintf("the Homebrew tap's %s cask lists version %q, not %s", homebrewCaskName, version, want), nil
+	}
+	wantURL := releaseDownloadsBase + tag + "/" + assetName
+	caskHash, ok := builds[wantURL]
+	if !ok {
+		return false, fmt.Sprintf("the Homebrew tap's %s cask does not list %s", homebrewCaskName, assetName), nil
+	}
+	if !strings.EqualFold(caskHash, digest) {
+		return false, "", fmt.Errorf("the Homebrew tap's %s cask gives %s for %s, but the download and the release's checksums are %s: %w",
+			homebrewCaskName, caskHash, assetName, digest, errChecksumMismatch)
+	}
+	slog.Info("checksum confirmed by Homebrew cask", slog.String("cask", homebrewCaskURL))
+	return true, "", nil
+}
+
+// fetchHomebrewCask downloads the tap's cask for the CLI.
+func fetchHomebrewCask(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, homebrewCaskTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, homebrewCaskURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", mdpressUserAgent)
+	resp, err := upgradeHTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHomebrewCaskSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxHomebrewCaskSize {
+		return nil, errors.New("cask is too large")
+	}
+	return data, nil
+}
+
+// parseHomebrewCask reads the version a GoReleaser cask was generated for and
+// the SHA-256 it gives each download URL, with #{version} expanded. Each
+// on_arm / on_intel block holds one sha256 and one url.
+func parseHomebrewCask(cask []byte) (version string, builds map[string]string) {
+	builds = make(map[string]string)
+	var sha, link string
+	for _, line := range strings.Split(string(cask), "\n") {
+		line = strings.TrimSpace(line)
+		if m := caskVersionPattern.FindStringSubmatch(line); m != nil && version == "" {
+			version = m[1]
+		} else if m := caskSHA256Pattern.FindStringSubmatch(line); m != nil {
+			sha = m[1]
+		} else if m := caskURLPattern.FindStringSubmatch(line); m != nil {
+			link = m[1]
+		} else if line == "end" {
+			sha, link = "", ""
+		}
+		if sha != "" && link != "" {
+			builds[strings.ReplaceAll(link, "#{version}", version)] = sha
+			sha, link = "", ""
+		}
+	}
+	return version, builds
 }
 
 // The release workflow signs checksums.txt with cosign keyless signing
