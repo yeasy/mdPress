@@ -87,15 +87,22 @@ func checkOverlay(node *yaml.Node, prefix string) error {
 // given for the whole project is the address of its root, so each other
 // language gets its directory below it.
 func (o *Overlay) Apply(cfg *BookConfig, dir string) error {
+	return o.ApplyLanguage(cfg, dir, dir)
+}
+
+// ApplyLanguage is Apply for a language LANGS.md publishes at published, a
+// folder of the output that may differ from its directory: the address
+// follows where the language is published, the settings its directory.
+func (o *Overlay) ApplyLanguage(cfg *BookConfig, dir, published string) error {
 	if o == nil {
 		return nil
 	}
-	dir = path.Clean(dir)
+	dir, published = path.Clean(dir), path.Clean(published)
 	if err := o.decode(o.base, cfg); err != nil {
 		return err
 	}
-	if dir != "." && cfg.Output.SiteURL != "" && collectSetKeys(o.base)["output.site_url"] {
-		cfg.Output.SiteURL = strings.TrimRight(cfg.Output.SiteURL, "/") + "/" + dir + "/"
+	if published != "." && cfg.Output.SiteURL != "" && collectSetKeys(o.base)["output.site_url"] {
+		cfg.Output.SiteURL = strings.TrimRight(cfg.Output.SiteURL, "/") + "/" + published + "/"
 	}
 	if err := o.decode(o.languages[dir], cfg); err != nil {
 		return err

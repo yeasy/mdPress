@@ -147,7 +147,7 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 			langCfg.Book.Author = author
 		}
 
-		if err := overlay.Apply(langCfg, lang.Dir); err != nil {
+		if err := overlay.ApplyLanguage(langCfg, lang.Dir, lang.PublishedAt()); err != nil {
 			return nil, err
 		}
 

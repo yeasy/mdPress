@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/server"
 )
 
@@ -99,5 +100,51 @@ func TestLanguagePublishedInItsOwnFolder(t *testing.T) {
 	}
 	if err := ensureReplaceableSiteDir(preview, cfg); err != nil {
 		t.Errorf("the preview should reopen its own site: %v", err)
+	}
+}
+
+// A host's address for the project gives a language the folder it is
+// published in, while its own settings still follow its directory.
+func TestOverlayAddressFollowsThePublishedFolder(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"LANGS.md":      "* [中文](.) → zh/ (default)\n* [English](en/)\n",
+		"README.md":     "# 简介\n\n你好。\n",
+		"SUMMARY.md":    "* [简介](README.md)\n",
+		"en/README.md":  "# Intro\n\nHello.\n",
+		"en/SUMMARY.md": "* [Intro](README.md)\n",
+		"hosting.yaml": "output:\n  site_url: https://example.com/court/\n" +
+			"languages:\n  .:\n    output:\n      menu_html: <a href=\"/zh/books/\">书架</a>\n",
+	} {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, file, content)
+	}
+	overlay, err := config.LoadOverlay(filepath.Join(dir, "hosting.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	langs, err := i18n.ParseLangsFile(filepath.Join(dir, "LANGS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreGlobalFlags(t)
+	quiet = true
+	out := t.TempDir()
+	if err := executeMultilingualBuild(t.Context(), dir, langs, []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "zh", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(data)
+	if !strings.Contains(page, `<link rel="canonical" href="https://example.com/court/zh/">`) || !strings.Contains(page, `<a href="/zh/books/">书架</a>`) {
+		t.Errorf("the Chinese book should be addressed at zh/ with its own settings")
+	}
+	if landing, err := os.ReadFile(filepath.Join(out, "index.html")); err != nil || !strings.Contains(string(landing), `hreflang="x-default" href="https://example.com/court/zh/"`) {
+		t.Errorf("the root should name the Chinese book as x-default: %v", err)
 	}
 }
