@@ -158,3 +158,20 @@ func TestNormalizeHTMLForXHTMLLeavesHTMLInMathText(t *testing.T) {
 		t.Errorf("HTML inside <mtext> changed: %s", got)
 	}
 }
+
+// Raw HTML that is not an XHTML element fails epubcheck (RSC-005); the tags
+// go and the reader keeps their text.
+func TestNormalizeHTMLForXHTMLUnwrapsUnknownElements(t *testing.T) {
+	got, _ := normalizeHTMLForXHTML(`<h2>Use <special>this</special> &amp; <my-widget class="x"><em>that</em></my-widget></h2>` +
+		`<p><svg viewBox="0 0 1 1"><foreignObject><p>f</p></foreignObject><circle r="1"/></svg></p>`)
+	for _, gone := range []string{"<special", "</special>", "<my-widget", "</my-widget>"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("output keeps %s: %s", gone, got)
+		}
+	}
+	for _, want := range []string{"<h2>Use this &amp; <em>that</em></h2>", "<foreignObject>", "<circle r=\"1\" />"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %s: %s", want, got)
+		}
+	}
+}
