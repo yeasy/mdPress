@@ -84,7 +84,7 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 		PDFParts: &renderer.RenderParts{
 			ChaptersHTML: []renderer.ChapterHTML{{
 				ID: "test", Title: "第一章 Documentation",
-				Content: "<p>中文正文 and <em>English emphasis</em>.</p>" +
+				Content: "<p>中文正文 and <em>English emphasis</em>, <strong>粗体 bold</strong>.</p>" +
 					"<table><tr><th>参数 Option</th><td>123</td></tr></table>" +
 					"<pre><code>status = 123 // 注释</code></pre>",
 			}},
@@ -97,7 +97,8 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pdffonts: %v", err)
 	}
-	for _, want := range []string{"MDPressSerifRoman", "MDPressSerifItalic", "MDPressSans", "MDPressSerifSC", "MDPressSansSC"} {
+	for _, want := range []string{"MDPressSerifRoman", "MDPressSerifRoman-Bold", "MDPressSerifItalic", "MDPressSans",
+		"MDPressSerifSC", "MDPressSerifSC-Bold", "MDPressSansSC"} {
 		embedded := false
 		for _, line := range strings.Split(string(out), "\n") {
 			fields := strings.Fields(line)
@@ -105,7 +106,15 @@ func TestBuildPDFEmbedsDefaultTypography(t *testing.T) {
 				continue
 			}
 			_, name, ok := strings.Cut(fields[0], "+")
-			if ok && strings.HasPrefix(name, want+"-") && fields[len(fields)-5] == "yes" {
+			if !ok || !strings.HasPrefix(name, want+"-") && name != want {
+				continue
+			}
+			// The bundled fonts are static, so Chromium embeds them as
+			// TrueType; a variable font would print as Type 3 glyphs.
+			if kind := strings.Join(fields[1:len(fields)-6], " "); kind != "CID TrueType" {
+				t.Errorf("%s is embedded as %q, want CID TrueType", name, kind)
+			}
+			if fields[len(fields)-5] == "yes" {
 				embedded = true
 				break
 			}
