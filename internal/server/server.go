@@ -333,7 +333,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	server := &http.Server{
 		Addr:              ln.Addr().String(),
-		Handler:           s.hostGuard(mux),
+		Handler:           s.hostGuard(gzipResponses(mux)),
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
