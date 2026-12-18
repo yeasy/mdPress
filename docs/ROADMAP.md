@@ -92,6 +92,7 @@ v0.25.0  ███████████████████████�
 v0.25.1  █████████████████████████████████████████ released (2026-12-16)
 v0.26.0  █████████████████████████████████████████ released (2026-12-16)
 v0.26.1  █████████████████████████████████████████ released (2026-12-17)
+v0.27.0  █████████████████████████████████████████ released (2026-12-18)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1489,6 +1490,10 @@ Long code blocks and tall diagrams no longer fill several screens, and tables ta
 ## v0.26.1 — A rebuilt page that stays still
 
 In the browser preview, a rebuilt page changes only the blocks that changed: pictures do not load again and the passage being read keeps its place. Escape no longer flashes the old words, and a code block takes the same room while it is edited.
+
+## v0.27.0 — A folder for every language
+
+`LANGS.md` can publish each language in a folder of its own and point the site root at one of them, without moving the sources. In the browser preview, Command shows which links open, and renaming a chapter keeps the page where it was.
 
 ## v1.0.0 - Stable Release
 

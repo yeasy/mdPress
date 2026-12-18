@@ -6,13 +6,19 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.27.0] - 2026-12-18
+
 ### Added
 
-- `LANGS.md` can publish a language somewhere other than its own directory, and name the language the site root opens. `- [中文](.) → zh/ (default)` publishes the book beside `LANGS.md` at `/zh/`, so every language has a folder of its own while the sources stay where they are, and the root opens the Chinese book unless the reader chose another language before. Search engines are told it is the book for readers of other languages.
+- `LANGS.md` can publish a language somewhere other than its own directory, and name the language the site root opens. `- [中文](.) → zh/ (default)` publishes the book beside `LANGS.md` at `/zh/`, so every language has a folder of its own while the sources stay where they are, and the root opens the Chinese book unless the reader chose another language before. Search engines are told it is the book for readers of other languages. A host's `site_url` gives each language the address of the folder it is published in.
+- Holding Command (Ctrl on other systems) in the browser preview while editing, and in the desktop app's Live Preview, shows which links a click opens: they get a pointer and an underline. A link to another site opens in a new tab, and the chapter and any unsaved edit stay as they were.
 
 ### Changed
 
 - The code that puts in only the changed blocks of a rebuilt page now comes with the browser preview instead of with every book's reader. Published sites and single-file books are back to their 0.26.0 size and do no extra work as a page loads.
+- Renaming a chapter or section in the browser preview no longer reloads the page. The new menu takes the place of the old one, with the same groups open and the sidebar where it was.
 
 ---
 
@@ -2107,7 +2113,8 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/yeasy/mdpress/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/yeasy/mdpress/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/yeasy/mdpress/compare/v0.25.1...v0.26.0
 [0.25.1]: https://github.com/yeasy/mdpress/compare/v0.25.0...v0.25.1
