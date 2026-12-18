@@ -53,10 +53,8 @@ func TestBuildRunsRenderAndBuildHooksWithTheirPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quiet = true
-	t.Cleanup(func() { quiet = false })
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
-	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"html"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localResources(), []string{"html"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,11 +103,9 @@ func TestBuildFailsWhenADeclaredPluginDoesNotLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quiet = true
-	t.Cleanup(func() { quiet = false })
 	var log strings.Builder
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
-	err = executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"html"}, out, "", slog.New(slog.NewTextHandler(&log, nil)))
+	err = executeBuildForConfig(context.Background(), cfg, localResources(), []string{"html"}, out, "", slog.New(slog.NewTextHandler(&log, nil)))
 	if err == nil || !strings.Contains(err.Error(), `plugin "typo" failed to load`) || !strings.Contains(err.Error(), "--no-plugins") {
 		t.Fatalf("build error = %v, want a load failure naming the plugin and the way out", err)
 	}

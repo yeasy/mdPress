@@ -665,17 +665,11 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 		}
 	}
 
-	// Save and restore the flag the policy is computed from.
-	prevAllow := allowPlugins
-	defer func() { allowPlugins = prevAllow }()
-
 	t.Run("remote without opt-in is gated with warning", func(t *testing.T) {
-		allowPlugins = false
-
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-		orch, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true), logger)
+		orch, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true, trustFlags{}), logger)
 		if err != nil {
 			t.Fatalf("newBuildOrchestrator failed: %v", err)
 		}
@@ -691,14 +685,12 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 	})
 
 	t.Run("remote with --allow-plugins attempts to load", func(t *testing.T) {
-		allowPlugins = true
-
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
 		// The declared plugin does not exist, so trying to load it fails
 		// the build instead of quietly publishing without it.
-		_, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true), logger)
+		_, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true, trustFlags{AllowPlugins: true}), logger)
 		if err == nil || !strings.Contains(err.Error(), `plugin "sample" failed to load`) {
 			t.Fatalf("newBuildOrchestrator error = %v, want a load failure naming the plugin", err)
 		}
@@ -708,12 +700,10 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 	})
 
 	t.Run("local source is not gated", func(t *testing.T) {
-		allowPlugins = false
-
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-		if _, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(false), logger); err == nil || !strings.Contains(err.Error(), `"sample"`) {
+		if _, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(false, trustFlags{}), logger); err == nil || !strings.Contains(err.Error(), `"sample"`) {
 			t.Fatalf("newBuildOrchestrator error = %v, want a load failure naming the plugin", err)
 		}
 		if strings.Contains(buf.String(), "Refusing to run") {
@@ -727,12 +717,8 @@ func TestNewBuildOrchestrator_SkipsLocalPluginsWhenDisabled(t *testing.T) {
 	cfg.SetBaseDir(t.TempDir())
 	cfg.Plugins = []config.PluginConfig{{Name: "sample", Path: "missing-plugin"}}
 
-	previous := noBuildPlugins
-	t.Cleanup(func() { noBuildPlugins = previous })
-	noBuildPlugins = true
-
 	var log bytes.Buffer
-	orchestrator, err := newBuildOrchestrator(cfg, newTrustPolicy(false), slog.New(slog.NewTextHandler(&log, nil)))
+	orchestrator, err := newBuildOrchestrator(cfg, newTrustPolicy(false, trustFlags{NoPlugins: true}), slog.New(slog.NewTextHandler(&log, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -990,8 +976,6 @@ func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
 			Markdown: config.MarkdownConfig{AllowHTML: &on},
 		}
 	}
-	prevAllow := allowRemoteHTML
-	defer func() { allowRemoteHTML = prevAllow }()
 
 	render := func(t *testing.T, cfg *config.BookConfig, trust trustPolicy) string {
 		t.Helper()
@@ -1020,9 +1004,8 @@ func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			allowRemoteHTML = tc.allow
 			cfg := newCfg()
-			if got := strings.Contains(render(t, cfg, newTrustPolicy(tc.remote)), "<script>"); got != tc.wantScript {
+			if got := strings.Contains(render(t, cfg, newTrustPolicy(tc.remote, trustFlags{AllowRawHTML: tc.allow})), "<script>"); got != tc.wantScript {
 				t.Errorf("rendered <script> = %v, want %v", got, tc.wantScript)
 			}
 			if cfg.AllowRawHTML() != tc.wantScript {
@@ -1045,10 +1028,10 @@ func TestNewBuildOrchestratorRefusesRemoteAbsolutePaths(t *testing.T) {
 	cfg.Style.CustomCSS = hostFile
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	if _, err := newBuildOrchestrator(cfg, newTrustPolicy(true), logger); err == nil || !strings.Contains(err.Error(), "style.custom_css") {
+	if _, err := newBuildOrchestrator(cfg, newTrustPolicy(true, trustFlags{}), logger); err == nil || !strings.Contains(err.Error(), "style.custom_css") {
 		t.Fatalf("remote: newBuildOrchestrator() error = %v, want a custom_css refusal", err)
 	}
-	if _, err := newBuildOrchestrator(cfg, newTrustPolicy(false), logger); err != nil {
+	if _, err := newBuildOrchestrator(cfg, newTrustPolicy(false, trustFlags{}), logger); err != nil {
 		t.Fatalf("local: newBuildOrchestrator() error = %v", err)
 	}
 }

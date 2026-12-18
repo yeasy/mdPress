@@ -125,7 +125,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// Exactly as `build` does: the preview used to resolve the source on its
 	// own, ignored --subdir for a local project (previewing the parent
 	// directory instead) and silently accepted --branch without a source.
-	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary, LocalOnly: opts.Edit}
+	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary, LocalOnly: opts.Edit, Config: commandConfigFile(), Trust: commandTrustFlags()}
 	proj, err := openProject(req, logger)
 	if err != nil {
 		return err
@@ -401,7 +401,7 @@ func buildServeOutput(ctx context.Context, cfg *config.BookConfig, trust trustPo
 			// edited; the others are there to switch to.
 			// output.language_paths may publish it in a folder of its own.
 			var root previewBuild
-			err := buildMultilingualTree(ctx, cfg.BaseDir(), trust, langs, cfg.Output.DefaultLanguage, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
+			err := buildMultilingualTree(ctx, cfg.BaseDir(), buildResources{Trust: trust, Run: commandRunSettings()}, langs, cfg.Output.DefaultLanguage, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
 				// The folder it is published in may name its language.
 				if !cfg.IsSet("book.language") {
 					cfg.Book.Language = planned.Book.Language

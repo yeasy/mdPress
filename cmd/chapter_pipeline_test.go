@@ -1650,3 +1650,175 @@ func TestAfterParseRunsInParseWorkers(t *testing.T) {
 		t.Error("the plugin was handed two chapters at once")
 	}
 }
+
+// TestInferTitleFromPath tests inferring title from path
+func TestInferTitleFromPath(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"simple file", "preface.md", "Preface"},
+		{"subdirectory README", "chapter01/README.md", "Chapter01"},
+		{"nested path", "part1/intro.md", "Part1 - intro"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := inferTitleFromPath(tt.path)
+			if got != tt.want {
+				t.Errorf("inferTitleFromPath(%q) = %q, expected %q", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestInferTitleFromPathBasic tests basic title inference from file paths.
+func TestInferTitleFromPathBasic(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{
+			input:    "chapter01/README.md",
+			expected: "Chapter01",
+		},
+		{
+			input:    "preface.md",
+			expected: "Preface",
+		},
+		{
+			input:    "part1/intro.md",
+			expected: "Part1 - intro",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := inferTitleFromPath(tt.input)
+			if result != tt.expected {
+				t.Errorf("inferTitleFromPath(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+// TestInferTitleFromPathWithMultipleDirectories tests paths with nested directories.
+func TestInferTitleFromPathWithMultipleDirectories(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{
+			input:    "part1/chapter1/section1.md",
+			expected: "Part1 - chapter1 - section1",
+		},
+		{
+			input:    "docs/advanced/networking.md",
+			expected: "Docs - advanced - networking",
+		},
+		{
+			input:    "a/b/c/d.md",
+			expected: "A - b - c - d",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := inferTitleFromPath(tt.input)
+			if result != tt.expected {
+				t.Errorf("inferTitleFromPath(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+// TestInferTitleFromPathREADMEHandling tests README file naming special cases.
+func TestInferTitleFromPathREADMEHandling(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{
+			input:    "README.md",
+			expected: "README",
+		},
+		{
+			input:    "section/README.md",
+			expected: "Section",
+		},
+		{
+			input:    "part1/chapter2/README.MD",
+			expected: "Part1 - chapter2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := inferTitleFromPath(tt.input)
+			if result != tt.expected {
+				t.Errorf("inferTitleFromPath(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+// TestInferTitleFromPathMixedCase tests case handling.
+func TestInferTitleFromPathMixedCase(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{
+			input:    "MyProject.md",
+			expected: "MyProject",
+		},
+		{
+			input:    "mYfILE.md",
+			expected: "MYfILE",
+		},
+		{
+			input:    "chapter/INTRO.md",
+			expected: "Chapter - INTRO",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := inferTitleFromPath(tt.input)
+			if result != tt.expected {
+				t.Errorf("inferTitleFromPath(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+// TestInferTitleFromPathEdgeCases tests edge cases in title inference.
+func TestInferTitleFromPathEdgeCases(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{
+			input:    ".md",
+			expected: "",
+		},
+		{
+			input:    "a.md",
+			expected: "A",
+		},
+		{
+			input:    "README.MD",
+			expected: "README",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := inferTitleFromPath(tt.input)
+			if result != tt.expected {
+				t.Errorf("inferTitleFromPath(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}

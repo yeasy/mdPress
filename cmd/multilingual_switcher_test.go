@@ -17,12 +17,10 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
-
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/output"
 	"github.com/yeasy/mdpress/internal/pdf"
-	"github.com/yeasy/mdpress/internal/server"
 )
 
 // buildLanguages builds a project of the given languages, each a map of
@@ -55,10 +53,8 @@ func buildLanguages(t *testing.T, siteURL string, formats []string, languages ..
 	if err != nil {
 		t.Fatal(err)
 	}
-	restoreGlobalFlags(t)
-	quiet = true
 	out := filepath.Join(root, "_book")
-	if err := buildMultilingualTree(context.Background(), root, localTrust(), langs, "", formats, out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if err := buildMultilingualTree(context.Background(), root, localResources(), langs, "", formats, out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	return out
@@ -303,10 +299,8 @@ func TestLanguagesShareImages(t *testing.T) {
 	if got := imageRoot(cfg); got != project {
 		t.Fatalf("image root of a listed language = %q, want %q", got, project)
 	}
-	restoreGlobalFlags(t)
-	quiet = true
 	out := filepath.Join(root, "site")
-	if err := executeBuildForConfig(t.Context(), cfg, localTrust(), []string{"site"}, out, out, slog.New(slog.DiscardHandler)); err != nil {
+	if err := executeBuildForConfig(t.Context(), cfg, localResources(), []string{"site"}, out, out, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	page, err := os.ReadFile(filepath.Join(out, "guide", "setup.html"))
@@ -328,85 +322,8 @@ func TestLanguagesShareImages(t *testing.T) {
 	}
 }
 
-// A book gains a language without moving: it stays beside LANGS.md, at its
-// own address, with the other language in a folder below.
-func TestLanguageBesideLangsFile(t *testing.T) {
-	root := t.TempDir()
-	for name, content := range map[string]string{
-		"LANGS.md":          "* [English](en/)\n* [中文](.)\n",
-		"README.md":         "# 简介\n\n你好。\n",
-		"guide/setup.md":    "# 安装\n\n正文。\n",
-		"en/README.md":      "# Intro\n\nHello.\n",
-		"en/guide/setup.md": "# Setup\n\nWords.\n",
-	} {
-		file := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		writeTestFile(t, file, content)
-	}
-	out := filepath.Join(root, "_book")
-	logger := slog.New(slog.DiscardHandler)
-	cfg, err := config.Discover(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if files := config.FlattenChapters(cfg.Chapters); len(files) != 2 {
-		t.Fatalf("the book beside LANGS.md should have its own two chapters, got %v", files)
-	}
-	if needsLanguageFolder(cfg) {
-		t.Error("the book beside LANGS.md can be checked and edited itself")
-	}
-	check := func() {
-		t.Helper()
-		for page, want := range map[string]string{
-			"index.html":          "en/index.html",
-			"guide/setup.html":    "../en/guide/setup.html",
-			"en/index.html":       "../index.html",
-			"en/guide/setup.html": "../../guide/setup.html",
-		} {
-			if got := languageHref(t, filepath.Join(out, filepath.FromSlash(page)), "header-language"); got != want {
-				t.Errorf("%s leads to %q, want %q", page, got, want)
-			}
-		}
-		index, err := os.ReadFile(filepath.Join(out, "search-index.json"))
-		if err != nil || strings.Contains(string(index), "Hello") {
-			t.Errorf("the search of one language should not find the other: %v", err)
-		}
-	}
-	if err := executeMultilingualBuildQuietly(t, cfg, []string{"site"}); err != nil {
-		t.Fatal(err)
-	}
-	check()
-
-	// A second site build keeps an export saved in another language's folder.
-	export := filepath.Join(out, "en", "Manual.pdf")
-	writeTestFile(t, export, "%PDF-")
-	if err := executeMultilingualBuildQuietly(t, cfg, []string{"site"}); err != nil {
-		t.Fatal(err)
-	}
-	check()
-	if _, err := os.Stat(export); err != nil {
-		t.Errorf("the export should survive: %v", err)
-	}
-
-	// The preview edits the book beside LANGS.md.
-	preview := filepath.Join(t.TempDir(), "preview")
-	built, err := buildServeOutput(t.Context(), cfg, localTrust(), preview, logger, &server.SourceEditor{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(built.editablePages) != 2 || built.editablePages["guide/setup.html"] == "" {
-		t.Errorf("editable pages = %v", built.editablePages)
-	}
-	out = preview
-	check()
-}
-
 func executeMultilingualBuildQuietly(t *testing.T, cfg *config.BookConfig, formats []string) error {
 	t.Helper()
-	restoreGlobalFlags(t)
-	quiet = true
 	langs, langErr, err := projectLanguages(cfg)
 	if langErr != nil {
 		t.Fatal(langErr)
@@ -414,7 +331,7 @@ func executeMultilingualBuildQuietly(t *testing.T, cfg *config.BookConfig, forma
 	if err != nil {
 		return err
 	}
-	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), localTrust(), langs, cfg.Output.DefaultLanguage, formats, "", nil, slog.New(slog.DiscardHandler))
+	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), localResources(), langs, cfg.Output.DefaultLanguage, formats, "", nil, slog.New(slog.DiscardHandler))
 }
 
 // A host's overlay reaches every language, with each one's own address, and
@@ -449,7 +366,7 @@ func TestMultilingualOverlayAndSiteInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := executeMultilingualBuild(t.Context(), dir, localTrust(), langs, "", []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
+	if err := executeMultilingualBuild(t.Context(), dir, localResources(), langs, "", []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name string) string {

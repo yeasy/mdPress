@@ -45,7 +45,7 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 	// The outline tools exist to repair SUMMARY.md, so a stale entry must
 	// not keep them from opening the book.
 	ctx = config.WithMissingChapters(ctx)
-	request := projectRequest{Source: directory, LocalOnly: true}
+	request := projectRequest{Source: directory, LocalOnly: true, Config: commandConfigFile(), Trust: commandTrustFlags()}
 	proj, err := openProject(request, slog.Default())
 	if err != nil {
 		return err

@@ -39,7 +39,7 @@ type cachedParsedChapter struct {
 // executable's size and modification time cover that, and are stable for an
 // installed release, so caching still works across runs.
 var rendererFingerprint = sync.OnceValue(func() string {
-	parts := []string{Version}
+	parts := []string{buildVersion}
 	if exe, err := os.Executable(); err == nil {
 		if info, statErr := os.Stat(exe); statErr == nil {
 			parts = append(parts,

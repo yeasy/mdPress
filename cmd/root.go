@@ -103,6 +103,7 @@ func initBuildInfo() {
 	if Version == "" {
 		Version = defaultVersion
 	}
+	buildVersion = Version
 }
 
 // init configures the root command.

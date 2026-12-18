@@ -11,9 +11,6 @@ import (
 	"github.com/yeasy/mdpress/internal/theme"
 )
 
-// defaultThemeName is the theme used when book.yaml does not set style.theme.
-const defaultThemeName = "technical"
-
 var themesCmd = &cobra.Command{
 	Use:   "themes",
 	Short: "Manage built-in themes",

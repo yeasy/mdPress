@@ -9,17 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
-	"github.com/yeasy/mdpress/internal/linkrewrite"
-	"github.com/yeasy/mdpress/internal/renderer"
 )
 
 var (
@@ -34,7 +28,7 @@ var (
 	// buildSummary stores the path to a SUMMARY.md file.
 	buildSummary string
 	// noBuildPlugins lets callers render a book without running its plugins
-	// or its plantuml.jar. Only newTrustPolicy reads it.
+	// or its plantuml.jar. Only commandTrustFlags reads it.
 	noBuildPlugins bool
 	// buildReadingPreview makes local attachment failures nonfatal for the desktop reader.
 	buildReadingPreview bool
@@ -45,6 +39,44 @@ var (
 	// buildOverlay is the file of settings laid over the book's own.
 	buildOverlay string
 )
+
+// allowPlugins opts in to executing plugins declared in a remote project's
+// book.yaml.  It is registered as the --allow-plugins flag on both the build
+// and serve commands.  Plugins are executed at load time (probe), so building
+// or serving an untrusted remote repository would otherwise run arbitrary code
+// from that repository's book.yaml.  For local sources plugins always load.
+// Only commandTrustFlags reads it.
+var allowPlugins bool
+
+// allowRemoteHTML opts in to rendering raw HTML from a remote project's
+// Markdown. It is the --allow-html flag on build and serve. Without it a
+// remote source renders with markdown.allow_html forced off, whatever its own
+// book.yaml says: the repository is not the user's, and its <script>,
+// <iframe> or <object> would otherwise run in the PDF renderer's Chrome and
+// in the preview server's pages. Only commandTrustFlags reads it.
+var allowRemoteHTML bool
+
+// commandTrustFlags collects the flags the trust policy is computed from.
+func commandTrustFlags() trustFlags {
+	return trustFlags{
+		AllowPlugins:   allowPlugins,
+		AllowRawHTML:   allowRemoteHTML,
+		NoPlugins:      noBuildPlugins,
+		ReadingPreview: buildReadingPreview,
+	}
+}
+
+// commandRunSettings collects the flags that change how a build reports and
+// what it publishes.
+func commandRunSettings() runSettings {
+	return runSettings{
+		Quiet:          quiet,
+		Verbose:        verbose,
+		PlanOnly:       buildPlanOnly,
+		ReadingPreview: buildReadingPreview,
+		ReadingFile:    buildReadingFile,
+	}
+}
 
 // buildCmd is the main build subcommand.
 var buildCmd = &cobra.Command{
@@ -200,7 +232,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 	logger := initLogger()
 
 	// ========== 1. Resolve the source and load its config ==========
-	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary}
+	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary, Config: commandConfigFile(), Trust: commandTrustFlags()}
 	file := buildFile
 	ext := strings.ToLower(filepath.Ext(inputSource))
 	if ext == ".md" || ext == ".markdown" {
@@ -347,7 +379,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		if langsErr != nil {
 			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
-			return executeMultilingualBuild(ctx, cfg.BaseDir(), proj.Trust, langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
+			return executeMultilingualBuild(ctx, cfg.BaseDir(), buildResources{Trust: proj.Trust, Run: commandRunSettings()}, langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
 		}
 	}
 
@@ -369,128 +401,5 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		// the working directory itself.
 		siteDir = filepath.Join(remoteOutputDir, "_book")
 	}
-	return executeBuildForConfig(ctx, cfg, proj.Trust, formats, outputOverride, siteDir, logger)
-}
-
-// resolveSiteOutputDir picks the directory the "site" format writes into for a
-// single-language build:
-//   - no --output: the GitBook-style "_book" directory under the project,
-//     matching `mdpress serve` and the CI deploy examples;
-//   - --output with only "site" requested: used verbatim. The site is the
-//     whole output, so the path the user named is the directory they want.
-//     This used to depend on whether the path already existed — a clean CI
-//     checkout got "dist_site" while the developer's second local run got
-//     "dist", which is the worst possible way for a path to be decided;
-//   - --output alongside other formats: the site goes to a "<base>_site"
-//     sibling so pdf/html/epub can keep using the base path for their files,
-//     and a warning names the directory actually used. The warning is only
-//     printed when "site" is actually one of the requested formats: a plain
-//     `build --format pdf -o book.pdf` used to warn about a "book_site"
-//     directory it was never going to create, which sent users looking for
-//     output that does not exist and tripped every CI job that greps stderr.
-func resolveSiteOutputDir(baseDir, outputOverride string, formats []string, logger *slog.Logger) string {
-	if outputOverride == "" {
-		return filepath.Join(baseDir, "_book")
-	}
-	if hasTrailingPathSeparator(outputOverride) {
-		return filepath.Clean(outputOverride)
-	}
-	if onlySiteFormat(formats) {
-		return filepath.Clean(outputOverride)
-	}
-	if info, err := os.Stat(outputOverride); err == nil && info.IsDir() {
-		return outputOverride
-	}
-	siteDir := strings.TrimSuffix(outputOverride, filepath.Ext(outputOverride)) + "_site"
-	if logger != nil && containsBuildFormat(formats, "site") {
-		logger.Warn("--output is shared with other formats, so the site goes to a sibling directory",
-			slog.String("site_dir", siteDir),
-			slog.String("hint", "build the site on its own to write straight into --output"))
-	}
-	return siteDir
-}
-
-// onlySiteFormat reports whether "site" is the only requested format.
-func onlySiteFormat(formats []string) bool {
-	seen := false
-	for _, f := range formats {
-		if !strings.EqualFold(strings.TrimSpace(f), "site") {
-			return false
-		}
-		seen = true
-	}
-	return seen
-}
-
-func rewriteChapterLinks(chapters []renderer.ChapterHTML, chapterFiles []string) []renderer.ChapterHTML {
-	return rewriteChapterLinksForMode(chapters, chapterFiles, nil, linkrewrite.ModeSingle)
-}
-
-// The site needs page filenames to resolve relative links between nested
-// pages. EPUB links are resolved after the archive names are assigned.
-func rewriteChapterLinksForMode(chapters []renderer.ChapterHTML, chapterFiles, pages []string, mode linkrewrite.Mode) []renderer.ChapterHTML {
-	if len(chapters) == 0 || len(chapters) != len(chapterFiles) || (mode == linkrewrite.ModeSite && len(chapters) != len(pages)) {
-		return chapters
-	}
-
-	targets := make(map[string]linkrewrite.Target, len(chapters))
-	hasGlossary := false
-	for i, ch := range chapters {
-		if chapterFiles[i] == "" && ch.ID == glossaryChapterID {
-			hasGlossary = true
-		}
-		if chapterFiles[i] == "" || ch.ID == "" {
-			continue
-		}
-		target := linkrewrite.Target{ChapterID: ch.ID}
-		if mode == linkrewrite.ModeSite {
-			target.PageFilename = pages[i]
-		}
-		targets[linkrewrite.NormalizePath(chapterFiles[i])] = target
-	}
-
-	// Each chapter is rewritten on its own, reading the shared targets. On a
-	// long book this was the slowest serial step of a preview rebuild, which
-	// the editor waits for after every saved change.
-	rewritten := slices.Clone(chapters)
-	var group sync.WaitGroup
-	next := atomic.Int64{}
-	for range min(runtime.GOMAXPROCS(0), len(chapters)) {
-		group.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(chapters) {
-					return
-				}
-				content := chapters[i].Content
-				if mode == linkrewrite.ModeSingle && hasGlossary && chapterFiles[i] != "" {
-					content = linkrewrite.RewriteGlossaryLinks(content, "", chapters[i].TitleAnchor)
-				}
-				rewritten[i].Content = linkrewrite.RewriteLinks(content, chapterFiles[i], targets, mode)
-			}
-		})
-	}
-	group.Wait()
-	if mode == linkrewrite.ModeSite {
-		// Single documents are left alone: there two chapters that both
-		// number a "Figure 1" would end up sharing an anchor.
-		contents := make([]string, len(rewritten))
-		for i := range rewritten {
-			contents[i] = rewritten[i].Content
-		}
-		for i, content := range linkrewrite.LinkFigureReferences(contents, pages) {
-			rewritten[i].Content = content
-		}
-	}
-	return rewritten
-}
-
-// rewriteMarkdownLinksInHTML is a backward-compatible wrapper around linkrewrite.RewriteLinks
-// that accepts the legacy map[string]string target format. Used by build_links_test.go.
-func rewriteMarkdownLinksInHTML(htmlContent string, currentFile string, targets map[string]string) string {
-	typedTargets := make(map[string]linkrewrite.Target, len(targets))
-	for path, targetID := range targets {
-		typedTargets[path] = linkrewrite.Target{ChapterID: targetID}
-	}
-	return linkrewrite.RewriteLinks(htmlContent, currentFile, typedTargets, linkrewrite.ModeSingle)
+	return executeBuildForConfig(ctx, cfg, buildResources{Trust: proj.Trust, Run: commandRunSettings()}, formats, outputOverride, siteDir, logger)
 }

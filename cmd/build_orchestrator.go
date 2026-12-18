@@ -16,21 +16,12 @@ import (
 	"github.com/yeasy/mdpress/internal/theme"
 )
 
-// allowPlugins opts in to executing plugins declared in a remote project's
-// book.yaml.  It is registered as the --allow-plugins flag on both the build
-// and serve commands.  Plugins are executed at load time (probe), so building
-// or serving an untrusted remote repository would otherwise run arbitrary code
-// from that repository's book.yaml.  For local sources plugins always load.
-// Only newTrustPolicy reads it.
-var allowPlugins bool
+// buildVersion is the mdpress version builds record, in cache keys and as
+// the producer of the documents they write. The command sets it at start-up.
+var buildVersion string
 
-// allowRemoteHTML opts in to rendering raw HTML from a remote project's
-// Markdown. It is the --allow-html flag on build and serve. Without it a
-// remote source renders with markdown.allow_html forced off, whatever its own
-// book.yaml says: the repository is not the user's, and its <script>,
-// <iframe> or <object> would otherwise run in the PDF renderer's Chrome and
-// in the preview server's pages. Only newTrustPolicy reads it.
-var allowRemoteHTML bool
+// defaultThemeName is the theme used when book.yaml does not set style.theme.
+const defaultThemeName = "technical"
 
 // remoteHTMLWarning keeps the "raw HTML not rendered" notice to one line per
 // process, since serve rebuilds the orchestrator on every change.
@@ -57,14 +48,26 @@ type trustPolicy struct {
 	codeOff bool
 }
 
+// trustFlags are the command-line switches a trust policy is computed from.
+type trustFlags struct {
+	// AllowPlugins is --allow-plugins: run a remote project's plugins.
+	AllowPlugins bool
+	// AllowRawHTML is --allow-html: render a remote project's raw HTML.
+	AllowRawHTML bool
+	// NoPlugins is --no-plugins: run no plugins, even a local book's.
+	NoPlugins bool
+	// ReadingPreview is the desktop reader's preview, which runs none either.
+	ReadingPreview bool
+}
+
 // newTrustPolicy computes the policy for a local or remote source from the
-// command's flags. It is the only reader of those flags.
-func newTrustPolicy(remote bool) trustPolicy {
-	off := noBuildPlugins || buildReadingPreview
+// command's flags.
+func newTrustPolicy(remote bool, flags trustFlags) trustPolicy {
+	off := flags.NoPlugins || flags.ReadingPreview
 	return trustPolicy{
 		Local:   !remote,
-		Code:    !off && (!remote || allowPlugins),
-		RawHTML: !remote || allowRemoteHTML,
+		Code:    !off && (!remote || flags.AllowPlugins),
+		RawHTML: !remote || flags.AllowRawHTML,
 		codeOff: off,
 	}
 }

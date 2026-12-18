@@ -19,10 +19,6 @@ import (
 	"github.com/yeasy/mdpress/internal/theme"
 )
 
-// ---------------------------------------------------------------------------
-// containsBuildFormat
-// ---------------------------------------------------------------------------
-
 func TestContainsBuildFormat(t *testing.T) {
 	tests := []struct {
 		formats []string
@@ -44,10 +40,6 @@ func TestContainsBuildFormat(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// containsAnyNonPDFFormat
-// ---------------------------------------------------------------------------
-
 func TestContainsAnyNonPDFFormat(t *testing.T) {
 	tests := []struct {
 		formats []string
@@ -67,10 +59,6 @@ func TestContainsAnyNonPDFFormat(t *testing.T) {
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// resolveRequestedBuildOutput
-// ---------------------------------------------------------------------------
 
 func TestResolveRequestedBuildOutput(t *testing.T) {
 	// Empty string returns empty without error.
@@ -117,10 +105,6 @@ func TestHasTrailingPathSeparator(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// predictedOutputLinks
-// ---------------------------------------------------------------------------
-
 func TestPredictedOutputLinks(t *testing.T) {
 	base := "/out/mybook"
 	links := predictedOutputLinks(base, "", []string{"pdf", "html", "site", "epub"})
@@ -160,10 +144,6 @@ func TestPredictedOutputLinks(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// rendererHeadingsToSiteHeadings
-// ---------------------------------------------------------------------------
-
 func TestRendererHeadingsToSiteHeadings(t *testing.T) {
 	// Empty input returns empty slice.
 	result := rendererHeadingsToSiteHeadings(nil)
@@ -198,10 +178,6 @@ func TestRendererHeadingsToSiteHeadings(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// rewriteChapterLinksForSite
-// ---------------------------------------------------------------------------
-
 func TestRewriteChapterLinksForSite(t *testing.T) {
 	// Mismatched lengths return original chapters unchanged.
 	chapters := []renderer.ChapterHTML{{Title: "Ch1", ID: "ch1"}}
@@ -228,10 +204,6 @@ func TestRewriteChapterLinksForSite(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// runPluginHook
-// ---------------------------------------------------------------------------
-
 func TestRunPluginHook_NilManager(t *testing.T) {
 	// nil manager should be a no-op, not a panic.
 	defer func() {
@@ -241,10 +213,6 @@ func TestRunPluginHook_NilManager(t *testing.T) {
 	}()
 	runPluginHook(nil, nil, slog.Default())
 }
-
-// ---------------------------------------------------------------------------
-// formatIssueSummary
-// ---------------------------------------------------------------------------
 
 func TestFormatIssueSummary(t *testing.T) {
 	// Empty returns empty string.
@@ -273,10 +241,6 @@ func TestFormatIssueSummary(t *testing.T) {
 		t.Errorf("unexpected summary: %q", got2)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// flattenChaptersWithDepth
-// ---------------------------------------------------------------------------
 
 func TestFlattenChaptersWithDepth(t *testing.T) {
 	// Empty input.
@@ -307,10 +271,6 @@ func TestFlattenChaptersWithDepth(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// buildHeadingTree
-// ---------------------------------------------------------------------------
-
 func TestBuildHeadingTree_Empty(t *testing.T) {
 	result := buildHeadingTree(nil, "chapter-id")
 	if result != nil {
@@ -336,10 +296,6 @@ func TestBuildHeadingTree_WithHeadings(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// toNavHeadings and toRendererNavHeadings
-// ---------------------------------------------------------------------------
-
 func TestToNavHeadings_RoundTrip(t *testing.T) {
 	navs := []navHeading{
 		{Title: "Introduction", ID: "intro"},
@@ -359,58 +315,6 @@ func TestToNavHeadings_RoundTrip(t *testing.T) {
 		t.Errorf("children count: %d", len(rNavs[1].Children))
 	}
 }
-
-// ---------------------------------------------------------------------------
-// getAvailableThemes (extended coverage)
-// ---------------------------------------------------------------------------
-
-func TestGetAvailableThemes_Colors(t *testing.T) {
-	themes := getAvailableThemes()
-	for _, th := range themes {
-		if th.colors.background == "" {
-			t.Errorf("theme %q has empty background color", th.name)
-		}
-		if th.colors.codeBg == "" {
-			t.Errorf("theme %q has empty code background color", th.name)
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// executeThemesList (extended)
-// ---------------------------------------------------------------------------
-
-func TestExecuteThemesList_NoError(t *testing.T) {
-	defer suppressOutput(t)()
-	// Should not return an error.
-	if err := executeThemesList(); err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// executeThemesShow
-// ---------------------------------------------------------------------------
-
-func TestExecuteThemesShow(t *testing.T) {
-	defer suppressOutput(t)()
-	// Known theme should succeed.
-	if err := executeThemesShow("technical"); err != nil {
-		t.Errorf("executeThemesShow(technical) unexpected error: %v", err)
-	}
-	if err := executeThemesShow("elegant"); err != nil {
-		t.Errorf("executeThemesShow(elegant) unexpected error: %v", err)
-	}
-
-	// Unknown theme should return an error.
-	if err := executeThemesShow("nonexistent-theme"); err == nil {
-		t.Error("expected error for unknown theme, got nil")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// NewBuildOrchestrator
-// ---------------------------------------------------------------------------
 
 func TestNewBuildOrchestrator_MinimalConfig(t *testing.T) {
 	cfg := config.DefaultConfig()
@@ -449,10 +353,6 @@ func TestNewBuildOrchestrator_InvalidThemeFallback(t *testing.T) {
 		t.Error("theme should be non-nil after fallback")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// buildSiteChapterTree
-// ---------------------------------------------------------------------------
 
 func TestBuildSiteChapterTree_Empty(t *testing.T) {
 	result := buildSiteChapterTree(nil, nil, nil, nil, nil)
@@ -535,10 +435,6 @@ func TestBuildSiteChapterTree_SkippedChapter(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// output.SiteNavHeading round-trip via rendererHeadingsToSiteHeadings
-// ---------------------------------------------------------------------------
-
 func TestRendererHeadingsToSiteHeadings_Nested(t *testing.T) {
 	input := []renderer.NavHeading{
 		{Title: "Top", ID: "top", Children: []renderer.NavHeading{
@@ -558,10 +454,6 @@ func TestRendererHeadingsToSiteHeadings_Nested(t *testing.T) {
 
 // Compile-time check: ensure output.SiteNavHeading is referenced.
 var _ output.SiteNavHeading
-
-// ---------------------------------------------------------------------------
-// pdfHeaderFooterTemplates / expandPDFTemplateTokens
-// ---------------------------------------------------------------------------
 
 func TestPDFHeaderFooterTemplatesDefaults(t *testing.T) {
 	cfg := config.DefaultConfig()
@@ -628,10 +520,6 @@ func TestExpandPDFTemplateTokens(t *testing.T) {
 		t.Error("empty input should stay empty")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// site output: safety check, atomic swap, and pruning of stale pages
-// ---------------------------------------------------------------------------
 
 func TestEnsureReplaceableSiteDir(t *testing.T) {
 	cfg := config.DefaultConfig()

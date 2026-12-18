@@ -367,3 +367,53 @@ func rendererHeadingsToSiteHeadings(items []renderer.NavHeading) []output.SiteNa
 	}
 	return result
 }
+
+// resolveSiteOutputDir picks the directory the "site" format writes into for a
+// single-language build:
+//   - no --output: the GitBook-style "_book" directory under the project,
+//     matching `mdpress serve` and the CI deploy examples;
+//   - --output with only "site" requested: used verbatim. The site is the
+//     whole output, so the path the user named is the directory they want.
+//     This used to depend on whether the path already existed — a clean CI
+//     checkout got "dist_site" while the developer's second local run got
+//     "dist", which is the worst possible way for a path to be decided;
+//   - --output alongside other formats: the site goes to a "<base>_site"
+//     sibling so pdf/html/epub can keep using the base path for their files,
+//     and a warning names the directory actually used. The warning is only
+//     printed when "site" is actually one of the requested formats: a plain
+//     `build --format pdf -o book.pdf` used to warn about a "book_site"
+//     directory it was never going to create, which sent users looking for
+//     output that does not exist and tripped every CI job that greps stderr.
+func resolveSiteOutputDir(baseDir, outputOverride string, formats []string, logger *slog.Logger) string {
+	if outputOverride == "" {
+		return filepath.Join(baseDir, "_book")
+	}
+	if hasTrailingPathSeparator(outputOverride) {
+		return filepath.Clean(outputOverride)
+	}
+	if onlySiteFormat(formats) {
+		return filepath.Clean(outputOverride)
+	}
+	if info, err := os.Stat(outputOverride); err == nil && info.IsDir() {
+		return outputOverride
+	}
+	siteDir := strings.TrimSuffix(outputOverride, filepath.Ext(outputOverride)) + "_site"
+	if logger != nil && containsBuildFormat(formats, "site") {
+		logger.Warn("--output is shared with other formats, so the site goes to a sibling directory",
+			slog.String("site_dir", siteDir),
+			slog.String("hint", "build the site on its own to write straight into --output"))
+	}
+	return siteDir
+}
+
+// onlySiteFormat reports whether "site" is the only requested format.
+func onlySiteFormat(formats []string) bool {
+	seen := false
+	for _, f := range formats {
+		if !strings.EqualFold(strings.TrimSpace(f), "site") {
+			return false
+		}
+		seen = true
+	}
+	return seen
+}

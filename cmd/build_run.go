@@ -189,7 +189,7 @@ func printCanceledBuildOutputs(baseOutput, siteDir string, completed []string) {
 	printBuildOutputs(baseOutput, siteDir, completed)
 }
 
-func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, trust trustPolicy, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
+func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, shared buildResources, formats []string, outputOverride, siteDir string, logger *slog.Logger) error {
 	baseOutput, err := resolveBuildBaseOutput(cfg, outputOverride)
 	if err != nil {
 		return fmt.Errorf("resolve output path: %w", err)
@@ -198,13 +198,30 @@ func executeBuildForConfig(ctx context.Context, cfg *config.BookConfig, trust tr
 	if err := checkOutputPaths(paths, cfg); err != nil {
 		return err
 	}
-	if buildPlanOnly || (!quiet && len(paths) > 1) {
+	if shared.Run.PlanOnly || (!shared.Run.Quiet && len(paths) > 1) {
 		printOutputPaths("Planned", paths)
 	}
-	if buildPlanOnly {
+	if shared.Run.PlanOnly {
 		return nil
 	}
-	return executeBuildWithResources(ctx, cfg, formats, baseOutput, siteDir, logger, buildResources{Trust: trust})
+	return executeBuildWithResources(ctx, cfg, formats, baseOutput, siteDir, logger, shared)
+}
+
+// runSettings are the switches of one command that change how a build
+// reports its progress and what it publishes. The zero value builds and
+// reports normally.
+type runSettings struct {
+	// Quiet turns off progress lines and the planned output paths.
+	Quiet bool
+	// Verbose lists every chapter issue instead of summarizing them.
+	Verbose bool
+	// PlanOnly prints the output paths and stops before rendering.
+	PlanOnly bool
+	// ReadingPreview builds the desktop reader's preview: local attachment
+	// failures are not fatal, and sources carry edit ranges.
+	ReadingPreview bool
+	// ReadingFile is the one Markdown file a reading preview shows, if any.
+	ReadingFile string
 }
 
 // buildResources holds caller-supplied build resources and preview settings.
@@ -216,6 +233,8 @@ type buildResources struct {
 	ReaderEditRanges bool
 	// Trust is what the book may run or render; see trustPolicy.
 	Trust trustPolicy
+	// Run holds the command's reporting and preview switches.
+	Run runSettings
 }
 
 // executeBuildWithResources is executeBuildForConfig with shared resources.
@@ -229,7 +248,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	progress := utils.NewProgressTracker(5)
 	// --quiet promises "only output errors"; the per-format summary printed
 	// after the build survives it deliberately.
-	progress.SetSilent(quiet)
+	progress.SetSilent(shared.Run.Quiet)
 
 	if err := buildCanceled(ctx); err != nil {
 		return err
@@ -275,7 +294,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 	}
 	progress.DoneWithDetail(fmt.Sprintf("%d chapters", book.authoredChapterCount()))
 	if len(book.Issues) > 0 {
-		reportBuildIssues(logger, book.Issues)
+		reportBuildIssues(logger, book.Issues, shared.Run.Verbose)
 	}
 
 	if err := buildCanceled(ctx); err != nil {
@@ -344,7 +363,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		// output directory, which is what makes an in-place site build
 		// necessary there.
 		SharesOutputDir: len(formats) > 1,
-		ReadingPreview:  buildReadingPreview,
+		ReadingPreview:  shared.Run.ReadingPreview,
 		Trust:           orchestrator.Trust,
 		Logger:          logger,
 		PDFBrowser:      shared.PDFBrowser,
@@ -427,7 +446,7 @@ func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shar
 		ImageOptions:     &imageOptions,
 		Browser:          shared.PDFBrowser,
 		PrintDiagrams:    shared.printDiagrams,
-		ReaderEditRanges: shared.ReaderEditRanges || (buildReadingPreview && buildReadingFile == ""),
+		ReaderEditRanges: shared.ReaderEditRanges || (shared.Run.ReadingPreview && shared.Run.ReadingFile == ""),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("process chapters: %w", err)

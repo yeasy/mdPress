@@ -298,7 +298,7 @@ output:
 		t.Fatal(err)
 	}
 	site := filepath.Join(dir, "site")
-	if err := executeBuildForConfig(t.Context(), cfg, localTrust(), []string{"html", "site", "epub"}, filepath.Join(dir, "out"), site, discardLogger()); err != nil {
+	if err := executeBuildForConfig(t.Context(), cfg, localResources(), []string{"html", "site", "epub"}, filepath.Join(dir, "out"), site, discardLogger()); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name string) string {

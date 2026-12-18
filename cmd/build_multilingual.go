@@ -47,7 +47,7 @@ func projectLanguages(cfg *config.BookConfig) (langs []i18n.LangDef, langErr, er
 	return langs, nil, err
 }
 
-func executeMultilingualBuild(ctx context.Context, rootDir string, trust trustPolicy, langs []i18n.LangDef, defaultLanguage string, formats []string, outputOverride string, overlay *config.Overlay, logger *slog.Logger) error {
+func executeMultilingualBuild(ctx context.Context, rootDir string, shared buildResources, langs []i18n.LangDef, defaultLanguage string, formats []string, outputOverride string, overlay *config.Overlay, logger *slog.Logger) error {
 	rootDir, err := normalizeMultilingualRootDir(rootDir)
 	if err != nil {
 		return fmt.Errorf("normalize multilingual root dir: %w", err)
@@ -72,7 +72,7 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, trust trustPo
 	}
 	landing := multilingualLandingPath(outputRoot)
 	hasLanding := !i18n.PublishesRoot(langs)
-	if buildPlanOnly || !quiet {
+	if shared.Run.PlanOnly || !shared.Run.Quiet {
 		for _, variant := range variants {
 			printOutputPaths("Planned", variant.summary.Outputs)
 		}
@@ -80,10 +80,10 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, trust trustPo
 			printOutputPaths("Planned", map[string]string{"index": landing})
 		}
 	}
-	if buildPlanOnly {
+	if shared.Run.PlanOnly {
 		return nil
 	}
-	if err := renderLanguageBuilds(ctx, variants, trust, formats, outputRoot, logger, nil); err != nil {
+	if err := renderLanguageBuilds(ctx, variants, shared, formats, outputRoot, logger, nil); err != nil {
 		return err
 	}
 	if hasLanding {
@@ -96,12 +96,12 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, trust trustPo
 // previews without printing a new list of destinations on every live reload.
 // renderRoot builds the language beside LANGS.md, if there is one, into the
 // site directory it is published at.
-func buildMultilingualTree(ctx context.Context, rootDir string, trust trustPolicy, langs []i18n.LangDef, defaultLanguage string, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(cfg *config.BookConfig, siteDir string) error) error {
+func buildMultilingualTree(ctx context.Context, rootDir string, shared buildResources, langs []i18n.LangDef, defaultLanguage string, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(cfg *config.BookConfig, siteDir string) error) error {
 	variants, err := planLanguageBuilds(ctx, rootDir, langs, defaultLanguage, formats, outputRoot, nil)
 	if err != nil {
 		return err
 	}
-	return renderLanguageBuilds(ctx, variants, trust, formats, outputRoot, logger, renderRoot)
+	return renderLanguageBuilds(ctx, variants, shared, formats, outputRoot, logger, renderRoot)
 }
 
 // needsLanguageFolder reports whether cfg belongs to a project whose
@@ -229,9 +229,8 @@ func defaultLanguageVariant(variants []languageBuild, tag string) int {
 	return found
 }
 
-func renderLanguageBuilds(ctx context.Context, variants []languageBuild, trust trustPolicy, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig, string) error) error {
+func renderLanguageBuilds(ctx context.Context, variants []languageBuild, shared buildResources, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig, string) error) error {
 	// Every language prints its own PDF; print them all in one Chrome.
-	shared := buildResources{Trust: trust}
 	if containsBuildFormat(formats, "pdf") {
 		shared.PDFBrowser = startSharedPDFBrowser(ctx, len(variants), logger)
 		defer shared.PDFBrowser.Close()

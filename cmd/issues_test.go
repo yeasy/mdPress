@@ -117,12 +117,7 @@ func TestReportBuildIssues_Empty(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	// Save and restore verbose flag
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
-	verbose = false
-	reportBuildIssues(logger, []projectIssue{})
+	reportBuildIssues(logger, []projectIssue{}, false)
 
 	// Should not log anything for empty issues
 	output := buf.String()
@@ -136,17 +131,12 @@ func TestReportBuildIssues_VerboseMode(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	// Save and restore verbose flag
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	issues := []projectIssue{
 		{Rule: "rule1", File: "file1.md", Line: 10, Column: 5, Message: "Issue 1"},
 		{Rule: "rule2", File: "file2.md", Line: 20, Column: 3, Message: "Issue 2"},
 	}
 
-	verbose = true
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, true)
 
 	output := buf.String()
 
@@ -164,17 +154,12 @@ func TestReportBuildIssues_NonVerboseMode(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	// Save and restore verbose flag
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	issues := []projectIssue{
 		{Rule: "rule1", File: "file1.md", Line: 10, Column: 5, Message: "Issue 1"},
 		{Rule: "rule2", File: "file2.md", Line: 20, Column: 3, Message: "Issue 2"},
 	}
 
-	verbose = false
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, false)
 
 	output := buf.String()
 
@@ -189,10 +174,6 @@ func TestReportBuildIssues_ManyTitleStyleIssues(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	// Save and restore verbose flag
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	// Create 15 book-title-style issues
 	issues := make([]projectIssue, 15)
 	for i := 0; i < 15; i++ {
@@ -205,8 +186,7 @@ func TestReportBuildIssues_ManyTitleStyleIssues(t *testing.T) {
 		}
 	}
 
-	verbose = false
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, false)
 
 	output := buf.String()
 
@@ -221,10 +201,6 @@ func TestReportBuildIssues_FewerTitleStyleIssues(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	// Save and restore verbose flag
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	// Create 5 book-title-style issues
 	issues := make([]projectIssue, 5)
 	for i := 0; i < 5; i++ {
@@ -237,8 +213,7 @@ func TestReportBuildIssues_FewerTitleStyleIssues(t *testing.T) {
 		}
 	}
 
-	verbose = false
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, false)
 
 	output := buf.String()
 
@@ -253,18 +228,13 @@ func TestReportBuildIssues_MixedIssues(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	// Save and restore verbose flag
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	issues := []projectIssue{
 		{Rule: "book-title-style", File: "ch1.md", Line: 1, Column: 1, Message: "Title style"},
 		{Rule: "book-title-style", File: "ch2.md", Line: 5, Column: 1, Message: "Title style"},
 		{Rule: "other-rule", File: "intro.md", Line: 10, Column: 3, Message: "Other issue"},
 	}
 
-	verbose = false
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, false)
 
 	output := buf.String()
 
@@ -279,10 +249,6 @@ func TestReportBuildIssues_VerboseShowsAll(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	// Save and restore verbose flag
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	// Create many title-style issues
 	issues := make([]projectIssue, 15)
 	for i := 0; i < 15; i++ {
@@ -295,8 +261,7 @@ func TestReportBuildIssues_VerboseShowsAll(t *testing.T) {
 		}
 	}
 
-	verbose = true
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, true)
 
 	output := buf.String()
 
@@ -314,15 +279,11 @@ func TestReportBuildIssues_NilLogger(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	issues := []projectIssue{
 		{Rule: "test", File: "f.md", Line: 1, Column: 1, Message: "msg"},
 	}
 
-	verbose = false
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, false)
 
 	output := buf.String()
 	if !strings.Contains(output, "document issue") {
@@ -381,17 +342,13 @@ func TestReportBuildIssues_SuppressVerboseLog(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, nil)
 	logger := slog.New(handler)
 
-	originalVerbose := verbose
-	defer func() { verbose = originalVerbose }()
-
 	issues := []projectIssue{
 		{Rule: "book-title-style", File: "ch1.md", Line: 1, Column: 1, Message: "Style 1"},
 		{Rule: "book-title-style", File: "ch2.md", Line: 2, Column: 1, Message: "Style 2"},
 		{Rule: "book-title-style", File: "ch3.md", Line: 3, Column: 1, Message: "Style 3"},
 	}
 
-	verbose = false
-	reportBuildIssues(logger, issues)
+	reportBuildIssues(logger, issues, false)
 
 	output := buf.String()
 

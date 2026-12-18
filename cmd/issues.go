@@ -15,7 +15,7 @@ type projectIssue struct {
 	Message string
 }
 
-func reportBuildIssues(logger *slog.Logger, issues []projectIssue) {
+func reportBuildIssues(logger *slog.Logger, issues []projectIssue, verbose bool) {
 	if len(issues) == 0 {
 		return
 	}

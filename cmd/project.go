@@ -29,6 +29,62 @@ type projectRequest struct {
 	Summary string
 	// LocalOnly rejects remote sources before preparing a checkout.
 	LocalOnly bool
+	// Config is the --config flag.
+	Config configFile
+	// Trust holds the flags the project's trust policy is computed from.
+	Trust trustFlags
+}
+
+// configFile is the --config flag: the path it names, and whether the user
+// gave it at all (its default value is defaultConfigName).
+type configFile struct {
+	Path     string
+	Explicit bool
+}
+
+// defaultConfigName is the config file mdpress looks for when --config is not
+// given. It is also the flag's default value.
+const defaultConfigName = "book.yaml"
+
+// resolve decides which config file a command should load.
+//
+// An explicit --config always wins, including when a source directory or URL
+// was also given: previously the source path silently replaced it with
+// <source>/book.yaml, so `mdpress build --config release.yaml ./docs` built
+// the wrong book and still exited 0. A relative --config is resolved against
+// the current directory first (what the user typed), then against the source
+// directory.
+//
+// Returns the path to load, and whether the caller may fall back to
+// zero-config discovery when that path does not exist. Falling back is only
+// allowed for the implicit default — an explicit --config that does not
+// resolve is an error, not a hint to guess.
+func (c configFile) resolve(workDir string) (path string, allowDiscovery bool) {
+	if !c.Explicit {
+		if workDir == "" {
+			return c.Path, true
+		}
+		return filepath.Join(workDir, defaultConfigName), true
+	}
+
+	if filepath.IsAbs(c.Path) || utils.FileExists(c.Path) {
+		return c.Path, false
+	}
+	if workDir != "" {
+		if candidate := filepath.Join(workDir, c.Path); utils.FileExists(candidate) {
+			return candidate, false
+		}
+	}
+	// Report the path the user typed, so the error names something they recognize.
+	return c.Path, false
+}
+
+// errExplicitConfigMissing builds the error for an explicit --config that does
+// not exist. Silently discovering a different project instead would let a
+// mistyped path produce a successful build of the wrong book.
+func errExplicitConfigMissing(path string) error {
+	return fmt.Errorf("config file not found: %s (--config was given explicitly; "+
+		"remove it to auto-discover, or correct the path)", path)
 }
 
 // errBranchWithoutSource rejects --branch for a local build: it only means
@@ -49,6 +105,7 @@ type project struct {
 	// --subdir) rather than defaulting to the current directory. A relative
 	// --config is resolved against a named directory.
 	named   bool
+	config  configFile
 	cleanup func() error
 }
 
@@ -93,9 +150,10 @@ func openProject(req projectRequest, logger *slog.Logger) (*project, error) {
 		Dir:     dir,
 		Remote:  src.Type() != "local",
 		named:   req.Source != "" || req.SubDir != "",
+		config:  req.Config,
 		cleanup: src.Cleanup,
 	}
-	p.Trust = newTrustPolicy(p.Remote)
+	p.Trust = newTrustPolicy(p.Remote, req.Trust)
 	return p, nil
 }
 
@@ -112,9 +170,9 @@ func (p *project) Close(logger *slog.Logger) {
 // configLocation resolves the same YAML path for loading and validating.
 func (p *project) configLocation() (string, bool) {
 	if p.named {
-		return resolveConfigPath(p.Dir)
+		return p.config.resolve(p.Dir)
 	}
-	return resolveConfigPath("")
+	return p.config.resolve("")
 }
 
 // loadConfig loads the book configuration: an explicit --config first, then

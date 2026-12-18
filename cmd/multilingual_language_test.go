@@ -47,11 +47,8 @@ func TestMultilingualBuildInfersLanguageFromDirectory(t *testing.T) {
 		{Name: "Français", Dir: "fr"},
 	}
 	out := filepath.Join(t.TempDir(), "site")
-	prevQuiet := quiet
-	quiet = true
-	t.Cleanup(func() { quiet = prevQuiet })
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	if err := executeMultilingualBuild(context.Background(), dir, localTrust(), langs, "", []string{"html"}, out, nil, logger); err != nil {
+	if err := executeMultilingualBuild(context.Background(), dir, localResources(), langs, "", []string{"html"}, out, nil, logger); err != nil {
 		t.Fatalf("executeMultilingualBuild: %v", err)
 	}
 

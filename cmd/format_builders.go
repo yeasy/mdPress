@@ -299,7 +299,7 @@ func pdfDocumentMetadata(cfg *config.BookConfig) pdf.DocumentMetadata {
 		Title:   title,
 		Author:  cfg.Book.Author,
 		Subject: cfg.Book.Description,
-		Creator: "mdPress " + Version,
+		Creator: "mdPress " + buildVersion,
 	}
 }
 

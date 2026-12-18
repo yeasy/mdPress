@@ -193,26 +193,6 @@ func TestCompatibleTitleStyles(t *testing.T) {
 	}
 }
 
-func TestValidateChapterSequenceDetectsGap(t *testing.T) {
-	issues := validateChapterSequence([]config.ChapterDef{
-		{Title: "1. 简介", File: "ch1.md"},
-		{Title: "3. 安装", File: "ch3.md"},
-	})
-	if len(issues) == 0 {
-		t.Fatal("expected sequence gap issue")
-	}
-}
-
-func TestValidateChapterSequenceAllowsNonNumberedTitles(t *testing.T) {
-	issues := validateChapterSequence([]config.ChapterDef{
-		{Title: "简介", File: "intro.md"},
-		{Title: "安装", File: "install.md"},
-	})
-	if len(issues) != 0 {
-		t.Fatalf("expected no sequence issues, got %+v", issues)
-	}
-}
-
 // Tests for extractTitleSequence
 func TestExtractTitleSequence(t *testing.T) {
 	tests := []struct {
@@ -1069,4 +1049,19 @@ func captureStdout(t *testing.T, fn func()) string {
 	}
 	r.Close() //nolint:errcheck
 	return buf.String()
+}
+
+// localResources builds a local book without progress output.
+func localResources() buildResources {
+	return buildResources{Trust: localTrust(), Run: runSettings{Quiet: true}}
+}
+
+func TestMultilingualOutputRootKeepsExistingVersionDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "edition-1.0")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := multilingualOutputRoot(dir); got != dir {
+		t.Fatalf("existing output directory %q changed to %q", dir, got)
+	}
 }

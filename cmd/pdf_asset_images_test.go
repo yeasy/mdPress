@@ -131,10 +131,9 @@ func TestBuildPDFRendersLocalImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quiet = true
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"pdf"}, out, "", logger); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localResources(), []string{"pdf"}, out, "", logger); err != nil {
 		if strings.Contains(err.Error(), "Chrome") || strings.Contains(err.Error(), "Chromium") {
 			t.Skipf("Chrome could not start: %v", err)
 		}

@@ -98,13 +98,3 @@ func TestBuildStopsBeforeOutputsThatShareSitePages(t *testing.T) {
 		}
 	}
 }
-
-func TestMultilingualOutputRootKeepsExistingVersionDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "edition-1.0")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := multilingualOutputRoot(dir); got != dir {
-		t.Fatalf("existing output directory %q changed to %q", dir, got)
-	}
-}
