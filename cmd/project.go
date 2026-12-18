@@ -42,6 +42,9 @@ type project struct {
 	Dir string
 	// Remote reports whether Dir is a temporary clone of a remote repository.
 	Remote bool
+	// Trust is what the book may run or render, computed once from the
+	// source and the command's flags.
+	Trust trustPolicy
 	// named reports whether Dir was named explicitly (a source argument or
 	// --subdir) rather than defaulting to the current directory. A relative
 	// --config is resolved against a named directory.
@@ -52,8 +55,8 @@ type project struct {
 // openProject resolves req to a directory on disk, cloning a remote source
 // when needed. Callers must Close the project when done with it.
 //
-// It also records whether the source is remote in buildSourceIsRemote, which
-// newBuildOrchestrator consults before running a project's plugins.
+// It also computes the project's trust policy, which everything that runs or
+// renders the book's own code is given.
 func openProject(req projectRequest, logger *slog.Logger) (*project, error) {
 	opts := source.Options{Branch: req.Branch, SubDir: req.SubDir}
 
@@ -92,7 +95,7 @@ func openProject(req projectRequest, logger *slog.Logger) (*project, error) {
 		named:   req.Source != "" || req.SubDir != "",
 		cleanup: src.Cleanup,
 	}
-	buildSourceIsRemote = p.Remote
+	p.Trust = newTrustPolicy(p.Remote)
 	return p, nil
 }
 

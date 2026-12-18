@@ -65,7 +65,7 @@ func TestValidateScansChaptersWithLongLines(t *testing.T) {
 func TestBuildReportsUnresolvedLinksAfterLongLines(t *testing.T) {
 	cfg := writeLongLineBook(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatal(err)
 	}

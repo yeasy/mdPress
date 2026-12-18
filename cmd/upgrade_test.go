@@ -1187,6 +1187,11 @@ func TestVerifyChecksum(t *testing.T) {
 		}
 		t.Cleanup(func() { upgradeHTTPClient = origClient })
 		withoutCosign(t)
+		// These cases are about the checksum listing, not where it comes
+		// from; no second source is served.
+		origUnverified := upgradeAllowUnverified
+		upgradeAllowUnverified = true
+		t.Cleanup(func() { upgradeAllowUnverified = origUnverified })
 
 		return server
 	}
@@ -1615,7 +1620,7 @@ func TestUpgradePathUnderAny(t *testing.T) {
 
 // TestUpgradeFlagsDefined verifies the new --force and --skip-checksum flags exist.
 func TestUpgradeFlagsDefined(t *testing.T) {
-	for _, name := range []string{"force", "skip-checksum"} {
+	for _, name := range []string{"force", "skip-checksum", "allow-unverified"} {
 		if upgradeCmd.Flags().Lookup(name) == nil {
 			t.Errorf("--%s flag not found", name)
 		}

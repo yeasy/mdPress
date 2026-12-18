@@ -33,7 +33,8 @@ var (
 	buildOutput string
 	// buildSummary stores the path to a SUMMARY.md file.
 	buildSummary string
-	// noBuildPlugins lets callers render a book without running its plugins.
+	// noBuildPlugins lets callers render a book without running its plugins
+	// or its plantuml.jar. Only newTrustPolicy reads it.
 	noBuildPlugins bool
 	// buildReadingPreview makes local attachment failures nonfatal for the desktop reader.
 	buildReadingPreview bool
@@ -346,7 +347,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		if langsErr != nil {
 			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
-			return executeMultilingualBuild(ctx, cfg.BaseDir(), langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
+			return executeMultilingualBuild(ctx, cfg.BaseDir(), proj.Trust, langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
 		}
 	}
 
@@ -368,7 +369,7 @@ func executeBuild(ctx context.Context, inputSource string) error {
 		// the working directory itself.
 		siteDir = filepath.Join(remoteOutputDir, "_book")
 	}
-	return executeBuildForConfig(ctx, cfg, formats, outputOverride, siteDir, logger)
+	return executeBuildForConfig(ctx, cfg, proj.Trust, formats, outputOverride, siteDir, logger)
 }
 
 // resolveSiteOutputDir picks the directory the "site" format writes into for a

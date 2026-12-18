@@ -79,6 +79,9 @@ type chapterPipeline struct {
 	mermaid          mermaidStage
 	mermaidBrowser   *pdf.Browser
 	readerEditRanges bool
+	// trust decides what the book may run, such as its plantuml.jar. A
+	// pipeline made outside an orchestrator trusts nothing.
+	trust trustPolicy
 }
 
 // NewChapterPipeline creates a new chapter pipeline with the given configuration.
@@ -131,10 +134,11 @@ func (p *chapterPipeline) parseChaptersParallel(
 
 	// Launch workers. They share one parser: building a goldmark instance
 	// with its extensions is not free, and nothing in it is per-document —
-	// goldmark keeps parse state on the parser context, the highlighter
-	// builds a formatter per code block, and mdpress's heading-ID transformer,
-	// math preprocessor and heading collector keep theirs on the context or
-	// the stack. TestSharedChapterParserIsConcurrencySafe guards this.
+	// goldmark keeps parse state on the parser context, the code-block
+	// renderer's shared Chroma formatters lock their style cache, and
+	// mdpress's heading-ID transformer, math preprocessor and heading
+	// collector keep theirs on the context or the stack.
+	// TestSharedChapterParserIsConcurrencySafe guards this.
 	chapters := newChapterParserWithReaderRanges(p.Config, p.Theme, p.Logger, p.readerEditRanges)
 	var wg sync.WaitGroup
 	for range min(computeMaxConcurrency(maxConcurrency), len(flatChapters)) {
@@ -165,6 +169,7 @@ func (p *chapterPipeline) parseChaptersParallel(
 				p.parseChapterWorker(job, imageOptions, chapters)
 				p.renderPlantUML(ctx, job)
 				p.renderMermaid(ctx, job)
+				p.runAfterParse(ctx, job)
 				if job.err != nil {
 					fail(job.err)
 					return
@@ -182,6 +187,31 @@ func (p *chapterPipeline) parseChaptersParallel(
 	}
 
 	return results, nil
+}
+
+// runAfterParse invokes the AfterParse hook so plugins can modify this
+// chapter's HTML. It runs in a parse worker, before registration, so that a
+// figure a plugin injects is numbered like any other. Chapters reach the
+// plugins in parallel, though each plugin handles one at a time (see
+// plugin.Manager); the result stays in the chapter's own slot.
+func (p *chapterPipeline) runAfterParse(ctx context.Context, job *parsedChapterData) {
+	if job.err != nil || job.htmlContent == "" || ctx.Err() != nil {
+		return
+	}
+	hookCtx := &plugin.HookContext{
+		Context:      ctx,
+		Config:       p.Config,
+		Phase:        plugin.PhaseAfterParse,
+		Content:      job.htmlContent,
+		ChapterIndex: job.index,
+		ChapterFile:  job.chDef.File,
+		Metadata:     make(map[string]any),
+	}
+	if err := p.PluginManager.RunHook(hookCtx); err != nil {
+		p.Logger.Warn("afterParse plugin hook failed", slog.String("file", job.chDef.File), slog.Any("error", err))
+	} else if hookCtx.Content != "" {
+		job.htmlContent = hookCtx.Content
+	}
 }
 
 // parseChapterWorker reads, parses and image-processes a single chapter. It
@@ -310,23 +340,7 @@ func (p *chapterPipeline) ProcessWithOptions(ctx context.Context, options chapte
 			continue
 		}
 
-		// Invoke the AfterParse hook so plugins can modify this chapter's
-		// HTML. It runs before registration so that a figure a plugin injects
-		// is numbered like any other.
-		hookCtx := &plugin.HookContext{
-			Context:      ctx,
-			Config:       p.Config,
-			Phase:        plugin.PhaseAfterParse,
-			Content:      parsed.htmlContent,
-			ChapterIndex: i,
-			ChapterFile:  parsed.chDef.File,
-			Metadata:     make(map[string]any),
-		}
-		if err := p.PluginManager.RunHook(hookCtx); err != nil {
-			p.Logger.Warn("afterParse plugin hook failed", slog.String("file", parsed.chDef.File), slog.Any("error", err))
-		} else if hookCtx.Content != "" {
-			parsed.htmlContent = hookCtx.Content
-		}
+		// The AfterParse hook has already run, in the parse workers.
 
 		// Sections are registered per chapter: heading ids are unique only
 		// within one document, so a {{ref:overview}} written in a chapter

@@ -24,7 +24,7 @@ func TestServeKeepsSourceTitleAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatal(err)
 	}
 	for file, id := range map[string]string{"index.html": "overview", "part/first.html": "overview", "second.html": "overview", "end.html": "回程"} {
@@ -52,7 +52,7 @@ func TestSiteTitlesDoNotDuplicateReadingControlsOrExistingTargets(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatal(err)
 	}
 	home := readProjectFile(t, out, "index.html")
@@ -82,7 +82,7 @@ func TestServeReservedChapterPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil)
+	built, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestServeReservedChapterPaths(t *testing.T) {
 func TestServeSitePublishesTheGlossaryPage(t *testing.T) {
 	cfg := writeGlossaryBook(t)
 	out := filepath.Join(t.TempDir(), "_book")
-	if _, err := buildSiteForServe(context.Background(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(context.Background(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatalf("buildSiteForServe: %v", err)
 	}
 
@@ -148,7 +148,7 @@ func TestServeSiteBuildLeavesImagesAsFiles(t *testing.T) {
 
 	handler := &recordingHandler{counts: map[string]int{}}
 	out := filepath.Join(t.TempDir(), "_book")
-	built, err := buildSiteForServe(context.Background(), cfg, out, slog.New(handler), nil)
+	built, err := buildSiteForServe(context.Background(), cfg, localTrust(), out, slog.New(handler), nil)
 	if err != nil {
 		t.Fatalf("buildSiteForServe: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestServeToleratesUnpublishableAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildSiteForServe(t.Context(), cfg, out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err := buildSiteForServe(t.Context(), cfg, localTrust(), out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatalf("the live preview must survive the link: %v", err)
 	}
 	page, err := os.ReadFile(filepath.Join(out, "one.html"))

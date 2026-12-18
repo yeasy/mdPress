@@ -84,8 +84,11 @@ func parsedChaptersCacheDir() string {
 	return filepath.Join(utils.CacheRootDir(), "parsed-chapters")
 }
 
-func parsedChapterCachePath(chapterPath, expandedContent, codeTheme string) string {
-	key := utils.StableHash(parsedChapterCacheVersion, rendererFingerprint(), chapterPath, codeTheme, expandedContent)
+// parsedChapterCachePath is where the parsed chapter is cached. chapterName
+// is the chapter's path relative to the book root (see chapterParser.cacheName),
+// so a book cloned or moved elsewhere still finds its entries.
+func parsedChapterCachePath(chapterName, expandedContent, codeTheme string) string {
+	key := utils.StableHash(parsedChapterCacheVersion, rendererFingerprint(), chapterName, codeTheme, expandedContent)
 	return filepath.Join(parsedChaptersCacheDir(), key[:2], key+".json")
 }
 

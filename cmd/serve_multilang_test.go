@@ -44,7 +44,7 @@ func TestBuildServeOutputHonorsLangsFile(t *testing.T) {
 
 	out := t.TempDir()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	if _, err := buildServeOutput(context.Background(), cfg, out, logger, nil); err != nil {
+	if _, err := buildServeOutput(context.Background(), cfg, localTrust(), out, logger, nil); err != nil {
 		t.Fatalf("buildServeOutput: %v", err)
 	}
 
@@ -53,7 +53,7 @@ func TestBuildServeOutputHonorsLangsFile(t *testing.T) {
 	if err := ensureReplaceableSiteDir(out, cfg); err != nil {
 		t.Fatalf("preview should reopen its own multilingual site: %v", err)
 	}
-	if _, err := buildServeOutput(context.Background(), cfg, out, logger, nil); err != nil {
+	if _, err := buildServeOutput(context.Background(), cfg, localTrust(), out, logger, nil); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
 

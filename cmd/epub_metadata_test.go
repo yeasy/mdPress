@@ -47,7 +47,7 @@ output:
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "links.epub")
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := zip.OpenReader(out)
@@ -102,7 +102,7 @@ chapters:
 	quiet = true
 	t.Cleanup(func() { quiet = false })
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"epub"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 	matches, _ := filepath.Glob(filepath.Join(dir, "out", "*.epub"))

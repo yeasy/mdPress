@@ -68,7 +68,7 @@ func TestChapterPipelineCancelAbortsImageDownload(t *testing.T) {
 		cancel()
 	}()
 
-	orchestrator, err := newBuildOrchestrator(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

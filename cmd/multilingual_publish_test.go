@@ -100,7 +100,7 @@ func TestLanguagePublishedInItsOwnFolder(t *testing.T) {
 
 	// The preview publishes it in the same folder and edits it there.
 	preview := filepath.Join(t.TempDir(), "preview")
-	built, err := buildServeOutput(t.Context(), cfg, preview, slog.New(slog.DiscardHandler), &server.SourceEditor{})
+	built, err := buildServeOutput(t.Context(), cfg, localTrust(), preview, slog.New(slog.DiscardHandler), &server.SourceEditor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestOverlayAddressFollowsThePublishedFolder(t *testing.T) {
 	restoreGlobalFlags(t)
 	quiet = true
 	out := t.TempDir()
-	if err := executeMultilingualBuild(t.Context(), dir, langs, cfg.Output.DefaultLanguage, []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
+	if err := executeMultilingualBuild(t.Context(), dir, localTrust(), langs, cfg.Output.DefaultLanguage, []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(out, "zh", "index.html"))

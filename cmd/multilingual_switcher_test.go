@@ -58,7 +58,7 @@ func buildLanguages(t *testing.T, siteURL string, formats []string, languages ..
 	restoreGlobalFlags(t)
 	quiet = true
 	out := filepath.Join(root, "_book")
-	if err := buildMultilingualTree(context.Background(), root, langs, "", formats, out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if err := buildMultilingualTree(context.Background(), root, localTrust(), langs, "", formats, out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	return out
@@ -306,7 +306,7 @@ func TestLanguagesShareImages(t *testing.T) {
 	restoreGlobalFlags(t)
 	quiet = true
 	out := filepath.Join(root, "site")
-	if err := executeBuildForConfig(t.Context(), cfg, []string{"site"}, out, out, slog.New(slog.DiscardHandler)); err != nil {
+	if err := executeBuildForConfig(t.Context(), cfg, localTrust(), []string{"site"}, out, out, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	page, err := os.ReadFile(filepath.Join(out, "guide", "setup.html"))
@@ -392,7 +392,7 @@ func TestLanguageBesideLangsFile(t *testing.T) {
 
 	// The preview edits the book beside LANGS.md.
 	preview := filepath.Join(t.TempDir(), "preview")
-	built, err := buildServeOutput(t.Context(), cfg, preview, logger, &server.SourceEditor{})
+	built, err := buildServeOutput(t.Context(), cfg, localTrust(), preview, logger, &server.SourceEditor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func executeMultilingualBuildQuietly(t *testing.T, cfg *config.BookConfig, forma
 	if err != nil {
 		return err
 	}
-	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), langs, cfg.Output.DefaultLanguage, formats, "", nil, slog.New(slog.DiscardHandler))
+	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), localTrust(), langs, cfg.Output.DefaultLanguage, formats, "", nil, slog.New(slog.DiscardHandler))
 }
 
 // A host's overlay reaches every language, with each one's own address, and
@@ -449,7 +449,7 @@ func TestMultilingualOverlayAndSiteInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := executeMultilingualBuild(t.Context(), dir, langs, "", []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
+	if err := executeMultilingualBuild(t.Context(), dir, localTrust(), langs, "", []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name string) string {

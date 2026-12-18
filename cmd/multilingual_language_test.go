@@ -51,7 +51,7 @@ func TestMultilingualBuildInfersLanguageFromDirectory(t *testing.T) {
 	quiet = true
 	t.Cleanup(func() { quiet = prevQuiet })
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	if err := executeMultilingualBuild(context.Background(), dir, langs, "", []string{"html"}, out, nil, logger); err != nil {
+	if err := executeMultilingualBuild(context.Background(), dir, localTrust(), langs, "", []string{"html"}, out, nil, logger); err != nil {
 		t.Fatalf("executeMultilingualBuild: %v", err)
 	}
 

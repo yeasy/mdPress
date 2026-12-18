@@ -56,7 +56,7 @@ func TestBuildRunsRenderAndBuildHooksWithTheirPayloads(t *testing.T) {
 	quiet = true
 	t.Cleanup(func() { quiet = false })
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"html"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"html"}, out, "", slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,5 +80,43 @@ func TestBuildRunsRenderAndBuildHooksWithTheirPayloads(t *testing.T) {
 	if len(lines) != 3 || lines[0] != "before_render  " || lines[1] != "after_render html " ||
 		!strings.HasPrefix(lines[2], "after_build html ") || !strings.HasSuffix(lines[2], ".html") {
 		t.Fatalf("hook calls:\n%s", log)
+	}
+}
+
+// A declared plugin that cannot load used to take every other plugin down
+// with it and still exit 0, publishing a book without what they add. Each
+// failure is now warned about by name and the build fails, writing nothing.
+func TestBuildFailsWhenADeclaredPluginDoesNotLoad(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the recorder plugin is a shell script")
+	}
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "book.yaml"), "book:\n  title: Hooks\nchapters:\n  - title: One\n    file: one.md\nplugins:\n"+
+		"  - name: recorder\n    path: plugins/recorder\n  - name: typo\n    path: plugins/no-such-plugin\n")
+	writeTestFile(t, filepath.Join(dir, "one.md"), "# One\n\nText.\n")
+	if err := os.Mkdir(filepath.Join(dir, "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "plugins", "recorder"), hookRecorderPlugin)
+	if err := os.Chmod(filepath.Join(dir, "plugins", "recorder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet = true
+	t.Cleanup(func() { quiet = false })
+	var log strings.Builder
+	out := filepath.Join(dir, "out") + string(os.PathSeparator)
+	err = executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"html"}, out, "", slog.New(slog.NewTextHandler(&log, nil)))
+	if err == nil || !strings.Contains(err.Error(), `plugin "typo" failed to load`) || !strings.Contains(err.Error(), "--no-plugins") {
+		t.Fatalf("build error = %v, want a load failure naming the plugin and the way out", err)
+	}
+	if !strings.Contains(log.String(), "plugin=typo") || strings.Contains(log.String(), "plugin=recorder") {
+		t.Errorf("want one warning, for typo only:\n%s", log.String())
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, "out", "*.html")); len(matches) != 0 {
+		t.Errorf("a failed build wrote %v", matches)
 	}
 }

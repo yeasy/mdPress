@@ -235,7 +235,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
 		defer staging.Discard(logger)
-		built, buildErr := buildServeOutput(ctx, newCfg, staging.Site, logger, srv.Editor)
+		built, buildErr := buildServeOutput(ctx, newCfg, proj.Trust, staging.Site, logger, srv.Editor)
 		if buildErr != nil {
 			return buildErr
 		}
@@ -252,7 +252,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		}); err != nil {
 			// Rename can fail across devices; fall back to building in place.
 			logger.Debug("Site swap failed, rebuilding in place", slog.Any("error", err))
-			if built, err = buildServeOutput(ctx, newCfg, outputDir, logger, srv.Editor); err != nil {
+			if built, err = buildServeOutput(ctx, newCfg, proj.Trust, outputDir, logger, srv.Editor); err != nil {
 				return err
 			}
 		}
@@ -262,7 +262,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	// Initial build.
 	logger.Info("Running initial site build", slog.String("title", cfg.Book.Title))
-	built, err := buildServeOutput(ctx, cfg, outputDir, logger, srv.Editor)
+	built, err := buildServeOutput(ctx, cfg, proj.Trust, outputDir, logger, srv.Editor)
 	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
@@ -326,7 +326,10 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// before_serve and after_serve bracket the server's life. Each rebuild
 	// loads and releases plugins of its own, so these two phases use a set
 	// loaded once, under the same trust rules as a build.
-	servePlugins := loadBookPlugins(cfg, logger)
+	servePlugins, err := loadBookPlugins(cfg, proj.Trust, logger)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		if err := servePlugins.CleanupAll(); err != nil {
 			logger.Warn("plugin cleanup failed", slog.Any("error", err))
@@ -382,7 +385,7 @@ func loopbackServeHost(host string) bool {
 // entirely, auto-discovering the root as one book — 60 mixed-language sidebar
 // links, no sections, no switcher — while the identical directory built
 // correctly, so what the author previewed was not what they would ship.
-func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger, editor *server.SourceEditor) (previewBuild, error) {
+func buildServeOutput(ctx context.Context, cfg *config.BookConfig, trust trustPolicy, outputDir string, logger *slog.Logger, editor *server.SourceEditor) (previewBuild, error) {
 	if cfg.LangsFile != "" {
 		langs, langsErr, err := projectLanguages(cfg)
 		if err != nil {
@@ -398,13 +401,13 @@ func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir str
 			// edited; the others are there to switch to.
 			// output.language_paths may publish it in a folder of its own.
 			var root previewBuild
-			err := buildMultilingualTree(ctx, cfg.BaseDir(), langs, cfg.Output.DefaultLanguage, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
+			err := buildMultilingualTree(ctx, cfg.BaseDir(), trust, langs, cfg.Output.DefaultLanguage, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
 				// The folder it is published in may name its language.
 				if !cfg.IsSet("book.language") {
 					cfg.Book.Language = planned.Book.Language
 				}
 				var err error
-				if root, err = buildSiteForServe(ctx, cfg, siteDir, logger, editor); err != nil {
+				if root, err = buildSiteForServe(ctx, cfg, trust, siteDir, logger, editor); err != nil {
 					return err
 				}
 				return root.below(outputDir, siteDir)
@@ -412,7 +415,7 @@ func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir str
 			return root, err
 		}
 	}
-	return buildSiteForServe(ctx, cfg, outputDir, logger, editor)
+	return buildSiteForServe(ctx, cfg, trust, outputDir, logger, editor)
 }
 
 // standaloneRender renders the single-file standalone.html the preview offers
@@ -456,12 +459,12 @@ type previewPages map[string]string
 // the whole book on every save even though the site itself does not need it.
 // It is returned as a function instead, so the caller can produce it off the
 // save-to-reload path.
-func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger, editor *server.SourceEditor) (previewBuild, error) {
+func buildSiteForServe(ctx context.Context, cfg *config.BookConfig, trust trustPolicy, outputDir string, logger *slog.Logger, editor *server.SourceEditor) (previewBuild, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, trust, logger)
 	if err != nil {
 		return previewBuild{}, fmt.Errorf("failed to create build orchestrator: %w", err)
 	}

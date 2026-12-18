@@ -341,6 +341,8 @@ func findMarkdownFiles(dir string) ([]string, error) {
 	// With one language beside LANGS.md, the folders of the others are not its
 	// chapters.
 	others := map[string]bool{}
+	// Where the project really is, to tell a link that leads out of it.
+	realDir, realDirErr := filepath.EvalSymlinks(dir)
 	if langs, err := i18n.ParseLangsFile(filepath.Join(dir, "LANGS.md")); err == nil && i18n.HasRoot(langs) {
 		for _, lang := range langs {
 			if lang.Dir != i18n.RootDir {
@@ -375,11 +377,30 @@ func findMarkdownFiles(dir string) ([]string, error) {
 				slog.Warn("skipping unreadable Markdown file", slog.String("path", path))
 				return nil
 			}
+			// Nor is a link that leads out of the project: validation would
+			// refuse it as a chapter and fail the whole book over a file
+			// nobody listed. A chapter named in book.yaml or SUMMARY.md is
+			// still refused.
+			if d.Type()&fs.ModeSymlink != 0 && realDirErr == nil {
+				if target, err := filepath.EvalSymlinks(path); err != nil || !isWithinDir(target, realDir) {
+					slog.Warn("skipping Markdown link that points outside the project", slog.String("path", path))
+					return nil
+				}
+			}
 			files = append(files, path)
 		}
 		return nil
 	})
 	return files, err
+}
+
+// isWithinDir reports whether path is dir or lies below it. Both are clean,
+// symlink-free paths.
+func isWithinDir(path, dir string) bool {
+	if !strings.HasSuffix(dir, string(filepath.Separator)) {
+		dir += string(filepath.Separator)
+	}
+	return path+string(filepath.Separator) == dir || strings.HasPrefix(path, dir)
 }
 
 // Desktop working notes can be selected as chapters explicitly. Keep them

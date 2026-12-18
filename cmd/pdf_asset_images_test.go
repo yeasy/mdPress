@@ -54,7 +54,7 @@ func TestPDFDocumentChaptersServeLocalImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orchestrator, err := newBuildOrchestrator(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestBuildPDFRendersLocalImages(t *testing.T) {
 	quiet = true
 	out := filepath.Join(dir, "out") + string(os.PathSeparator)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := executeBuildForConfig(context.Background(), cfg, []string{"pdf"}, out, "", logger); err != nil {
+	if err := executeBuildForConfig(context.Background(), cfg, localTrust(), []string{"pdf"}, out, "", logger); err != nil {
 		if strings.Contains(err.Error(), "Chrome") || strings.Contains(err.Error(), "Chromium") {
 			t.Skipf("Chrome could not start: %v", err)
 		}

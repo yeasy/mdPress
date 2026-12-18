@@ -126,12 +126,26 @@ func CacheRootDir() string {
 // Besides the explicit MDPRESS_DISABLE_CACHE opt-out, caching is refused when
 // the cache root is not a private directory belonging to this user: trusting a
 // tree someone else can write to is the same as trusting their HTML.
+//
+// The root is checked once per process: every chapter, image and diagram asks,
+// and the check creates and inspects the directory each time.
 func CacheDisabled() bool {
 	if CacheOptedOut() {
 		return true
 	}
-	return !cacheRootUsable(CacheRootDir())
+	root := CacheRootDir()
+	if usable, ok := cacheRootChecked.Load(root); ok {
+		return !usable.(bool)
+	}
+	usable := cacheRootUsable(root)
+	cacheRootChecked.Store(root, usable)
+	return !usable
 }
+
+// cacheRootChecked memoizes cacheRootUsable by root for CacheDisabled. It is
+// keyed by root so a process (or test) that points MDPRESS_CACHE_DIR
+// elsewhere gets that root checked in turn.
+var cacheRootChecked sync.Map
 
 // CacheOptedOut reports the explicit MDPRESS_DISABLE_CACHE opt-out (which
 // --no-cache sets). Unlike CacheDisabled it has no side effects: it never

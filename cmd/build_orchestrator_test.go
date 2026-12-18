@@ -29,7 +29,7 @@ func TestNewBuildOrchestrator_BasicInitialization(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestNewBuildOrchestrator_WithCodeThemeFromConfig(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestNewBuildOrchestrator_WithoutCodeTheme(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestNewBuildOrchestrator_WithThemeFallback(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator should not fail with fallback: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestNewBuildOrchestrator_WithGlossary(t *testing.T) {
 		Chapters:     []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestNewBuildOrchestrator_WithoutGlossary(t *testing.T) {
 		Chapters:     []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestNewBuildOrchestrator_WithInvalidGlossary(t *testing.T) {
 		Chapters:     []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator should not fail with invalid glossary: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestProcessChapters_EmptyChapters(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestProcessChapters_WithRealChapter(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestProcessChapters_WithCanceledContext(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestProcessChaptersWithOptions_EmptyChapters(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestProcessChaptersWithOptions_WithConcurrencyOption(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -400,7 +400,7 @@ func TestProcessChaptersWithOptions_WithNilContext(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -431,7 +431,7 @@ func TestLoadCustomCSS_NoCustomCSS(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -466,7 +466,7 @@ func TestLoadCustomCSS_WithValidFile(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -496,7 +496,7 @@ func TestLoadCustomCSS_WithInvalidPath(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -532,7 +532,7 @@ func TestLoadCustomCSS_MultipleInvocations(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestBuildOrchestrator_ThemeFields(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -588,7 +588,7 @@ func TestBuildOrchestrator_ParserFields(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	if _, err := newBuildOrchestrator(cfg, logger); err != nil {
+	if _, err := newBuildOrchestrator(cfg, localTrust(), logger); err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
 }
@@ -607,7 +607,7 @@ func TestBuildOrchestrator_LoggerPreservation(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -632,7 +632,7 @@ func TestBuildOrchestrator_ConfigPreservation(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -665,18 +665,17 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 		}
 	}
 
-	// Save and restore package-level gating state.
-	prevRemote, prevAllow := buildSourceIsRemote, allowPlugins
-	defer func() { buildSourceIsRemote, allowPlugins = prevRemote, prevAllow }()
+	// Save and restore the flag the policy is computed from.
+	prevAllow := allowPlugins
+	defer func() { allowPlugins = prevAllow }()
 
 	t.Run("remote without opt-in is gated with warning", func(t *testing.T) {
-		buildSourceIsRemote = true
 		allowPlugins = false
 
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-		orch, err := newBuildOrchestrator(cfgWithPlugin(), logger)
+		orch, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true), logger)
 		if err != nil {
 			t.Fatalf("newBuildOrchestrator failed: %v", err)
 		}
@@ -692,18 +691,16 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 	})
 
 	t.Run("remote with --allow-plugins attempts to load", func(t *testing.T) {
-		buildSourceIsRemote = true
 		allowPlugins = true
 
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-		orch, err := newBuildOrchestrator(cfgWithPlugin(), logger)
-		if err != nil {
-			t.Fatalf("newBuildOrchestrator failed: %v", err)
-		}
-		if orch.PluginManager == nil {
-			t.Fatal("PluginManager should not be nil")
+		// The declared plugin does not exist, so trying to load it fails
+		// the build instead of quietly publishing without it.
+		_, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(true), logger)
+		if err == nil || !strings.Contains(err.Error(), `plugin "sample" failed to load`) {
+			t.Fatalf("newBuildOrchestrator error = %v, want a load failure naming the plugin", err)
 		}
 		if strings.Contains(buf.String(), "Refusing to run") {
 			t.Errorf("did not expect refusal warning when --allow-plugins is set, got: %q", buf.String())
@@ -711,14 +708,13 @@ func TestNewBuildOrchestrator_RemotePluginsGated(t *testing.T) {
 	})
 
 	t.Run("local source is not gated", func(t *testing.T) {
-		buildSourceIsRemote = false
 		allowPlugins = false
 
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
-		if _, err := newBuildOrchestrator(cfgWithPlugin(), logger); err != nil {
-			t.Fatalf("newBuildOrchestrator failed: %v", err)
+		if _, err := newBuildOrchestrator(cfgWithPlugin(), newTrustPolicy(false), logger); err == nil || !strings.Contains(err.Error(), `"sample"`) {
+			t.Fatalf("newBuildOrchestrator error = %v, want a load failure naming the plugin", err)
 		}
 		if strings.Contains(buf.String(), "Refusing to run") {
 			t.Errorf("local source should not be gated, got: %q", buf.String())
@@ -736,7 +732,7 @@ func TestNewBuildOrchestrator_SkipsLocalPluginsWhenDisabled(t *testing.T) {
 	noBuildPlugins = true
 
 	var log bytes.Buffer
-	orchestrator, err := newBuildOrchestrator(cfg, slog.New(slog.NewTextHandler(&log, nil)))
+	orchestrator, err := newBuildOrchestrator(cfg, newTrustPolicy(false), slog.New(slog.NewTextHandler(&log, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -833,7 +829,7 @@ func TestNewBuildOrchestrator_CustomThemeExplicitPath(t *testing.T) {
 	}
 	cfg.SetBaseDir(tmpDir)
 
-	orch, err := newBuildOrchestrator(cfg, logger)
+	orch, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("newBuildOrchestrator failed: %v", err)
 	}
@@ -878,7 +874,7 @@ func TestNewBuildOrchestrator_ThemesDirOverride(t *testing.T) {
 			}
 			cfg.SetBaseDir(tmpDir)
 
-			orch, err := newBuildOrchestrator(cfg, logger)
+			orch, err := newBuildOrchestrator(cfg, localTrust(), logger)
 			if err != nil {
 				t.Fatalf("newBuildOrchestrator failed: %v", err)
 			}
@@ -912,7 +908,7 @@ func TestNewBuildOrchestrator_CustomThemeErrors(t *testing.T) {
 
 	t.Run("explicit path that does not exist", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		_, err := newBuildOrchestrator(newCfg(tmpDir, "missing.yaml"), logger)
+		_, err := newBuildOrchestrator(newCfg(tmpDir, "missing.yaml"), localTrust(), logger)
 		if err == nil {
 			t.Fatal("expected error for missing explicit theme file")
 		}
@@ -930,7 +926,7 @@ func TestNewBuildOrchestrator_CustomThemeErrors(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(tmpDir, "broken.yaml"), []byte(invalid), 0o644); err != nil {
 			t.Fatalf("failed to write theme file: %v", err)
 		}
-		_, err := newBuildOrchestrator(newCfg(tmpDir, "broken.yaml"), logger)
+		_, err := newBuildOrchestrator(newCfg(tmpDir, "broken.yaml"), localTrust(), logger)
 		if err == nil {
 			t.Fatal("expected validation error for invalid theme file")
 		}
@@ -948,7 +944,7 @@ func TestNewBuildOrchestrator_CustomThemeErrors(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(themesDir, "technical.yaml"), []byte("{not: [valid"), 0o644); err != nil {
 			t.Fatalf("failed to write theme file: %v", err)
 		}
-		_, err := newBuildOrchestrator(newCfg(tmpDir, "technical"), logger)
+		_, err := newBuildOrchestrator(newCfg(tmpDir, "technical"), localTrust(), logger)
 		if err == nil {
 			t.Fatal("expected error for unparsable theme override")
 		}
@@ -972,7 +968,7 @@ func TestBuildOrchestrator_PluginManagerInitialized(t *testing.T) {
 		Chapters: []config.ChapterDef{},
 	}
 
-	orchestrator, err := newBuildOrchestrator(cfg, logger)
+	orchestrator, err := newBuildOrchestrator(cfg, localTrust(), logger)
 	if err != nil {
 		t.Fatalf("NewBuildOrchestrator failed: %v", err)
 	}
@@ -994,12 +990,12 @@ func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
 			Markdown: config.MarkdownConfig{AllowHTML: &on},
 		}
 	}
-	prevRemote, prevAllow := buildSourceIsRemote, allowRemoteHTML
-	defer func() { buildSourceIsRemote, allowRemoteHTML = prevRemote, prevAllow }()
+	prevAllow := allowRemoteHTML
+	defer func() { allowRemoteHTML = prevAllow }()
 
-	render := func(t *testing.T, cfg *config.BookConfig) string {
+	render := func(t *testing.T, cfg *config.BookConfig, trust trustPolicy) string {
 		t.Helper()
-		orch, err := newBuildOrchestrator(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		orch, err := newBuildOrchestrator(cfg, trust, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err != nil {
 			t.Fatalf("newBuildOrchestrator failed: %v", err)
 		}
@@ -1024,9 +1020,9 @@ func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			buildSourceIsRemote, allowRemoteHTML = tc.remote, tc.allow
+			allowRemoteHTML = tc.allow
 			cfg := newCfg()
-			if got := strings.Contains(render(t, cfg), "<script>"); got != tc.wantScript {
+			if got := strings.Contains(render(t, cfg, newTrustPolicy(tc.remote)), "<script>"); got != tc.wantScript {
 				t.Errorf("rendered <script> = %v, want %v", got, tc.wantScript)
 			}
 			if cfg.AllowRawHTML() != tc.wantScript {
@@ -1040,9 +1036,6 @@ func TestNewBuildOrchestrator_RemoteRawHTMLGated(t *testing.T) {
 // book.yaml naming a host file (style.custom_css: /etc/passwd) fails the
 // build instead of publishing that file, while a local build keeps it.
 func TestNewBuildOrchestratorRefusesRemoteAbsolutePaths(t *testing.T) {
-	prevRemote := buildSourceIsRemote
-	defer func() { buildSourceIsRemote = prevRemote }()
-
 	hostFile := filepath.Join(t.TempDir(), "host.css")
 	if err := os.WriteFile(hostFile, []byte("body{}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1052,12 +1045,10 @@ func TestNewBuildOrchestratorRefusesRemoteAbsolutePaths(t *testing.T) {
 	cfg.Style.CustomCSS = hostFile
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	buildSourceIsRemote = true
-	if _, err := newBuildOrchestrator(cfg, logger); err == nil || !strings.Contains(err.Error(), "style.custom_css") {
+	if _, err := newBuildOrchestrator(cfg, newTrustPolicy(true), logger); err == nil || !strings.Contains(err.Error(), "style.custom_css") {
 		t.Fatalf("remote: newBuildOrchestrator() error = %v, want a custom_css refusal", err)
 	}
-	buildSourceIsRemote = false
-	if _, err := newBuildOrchestrator(cfg, logger); err != nil {
+	if _, err := newBuildOrchestrator(cfg, newTrustPolicy(false), logger); err != nil {
 		t.Fatalf("local: newBuildOrchestrator() error = %v", err)
 	}
 }

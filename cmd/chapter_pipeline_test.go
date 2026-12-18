@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/plugin"
 	"github.com/yeasy/mdpress/internal/renderer"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/internal/toc"
@@ -1583,5 +1586,67 @@ func TestChapterPipelineCrossReferenceScopedToChapter(t *testing.T) {
 		if issue.Rule == "unresolved-cross-reference" {
 			t.Errorf("unexpected unresolved reference: %+v", issue)
 		}
+	}
+}
+
+// afterParseMarker is an after_parse plugin that stamps each chapter with its
+// file and index, and records how many chapters it was handed at once.
+type afterParseMarker struct {
+	mu            sync.Mutex
+	inside, calls int
+	overlapped    bool
+}
+
+func (m *afterParseMarker) Name() string                  { return "marker" }
+func (m *afterParseMarker) Version() string               { return "1.0.0" }
+func (m *afterParseMarker) Description() string           { return "" }
+func (m *afterParseMarker) Init(*config.BookConfig) error { return nil }
+func (m *afterParseMarker) Hooks() []plugin.Phase         { return []plugin.Phase{plugin.PhaseAfterParse} }
+func (m *afterParseMarker) Cleanup() error                { return nil }
+func (m *afterParseMarker) Execute(ctx *plugin.HookContext) (*plugin.HookResult, error) {
+	m.mu.Lock()
+	m.inside++
+	m.calls++
+	m.overlapped = m.overlapped || m.inside > 1
+	m.mu.Unlock()
+	time.Sleep(time.Millisecond)
+	m.mu.Lock()
+	m.inside--
+	m.mu.Unlock()
+	return &plugin.HookResult{Content: ctx.Content + fmt.Sprintf("<p>after:%s:%d</p>", ctx.ChapterFile, ctx.ChapterIndex)}, nil
+}
+
+// TestAfterParseRunsInParseWorkers pins that the after_parse hook, now run by
+// the parallel parse workers, still gives every chapter its own result in
+// chapter order, calls each plugin once per chapter, and never hands one
+// plugin two chapters at once.
+func TestAfterParseRunsInParseWorkers(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.BookConfig{Book: config.BookMeta{Title: "Hooks"}}
+	for i := range 12 {
+		file := fmt.Sprintf("ch%02d.md", i)
+		writeTestFile(t, filepath.Join(dir, file), fmt.Sprintf("# Chapter %d\n\nText %d.\n", i, i))
+		cfg.Chapters = append(cfg.Chapters, config.ChapterDef{Title: fmt.Sprintf("Chapter %d", i), File: file})
+	}
+	cfg.SetBaseDir(dir)
+	marker := &afterParseMarker{}
+	mgr := plugin.NewManager()
+	mgr.Register(marker)
+
+	pipeline := newChapterPipeline(cfg, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), mgr)
+	result, err := pipeline.ProcessWithOptions(context.Background(), chapterPipelineOptions{MaxConcurrency: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Chapters) != 12 || marker.calls != 12 {
+		t.Fatalf("chapters %d, plugin calls %d; want 12 of each", len(result.Chapters), marker.calls)
+	}
+	for i, ch := range result.Chapters {
+		if want := fmt.Sprintf("<p>after:ch%02d.md:%d</p>", i, i); !strings.Contains(ch.Content, want) || strings.Count(ch.Content, "after:") != 1 {
+			t.Errorf("chapter %d content = %q, want its own %q", i, ch.Content, want)
+		}
+	}
+	if marker.overlapped {
+		t.Error("the plugin was handed two chapters at once")
 	}
 }

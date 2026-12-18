@@ -67,7 +67,9 @@ type buildContext struct {
 	// sibling format's files alone).
 	SharesOutputDir bool
 	ReadingPreview  bool
-	Logger          *slog.Logger
+	// Trust is what the book may run or render; see trustPolicy.
+	Trust  trustPolicy
+	Logger *slog.Logger
 	// PDFBrowser, when set, is a running Chrome shared by every PDF of the
 	// build (see startSharedPDFBrowser). Nil starts one per PDF.
 	PDFBrowser *pdf.Browser
@@ -184,7 +186,7 @@ func (b *pdfBuilder) Build(ctx context.Context, bc *buildContext, baseName strin
 	}
 	// A remote book is not the user's: its HTML must not reach loopback,
 	// intranet or cloud-metadata URLs from the print tab.
-	if buildSourceIsRemote {
+	if !bc.Trust.Local {
 		marginOpts = append(marginOpts, pdf.WithNetworkIsolation())
 	}
 	if headerTmpl != "" {
@@ -992,7 +994,7 @@ func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.C
 			file = bc.ChapterFiles[i]
 			chapterDir = filepath.Dir(bc.Config.ResolvePath(file))
 		}
-		md = typstPlantUML(ctx, bc.Config, md, bc.Logger)
+		md = typstPlantUML(ctx, bc.Config, bc.Trust, md, bc.Logger)
 		md = typstMermaid(ctx, diagrams, md, mermaidScope(i, file), bc.Logger)
 		md = rewriteTypstImagePaths(md, chapterDir, root, bc.Logger)
 		chapters = append(chapters, typst.Chapter{File: file, Title: ch.Title, Markdown: md})
