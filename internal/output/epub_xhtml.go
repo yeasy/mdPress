@@ -25,7 +25,7 @@ import (
 var epubScriptWarningOnce sync.Once
 
 // epubElements are the HTML elements an EPUB content document may contain.
-// Anything else an author writes as raw HTML (a misspelt tag, a custom
+// Anything else an author writes as raw HTML (a misspelled tag, a custom
 // element, a word in angle brackets) fails epubcheck, so it is unwrapped and
 // only its content kept. Obsolete presentational elements are rewritten
 // before this check (see rewriteObsoleteHTML) and <script> is dropped.

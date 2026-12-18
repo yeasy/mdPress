@@ -917,7 +917,7 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 // epubChapterFilename names the archive document of the index-th chapter
 // (0-based) by its position: ch001.xhtml, ch002.xhtml, …. Naming documents
 // after their heading slugs gave a long CJK title a file name of several
-// hundred bytes, which readers that unpack the book (Calibre) cannot create,
+// hundred bytes, which e-book managers that unpack the book cannot create,
 // and renaming a chapter lost readers' positions and highlights.
 func epubChapterFilename(index int) string {
 	return fmt.Sprintf("ch%03d.xhtml", index+1)
