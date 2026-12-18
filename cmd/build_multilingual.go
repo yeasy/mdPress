@@ -22,7 +22,9 @@ import (
 
 type languageBuildSummary struct {
 	Name     string
-	Dir      string
+	Dir      string // Source directory, as LANGS.md names it.
+	Path     string // Where it is published below the output root.
+	Default  bool   // The language the output root opens.
 	Title    string
 	Language string // BCP 47 tag, such as "zh-CN".
 	SiteURL  string // Public address of this language's site, if configured.
@@ -37,7 +39,7 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 
 	logger.Info("detected multi-language project", slog.Int("languages", len(langs)))
 	for _, lang := range langs {
-		logger.Info("  Language", slog.String("name", lang.Name), slog.String("dir", lang.Dir))
+		logger.Info("  Language", slog.String("name", lang.Name), slog.String("dir", lang.Dir), slog.String("path", lang.PublishedAt()))
 	}
 
 	// One output root for the whole project: --output when given (in any of
@@ -53,7 +55,7 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 		return err
 	}
 	landing := multilingualLandingPath(outputRoot)
-	hasLanding := !i18n.HasRoot(langs)
+	hasLanding := !i18n.PublishesRoot(langs)
 	if buildPlanOnly || !quiet {
 		for _, variant := range variants {
 			printOutputPaths("Planned", variant.summary.Outputs)
@@ -76,8 +78,9 @@ func executeMultilingualBuild(ctx context.Context, rootDir string, langs []i18n.
 
 // buildMultilingualTree runs the same plan and render steps for local
 // previews without printing a new list of destinations on every live reload.
-// renderRoot builds the language beside LANGS.md, if there is one.
-func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig) error) error {
+// renderRoot builds the language beside LANGS.md, if there is one, into the
+// site directory it is published at.
+func buildMultilingualTree(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(cfg *config.BookConfig, siteDir string) error) error {
 	variants, err := planLanguageBuilds(ctx, rootDir, langs, formats, outputRoot, nil)
 	if err != nil {
 		return err
@@ -103,12 +106,14 @@ type languageBuild struct {
 }
 
 func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDef, formats []string, outputRoot string, overlay *config.Overlay) ([]languageBuild, error) {
-	if i18n.HasRoot(langs) {
+	if i18n.PublishesRoot(langs) {
 		// Its site can replace the whole output directory, so it comes first.
 		// The menus list the languages in the same order.
-		root := slices.IndexFunc(langs, func(l i18n.LangDef) bool { return l.Dir == i18n.RootDir })
+		root := slices.IndexFunc(langs, func(l i18n.LangDef) bool { return l.PublishedAt() == i18n.RootDir })
 		langs = slices.Concat(langs[root:root+1], langs[:root], langs[root+1:])
-	} else if err := checkExistingHome(multilingualLandingPath(outputRoot), landingGenerator, oldLandingIntro); err != nil {
+	} else if err := checkExistingHome(multilingualLandingPath(outputRoot), landingGenerator, oldLandingIntro, siteGenerator); err != nil {
+		// A site mdPress built there is replaced too: LANGS.md may have
+		// moved the language published at the root into a folder.
 		return nil, err
 	}
 	// The project may name the author once, beside LANGS.md. That beats a
@@ -133,7 +138,7 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		// "en-US" — so a zh/ directory with a book.yaml published Chinese
 		// pages as <html lang="en-US"> with an English search UI.
 		if !langCfg.IsSet("book.language") {
-			if guessed := guessLanguageCode(lang.Dir); guessed != "" {
+			if guessed := cmp.Or(guessLanguageCode(lang.PublishedAt()), guessLanguageCode(lang.Dir)); guessed != "" {
 				langCfg.Book.Language = guessed
 			}
 		}
@@ -146,13 +151,16 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 			return nil, err
 		}
 
-		// Every language lands in <root>/<langDir>/ under one output root, so
+		// Every language lands in <root>/<path>/ under one output root, so
 		// the whole build is a single deployable tree whatever form --output
 		// took. It used to produce three different shapes — sibling
 		// "dist-en_site" directories, or "<lang>/<Book Title>_site/" named
 		// after the book (spaces and CJK in a URL path) — none of which
 		// matched the documented layout or could be deployed as-is.
-		langSiteDir := filepath.Join(outputRoot, lang.Dir)
+		// The path is the language's directory unless LANGS.md publishes it
+		// elsewhere, so a book that grew a translation beside its original
+		// can still give every language a folder of its own.
+		langSiteDir := filepath.Join(outputRoot, filepath.FromSlash(lang.PublishedAt()))
 		langOutputOverride := filepath.Join(langSiteDir, deriveOutputFilename(langCfg))
 		baseOutput, err := resolveBuildBaseOutput(langCfg, langOutputOverride)
 		if err != nil {
@@ -165,7 +173,7 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 		variants = append(variants, languageBuild{
 			config: langCfg, baseOutput: baseOutput, siteDir: langSiteDir,
 			summary: languageBuildSummary{
-				Name: lang.Name, Dir: lang.Dir, Title: langCfg.Book.Title,
+				Name: lang.Name, Dir: lang.Dir, Path: lang.PublishedAt(), Default: lang.Default, Title: langCfg.Book.Title,
 				Language: langCfg.Book.Language, SiteURL: langCfg.Output.SiteURL, Outputs: paths,
 			},
 		})
@@ -173,7 +181,7 @@ func planLanguageBuilds(ctx context.Context, rootDir string, langs []i18n.LangDe
 	return variants, nil
 }
 
-func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig) error) error {
+func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats []string, outputRoot string, logger *slog.Logger, renderRoot func(*config.BookConfig, string) error) error {
 	// Every language prints its own PDF; print them all in one Chrome.
 	var shared buildResources
 	if containsBuildFormat(formats, "pdf") {
@@ -185,7 +193,7 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats
 		logger.Info("building language variant", slog.String("name", variant.summary.Name), slog.String("dir", variant.config.BaseDir()))
 		var err error
 		if variant.summary.Dir == i18n.RootDir && renderRoot != nil {
-			err = renderRoot(variant.config)
+			err = renderRoot(variant.config, variant.siteDir)
 		} else {
 			err = executeBuildWithResources(ctx, variant.config, formats, variant.baseOutput, variant.siteDir, logger, shared)
 		}
@@ -194,8 +202,8 @@ func renderLanguageBuilds(ctx context.Context, variants []languageBuild, formats
 		}
 		summaries = append(summaries, variant.summary)
 	}
-	// A language beside LANGS.md has its own home page at the root.
-	if summaries[0].Dir != i18n.RootDir {
+	// A language published at the root has its own home page there.
+	if summaries[0].Path != i18n.RootDir {
 		if err := writeMultilingualLandingPage(outputRoot, summaries); err != nil {
 			return fmt.Errorf("failed to write multilingual landing page: %w", err)
 		}
@@ -265,6 +273,13 @@ func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) 
 	}
 	// Inspect the published tree, not LANGS.md: languages may have been
 	// added or removed since the last preview. Stop at each site's root.
+	// LANGS.md still says which sources a published folder comes from.
+	sources := map[string]string{}
+	if langs, err := i18n.ParseLangsFile(cfg.LangsFile); err == nil {
+		for _, lang := range langs {
+			sources[lang.PublishedAt()] = lang.Dir
+		}
+	}
 	found := false
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || path == dir || !entry.IsDir() {
@@ -278,9 +293,10 @@ func dedicatedMultilingualSite(dir string, cfg *config.BookConfig, home string) 
 		if err != nil {
 			return err
 		}
+		source := filepath.FromSlash(cmp.Or(sources[filepath.ToSlash(lang)], filepath.ToSlash(lang)))
 		entries, err := os.ReadDir(path)
 		if err != nil || !dedicatedSite(path, sitePagePrefix(index, 64<<10)) ||
-			hasBookExports(path, filepath.Join(cfg.BaseDir(), lang), entries) {
+			hasBookExports(path, filepath.Join(cfg.BaseDir(), source), entries) {
 			return fs.ErrInvalid
 		}
 		found = true
@@ -306,12 +322,17 @@ func writeMultilingualLandingPage(outputRoot string, summaries []languageBuildSu
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<meta name=\"color-scheme\" content=\"light dark\">\n")
 	b.WriteString(landingGenerator + "\n")
 	fmt.Fprintf(&b, "<title>%s</title>\n", utils.EscapeHTML(title))
-	b.WriteString(languageAlternates(homeAlternates(summaries), multilingualRootURL(summaries)))
+	b.WriteString(languageAlternates(homeAlternates(summaries), defaultLanguageURL(summaries)))
 	script, err := languageRedirectScript(landingDir, summaries)
 	if err != nil {
 		return err
 	}
 	b.WriteString(script)
+	refresh, err := defaultLanguageRefresh(landingDir, summaries)
+	if err != nil {
+		return err
+	}
+	b.WriteString(refresh)
 	b.WriteString(landingStyle + "</head>\n<body>\n<main>\n")
 	for _, summary := range summaries {
 		fmt.Fprintf(&b, "<section lang=\"%s\">\n<h2>%s</h2>\n", utils.EscapeHTML(summary.Language), utils.EscapeHTML(summary.Name))

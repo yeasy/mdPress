@@ -63,7 +63,7 @@ func describeLanguages(outputRoot string, summaries []languageBuildSummary, vari
 			return err
 		}
 	}
-	if summaries[0].Dir == i18n.RootDir {
+	if summaries[0].Path == i18n.RootDir {
 		return nil
 	}
 	list, err := languages(outputRoot)

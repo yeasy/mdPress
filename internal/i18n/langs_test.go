@@ -156,3 +156,65 @@ func TestHasLangsFile(t *testing.T) {
 		t.Error("should return true when LANGS.md exists")
 	}
 }
+
+func writeLangs(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "LANGS.md")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestParseLangsFilePublishPathAndDefault(t *testing.T) {
+	path := writeLangs(t, "* [中文](.) → zh/ (default)\n* [English](en/) -> english\n* [日本語](ja/)\n")
+	langs, err := ParseLangsFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []LangDef{
+		{Name: "中文", Dir: ".", Path: "zh", Default: true},
+		{Name: "English", Dir: "en", Path: "english"},
+		{Name: "日本語", Dir: "ja", Path: "ja"},
+	}
+	for i, lang := range langs {
+		if lang != want[i] {
+			t.Errorf("language %d = %+v, want %+v", i, lang, want[i])
+		}
+	}
+	if HasRoot(langs) != true || PublishesRoot(langs) {
+		t.Errorf("HasRoot = %v, PublishesRoot = %v; want the source at the root and no language published there", HasRoot(langs), PublishesRoot(langs))
+	}
+}
+
+func TestParseLangsFileDefaultBeforeArrowAndRootPath(t *testing.T) {
+	langs, err := ParseLangsFile(writeLangs(t, "- [中文](cn/) →  ./\n- [English](en/) (Default)\n"))
+	if err == nil {
+		t.Fatalf("a default beside a language published at the root should fail, got %+v", langs)
+	}
+	langs, err = ParseLangsFile(writeLangs(t, "- [中文](cn/) → /\n- [English](en/)\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if langs[0].Path != RootDir || !PublishesRoot(langs) {
+		t.Errorf("→ / should publish at the root, got %+v", langs[0])
+	}
+}
+
+func TestParseLangsFilePublishingErrors(t *testing.T) {
+	for name, content := range map[string]string{
+		"shared path":      "* [中文](.) → en/\n* [English](en/)\n",
+		"two defaults":     "* [中文](zh/) (default)\n* [English](en/) (default)\n",
+		"root and default": "* [中文](.)\n* [English](en/) (default)\n",
+		"escapes output":   "* [中文](.) → ../zh/\n* [English](en/)\n",
+		"absolute":         "* [中文](.) → /zh/\n* [English](en/)\n",
+		"query":            "* [中文](.) → zh?x\n* [English](en/)\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if langs, err := ParseLangsFile(writeLangs(t, content)); err == nil {
+				t.Errorf("want an error, got %+v", langs)
+			}
+		})
+	}
+}

@@ -12,6 +12,13 @@
 //
 //   - [Chinese](.)
 //   - [English](en/)
+//
+// An arrow after the link publishes a language somewhere other than its
+// source directory, and "(default)" names the language the site root opens
+// when no language is published there:
+//
+//   - [Chinese](.) → zh/ (default)
+//   - [English](en/)
 package i18n
 
 import (
@@ -29,16 +36,45 @@ import (
 // LangDef describes one language variant.
 type LangDef struct {
 	Name string // Display name, for example "English".
-	Dir  string // Subdirectory path, for example "en" or "zh", or RootDir.
+	Dir  string // Source subdirectory, for example "en" or "zh", or RootDir.
+	// Path is where the language is published below the project's output,
+	// RootDir for the output root. It is Dir unless LANGS.md says otherwise.
+	Path string
+	// Default marks the language the output root opens when no language is
+	// published there.
+	Default bool
 }
 
-// RootDir is the Dir of a language whose book lives beside LANGS.md.
+// RootDir is the Dir of a language whose book lives beside LANGS.md, and the
+// Path of a language published at the output root.
 const RootDir = "."
 
 // HasRoot reports whether one of the languages lives beside LANGS.md.
 func HasRoot(langs []LangDef) bool {
 	return slices.ContainsFunc(langs, func(l LangDef) bool { return l.Dir == RootDir })
 }
+
+// PublishedAt is where the language is published: Path, or Dir when no path
+// was given.
+func (l LangDef) PublishedAt() string {
+	if l.Path == "" {
+		return l.Dir
+	}
+	return l.Path
+}
+
+// PublishesRoot reports whether one of the languages is published at the
+// output root, where the others would otherwise get a page to pick one.
+func PublishesRoot(langs []LangDef) bool {
+	return slices.ContainsFunc(langs, func(l LangDef) bool { return l.PublishedAt() == RootDir })
+}
+
+// publishPattern matches what may follow a language's link: an arrow to the
+// path it is published at, and a default marker, in either order.
+var (
+	publishPattern = regexp.MustCompile(`^\s*(?:→|->)\s*([^\s()]+)`)
+	defaultPattern = regexp.MustCompile(`(?i)\(\s*default\s*\)`)
+)
 
 // linkPattern matches Markdown links.
 // NOTE: intentionally duplicated in internal/config/summary.go.
@@ -74,13 +110,14 @@ func ParseLangsFile(path string) ([]LangDef, error) {
 			continue
 		}
 
-		matches := linkPattern.FindStringSubmatch(line)
-		if len(matches) < 3 {
+		loc := linkPattern.FindStringSubmatchIndex(line)
+		if loc == nil {
 			continue
 		}
 
-		name := strings.TrimSpace(matches[1])
-		dir := strings.TrimSpace(matches[2])
+		name := strings.TrimSpace(line[loc[2]:loc[3]])
+		dir := strings.TrimSpace(line[loc[4]:loc[5]])
+		rest := line[loc[1]:]
 		// Trim any trailing path separator (both forward and back slash for Windows).
 		dir = strings.TrimRight(dir, "/\\")
 
@@ -93,7 +130,13 @@ func ParseLangsFile(path string) ([]LangDef, error) {
 			if err != nil {
 				return nil, err
 			}
-			langs = append(langs, LangDef{Name: name, Dir: resolved})
+			lang := LangDef{Name: name, Dir: resolved, Path: resolved, Default: defaultPattern.MatchString(rest)}
+			if m := publishPattern.FindStringSubmatch(rest); m != nil {
+				if lang.Path, err = publishPath(m[1]); err != nil {
+					return nil, err
+				}
+			}
+			langs = append(langs, lang)
 		}
 	}
 
@@ -105,7 +148,52 @@ func ParseLangsFile(path string) ([]LangDef, error) {
 		return nil, errors.New("no language definitions found in LANGS.md")
 	}
 
+	if err := checkPublishing(langs); err != nil {
+		return nil, err
+	}
 	return langs, nil
+}
+
+// publishPath reads the path an arrow publishes a language at.
+func publishPath(target string) (string, error) {
+	target = strings.TrimRight(target, "/\\")
+	if target == "" {
+		return RootDir, nil
+	}
+	if filepath.IsAbs(target) || strings.HasPrefix(target, "/") || strings.Contains(target, "..") || strings.ContainsAny(target, "\\?#") {
+		return "", fmt.Errorf("LANGS.md: publish path %q must be a folder below the output, such as zh/", target)
+	}
+	return path.Clean(target), nil
+}
+
+// checkPublishing rejects layouts that would build two languages into one
+// place, or point the output root at a language while another is there.
+func checkPublishing(langs []LangDef) error {
+	paths := map[string]string{}
+	defaults := 0
+	for _, lang := range langs {
+		if other, taken := paths[lang.PublishedAt()]; taken {
+			return fmt.Errorf("LANGS.md: %s and %s are both published at %s", other, lang.Name, displayPath(lang.PublishedAt()))
+		}
+		paths[lang.PublishedAt()] = lang.Name
+		if lang.Default {
+			defaults++
+		}
+	}
+	if defaults > 1 {
+		return errors.New("LANGS.md: mark one language (default), not several")
+	}
+	if defaults == 1 && PublishesRoot(langs) {
+		return fmt.Errorf("LANGS.md: %s is published at the site root, so the root cannot open a (default) language; publish it in a folder, as in [%s](.) → zh/", paths[RootDir], paths[RootDir])
+	}
+	return nil
+}
+
+func displayPath(p string) string {
+	if p == RootDir {
+		return "the site root"
+	}
+	return p + "/"
 }
 
 // languageDir turns one LANGS.md link target into the language subdirectory

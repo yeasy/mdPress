@@ -218,7 +218,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			srv.Editor.SetPages(cfg.BaseDir(), built.editablePages)
 		}
 		publishedPages.Store(built.pages)
-		standalone.Start(ctx, built.standalone, outputDir)
+		standalone.Start(ctx, built.standalone, filepath.Join(outputDir, built.dir))
 	}
 
 	srv.BuildFunc = func() error {
@@ -393,11 +393,18 @@ func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir str
 			}
 			// The language beside LANGS.md is the book being previewed and
 			// edited; the others are there to switch to.
+			// LANGS.md may publish it in a folder of its own.
 			var root previewBuild
-			err := buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger, func(*config.BookConfig) error {
+			err := buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
+				// The folder it is published in may name its language.
+				if !cfg.IsSet("book.language") {
+					cfg.Book.Language = planned.Book.Language
+				}
 				var err error
-				root, err = buildSiteForServe(ctx, cfg, outputDir, logger, editor)
-				return err
+				if root, err = buildSiteForServe(ctx, cfg, siteDir, logger, editor); err != nil {
+					return err
+				}
+				return root.below(outputDir, siteDir)
 			})
 			return root, err
 		}
@@ -415,6 +422,23 @@ type previewBuild struct {
 	standalone    standaloneRender
 	pages         previewPages
 	editablePages map[string]string
+	// dir is the book's site below the preview root, "" when it is the root.
+	dir string
+}
+
+// below records that the book's site was built into siteDir, a folder of
+// outputDir, so its pages are addressed from the preview root.
+func (b *previewBuild) below(outputDir, siteDir string) error {
+	rel, err := filepath.Rel(outputDir, siteDir)
+	if err != nil || rel == "." {
+		return err
+	}
+	b.dir = rel
+	prefix := (&url.URL{Path: filepath.ToSlash(rel) + "/"}).EscapedPath()
+	for file, page := range b.pages {
+		b.pages[file] = prefix + page
+	}
+	return nil
 }
 
 // previewPages maps a normalized source path to its escaped preview URL path.

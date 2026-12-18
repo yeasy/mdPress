@@ -675,20 +675,23 @@ func hasBookExports(dir, source string, entries []os.DirEntry) bool {
 	return false
 }
 
-// languagesHaveExports looks for exports in the folders that a language beside
-// LANGS.md has below its own site.
+// languagesHaveExports looks for exports in the folders that a language
+// published at the root has below its own site.
 func languagesHaveExports(dir string, cfg *config.BookConfig) bool {
 	if cfg.LangsFile == "" {
 		return false
 	}
 	langs, _ := i18n.ParseLangsFile(cfg.LangsFile)
-	if !i18n.HasRoot(langs) {
+	if !i18n.PublishesRoot(langs) {
 		return false
 	}
 	return slices.ContainsFunc(langs, func(lang i18n.LangDef) bool {
-		below := filepath.FromSlash(lang.Dir)
-		entries, err := os.ReadDir(filepath.Join(dir, below))
-		return err == nil && hasBookExports(filepath.Join(dir, below), filepath.Join(cfg.BaseDir(), below), entries)
+		if lang.PublishedAt() == i18n.RootDir {
+			return false
+		}
+		site := filepath.Join(dir, filepath.FromSlash(lang.PublishedAt()))
+		entries, err := os.ReadDir(site)
+		return err == nil && hasBookExports(site, filepath.Join(cfg.BaseDir(), filepath.FromSlash(lang.Dir)), entries)
 	})
 }
 

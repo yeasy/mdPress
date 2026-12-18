@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- `LANGS.md` can publish a language somewhere other than its own directory, and name the language the site root opens. `- [中文](.) → zh/ (default)` publishes the book beside `LANGS.md` at `/zh/`, so every language has a folder of its own while the sources stay where they are, and the root opens the Chinese book unless the reader chose another language before. Search engines are told it is the book for readers of other languages.
+
 ### Changed
 
 - The code that puts in only the changed blocks of a rebuilt page now comes with the browser preview instead of with every book's reader. Published sites and single-file books are back to their 0.26.0 size and do no extra work as a page loads.

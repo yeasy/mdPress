@@ -187,7 +187,7 @@ func linkLanguageSite(summaries []languageBuildSummary, sites []*languageSite, c
 		// accept absolute addresses only.
 		if canonical != "" && len(alternates) > 1 {
 			fallback := ""
-			if root := multilingualRootURL(summaries); root != "" && canonical == siteHomeURL(summaries[current]) {
+			if root := defaultLanguageURL(summaries); root != "" && canonical == siteHomeURL(summaries[current]) {
 				fallback = root
 			}
 			tag := `<link rel="canonical" href="` + canonical + `">`
@@ -339,8 +339,8 @@ func multilingualRootURL(summaries []languageBuildSummary) string {
 	root := ""
 	for i, summary := range summaries {
 		below := "/"
-		if summary.Dir != i18n.RootDir {
-			below = "/" + filepath.ToSlash(summary.Dir) + "/"
+		if summary.Path != i18n.RootDir {
+			below = "/" + summary.Path + "/"
 		}
 		base, ok := strings.CutSuffix(siteHomeURL(summary), below)
 		if !ok || (i > 0 && base != root) {
@@ -351,16 +351,34 @@ func multilingualRootURL(summaries []languageBuildSummary) string {
 	return root + "/"
 }
 
+// defaultLanguageIndex is the language LANGS.md marks (default), or -1.
+func defaultLanguageIndex(summaries []languageBuildSummary) int {
+	return slices.IndexFunc(summaries, func(s languageBuildSummary) bool { return s.Default })
+}
+
+// defaultLanguageURL is the hreflang="x-default" address: the home page of
+// the (default) language, which the root only points to, or else the root.
+func defaultLanguageURL(summaries []languageBuildSummary) string {
+	if i := defaultLanguageIndex(summaries); i >= 0 && summaries[i].Outputs["site"] != "" {
+		if home := siteHomeURL(summaries[i]); home != "" {
+			return home
+		}
+	}
+	return multilingualRootURL(summaries)
+}
+
 // languageRedirectScript opens the book in the language chosen last time, or
-// the first of the browser's languages it has, or its first language. The
-// address ending in #languages keeps the list of every output in view.
+// else the (default) language when LANGS.md marks one, or else the first of
+// the browser's languages it has, or its first language. The address ending
+// in #languages keeps the list of every output in view.
 func languageRedirectScript(landingDir string, summaries []languageBuildSummary) (string, error) {
 	type edition struct {
 		Lang string `json:"lang"`
 		Href string `json:"href"`
 	}
 	var editions []edition
-	for _, summary := range summaries {
+	pinned := false
+	for i, summary := range summaries {
 		target := preferredLanguageFile(summary, siteOutputPreference)
 		if target == "" {
 			continue
@@ -369,7 +387,15 @@ func languageRedirectScript(landingDir string, summaries []languageBuildSummary)
 		if err != nil {
 			return "", err
 		}
-		editions = append(editions, edition{strings.ToLower(summary.Language), filepath.ToSlash(rel)})
+		e := edition{strings.ToLower(summary.Language), filepath.ToSlash(rel)}
+		if i == defaultLanguageIndex(summaries) {
+			// The fallback comes first, and the browser's languages are
+			// not asked: the root points to this language.
+			editions = slices.Insert(editions, 0, e)
+			pinned = true
+		} else {
+			editions = append(editions, e)
+		}
 	}
 	if len(editions) == 0 {
 		return "", nil
@@ -381,7 +407,7 @@ func languageRedirectScript(landingDir string, summaries []languageBuildSummary)
 	return `<script>(function () {
   if (location.hash === '#languages') return;
   var editions = ` + string(data) + `;
-  var wanted = Array.prototype.slice.call(navigator.languages || [navigator.language || '']);
+  var wanted = ` + pinnedJS(pinned) + `;
   try { wanted.unshift(localStorage.getItem('mdpress-language') || ''); } catch (e) {}
   function match(tag) {
     tag = tag.toLowerCase();
@@ -392,6 +418,32 @@ func languageRedirectScript(landingDir string, summaries []languageBuildSummary)
   location.replace((wanted.map(match).filter(Boolean)[0] || editions[0]).href);
 })();</script>
 `, nil
+}
+
+func pinnedJS(pinned bool) string {
+	if pinned {
+		return "[]"
+	}
+	return "Array.prototype.slice.call(navigator.languages || [navigator.language || ''])"
+}
+
+// defaultLanguageRefresh sends readers without scripts, and crawlers that
+// run none, to the (default) language.
+func defaultLanguageRefresh(landingDir string, summaries []languageBuildSummary) (string, error) {
+	i := defaultLanguageIndex(summaries)
+	if i < 0 {
+		return "", nil
+	}
+	target := preferredLanguageFile(summaries[i], siteOutputPreference)
+	if target == "" {
+		return "", nil
+	}
+	rel, err := filepath.Rel(landingDir, target)
+	if err != nil {
+		return "", err
+	}
+	href := utils.EscapeHTML(filepath.ToSlash(rel))
+	return `<noscript><meta http-equiv="refresh" content="0; url=` + href + `"></noscript>` + "\n", nil
 }
 
 const landingStyle = `<style>

@@ -2,7 +2,7 @@
 
 A multi-language project is a directory containing a `LANGS.md` file plus one subdirectory per language. **Each language directory is an ordinary, self-contained mdPress project.** mdPress builds each one in turn and writes a small landing page next to them.
 
-There is no `multiLanguage`, `languages`, `defaultLanguage`, or `languageSwitcher` configuration. `LANGS.md` is the entire mechanism.
+There is no `multiLanguage`, `languages`, `defaultLanguage`, or `languageSwitcher` configuration. `LANGS.md` is the entire mechanism: it also says where each language is published and which one the site root opens.
 
 ## Directory Layout
 
@@ -41,6 +41,8 @@ Parsing rules, exactly as implemented:
 - **The link target must be the language directory.** A trailing slash is optional. Absolute paths and `..` are rejected.
 - An entry may point at the directory (`[English](en/)`) or at a file inside it (`[English](en/README.md)`); a file resolves to its directory.
 - Bullet style does not matter; `-` and `*` both work.
+- An arrow after the link, `→ zh/` or `-> zh/`, publishes the language at that folder of the output instead of at its own directory. `→ /` publishes it at the root.
+- `(default)` after the link marks the language the site root opens. It needs every language in a folder of its own.
 
 ### Adding a language to an existing book
 
@@ -62,6 +64,26 @@ book/
 ```
 
 The English pages keep their addresses, and the Chinese ones are under `/zh/`. The site root is then the English home page, and it does not redirect by browser language. Set `book.language` for both languages.
+
+### A folder for every language
+
+The sources can stay where they are while every language is published in a folder of its own. Add an arrow to the language beside `LANGS.md`, and mark the language the site root opens:
+
+```markdown
+- [English](.) → en/ (default)
+- [中文](zh/)
+```
+
+```
+_book/
+├── index.html        <- opens the English book
+├── en/               <- the English book, from beside LANGS.md
+└── zh/
+```
+
+Every language now has the same kind of address, and adding a language or changing the default changes no other address. The arrow names a folder of the output, never of the sources, so it works for any language: `[中文](cn/) → zh/` publishes a `cn/` directory at `/zh/`. When `book.language` is not set, the folder named by the arrow also names the language.
+
+Moving a published language into a folder changes its addresses. A rebuild into the same output directory leaves the old pages where they were, so build into an empty directory, and have the web server send the old addresses to the new folder with a permanent (301) redirect.
 
 ## Per-Language Configuration
 
@@ -148,7 +170,7 @@ Readers see one language at a time. In a two-language book, every site page has 
 
 The switch opens the **same page** in the other language, at the section being read when both pages have the same headings. Pages correspond by file name: `en/guide/setup.md` and `zh/guide/setup.md` are one page in two languages, with nothing to configure. A page that is not translated leads to the opening page of its chapter (`guide/README.md`), or else to the other language's home page.
 
-When every language has a directory of its own, the site root opens the language chosen last time, or else the first of the browser's languages the book has, or else the first language in `LANGS.md`. A link to a page never redirects. To see the list of every output, PDF and ePub included, open the root with `#languages` at the end of its address.
+When every language has a directory of its own, the site root opens the language chosen last time, or else the first of the browser's languages the book has, or else the first language in `LANGS.md`. With a `(default)` language, the root opens that language unless the reader chose another one before: the browser's languages are not asked, and a reader or search engine without scripts is sent there too. Search engines are told that the `(default)` language is the one for readers of other languages (`hreflang="x-default"`). A link to a page never redirects. To see the list of every output, PDF and ePub included, open the root with `#languages` at the end of its address.
 
 ### Search engines
 
@@ -214,7 +236,7 @@ https://docs.example.com/en/
 https://docs.example.com/zh/
 ```
 
-The root is a real `index.html`, so a web server serves it without extra configuration. It opens the reader's language at once, or its single-file HTML when no site was built. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
+The root is a real `index.html`, so a web server serves it without extra configuration. A server that can redirect may send the root to the `(default)` language itself. It opens the reader's language at once, or its single-file HTML when no site was built. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
 
 ## Troubleshooting
 
