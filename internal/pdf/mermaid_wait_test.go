@@ -38,7 +38,10 @@ function advanceTo(deadline) {
 		name, setup, before, finish, want string
 	}{
 		{"missing", "", "advanceTo(999)", "advanceTo(1000)", "unavailable"},
-		{"loaded", "window.mermaid = {}", "advanceTo(1700)", "rendered = true; advanceTo(1800)", "ok"},
+		{"loaded", "window.mermaid = {render: function() {}}", "advanceTo(1700)", "rendered = true; advanceTo(1800)", "ok"},
+		// A heading "## Mermaid" gets id="mermaid", which the browser also
+		// exposes as window.mermaid; that element is not the library.
+		{"heading anchor", "window.mermaid = {id: 'mermaid', tagName: 'H2'}", "advanceTo(999)", "advanceTo(1000)", "unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vm := goja.New()
@@ -103,7 +106,7 @@ func TestGenerateWaitsForLoadedMermaidToRender(t *testing.T) {
 	html := `<html><head></head><body>
 <div class="mermaid">graph TD; A-->B</div>
 <script>
-window.mermaid = {};
+window.mermaid = {render: function() {}};
 setTimeout(function() {
   document.querySelector('.mermaid').innerHTML = '<svg width="10" height="10"></svg>' +
     '<a href="https://example.test/mermaid-rendered">rendered</a>';
