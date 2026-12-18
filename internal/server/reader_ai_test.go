@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,7 +19,22 @@ import (
 	"time"
 
 	"github.com/yeasy/mdpress/internal/readerai"
+	"github.com/zalando/go-keyring"
 )
+
+// TestMain keeps the tests away from the real system keychain: by default
+// none answers, as on a machine without one, and the credential files stay
+// plain JSON; a test that wants a keychain installs the in-memory one.
+func TestMain(m *testing.M) {
+	keyring.MockInitWithError(errors.New("no keychain in tests"))
+	os.Exit(m.Run())
+}
+
+func withMockKeychain(t *testing.T) {
+	t.Helper()
+	keyring.MockInit()
+	t.Cleanup(func() { keyring.MockInitWithError(errors.New("no keychain in tests")) })
+}
 
 type readerAITransport func(*http.Request) (*http.Response, error)
 
@@ -490,5 +506,68 @@ func TestReaderAIRequiresLoopbackListener(t *testing.T) {
 		if err != nil || res.StatusCode != entry.code || strings.Contains(string(body), "data-mdpress-reader-cloud") {
 			t.Fatalf("wildcard preview should hide cloud support from local peers: status %d, path %s", res.StatusCode, entry.path)
 		}
+	}
+}
+
+// With a keychain, the credential file holds only ciphertext sealed with a
+// key kept in the keychain; an older plain file is sealed on first use and
+// its credentials survive the move.
+func TestReaderAICredentialsAreSealedWithTheKeychain(t *testing.T) {
+	withMockKeychain(t)
+	key := "sk-" + strings.Repeat("k", 40)
+	a := mockReaderAI(t, func(*http.Request) (*http.Response, error) { return readerAIMockResponse("{}") })
+	profile := a.profile(readerAIID)
+	if err := profile.save(readerAIRecord{KeyProvider: "openai", APIKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(profile.path)
+	if err != nil || strings.Contains(string(data), key) || !strings.Contains(string(data), `"sealed"`) {
+		t.Fatalf("saved file should be sealed: %v %s", err, data)
+	}
+	stored, err := keyring.Get(readerAIKeyringService, readerAIKeyringUser)
+	if err != nil || strings.Contains(stored, key) {
+		t.Fatalf("the keychain should hold the sealing key, not the credentials: %v", err)
+	}
+
+	restarted := mockReaderAI(t, nil)
+	restarted.storage = a.storage
+	restarted.bookDir = a.bookDir
+	again := restarted.profile(readerAIID)
+	if err := again.load(); err != nil || again.record.APIKey != key {
+		t.Fatalf("sealed credentials did not load: %v", err)
+	}
+
+	// A file written in plain JSON by an earlier version.
+	legacy := restarted.profile(strings.Repeat("c", 64))
+	plain, _ := json.Marshal(readerAIRecord{KeyProvider: "openai", APIKey: key})
+	if err := os.WriteFile(legacy.path, plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.load(); err != nil || legacy.record.APIKey != key {
+		t.Fatalf("plain credentials did not load: %v", err)
+	}
+	if data, err := os.ReadFile(legacy.path); err != nil || strings.Contains(string(data), key) {
+		t.Fatalf("a plain credential file should be sealed once loaded: %v %s", err, data)
+	}
+
+	// A file sealed with a key the keychain no longer has reads as signed out.
+	keyring.MockInit()
+	lost := mockReaderAI(t, nil)
+	lost.storage, lost.bookDir = a.storage, a.bookDir
+	if p := lost.profile(readerAIID); p.load() != nil || p.record.APIKey != "" {
+		t.Fatal("credentials sealed with a lost key should read as signed out")
+	}
+}
+
+// Without a keychain the credentials stay in the owner-only file, as before.
+func TestReaderAICredentialsFallBackToAPlainFile(t *testing.T) {
+	key := "sk-" + strings.Repeat("p", 40)
+	a := mockReaderAI(t, nil)
+	profile := a.profile(readerAIID)
+	if err := profile.save(readerAIRecord{KeyProvider: "openai", APIKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(profile.path); err != nil || !strings.Contains(string(data), key) {
+		t.Fatalf("without a keychain the file should hold the credentials: %v", err)
 	}
 }
