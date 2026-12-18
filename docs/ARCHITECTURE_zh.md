@@ -69,139 +69,105 @@ mdpress (root)
 
 ```mermaid
 graph TD
-    main[main.go] --> cmd[cmd/]
+    main[main.go] --> cmd[cmd]
 
-    cmd --> |build/serve| config[internal/config]
-    cmd --> |build/serve| markdown[internal/markdown]
-    cmd --> |build/serve| theme[internal/theme]
-    cmd --> |build/serve| cover[internal/cover]
-    cmd --> |build/serve| toc_mod[internal/toc]
-    cmd --> |build/serve| crossref[internal/crossref]
-    cmd --> |build/serve| glossary[internal/glossary]
-    cmd --> |build/serve| i18n[internal/i18n]
-    cmd --> |build/serve| variables[internal/variables]
-    cmd --> |build/serve| renderer_mod[internal/renderer]
-    cmd --> |build| pdf_mod[internal/pdf]
-    cmd --> |build/serve| output[internal/output]
-    cmd --> |build/serve| linkrewrite[internal/linkrewrite]
-    cmd --> |build| typst[internal/typst]
-    cmd --> |build/serve| plugin_mod[internal/plugin]
-    cmd --> |build/serve| source[internal/source]
+    cmd --> build[internal/build]
+    cmd --> server[internal/server]
+    cmd --> config[internal/config]
 
-    renderer_mod --> config
-    renderer_mod --> theme
+    build --> source[internal/source]
+    build --> config
+    build --> markdown[internal/markdown]
+    build --> features[cover / toc / crossref / glossary / variables / i18n / theme / linkrewrite]
+    build --> diagrams[internal/mermaid / internal/plantuml]
+    build --> plugin[internal/plugin]
+    build --> renderer[internal/renderer]
+    build --> output[internal/output]
+    build --> pdf[internal/pdf]
+    build --> typst[internal/typst]
+    build --> utils[pkg/utils]
 
-    variables --> config
-    cover --> config
+    server --> config
+    server --> markdown
 
-    config --> |ParseSummary| config
-
-    cmd --> utils[pkg/utils]
-    output --> utils
-
-    subgraph 外部依赖
-        cobra[spf13/cobra]
-        goldmark[yuin/goldmark]
-        chromedp[chromedp/chromedp]
-        yaml[gopkg.in/yaml.v3]
-    end
-
-    cmd --> cobra
-    markdown --> goldmark
-    pdf_mod --> chromedp
-    config --> yaml
+    utils --> assets[internal/assets]
+    output --> assets
+    typst --> assets
 ```
 
-### 2.1 分层架构
+只有 `cmd` 导入 `internal/build` 与 `internal/server`，二者互不导入；`internal/assets` 不依赖 mdPress 的任何包。
 
-```mermaid
-graph TB
-    subgraph CLI层
-        cmd_build[cmd/build.go]
-        cmd_serve[cmd/serve.go]
-        cmd_init[cmd/init_cmd.go]
-        cmd_themes[cmd/themes.go]
-    end
+### 2.1 分层
 
-    subgraph 核心处理层
-        config_pkg[config - 配置管理]
-        markdown_pkg[markdown - 解析引擎]
-        renderer_pkg[renderer - HTML组装]
-    end
-
-    subgraph 功能模块层
-        cover_pkg[cover - 封面生成]
-        toc_pkg[toc - 目录生成]
-        crossref_pkg[crossref - 交叉引用]
-        glossary_pkg[glossary - 术语表]
-        i18n_pkg[i18n - 多语言]
-        variables_pkg[variables - 变量替换]
-        theme_pkg[theme - 主题系统]
-    end
-
-    subgraph 输出层
-        pdf_pkg[pdf - PDF生成]
-        html_out[output/html - HTML输出]
-        epub_out[output/epub - ePub输出]
-        site_out[output/site - 静态站点]
-    end
-
-    subgraph 基础设施层
-        utils_pkg[pkg/utils - 文件/图片工具]
-    end
-
-    CLI层 --> 核心处理层
-    CLI层 --> 功能模块层
-    CLI层 --> 输出层
-    核心处理层 --> 功能模块层
-    输出层 --> 基础设施层
-```
+| 层 | 包 | 作用 |
+|----|----|------|
+| CLI | `cmd` | Cobra 命令：解析 flag、打印结果、连接预览服务器、桌面端 RPC |
+| 构建 | `internal/build` | 解析源、章节流水线、格式分发 |
+| 内容 | `internal/config`、`internal/markdown`、`internal/crossref`、`internal/glossary`、`internal/variables`、`internal/toc`、`internal/cover`、`internal/i18n`、`internal/linkrewrite`、`internal/mermaid`、`internal/plantuml`、`internal/plugin` | 加载图书，把 Markdown 转为章节 HTML |
+| 输出 | `internal/renderer`、`internal/output`、`internal/pdf`、`internal/typst` | HTML 组装、站点、EPUB、PDF |
+| 预览 | `internal/server` | HTTP、WebSocket 刷新、文件监听、编辑器接口 |
+| 基础设施 | `pkg/utils`、`internal/assets`、`internal/source`、`internal/theme` | 文件、图片、内容源、主题 |
 
 ## 3. 各模块职责和接口定义
 
 ### 3.1 cmd/ — CLI 命令层
 
+`cmd` 把 flag 解析为 `internal/build` 的选项类型并打印结果，同时保留与构建无关的命令：
+
 | 文件 | 职责 |
 |------|------|
-| `root.go` | Cobra 根命令，全局 flag（`--config`, `--verbose`） |
-| `project.go` | 把源、`--subdir`、`--branch`、`--config`、`--summary` 解析为已加载的配置（`build` 与 `serve` 共用） |
-| `build.go` | 构建命令：flag 处理并分发到构建执行 |
-| `build_run.go` | 核心构建执行：一次组装全书，再渲染所有请求的格式 |
-| `build_multilingual.go` | `LANGS.md` 多语言项目：逐语言构建、落地页 |
-| `language_switch.go` | 连接项目的各语言：同页切换、`hreflang`、根地址跳转 |
-| `build_orchestrator.go` | `buildOrchestrator` 并发章节处理 |
-| `chapter_source.go` | 读取、规范化、展开变量并解析单个章节（build、serve、validate 共用） |
-| `chapter_pipeline.go` | 并行章节解析与后处理流水线 |
-| `chapter_images.go` | 为自包含输出嵌入以文件引用的图片 |
-| `chapter_cache.go` | 章节级构建缓存 |
-| `chapter_title_checks.go` | 章节编号与标题一致性检查 |
-| `site_output.go` | 章节到站点页面与输出路径的映射 |
-| `markdown_options.go` | 把 `book.yaml` 设置映射为 Markdown 解析选项 |
-| `markdown_scan.go` | Markdown 检查使用的代码感知逐行扫描 |
-| `format_builders.go` | `formatBuilderRegistry` 输出格式分发 |
-| `serve.go` | 构建 HTML 站点并启动 HTTP 服务器 |
-| `init_cmd.go`、`init_chapters.go` | 扫描目录，生成 book.yaml 骨架 |
-| `quickstart.go` | 创建示例项目并立即构建预览 |
-| `validate.go` | 验证 book.yaml 配置正确性 |
-| `validate_orphans.go` | 找出没有被任何章节列表引用的 Markdown 文件 |
-| `validate_mermaid.go` | `validate` 的 Mermaid 渲染检查，使用与构建相同的渲染器（`internal/mermaid`） |
-| `themes.go` | 列出/展示内置主题 |
-| `themes_preview.go` | 生成主题可视化预览图 |
-| `doctor.go` | 验证环境配置（Chromium、字体等） |
-| `migrate.go` | 从 GitBook/HonKit 配置迁移 |
-| `cache.go` | `mdpress cache info` / `cache clear` |
-| `config_show.go`、`config_path.go` | `mdpress config show` 与配置文件定位 |
-| `upgrade.go` | 从 GitHub 自动升级到最新版本 |
-| `navigation.go` | 站点输出的导航辅助（上一页/下一页） |
-| `issues.go` | 项目问题收集与报告 |
-| `completion.go` | Shell 补全脚本生成 |
-| `version.go` | 打印版本和构建信息 |
+| `root.go` | 根命令、全局 flag（`--config`、`--verbose`、`--quiet`）、版本信息 |
+| `build.go` | `mdpress build`：flag → `build.Options`，再调用 `build.Build` |
+| `serve.go` | `mdpress serve`：打开项目，用 `build.BuildPreview` 构建预览，启动 `internal/server` 并设置其回调 |
+| `publish_check.go`、`publish_fix.go`、`chapter_retitle.go` | 预览服务器调用的发布检查、修复与改标题回调 |
+| `validate.go`、`validate_mermaid.go` | `mdpress validate` |
+| `doctor.go` | 环境检查（Chromium、字体、PlantUML、Typst） |
+| `init_cmd.go`、`init_chapters.go`、`quickstart*.go`、`migrate.go`、`import*.go` | 创建或转换项目 |
+| `themes.go`、`themes_preview.go`、`config_show.go`、`config_path.go`、`cache.go`、`kb.go`、`upgrade.go`、`completion.go`、`version.go` | 其他命令 |
+| `desktop_*.go`、`project_graph.go`、`project_glossary.go` | macOS 应用调用的隐藏子命令；其名称、flag 与 JSON 输出是与应用的约定 |
 
-**关键函数：**
-- `executeBuild()` — 分发到 `executeBuildForConfig()` 处理每种语言
-- `executeBuildForConfig()` — 运行完整的渲染和输出流水线
-- `buildOrchestrator.ProcessChapters()` — 并发章节解析
-- `executeServe()` — 构建站点 + 启动 HTTP server
+### 3.1a internal/build — 构建流水线
+
+从源到写出各格式之间的全部工作；`mdpress build` 与预览服务器的重建运行同一套代码。
+
+| 文件 | 职责 |
+|------|------|
+| `build.go` | `Options`、`Build`、格式名称与解析 |
+| `project.go` | `OpenProject`：解析路径或 Git URL、`--subdir`、`--config`、`--summary`，计算 `TrustPolicy` |
+| `build_run.go` | 一次组装全书，再渲染所有请求的格式 |
+| `build_multilingual.go`、`language_switch.go`、`language_info.go` | `LANGS.md` 多语言项目：逐语言构建、落地页、语言切换 |
+| `build_orchestrator.go` | 一次构建的主题、解析器、术语表与插件；运行章节流水线 |
+| `chapter_source.go` | 读取、规范化、展开变量并解析单个章节（`ChapterParser`，`validate` 也使用） |
+| `chapter_pipeline.go` | 并行章节解析与后处理 |
+| `chapter_images.go`、`chapter_mermaid.go`、`chapter_plantuml.go` | 章节工作协程中的图片与图表处理 |
+| `chapter_cache.go` | 解析后章节缓存 |
+| `chapter_links.go`、`markdown_links.go`、`wikilinks.go` | 章节链接改写、链接检查、wiki 链接 |
+| `chapter_title_checks.go`、`heading_numbers.go`、`navigation.go` | 标题检查、标题编号、站点导航 |
+| `format_builders.go` | `formatBuilder` 注册表：html、site、pdf、epub、typst |
+| `site_output.go` | 章节到站点页面与输出路径的映射；站点目录的暂存 |
+| `preview_site.go`、`preview_math.go` | 供 `serve` 使用的 `BuildPreview` |
+| `markdown_options.go`、`markdown_scan.go`、`issues.go` | 解析选项、代码感知扫描、问题报告 |
+
+**主要 API：**
+
+```go
+type Options struct { Source, Branch, SubDir, Summary string; Config ConfigFile;
+    Trust TrustFlags; Run RunSettings; Formats, Output, Overlay, File string }
+func Build(ctx context.Context, opts Options, logger *slog.Logger) error
+
+func OpenProject(req ProjectRequest, logger *slog.Logger) (*Project, error)
+func (p *Project) LoadConfig(ctx context.Context, req ProjectRequest, logger *slog.Logger) (*config.BookConfig, error)
+
+type Resources struct { PDFBrowser *pdf.Browser; ReaderEditRanges bool; Trust TrustPolicy; Run RunSettings }
+func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
+    outputDir string, logger *slog.Logger, editable bool) (PreviewBuild, error)
+```
+
+`TrustPolicy` 描述图书可以运行或渲染什么（其插件和其他程序、原始 HTML、克隆仓库之外的文件）。`OpenProject` 根据源（本地或远程）和 `TrustFlags`（`--allow-plugins`、`--allow-html`、`--no-plugins`）一次性算出它。`RunSettings` 携带 `--quiet`、`--verbose` 以及仅规划和阅读预览开关，因此该包不保留命令行全局变量。
+
+### 3.1b internal/assets — 本地文件解析
+
+`Resolve(root, chapterDir, src)` 是章节引用本地文件的唯一规则：`src` 相对于章节所在目录，拒绝根路径，结果无论按字面还是跟随符号链接都必须位于 `root` 之内；否则返回 `ErrRooted`、`ErrOutsideRoot` 或 `ErrNotFound`。章节流水线（`pkg/utils` 图片处理）、站点资源发布、EPUB 打包与 Typst 图片改写都使用它。章节流水线对每张无法解析的图片只警告一次并注明章节；各格式再次解析同一引用时不再重复警告。
 
 ### 3.2 internal/config — 配置管理
 
@@ -348,7 +314,7 @@ type Target struct {
 
 ### 3.15 pkg/utils — 工具函数
 
-**职责：** 文件 I/O、图片处理（下载/base64 嵌入/路径解析）、HTML 转义。
+**职责：** 文件 I/O、图片处理（下载、base64 嵌入、经 `internal/assets` 解析路径）、HTML 转义。
 
 ### 3.16 internal/typst — Typst PDF 生成
 
@@ -373,7 +339,7 @@ type Generator struct {
 
 ### 3.17 internal/plantuml — PlantUML 处理
 
-**职责：** 在 HTML 中检测 PlantUML 代码块并渲染成 SVG。由 `cmd/chapter_plantuml.go` 在章节工作协程中调用。
+**职责：** 在 HTML 中检测 PlantUML 代码块并渲染成 SVG。由 `internal/build/chapter_plantuml.go` 在章节工作协程中调用。
 
 默认私密渲染：图表由本地 PlantUML 绘制（PATH 中的 `plantuml`、`book.yaml` 里的 `plantuml.jar` 或 `PLANTUML_JAR`）。只有 `plantuml.server` 指定了服务端时才会发送图表源码，且该地址会经过私网与链路本地地址校验。没有可用渲染器时，代码块按普通代码块发布，`build`、`validate` 和 `doctor` 会给出一条带安装提示的警告。
 
@@ -396,7 +362,7 @@ type Generator struct {
 - 经 `utils.SanitizeSVG` 清理，为游离和重复的 id 加命名空间，根据 viewBox 设定尺寸
 - 在内存和缓存目录的 `mermaid/` 中缓存；只有遇到未缓存的图时才启动 Chrome
 
-`cmd/chapter_mermaid.go` 在章节工作协程中与 PlantUML 一起调用它；无法绘制的图保留为 `<div class="mermaid">`，由客户端从 CDN 加载绘制。
+`internal/build/chapter_mermaid.go` 在章节工作协程中与 PlantUML 一起调用它；无法绘制的图保留为 `<div class="mermaid">`，由客户端从 CDN 加载绘制。
 
 ### 3.18 internal/server — 开发服务器
 
@@ -433,6 +399,8 @@ type wsClient struct {
 
 重新加载通过 WebSocket 消息触发；浏览器端脚本监听 `{"type":"reload"}` 并执行全页面导航。
 
+服务器本身不构建图书，回调由 `cmd/serve.go` 设置：`BuildFunc` 运行 `build.BuildPreview`，`ReadOutline` 与 `AddOutlineChapter` 调用 `internal/config`，`PublishCheck`、`ApplyPublishFix` 与 `Editor.Retitle` 调用 `cmd` 中与 `validate` 和桌面子命令共用的代码。
+
 ## 4. 数据流说明
 
 ### 4.1 Build 命令数据流
@@ -440,7 +408,7 @@ type wsClient struct {
 ```mermaid
 sequenceDiagram
     participant User
-    participant CLI as cmd/build
+    participant CLI as internal/build
     participant Config as config
     participant Parser as markdown
     participant Proc as 后处理模块
@@ -486,7 +454,8 @@ chapter.md (原始 Markdown)
   │
   ├─ parser.Parse()            → HTML + HeadingInfo[]
   │
-  ├─ utils.ProcessImages()     → 图片路径解析/base64嵌入
+  ├─ utils.ProcessImages()     → 图片路径解析（assets.Resolve）/base64嵌入；
+  │                               每张无法解析的图片警告一次
   │
   ├─ crossref.RegisterSection()→ 注册标题到引用表
   ├─ crossref.ProcessHTML()    → 替换 {{ref:id}} 为编号链接
@@ -506,17 +475,15 @@ chapter.md (原始 Markdown)
 
 ### 4.4 增量构建
 
-解析后章节缓存（`cmd/chapter_cache.go`）让未修改的章节跳过解析：
+解析后章节缓存（`internal/build/chapter_cache.go`）让未修改的章节跳过解析：
 
 - 每个条目保存一章的 HTML、标题和诊断信息，键由 Markdown 源码、解析选项和 mdpress 可执行文件指纹（`rendererFingerprint`）组成，渲染器一变就不会再用旧 HTML。
 - 条目存放在运行时缓存根目录下，14 天未使用即清理，总量上限 512 MB。
 - `mdpress cache` 查看或清理缓存；`--no-cache`（或 `MDPRESS_DISABLE_CACHE`）可绕过缓存。
 
-## 5. 已实现与计划中的架构扩展
+## 5. 扩展点
 
-> 5.1 至 5.4 描述的架构已**实现**。5.5 描述已可用的插件扩展点。
-
-### 5.1 Source 抽象层（已实现）
+### 5.1 Source 抽象层
 
 **目标：** 将"内容从哪里来"抽象为 Source 接口，使 mdPress 能从本地文件系统、GitHub 仓库等多种来源读取内容。
 
@@ -567,17 +534,17 @@ classDiagram
 
 **当前实现：**
 
-- `LocalSource`（已实现）
+- `LocalSource`
 - `GitHubSource`（已实现，支持 `GITHUB_TOKEN` 访问私有仓库）
 - `GitLabSource`（未来扩展）
 - `URLSource`（未来扩展）
 
 **与现有代码的集成：**
 - `source.Detect()` 根据输入 URL 或路径自动选择 Source 实现
-- `cmd/build.go` 和 `cmd/serve.go` 使用 Source 进行项目获取
+- `build.OpenProject` 使用 Source 获取项目，`build` 与 `serve` 共用
 - LocalSource 封装现有的文件系统操作，保持向后兼容
 
-### 5.2 Config 发现链（已实现）
+### 5.2 Config 发现链
 
 **目标：** 实现 `book.yaml → book.json → SUMMARY.md → 自动发现` 的优先级配置发现链。
 
@@ -612,11 +579,11 @@ func Discover(ctx context.Context, dir string) (*BookConfig, error)
 2. `SUMMARY.md` — 解析 GitBook 兼容的目录文件
 3. 自动发现 — 扫描目录下所有 .md 文件，按路径排序
 
-### 5.3 输出格式抽象（已实现）
+### 5.3 输出格式抽象
 
-所有输出格式通过 `formatBuilder` 接口（位于 `cmd/format_builders.go`）和 `formatBuilderRegistry` 进行注册和分发。构建流水线使用注册表替代 switch-case 逻辑。
+所有输出格式通过 `formatBuilder` 接口（位于 `internal/build/format_builders.go`）和 `formatBuilderRegistry` 进行注册和分发。构建流水线使用注册表替代 switch-case 逻辑。
 
-**接口定义：** 见 `cmd/format_builders.go`
+**接口定义：** 见 `internal/build/format_builders.go`
 
 ```go
 // formatBuilder 定义输出格式的统一接口
@@ -646,7 +613,7 @@ type formatBuilderRegistry struct {
 }
 ```
 
-### 5.4 Server 模块（已实现）
+### 5.4 Server 模块
 
 **目标：** 为 `serve` 命令设计完整的开发服务器架构，支持文件监听和浏览器自动刷新。
 
@@ -734,69 +701,17 @@ graph TD
 | `before_serve` | `serve` 开始接受请求前一次 | 空 | 忽略 |
 | `after_serve` | `serve` 停止时一次 | 空 | 忽略 |
 
-各格式并行构建，`cmd/build_run.go` 会串行化钩子调用。详见[插件生命周期指南](manual/zh/plugins/lifecycle-hooks.md)。
+各格式并行构建，`internal/build/build_run.go` 会串行化钩子调用。详见[插件生命周期指南](manual/zh/plugins/lifecycle-hooks.md)。
 
-## 6. 重构建议与改进
+## 6. 设计约定
 
-### 6.1 已完成的重构
+- `cmd` 只负责解析与打印；构建逻辑位于 `internal/build`，它不导入 `cmd` 或 `internal/server`。
+- 构建通过值接收设置（`Options`、`Resources`、`TrustPolicy`、`RunSettings`），而不是包级全局变量，因此一次构建只依赖调用方传入的内容。
+- 章节引用的本地文件只通过 `internal/assets` 解析；每个问题由章节流水线报告一次。
+- 耗时操作接收 `context.Context`。
+- 隐藏的 `desktop-*` 子命令是 macOS 应用的接口：保持其名称、flag 与 JSON 输出稳定。
 
-#### 6.1.1 新增接口定义文件
+待办：
 
-- **`internal/source/source.go`** — Source 接口 + LocalSource 实现
-- **`internal/plugin/plugin.go`** — Plugin 接口 + HookContext + Manager（预留）
-
-#### 6.1.2 接口设计原则
-
-1. **向后兼容**：新接口封装现有实现，不破坏现有 API
-2. **渐进式迁移**：cmd/build.go 可逐步切换到新接口，无需一次性重构
-3. **最小接口原则**：每个接口只定义必要的方法
-4. **Context 传递**：所有可能耗时的操作都接受 `context.Context`
-
-### 6.2 v0.2.0 中已完成的重构
-
-以下重构已从原计划中完成：
-
-#### 6.2.1 构建 Pipeline 拆分（已完成）
-
-`buildOrchestrator`（`cmd/build_orchestrator.go`）和 `chapterPipeline`（`cmd/chapter_pipeline.go`）现已封装共享的构建工作流。`build` 和 `serve` 两个命令都委托给这些类型：
-
-```go
-type buildOrchestrator struct {
-    Config        *config.BookConfig
-    Theme         *theme.Theme
-    Parser        *markdown.Parser
-    Gloss         *glossary.Glossary
-    Logger        *slog.Logger
-    PluginManager *plugin.Manager
-}
-
-func (o *buildOrchestrator) ProcessChapters(ctxOpts ...context.Context) (*chapterPipelineResult, error)
-func (o *buildOrchestrator) LoadCustomCSS() string
-```
-
-#### 6.2.2 消除代码重复（已完成）
-
-`chapterPipeline` 消除了 `build` 和 `serve` 之间约 135 行重复的章节处理代码。
-
-#### 6.2.3 硬编码值提取（已完成）
-
-| 原始位置 | 硬编码值 | 改进措施 |
-|---------|---------|---------|
-| PDF 超时 | 默认 2 分钟 | 移至 `OutputConfig.PDFTimeout`（默认 120s） |
-| Chrome 路径 | 候选路径列表 | 支持 `MDPRESS_CHROME_PATH` 环境变量 |
-| Mermaid CDN | CDN URL | 集中到 `pkg/utils/constants.go` 的 `MermaidCDNURL`；同一文件内置于 `internal/mermaid` 用于构建时渲染 |
-
-#### 6.2.4 错误处理（已完成）
-
-- `renderer.NewHTMLRenderer()` 和 `NewStandaloneHTMLRenderer()` 现返回 `(*Type, error)` 而非调用 `panic`
-- `pkg/utils/escape.go` 提供集中式的 `EscapeHTML()`、`EscapeXML()` 和 `EscapeAttr()` 函数
-
-#### 6.2.5 可测试性（已完成）
-
-- `serveOptions` 结构体替代全局变量用于 serve 配置
-- `internal/pdf/mock.go` 提供 `mockGenerator` 用于无需 Chromium 的测试
-- `server.go` 使用独立的 `http.ServeMux`
-
-### 6.3 剩余的重构机会
-
-- `source/github.go`：添加 `GitLabSource` 以支持更广泛的 Git 托管平台
+- `internal/server` 仍通过 `cmd/serve.go` 设置的回调访问构建与校验代码。
+- `internal/source`：增加 `GitLabSource` 以支持更多 Git 托管平台。

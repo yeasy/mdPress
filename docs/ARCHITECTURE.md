@@ -70,140 +70,120 @@ mdpress (root)
 
 ```mermaid
 graph TD
-    main[main.go] --> cmd[cmd/]
+    main[main.go] --> cmd[cmd]
 
-    cmd --> |build/serve| config[internal/config]
-    cmd --> |build/serve| markdown[internal/markdown]
-    cmd --> |build/serve| theme[internal/theme]
-    cmd --> |build/serve| cover[internal/cover]
-    cmd --> |build/serve| toc_mod[internal/toc]
-    cmd --> |build/serve| crossref[internal/crossref]
-    cmd --> |build/serve| glossary[internal/glossary]
-    cmd --> |build/serve| i18n[internal/i18n]
-    cmd --> |build/serve| variables[internal/variables]
-    cmd --> |build/serve| renderer_mod[internal/renderer]
-    cmd --> |build| pdf_mod[internal/pdf]
-    cmd --> |build/serve| output[internal/output]
-    cmd --> |build/serve| linkrewrite[internal/linkrewrite]
-    cmd --> |build| typst[internal/typst]
-    cmd --> |build/serve| plugin_mod[internal/plugin]
-    cmd --> |build/serve| source[internal/source]
+    cmd --> build[internal/build]
+    cmd --> server[internal/server]
+    cmd --> config[internal/config]
 
-    renderer_mod --> config
-    renderer_mod --> theme
+    build --> source[internal/source]
+    build --> config
+    build --> markdown[internal/markdown]
+    build --> features[cover / toc / crossref / glossary / variables / i18n / theme / linkrewrite]
+    build --> diagrams[internal/mermaid / internal/plantuml]
+    build --> plugin[internal/plugin]
+    build --> renderer[internal/renderer]
+    build --> output[internal/output]
+    build --> pdf[internal/pdf]
+    build --> typst[internal/typst]
+    build --> utils[pkg/utils]
 
-    variables --> config
-    cover --> config
+    server --> config
+    server --> markdown
 
-    config --> |ParseSummary| config
-
-    cmd --> utils[pkg/utils]
-    output --> utils
-
-    subgraph External_Dependencies
-        cobra[spf13/cobra]
-        goldmark[yuin/goldmark]
-        chromedp[chromedp/chromedp]
-        yaml[gopkg.in/yaml.v3]
-    end
-
-    cmd --> cobra
-    markdown --> goldmark
-    pdf_mod --> chromedp
-    config --> yaml
+    utils --> assets[internal/assets]
+    output --> assets
+    typst --> assets
 ```
 
-### 2.1 Layered Architecture
+`cmd` is the only package that imports `internal/build` and `internal/server`;
+neither imports the other, and `internal/assets` imports nothing from mdPress.
 
-```mermaid
-graph TB
-    subgraph CLI_Layer
-        cmd_build[cmd/build.go]
-        cmd_serve[cmd/serve.go]
-        cmd_init[cmd/init_cmd.go]
-        cmd_themes[cmd/themes.go]
-    end
+### 2.1 Layers
 
-    subgraph Core_Processing
-        config_pkg[config - config management]
-        markdown_pkg[markdown - parser engine]
-        renderer_pkg[renderer - HTML assembly]
-    end
-
-    subgraph Feature_Modules
-        cover_pkg[cover - cover generation]
-        toc_pkg[toc - table of contents]
-        crossref_pkg[crossref - cross references]
-        glossary_pkg[glossary - glossary]
-        i18n_pkg[i18n - multilingual support]
-        variables_pkg[variables - template variables]
-        theme_pkg[theme - theme system]
-    end
-
-    subgraph Output_Layer
-        pdf_pkg[pdf - PDF generation]
-        html_out[output/html - HTML output]
-        epub_out[output/epub - ePub output]
-        site_out[output/site - static site output]
-    end
-
-    subgraph Infrastructure
-        utils_pkg[pkg/utils - files and images]
-    end
-
-    CLI_Layer --> Core_Processing
-    CLI_Layer --> Feature_Modules
-    CLI_Layer --> Output_Layer
-    Core_Processing --> Feature_Modules
-    Output_Layer --> Infrastructure
-```
+| Layer | Packages | Role |
+| --- | --- | --- |
+| CLI | `cmd` | Cobra commands: flags, printing, wiring the preview server, desktop RPC |
+| Build | `internal/build` | Source resolution, chapter pipeline, format dispatch |
+| Content | `internal/config`, `internal/markdown`, `internal/crossref`, `internal/glossary`, `internal/variables`, `internal/toc`, `internal/cover`, `internal/i18n`, `internal/linkrewrite`, `internal/mermaid`, `internal/plantuml`, `internal/plugin` | Load the book and turn Markdown into chapter HTML |
+| Output | `internal/renderer`, `internal/output`, `internal/pdf`, `internal/typst` | HTML assembly, site, EPUB, PDF |
+| Preview | `internal/server` | HTTP, WebSocket reload, file watching, editor endpoints |
+| Infrastructure | `pkg/utils`, `internal/assets`, `internal/source`, `internal/theme` | Files, images, sources, themes |
 
 ## 3. Module Responsibilities And Interfaces
 
 ### 3.1 `cmd/` - CLI Command Layer
 
+`cmd` parses flags into the option types of `internal/build` and prints what
+comes back. It keeps the commands that are not a build:
+
 | File | Responsibility |
 | --- | --- |
-| `root.go` | Cobra root command and global flags such as `--config` and `--verbose` |
-| `project.go` | Resolve source, `--subdir`, `--branch`, `--config` and `--summary` into a loaded config (shared by `build` and `serve`) |
-| `build.go` | Build command: flag handling and dispatch to the build run |
-| `build_run.go` | Core build execution: assemble the book once, then render every requested format |
-| `build_multilingual.go` | `LANGS.md` projects: per-language builds and the landing page |
-| `language_switch.go` | Links the languages of a project: same-page switch, `hreflang`, redirect from the root |
-| `build_orchestrator.go` | `buildOrchestrator` for concurrent chapter processing |
-| `chapter_source.go` | Read, normalize, expand variables and parse one chapter (shared by build, serve and validate) |
-| `chapter_pipeline.go` | Parallel chapter parsing and post-processing pipeline |
-| `chapter_images.go` | Embed file-referenced images for self-contained outputs |
-| `chapter_cache.go` | Chapter-level build caching |
-| `chapter_title_checks.go` | Chapter numbering and title consistency checks |
-| `site_output.go` | Map chapters onto site pages and output paths |
-| `markdown_options.go` | Map `book.yaml` settings onto Markdown parser options |
-| `markdown_scan.go` | Code-aware line scanning for the Markdown checks |
-| `format_builders.go` | `formatBuilderRegistry` for output format dispatch |
-| `serve.go` | Build the preview site and start the HTTP server |
-| `init_cmd.go`, `init_chapters.go` | Scan a directory and generate a `book.yaml` skeleton |
-| `quickstart.go` | Create a sample project and make it previewable immediately |
-| `validate.go` | Validate `book.yaml` and related project structure |
-| `validate_orphans.go` | Find Markdown files that no chapter list references |
-| `validate_mermaid.go` | Mermaid render check for `validate`, using the build's renderer (`internal/mermaid`) |
-| `themes.go` | List and show built-in themes |
-| `themes_preview.go` | Generate visual theme preview images |
-| `doctor.go` | Verify environment setup (Chromium, fonts, etc.) |
-| `migrate.go` | Migrate from GitBook/HonKit configuration |
-| `cache.go` | `mdpress cache info` / `cache clear` |
-| `config_show.go`, `config_path.go` | `mdpress config show` and config-file resolution |
-| `upgrade.go` | Self-upgrade to the latest release from GitHub |
-| `navigation.go` | Navigation helpers for site output (prev/next) |
-| `issues.go` | Project issue collection and reporting |
-| `completion.go` | Shell completion script generation |
-| `version.go` | Print version and build information |
+| `root.go` | Root command, global flags (`--config`, `--verbose`, `--quiet`), version info |
+| `build.go` | `mdpress build`: flags → `build.Options`, then `build.Build` |
+| `serve.go` | `mdpress serve`: open the project, build the preview with `build.BuildPreview`, start `internal/server` and connect its callbacks |
+| `publish_check.go`, `publish_fix.go`, `chapter_retitle.go` | Callbacks the preview server calls for the publish check, its fixes and retitling |
+| `validate.go`, `validate_mermaid.go` | `mdpress validate` |
+| `doctor.go` | Environment check (Chromium, fonts, PlantUML, Typst) |
+| `init_cmd.go`, `init_chapters.go`, `quickstart*.go`, `migrate.go`, `import*.go` | Create or convert projects |
+| `themes.go`, `themes_preview.go`, `config_show.go`, `config_path.go`, `cache.go`, `kb.go`, `upgrade.go`, `completion.go`, `version.go` | Other commands |
+| `desktop_*.go`, `project_graph.go`, `project_glossary.go` | Hidden subcommands the macOS app runs; their names, flags and JSON output are a contract with the app |
 
-Key functions:
+### 3.1a `internal/build` - Build Pipeline
 
-- `executeBuild()` dispatches to `executeBuildForConfig()` per language
-- `executeBuildForConfig()` runs the full render-and-output pipeline
-- `buildOrchestrator.ProcessChapters()` for concurrent chapter parsing
-- `executeServe()` as build-plus-server orchestration
+Everything between a source and the written outputs: `mdpress build` and the
+preview server's rebuilds run the same code.
+
+| File | Responsibility |
+| --- | --- |
+| `build.go` | `Options`, `Build`, format names and parsing |
+| `project.go` | `OpenProject`: resolve a path or Git URL, `--subdir`, `--config` and `--summary`; compute the `TrustPolicy` |
+| `build_run.go` | Assemble the book once, then render every requested format |
+| `build_multilingual.go`, `language_switch.go`, `language_info.go` | `LANGS.md` projects: per-language builds, landing page, language switcher |
+| `build_orchestrator.go` | Theme, parser, glossary and plugins for one build; runs the chapter pipeline |
+| `chapter_source.go` | Read, normalize, expand variables and parse one chapter (`ChapterParser`, also used by `validate`) |
+| `chapter_pipeline.go` | Parallel chapter parsing and post-processing |
+| `chapter_images.go`, `chapter_mermaid.go`, `chapter_plantuml.go` | Images and diagrams inside the chapter workers |
+| `chapter_cache.go` | Parsed-chapter cache |
+| `chapter_links.go`, `markdown_links.go`, `wikilinks.go` | Chapter link rewriting, link checks, wiki links |
+| `chapter_title_checks.go`, `heading_numbers.go`, `navigation.go` | Title checks, heading numbers, site navigation |
+| `format_builders.go` | `formatBuilder` registry: html, site, pdf, epub, typst |
+| `site_output.go` | Map chapters to site pages and output paths; staging of the site directory |
+| `preview_site.go`, `preview_math.go` | `BuildPreview` for `serve` |
+| `markdown_options.go`, `markdown_scan.go`, `issues.go` | Parser options, code-aware scanning, issue reporting |
+
+Main API:
+
+```go
+type Options struct { Source, Branch, SubDir, Summary string; Config ConfigFile;
+    Trust TrustFlags; Run RunSettings; Formats, Output, Overlay, File string }
+func Build(ctx context.Context, opts Options, logger *slog.Logger) error
+
+func OpenProject(req ProjectRequest, logger *slog.Logger) (*Project, error)
+func (p *Project) LoadConfig(ctx context.Context, req ProjectRequest, logger *slog.Logger) (*config.BookConfig, error)
+
+type Resources struct { PDFBrowser *pdf.Browser; ReaderEditRanges bool; Trust TrustPolicy; Run RunSettings }
+func BuildPreview(ctx context.Context, cfg *config.BookConfig, shared Resources,
+    outputDir string, logger *slog.Logger, editable bool) (PreviewBuild, error)
+```
+
+`TrustPolicy` says what a book may run or render (its plugins and other
+programs, raw HTML, files outside a cloned repository). `OpenProject`
+computes it once from the source (local or remote) and `TrustFlags`
+(`--allow-plugins`, `--allow-html`, `--no-plugins`). `RunSettings` carries
+`--quiet`, `--verbose` and the plan-only and reading-preview switches, so the
+package keeps no command-line globals.
+
+### 3.1b `internal/assets` - Local File Resolution
+
+`Resolve(root, chapterDir, src)` is the one rule for a file a chapter
+references: `src` is relative to the chapter, rooted paths are refused, and
+the result must stay inside `root` both as written and with symbolic links
+followed. It returns `ErrRooted`, `ErrOutsideRoot` or `ErrNotFound`
+otherwise. The chapter pipeline (`pkg/utils` image processing), the site
+asset publisher, the EPUB packager and the Typst image rewriter all use it.
+The chapter pipeline warns once per unresolved image, naming the chapter; the
+formats resolve the same references again without repeating the warning.
 
 ### 3.2 `internal/config` - Config Management
 
@@ -367,7 +347,7 @@ In single-page mode (`ModeSingle`), `.md` links become `#chapter-id` anchors. In
 
 ### 3.15 `pkg/utils` - Utility Helpers
 
-Responsibility: file I/O, image downloading and base64 embedding, path resolution, and HTML escaping.
+Responsibility: file I/O, image processing (download, base64 embedding, path rewriting through `internal/assets`), and HTML escaping.
 
 ### 3.16 `internal/typst` - Typst PDF Generator
 
@@ -393,7 +373,7 @@ Advantages over Chromium: faster compilation, native PDF output, no browser depe
 ### 3.17 `internal/plantuml` - PlantUML Diagram Renderer
 
 Responsibility: detect and render PlantUML code blocks in HTML to SVG.
-`cmd/chapter_plantuml.go` runs it in the chapter workers.
+`internal/build/chapter_plantuml.go` runs it in the chapter workers.
 
 Rendering is private by default: a diagram is drawn by a local PlantUML
 (`plantuml` on PATH, `plantuml.jar` in `book.yaml`, or `PLANTUML_JAR`). Its
@@ -421,7 +401,7 @@ Responsibility: draw Mermaid diagrams to inline SVG during the build.
 - Sanitizes with `utils.SanitizeSVG`, namespaces stray and repeated ids, sizes the root from its viewBox
 - Caches in memory and under the cache root's `mermaid/`; Chrome starts only on the first uncached diagram
 
-`cmd/chapter_mermaid.go` runs it in the chapter workers next to PlantUML; a block it cannot draw stays `<div class="mermaid">` for the client-side CDN loader.
+`internal/build/chapter_mermaid.go` runs it in the chapter workers next to PlantUML; a block it cannot draw stays `<div class="mermaid">` for the client-side CDN loader.
 
 ### 3.18 `internal/server` - Development Server
 
@@ -439,6 +419,12 @@ The `Server` type:
 
 Reloads are triggered via WebSocket messages; the browser-side script listens for `{"type":"reload"}` and full-page navigation.
 
+The server does not build books itself. `cmd/serve.go` sets its callbacks:
+`BuildFunc` runs `build.BuildPreview`, `ReadOutline` and `AddOutlineChapter`
+call `internal/config`, and `PublishCheck`, `ApplyPublishFix` and
+`Editor.Retitle` call code in `cmd` shared with `validate` and the desktop
+subcommands.
+
 ## 4. Data Flow
 
 ### 4.1 Build Command Flow
@@ -446,7 +432,7 @@ Reloads are triggered via WebSocket messages; the browser-side script listens fo
 ```mermaid
 sequenceDiagram
     participant User
-    participant CLI as cmd/build
+    participant CLI as internal/build
     participant Config as config
     participant Parser as markdown
     participant Proc as post-processing
@@ -492,7 +478,8 @@ chapter.md (raw Markdown)
   │
   ├─ parser.Parse()            -> HTML + HeadingInfo[]
   │
-  ├─ utils.ProcessImages()     -> resolve image paths / embed base64
+  ├─ utils.ProcessImages()     -> resolve image paths (assets.Resolve) / embed base64;
+  │                               warn once per unresolved image
   │
   ├─ crossref.RegisterSection()
   ├─ crossref.ProcessHTML()    -> replace {{ref:id}} with numbered links
@@ -512,17 +499,15 @@ Workers share a parser but keep per-document state separate. Each worker claims 
 
 ### 4.4 Incremental Builds
 
-The parsed-chapter cache (`cmd/chapter_cache.go`) lets an unchanged chapter skip parsing:
+The parsed-chapter cache (`internal/build/chapter_cache.go`) lets an unchanged chapter skip parsing:
 
 - Each entry holds a chapter's HTML, headings and diagnostics, keyed by its Markdown source, the parser options and a fingerprint of the mdpress binary (`rendererFingerprint`), so a renderer change never serves stale HTML.
 - Entries live under the runtime cache root, are pruned after 14 days unused and capped at 512 MB in total.
 - `mdpress cache` inspects or clears the cache; `--no-cache` (or `MDPRESS_DISABLE_CACHE`) bypasses it.
 
-## 5. Implemented And Planned Architecture Extensions
+## 5. Extension Points
 
-> Sections 5.1 through 5.4 describe architecture that has been **implemented**. Section 5.5 describes plugin extension points that are now available.
-
-### 5.1 Source Abstraction (Implemented)
+### 5.1 Source Abstraction
 
 The `Source` interface abstracts "where content comes from" so mdPress can read from local filesystems, GitHub repositories, and future providers.
 
@@ -581,10 +566,10 @@ Current implementations:
 Integration:
 
 - `source.Detect()` selects a `Source` implementation based on the input URL or path
-- `cmd/build.go` and `cmd/serve.go` use `Source` for project retrieval
+- `build.OpenProject` uses `Source` for project retrieval, for both `build` and `serve`
 - `LocalSource` wraps filesystem behavior so existing flows remain compatible
 
-### 5.2 Config Discovery Chain (Implemented)
+### 5.2 Config Discovery Chain
 
 Priority:
 
@@ -619,9 +604,9 @@ Discovery priority:
 2. `SUMMARY.md` — parses GitBook-compatible summary
 3. Auto-discover — scans Markdown files by directory structure
 
-### 5.3 Output Format Abstraction (Implemented)
+### 5.3 Output Format Abstraction
 
-All output formats are normalized behind the `formatBuilder` interface (in `cmd/format_builders.go`) with a `formatBuilderRegistry` for registration and dispatch. The build pipeline uses the registry instead of switch-case logic.
+All output formats are normalized behind the `formatBuilder` interface (in `internal/build/format_builders.go`) with a `formatBuilderRegistry` for registration and dispatch. The build pipeline uses the registry instead of switch-case logic.
 
 Interface:
 
@@ -650,7 +635,7 @@ type formatBuilderRegistry struct {
 }
 ```
 
-### 5.4 Server Module (Implemented)
+### 5.4 Server Module
 
 The development server provides file watching and browser reload for `serve`.
 
@@ -743,70 +728,18 @@ graph TD
 | `before_serve` | once, before `serve` accepts requests | empty | ignored |
 | `after_serve` | once, when `serve` stops | empty | ignored |
 
-Format builders run in parallel, so `cmd/build_run.go` serializes hook calls.
+Format builders run in parallel, so `internal/build/build_run.go` serializes hook calls.
 See the [plugin lifecycle guide](manual/en/plugins/lifecycle-hooks.md).
 
-## 6. Refactoring Notes
+## 6. Design Rules
 
-### 6.1 Refactors Already Completed
+- `cmd` parses and prints; build logic lives in `internal/build`, which never imports `cmd` or `internal/server`.
+- Builds receive their settings (`Options`, `Resources`, `TrustPolicy`, `RunSettings`) as values rather than package globals, so a build depends only on what its caller passes in.
+- A local file a chapter references is resolved only through `internal/assets`; each problem is reported once, by the chapter pipeline.
+- Long-running work takes a `context.Context`.
+- The hidden `desktop-*` subcommands are the macOS app's interface: keep their names, flags and JSON output stable.
 
-#### 6.1.1 New Interface Files
+Open items:
 
-- `internal/source/source.go` for `Source` and `LocalSource`
-- `internal/plugin/plugin.go` for plugin interfaces and hook phases
-
-#### 6.1.2 Interface Design Principles
-
-1. Backward compatibility: new interfaces wrap existing behavior
-2. Incremental migration: `cmd/build.go` can move gradually
-3. Minimal interfaces: each interface exposes only required methods
-4. Context propagation: long-running work should accept `context.Context`
-
-### 6.2 Refactors Completed In v0.2.0
-
-The following refactors from the original plan have been completed:
-
-#### 6.2.1 Build Pipeline Split (Completed)
-
-`buildOrchestrator` (`cmd/build_orchestrator.go`) and `chapterPipeline` (`cmd/chapter_pipeline.go`) now encapsulate the shared build workflow. Both `build` and `serve` delegate to these types:
-
-```go
-type buildOrchestrator struct {
-    Config        *config.BookConfig
-    Theme         *theme.Theme
-    Parser        *markdown.Parser
-    Gloss         *glossary.Glossary
-    Logger        *slog.Logger
-    PluginManager *plugin.Manager
-}
-
-func (o *buildOrchestrator) ProcessChapters(ctxOpts ...context.Context) (*chapterPipelineResult, error)
-func (o *buildOrchestrator) LoadCustomCSS() string
-```
-
-#### 6.2.2 Duplicate Logic Removal (Completed)
-
-`chapterPipeline` eliminated approximately 135 lines of duplicate chapter processing code between `build` and `serve`.
-
-#### 6.2.3 Hard-Coded Values Extraction (Completed)
-
-| Original Location | Change |
-| --- | --- |
-| PDF timeout | Moved to `OutputConfig.PDFTimeout` (default 120s) |
-| Chrome path | Supports `MDPRESS_CHROME_PATH` environment variable |
-| Mermaid CDN URL | Centralized in `pkg/utils/constants.go` as `MermaidCDNURL`; the same file is vendored in `internal/mermaid` for build-time rendering |
-
-#### 6.2.4 Error Handling (Completed)
-
-- `renderer.NewHTMLRenderer()` and `NewStandaloneHTMLRenderer()` now return `(*Type, error)` instead of calling `panic`
-- `pkg/utils/escape.go` provides centralized `EscapeHTML()`, `EscapeXML()`, and `EscapeAttr()`
-
-#### 6.2.5 Testability (Completed)
-
-- `serveOptions` struct replaces global variables for serve configuration
-- `internal/pdf/mock.go` provides `mockGenerator` for testing without Chromium
-- `server.go` uses an independent `http.ServeMux`
-
-### 6.3 Remaining Refactoring Opportunities
-
-- `source/github.go`: add `GitLabSource` for broader Git hosting support
+- `internal/server` still reaches build and validation code through callbacks set by `cmd/serve.go`.
+- `internal/source`: a `GitLabSource` would broaden Git hosting support.
