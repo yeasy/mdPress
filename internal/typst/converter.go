@@ -236,6 +236,10 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 	case *ast.CodeBlock:
 		r.w.raw(convertCodeBlock(r.source(blockLines(n, r.src)), ""))
 	case *ast.Blockquote:
+		if kind, end, offset := r.alertMarker(n); kind != "" {
+			r.renderAlert(n, kind, end, offset)
+			break
+		}
 		r.w.raw("#quote(block: true)[")
 		r.renderBlockChildren(n, false, false)
 		r.w.raw("]")
@@ -259,10 +263,17 @@ func (r *typstRenderer) renderHeading(n *ast.Heading, topLevel bool) {
 	r.writeHeading(n, topLevel, r.ch.headingLabels[n])
 }
 
-// writeHeading writes a heading carrying label (none when empty).
+// writeHeading writes a heading carrying label (none when empty). A heading
+// of a sub-chapter is set as many levels deeper as the chapter is nested,
+// and the number the book shows for it, if any, is written before its text.
 func (r *typstRenderer) writeHeading(n *ast.Heading, topLevel bool, label string) {
+	level := min(n.Level+r.ch.Depth, 6)
+	number := r.ch.numbers[n]
 	if topLevel {
-		r.w.raw(strings.Repeat("=", n.Level) + " ")
+		r.w.raw(strings.Repeat("=", level) + " ")
+		if number != "" {
+			r.w.text(number + " ")
+		}
 		r.renderInlineChildren(n)
 		if label != "" {
 			markup := typstLabelMarkup(label)
@@ -278,7 +289,10 @@ func (r *typstRenderer) writeHeading(n *ast.Heading, topLevel bool, label string
 	} else {
 		// Heading markup is only recognized at the start of a line, which a
 		// heading nested in a list item or quote is not guaranteed to be.
-		r.w.raw("#heading(level: " + strconv.Itoa(n.Level) + ")[")
+		r.w.raw("#heading(level: " + strconv.Itoa(level) + ")[")
+		if number != "" {
+			r.w.text(number + " ")
+		}
 		r.renderInlineChildren(n)
 		r.w.raw("]")
 		r.w.afterCall = true
@@ -304,6 +318,82 @@ func (r *typstRenderer) renderList(n *ast.List) {
 		r.w.raw("],\n")
 	}
 	r.w.raw(")")
+	r.w.afterCall = true
+}
+
+// alertMarkerPattern matches the GitHub alert marker that opens a
+// blockquote ("> [!NOTE]"), the types the HTML output styles.
+var alertMarkerPattern = regexp.MustCompile(`^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]`)
+
+// alertStyles are the HTML output's alert titles and colors.
+var alertStyles = map[string]struct{ title, fill, accent, text string }{
+	"NOTE":      {"Note", "#ddf4ff", "#54aeff", "#0969da"},
+	"TIP":       {"Tip", "#dafbe1", "#4ac26b", "#1a7f37"},
+	"IMPORTANT": {"Important", "#fbefff", "#c297ff", "#8250df"},
+	"WARNING":   {"Warning", "#fff8c5", "#d4a72c", "#9a6700"},
+	"CAUTION":   {"Caution", "#ffebe9", "#ff8182", "#cf222e"},
+}
+
+// alertMarker reports whether blockquote n is a GitHub alert. It returns the
+// alert type, the text node in which the marker ends and the offset in that
+// node's text just past the marker; kind is "" for an ordinary quote.
+func (r *typstRenderer) alertMarker(n *ast.Blockquote) (kind string, end *ast.Text, offset int) {
+	p, ok := n.FirstChild().(*ast.Paragraph)
+	if !ok {
+		return "", nil, 0
+	}
+	var text []byte
+	for c := p.FirstChild(); c != nil; c = c.NextSibling() {
+		t, ok := c.(*ast.Text)
+		if !ok {
+			return "", nil, 0
+		}
+		start := len(text)
+		text = append(text, t.Segment.Value(r.src)...)
+		if m := alertMarkerPattern.FindSubmatch(text); m != nil {
+			return string(m[1]), t, len(m[0]) - start
+		}
+		if len(text) >= len("[!IMPORTANT]") || t.SoftLineBreak() || t.HardLineBreak() {
+			return "", nil, 0
+		}
+	}
+	return "", nil, 0
+}
+
+// renderAlert writes a GitHub alert as a tinted box with its title, as the
+// HTML output shows it, instead of a quote that starts with "[!NOTE]".
+func (r *typstRenderer) renderAlert(n *ast.Blockquote, kind string, end *ast.Text, offset int) {
+	style := alertStyles[kind]
+	r.w.raw(`#block(width: 100%, fill: rgb("` + style.fill + `"), stroke: (left: 4pt + rgb("` + style.accent +
+		`")), inset: (x: 12pt, y: 8pt), radius: (right: 6pt))[`)
+	r.w.call(`#text(fill: rgb("` + style.text + `"), weight: "bold")[` + style.title + `]`)
+	// The rest of the marker's paragraph is the first paragraph of the body.
+	rest := strings.TrimLeft(string(end.Segment.Value(r.src))[offset:], " \t")
+	for next, ok := end.NextSibling().(*ast.Text); rest == "" && ok && !end.SoftLineBreak() && !end.HardLineBreak(); next, ok = end.NextSibling().(*ast.Text) {
+		// "[!TIP] Text" on one line: the text may start in the next node.
+		end = next
+		rest = strings.TrimLeft(string(end.Segment.Value(r.src)), " \t")
+	}
+	if rest != "" || end.NextSibling() != nil {
+		r.w.raw("\n\n")
+		if rest != "" {
+			r.prose(unescapeMarkdownText([]byte(rest)))
+			switch {
+			case end.HardLineBreak():
+				r.w.call("#linebreak()")
+			case end.SoftLineBreak():
+				r.softBreak(end)
+			}
+		}
+		r.renderInlineRange(end.NextSibling(), nil)
+	}
+	for c := n.FirstChild().NextSibling(); c != nil; c = c.NextSibling() {
+		if r.emitsBlock(c) {
+			r.w.raw("\n\n")
+			r.renderBlock(c, false)
+		}
+	}
+	r.w.raw("]")
 	r.w.afterCall = true
 }
 

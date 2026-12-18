@@ -422,3 +422,19 @@ func TestConvertCrossReferenceTargets(t *testing.T) {
 		t.Errorf("an attribute was printed as text:\n%s", got)
 	}
 }
+
+// GitHub alerts are boxes titled like the HTML output's, not quotes that
+// start with "[!NOTE]".
+func TestConvertAlerts(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"> [!NOTE]\n> Read *this*.", `#block(width: 100%, fill: rgb("#ddf4ff"), stroke: (left: 4pt + rgb("#54aeff")), inset: (x: 12pt, y: 8pt), radius: (right: 6pt))[#text(fill: rgb("#0969da"), weight: "bold")[Note]` + "\n\nRead #emph[this];.]"},
+		{"> [!WARNING] Hot\n> stove\n>\n> Second.", `#text(fill: rgb("#9a6700"), weight: "bold")[Warning]` + "\n\nHot stove\n\nSecond.]"},
+		{"> [!TIP]", `#text(fill: rgb("#1a7f37"), weight: "bold")[Tip]]`},
+		{"> [!note]\n> lower case is a quote", `#quote(block: true)[\[!note\] lower case is a quote]`},
+	}
+	for _, tt := range tests {
+		if got := convert(tt.in); !strings.Contains(got, tt.want) {
+			t.Errorf("convert(%q) =\n%s\nwant it to contain\n%s", tt.in, got, tt.want)
+		}
+	}
+}

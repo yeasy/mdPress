@@ -1016,9 +1016,29 @@ func typstChapters(ctx context.Context, bc *buildContext, root string) []typst.C
 		md = typstPlantUML(ctx, bc.Config, md, bc.Logger)
 		md = typstMermaid(ctx, diagrams, md, mermaidScope(i, file), bc.Logger)
 		md = rewriteTypstImagePaths(md, chapterDir, root, bc.Logger)
-		chapters = append(chapters, typst.Chapter{File: file, Title: ch.Title, Markdown: md})
+		chapters = append(chapters, typst.Chapter{
+			File: file, Title: ch.Title, Markdown: md,
+			// The PDF numbers and nests headings as the book's other
+			// formats do, rather than by Typst's own count.
+			Number: ch.Number, HeadingNumbers: navHeadingNumbers(ch.Headings, nil), Depth: ch.Depth,
+		})
 	}
 	return chapters
+}
+
+// navHeadingNumbers adds the numbered headings of a chapter's navigation tree
+// to numbers, by heading id.
+func navHeadingNumbers(headings []renderer.NavHeading, numbers map[string]string) map[string]string {
+	for _, h := range headings {
+		if h.Number != "" && h.ID != "" {
+			if numbers == nil {
+				numbers = make(map[string]string)
+			}
+			numbers[h.ID] = h.Number
+		}
+		numbers = navHeadingNumbers(h.Children, numbers)
+	}
+	return numbers
 }
 
 // rewriteTypstImagePaths rewrites chapter-relative Markdown image paths so they

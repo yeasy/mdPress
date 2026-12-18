@@ -621,3 +621,20 @@ func TestRenderTypstDocument_BodyNotSplicedIntoMetadata(t *testing.T) {
 		t.Fatalf("body should end the document, got tail %q", out[max(0, len(out)-40):])
 	}
 }
+
+// Long unbroken runs in code and table cells may break, and headings are
+// numbered by the converter, not by Typst.
+func TestTemplateBreaksLongRunsAndLeavesNumbering(t *testing.T) {
+	out, err := renderTypstDocument(TypstTemplateData{Title: "T"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"#show raw.where(block: true): mdpress-breakable", "#show table.cell: mdpress-breakable"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("template lacks %s", want)
+		}
+	}
+	if strings.Contains(out, "#set heading(numbering") {
+		t.Error("Typst must not number headings itself")
+	}
+}

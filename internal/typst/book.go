@@ -34,6 +34,16 @@ type Chapter struct {
 	Title string
 	// Markdown is the chapter source.
 	Markdown string
+	// Number is the number the book prints before the chapter's title
+	// ("3", "1.2", "Chapter 3"), empty when it prints none.
+	Number string
+	// HeadingNumbers maps the id of a heading below the chapter title to the
+	// number the book prints before it ("3.1").
+	HeadingNumbers map[string]string
+	// Depth is the chapter's nesting in the book's outline, 0 for a
+	// top-level chapter. Its headings are set that many levels deeper, so a
+	// sub-chapter's title sits below its parent's in the PDF outline.
+	Depth int
 }
 
 // bookChapter is a chapter parsed and indexed for rendering.
@@ -63,6 +73,10 @@ type bookChapter struct {
 	// heading id, decoded as a link fragment is, to the same label.
 	headingLabels map[*ast.Heading]string
 	ids           map[string]string
+	// headingIDs maps each heading to its HTML id; numbers maps a heading
+	// to the number printed before it.
+	headingIDs map[*ast.Heading]string
+	numbers    map[*ast.Heading]string
 
 	// footnotes maps a footnote's index to its definition; footnoteUsed
 	// records which ones have already been placed, so later references point
@@ -157,6 +171,8 @@ func newBook(chapters []Chapter, refs References, warn func(key, msg string, arg
 			anchor:        chapterLabel(i),
 			headingLabels: map[*ast.Heading]string{},
 			ids:           map[string]string{},
+			headingIDs:    map[*ast.Heading]string{},
+			numbers:       map[*ast.Heading]string{},
 			footnotes:     map[int]*extast.Footnote{},
 			footnoteUsed:  map[int]bool{},
 		}
@@ -174,6 +190,7 @@ func newBook(chapters []Chapter, refs References, warn func(key, msg string, arg
 		ch.assignHeadingLabels(ids, raw, warn)
 		ch.labelTargets()
 		ch.placeAnchor()
+		ch.assignNumbers()
 		if ch.File != "" {
 			b.byFile[linkrewrite.NormalizePath(ch.File)] = ch
 		}
@@ -288,8 +305,31 @@ func (ch *bookChapter) assignHeadingLabels(p *markdown.Parser, raw []byte, warn 
 			continue
 		}
 		label := headingLabelName(ch.index, ids[i])
+		ch.headingIDs[h] = ids[i]
 		ch.headingLabels[h] = label
 		ch.ids[anchorKey(ids[i])] = label
+	}
+}
+
+// assignNumbers gives the chapter's title the chapter number and every other
+// heading the number the book shows for its id.
+func (ch *bookChapter) assignNumbers() {
+	title := ch.title
+	if !ch.titled {
+		if first, ok := ch.doc.FirstChild().(*ast.Heading); ok {
+			title = first
+		}
+	}
+	if title != nil && ch.Number != "" {
+		ch.numbers[title] = ch.Number
+	}
+	for h, id := range ch.headingIDs {
+		if h == title {
+			continue
+		}
+		if number := ch.HeadingNumbers[id]; number != "" {
+			ch.numbers[h] = number
+		}
 	}
 }
 

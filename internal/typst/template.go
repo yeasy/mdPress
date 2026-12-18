@@ -73,10 +73,20 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
 
 #set par(leading: {{ .Leading }})
 
-// Heading styles
-#set heading(numbering: "1.1.1")
+// Headings are not numbered by Typst: the converter writes the numbers the
+// book shows in its other formats into the headings themselves, so front
+// matter stays unnumbered and nested chapters keep their own numbers.
+
+// A run of characters without a break opportunity (a long identifier, a
+// hash, a URL) may break anywhere instead of running off the page or into
+// the next table column, as it wraps in the HTML output.
+#let mdpress-breakable(body) = {
+  show regex("[^\s\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]{20,}"): it => it.text.clusters().join(sym.zws)
+  body
+}
 
 // Code block styling
+#show raw.where(block: true): mdpress-breakable
 #show raw.where(block: true): block.with(
   fill: rgb("#f5f5f5"),
   inset: 8pt,
@@ -91,6 +101,7 @@ const typstTemplateStr = `{{ .DocumentLine }}#set page(
 
 // Table header row, as in the HTML output
 #show table.cell.where(y: 0): strong
+#show table.cell: mdpress-breakable
 
 // Title and metadata. The title is set as text, not as a heading: a heading
 // would be numbered "1" and listed in the outline as if it were a chapter.
