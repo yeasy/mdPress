@@ -234,21 +234,40 @@
     markedIn(copy).forEach(function(el) { el.removeAttribute(sourceMarker); });
     return { node: node, key: copy.outerHTML, marks: marked.length };
   }
-  function recordBlocks() {
-    builtBlocks = mainContent ? Array.from(mainContent.childNodes, builtBlock) : [];
+  // Only a live reload compares blocks, so a page notes just its nodes and
+  // the markup they were built from, and works out the keys when asked.
+  var builtNodes = [], builtMarkup = '';
+  function recordBlocks(markup) {
+    builtNodes = mainContent ? Array.from(mainContent.childNodes) : [];
+    builtMarkup = markup;
+    builtBlocks = null;
+  }
+  function recordedBlocks() {
+    if (builtBlocks) return builtBlocks;
+    var template = document.createElement('template');
+    template.innerHTML = builtMarkup;
+    var parsed = template.content.childNodes;
+    builtBlocks = builtNodes.map(function(node, i) {
+      // Markup that does not part the same way matches nothing.
+      var entry = parsed.length === builtNodes.length ? builtBlock(parsed[i]) : { key: '\u0000' + i, marks: 0 };
+      entry.node = node;
+      return entry;
+    });
+    return builtBlocks;
   }
 
   // Keep the server markup before reader controls or heading anchors mutate
   // it. This is also the cached response for Back to the initial page.
+  var initialMarkup = mainContent ? mainContent.innerHTML : '';
   if (!readingPreview && !readingShare && !localPreview && mainContent) {
     pageCache.set(pageKey(location), {
-      title: document.title, metadata: readMetadata(document), contentHTML: mainContent.innerHTML,
+      title: document.title, metadata: readMetadata(document), contentHTML: initialMarkup,
       breadcrumbHTML: document.querySelector('.page-breadcrumb')?.innerHTML,
       languages: languageTargets(document, location.href),
       url: new URL(location.href)
     });
   }
-  recordBlocks();
+  recordBlocks(initialMarkup);
   window.__addHeaderAnchors();
 
   /* The static sidebar and header links are emitted relative to this page.
@@ -1136,7 +1155,8 @@
     var template = document.createElement('template');
     template.innerHTML = contentHTML;
     var next = Array.from(template.content.childNodes, builtBlock);
-    var plan = pairBlocks(builtBlocks, next, media);
+    var built = recordedBlocks();
+    var plan = pairBlocks(built, next, media);
     var held = placeHeld(plan);
     var nodes = next.map(function(entry, to) {
       var from = plan.pairs[to];
@@ -1144,7 +1164,7 @@
       // The block stays; only its offsets in the source move.
       var marked = markedIn(plan.shown[from]);
       markedIn(entry.node).forEach(function(el, k) { marked[k].setAttribute(sourceMarker, el.getAttribute(sourceMarker)); });
-      next[to] = { node: builtBlocks[from].node, key: entry.key, marks: entry.marks };
+      next[to] = { node: built[from].node, key: entry.key, marks: entry.marks };
       return plan.shown[from];
     });
     // The browser's own scroll anchoring would follow a block of its choosing.
@@ -1170,7 +1190,7 @@
     if (patch) held = patchContent(payload.contentHTML, patch.media);
     else {
       mainContent.innerHTML = payload.contentHTML;
-      recordBlocks();
+      recordBlocks(payload.contentHTML);
     }
     document.title = payload.title;
     showMetadata(payload.metadata);

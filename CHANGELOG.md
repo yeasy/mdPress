@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- A page no longer works out, as it loads, how its blocks compare for the browser preview's rebuilds. It keeps the markup it was built from and compares only when a rebuild arrives, so published sites do no extra work.
+
 ---
 
 ## [0.26.1] - 2026-12-17
