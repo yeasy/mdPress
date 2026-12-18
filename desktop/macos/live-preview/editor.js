@@ -290,6 +290,16 @@ function find(command) {
   return false;
 }
 
+// Holding Command turns links into something to click. The pointer reports
+// the key too, in case it went down while another window was in front.
+function showLinkKeys(event) {
+  document.documentElement.classList.toggle("md-link-keys", event.metaKey && !event.altKey && !event.shiftKey);
+}
+addEventListener("keydown", showLinkKeys, true);
+addEventListener("keyup", showLinkKeys, true);
+addEventListener("pointermove", showLinkKeys, { capture: true, passive: true });
+addEventListener("blur", () => document.documentElement.classList.remove("md-link-keys"));
+
 const events = [
   EditorView.focusChangeEffect.of((_state, focused) => interaction.of({ focused })),
   EditorView.domEventHandlers({

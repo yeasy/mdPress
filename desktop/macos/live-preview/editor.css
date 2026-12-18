@@ -95,6 +95,7 @@ body {
 /* Syntax opened under the caret stays legible but steps back from the text. */
 .md-syntax { color: color-mix(in srgb, var(--muted) 62%, transparent); }
 .md-syntax.md-link, .md-link .md-syntax { text-decoration: none; }
+.md-link-keys [data-link-target] { cursor: pointer; }
 /* A chevron in the margin folds a heading's section. */
 .md-foldable .md-heading { position: relative; }
 .md-fold {

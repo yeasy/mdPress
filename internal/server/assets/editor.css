@@ -1,5 +1,6 @@
 /* These controls are added only to the author's local editing preview. */
 .mdpress-editable-link { cursor: text; }
+.mdpress-link-keys :is(.mdpress-editable-link,.mdpress-inline-edit [data-link-target]) { cursor: pointer; text-decoration: underline; }
 #main-content:has([data-mdpress-editable]) [data-mdpress-inline] :is(.mermaid-diagram,.plantuml-diagram,.mermaid) { cursor: pointer; }
 :is(.mdpress-edit-trigger,.mdpress-title-trigger) {
   display: inline-flex; align-items: center; justify-content: center; gap: .28rem;

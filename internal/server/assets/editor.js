@@ -1776,6 +1776,19 @@
     const from = page();
     try {
       const destination = await linkDestination(href, sourcePage);
+      // Another site opens in a tab of its own, so the chapter and any
+      // unsaved edit stay where they are.
+      if (/^https?:$/.test(new URL(destination).protocol) && new URL(destination).origin !== location.origin) {
+        const tab = element('a');
+        tab.href = destination;
+        tab.target = '_blank';
+        tab.rel = 'noopener noreferrer';
+        tab.hidden = true;
+        document.body.append(tab);
+        tab.click();
+        tab.remove();
+        return;
+      }
       if (page() !== from || current !== s || !await saveBeforeLink(s)) return;
       if (page() !== from || (current && current !== s)) return;
       if (s) closeEditor(s, false);
@@ -1795,6 +1808,16 @@
       if (s && s === current) status(s, error.message, true);
     } finally { followingLink = false; }
   }
+
+  // Holding Command (Ctrl elsewhere) turns links into something to click.
+  // The pointer reports the key too, in case it went down in another window.
+  function showLinkKeys(event) {
+    document.documentElement.classList.toggle('mdpress-link-keys', linkModifier(event));
+  }
+  addEventListener('keydown', showLinkKeys, true);
+  addEventListener('keyup', showLinkKeys, true);
+  article.addEventListener('pointermove', showLinkKeys, {passive:true});
+  addEventListener('blur', () => document.documentElement.classList.remove('mdpress-link-keys'));
 
   window.__mdpressFollowEditableLink = link => {
     if (!editableLink(link)) return false;
