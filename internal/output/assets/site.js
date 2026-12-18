@@ -94,7 +94,10 @@
         a.className = 'header-anchor';
         a.href = '#' + h.id;
         a.textContent = '#';
-        a.setAttribute('aria-hidden', 'true');
+        /* The anchor takes keyboard focus, so it needs a name of its own
+           rather than aria-hidden: a focusable control hidden from assistive
+           technology is announced as nothing at all. */
+        a.setAttribute('aria-label', __ui.sectionLink || 'Link to this section');
         h.prepend(a);
       });
     }
@@ -2572,6 +2575,49 @@
         wrap.appendChild(table);
       });
       markLongRunCells(root);
+      markScrollRegions(root);
+      labelTaskItems(root);
+    }
+    // A code block or table that scrolls sideways must be reachable from the
+    // keyboard, or its hidden part can only be seen with a mouse. Only the
+    // ones that do overflow become tab stops, and they are checked again
+    // whenever their width changes.
+    var scrollObserver = window.ResizeObserver ? new ResizeObserver(function(entries) {
+      entries.forEach(function(entry) { markScrollRegion(entry.target); });
+    }) : null;
+    function markScrollRegion(el) {
+      var style = getComputedStyle(el);
+      var scrolls = (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) ||
+        (/auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1);
+      if (scrolls && !el.hasAttribute('tabindex')) {
+        // Regions are told apart by their place on the page ("Table 2").
+        var caption = el.querySelector(':scope > table > caption');
+        var kind = el.tagName === 'PRE' ? 'pre' : '.table-scroll';
+        var place = Array.prototype.indexOf.call(document.querySelectorAll('.content ' + kind), el) + 1;
+        el.tabIndex = 0;
+        el.setAttribute('role', 'region');
+        el.setAttribute('aria-label', (caption && caption.textContent.trim()) ||
+          ((el.tagName === 'PRE' ? __ui.codeRegion : __ui.tableRegion) || '') + ' ' + place);
+        el.dataset.mdpressScroll = '';
+      } else if (!scrolls && el.hasAttribute('data-mdpress-scroll')) {
+        ['tabindex', 'role', 'aria-label', 'data-mdpress-scroll'].forEach(function(name) { el.removeAttribute(name); });
+      }
+    }
+    function markScrollRegions(root) {
+      (root || document).querySelectorAll('.content pre, .content .table-scroll').forEach(function(el) {
+        markScrollRegion(el);
+        if (scrollObserver) scrollObserver.observe(el);
+      });
+    }
+    // A task list's checkbox is named by the words of its item.
+    function labelTaskItems(root) {
+      (root || document).querySelectorAll('.content li input[type="checkbox"]:not([aria-label], [aria-labelledby])').forEach(function(box) {
+        if (box.labels && box.labels.length) return;
+        var item = box.closest('li').cloneNode(true);
+        item.querySelectorAll('ul, ol').forEach(function(list) { list.remove(); });
+        var text = item.textContent.replace(/\s+/g, ' ').trim();
+        if (text) box.setAttribute('aria-label', text);
+      });
     }
     // The SPA mount points run before this block, so their guarded calls
     // are no-ops on the initial load — wrap what the server rendered here,
