@@ -188,6 +188,7 @@ mdpress upgrade [flags]
 | `--check` | off | 仅检查更新，不安装 |
 | `--force` | off | 即使二进制归包管理器或容器镜像所有，也强制替换 |
 | `--skip-checksum` | off | 跳过对下载内容的校验和与签名验证（不推荐） |
+| `--allow-unverified` | off | cosign 和 Homebrew tap 都无法确认发布的校验和时仍然安装（不推荐） |
 | `-v, --verbose` | off | 启用详细输出 |
 | `-q, --quiet` | off | 仅打印错误 |
 
@@ -210,10 +211,14 @@ Homebrew 为 `brew upgrade --cask yeasy/tap/mdpress-cli`，`go install` 为 `go 
 在 mdpress 容器镜像中则为 `docker pull`。`--force` 会无视这一点强制替换。通过符号链接安装的
 （例如 `~/bin/mdpress` 指向某个带版本号的目录）会保留链接，被替换的是链接指向的文件。
 
-**验证。** 下载内容会与发布页的 `checksums.txt` 比对。如果 `PATH` 中有
-[cosign](https://docs.sigstore.dev/cosign/system_config/installation/)，还会验证 `checksums.txt`
-的签名；签名缺失或并非由 mdpress 发布工作流生成时，升级会被拒绝。没有 cosign 时，`upgrade`
-会打印手动验证的命令：
+**验证。** 下载内容会与发布页的 `checksums.txt` 比对，`checksums.txt` 还要由第二个来源确认，
+因为能替换发布文件的人也能同时替换它。如果 `PATH` 中有
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/)，会验证 `checksums.txt`
+的签名；签名缺失或并非由 mdpress 发布工作流生成时，升级会被拒绝。没有 cosign 时，下载内容的
+SHA-256 必须与 Homebrew tap 中 `mdpress-cli` cask 为同一版本列出的值一致；两者不一致时升级中止。
+cask 只覆盖 macOS 和 Linux，并可能比发布晚几分钟更新，因此在 Windows 上，或 tap 尚未更新时，
+需要安装 cosign，或传 `--allow-unverified` 只信任 `checksums.txt`。此时 `upgrade`
+会打印手动验证签名的命令：
 
 ```bash
 cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \

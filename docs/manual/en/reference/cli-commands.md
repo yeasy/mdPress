@@ -195,6 +195,7 @@ mdpress upgrade [flags]
 | `--check` | off | Only check for updates, do not install |
 | `--force` | off | Replace the binary even when a package manager or container image owns it |
 | `--skip-checksum` | off | Skip checksum and signature verification of the download (not recommended) |
+| `--allow-unverified` | off | Install when neither cosign nor the Homebrew tap can confirm the release's checksums (not recommended) |
 | `-v, --verbose` | off | Enable verbose output |
 | `-q, --quiet` | off | Print errors only |
 
@@ -219,11 +220,16 @@ for the release's `.deb`/`.rpm`/`.apk` packages (anything in `/usr/bin` on Linux
 A symlinked install (such as `~/bin/mdpress` pointing into a versioned directory) keeps its
 link; the file it points to is the one replaced.
 
-**Verification.** The download is checked against the release's `checksums.txt`. If
-[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is on `PATH`, the
-signature on `checksums.txt` is verified too, and the upgrade is refused if it is missing or
-was not made by the mdpress release workflow. Without cosign, `upgrade` prints the command to
-verify it yourself:
+**Verification.** The download is checked against the release's `checksums.txt`, and
+`checksums.txt` against a second source, because anyone able to replace a release file could
+replace both. If [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is on
+`PATH`, the signature on `checksums.txt` is verified, and the upgrade is refused if it is
+missing or was not made by the mdpress release workflow. Without cosign, the download's
+SHA-256 must match the one the Homebrew tap's `mdpress-cli` cask lists for the same release;
+a different hash there stops the upgrade. The cask covers macOS and Linux only and can lag a
+few minutes behind a release, so on Windows, or while the tap has not caught up, the upgrade
+stops unless cosign is installed or you pass `--allow-unverified` to trust `checksums.txt`
+alone. In that case `upgrade` prints the command to verify the signature yourself:
 
 ```bash
 cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
