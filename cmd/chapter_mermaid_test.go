@@ -19,13 +19,20 @@ import (
 	"github.com/yeasy/mdpress/internal/mermaid"
 )
 
+// rejectMarker makes fakeMermaidEngine reject a source. It is lowercase on
+// purpose: tests tag sources with rand.Text(), whose base32 alphabet is A-Z and
+// 2-7, so an uppercase marker such as "BAD" turned up inside a random tag
+// ("ABQBADLQJ...") in roughly one run in 1,400 and failed
+// TestPipelineRendersMermaid with "Parse error on line 2".
+const rejectMarker = "bad!"
+
 // fakeMermaidEngine draws a small SVG holding the source text, and rejects
-// sources containing "BAD" the way Mermaid rejects a syntax error.
+// sources containing rejectMarker the way Mermaid rejects a syntax error.
 type fakeMermaidEngine struct{ calls *atomic.Int64 }
 
 func (e fakeMermaidEngine) Render(_ context.Context, id, source string, _ uint32) (string, error) {
 	e.calls.Add(1)
-	if strings.Contains(source, "BAD") {
+	if strings.Contains(source, rejectMarker) {
 		return "", &mermaid.DiagramError{Message: "Parse error on line 2"}
 	}
 	return fmt.Sprintf(`<svg id="%s" viewBox="0 0 50 20"><script>alert(1)</script><text>%s</text></svg>`,
@@ -155,7 +162,7 @@ func TestPipelineNotesOnceWithoutChrome(t *testing.T) {
 
 func TestPipelineReportsEachRejectedMermaidDiagram(t *testing.T) {
 	installFakeMermaid(t, nil)
-	result, err := mermaidBook(t, "rejected", "graph TD\n  BAD -->").Process(context.Background())
+	result, err := mermaidBook(t, "rejected", "graph TD\n  "+rejectMarker+" -->").Process(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +185,7 @@ func TestTypstMermaidEmbedsSVGImages(t *testing.T) {
 	r := newMermaidRenderer(mermaidOptions(nil))
 	defer r.Close()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	md := "# T\n\n```mermaid\ngraph TD\n  Typst --> Image\n```\n\n````markdown\n```mermaid\nexample\n```\n````\n\n```mermaid\nBAD\n```\n"
+	md := "# T\n\n```mermaid\ngraph TD\n  Typst --> Image\n```\n\n````markdown\n```mermaid\nexample\n```\n````\n\n```mermaid\n" + rejectMarker + "\n```\n"
 	out := typstMermaid(context.Background(), r, md, "0:t.md", logger)
 	img := regexp.MustCompile(`!\[Mermaid diagram\]\(data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)\)`).FindStringSubmatch(out)
 	if img == nil {
@@ -191,7 +198,7 @@ func TestTypstMermaidEmbedsSVGImages(t *testing.T) {
 	if !strings.Contains(out, "```mermaid\nexample\n```") {
 		t.Error("a fence inside another code block was rewritten")
 	}
-	if !strings.Contains(out, "```mermaid\nBAD\n```") {
+	if !strings.Contains(out, "```mermaid\n"+rejectMarker+"\n```") {
 		t.Error("a rejected diagram should stay a code block")
 	}
 }

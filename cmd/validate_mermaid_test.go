@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
@@ -10,7 +11,10 @@ import (
 // is what the build would publish as source, named with Mermaid's message.
 func TestValidateReportsRejectedMermaidDiagram(t *testing.T) {
 	calls := installFakeMermaid(t, nil)
-	pipeline := mermaidBook(t, "validate", "graph TD\n  BADvalidate -->")
+	// A fresh tag keeps -count=N runs from being answered by the process-wide
+	// diagram cache instead of the engine.
+	tag := rand.Text()
+	pipeline := mermaidBook(t, tag, "graph TD\n  "+tag+rejectMarker+" -->")
 	issues, warnings, _, err := validateChapterContentAndSequence(pipeline.Config)
 	if err != nil {
 		t.Fatal(err)
