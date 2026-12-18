@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -176,6 +177,51 @@ func TestDiscoverAutoDiscoverMarkdown(t *testing.T) {
 	}
 	if cfg.Chapters[2].Title != "Conclusion" {
 		t.Errorf("expected third chapter 'Conclusion', got %q", cfg.Chapters[2].Title)
+	}
+}
+
+// TestDiscoverSkipsLinksOutOfTheProject pins that a Markdown link leading out
+// of the project is left out of a zero-config book with a warning, instead of
+// failing it in validation, while a link to a file inside it is kept. The same
+// link named as a chapter in book.yaml is still refused.
+func TestDiscoverSkipsLinksOutOfTheProject(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.md")
+	for path, body := range map[string]string{
+		filepath.Join(dir, "01_intro.md"): "# Introduction\n",
+		outside:                           "# Secret\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "02_escape.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("01_intro.md", filepath.Join(dir, "03_alias.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Discover(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("Discover failed: %v", err)
+	}
+	var files []string
+	for _, ch := range cfg.Chapters {
+		files = append(files, ch.File)
+	}
+	if strings.Join(files, ",") != "01_intro.md,03_alias.md" {
+		t.Errorf("chapters = %v, want the link out of the project left out", files)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "book.yaml"), []byte("book:\n  title: T\nchapters:\n  - title: Escape\n    file: 02_escape.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Discover(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "escapes project directory") {
+		t.Errorf("a configured chapter linking out of the project should be refused, got %v", err)
 	}
 }
 
