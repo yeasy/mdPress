@@ -1,6 +1,23 @@
 name: Dependency auto-merge
 
+# The merge itself is done by a composite action from another repository
+# (yeasy/AgentGo), which runs with contents: write and actions: write. This
+# workflow does not rely on that action to decide what is safe to merge:
+#
+#   * classify (pull_request): every Dependabot PR is read with
+#     dependabot/fetch-metadata. A semver-major update is turned back into a
+#     draft with a note; GitHub refuses to merge a draft PR, whatever tool
+#     asks. Marking it ready for review is the human decision to accept it.
+#   * merge (workflow_run): runs only for a green CI/CodeQL run that
+#     Dependabot itself triggered from a branch of this repository, and only
+#     after a guard step re-checks every open dependabot/* PR: each must be
+#     authored by dependabot[bot], and each one that is not a draft must have
+#     passed classify on its current head; otherwise the job stops before the
+#     action runs.
 on:
+  pull_request:
+    branches: [ main ]
+    types: [opened, synchronize, reopened]
   schedule:
     - cron: '47 11 * * *'
   workflow_run:
@@ -15,17 +32,51 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: dependency-automerge
-  cancel-in-progress: false
-
 jobs:
+  classify:
+    name: Hold major updates for review
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Read the Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Turn a semver-major update into a draft
+        if: steps.metadata.outputs.update-type == 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.html_url }}
+          DEPS: ${{ steps.metadata.outputs.dependency-names }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          if [ "$DRAFT" != true ]; then
+            gh pr ready --undo "$PR"
+            gh pr comment "$PR" --body "Major update of ${DEPS}: auto-merge skips it. Review the upstream changes, then mark this PR ready for review to merge it."
+          fi
+
   merge:
+    concurrency:
+      group: dependency-automerge
+      cancel-in-progress: false
     if: >-
       github.repository_owner == 'yeasy' &&
       (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
        (github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.conclusion == 'success'))
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'dependabot/')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -34,10 +85,50 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Read the required check names
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/required-checks.json
+          sparse-checkout-cone-mode: false
+
+      # Stop before the external action runs if any open dependabot/* PR was
+      # opened by someone else (a branch name is not an identity), or if a PR
+      # that is not a draft has no successful classify run on its current
+      # head, so a major update cannot slip through before it is held.
+      - name: Guard - only Dependabot PRs, majors held as drafts
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          prs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            --jq '.[] | {number, title, draft, author: .user.login, ref: .head.ref, sha: .head.sha}' | jq -s .)"
+          bad="$(jq -r '.[] | select(.ref | startswith("dependabot/"))
+            | select(.author != "dependabot[bot]") | "#\(.number) by \(.author)"' <<<"$prs")"
+          if [ -n "$bad" ]; then
+            echo "::error::dependabot/* branches opened by someone other than Dependabot: $bad"
+            exit 1
+          fi
+          unclassified=()
+          while IFS=$'\t' read -r number sha; do
+            ok="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=Hold%20major%20updates%20for%20review" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
+            [ "$ok" -gt 0 ] || unclassified+=("#$number")
+          done < <(jq -r '.[] | select(.ref | startswith("dependabot/")) | select(.draft | not)
+            | [.number, .sha] | @tsv' <<<"$prs")
+          if [ "${#unclassified[@]}" -gt 0 ]; then
+            echo "::error::Not yet checked for a major update: ${unclassified[*]}. Wait for the classify job, or comment '@dependabot rebase' on a PR opened before it existed."
+            exit 1
+          fi
+          jq -r '.[] | select(.ref | startswith("dependabot/"))
+            | "#\(.number) draft=\(.draft) \(.title)"' <<<"$prs"
+          echo "checks=$(jq -c . .github/required-checks.json)" >> "$GITHUB_OUTPUT"
+
       - uses: yeasy/AgentGo/.github/actions/dependency-automerge@e7de3b3d2684142cf17dffd2b6c8f99bccce8325
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          required-checks: '["Test (ubuntu-latest, 1.26)","Test (macos-latest, 1.26)","Test (windows-latest, 1.26)","Docker Build Smoke Test","Lint","Vulnerability scan","Build","Analyze (go)"]'
+          required-checks: ${{ steps.guard.outputs.checks }}
           post-merge-workflows: '["ci.yml","codeql.yml","macos-preview.yml"]'
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
