@@ -134,7 +134,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/book" \
 
 ## 用 Go 安装或构建（开发者）
 
-已安装 Go 1.26 或更新版本的用户可以从源码安装。
+已安装 Go 1.26.0 或更新版本的用户可以从源码安装。
 
 ```bash
 go install github.com/yeasy/mdpress@latest

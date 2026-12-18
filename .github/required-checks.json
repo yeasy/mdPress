@@ -1,0 +1,10 @@
+[
+  "Test (ubuntu-latest, 1.26)",
+  "Test (macos-latest, 1.26)",
+  "Test (windows-latest, 1.26)",
+  "Docker Build Smoke Test",
+  "Lint",
+  "Vulnerability scan",
+  "Build",
+  "Analyze (go)"
+]

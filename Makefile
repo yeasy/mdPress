@@ -3,8 +3,10 @@
 BINARY_NAME := mdpress
 MODULE      := github.com/yeasy/mdpress
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
-BUILD_TIME  ?= $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
-LDFLAGS     := -ldflags "-s -w -X $(MODULE)/cmd.Version=$(VERSION) -X $(MODULE)/cmd.BuildTime=$(BUILD_TIME)"
+# The commit time, not the clock, so two builds of one commit are identical
+# (as in .goreleaser.yml); outside a git checkout fall back to the clock.
+BUILD_TIME  ?= $(shell TZ=UTC git log -1 --date=format-local:'%Y-%m-%dT%H:%M:%SZ' --format=%cd 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')
+LDFLAGS     := -trimpath -ldflags "-s -w -X $(MODULE)/cmd.Version=$(VERSION) -X $(MODULE)/cmd.BuildTime=$(BUILD_TIME)"
 
 GO      := go
 GOTEST  := $(GO) test

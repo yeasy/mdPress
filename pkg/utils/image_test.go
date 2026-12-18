@@ -1,8 +1,10 @@
 package utils
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // disableSSRF disables the SSRF check for tests using local HTTP servers
@@ -1019,12 +1022,24 @@ func TestStripHTMLTags(t *testing.T) {
 	}
 }
 
+// requirePublicDNS skips the test when host does not resolve, which means the
+// machine has no usable DNS rather than that the code under test is wrong.
+func requirePublicDNS(t *testing.T, host string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := net.DefaultResolver.LookupHost(ctx, host); err != nil {
+		t.Skipf("DNS unavailable (%v); skipping a check that resolves %s", err, host)
+	}
+}
+
 func TestCheckURLNotPrivate(t *testing.T) {
 	tests := []struct {
 		name    string
 		rawURL  string
 		wantErr bool
 	}{
+		// Resolves a real public name, so it needs working DNS (see below).
 		{"public URL", "https://example.com/image.png", false},
 		{"localhost", "http://localhost/file", true},
 		{"localhost with port", "http://localhost:8080/file", true},
@@ -1062,6 +1077,12 @@ func TestCheckURLNotPrivate(t *testing.T) {
 			u, err := url.Parse(tt.rawURL)
 			if err != nil {
 				t.Fatalf("invalid test URL: %v", err)
+			}
+			if !tt.wantErr && net.ParseIP(u.Hostname()) == nil {
+				// CheckURLNotPrivate fails closed when DNS does not answer, so
+				// in a sandbox or offline build an allowed hostname would read
+				// as blocked. Public IP literals above still cover the allow path.
+				requirePublicDNS(t, u.Hostname())
 			}
 			err = CheckURLNotPrivate(u)
 			if (err != nil) != tt.wantErr {

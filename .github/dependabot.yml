@@ -35,3 +35,33 @@ updates:
       # the 3.x line still come through.
       - dependency-name: "sigstore/cosign-installer"
         update-types: ["version-update:semver-major"]
+
+  # Base images in the Dockerfile are pinned by digest; this updater moves the
+  # tag and digest together (and proposes new golang patch releases, which
+  # should land with the matching go.mod toolchain bump).
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+    target-branch: main
+    open-pull-requests-limit: 5
+
+  # The macOS app's live preview bundles CodeMirror, KaTeX and friends with
+  # esbuild. Exact versions in package.json plus the lockfile mean nothing
+  # moves without a PR, so without this updater those libraries (and their
+  # security fixes) never moved at all. The CLI's own vendored front-end
+  # assets are not npm packages and are updated by hand.
+  - package-ecosystem: npm
+    directory: "/desktop/macos/live-preview"
+    schedule:
+      interval: weekly
+    target-branch: main
+    open-pull-requests-limit: 5
+    groups:
+      codemirror:
+        patterns:
+          - "@codemirror/*"
+          - "@lezer/*"
+          - "@replit/codemirror-vim"
+      dev-tooling:
+        dependency-type: development

@@ -32,6 +32,7 @@ mdpress serve [source] [flags]
 | `--branch <name>` | 仓库默认分支 | GitHub 仓库分支名，仅对远程仓库输入生效。 |
 | `--subdir <path>` | 源根目录 | 书所在的源子目录（本地目录或远程仓库均可），不能越出源目录。 |
 | `--allow-plugins` | 关闭 | 执行远程项目 `book.yaml` 中声明的插件（任意代码）。本地项目始终执行插件。 |
+| `--allow-html` | 关闭 | 渲染远程项目 Markdown 中的原始 HTML。不加时，无论远程项目的 `book.yaml` 怎么写，预览都按 `markdown.allow_html` 关闭处理，因为其中的脚本会在预览页面里运行。本地项目始终渲染，除非 `book.yaml` 将其关闭。 |
 | `--config <path>` | `book.yaml` | 项目配置文件。 |
 | `-v, --verbose` | 关闭 | 输出详细日志。 |
 | `-q, --quiet` | 关闭 | 只输出错误。 |

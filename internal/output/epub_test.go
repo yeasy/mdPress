@@ -709,6 +709,11 @@ func TestGeneratePartialFileCleanup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix file-permission semantics required; skipping on Windows")
 	}
+	if os.Geteuid() == 0 {
+		// root bypasses directory permissions, so the 0o444 directory below
+		// stays writable and Generate succeeds (e.g. in a container).
+		t.Skip("running as root: a read-only directory is still writable")
+	}
 
 	tmpDir := t.TempDir()
 
