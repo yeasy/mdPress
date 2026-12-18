@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -266,9 +267,13 @@ func loadBookPlugins(cfg *config.BookConfig, trust trustPolicy, logger *slog.Log
 	if len(names) > 1 {
 		subject = "plugins " + strings.Join(names, ", ")
 	}
-	return nil, fmt.Errorf("%s failed to load (see the warnings above): fix the path or program under plugins: in book.yaml, remove the entry, or build with --no-plugins to skip every plugin",
-		subject)
+	return nil, fmt.Errorf("%s %w (see the warnings above): fix the path or program under plugins: in book.yaml, or remove the entry",
+		subject, errPluginLoad)
 }
+
+// errPluginLoad marks a declared plugin that did not load, so a command with
+// a switch to skip plugins can name it in the error.
+var errPluginLoad = errors.New("failed to load")
 
 // ProcessChapters runs the ChapterPipeline and returns results.
 func (o *buildOrchestrator) ProcessChapters(ctxOpts ...context.Context) (*chapterPipelineResult, error) {
