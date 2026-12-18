@@ -24,8 +24,12 @@ jobs:
   preflight:
     name: Check tag matches the source version
     runs-on: ubuntu-latest
+    # Includes waiting (up to an hour) for CI on the tagged commit to finish.
+    timeout-minutes: 75
     permissions:
       contents: read
+      checks: read
+      statuses: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,6 +56,17 @@ jobs:
 
       - name: Every version location must agree (README, CHANGELOG, docs)
         run: go test ./cmd/ -run 'TestRepoVersionsAreConsistent|TestChangelogLinksNewestRelease' -count=1
+
+      # CI is the release gate; GoReleaser no longer re-runs the tests. v0.26.1
+      # was tagged on a commit whose CI was red, failed mid-release, and the
+      # tag was then moved. Now a tag whose commit lacks a green result for
+      # every required check (main's branch protection, or
+      # .github/required-checks.json) never gets to build anything. Pushing the
+      # tag right after the commit is fine: this waits for CI to finish.
+      - name: Required CI checks passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/require-green-ci.sh "$(git rev-parse HEAD)"
 
   macos-desktop:
     name: Build the universal macOS desktop app
@@ -142,14 +157,22 @@ jobs:
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
-          version: "~> v2"
+          # Exact version: the release toolchain changes only through a
+          # reviewed commit, never between two runs of the same tag.
+          version: v2.20.6
           args: release --clean
         env:
           # Default token: scoped to this repo, enough to create the release
-          # (the job declares contents: write).
+          # (the job declares contents: write). The tap PAT is deliberately
+          # absent: see the homebrew-tap job.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # PAT: used ONLY for the cross-repo push to yeasy/homebrew-tap.
-          TAP_GITHUB_TOKEN: ${{ secrets.GH_PAT }}
+
+      - name: Keep the generated CLI cask for the homebrew-tap job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-cask
+          path: dist/homebrew/Casks/mdpress-cli.rb
+          if-no-files-found: error
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
@@ -215,6 +238,44 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh attestation verify "published/mdPress-macOS-${GITHUB_REF_NAME#v}.zip" --repo "$GITHUB_REPOSITORY"
 
+  # The only job that sees the tap PAT (secrets.GH_PAT). It used to sit in the
+  # GoReleaser step's environment, next to a before-hook that ran the whole
+  # test suite and its plugins. This job builds and runs nothing: it downloads
+  # what the release published and pushes the two casks, and only those two
+  # steps get the PAT. It runs after verify-artifacts, so the tap never points
+  # at assets that failed verification.
+  homebrew-tap:
+    name: Publish the Homebrew casks
+    runs-on: ubuntu-latest
+    needs: [goreleaser, verify-artifacts]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the generated CLI cask
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cli-cask
+          path: cask
+
+      - name: Download the published desktop ZIP and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${GITHUB_REF_NAME}" --repo "${{ github.repository }}" --dir published \
+            --pattern "mdPress-macOS-${GITHUB_REF_NAME#v}.zip" \
+            --pattern 'checksums.txt'
+
+      - name: Publish the CLI Cask
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: bash scripts/publish-cli-cask.sh cask/mdpress-cli.rb
+
       - name: Publish the macOS desktop Cask
         if: ${{ !contains(github.ref_name, '-') }}
         env:
@@ -236,7 +297,9 @@ jobs:
         id: version
         run: |
           echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          echo "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          # The commit time, as in .goreleaser.yml, so the image's binary
+          # matches the release archives rather than the runner clock.
+          echo "BUILD_TIME=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)" >> "$GITHUB_OUTPUT"
           REPO="${{ github.repository }}"
           echo "REPO_LC=${REPO,,}" >> "$GITHUB_OUTPUT"
           # Only stable releases (vMAJOR.MINOR.PATCH) move the :latest/:full

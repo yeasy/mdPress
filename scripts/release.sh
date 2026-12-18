@@ -38,4 +38,6 @@ echo ""
 echo "Release artifacts in dist/:"
 ls -lh dist/
 echo ""
-echo "Done. To publish a real release, push a git tag; CI runs 'goreleaser release --clean'."
+echo "Done. To publish a real release, push a git tag; CI runs 'goreleaser release --clean'"
+echo "once every required CI check on the tagged commit is green. A failed release"
+echo "ships as the next patch version; tags are never moved."

@@ -9,7 +9,11 @@ before:
     # git state, so releases were built from a module graph that differed from
     # the tag, and the dirty tree stamped two releases as "<tag>+dirty".
     - go mod tidy -diff
-    - go test ./...
+    # No `go test ./...` here. CI is the gate: the Release workflow's preflight
+    # refuses a tag whose commit does not have every required CI check green.
+    # Running the suite again here only let a flaky browser test fail a release
+    # halfway (v0.26.1), with the publishing tokens in the environment of every
+    # test and plugin it ran.
 
 builds:
   - id: mdpress
@@ -17,6 +21,12 @@ builds:
     binary: mdpress
     env:
       - CGO_ENABLED=0
+    # Reproducible builds: no local paths in the binary, file times and the
+    # stamped build time both come from the commit, not from the runner clock,
+    # so rebuilding a tag yields byte-identical archives.
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
     goos:
       - linux
       - darwin
@@ -25,7 +35,7 @@ builds:
       - amd64
       - arm64
     ldflags:
-      - -s -w -X github.com/yeasy/mdpress/cmd.Version={{ .Version }} -X github.com/yeasy/mdpress/cmd.BuildTime={{ .Date }} -X github.com/yeasy/mdpress/cmd.Commit={{ .Commit }}
+      - -s -w -X github.com/yeasy/mdpress/cmd.Version={{ .Version }} -X github.com/yeasy/mdpress/cmd.BuildTime={{ .CommitDate }} -X github.com/yeasy/mdpress/cmd.Commit={{ .Commit }}
 
 archives:
   - id: binaries
@@ -39,6 +49,19 @@ archives:
           - zip
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    # Commit-dated entries keep the archives (and checksums.txt) reproducible.
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE*
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: README*
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: CHANGELOG*
+        info:
+          mtime: "{{ .CommitDate }}"
 
 nfpms:
   - id: packages
@@ -117,10 +140,12 @@ homebrew_casks:
     repository:
       owner: yeasy
       name: homebrew-tap
-      # Cross-repo push needs a PAT; the default GITHUB_TOKEN cannot push
-      # to another repository. Supplied via TAP_GITHUB_TOKEN in release.yml.
-      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
     directory: Casks
+    # GoReleaser only writes the cask (dist/homebrew/Casks/mdpress-cli.rb).
+    # The cross-repo push needs a PAT, and this job builds and runs code, so
+    # the push happens in release.yml's homebrew-tap job, the only place the
+    # PAT is exposed.
+    skip_upload: true
     homepage: "https://github.com/yeasy/mdpress"
     description: "Markdown publishing CLI for book-style and documentation-style projects"
     # Binaries are not notarized yet. Strip the quarantine attribute on
@@ -141,4 +166,7 @@ release:
     - glob: _output/mdPress-macOS-*.zip
   draft: false
   prerelease: auto
-  replace_existing_artifacts: true
+  # A release is never rebuilt in place: once assets are published, users and
+  # mirrors may have checksummed them. A failed release ships the next patch
+  # version instead (see CONTRIBUTING.md, "Releasing").
+  replace_existing_artifacts: false

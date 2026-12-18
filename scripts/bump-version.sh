@@ -172,5 +172,9 @@ cat <<EOF
       1. Fill in the [$new] stanza in CHANGELOG.md (it currently says TODO).
       2. Add the release entry to docs/ROADMAP.md and docs/ROADMAP_zh.md.
       3. make check
-      4. git commit -am "Release v$new" && git tag v$new && git push --follow-tags
+      4. git commit -am "Release v$new" && git tag -a v$new -m "v$new" && git push --follow-tags
+         The Release workflow waits for CI on that commit and refuses to
+         publish unless every required check passed.
+      If the release fails, do not move or re-push the tag: fix main and
+      release the next patch version instead.
 EOF

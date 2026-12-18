@@ -218,6 +218,14 @@ Several files carry the version number or a release date and drift apart if they
 | `docs/ROADMAP.md`, `docs/ROADMAP_zh.md` | Mark the version released in the version overview, turn its "upcoming/planned" section into a released one, and refresh the `Updated:` line |
 | `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE_zh.md` | The `Version:` and `Updated:` header lines |
 
+`make bump VERSION=x.y.z` rewrites these (and the README download recipe) in one step.
+
+### Tagging and failed releases
+
+- Tag a commit on `main` and push the tag (`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`). The Release workflow first waits for CI on that commit and refuses to build anything unless every required check passed. The tests are not run again during the release: CI is the gate.
+- Release builds are reproducible: binaries are built with `-trimpath`, and file times and the stamped build time come from the commit, so rebuilding a tag gives byte-identical archives.
+- **Tags are never moved or re-pushed, and published assets are never replaced.** Users, package managers and mirrors may already have fetched and checksummed a version. If a release fails at any step, leave its tag where it is, fix the problem on `main`, and release the next patch version (a failed `v1.4.2` is followed by `v1.4.3`). Note the failed version in `CHANGELOG.md`.
+
 ## License
 
 By contributing to mdPress, you agree that your contributions will be licensed under the [MIT License](LICENSE).
