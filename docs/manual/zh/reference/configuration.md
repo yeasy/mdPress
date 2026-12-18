@@ -111,6 +111,8 @@ chapters:
 | `margin_right` | string | PDF 或 Typst 的页边距覆盖，例如 `20mm`。 |
 | `generate_bookmarks` | bool | 生成 PDF 书签。 |
 | `site_url` | string | 部署站点的公开基础 URL（例如 `https://user.github.io/repo`）。设置后，`site` 格式会生成符合规范的 `sitemap.xml`（绝对 `<loc>` 加 `<lastmod>`）；不设置则不生成 sitemap。 |
+| `language_paths` | map | 配合 `LANGS.md`：每种语言发布到输出里的哪个文件夹，按 `LANGS.md` 写的目录指定（`.` 是它旁边的那本书），例如 `{.: zh/}`。没写到的语言发布在它自己的目录里。见[多语言书籍](../guide/multi-language.md#每种语言一个文件夹)。 |
+| `default_language` | string | 配合 `LANGS.md` 且每种语言都在自己的文件夹里：站点根打开的语言，例如 `zh-CN`。 |
 | `edit_base` | string | “编辑此页”链接的基础 URL（例如 `https://github.com/user/repo/edit/main/`）。设置后每个站点章节都会带一个编辑链接。 |
 | `tagged_pdf` | bool | 生成可访问的带标签 PDF（默认 `true`）。设为 `false` 可显著减小文件体积，代价是丢失无障碍标签。 |
 | `footer_html` | string | 替换站点页脚默认的 "Built with mdPress" 一行。不设置则保留默认值；显式设为空字符串（`footer_html: ""`）会彻底移除这一行。它的取值按原始 HTML 输出，信任级别与 Markdown 中的原始 HTML 相同。 |

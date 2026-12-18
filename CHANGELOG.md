@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- `LANGS.md` now says only which languages a book has and where their sources are. Where each language is published, and which one the site root opens, belong to whoever publishes the book: `output.language_paths` and `output.default_language`, in the `book.yaml` beside `LANGS.md` or in a hosting overlay. A site that hosts a book can give every language a folder of its own (`language_paths: {.: zh/}`, `default_language: zh-CN`) while the repository's own site and PDFs keep their layout. The arrow and `(default)` that 0.27.0 read in `LANGS.md` are refused with a message that names the new settings.
+
 ---
 
 ## [0.27.0] - 2026-12-18

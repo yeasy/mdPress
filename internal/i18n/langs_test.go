@@ -167,53 +167,60 @@ func writeLangs(t *testing.T, content string) string {
 	return path
 }
 
-func TestParseLangsFilePublishPathAndDefault(t *testing.T) {
-	path := writeLangs(t, "* [中文](.) → zh/ (default)\n* [English](en/) -> english\n* [日本語](ja/)\n")
-	langs, err := ParseLangsFile(path)
+func TestPublishPlacesLanguagesByTheirDirectory(t *testing.T) {
+	langs, err := ParseLangsFile(writeLangs(t, "* [中文](.)\n* [English](en/)\n* [日本語](ja/)\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := Publish(langs, map[string]string{".": "zh/", "en/": "english"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []LangDef{
-		{Name: "中文", Dir: ".", Path: "zh", Default: true},
+		{Name: "中文", Dir: ".", Path: "zh"},
 		{Name: "English", Dir: "en", Path: "english"},
 		{Name: "日本語", Dir: "ja", Path: "ja"},
 	}
-	for i, lang := range langs {
+	for i, lang := range published {
 		if lang != want[i] {
 			t.Errorf("language %d = %+v, want %+v", i, lang, want[i])
 		}
 	}
-	if HasRoot(langs) != true || PublishesRoot(langs) {
-		t.Errorf("HasRoot = %v, PublishesRoot = %v; want the source at the root and no language published there", HasRoot(langs), PublishesRoot(langs))
+	if !HasRoot(published) || PublishesRoot(published) {
+		t.Errorf("want the source at the root and no language published there, got %+v", published)
+	}
+	if langs[0].Path != RootDir {
+		t.Errorf("Publish changed its input: %+v", langs[0])
+	}
+	if published, err = Publish(langs, map[string]string{".": "zh", "en": "/"}); err != nil || !PublishesRoot(published) || published[1].Path != RootDir {
+		t.Errorf("a path of / publishes at the root, got %+v, %v", published, err)
 	}
 }
 
-func TestParseLangsFileDefaultBeforeArrowAndRootPath(t *testing.T) {
-	langs, err := ParseLangsFile(writeLangs(t, "- [中文](cn/) →  ./\n- [English](en/) (Default)\n"))
-	if err == nil {
-		t.Fatalf("a default beside a language published at the root should fail, got %+v", langs)
+func TestPublishingBelongsOutsideLangsFile(t *testing.T) {
+	for _, content := range []string{"* [中文](.) → zh/\n* [English](en/)\n", "* [中文](.) -> zh/\n", "* [中文](.)\n* [English](en/) (Default)\n"} {
+		_, err := ParseLangsFile(writeLangs(t, content))
+		if err == nil || !strings.Contains(err.Error(), "output.language_paths") {
+			t.Errorf("%q: want an error pointing to output.language_paths, got %v", content, err)
+		}
 	}
-	langs, err = ParseLangsFile(writeLangs(t, "- [中文](cn/) → /\n- [English](en/)\n"))
+}
+
+func TestPublishErrors(t *testing.T) {
+	langs, err := ParseLangsFile(writeLangs(t, "* [中文](.)\n* [English](en/)\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if langs[0].Path != RootDir || !PublishesRoot(langs) {
-		t.Errorf("→ / should publish at the root, got %+v", langs[0])
-	}
-}
-
-func TestParseLangsFilePublishingErrors(t *testing.T) {
-	for name, content := range map[string]string{
-		"shared path":      "* [中文](.) → en/\n* [English](en/)\n",
-		"two defaults":     "* [中文](zh/) (default)\n* [English](en/) (default)\n",
-		"root and default": "* [中文](.)\n* [English](en/) (default)\n",
-		"escapes output":   "* [中文](.) → ../zh/\n* [English](en/)\n",
-		"absolute":         "* [中文](.) → /zh/\n* [English](en/)\n",
-		"query":            "* [中文](.) → zh?x\n* [English](en/)\n",
+	for name, paths := range map[string]map[string]string{
+		"shared path":    {".": "en/"},
+		"unknown source": {"fr": "fr/"},
+		"escapes output": {".": "../zh/"},
+		"absolute":       {".": "/zh/"},
+		"query":          {".": "zh?x"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if langs, err := ParseLangsFile(writeLangs(t, content)); err == nil {
-				t.Errorf("want an error, got %+v", langs)
+			if published, err := Publish(langs, paths); err == nil {
+				t.Errorf("want an error, got %+v", published)
 			}
 		})
 	}

@@ -681,8 +681,8 @@ func languagesHaveExports(dir string, cfg *config.BookConfig) bool {
 	if cfg.LangsFile == "" {
 		return false
 	}
-	langs, _ := i18n.ParseLangsFile(cfg.LangsFile)
-	if !i18n.PublishesRoot(langs) {
+	langs, langErr, err := projectLanguages(cfg)
+	if langErr != nil || err != nil || !i18n.PublishesRoot(langs) {
 		return false
 	}
 	return slices.ContainsFunc(langs, func(lang i18n.LangDef) bool {

@@ -339,11 +339,14 @@ func executeBuild(ctx context.Context, inputSource string) error {
 	}
 
 	if cfg.LangsFile != "" {
-		langs, langsErr := i18n.ParseLangsFile(cfg.LangsFile)
+		langs, langsErr, err := projectLanguages(cfg)
+		if err != nil {
+			return err
+		}
 		if langsErr != nil {
 			logger.Warn("failed to parse LANGS.md, continuing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
-			return executeMultilingualBuild(ctx, cfg.BaseDir(), langs, formats, outputOverride, overlay, logger)
+			return executeMultilingualBuild(ctx, cfg.BaseDir(), langs, cfg.Output.DefaultLanguage, formats, outputOverride, overlay, logger)
 		}
 	}
 

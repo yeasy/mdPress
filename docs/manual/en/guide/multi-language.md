@@ -41,8 +41,7 @@ Parsing rules, exactly as implemented:
 - **The link target must be the language directory.** A trailing slash is optional. Absolute paths and `..` are rejected.
 - An entry may point at the directory (`[English](en/)`) or at a file inside it (`[English](en/README.md)`); a file resolves to its directory.
 - Bullet style does not matter; `-` and `*` both work.
-- An arrow after the link, `→ zh/` or `-> zh/`, publishes the language at that folder of the output instead of at its own directory. `→ /` publishes it at the root.
-- `(default)` after the link marks the language the site root opens. It needs every language in a folder of its own.
+- `LANGS.md` says only which languages the book has and where their sources are. Where each is published, and which one the site root opens, are settings of whoever publishes the book (see [A folder for every language](#a-folder-for-every-language)).
 
 ### Adding a language to an existing book
 
@@ -67,11 +66,13 @@ The English pages keep their addresses, and the Chinese ones are under `/zh/`. T
 
 ### A folder for every language
 
-The sources can stay where they are while every language is published in a folder of its own. Add an arrow to the language beside `LANGS.md`, and mark the language the site root opens:
+The sources can stay where they are while every language is published in a folder of its own. `LANGS.md` stays as it is. In the `book.yaml` beside it, or in the overlay of the site that hosts the book (`mdpress build --overlay`), say where the language beside `LANGS.md` is published and which language the site root opens:
 
-```markdown
-- [English](.) → en/ (default)
-- [中文](zh/)
+```yaml
+output:
+  language_paths:
+    .: en/                  # by the directory LANGS.md names; "." is the book beside it
+  default_language: en-US   # the language the site root opens
 ```
 
 ```
@@ -81,7 +82,9 @@ _book/
 └── zh/
 ```
 
-Every language now has the same kind of address, and adding a language or changing the default changes no other address. The arrow names a folder of the output, never of the sources, so it works for any language: `[中文](cn/) → zh/` publishes a `cn/` directory at `/zh/`. When `book.language` is not set, the folder named by the arrow also names the language.
+Every language now has the same kind of address, and adding a language or changing the default changes no other address. `language_paths` names folders of the output, never of the sources, so it works for any language: `cn: zh/` publishes a `cn/` directory at `/zh/`, and `/` publishes a language at the root. A language left out is published in its own directory. `default_language` takes a language tag such as `zh-CN`, or just `zh` when one language has it; it needs every language in a folder of its own. When `book.language` is not set, the folder a language is published in also names it.
+
+The same book can then be published differently in different places: one host gives every language a folder, while the repository's own site and its PDFs keep the layout they always had.
 
 Moving a published language into a folder changes its addresses. A rebuild into the same output directory leaves the old pages where they were, so build into an empty directory, and have the web server send the old addresses to the new folder with a permanent (301) redirect.
 
@@ -170,7 +173,7 @@ Readers see one language at a time. In a two-language book, every site page has 
 
 The switch opens the **same page** in the other language, at the section being read when both pages have the same headings. Pages correspond by file name: `en/guide/setup.md` and `zh/guide/setup.md` are one page in two languages, with nothing to configure. A page that is not translated leads to the opening page of its chapter (`guide/README.md`), or else to the other language's home page.
 
-When every language has a directory of its own, the site root opens the language chosen last time, or else the first of the browser's languages the book has, or else the first language in `LANGS.md`. With a `(default)` language, the root opens that language unless the reader chose another one before: the browser's languages are not asked, and a reader or search engine without scripts is sent there too. Search engines are told that the `(default)` language is the one for readers of other languages (`hreflang="x-default"`). A link to a page never redirects. To see the list of every output, PDF and ePub included, open the root with `#languages` at the end of its address.
+When every language has a directory of its own, the site root opens the language chosen last time, or else the first of the browser's languages the book has, or else the first language in `LANGS.md`. With `output.default_language`, the root opens that language unless the reader chose another one before: the browser's languages are not asked, and a reader or search engine without scripts is sent there too. Search engines are told that the default language is the one for readers of other languages (`hreflang="x-default"`). A link to a page never redirects. To see the list of every output, PDF and ePub included, open the root with `#languages` at the end of its address.
 
 ### Search engines
 
@@ -236,7 +239,7 @@ https://docs.example.com/en/
 https://docs.example.com/zh/
 ```
 
-The root is a real `index.html`, so a web server serves it without extra configuration. A server that can redirect may send the root to the `(default)` language itself. It opens the reader's language at once, or its single-file HTML when no site was built. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
+The root is a real `index.html`, so a web server serves it without extra configuration. A server that can redirect may send the root to the default language itself. It opens the reader's language at once, or its single-file HTML when no site was built. Each `<lang>/` directory is also self-contained, so a language can be deployed on its own to a separate domain or bucket.
 
 ## Troubleshooting
 

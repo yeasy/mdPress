@@ -321,8 +321,17 @@ type OutputConfig struct {
 	MarginRight        string   `yaml:"margin_right"`       // e.g., "25mm"; unset means style.margin.right
 	GenerateBookmarks  bool     `yaml:"generate_bookmarks"` // Generate PDF bookmarks from headings (default true)
 	SiteURL            string   `yaml:"site_url"`           // Public base URL of the deployed site (e.g. https://user.github.io/repo); enables sitemap.xml
-	EditBase           string   `yaml:"edit_base"`          // Base URL for "edit this page" links (e.g. https://github.com/user/repo/edit/main/)
-	TaggedPDF          *bool    `yaml:"tagged_pdf"`         // Generate accessible tagged PDF (default true; false produces smaller files)
+	// LanguagePaths publishes each language LANGS.md lists in a folder of the
+	// output, by the directory LANGS.md names for it ("." for the language
+	// beside it), e.g. {".": "zh/"}. A language left out is published in its
+	// own directory. Read beside LANGS.md, or from a hosting overlay.
+	LanguagePaths map[string]string `yaml:"language_paths"`
+	// DefaultLanguage is the language, such as "zh-CN", that the output root
+	// opens when every language is published in a folder of its own. Without
+	// it the root offers the reader's browser language when there is one.
+	DefaultLanguage string `yaml:"default_language"`
+	EditBase        string `yaml:"edit_base"`  // Base URL for "edit this page" links (e.g. https://github.com/user/repo/edit/main/)
+	TaggedPDF       *bool  `yaml:"tagged_pdf"` // Generate accessible tagged PDF (default true; false produces smaller files)
 	// FooterHTML replaces the site's default "Built with mdPress" footer line.
 	// A nil pointer means "not configured" and keeps the default; an explicit
 	// empty string removes the line. It is a pointer for exactly that reason —

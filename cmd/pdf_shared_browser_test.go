@@ -78,7 +78,7 @@ func TestMultilingualPDFBuildSharesOneChrome(t *testing.T) {
 	quiet = true
 	handler := &recordingHandler{counts: map[string]int{}}
 	out := filepath.Join(root, "_book")
-	if err := buildMultilingualTree(context.Background(), root, langs, []string{"pdf"}, out, slog.New(handler), nil); err != nil {
+	if err := buildMultilingualTree(context.Background(), root, langs, "", []string{"pdf"}, out, slog.New(handler), nil); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -114,7 +114,7 @@ func TestMultilingualPDFBuildFallsBackWithoutSharedChrome(t *testing.T) {
 	quiet = true
 	handler := &recordingHandler{counts: map[string]int{}}
 	out := filepath.Join(root, "_book")
-	if err := buildMultilingualTree(context.Background(), root, langs, []string{"pdf"}, out, slog.New(handler), nil); err != nil {
+	if err := buildMultilingualTree(context.Background(), root, langs, "", []string{"pdf"}, out, slog.New(handler), nil); err != nil {
 		t.Fatalf("build without a shared Chrome: %v", err)
 	}
 	if got := handler.count("printing PDF in the shared Chrome"); got != 0 {

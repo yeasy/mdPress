@@ -112,6 +112,8 @@ chapters:
 | `margin_right` | string | PDF or Typst margin override such as `20mm`. |
 | `generate_bookmarks` | bool | Generate PDF bookmarks. |
 | `site_url` | string | Public base URL of the deployed site (e.g. `https://user.github.io/repo`). When set, a spec-compliant `sitemap.xml` with absolute `<loc>` and `<lastmod>` entries is generated for the `site` format; without it no sitemap is written. |
+| `language_paths` | map | With `LANGS.md`: the folder of the output each language is published in, by the directory `LANGS.md` names (`.` for the book beside it), e.g. `{.: zh/}`. A language left out is published in its own directory. See [Multi-language books](../guide/multi-language.md#a-folder-for-every-language). |
+| `default_language` | string | With `LANGS.md` and every language in a folder: the language the site root opens, e.g. `zh-CN`. |
 | `edit_base` | string | Base URL for "Edit this page" links (e.g. `https://github.com/user/repo/edit/main/`). When set, each site chapter gets an edit link. |
 | `tagged_pdf` | bool | Generate an accessible tagged PDF (default `true`). Set `false` for noticeably smaller files at the cost of accessibility tagging. |
 | `footer_html` | string | Replaces the site's default "Built with mdPress" footer line. Unset keeps the default; an explicit empty string (`footer_html: ""`) removes the line entirely. The value is emitted as raw HTML, on the same trust footing as raw HTML in your Markdown. |

@@ -384,18 +384,21 @@ func loopbackServeHost(host string) bool {
 // correctly, so what the author previewed was not what they would ship.
 func buildServeOutput(ctx context.Context, cfg *config.BookConfig, outputDir string, logger *slog.Logger, editor *server.SourceEditor) (previewBuild, error) {
 	if cfg.LangsFile != "" {
-		langs, err := i18n.ParseLangsFile(cfg.LangsFile)
+		langs, langsErr, err := projectLanguages(cfg)
 		if err != nil {
-			logger.Warn("failed to parse LANGS.md, previewing as a single-language project", slog.Any("error", err))
+			return previewBuild{}, err
+		}
+		if langsErr != nil {
+			logger.Warn("failed to parse LANGS.md, previewing as a single-language project", slog.Any("error", langsErr))
 		} else if len(langs) > 0 {
 			if editor != nil && !i18n.HasRoot(langs) {
 				return previewBuild{}, fmt.Errorf("--edit supports one volume at a time. Preview a language directory directly or select it with --subdir")
 			}
 			// The language beside LANGS.md is the book being previewed and
 			// edited; the others are there to switch to.
-			// LANGS.md may publish it in a folder of its own.
+			// output.language_paths may publish it in a folder of its own.
 			var root previewBuild
-			err := buildMultilingualTree(ctx, cfg.BaseDir(), langs, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
+			err := buildMultilingualTree(ctx, cfg.BaseDir(), langs, cfg.Output.DefaultLanguage, []string{"site"}, outputDir, logger, func(planned *config.BookConfig, siteDir string) error {
 				// The folder it is published in may name its language.
 				if !cfg.IsSet("book.language") {
 					cfg.Book.Language = planned.Book.Language

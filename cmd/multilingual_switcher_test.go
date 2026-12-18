@@ -58,7 +58,7 @@ func buildLanguages(t *testing.T, siteURL string, formats []string, languages ..
 	restoreGlobalFlags(t)
 	quiet = true
 	out := filepath.Join(root, "_book")
-	if err := buildMultilingualTree(context.Background(), root, langs, formats, out, slog.New(slog.DiscardHandler), nil); err != nil {
+	if err := buildMultilingualTree(context.Background(), root, langs, "", formats, out, slog.New(slog.DiscardHandler), nil); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	return out
@@ -407,11 +407,14 @@ func executeMultilingualBuildQuietly(t *testing.T, cfg *config.BookConfig, forma
 	t.Helper()
 	restoreGlobalFlags(t)
 	quiet = true
-	langs, err := i18n.ParseLangsFile(cfg.LangsFile)
-	if err != nil {
-		t.Fatal(err)
+	langs, langErr, err := projectLanguages(cfg)
+	if langErr != nil {
+		t.Fatal(langErr)
 	}
-	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), langs, formats, "", nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		return err
+	}
+	return executeMultilingualBuild(t.Context(), cfg.BaseDir(), langs, cfg.Output.DefaultLanguage, formats, "", nil, slog.New(slog.DiscardHandler))
 }
 
 // A host's overlay reaches every language, with each one's own address, and
@@ -446,7 +449,7 @@ func TestMultilingualOverlayAndSiteInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := executeMultilingualBuild(t.Context(), dir, langs, []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
+	if err := executeMultilingualBuild(t.Context(), dir, langs, "", []string{"site"}, out, overlay, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name string) string {
