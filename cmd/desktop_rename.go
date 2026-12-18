@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 )
@@ -172,7 +173,7 @@ func renameReferences(ctx context.Context, root *os.Root, project, outline strin
 	}
 	noteConfig := config.DefaultConfig()
 	noteConfig.SetBaseDir(project)
-	notes, partial := newWikiLinkResolver(noteConfig, true).Notes()
+	notes, partial := build.NewWikiLinkResolver(noteConfig, true).Notes()
 	if partial {
 		return nil, errors.New("the project has too many files to update its links safely")
 	}
@@ -199,7 +200,7 @@ func renameReferences(ctx context.Context, root *os.Root, project, outline strin
 			continue
 		}
 		remaining -= len(data)
-		links := parser.MoveReferences(normalizeLineEndings(data))
+		links := parser.MoveReferences(build.NormalizeLineEndings(data))
 		expected := slices.Clone(links)
 		var references []moveReference
 		for i, link := range links {
@@ -212,7 +213,7 @@ func renameReferences(ctx context.Context, root *os.Root, project, outline strin
 			continue
 		}
 		updated, err := rewriteMoveReferences(data, references)
-		if err != nil || !slices.Equal(parser.MoveReferences(normalizeLineEndings(updated)), expected) {
+		if err != nil || !slices.Equal(parser.MoveReferences(build.NormalizeLineEndings(updated)), expected) {
 			return nil, fmt.Errorf("some links in %s couldn’t be updated safely; edit them before renaming", file)
 		}
 		changes = append(changes, moveChange{file: file, before: data, after: updated})

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 )
 
@@ -448,7 +449,7 @@ func TestValidateMultilineHTMLLinksAndAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	missing, dead, err := findMarkdownLinkIssues(cfg, map[string]map[string]struct{}{"intro.md": {}, "guide.md": {}})
+	missing, dead, err := build.FindMarkdownLinkIssues(cfg, map[string]map[string]struct{}{"intro.md": {}, "guide.md": {}})
 	if err != nil || len(dead) != 0 || len(missing) != 1 || missing[0].Target != "missing.md" || missing[0].Line != 3 {
 		t.Fatalf("missing=%+v dead=%+v err=%v", missing, dead, err)
 	}

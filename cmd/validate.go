@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yeasy/mdpress/internal/attachment"
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
@@ -195,7 +196,7 @@ func (v *validationRun) loadConfig(ctx context.Context, targetDir string) (*conf
 	}
 	configPath, allowDiscovery := resolveConfigPath(sourceDir)
 	if !allowDiscovery && !utils.FileExists(configPath) {
-		return nil, "", errExplicitConfigMissing(configPath)
+		return nil, "", build.MissingConfigError(configPath)
 	}
 
 	if !utils.FileExists(configPath) {
@@ -383,7 +384,7 @@ func (v *validationRun) checkChapterContent(ctx context.Context, cfg *config.Boo
 // checkMarkdownLinks reports links that leave the build graph and anchors
 // that name no heading on the target page.
 func (v *validationRun) checkMarkdownLinks(cfg *config.BookConfig, chapterAnchors map[string]map[string]struct{}) {
-	unresolvedLinks, deadAnchors, linkErr := findMarkdownLinkIssues(cfg, chapterAnchors)
+	unresolvedLinks, deadAnchors, linkErr := build.FindMarkdownLinkIssues(cfg, chapterAnchors)
 	switch {
 	case linkErr != nil:
 		v.fail("Markdown link check failed: %v", linkErr)
@@ -510,10 +511,10 @@ func scanImageReferences(filePath string) ([]imageReference, error) {
 	htmlImgRegex := htmlImgSrcPattern
 
 	var images []imageReference
-	var fences fenceTracker
+	var fences build.FenceTracker
 	for i, rawLine := range lines {
 		// Examples inside code fences are not real references.
-		line := scannableLine(rawLine, &fences)
+		line := build.ScannableLine(rawLine, &fences)
 		if line == "" {
 			continue
 		}
@@ -564,7 +565,7 @@ func readMarkdownLines(filePath string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return strings.Split(string(normalizeLineEndings(content)), "\n"), nil
+	return strings.Split(string(build.NormalizeLineEndings(content)), "\n"), nil
 }
 
 type chapterValidationFinding struct {
@@ -599,20 +600,20 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 	// differently (raw CR line endings, unexpanded {{ book.version }}, other
 	// parser options) produced heading ids the published page does not have,
 	// and the link check then reported live anchors as dead.
-	chapters := newChapterParser(cfg, nil, nil)
-	wiki := newWikiLinkResolver(cfg, false)
+	chapters := build.NewChapterParser(cfg, nil, nil)
+	wiki := build.NewWikiLinkResolver(cfg, false)
 	headingIDs = make(map[string]map[string]struct{})
 	attachmentFormat := "site"
-	if containsBuildFormat(cfg.Output.Formats, "epub") {
+	if build.ContainsFormat(cfg.Output.Formats, "epub") {
 		attachmentFormat = "epub"
-	} else if containsBuildFormat(cfg.Output.Formats, "html") {
+	} else if build.ContainsFormat(cfg.Output.Formats, "html") {
 		attachmentFormat = "html"
 	}
 	plantUMLDiagrams := 0
 	diagrams := newMermaidValidator()
 	defer diagrams.close()
 
-	for chapterIndex, flat := range flattenChaptersWithDepth(cfg.Chapters) {
+	for chapterIndex, flat := range build.FlattenChaptersWithDepth(cfg.Chapters) {
 		if err := ctx.Err(); err != nil {
 			return issues, warnings, headingIDs, err
 		}
@@ -652,7 +653,7 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 			issues = append(issues, chapterFindingAt(file, 0, "Empty chapter %s: it has no content, so it produces no page and no navigation entry", file))
 		}
 
-		if diag := validateChapterTitleSequence(flat.Def.Title, headings); diag != nil {
+		if diag := build.ValidateChapterTitleSequence(flat.Def.Title, headings); diag != nil {
 			issues = append(issues, chapterFindingAt(file, diag.Line, "Chapter title numbering mismatch: %s (rule=%s)", file, diag.Rule))
 		}
 
@@ -690,7 +691,7 @@ func inspectChapterContent(ctx context.Context, cfg *config.BookConfig) (issues 
 	if err := ctx.Err(); err != nil {
 		return issues, warnings, headingIDs, err
 	}
-	if msg := plantUMLAvailabilityWarning(cfg, plantUMLDiagrams); msg != "" {
+	if msg := build.PlantUMLAvailabilityWarning(cfg, plantUMLDiagrams); msg != "" {
 		warnings = append(warnings, chapterValidationFinding{message: msg})
 	}
 	if msg := diagrams.warning(); msg != "" {
@@ -712,7 +713,7 @@ func inspectChapterSequence(chapters []config.ChapterDef) []chapterValidationFin
 		prevStyle := ""
 		prevTitle := ""
 		for _, ch := range items {
-			style := titleSequenceStyle(ch.Title)
+			style := build.TitleSequenceStyle(ch.Title)
 			seq, ok := parseSequenceParts(ch.Title)
 			if ok {
 				if prevStyle == style && len(prevSeq) == len(seq) && len(seq) > 0 {
@@ -745,14 +746,14 @@ var (
 )
 
 func parseSequenceParts(title string) ([]int, bool) {
-	if matches := decimalTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
+	if matches := build.DecimalTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
 		return splitSequenceParts(matches[1])
 	}
-	if matches := englishTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
+	if matches := build.EnglishTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
 		return splitSequenceParts(matches[1])
 	}
 	if matches := relaxedChineseTitleSequencePattern.FindStringSubmatch(title); len(matches) >= 2 {
-		value := parseChineseOrdinal(matches[1])
+		value := build.ParseChineseOrdinal(matches[1])
 		if value <= 0 && !strings.ContainsAny(matches[1], "零〇0") {
 			return nil, false
 		}

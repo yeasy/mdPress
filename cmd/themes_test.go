@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/theme"
 )
 
@@ -172,8 +173,8 @@ func TestGetAvailableThemes_DefaultFirst(t *testing.T) {
 		t.Fatal("getAvailableThemes should return at least one theme")
 	}
 
-	if themes[0].name != defaultThemeName {
-		t.Errorf("default theme %q should be first, got %q", defaultThemeName, themes[0].name)
+	if themes[0].name != build.DefaultThemeName {
+		t.Errorf("default theme %q should be first, got %q", build.DefaultThemeName, themes[0].name)
 	}
 	if !themes[0].isDefault {
 		t.Error("first theme should be marked as default")
@@ -436,7 +437,7 @@ func TestExecuteThemesShow_InvalidThemes(t *testing.T) {
 
 // TestExecuteThemesShow_PrintsLiveValuesAndCustomization verifies the show
 // output prints the live theme values and the supported customization path
-// (themes/<name>.yaml, matching customThemePath in build_orchestrator.go).
+// (themes/<name>.yaml, matching build.CustomThemePath in build_orchestrator.go).
 func TestExecuteThemesShow_PrintsLiveValuesAndCustomization(t *testing.T) {
 	tm := theme.NewThemeManager()
 	elegant, err := tm.Get("elegant")
@@ -461,7 +462,7 @@ func TestExecuteThemesShow_PrintsLiveValuesAndCustomization(t *testing.T) {
 		fmt.Sprintf("%dpt", elegant.FontSize),
 		// Configuration hint.
 		`theme: "elegant"`,
-		// Customization mechanism (must match customThemePath).
+		// Customization mechanism (must match build.CustomThemePath).
 		"themes/elegant.yaml",
 		// YAML example with required fields.
 		"page_size: " + elegant.PageSize,

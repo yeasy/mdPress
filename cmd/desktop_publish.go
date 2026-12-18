@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/internal/server"
@@ -45,8 +46,8 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 	// The outline tools exist to repair SUMMARY.md, so a stale entry must
 	// not keep them from opening the book.
 	ctx = config.WithMissingChapters(ctx)
-	request := projectRequest{Source: directory, LocalOnly: true, Config: commandConfigFile(), Trust: commandTrustFlags()}
-	proj, err := openProject(request, slog.Default())
+	request := build.ProjectRequest{Source: directory, LocalOnly: true, Config: commandConfigFile(), Trust: commandTrustFlags()}
+	proj, err := build.OpenProject(request, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -71,15 +72,15 @@ func runDesktopPublish(ctx context.Context, directory, operation string, input i
 			return encodeDesktopExportPreflight(ctx, proj.Dir, "", cfg, export, output)
 		}
 	}
-	configPath, _ := proj.configLocation()
+	configPath, _ := proj.ConfigLocation()
 	if projectRelativePath(proj.Dir, proj.Dir, configPath) == "" {
 		return errors.New("use the configuration inside this project")
 	}
-	cfg, err := proj.loadConfig(ctx, request, slog.Default())
+	cfg, err := proj.LoadConfig(ctx, request, slog.Default())
 	if err != nil {
 		return err
 	}
-	if needsLanguageFolder(cfg) {
+	if build.NeedsLanguageFolder(cfg) {
 		return errors.New("open one of the book’s language folders before running a publish check")
 	}
 	if contentFolder := cfg.BaseDir(); filepath.Clean(contentFolder) != proj.Dir &&

@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 // resetCommandTree puts every flag in the Cobra tree back to its default and
@@ -150,7 +151,7 @@ func TestParseFormatFlag(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := ParseFormats(tt.raw)
+			got, err := build.ParseFormats(tt.raw)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("ParseFormats(%q) should fail, got %v", tt.raw, got)
@@ -209,7 +210,7 @@ output:
 `)
 
 	t.Chdir(workspace)
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	buildFormat = "html"
 	buildOutput = ""
 	buildSummary = ""
@@ -243,7 +244,7 @@ func TestBuildRejectsBranchWithoutRemoteSource(t *testing.T) {
 	defer suppressOutput(t)()
 
 	t.Chdir(t.TempDir())
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 	buildFormat = "html"
 	buildSubDir = ""
 	buildBranch = "main"

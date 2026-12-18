@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 )
@@ -97,7 +98,7 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 	// interpreting example links inside code or guessing raw line syntax.
 	noteConfig := config.DefaultConfig()
 	noteConfig.SetBaseDir(directory)
-	notes, partial := newWikiLinkResolver(noteConfig, true).Notes()
+	notes, partial := build.NewWikiLinkResolver(noteConfig, true).Notes()
 	files := make([]string, 1, len(notes)+2)
 	files[0] = from
 	for _, file := range notes {
@@ -126,7 +127,7 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 			continue
 		}
 		remaining -= len(data)
-		links := parser.MoveReferences(normalizeLineEndings(data))
+		links := parser.MoveReferences(build.NormalizeLineEndings(data))
 		affected := len(result.References)
 		expected := slices.Clone(links)
 		for i, link := range links {
@@ -143,7 +144,7 @@ func previewManuscriptMove(ctx context.Context, directory string, cfg *config.Bo
 			continue
 		}
 		updated, err := rewriteMoveReferences(data, result.References[affected:])
-		if err != nil || !slices.Equal(parser.MoveReferences(normalizeLineEndings(updated)), expected) {
+		if err != nil || !slices.Equal(parser.MoveReferences(build.NormalizeLineEndings(updated)), expected) {
 			result.ApplyError = "some references could not be rewritten safely; edit them in the source before moving"
 			continue
 		}

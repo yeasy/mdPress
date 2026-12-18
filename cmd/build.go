@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 var (
@@ -52,8 +53,8 @@ var allowPlugins bool
 var allowRemoteHTML bool
 
 // commandTrustFlags collects the flags the trust policy is computed from.
-func commandTrustFlags() trustFlags {
-	return trustFlags{
+func commandTrustFlags() build.TrustFlags {
+	return build.TrustFlags{
 		AllowPlugins: allowPlugins,
 		AllowRawHTML: allowRemoteHTML,
 		NoPlugins:    noBuildPlugins,
@@ -62,8 +63,8 @@ func commandTrustFlags() trustFlags {
 
 // commandRunSettings collects the flags that change how a build reports and
 // what it publishes.
-func commandRunSettings() runSettings {
-	return runSettings{
+func commandRunSettings() build.RunSettings {
+	return build.RunSettings{
 		Quiet:          quiet,
 		Verbose:        verbose,
 		PlanOnly:       buildPlanOnly,
@@ -124,7 +125,7 @@ Examples:
 		// executeBuild runs, so `--format ""` used to quietly build a PDF
 		// instead of reporting the typo (usually an unset shell variable).
 		if cmd.Flags().Changed("format") && strings.TrimSpace(buildFormat) == "" {
-			return EmptyFormatError()
+			return build.EmptyFormatError()
 		}
 		if cmd.Flags().Changed("reading-file") && buildReadingFile == "" {
 			return fmt.Errorf("--reading-file requires a relative Markdown path")
@@ -158,7 +159,7 @@ func init() {
 
 	// --format takes a comma-separated list, so complete element by element.
 	_ = buildCmd.RegisterFlagCompletionFunc("format", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return completeCommaSeparated(FormatNames, toComplete), cobra.ShellCompDirectiveNoFileComp
+		return completeCommaSeparated(build.FormatNames, toComplete), cobra.ShellCompDirectiveNoFileComp
 	})
 	// --summary names a Markdown file; --output can be either a file or a
 	// directory depending on the format, so it keeps plain file completion.
@@ -168,7 +169,7 @@ func init() {
 
 // executeBuild runs `mdpress build` with the command's flags.
 func executeBuild(ctx context.Context, inputSource string) error {
-	return Build(ctx, Options{
+	return build.Build(ctx, build.Options{
 		Source:  inputSource,
 		Branch:  buildBranch,
 		SubDir:  buildSubDir,

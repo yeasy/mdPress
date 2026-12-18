@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/plugin"
@@ -122,8 +123,8 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// Exactly as `build` does: the preview used to resolve the source on its
 	// own, ignored --subdir for a local project (previewing the parent
 	// directory instead) and silently accepted --branch without a source.
-	req := projectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary, LocalOnly: opts.Edit, Config: commandConfigFile(), Trust: commandTrustFlags()}
-	proj, err := openProject(req, logger)
+	req := build.ProjectRequest{Source: inputSource, Branch: buildBranch, SubDir: buildSubDir, Summary: buildSummary, LocalOnly: opts.Edit, Config: commandConfigFile(), Trust: commandTrustFlags()}
+	proj, err := build.OpenProject(req, logger)
 	if err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// A post deleted or renamed while its SUMMARY.md entry remains leaves
 	// that entry out of the preview rather than stopping it.
 	loadConfig := func(ctx context.Context) (*config.BookConfig, error) {
-		return proj.loadConfig(config.WithMissingChapters(ctx), req, logger)
+		return proj.LoadConfig(config.WithMissingChapters(ctx), req, logger)
 	}
 
 	cfg, err := loadConfig(ctx)
@@ -156,7 +157,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// This runs before any cleanup: a refused run must leave the filesystem
 	// exactly as it found it. The sweep below used to run first, so `serve`
 	// deleted scratch next to the output and only then bailed out.
-	if _, err := planSiteOutput(outputDir, cfg); err != nil {
+	if _, err := build.PlanSiteOutput(outputDir, cfg); err != nil {
 		return err
 	}
 
@@ -206,17 +207,17 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	standalone := &standaloneWriter{logger: logger}
 	defer standalone.Cancel()
 
-	previewResources := buildResources{Trust: proj.Trust, Run: commandRunSettings()}
+	previewResources := build.Resources{Trust: proj.Trust, Run: commandRunSettings()}
 	var publishedPages atomic.Value // holds the immutable chapter URLs from the last successful build
 	var publishedConfig atomic.Pointer[config.BookConfig]
-	publish := func(cfg *config.BookConfig, built previewBuild) {
+	publish := func(cfg *config.BookConfig, built build.PreviewBuild) {
 		publishedConfig.Store(cfg)
 		// The editor must keep using the visible site's sources if a swap fails.
 		if srv.Editor != nil {
-			srv.Editor.SetPages(cfg.BaseDir(), built.editablePages)
+			srv.Editor.SetPages(cfg.BaseDir(), built.EditablePages)
 		}
-		publishedPages.Store(built.pages)
-		standalone.Start(ctx, built.standalone, filepath.Join(outputDir, built.dir))
+		publishedPages.Store(built.Pages)
+		standalone.Start(ctx, built.Standalone, filepath.Join(outputDir, built.Dir))
 	}
 
 	srv.BuildFunc = func() error {
@@ -228,29 +229,29 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			return fmt.Errorf("reload config: %w", err)
 		}
 		// Build to a temporary directory first, then swap on success.
-		staging, err := newSiteStaging(filepath.Dir(outputDir), serveStagingDirPattern)
+		staging, err := build.NewSiteStaging(filepath.Dir(outputDir), serveStagingDirPattern)
 		if err != nil {
 			return fmt.Errorf("create temp output dir: %w", err)
 		}
 		defer staging.Discard(logger)
-		built, buildErr := buildServeOutput(ctx, newCfg, previewResources, staging.Site, logger, srv.Editor != nil)
+		built, buildErr := build.BuildPreview(ctx, newCfg, previewResources, staging.Site, logger, srv.Editor != nil)
 		if buildErr != nil {
 			return buildErr
 		}
 		// Downloads may have been added since the preview started.
-		keepOthers, err := planSiteOutput(outputDir, newCfg)
+		keepOthers, err := build.PlanSiteOutput(outputDir, newCfg)
 		if err != nil {
 			return err
 		}
 		if err := srv.SwapOutput(func() error {
 			if keepOthers {
-				return staging.overlay(outputDir)
+				return staging.Overlay(outputDir)
 			}
-			return staging.install(outputDir, logger)
+			return staging.Install(outputDir, logger)
 		}); err != nil {
 			// Rename can fail across devices; fall back to building in place.
 			logger.Debug("Site swap failed, rebuilding in place", slog.Any("error", err))
-			if built, err = buildServeOutput(ctx, newCfg, previewResources, outputDir, logger, srv.Editor != nil); err != nil {
+			if built, err = build.BuildPreview(ctx, newCfg, previewResources, outputDir, logger, srv.Editor != nil); err != nil {
 				return err
 			}
 		}
@@ -260,12 +261,12 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 
 	// Initial build.
 	logger.Info("Running initial site build", slog.String("title", cfg.Book.Title))
-	built, err := buildServeOutput(ctx, cfg, previewResources, outputDir, logger, srv.Editor != nil)
+	built, err := build.BuildPreview(ctx, cfg, previewResources, outputDir, logger, srv.Editor != nil)
 	if err != nil {
 		return fmt.Errorf("failed to build site: %w", err)
 	}
 	publish(cfg, built)
-	if localPreview && !proj.Remote && built.pages != nil {
+	if localPreview && !proj.Remote && built.Pages != nil {
 		if opts.Edit {
 			srv.ReadOutline = func(ctx context.Context) (*config.EditableOutline, error) {
 				current, err := loadConfig(ctx)
@@ -291,19 +292,19 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 			srv.Editor.TitleEditable = func() bool { return titlesEditable(publishedConfig.Load()) }
 		}
 		srv.PublishedPage = func(file string) string {
-			return publishedPages.Load().(previewPages)[linkrewrite.NormalizePath(file)]
+			return publishedPages.Load().(build.PreviewPages)[linkrewrite.NormalizePath(file)]
 		}
 		srv.PublishCheck = func(ctx context.Context) ([]server.PublishIssue, error) {
 			current, err := loadConfig(ctx)
 			if err != nil {
 				return nil, err
 			}
-			if needsLanguageFolder(current) {
+			if build.NeedsLanguageFolder(current) {
 				return nil, fmt.Errorf("select a language directory with --subdir to check a multilingual book")
 			}
-			configPath, _ := proj.configLocation()
+			configPath, _ := proj.ConfigLocation()
 			issues, err := collectPublishIssues(ctx, current, configPath)
-			pages := publishedPages.Load().(previewPages)
+			pages := publishedPages.Load().(build.PreviewPages)
 			for i := range issues {
 				issues[i].Page = pages[linkrewrite.NormalizePath(issues[i].File)]
 			}
@@ -315,7 +316,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 				if err != nil {
 					return err
 				}
-				configPath, _ := proj.configLocation()
+				configPath, _ := proj.ConfigLocation()
 				return applyPublishFix(ctx, current, configPath, id, value)
 			}
 		}
@@ -324,7 +325,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	// before_serve and after_serve bracket the server's life. Each rebuild
 	// loads and releases plugins of its own, so these two phases use a set
 	// loaded once, under the same trust rules as a build.
-	servePlugins, err := loadBookPlugins(cfg, proj.Trust, logger)
+	servePlugins, err := build.LoadBookPlugins(cfg, proj.Trust, logger)
 	if err != nil {
 		return err
 	}
@@ -334,7 +335,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		}
 	}()
 	serveHook := func(ctx context.Context, phase plugin.Phase) {
-		runPluginHook(servePlugins, &plugin.HookContext{Context: ctx, Config: cfg, Phase: phase, Metadata: map[string]any{}}, logger)
+		build.RunPluginHook(servePlugins, &plugin.HookContext{Context: ctx, Config: cfg, Phase: phase, Metadata: map[string]any{}}, logger)
 	}
 	serveHook(ctx, plugin.PhaseBeforeServe)
 
@@ -397,7 +398,7 @@ type standaloneWriter struct {
 
 // Start renders and writes outputDir/standalone.html in the background,
 // superseding any render still pending. A nil render does nothing.
-func (w *standaloneWriter) Start(parent context.Context, render standaloneRender, outputDir string) {
+func (w *standaloneWriter) Start(parent context.Context, render build.StandaloneRender, outputDir string) {
 	w.Cancel()
 	if render == nil {
 		return

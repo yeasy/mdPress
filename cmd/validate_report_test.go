@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 func TestWriteValidationReportMarkdown(t *testing.T) {
@@ -78,7 +80,7 @@ func TestWriteDoctorReportMarkdown(t *testing.T) {
 		ProjectLoadable:   true,
 		ProjectTitle:      "Sample",
 		Warnings:          []string{"LANGS.md not found"},
-		UnresolvedMarkdown: []unresolvedMarkdownLink{
+		UnresolvedMarkdown: []build.UnresolvedMarkdownLink{
 			{Source: "appendix/README.md", Target: "example_guidelines.md"},
 		},
 	}

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/output"
@@ -33,7 +34,7 @@ func writeProjectGraph(ctx context.Context, directory string, destination io.Wri
 
 	cfg := config.DefaultConfig()
 	cfg.SetBaseDir(directory)
-	wiki := newWikiLinkResolver(cfg, true)
+	wiki := build.NewWikiLinkResolver(cfg, true)
 	notes, walkPartial := wiki.Notes()
 	// Start at the root so the project outline and readme stay visible even
 	// when an archive tree holds more notes than the graph's source budget.
@@ -67,7 +68,7 @@ func writeProjectGraph(ctx context.Context, directory string, destination io.Wri
 			continue
 		}
 		remaining -= len(content)
-		content = normalizeLineEndings(content)
+		content = build.NormalizeLineEndings(content)
 		body, headings, err := parser.Parse(content)
 		if err != nil {
 			partial = true

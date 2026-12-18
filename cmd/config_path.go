@@ -1,5 +1,7 @@
 package cmd
 
+import "github.com/yeasy/mdpress/internal/build"
+
 // configExplicitlySet reports whether the user passed --config.
 //
 // It asks cobra whether the flag was seen on the command line rather than
@@ -13,16 +15,16 @@ func configExplicitlySet() bool {
 	}
 	// Fall back to the value for callers that set cfgFile directly rather than
 	// through flag parsing (tests, and any future embedding of the commands).
-	return cfgFile != "" && cfgFile != defaultConfigName
+	return cfgFile != "" && cfgFile != build.DefaultConfigName
 }
 
 // commandConfigFile is the --config flag as a build reads it.
-func commandConfigFile() configFile {
-	return configFile{Path: cfgFile, Explicit: configExplicitlySet()}
+func commandConfigFile() build.ConfigFile {
+	return build.ConfigFile{Path: cfgFile, Explicit: configExplicitlySet()}
 }
 
 // resolveConfigPath decides which config file a command should load; see
-// configFile.resolve.
+// build.ConfigFile.Resolve.
 func resolveConfigPath(workDir string) (path string, allowDiscovery bool) {
-	return commandConfigFile().resolve(workDir)
+	return commandConfigFile().Resolve(workDir)
 }
