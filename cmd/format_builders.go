@@ -259,6 +259,10 @@ func useDefaultPDFTypography(cfg *config.BookConfig) bool {
 		style.FontFamily == "" && style.CustomCSS == "" && customThemePath(cfg) == ""
 }
 
+// rasterizeEPUBCover draws the default ePub cover; a variable so tests can
+// replace Chrome.
+var rasterizeEPUBCover = pdf.RasterizeSVG
+
 // startPDFBrowser starts Chrome; a variable so tests can observe it.
 var startPDFBrowser = pdf.StartBrowser
 
@@ -875,6 +879,11 @@ func (b *epubBuilder) Build(ctx context.Context, bc *buildContext, baseName stri
 	// Remote images are downloaded while packaging; an interrupted build
 	// must not keep waiting on them.
 	epubGen.SetContext(ctx)
+	// Draw the default cover as a PNG too, in the build's Chrome or one
+	// started for it; without Chrome the ePub keeps the SVG cover.
+	epubGen.SetCoverRasterizer(func(svg []byte, width, height int) ([]byte, error) {
+		return rasterizeEPUBCover(ctx, bc.PDFBrowser, svg, width, height)
+	})
 	// Keep source paths until the EPUB writer knows the final archive names.
 	for i, ch := range bc.ChaptersHTML {
 		var sourceFile, sourceDir string

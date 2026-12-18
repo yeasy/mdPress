@@ -104,6 +104,8 @@ type EpubGenerator struct {
 	thm *theme.Theme
 	// ctx bounds remote image downloads; nil means context.Background().
 	ctx context.Context
+	// rasterizeCover, when set, draws the default cover as a PNG.
+	rasterizeCover CoverRasterizer
 }
 
 type epubAsset struct {
