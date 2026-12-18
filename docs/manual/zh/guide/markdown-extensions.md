@@ -384,6 +384,24 @@ JavaScript 对象表示法 - 一种轻量级数据交换格式。
 安装步骤见 {{ref:install-tools}}。
 ```
 
+### 图表编号
+
+给图片或表格指定 ID，即可自动编号，并用 `{{ref:ID}}` 引用。ID 写在独占一段的图片后面，或写在表格下面紧挨着的一行：
+
+```markdown
+![构建流程](images/pipeline.png){#fig-pipeline}
+
+| 格式 | 渲染引擎 |
+|------|----------|
+| PDF  | Chromium |
+| ePub | 无       |
+{#tab-engines}
+
+如 {{ref:fig-pipeline}} 所示，各格式的渲染引擎见 {{ref:tab-engines}}。
+```
+
+图片会成为带图题的插图，图题为“图1: 构建流程”，取自图片的替代文字；表格上方加上表题“表1”。图和表在全书范围内连续编号，标签随书的语言变化（英文书为“Figure 1”“Table 1”），引用处显示同样的标签。网站、HTML、PDF、ePub 和 Typst PDF 中的编号与图题一致。
+
 ## 高级功能
 
 ### 组合功能

@@ -18,6 +18,8 @@ import (
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+
+	"github.com/yeasy/mdpress/internal/markdown"
 )
 
 // MarkdownToTypstConverter converts CommonMark + GFM Markdown to Typst markup.
@@ -52,10 +54,25 @@ type MarkdownToTypstConverter struct {
 	// with '\' separators normalized) and remote or data: URLs — which Typst
 	// cannot load — fall back to the alt text.
 	ResolveImage func(dest string) (path string, ok bool)
+	// References numbers the figures and tables marked with "{#id}" and
+	// resolves {{ref:id}} placeholders exactly as the HTML output does. When
+	// nil, placeholders stay literal and a figure's caption is its alt text.
+	References References
 	// Logger receives warnings about content the PDF cannot reproduce, such
 	// as a link to a heading that does not exist. Each distinct warning is
 	// logged once per conversion. When nil, slog.Default() is used.
 	Logger *slog.Logger
+}
+
+// References is the book's cross-reference index, built from the HTML
+// output (crossref.Resolver), so the Typst PDF prints the same numbers.
+type References interface {
+	// ReferenceText returns the text of a {{ref:id}} placeholder written in
+	// the chapter file chapter ("Figure 1", "§1.2").
+	ReferenceText(chapter, id string) (string, bool)
+	// CaptionText returns the numbered caption of the figure or table id
+	// ("Figure 1: Architecture").
+	CaptionText(id string) (string, bool)
 }
 
 // newMarkdownParser returns a goldmark instance configured with the same
@@ -72,7 +89,7 @@ func newMarkdownParser() goldmark.Markdown {
 		),
 		// "## Heading {#custom-id}" sets the heading id instead of printing
 		// the braces, exactly as in the HTML output.
-		goldmark.WithParserOptions(parser.WithAttribute()),
+		goldmark.WithParserOptions(parser.WithAttribute(), markdown.CrossRefTargets()),
 	)
 }
 
@@ -93,7 +110,7 @@ func (c *MarkdownToTypstConverter) Convert(markdown string) string {
 func (c *MarkdownToTypstConverter) ConvertBook(chapters []Chapter) string {
 	w := &warner{logger: c.Logger}
 	r := &typstRenderer{
-		book:         newBook(chapters, w.warn),
+		book:         newBook(chapters, c.References, w.warn),
 		resolveImage: c.ResolveImage,
 		warn:         w.warn,
 	}
@@ -231,6 +248,8 @@ func (r *typstRenderer) renderBlock(n ast.Node, topLevel bool) {
 		r.w.afterCall = out.afterCall
 	case *extast.Table:
 		r.renderTable(n)
+	case *markdown.Figure:
+		r.renderFigure(n)
 	default:
 		r.renderBlockChildren(n, false, false)
 	}
@@ -288,10 +307,63 @@ func (r *typstRenderer) renderList(n *ast.List) {
 	r.w.afterCall = true
 }
 
+// renderFigure writes an image marked "{#id}" as a figure with the caption
+// the HTML output gives it, carrying the label {{ref:id}} links to.
+func (r *typstRenderer) renderFigure(n *markdown.Figure) {
+	id := attributeString(n, "id")
+	caption, ok := r.book.caption(id)
+	if !ok {
+		if img := figureImage(n); img != nil {
+			caption = r.source(plainText(img, r.src))
+		}
+	}
+	r.w.raw("#figure([")
+	r.renderInlineChildren(n)
+	r.w.raw("]")
+	if caption != "" {
+		r.w.raw(", caption: [" + escapeTypstText(caption) + "]")
+	}
+	r.w.raw(", numbering: none)")
+	r.w.afterCall = true
+	r.w.call(typstLabelMarkup(targetLabel(id)))
+}
+
+// figureImage returns the image a Figure shows.
+func figureImage(n *markdown.Figure) *ast.Image {
+	c := n.FirstChild()
+	if link, ok := c.(*ast.Link); ok {
+		c = link.FirstChild()
+	}
+	img, _ := c.(*ast.Image)
+	return img
+}
+
+// attributeString returns a node attribute set from Markdown, or "".
+func attributeString(n ast.Node, name string) string {
+	v, ok := n.AttributeString(name)
+	if !ok {
+		return ""
+	}
+	b, _ := v.([]byte)
+	return string(b)
+}
+
 func (r *typstRenderer) renderTable(n *extast.Table) {
 	columns := len(n.Alignments)
 	if columns == 0 {
 		return
+	}
+	if id := attributeString(n, "id"); id != "" {
+		// A table marked "{#id}" is a cross-reference target: its caption,
+		// above it as in the HTML output, carries the label.
+		if caption, ok := r.book.caption(id); ok {
+			r.w.raw("#align(center)[" + escapeTypstText(caption) + "]")
+		} else {
+			r.w.raw("#metadata(none)")
+		}
+		r.w.afterCall = true
+		r.w.call(typstLabelMarkup(targetLabel(id)))
+		r.w.raw("\n")
 	}
 	aligns := make([]string, columns)
 	for i, a := range n.Alignments {

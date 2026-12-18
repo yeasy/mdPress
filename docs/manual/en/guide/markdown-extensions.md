@@ -408,6 +408,31 @@ Download the tools for your operating system.
 See {{ref:install-tools}} for the installation steps.
 ```
 
+### Numbered figures and tables
+
+Give an image or a table an ID to number it and refer to it with `{{ref:ID}}`.
+Write the ID right after an image that stands alone in its paragraph, or on
+the line directly below a table:
+
+```markdown
+![Build pipeline](images/pipeline.png){#fig-pipeline}
+
+| Format | Engine   |
+|--------|----------|
+| PDF    | Chromium |
+| ePub   | none     |
+{#tab-engines}
+
+As {{ref:fig-pipeline}} shows, {{ref:tab-engines}} lists the engines.
+```
+
+The image becomes a figure captioned "Figure 1: Build pipeline", with its alt
+text as the caption, and the table gets the caption "Table 1" above it. Figures
+and tables are numbered through the whole book, in the language of the book
+("图1", "表1" in a Chinese book), and each reference prints the same label.
+Numbering and captions are the same in the site, HTML, PDF, ePub and Typst
+PDF.
+
 ## Advanced Features
 
 ### Combined Features

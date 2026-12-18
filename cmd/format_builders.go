@@ -18,6 +18,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/config"
+	"github.com/yeasy/mdpress/internal/crossref"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/output"
@@ -54,7 +55,10 @@ type buildContext struct {
 	ChaptersHTML    []renderer.ChapterHTML
 	ChapterFiles    []string
 	ChapterMarkdown []string
-	CustomCSS       string
+	// References is the cross-reference index the chapters' HTML was
+	// resolved with; nil when there is none.
+	References *crossref.Resolver
+	CustomCSS  string
 	// SiteDir is the directory the "site" format writes into. When empty the
 	// site builder falls back to "<baseName>_site" (used for multi-language
 	// builds, where each language needs a distinct directory). Single-language
@@ -940,7 +944,7 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		typstTimeout = defaultTypstTimeout
 	}
 
-	typstGen := typst.NewGenerator(
+	typstOpts := []typst.GeneratorOption{
 		typst.WithTimeout(typstTimeout),
 		typst.WithPageSize(bc.Config.Style.PageSize),
 		typst.WithTitle(bc.Config.Book.Title),
@@ -956,7 +960,11 @@ func (b *typstBuilder) Build(ctx context.Context, bc *buildContext, baseName str
 		typst.WithLineHeight(bc.Theme.LineHeight),
 		typst.WithRootDir(typstRoot),
 		typst.WithMargins(typstMargins(bc.Config)),
-	)
+	}
+	if bc.References != nil {
+		typstOpts = append(typstOpts, typst.WithReferences(bc.References))
+	}
+	typstGen := typst.NewGenerator(typstOpts...)
 
 	if err := typstGen.GenerateBook(ctx, chapters, outputPath); err != nil {
 		return fmt.Errorf("failed to generate PDF via Typst: %w", err)

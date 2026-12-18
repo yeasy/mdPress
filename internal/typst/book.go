@@ -1,6 +1,7 @@
 package typst
 
 import (
+	"bytes"
 	"fmt"
 	"html"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	extast "github.com/yuin/goldmark/extension/ast"
 
+	"github.com/yeasy/mdpress/internal/crossref"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
 )
@@ -78,16 +80,29 @@ type book struct {
 	// as it does in the single-file HTML, where the first chapter keeps the
 	// un-namespaced id.
 	firstID map[string]string
+	refs    References
+}
+
+// caption returns the numbered caption of the figure or table id.
+func (b *book) caption(id string) (string, bool) {
+	if b.refs == nil || id == "" {
+		return "", false
+	}
+	return b.refs.CaptionText(id)
 }
 
 // Label namespaces. Heading ids never contain ':' unless an author wrote
-// one in a custom id, and the three prefixes differ before the first ':',
+// one in a custom id, and the four prefixes differ before the first ':',
 // so the namespaces cannot collide.
 func chapterLabel(chapter int) string { return "mdpress-ch:" + strconv.Itoa(chapter) }
 
 func headingLabelName(chapter int, id string) string {
 	return "mdpress:" + strconv.Itoa(chapter) + ":" + id
 }
+
+// targetLabel is the label of a figure or table marked "{#id}". Like the
+// HTML ids it stands for, it is shared by the whole book.
+func targetLabel(id string) string { return "mdpress-ref:" + id }
 
 func footnoteLabel(chapter, index int) string {
 	return "mdpress-fn:" + strconv.Itoa(chapter) + ":" + strconv.Itoa(index)
@@ -132,8 +147,8 @@ func isLabelLiteral(s string) bool {
 }
 
 // newBook parses and indexes chapters.
-func newBook(chapters []Chapter, warn func(key, msg string, args ...any)) *book {
-	b := &book{byFile: map[string]*bookChapter{}, firstID: map[string]string{}}
+func newBook(chapters []Chapter, refs References, warn func(key, msg string, args ...any)) *book {
+	b := &book{byFile: map[string]*bookChapter{}, firstID: map[string]string{}, refs: refs}
 	ids := markdown.NewParser()
 	for i, c := range chapters {
 		ch := &bookChapter{
@@ -150,12 +165,14 @@ func newBook(chapters []Chapter, warn func(key, msg string, args ...any)) *book 
 		// strips it before parsing, and so must this one, or the heading
 		// list below would not line up with the parsed document.
 		src, _ := markdown.StripLeadingMetadata(raw)
+		src = resolveReferences(src, c.File, refs)
 		// Formulas are taken out before parsing, as the HTML pipeline does,
 		// so "_" and "*" inside them are not read as emphasis.
 		ch.src, ch.formulas = extractMath(src)
 		ch.doc = parseMarkdown(ch.src)
 		ch.collect()
 		ch.assignHeadingLabels(ids, raw, warn)
+		ch.labelTargets()
 		ch.placeAnchor()
 		if ch.File != "" {
 			b.byFile[linkrewrite.NormalizePath(ch.File)] = ch
@@ -179,6 +196,48 @@ func (ch *bookChapter) collect() {
 		}
 		return ast.WalkContinue, nil
 	})
+}
+
+// labelTargets makes the figures and tables marked "{#id}" reachable by
+// "#id" links, as their ids are in the HTML. Like a {{ref:id}}, the id names
+// the figure or table before a heading with the same id.
+func (ch *bookChapter) labelTargets() {
+	_ = ast.Walk(ch.doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.(type) {
+		case *markdown.Figure, *extast.Table:
+			if id := attributeString(n, "id"); id != "" {
+				ch.ids[anchorKey(id)] = targetLabel(id)
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+}
+
+// resolveReferences replaces each {{ref:id}} placeholder outside code with a
+// Markdown link to its target, labeled as the HTML output labels it; the
+// link then resolves like any "#id" link. A placeholder refs cannot resolve
+// stays literal, as it does in the HTML, where the build reports it.
+func resolveReferences(src []byte, chapter string, refs References) []byte {
+	if refs == nil || !bytes.Contains(src, []byte("{{ref:")) {
+		return src
+	}
+	replace := func(text string) string {
+		return crossref.PlaceholderPattern.ReplaceAllStringFunc(text, func(placeholder string) string {
+			id := crossref.PlaceholderPattern.FindStringSubmatch(placeholder)[1]
+			label, ok := refs.ReferenceText(chapter, id)
+			if !ok {
+				return placeholder
+			}
+			return "[" + escapeMarkdownText(label) + "](<#" + angleDestinationReplacer.Replace(id) + ">)"
+		})
+	}
+	return []byte(markdown.ProcessOutsideCode(string(src), func(chunk string) string {
+		return markdown.ProcessOutsideCodeSpans(chunk, replace)
+	}))
 }
 
 // headings returns the headings of the chapter in document order.

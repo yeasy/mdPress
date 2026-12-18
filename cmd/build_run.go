@@ -16,6 +16,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/cover"
+	"github.com/yeasy/mdpress/internal/crossref"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/mermaid"
 	"github.com/yeasy/mdpress/internal/pdf"
@@ -334,6 +335,7 @@ func executeBuildWithResources(ctx context.Context, cfg *config.BookConfig, form
 		ChaptersHTML:    book.Chapters,
 		ChapterFiles:    book.ChapterFiles,
 		ChapterMarkdown: book.ChapterMarkdown,
+		References:      book.References,
 		CustomCSS:       customCSS,
 		SiteDir:         siteDir,
 		// Any format other than the site itself writes its file into the base
@@ -387,7 +389,10 @@ type builtBook struct {
 	// AllHeadings contains chapter roots and body headings for the printed TOC. The
 	// glossary appendix is not in it; see tocHeadingsForBook.
 	AllHeadings []toc.HeadingInfo
-	Issues      []projectIssue
+	// References is the book's cross-reference index, for formats that are
+	// not made from the chapters' HTML (Typst).
+	References *crossref.Resolver
+	Issues     []projectIssue
 	// HasGlossary reports whether the last chapter is the synthesized
 	// glossary appendix.
 	HasGlossary bool
@@ -429,6 +434,7 @@ func assembleBookWith(ctx context.Context, orchestrator *buildOrchestrator, shar
 		ChapterFiles:    result.ChapterFiles,
 		ChapterMarkdown: result.ChapterMarkdown,
 		AllHeadings:     result.AllHeadings,
+		References:      result.Resolver,
 		Issues:          result.Issues,
 	}
 	if orchestrator.Gloss != nil && len(orchestrator.Gloss.Terms) > 0 {
