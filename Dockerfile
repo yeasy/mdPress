@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -o /usr/local/bin/mdpress .
 
 # ---- Minimal image (HTML, site, ePub — no PDF) ----
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS minimal
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS minimal
 
 RUN apk add --no-cache ca-certificates
 
@@ -45,7 +45,7 @@ ENTRYPOINT ["mdpress"]
 CMD ["--help"]
 
 # ---- Full image (all formats including PDF via Chromium) ----
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS full
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS full
 
 RUN apk add --no-cache \
     ca-certificates \
