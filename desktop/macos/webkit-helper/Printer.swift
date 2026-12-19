@@ -473,7 +473,7 @@ struct BookPrinter {
 
           const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')]
             .filter((element) => shown(element) && !inDrawing(element))
-            .map((element) => [element, Number(element.tagName[1]), text(element)]);
+            .map((element) => [element, Number(element.getAttribute('aria-level')) || Number(element.tagName[1]), text(element)]);
           const anchors = [...document.querySelectorAll('[id]')]
             .filter((element) => !inDrawing(element) && shown(element));
           const here = location.href.split('#')[0];

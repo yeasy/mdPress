@@ -418,6 +418,44 @@ func (p *placeholderPass) replace(s string, asLink bool) string {
 	return b.String()
 }
 
+// PlaceholderPattern matches a {{ref:id}} placeholder; its first group is
+// the id, entity-escaped when it was read from HTML text.
+var PlaceholderPattern = refPlaceholderRegexp
+
+// ReferenceText returns the text a {{ref:id}} placeholder written in chapter
+// resolves to ("Figure 1", "§1.2"), as ProcessChapterHTMLWithUnresolved prints
+// it, for outputs that are not made from the HTML (Typst).
+func (r *Resolver) ReferenceText(chapter, id string) (string, bool) {
+	ref, err := r.ResolveInChapter(chapter, id)
+	if err != nil {
+		return "", false
+	}
+	text, _ := r.label(ref)
+	return text, true
+}
+
+// CaptionText returns the plain-text caption AddCaptions gives the figure or
+// table registered as id ("Figure 1: Architecture"), or false when id names
+// neither.
+func (r *Resolver) CaptionText(id string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if ref, ok := r.figures[id]; ok {
+		return r.labels.FigureLabel(ref.Number) + plainCaptionSuffix(ref.Title), true
+	}
+	if ref, ok := r.tables[id]; ok {
+		return r.labels.TableLabel(ref.Number) + plainCaptionSuffix(ref.Title), true
+	}
+	return "", false
+}
+
+func plainCaptionSuffix(title string) string {
+	if strings.TrimSpace(title) == "" {
+		return ""
+	}
+	return ": " + title
+}
+
 // label returns the reader-facing text of a reference ("Figure 1", "§1.2")
 // and the class of the link that carries it.
 func (r *Resolver) label(ref *Reference) (text, class string) {

@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -136,12 +138,11 @@ func TestUpgradeRefusesMissingSignatureWhenCosignAvailable(t *testing.T) {
 	}
 }
 
-// TestUpgradeWithoutCosignExplainsManualVerification: without cosign the
-// checksum check still gates the install, and the user is told exactly how to
-// verify the signature by hand.
-func TestUpgradeWithoutCosignExplainsManualVerification(t *testing.T) {
-	f := newUpgradeFixture(t) // no cosign on PATH
-	f.addSignature()
+// TestUpgradeWithoutCosignCrossChecksHomebrewCask: without cosign,
+// checksums.txt is confirmed by a file published apart from the release, the
+// tap's cask, as the desktop updater does. Agreement installs.
+func TestUpgradeWithoutCosignCrossChecksHomebrewCask(t *testing.T) {
+	f := newUpgradeFixture(t) // no cosign on PATH, the cask lists the build
 	exe := upgradeFixtureExe(t)
 
 	var installErr error
@@ -152,18 +153,109 @@ func TestUpgradeWithoutCosignExplainsManualVerification(t *testing.T) {
 	if installErr != nil {
 		t.Fatalf("install: %v", installErr)
 	}
-	for _, want := range []string{
-		"cosign not found",
-		"cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig",
-		"--certificate-identity https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v9.9.9",
-		"--certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output should contain %q, got:\n%s", want, out)
-		}
+	if !strings.Contains(out, "confirmed by the Homebrew tap's mdpress-cli cask") {
+		t.Errorf("output should say the cask confirmed the checksum, got:\n%s", out)
 	}
 	if got := readFileString(t, exe); got != string(f.payload) {
 		t.Errorf("binary not replaced, got %q", got)
+	}
+}
+
+// TestUpgradeRefusesWhenCaskDisagrees: a cask that lists this very build with
+// another hash means one of the two sources was tampered with. Not even
+// --allow-unverified installs it.
+func TestUpgradeRefusesWhenCaskDisagrees(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.assets[homebrewCaskName+".rb"] = []byte(homebrewCaskFixture("9.9.9", strings.Repeat("0", 64)))
+	exe := upgradeFixtureExe(t)
+	upgradeAllowUnverified = true
+
+	err := f.install(t)
+	if err == nil || !errors.Is(err, errChecksumMismatch) || !strings.Contains(err.Error(), "Homebrew tap") {
+		t.Fatalf("a cask that disagrees should stop the upgrade, got: %v", err)
+	}
+	if got := readFileString(t, exe); got != "old mdpress" {
+		t.Errorf("the binary must not be replaced, got %q", got)
+	}
+}
+
+// TestUpgradeWithoutSecondSourceIsRefused: with no cosign and no cask entry
+// for the build (the tap lags behind, is unreachable, or never lists the
+// platform, as for Windows), the release's checksums.txt is all there is.
+// That is refused unless the user passes --allow-unverified, and then the user
+// is told exactly how to verify the signature by hand.
+func TestUpgradeWithoutSecondSourceIsRefused(t *testing.T) {
+	cases := map[string]func(f *upgradeFixture){
+		"tap lists an older version": func(f *upgradeFixture) {
+			f.assets[homebrewCaskName+".rb"] = []byte(homebrewCaskFixture("9.9.8", strings.Repeat("0", 64)))
+		},
+		"tap unreachable": func(f *upgradeFixture) {
+			delete(f.assets, homebrewCaskName+".rb")
+		},
+		"platform not in the cask": func(f *upgradeFixture) {
+			platformOS = "windows"
+			payload := append([]byte("MZ"), []byte("new mdpress")...)
+			archive := mustCreateZipArchive(t, map[string][]byte{"mdpress.exe": payload})
+			sum := sha256.Sum256(archive)
+			name := "mdpress_9.9.9_windows_amd64.zip"
+			delete(f.assets, "mdpress_9.9.9_linux_amd64.tar.gz")
+			f.assets[name] = archive
+			f.assets["checksums.txt"] = []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n")
+			f.payload = payload
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			setup(f)
+			f.addSignature()
+			exe := upgradeFixtureExe(t)
+
+			err := f.install(t)
+			if err == nil || !errors.Is(err, errUnverifiedSource) ||
+				!strings.Contains(err.Error(), "Install cosign") || !strings.Contains(err.Error(), "--allow-unverified") {
+				t.Fatalf("an upgrade with no second source should be refused, got: %v", err)
+			}
+			if got := readFileString(t, exe); got != "old mdpress" {
+				t.Fatalf("the binary must not be replaced, got %q", got)
+			}
+
+			upgradeAllowUnverified = true
+			var installErr error
+			out, _ := captureThemesStdout(t, func() error {
+				installErr = installNewVersion(context.Background(), f.buildRelease(), "9.9.9")
+				return nil
+			})
+			if installErr != nil {
+				t.Fatalf("install with --allow-unverified: %v", installErr)
+			}
+			for _, want := range []string{
+				"cosign not found",
+				"cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig",
+				"--certificate-identity https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v9.9.9",
+				"--certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt",
+				"--allow-unverified",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output should contain %q, got:\n%s", want, out)
+				}
+			}
+			if got := readFileString(t, exe); got != string(f.payload) {
+				t.Errorf("binary not replaced, got %q", got)
+			}
+		})
+	}
+}
+
+// TestParseHomebrewCask reads the tap's real cask layout.
+func TestParseHomebrewCask(t *testing.T) {
+	sum := strings.Repeat("cd", 32)
+	version, builds := parseHomebrewCask([]byte(homebrewCaskFixture("1.2.3", sum)))
+	if version != "1.2.3" || len(builds) != 3 {
+		t.Fatalf("version %q, builds %v", version, builds)
+	}
+	if got := builds["https://github.com/yeasy/mdpress/releases/download/v1.2.3/mdpress_1.2.3_linux_amd64.tar.gz"]; got != sum {
+		t.Errorf("linux/amd64 sha256 = %q, want %q", got, sum)
 	}
 }
 

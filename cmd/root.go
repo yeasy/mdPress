@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/pdf"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -103,6 +104,7 @@ func initBuildInfo() {
 	if Version == "" {
 		Version = defaultVersion
 	}
+	build.Version = Version
 }
 
 // init configures the root command.

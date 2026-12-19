@@ -30,7 +30,8 @@ mdpress build [source] [flags]
 | `--file <path>` | 无 | 只发布指定的 Markdown 文件。路径相对于本地书稿目录，该目录也可包含共用的图片等资源。 |
 | `--plan` | 关闭 | 显示输出路径，随后退出，不生成文件。 |
 | `--allow-plugins` | 关闭 | 允许构建时运行远程书稿中的插件。 |
-| `--no-plugins` | 关闭 | 此次构建跳过书稿中的所有插件。 |
+| `--no-plugins` | 关闭 | 此次构建跳过书稿中的所有插件，也不运行书稿自带的 `plantuml.jar` 或本机上的 PlantUML 服务器。 |
+| `--allow-html` | 关闭 | 渲染远程（GitHub）书稿 Markdown 中的原始 HTML。不加时，无论远程书稿的 `book.yaml` 怎么写，都按 `markdown.allow_html` 关闭处理，因为其中的脚本会在 PDF 渲染器里运行。本地书稿按自己的 `book.yaml` 处理。 |
 | `--config <path>` | `book.yaml` | 整本书的构建配置文件。 |
 | `--overlay <path>` | 无 | 一份 YAML 文件，其中的 `book` 和 `output` 设置优先于书稿自己的设置。见[托管图书](../manual/zh/guide/output-formats.md#托管图书)。 |
 | `-v, --verbose` | 关闭 | 输出详细日志和逐条警告。 |

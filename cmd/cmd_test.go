@@ -460,28 +460,6 @@ func TestExecuteThemesList(t *testing.T) {
 	}
 }
 
-// TestInferTitleFromPath tests inferring title from path
-func TestInferTitleFromPath(t *testing.T) {
-	tests := []struct {
-		name string
-		path string
-		want string
-	}{
-		{"simple file", "preface.md", "Preface"},
-		{"subdirectory README", "chapter01/README.md", "Chapter01"},
-		{"nested path", "part1/intro.md", "Part1 - intro"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := inferTitleFromPath(tt.path)
-			if got != tt.want {
-				t.Errorf("inferTitleFromPath(%q) = %q, expected %q", tt.path, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestCountChapterDefs tests the chapter counting function
 func TestCountChapterDefs(t *testing.T) {
 	tests := []struct {

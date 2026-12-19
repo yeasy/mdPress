@@ -44,7 +44,7 @@
 
 ### 前置要求
 
-- Go 1.26.3 或更高版本
+- Go 1.26.0 或更高版本：即 `go.mod` 中的 `go` 行，CI 和安装指南也以此为准。在默认的 `GOTOOLCHAIN=auto` 下，go 命令会用 `go.mod` 中固定的 `toolchain` 版本构建本仓库，必要时自动下载
 - Chrome 或 Chromium 浏览器（用于 PDF 生成相关的测试）
 - GNU Make
 - （可选）[golangci-lint](https://golangci-lint.run/) 用于代码检查
@@ -217,6 +217,14 @@ go run . validate --strict docs/manual/zh
 | `CHANGELOG.md` | 把 `[Unreleased]` 下的条目移到新版本标题下并补上日期 |
 | `docs/ROADMAP.md`、`docs/ROADMAP_zh.md` | 在版本总览中标记该版本已发布，把「即将发布/规划中」小节改为已发布，并刷新 `最后更新` 行 |
 | `docs/ARCHITECTURE.md`、`docs/ARCHITECTURE_zh.md` | 头部的 `版本` 与 `更新日期` 行 |
+
+`make bump VERSION=x.y.z` 会一步改好这些文件（以及 README 里的下载示例）。
+
+### 打 tag 与发布失败
+
+- 在 `main` 上的提交打 tag 并推送（`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`）。Release 工作流会先等待该提交的 CI 跑完，只有全部必需检查都通过才开始构建。发布过程不再重跑测试：CI 就是门禁。
+- 发布构建可复现：二进制用 `-trimpath` 编译，文件时间和写入的构建时间都取自提交，同一个 tag 重新构建得到逐字节相同的压缩包。
+- **tag 一经推送就不再移动或重推，已发布的产物也不会被替换。** 用户、包管理器和镜像可能已经下载并校验过该版本。发布在任何一步失败，都保留原 tag 不动，在 `main` 上修复后发布下一个补丁版本（`v1.4.2` 失败就发 `v1.4.3`），并在 `CHANGELOG.md` 里注明失败的版本。
 
 ## 许可证
 

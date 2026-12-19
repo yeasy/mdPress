@@ -509,8 +509,17 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 .content th:last-child, .content td:last-child { border-right: none; }
 .content tr:first-child th { border-top: none; }
 .content tr:last-child td { border-bottom: none; }
-.content a { color: var(--color-link, #4285f4); text-decoration: none; }
-.content a:hover { text-decoration: underline; }
+/* Links in the text are underlined, not told apart by color alone: the link
+   blue is too close to the body text for a reader who cannot see the hue.
+   The line stays thin and set off from the letters; hover makes it solid. */
+.content a {
+  color: var(--color-link, #4285f4);
+  text-decoration: underline;
+  text-decoration-thickness: max(1px, .06em);
+  text-underline-offset: .2em;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+.content a:hover { text-decoration-color: currentColor; }
 .content ul, .content ol { padding-left: 1.8em; margin: 0.5em 0; }
 .content li { margin: 0.3em 0; }
 .content hr { border: none; height: 1px; background: #e0e0e0; margin: 2em 0; }
@@ -519,6 +528,7 @@ html[data-theme="dark"] pre .selection-highlight { background: rgba(255, 180, 50
 .glossary-term {
   border-bottom: 1px dashed #4285f4; cursor: help;
 }
+.content a.glossary-term { text-decoration: none; }
 
 /* ===== Page Navigation ===== */
 /* Reading on is the one prominent choice at the end of a page. Going back and
@@ -764,6 +774,15 @@ select:focus-visible {
 /* A heading or passage that a jump or the editor hands the focus to is not a
    control: the page has already scrolled to it, so it needs no ring. */
 .content :is(h1, h2, h3, h4, h5, h6, [data-mdpress-inline], [tabindex="-1"]):focus-visible { outline: none; }
+/* The paragraph that holds the prose's one tab stop is the exception: the
+   reader reached it with Tab or the arrow keys and has to see where they are,
+   in edit mode too. A code block or table that scrolls is a tab stop as well. */
+.content p[data-reader-paragraph]:focus-visible,
+.content [data-mdpress-scroll]:focus-visible {
+  outline: 2px solid var(--reader-link, var(--color-link, #4285f4));
+  outline-offset: 3px;
+  border-radius: 2px;
+}
 
 /* A link to a file the site cannot publish keeps its words. The dashes and
    the tooltip say why it is not a link. */

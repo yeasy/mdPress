@@ -19,6 +19,7 @@ mdpress upgrade [flags]
 | `--check` | 关闭 | 仅检查更新，不进行安装。用于 CI/CD 流程或定期健康检查。 |
 | `--force` | 关闭 | 强制替换二进制，即使安装来源是 Homebrew 或 `go install`。 |
 | `--skip-checksum` | 关闭 | 跳过对下载二进制的校验和验证（不推荐）。 |
+| `--allow-unverified` | 关闭 | cosign 和 Homebrew tap 都无法确认发布的校验和时仍然安装（不推荐）。 |
 | `-v, --verbose` | 关闭 | 升级过程中输出详细日志。 |
 | `-q, --quiet` | 关闭 | 仅输出错误。 |
 
@@ -45,6 +46,13 @@ mdpress upgrade [flags]
 ### 校验和验证
 
 下载会依据发布中的 `checksums.txt` 进行校验。校验文件缺失或无法下载时会直接报错，不会安装未验证的二进制。可传 `--skip-checksum` 显式跳过（不推荐）。
+
+`checksums.txt` 还需要由第二个来源确认，因为能替换发布文件的人也能同时替换它：
+
+- `PATH` 中有 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 时，其签名必须来自 mdpress 发布工作流。
+- 没有 cosign 时，下载内容的 SHA-256 必须与 Homebrew tap 中 `mdpress-cli` cask 为同一版本列出的值一致。两者不一致时升级中止。
+
+cask 只覆盖 macOS 和 Linux，并可能比新版本发布晚几分钟。在 Windows 上，或 tap 尚未更新时，请安装 cosign，或传 `--allow-unverified` 只信任 `checksums.txt`；此时 `upgrade` 会打印 `cosign verify-blob` 命令，供你手动验证签名。
 
 ### 版本检测
 
@@ -112,6 +120,15 @@ mdpress --version
 - 检查你的平台是否[受支持](#支持的平台)
 - 从源代码构建：`go install github.com/yeasy/mdpress@latest`
 - 等待包含你平台的下一个发布版本
+
+### "checksums not confirmed by a second source"
+
+cosign 和 Homebrew tap 都无法确认下载内容：没有安装 cosign，而 tap 没有列出你所在平台的这个版本（Windows 上总是如此），或尚未更新。
+
+**解决方案：**
+- 安装 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 后重新运行 `mdpress upgrade`
+- 或等几分钟，待 tap 更新（macOS 和 Linux）
+- 或传 `--allow-unverified`，只依据发布中的 `checksums.txt` 安装（不推荐）
 
 ### "无法确定当前可执行文件路径"
 

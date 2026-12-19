@@ -32,6 +32,7 @@ type Generator struct {
 	version      string
 	date         string
 	rootDir      string
+	references   References
 }
 
 // GeneratorOption customizes a Typst generator.
@@ -154,6 +155,12 @@ func WithVersion(version string) GeneratorOption {
 	return func(g *Generator) { g.version = version }
 }
 
+// WithReferences numbers figures and tables and resolves {{ref:id}}
+// placeholders from the book's cross-reference index.
+func WithReferences(refs References) GeneratorOption {
+	return func(g *Generator) { g.references = refs }
+}
+
 // WithRootDir sets the Typst project root directory. When set, the generator
 // writes the .typ file inside this directory and runs "typst compile --root
 // <dir>" so that root-relative image paths (e.g. "/images/x.png") resolve
@@ -223,7 +230,7 @@ func (g *Generator) GenerateBook(ctx context.Context, chapters []Chapter, output
 	}
 
 	// Convert Markdown to Typst syntax
-	converter := &MarkdownToTypstConverter{ResolveImage: images.resolve}
+	converter := &MarkdownToTypstConverter{ResolveImage: images.resolve, References: g.references}
 	typstContent := converter.ConvertBook(chapters)
 
 	// Get page dimensions in Typst format

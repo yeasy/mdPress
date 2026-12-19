@@ -1,13 +1,16 @@
 // epub_cover.go draws the default EPUB cover image.
 //
 // A book without a cover-image item shows up as a blank tile in Apple Books,
-// Kobo and every other library UI. Rendering a raster cover would drag in an
-// image toolchain; SVG is an EPUB 3 core media type, so the same title,
-// subtitle and author the title page uses can be drawn directly.
+// Kobo and every other library UI. SVG is an EPUB 3 core media type, so the
+// same title, subtitle and author the title page uses can be drawn directly;
+// where Chrome is available the build turns it into a PNG for the reading
+// systems that skip SVG cover images.
 package output
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"unicode"
 
@@ -23,14 +26,36 @@ const (
 	coverPadding = 170
 )
 
+// CoverRasterizer draws an SVG cover as a PNG of width × height pixels.
+type CoverRasterizer func(svg []byte, width, height int) ([]byte, error)
+
+// SetCoverRasterizer sets how the default cover is turned into a PNG. Not
+// every library view displays an SVG cover-image, so the package declares a
+// PNG when one can be drawn, and the SVG otherwise.
+func (g *EpubGenerator) SetCoverRasterizer(r CoverRasterizer) { g.rasterizeCover = r }
+
 // synthesizedCoverAsset renders the default cover for books that configure no
 // cover image of their own.
 func (g *EpubGenerator) synthesizedCoverAsset() *epubAsset {
+	svg := []byte(g.renderCoverSVG())
+	if g.rasterizeCover != nil {
+		png, err := g.rasterizeCover(svg, coverWidth, coverHeight)
+		if err == nil && bytes.HasPrefix(png, []byte("\x89PNG\r\n\x1a\n")) {
+			return &epubAsset{
+				ID:          "cover-image",
+				Filename:    "assets/cover.png",
+				MediaType:   "image/png",
+				Data:        png,
+				Synthesized: true,
+			}
+		}
+		slog.Debug("ePub cover drawn as SVG only", slog.Any("error", err))
+	}
 	return &epubAsset{
 		ID:          "cover-image",
 		Filename:    "assets/cover.svg",
 		MediaType:   "image/svg+xml",
-		Data:        []byte(g.renderCoverSVG()),
+		Data:        svg,
 		Synthesized: true,
 	}
 }

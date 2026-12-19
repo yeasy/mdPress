@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/linkrewrite"
 	"github.com/yeasy/mdpress/internal/markdown"
@@ -116,7 +117,7 @@ func buildDesktopShareSnapshot(ctx context.Context, source, destination string) 
 			return fmt.Errorf("filter chapter %q for sharing: %w", sourceFile, err)
 		}
 		target := targets[linkrewrite.NormalizePath(sourceFile)]
-		title := displayTitle(strings.TrimSpace(chapter.Title))
+		title := build.DisplayTitle(strings.TrimSpace(chapter.Title))
 		if title == "" {
 			title = target.ChapterID
 			if len(headings) > 0 && headings[0].Text != "" {
@@ -222,7 +223,7 @@ func shareSiteHeadings(headings []markdown.HeadingInfo) []output.SiteNavHeading 
 	if len(headings) > 0 && headings[0].Level == 1 {
 		rootID = headings[0].ID
 	}
-	return rendererHeadingsToSiteHeadings(toRendererNavHeadings(buildHeadingTree(headings, rootID)))
+	return build.RendererHeadingsToSiteHeadings(build.ToRendererNavHeadings(build.BuildHeadingTree(headings, rootID)))
 }
 
 var generatedShareAsset = regexp.MustCompile(`^assets/(?:mdpress-[a-f0-9]{16}\.(?:css|js)|img-[a-f0-9]{16}\.(?:jpg|png)|katex-[0-9.]+/(?:katex\.min\.css|fonts/KaTeX_[A-Za-z0-9_-]+\.woff2))$`)

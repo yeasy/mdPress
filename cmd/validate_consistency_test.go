@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/config"
-	"github.com/yeasy/mdpress/internal/markdown"
 )
 
 // A GitBook tag outside code reaches the reader as literal text. The build
@@ -38,18 +37,5 @@ func TestValidateWarnsAboutExposedGitBookTags(t *testing.T) {
 	}
 	if len(tags) != 1 || !strings.Contains(tags[0], "one.md at 3:1") {
 		t.Errorf("want one GitBook-tag warning at one.md:3, got %q", tags)
-	}
-}
-
-// A short SUMMARY label over a longer page heading is the normal shape of a
-// docs site. validate accepts it; the build must not warn about it either.
-func TestBuildDoesNotWarnAboutSummaryLabels(t *testing.T) {
-	warnings := validateBookTitleConsistency([]chapterHeadingRecord{
-		{File: "faq.md", SummaryTitle: "FAQ", Heading: markdown.HeadingInfo{Text: "Frequently Asked Questions", Line: 1, Column: 1}},
-	})
-	for _, w := range warnings {
-		if w.Diagnostic.Rule == "book-title-mismatch" {
-			t.Errorf("unexpected label warning: %+v", w)
-		}
 	}
 }

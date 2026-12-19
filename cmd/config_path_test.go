@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 // withConfigFlag sets the package-level --config value for one test.
@@ -25,9 +27,9 @@ func TestResolveConfigPath(t *testing.T) {
 	}
 
 	t.Run("default falls back to the source directory and allows discovery", func(t *testing.T) {
-		withConfigFlag(t, defaultConfigName)
+		withConfigFlag(t, build.DefaultConfigName)
 		path, allow := resolveConfigPath(dir)
-		if path != filepath.Join(dir, defaultConfigName) {
+		if path != filepath.Join(dir, build.DefaultConfigName) {
 			t.Errorf("path = %q", path)
 		}
 		if !allow {
@@ -60,7 +62,7 @@ func TestResolveConfigPath(t *testing.T) {
 		if allow {
 			t.Error("a missing explicit --config must not fall back to discovery")
 		}
-		if err := errExplicitConfigMissing(path); err == nil {
+		if err := build.MissingConfigError(path); err == nil {
 			t.Error("expected an error for the missing explicit config")
 		}
 	})
@@ -76,7 +78,7 @@ func TestExplicitDefaultNameConfigIsHonored(t *testing.T) {
 	if err := os.MkdirAll(source, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, defaultConfigName), []byte("book:\n  title: Root\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, build.DefaultConfigName), []byte("book:\n  title: Root\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
@@ -92,13 +94,13 @@ func TestExplicitDefaultNameConfigIsHonored(t *testing.T) {
 		cfgFile = prevValue
 		flag.Changed = prevChanged
 	})
-	if err := rootCmd.PersistentFlags().Set("config", defaultConfigName); err != nil {
+	if err := rootCmd.PersistentFlags().Set("config", build.DefaultConfigName); err != nil {
 		t.Fatal(err)
 	}
 
 	path, allow := resolveConfigPath(source)
-	if path != defaultConfigName {
-		t.Errorf("path = %q, want the cwd's %q that --config named", path, defaultConfigName)
+	if path != build.DefaultConfigName {
+		t.Errorf("path = %q, want the cwd's %q that --config named", path, build.DefaultConfigName)
 	}
 	if allow {
 		t.Error("an explicit --config must not fall back to auto-discovering the source directory")

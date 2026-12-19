@@ -22,9 +22,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
+	"github.com/yeasy/mdpress/internal/assets"
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/pkg/utils"
 )
@@ -198,11 +198,6 @@ func (a *assetExtractor) Extract(html, pageFilename string) (string, error) {
 	return b.String(), firstErr
 }
 
-// localImgSrcPattern matches an <img> whose src is neither a data URI nor an
-// absolute/remote reference, i.e. a path relative to the chapter that authored
-// it.
-var localImgSrcPattern = regexp.MustCompile(`<img([^>]*?)src="([^"]+)"([^>]*)>`)
-
 // ExtractLocalFiles rewrites images that are still plain relative paths into
 // site assets, resolving them against the chapter's own source directory and
 // publishing them under the asset folder exactly as Extract does for inlined
@@ -210,45 +205,41 @@ var localImgSrcPattern = regexp.MustCompile(`<img([^>]*?)src="([^"]+)"([^>]*)>`)
 // asked to keep files rather than inline them.
 //
 // chapterDir is the chapter's directory relative to bookRoot; an image is only
-// published when it resolves inside bookRoot (or imageRoot, when set), so a chapter cannot pull in a
-// file from elsewhere on the machine.
+// published when it resolves inside bookRoot (or imageRoot, when set), so a
+// chapter cannot pull in a file from elsewhere on the machine. An image that
+// does not resolve is left as authored without a warning: the chapter
+// pipeline has already reported it, with its chapter.
 func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapterDir string) string {
 	if bookRoot == "" || !strings.Contains(html, "<img") {
 		return html
 	}
-	return localImgSrcPattern.ReplaceAllStringFunc(html, func(match string) string {
-		m := localImgSrcPattern.FindStringSubmatch(match)
+	return utils.ImgSrcRegex.ReplaceAllStringFunc(html, func(match string) string {
+		m := utils.ImgSrcRegex.FindStringSubmatch(match)
 		if len(m) != 4 {
 			return match
 		}
 		prefix, src, suffix := m[1], m[2], m[3]
 		if src == "" || strings.HasPrefix(src, "data:") || strings.HasPrefix(src, "#") ||
-			utils.IsExternalAssetRef(src) || path.IsAbs(src) || filepath.IsAbs(src) {
+			utils.IsExternalAssetRef(src) {
 			return match
 		}
-		decoded := src
-		if d, err := url.PathUnescape(src); err == nil {
-			decoded = d
-		}
 		// Resolve relative to the chapter, but contain within the book root.
-		rel := path.Join(filepath.ToSlash(chapterDir), filepath.ToSlash(decoded))
-		root := bookRoot
+		root, dir := bookRoot, filepath.Join(bookRoot, filepath.FromSlash(chapterDir))
 		if a.imageRoot != "" {
-			if below, err := filepath.Rel(a.imageRoot, bookRoot); err == nil {
-				root, rel = a.imageRoot, path.Join(filepath.ToSlash(below), rel)
+			if _, err := filepath.Rel(a.imageRoot, bookRoot); err == nil {
+				root = a.imageRoot
 			}
 		}
-		source, err := utils.SafeJoin(root, rel)
+		source, err := assets.Resolve(root, dir, assets.Decode(src))
 		if err != nil {
-			slog.Warn("skipping site image that resolves outside the project",
-				slog.String("src", src), slog.String("chapter_dir", chapterDir))
+			slog.Debug("site image not published", slog.String("src", src), slog.Any("error", err))
 			return match
 		}
 		info, statErr := os.Stat(source)
 		if statErr != nil || !info.Mode().IsRegular() {
 			return match
 		}
-		data, readErr := os.ReadFile(source) //nolint:gosec // G304: confined to the project by SafeJoin
+		data, readErr := os.ReadFile(source) //nolint:gosec // G304: confined to the project by assets.Resolve
 		if readErr != nil {
 			slog.Warn("cannot read site image; leaving the reference as authored",
 				slog.String("src", src), slog.Any("error", readErr))
@@ -270,7 +261,7 @@ func (a *assetExtractor) ExtractLocalFiles(html, pageFilename, bookRoot, chapter
 			}
 			a.names[hash] = name
 		}
-		return `<img` + prefix + `src="` + relativeSiteHref(pageFilename, siteAssetDir+"/"+name) + `"` + suffix + `>`
+		return `<img ` + prefix + `src="` + relativeSiteHref(pageFilename, siteAssetDir+"/"+name) + `"` + suffix + `>`
 	})
 }
 

@@ -35,7 +35,7 @@ Key flags:
 - `--plan` lists the resolved artifact paths and exits. For example, `mdpress build --format html,epub,site --output release/manual --plan` shows the filenames and site entry point before export.
 - `--overlay` names a YAML file of `book` and `output` settings that win over the book's own, for a website that hosts a book without changing it. See [Hosting a book](../guide/output-formats.md#hosting-a-book).
 - `--summary` loads chapters from a specific `SUMMARY.md`.
-- `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins.
+- `--allow-plugins` allows plugins from a remote book to run. `--no-plugins` skips all book plugins, and the book's own `plantuml.jar` and any PlantUML server on this machine.
 - `--allow-html` renders raw HTML from a remote book's Markdown. Without it, a remote book's raw HTML is omitted.
 
 Interrupting a build (Ctrl+C) stops it at the next stage boundary and exits with status 130. Formats that had already finished are kept and listed; a file the interrupted build had only partly written is removed.
@@ -195,6 +195,7 @@ mdpress upgrade [flags]
 | `--check` | off | Only check for updates, do not install |
 | `--force` | off | Replace the binary even when a package manager or container image owns it |
 | `--skip-checksum` | off | Skip checksum and signature verification of the download (not recommended) |
+| `--allow-unverified` | off | Install when neither cosign nor the Homebrew tap can confirm the release's checksums (not recommended) |
 | `-v, --verbose` | off | Enable verbose output |
 | `-q, --quiet` | off | Print errors only |
 
@@ -219,11 +220,16 @@ for the release's `.deb`/`.rpm`/`.apk` packages (anything in `/usr/bin` on Linux
 A symlinked install (such as `~/bin/mdpress` pointing into a versioned directory) keeps its
 link; the file it points to is the one replaced.
 
-**Verification.** The download is checked against the release's `checksums.txt`. If
-[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is on `PATH`, the
-signature on `checksums.txt` is verified too, and the upgrade is refused if it is missing or
-was not made by the mdpress release workflow. Without cosign, `upgrade` prints the command to
-verify it yourself:
+**Verification.** The download is checked against the release's `checksums.txt`, and
+`checksums.txt` against a second source, because anyone able to replace a release file could
+replace both. If [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is on
+`PATH`, the signature on `checksums.txt` is verified, and the upgrade is refused if it is
+missing or was not made by the mdpress release workflow. Without cosign, the download's
+SHA-256 must match the one the Homebrew tap's `mdpress-cli` cask lists for the same release;
+a different hash there stops the upgrade. The cask covers macOS and Linux only and can lag a
+few minutes behind a release, so on Windows, or while the tap has not caught up, the upgrade
+stops unless cosign is installed or you pass `--allow-unverified` to trust `checksums.txt`
+alone. In that case `upgrade` prints the command to verify the signature yourself:
 
 ```bash
 cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \

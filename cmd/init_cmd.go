@@ -604,38 +604,6 @@ func sanitizeFilename(title string) string {
 	return name
 }
 
-// inferTitleFromPath derives a chapter title from a file path.
-func inferTitleFromPath(relPath string) string {
-	// "chapter01/README.md" → "chapter01"
-	// "preface.md" → "preface"
-	// "part1/intro.md" → "part1/intro"
-	name := filepath.ToSlash(relPath)
-
-	// Strip the .md suffix.
-	name = strings.TrimSuffix(name, ".md")
-	name = strings.TrimSuffix(name, ".MD")
-
-	// Use the parent directory when the file is named README.
-	if strings.HasSuffix(strings.ToUpper(name), "/README") || strings.EqualFold(name, "README") {
-		dir := filepath.ToSlash(filepath.Dir(relPath))
-		if dir != "." {
-			name = dir
-		}
-	}
-
-	// Replace path separators with readable delimiters.
-	name = strings.ReplaceAll(name, "/", " - ")
-
-	// Uppercase the first rune (safe for multi-byte UTF-8 characters).
-	runes := []rune(name)
-	if len(runes) > 0 {
-		runes[0] = []rune(strings.ToUpper(string(runes[0])))[0]
-		name = string(runes)
-	}
-
-	return name
-}
-
 // generateInteractiveBookYAML builds book.yaml from interactive answers.
 func generateInteractiveBookYAML(answers initAnswers) string {
 	return fmt.Sprintf(`# mdpress book configuration

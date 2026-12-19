@@ -260,6 +260,61 @@ func rewriteHTMLHrefs(htmlContent string, anchorsOnly bool, rewrite func(string,
 	return out.String()
 }
 
+// UnlinkUnresolved turns every link marked as pointing outside the build (see
+// unresolvedMarker) into a <span> that keeps the link text. Paged and packaged
+// formats have no page to send the reader to: the PDF resolved the .md href
+// against its local print server (http://127.0.0.1:<port>/x.md) and the ePub
+// shipped a dead reference that epubcheck rejects. The build still warns.
+func UnlinkUnresolved(htmlContent string) string {
+	if !strings.Contains(htmlContent, unresolvedMarker) {
+		return htmlContent
+	}
+	var out strings.Builder
+	out.Grow(len(htmlContent))
+	last, offset := 0, 0
+	var open []bool // one entry per open <a>: whether it became a <span>
+	tokenizer := nethtml.NewTokenizer(strings.NewReader(htmlContent))
+	for {
+		kind := tokenizer.Next()
+		if kind == nethtml.ErrorToken {
+			break
+		}
+		start := offset
+		offset += len(tokenizer.Raw())
+		if kind != nethtml.StartTagToken && kind != nethtml.EndTagToken {
+			continue
+		}
+		if name, _ := tokenizer.TagName(); string(name) != "a" {
+			continue
+		}
+		replacement := ""
+		if kind == nethtml.StartTagToken {
+			unlinked := strings.Contains(htmlContent[start:offset], unresolvedMarker)
+			open = append(open, unlinked)
+			if !unlinked {
+				continue
+			}
+			replacement = "<span>"
+		} else {
+			n := len(open)
+			if n == 0 {
+				continue
+			}
+			unlinked := open[n-1]
+			open = open[:n-1]
+			if !unlinked {
+				continue
+			}
+			replacement = "</span>"
+		}
+		out.WriteString(htmlContent[last:start])
+		out.WriteString(replacement)
+		last = offset
+	}
+	out.WriteString(htmlContent[last:])
+	return out.String()
+}
+
 // rewriteTag rewrites the href attribute of a single start tag.
 func rewriteTag(tag string, rewrite func(string) hrefResult) string {
 	var m []int

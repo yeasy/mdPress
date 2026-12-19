@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/markdown"
 	"github.com/yeasy/mdpress/internal/server"
@@ -77,7 +78,7 @@ func retitleChapter(cfg *config.BookConfig, file, from, title string) error {
 			return fmt.Errorf("%w: this chapter isn’t listed in SUMMARY.md", errRetitleUnsupported)
 		}
 		entry := entries[index]
-		if current := strings.TrimSpace(entry.Title); current != from && displayTitle(current) != from {
+		if current := strings.TrimSpace(entry.Title); current != from && build.DisplayTitle(current) != from {
 			return server.ErrTitleChanged
 		}
 		retitled, err := config.RetitleSummaryEntry(summary, entry.Line, title)

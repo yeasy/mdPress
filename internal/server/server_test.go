@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/yeasy/mdpress/pkg/utils"
 )
 
 // eventTimeout bounds how long a test waits for something that must happen
@@ -1966,8 +1968,55 @@ func TestSecurityHeaders(t *testing.T) {
 	if !strings.Contains(csp, "connect-src 'self' http://127.0.0.1:11434;") {
 		t.Errorf("preview must allow the local reader endpoint: %s", csp)
 	}
-	if !strings.Contains(csp, "https://cdn.jsdelivr.net") {
-		t.Errorf("CSP missing CDN allowlist for Mermaid/KaTeX: %s", csp)
+	if !strings.Contains(csp, "script-src 'self' 'unsafe-inline' "+utils.MermaidCDNURL+";") {
+		t.Errorf("CSP should admit scripts from the pinned Mermaid URL only, not the whole CDN: %s", csp)
+	}
+	if strings.Contains(csp, "https://cdn.jsdelivr.net;") || strings.Contains(csp, "https://cdn.jsdelivr.net ") || strings.Contains(csp, "https:;") {
+		t.Errorf("CSP still allows a whole CDN or any https image: %s", csp)
+	}
+}
+
+// TestInjectedHTMLScriptsCarryNonce: a page the preview writes names its
+// inline scripts with a per-response nonce in place of 'unsafe-inline', and
+// allows remote images only when it shows one.
+func TestInjectedHTMLScriptsCarryNonce(t *testing.T) {
+	outputDir := t.TempDir()
+	pages := map[string]string{
+		"index.html":  `<!DOCTYPE html><html><head><script>var a=1</script></head><body><img src="data:image/png;base64,AA=="><SCRIPT src="/x.js"></SCRIPT></body></html>`,
+		"remote.html": `<!DOCTYPE html><html><body><img alt="x" src="https://example.com/a.png"></body></html>`,
+	}
+	for name, body := range pages {
+		if err := os.WriteFile(filepath.Join(outputDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := NewServer("127.0.0.1", 8080, "/tmp", outputDir, slog.Default())
+	handler := securityHeaders(srv.injectLiveReload(http.FileServer(http.Dir(outputDir))))
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
+		return rec
+	}
+
+	rec := get("/")
+	csp := rec.Header().Get("Content-Security-Policy")
+	m := regexp.MustCompile(`'nonce-([A-Za-z0-9+/=]+)'`).FindStringSubmatch(csp)
+	if m == nil || strings.Contains(csp, "'unsafe-inline' "+utils.MermaidCDNURL) {
+		t.Fatalf("page CSP should use a nonce instead of 'unsafe-inline' for scripts: %s", csp)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `<script nonce="`+m[1]+`">var a=1`) || !strings.Contains(body, `<SCRIPT src="/x.js">`) ||
+		strings.Contains(body, "<script>") {
+		t.Errorf("every inline script, and only those, should carry the response's nonce:\n%s", body)
+	}
+	if !strings.Contains(csp, "img-src 'self' data:;") {
+		t.Errorf("a page without remote images should not allow them: %s", csp)
+	}
+	if again := get("/").Header().Get("Content-Security-Policy"); again == csp {
+		t.Error("each response should get a fresh nonce")
+	}
+	if csp := get("/remote.html").Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data: https:;") {
+		t.Errorf("a page with a remote image should allow https images: %s", csp)
 	}
 }
 

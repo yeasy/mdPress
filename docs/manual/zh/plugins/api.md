@@ -40,13 +40,15 @@ plugins:
 - 在非 Windows 系统上，文件必须带有可执行位。
 - 在 Windows 上，不带扩展名的路径还会尝试 `PATHEXT` 中的后缀。
 
-只要**任意一项**没通过这些检查，mdPress 就会打印一条警告，并在**完全不加载任何
-插件**的情况下继续构建——插件加载是全有或全无的：
+每个条目单独加载，没通过这些检查（或缺少 `name`、`path`）的每一项都会各有一条警告。只要有
+一项失败，**构建就会停止**，因为缺了这个插件发布，会悄悄漏掉它要添加的内容：
 
 ```
-WARN plugin loading failed (continuing without plugins): failed to load
-     plugin "missing": plugin executable not found at ".../does-not-exist"
+WARN plugin failed to load: plugin executable not found at ".../does-not-exist": file does not exist (plugin: missing)
+Error: initialize build: plugin "missing" failed to load (see the warnings above): fix the path or program under plugins: in book.yaml, or remove the entry, or build with --no-plugins to skip every plugin
 ```
+
+`mdpress serve` 同样会停止；它没有 `--no-plugins`，请修正或删除该条目。
 
 插件按声明顺序运行。
 
@@ -189,7 +191,8 @@ elif sys.argv[1:] == ["--mdpress-persistent"]:
 
 ## 失败处理
 
-插件失败永远只是一条**警告**。它不会让构建失败，也不会改变退出码。
+插件在运行钩子时失败只会产生一条**警告**。它不会让构建失败，也不会改变退出码。
+（插件无法*加载*则会让构建失败，见[声明插件](#声明插件)。）
 
 | 情况 | mdPress 的处理 |
 | --- | --- |
@@ -212,8 +215,8 @@ elif sys.argv[1:] == ["--mdpress-persistent"]:
 `--mdpress-info` / `--mdpress-hooks` 探测的那两次执行。因此打开一个项目就等于运
 行了这个项目自带的代码。
 
-- **本地来源始终会运行它们的插件。** 没有开关可以关掉它；不信任某个目录，就不要
-  构建它。
+- **本地来源始终会运行它们的插件。** `mdpress build --no-plugins` 可在单次构建中
+  跳过它们；`serve` 没有这个开关。不信任某个目录，就不要打开它。
 - **远程来源默认拒绝运行插件**，除非你显式选择启用：
 
   ```bash

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 // writeConfigShowProject creates a minimal project and returns its directory.
@@ -32,7 +34,7 @@ func runConfigShow(t *testing.T, dir, format string) string {
 	t.Helper()
 	origCfgFile := cfgFile
 	t.Cleanup(func() { cfgFile = origCfgFile })
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 
 	var buf bytes.Buffer
 	if err := executeConfigShow(context.Background(), dir, format, &buf); err != nil {
@@ -228,7 +230,7 @@ func TestConfigShowRejectsUnknownFormat(t *testing.T) {
 	dir := writeConfigShowProject(t, configShowBookYAML)
 	origCfgFile := cfgFile
 	t.Cleanup(func() { cfgFile = origCfgFile })
-	cfgFile = defaultConfigName
+	cfgFile = build.DefaultConfigName
 
 	var buf bytes.Buffer
 	err := executeConfigShow(context.Background(), dir, "xml", &buf)

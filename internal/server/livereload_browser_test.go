@@ -32,6 +32,7 @@ func liveReloadBrowser(t *testing.T) context.Context {
 	} else if executable := os.Getenv("CHROME_BIN"); executable != "" {
 		options = append(options, chromedp.ExecPath(executable))
 	}
+	options = append(options, chromedp.Flag("disable-component-update", true))
 	allocator, closeAllocator := chromedp.NewExecAllocator(t.Context(), options...)
 	t.Cleanup(closeAllocator)
 	browser, closeBrowser := chromedp.NewContext(allocator)

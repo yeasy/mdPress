@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
@@ -10,8 +11,11 @@ import (
 // is what the build would publish as source, named with Mermaid's message.
 func TestValidateReportsRejectedMermaidDiagram(t *testing.T) {
 	calls := installFakeMermaid(t, nil)
-	pipeline := mermaidBook(t, "validate", "graph TD\n  BADvalidate -->")
-	issues, warnings, _, err := validateChapterContentAndSequence(pipeline.Config)
+	// A fresh tag keeps -count=N runs from being answered by the process-wide
+	// diagram cache instead of the engine.
+	tag := rand.Text()
+	cfg := mermaidBook(t, tag, "graph TD\n  "+tag+rejectMarker+" -->")
+	issues, warnings, _, err := validateChapterContentAndSequence(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +43,8 @@ func TestValidateReportsRejectedMermaidDiagram(t *testing.T) {
 // warning instead of failing every chapter that has one.
 func TestValidateWarnsOnceWhenMermaidCannotBeChecked(t *testing.T) {
 	installFakeMermaid(t, errors.New("chrome not found"))
-	pipeline := mermaidBook(t, "validate-nochrome", "graph LR\n  C --> D")
-	issues, warnings, _, err := validateChapterContentAndSequence(pipeline.Config)
+	cfg := mermaidBook(t, "validate-nochrome", "graph LR\n  C --> D")
+	issues, warnings, _, err := validateChapterContentAndSequence(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

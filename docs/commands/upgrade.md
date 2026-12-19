@@ -19,6 +19,7 @@ mdpress upgrade [flags]
 | `--check` | off | Only check for updates without installing. Useful for CI/CD pipelines or regular health checks. |
 | `--force` | off | Force binary replacement even for Homebrew- or `go install`-managed installs. |
 | `--skip-checksum` | off | Skip checksum verification of the downloaded binary (not recommended). |
+| `--allow-unverified` | off | Install when neither cosign nor the Homebrew tap can confirm the release's checksums (not recommended). |
 | `-v, --verbose` | off | Print detailed logs during the upgrade process. |
 | `-q, --quiet` | off | Print errors only. |
 
@@ -45,6 +46,13 @@ If an error occurs during installation, the command automatically attempts to re
 ### Checksum Verification
 
 Downloads are verified against the release's `checksums.txt`. A missing or undownloadable checksum file is a hard error — the unverified binary is not installed. Pass `--skip-checksum` to opt out explicitly (not recommended).
+
+`checksums.txt` is then confirmed by a second source, since anyone able to replace a release file could replace both:
+
+- With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) on `PATH`, its signature must come from the mdpress release workflow.
+- Without cosign, the download's SHA-256 must match the one the Homebrew tap's `mdpress-cli` cask lists for the same release. A different hash stops the upgrade.
+
+The cask covers macOS and Linux only and may lag a few minutes behind a new release. On Windows, or until the tap catches up, install cosign or pass `--allow-unverified` to trust `checksums.txt` alone; `upgrade` then prints the `cosign verify-blob` command to check the signature yourself.
 
 ### Version Detection
 
@@ -112,6 +120,15 @@ This error occurs when the latest GitHub release doesn't have a precompiled bina
 - Check if your platform is [supported](#supported-platforms)
 - Build from source: `go install github.com/yeasy/mdpress@latest`
 - Wait for the next release that includes your platform
+
+### "checksums not confirmed by a second source"
+
+Neither cosign nor the Homebrew tap could confirm the download: cosign is not installed, and the tap does not list this release for your platform (always the case on Windows) or has not been updated yet.
+
+**Solution:**
+- Install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and run `mdpress upgrade` again
+- Or wait a few minutes for the tap to catch up (macOS and Linux)
+- Or pass `--allow-unverified` to install with the release's `checksums.txt` alone (not recommended)
 
 ### "Cannot determine current executable path"
 

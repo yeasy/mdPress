@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/yeasy/mdpress/internal/readerai"
 	"github.com/yeasy/mdpress/pkg/utils"
+	"github.com/zalando/go-keyring"
 )
 
 type readerAIRecord struct {
@@ -27,8 +31,66 @@ type readerAIRecord struct {
 	APIKey        string                                  `json:"apiKey,omitempty"`
 }
 
+// The credential files are sealed with a key kept in the system keychain
+// (the macOS Keychain, Windows Credential Manager or a Secret Service on
+// Linux), so the tokens and API keys in them are not readable from the file
+// alone. The key, not the credentials, goes in the keychain: a ChatGPT
+// sign-in is larger than Windows and the macOS security tool accept for one
+// item. Where no keychain answers, the files stay plain owner-only JSON.
+const (
+	readerAIKeyringService = "mdpress reader AI"
+	readerAIKeyringUser    = "credential file key"
+)
+
+// readerAISealed is a credential file sealed with the keychain's key.
+type readerAISealed struct {
+	Sealed string `json:"sealed"` // base64 of the AES-GCM nonce and ciphertext
+}
+
+// readerAIKeys fetches the sealing key from the keychain once per server,
+// creating it on first use. A keychain that fails is not asked again, so a
+// machine without one does not wait on it for every save.
+type readerAIKeys struct {
+	mu    sync.Mutex
+	tried bool
+	aead  cipher.AEAD
+	err   error
+}
+
+func (k *readerAIKeys) get() (cipher.AEAD, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.tried {
+		return k.aead, k.err
+	}
+	k.tried = true
+	encoded, err := keyring.Get(readerAIKeyringService, readerAIKeyringUser)
+	if errors.Is(err, keyring.ErrNotFound) {
+		key := make([]byte, 32)
+		readerAIRandom(key)
+		encoded = base64.StdEncoding.EncodeToString(key)
+		err = keyring.Set(readerAIKeyringService, readerAIKeyringUser, encoded)
+	}
+	if err != nil {
+		k.err = err
+		return nil, err
+	}
+	key, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(key) != 32 {
+		k.err = errors.New("invalid reader credential key in the system keychain")
+		return nil, k.err
+	}
+	block, err := aes.NewCipher(key)
+	if err == nil {
+		k.aead, err = cipher.NewGCM(block)
+	}
+	k.err = err
+	return k.aead, err
+}
+
 type readerAIProfile struct {
 	mu         sync.Mutex
+	keys       *readerAIKeys
 	path       string
 	record     readerAIRecord
 	loaded     bool
@@ -47,7 +109,7 @@ func (a *ReaderAI) profile(browserID string) *readerAIProfile {
 	p := a.profiles[name]
 	if p == nil {
 		p = &readerAIProfile{
-			path: filepath.Join(a.storage, name), pending: make(map[string]*readerAILogin),
+			keys: &a.keys, path: filepath.Join(a.storage, name), pending: make(map[string]*readerAILogin),
 			failed: make(map[string]*readerAIProblem),
 		}
 		a.profiles[name] = p
@@ -75,10 +137,38 @@ func (p *readerAIProfile) load() error {
 	if err != nil {
 		return err
 	}
+	var sealed readerAISealed
+	if err := json.Unmarshal(data, &sealed); err != nil {
+		return err
+	}
+	if sealed.Sealed != "" {
+		aead, err := p.keys.get()
+		if err != nil {
+			return err
+		}
+		box, err := base64.StdEncoding.DecodeString(sealed.Sealed)
+		if err != nil || len(box) < aead.NonceSize() {
+			return errors.New("invalid reader credential file")
+		}
+		data, err = aead.Open(nil, box[:aead.NonceSize()], box[aead.NonceSize():], []byte(filepath.Base(p.path)))
+		if err != nil {
+			// The keychain's key was replaced, so the file can no longer be
+			// read: the browser starts signed out, as on a new computer.
+			p.loaded = true
+			return nil
+		}
+	}
 	if err := json.Unmarshal(data, &p.record); err != nil {
 		return err
 	}
 	p.loaded = true
+	// A file saved in plain JSON, by an older mdpress or while no keychain
+	// answered, is sealed as soon as the keychain can hold the key.
+	if sealed.Sealed == "" && (len(p.record.ChatGPT) > 0 || p.record.OpenRouter != "" || p.record.APIKey != "") {
+		if _, err := p.keys.get(); err == nil {
+			_ = p.save(p.record)
+		}
+	}
 	return nil
 }
 
@@ -98,6 +188,14 @@ func (p *readerAIProfile) save(updated readerAIRecord) error {
 	data, err := json.Marshal(updated) //nolint:gosec // Persisted only in an owner-only local file, never in an HTTP response.
 	if err != nil {
 		return err
+	}
+	if aead, err := p.keys.get(); err == nil {
+		box := make([]byte, aead.NonceSize(), aead.NonceSize()+len(data)+aead.Overhead())
+		readerAIRandom(box)
+		box = aead.Seal(box, box, data, []byte(filepath.Base(p.path)))
+		if data, err = json.Marshal(readerAISealed{Sealed: base64.StdEncoding.EncodeToString(box)}); err != nil {
+			return err
+		}
 	}
 	if err := utils.WriteFileAtomic(p.path, data, 0o600); err != nil {
 		return err

@@ -256,12 +256,12 @@ func TestSourceEditorOnlyMarksEditablePreviewChapters(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	if body := request("/intro.html"); strings.Contains(body, editorAssets) || strings.Contains(body, "data-mdpress-editable") {
+	if body := request("/intro.html"); strings.Contains(body, editorAssets()) || strings.Contains(body, "data-mdpress-editable") {
 		t.Fatal("ordinary preview received authoring controls")
 	}
 	srv.Editor = new(SourceEditor)
 	srv.Editor.SetPages(dir, map[string]string{"intro.html": "source.md"})
-	if body := request("/intro.html"); !strings.Contains(body, editorAssets) || !strings.Contains(body, "data-mdpress-editable") {
+	if body := request("/intro.html"); !strings.Contains(body, editorAssets()) || !strings.Contains(body, "data-mdpress-editable") {
 		t.Fatal("editing preview did not receive authoring controls")
 	}
 	if body := request("/glossary.html"); strings.Contains(body, "data-mdpress-editable") {
@@ -338,5 +338,41 @@ func TestSourceEditorRetitlesFromTheEditablePreviewOnly(t *testing.T) {
 	res = put(`{"page":"spec/decisions.html","from":"Old","title":"yaml"}`, true)
 	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), `"change this title in book.yaml"`) {
 		t.Fatalf("unsupported title: %d %s", res.Code, res.Body)
+	}
+}
+
+// The editor's files are linked by addresses that name their content, so a
+// browser keeps them instead of fetching a megabyte of passage editor on
+// every chapter; the scripts are deferred so they do not hold up the page.
+func TestSourceEditorFilesAreCachedByContent(t *testing.T) {
+	mux := http.NewServeMux()
+	new(SourceEditor).register(mux)
+	get := func(path, etag string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:9000"+path, nil)
+		req.RemoteAddr = "127.0.0.1:9123"
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res
+	}
+	assets := editorAssets()
+	passage := editorFileURL(".passage.js")
+	if !strings.Contains(assets, `<script defer src="`+passage+`">`) || !strings.Contains(assets, `<script defer src="`+editorFileURL(".js")+`">`) ||
+		!strings.Contains(passage, "?v=") {
+		t.Fatalf("editor markup should load content-addressed, deferred scripts: %s", assets)
+	}
+	res := get(passage, "")
+	if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != maxEditorAssetAge || res.Body.Len() < 1000 {
+		t.Fatalf("versioned passage editor: %d %q (%d bytes)", res.Code, res.Header().Get("Cache-Control"), res.Body.Len())
+	}
+	etag := res.Header().Get("ETag")
+	if res := get(editorPath+".mermaid.js", ""); res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("unversioned editor file should be revalidated: %d %q", res.Code, res.Header().Get("Cache-Control"))
+	}
+	if res := get(editorPath+".passage.js", etag); res.Code != http.StatusNotModified || res.Body.Len() != 0 {
+		t.Fatalf("revalidation of an unchanged file: %d (%d bytes)", res.Code, res.Body.Len())
 	}
 }

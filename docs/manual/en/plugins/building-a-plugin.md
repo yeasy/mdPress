@@ -153,7 +153,7 @@ $ echo '{"phase":"after_parse","content":"<p>hello world</p>","chapter_index":0,
 {"content": "<p class=\"reading-time\">1 min read</p>\n<p>hello world</p>"}
 ```
 
-Do this before wiring the plugin into a build. A plugin failure is only ever a
+Do this before wiring the plugin into a build. A hook that fails is only a
 warning in mdPress, so a broken plugin is easy to miss in build output.
 
 ## Step 5: Register It In `book.yaml`
@@ -242,17 +242,23 @@ Check three things in order:
    `print()` makes the response unparseable, which is reported as
    `failed to parse plugin response`.
 
+### The build stops with "failed to load"
+
+A declared plugin that cannot be loaded — a wrong `path`, a missing execute
+bit, a path outside the project — stops `build` and `serve`, with one warning per
+broken entry:
+
+```
+WARN plugin failed to load: plugin executable not found at ".../does-not-exist": file does not exist (plugin: missing)
+Error: initialize build: plugin "missing" failed to load (see the warnings above): fix the path or program under plugins: in book.yaml, or remove the entry, or build with --no-plugins to skip every plugin
+```
+
+Fix the path or the program, or remove the entry. `mdpress build --no-plugins`
+builds without any plugin in the meantime.
+
 ### Only some of my plugins run
 
-Plugin loading is all-or-nothing. One bad entry disables every plugin for that
-build:
-
-```
-WARN plugin loading failed (continuing without plugins): failed to load
-     plugin "missing": plugin executable not found at ".../does-not-exist"
-```
-
-Also check for `"stop": true` in an earlier plugin — it skips every plugin
+Check for `"stop": true` in an earlier plugin — it skips every plugin
 declared after it for that phase.
 
 ### My plugin needs to know the output path

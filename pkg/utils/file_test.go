@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -754,6 +756,44 @@ func TestPlainHeadingText(t *testing.T) {
 	} {
 		if got := PlainHeadingText(tc.in); got != tc.want {
 			t.Errorf("PlainHeadingText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestCacheDisabledChecksEachRootOnce pins the memo: the root is created and
+// inspected on the first call only, so the per-chapter calls cost nothing,
+// while pointing MDPRESS_CACHE_DIR at another root gets that root checked.
+func TestCacheDisabledChecksEachRootOnce(t *testing.T) {
+	t.Setenv("MDPRESS_DISABLE_CACHE", "")
+	root := filepath.Join(t.TempDir(), "cache")
+	t.Setenv("MDPRESS_CACHE_DIR", root)
+	if CacheDisabled() {
+		t.Fatal("a fresh private root should be usable")
+	}
+	if err := os.Remove(filepath.Join(root, CacheDirTagName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	if CacheDisabled() {
+		t.Error("the memoized answer for the root changed")
+	}
+	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the root was checked (and recreated) again: %v", err)
+	}
+
+	other := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(other, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("MDPRESS_CACHE_DIR", other)
+		if !CacheDisabled() {
+			t.Error("a new, world-writable root must be checked and refused")
 		}
 	}
 }

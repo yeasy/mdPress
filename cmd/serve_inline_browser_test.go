@@ -39,6 +39,7 @@ func newServeBrowser(t *testing.T) context.Context {
 	} else if executable := os.Getenv("CHROME_BIN"); executable != "" {
 		opts = append(opts, chromedp.ExecPath(executable))
 	}
+	opts = append(opts, chromedp.Flag("disable-component-update", true))
 	allocator, closeAllocator := chromedp.NewExecAllocator(t.Context(), opts...)
 	t.Cleanup(closeAllocator)
 	browser, closeBrowser := chromedp.NewContext(allocator)

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/i18n"
 	"github.com/yeasy/mdpress/internal/pdf"
@@ -100,22 +101,22 @@ type doctorReport struct {
 	PlantUMLNeeded bool `json:"plantuml_needed"`
 	// PlantUMLRenderer names what will render them ("" when nothing can,
 	// in which case they are published as code blocks).
-	PlantUMLRenderer   string                   `json:"plantuml_renderer,omitempty"`
-	GitAvailable       bool                     `json:"git_available"`
-	NetworkAvailable   bool                     `json:"network_available"`
-	DiskSpaceGB        float64                  `json:"disk_space_gb,omitempty"`
-	DiskSpaceOK        bool                     `json:"disk_space_ok"`
-	PluginsValid       bool                     `json:"plugins_valid"`
-	PluginCount        int                      `json:"plugin_count,omitempty"`
-	Plugins            []doctorPlugin           `json:"plugins,omitempty"`
-	BookYAMLFound      bool                     `json:"book_yaml_found"`
-	SummaryFound       bool                     `json:"summary_found"`
-	LangsFound         bool                     `json:"langs_found"`
-	ProjectLoadable    bool                     `json:"project_loadable"`
-	ProjectTitle       string                   `json:"project_title,omitempty"`
-	TopLevelChapters   int                      `json:"top_level_chapters,omitempty"`
-	Warnings           []string                 `json:"warnings,omitempty"`
-	UnresolvedMarkdown []unresolvedMarkdownLink `json:"unresolved_markdown_links,omitempty"`
+	PlantUMLRenderer   string                         `json:"plantuml_renderer,omitempty"`
+	GitAvailable       bool                           `json:"git_available"`
+	NetworkAvailable   bool                           `json:"network_available"`
+	DiskSpaceGB        float64                        `json:"disk_space_gb,omitempty"`
+	DiskSpaceOK        bool                           `json:"disk_space_ok"`
+	PluginsValid       bool                           `json:"plugins_valid"`
+	PluginCount        int                            `json:"plugin_count,omitempty"`
+	Plugins            []doctorPlugin                 `json:"plugins,omitempty"`
+	BookYAMLFound      bool                           `json:"book_yaml_found"`
+	SummaryFound       bool                           `json:"summary_found"`
+	LangsFound         bool                           `json:"langs_found"`
+	ProjectLoadable    bool                           `json:"project_loadable"`
+	ProjectTitle       string                         `json:"project_title,omitempty"`
+	TopLevelChapters   int                            `json:"top_level_chapters,omitempty"`
+	Warnings           []string                       `json:"warnings,omitempty"`
+	UnresolvedMarkdown []build.UnresolvedMarkdownLink `json:"unresolved_markdown_links,omitempty"`
 	// doctorErrors counts error-level findings (Chromium+Typst both missing,
 	// book.yaml load failure, low disk, broken plugins, etc). Not serialized;
 	// used only to decide the --strict exit code.
@@ -370,7 +371,7 @@ func hasLanguageSubdirs(dir string) bool {
 }
 
 func reportDoctorMarkdownLinks(cfg *config.BookConfig, report *doctorReport) {
-	unresolved, err := findUnresolvedMarkdownLinks(cfg, nil)
+	unresolved, err := build.FindUnresolvedMarkdownLinks(cfg, nil)
 	if err != nil {
 		utils.Error("Markdown chapter link analysis failed: %v", err)
 		if report != nil {
@@ -754,7 +755,7 @@ func checkPlantUML(targetDir string, cfg *config.BookConfig, report *doctorRepor
 	if cfg == nil {
 		cfg = config.DefaultConfig()
 	}
-	r := plantuml.New(plantUMLOptions(cfg))
+	r := plantuml.New(build.PlantUMLOptions(cfg, build.LocalTrust()))
 	switch r.Backend() {
 	case plantuml.BackendLocal:
 		report.PlantUMLRenderer = r.Describe()
@@ -769,7 +770,7 @@ func checkPlantUML(targetDir string, cfg *config.BookConfig, report *doctorRepor
 		fmt.Printf("    %s\n", r.Reason())
 		fmt.Printf("    To render them, %s\n", plantuml.InstallHint)
 		// doctor only detects that blocks exist, so the warning has no count.
-		report.Warnings = append(report.Warnings, plantUMLUnavailableMessage(0, r.Reason()))
+		report.Warnings = append(report.Warnings, build.PlantUMLUnavailableMessage(0, r.Reason()))
 	}
 }
 

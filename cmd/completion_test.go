@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/yeasy/mdpress/internal/build"
 )
 
 // TestCompletionCmd_Creation tests that the completion command is properly created
@@ -455,13 +456,13 @@ func TestBuildFormatFlagCompletionIsCommaAware(t *testing.T) {
 // drifting apart: every completed value (except the "all" alias) must survive
 // the build command's own format validation.
 func TestBuildFormatCompletionMatchesValidation(t *testing.T) {
-	for _, value := range supportedBuildFormats() {
+	for _, value := range build.SupportedFormats() {
 		if value == "all" {
 			continue
 		}
-		formats, err := parseFormatFlag(value)
+		formats, err := build.ParseFormats(value)
 		if err != nil || len(formats) != 1 || formats[0] != value {
-			t.Errorf("completed format %q is not accepted by parseFormatFlag: %v (%v)", value, formats, err)
+			t.Errorf("completed format %q is not accepted by ParseFormats: %v (%v)", value, formats, err)
 		}
 	}
 }

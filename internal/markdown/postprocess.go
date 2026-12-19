@@ -44,6 +44,7 @@ func postProcessWithDiagrams(html string, renderDiagrams bool) string {
 	if renderDiagrams {
 		html = processMermaid(html)
 	}
+	html = processMathFences(html)
 	html = stripChromaPreStyle(html)
 	html = addLazyLoading(html)
 	html = processCaptions(html)
@@ -216,6 +217,28 @@ func processMermaid(html string) string {
 	}
 	b.WriteString(html[last:])
 	return b.String()
+}
+
+// mathFencePattern matches a ```math code block, plain or highlighted.
+var mathFencePattern = regexp.MustCompile(
+	`<pre[^>]*><code[^>]*class="[^"]*language-math[^"]*"[^>]*>([\s\S]*?)</code></pre>`)
+
+// processMathFences turns ```math code blocks (GitHub and GitLab's fenced
+// display math) into the same markup as a $$ … $$ formula on its own lines,
+// so KaTeX and every output format typeset them as display math.
+func processMathFences(html string) string {
+	if !strings.Contains(html, "language-math") {
+		return html
+	}
+	return mathFencePattern.ReplaceAllStringFunc(html, func(block string) string {
+		code := mathFencePattern.FindStringSubmatch(block)[1]
+		code = htmlTagPattern.ReplaceAllString(code, "")
+		code = strings.TrimSpace(htmlpkg.UnescapeString(code))
+		if code == "" {
+			return block
+		}
+		return `<p><span class="math math-display">$$` + "\n" + htmlpkg.EscapeString(code) + "\n" + `$$</span></p>`
+	})
 }
 
 // mermaidScript returns the <script> tags needed to load and initialize Mermaid.

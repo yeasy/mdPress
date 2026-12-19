@@ -157,7 +157,7 @@ mdpress build ./cooking --format site --overlay hosting.yaml --output public/boo
 2. 下载文本模型，例如运行 `ollama pull gemma3:1b`。点击顶栏的**更多**（⋯），选择**阅读助手设置**，点击**查找本地模型**，选中已下载的模型，再点击**启用本机问答**。Ollama 版本需支持 `:local` 本地模型选择器。[示例模型说明](https://ollama.com/library/gemma3:1b)
 3. 针对全书提问，或选中一段原文后提问。浏览器会把问题及相关原文片段发送给 Ollama。点击回答中的引用可核对上下文，再返回回答继续阅读。
 
-用 `mdpress serve` 预览可信书稿并打开本机地址时，「阅读助手设置」还可选 **ChatGPT 套餐**、**OpenRouter** 或 **API 密钥**。用符合条件的 ChatGPT 账号登录并授权套餐额度，或用 OpenRouter 账号登录并使用该账号余额，也可填入支持的服务商 API 密钥。选好模型后为本书启用。当前阅读会话首次向云端提问时，可先核对接收方和要发送的原文片段。凭据保存在本机用户配置中。静态网站和通过网络共享的预览使用本机 Ollama。
+用 `mdpress serve` 预览可信书稿并打开本机地址时，「阅读助手设置」还可选 **ChatGPT 套餐**、**OpenRouter** 或 **API 密钥**。用符合条件的 ChatGPT 账号登录并授权套餐额度，或用 OpenRouter 账号登录并使用该账号余额，也可填入支持的服务商 API 密钥。选好模型后为本书启用。当前阅读会话首次向云端提问时，可先核对接收方和要发送的原文片段。凭据保存在本机用户配置中（不在生成的网站里），并用存放在系统钥匙串中的密钥加密（macOS 钥匙串、Windows 凭据管理器，或 Linux 上 GNOME Keyring 等 Secret Service）。没有可用钥匙串时（例如无图形界面的 Linux 机器或容器），凭据以未加密形式保存在仅当前用户可读的文件中。静态网站和通过网络共享的预览使用本机 Ollama。
 
 全书提问使用站点搜索索引，每章最多收录前 50,000 个字符。阅读较长章节时，也可以直接选中后面的原文提问。
 
@@ -200,6 +200,9 @@ mdpress build ./cooking --format site --overlay hosting.yaml --output public/boo
 
 - **过时的表现型 HTML 转为 CSS。** `<div align="center">`、`<img align="right" hspace="8">`、`<td valign="top" nowrap>`、`<table border="1" cellspacing="0" bgcolor="#eee">`、`<center>`、`<font color="red">`、`<tt>`、`<strike>` 和 `<a name="…">` 会被转换为等效的样式和元素。你自己写的 `style` 依然优先。
 - **远程内容会被打包，或转为链接。** 远程图片会下载进书中。无法下载的图片会变成指向原地址的链接，因为 EPUB 禁止远程图片。EPUB 核心格式（MP3、AAC、Ogg、Opus、MP4、WebM）的远程 `<audio>`/`<video>` 会保留，并在 manifest 中声明。远程的 `<iframe>`、`<embed>`、`<object>` 以及其他媒体格式会转为链接。
-- **链接不会指向不存在的锚点。** 如果链接指向目标章节中不存在的锚点（最常见的是该章自己的 `# 标题`，它会被书中的章节标题取代），会改为跳到该章开头。
+- **链接不会指向不存在的锚点。** 如果链接指向目标章节中不存在的锚点（最常见的是该章自己的 `# 标题`，它会被书中的章节标题取代），会改为跳到该章开头。指向不属于本书的 Markdown 文件的链接只保留文字、去掉链接（与 PDF 相同），构建时会给出警告。
+- **非 HTML 标签会被拆除。** HTML 未定义的标签（例如自定义元素，或 `<special>` 这样写在尖括号里的词）会被去掉并给出警告，其中的内容保留。
+- **文件名保持简短。** 归档中的章节文件按顺序命名（`ch001.xhtml`、`ch002.xhtml`……）而不按标题命名，因此长标题或非拉丁文字标题不会产生解压工具和 Calibre 无法创建的文件名。
+- **默认封面为 PNG。** 有 Chrome 或 Chromium 时，生成的封面会打包为 1600×2560 的 PNG，所有阅读系统和书库视图都能显示；没有浏览器时仍为 SVG。
 
 项目 CI 会构建一本包含上述所有写法的测试书以及本手册，只要 epubcheck 报出任何错误或警告就判为失败。要检查你自己的书，运行 `epubcheck book.epub`。可以用 `brew install epubcheck` 安装，或从 [W3C 发布页](https://github.com/w3c/epubcheck/releases) 下载。

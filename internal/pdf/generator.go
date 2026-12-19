@@ -1398,6 +1398,9 @@ func chromiumAllocatorOptions(execPath string, runtime chromiumRuntimeDirs, outp
 		chromedp.Flag("allow-file-access-from-files", true),
 		chromedp.Flag("disable-crash-reporter", true),
 		chromedp.Flag("noerrdialogs", true),
+		// Keep the browser from fetching component updates (Widevine, safe
+		// browsing lists, ...) in the background while it renders a book.
+		chromedp.Flag("disable-component-update", true),
 		// Disable font hinting so that CJK glyphs render correctly in headless mode.
 		// Without this flag some Chrome builds apply hinting that breaks CJK outlines
 		// and the characters appear as blank squares in the generated PDF.
@@ -1591,6 +1594,7 @@ func generatePDFViaChromeCLI(ctx context.Context, chromePath string, runtime chr
 		"--allow-file-access-from-files",
 		"--disable-crash-reporter",
 		"--noerrdialogs",
+		"--disable-component-update",
 		"--print-to-pdf=" + tmpOutput,
 		"--no-pdf-header-footer",
 		"--user-data-dir=" + runtime.userData,

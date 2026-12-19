@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/config"
 	"github.com/yeasy/mdpress/internal/theme"
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -188,7 +189,7 @@ func buildConfigShowReport(ctx context.Context, targetDir string) (*configShowRe
 	}
 	configPath, allowDiscovery := resolveConfigPath(sourceDir)
 	if !allowDiscovery && !utils.FileExists(configPath) {
-		return nil, errExplicitConfigMissing(configPath)
+		return nil, build.MissingConfigError(configPath)
 	}
 
 	var (
@@ -230,9 +231,9 @@ func newConfigShowReport(cfg *config.BookConfig, configPath string, discovered b
 	themeInfo := resolveConfigShowTheme(cfg)
 
 	artifacts := map[string]string{}
-	if baseOutput, err := resolveBuildBaseOutput(cfg, ""); err == nil {
-		siteDir := resolveSiteOutputDir(cfg.BaseDir(), "", formats, nil)
-		artifacts = predictedOutputLinks(baseOutput, siteDir, formats)
+	if baseOutput, err := build.ResolveBaseOutput(cfg, ""); err == nil {
+		siteDir := build.ResolveSiteOutputDir(cfg.BaseDir(), "", formats, nil)
+		artifacts = build.PredictedOutputPaths(baseOutput, siteDir, formats)
 	}
 
 	return &configShowReport{
@@ -258,17 +259,17 @@ func newConfigShowReport(cfg *config.BookConfig, configPath string, discovered b
 }
 
 // resolveConfigShowTheme reports the theme a build would use. It repeats the
-// resolution order of newBuildOrchestrator (custom file, then built-in, then
+// resolution order of the build orchestrator in internal/build (custom file, then built-in, then
 // the default) so the answer is the one builds act on, and it degrades to the
 // configured name when the theme cannot be loaded at all.
 //
-// Like newBuildOrchestrator it also merges the theme's page geometry into cfg,
+// Like that orchestrator it also merges the theme's page geometry into cfg,
 // so the `style` block the report prints carries the page_size and margins the
 // build will really use.
 func resolveConfigShowTheme(cfg *config.BookConfig) configShowTheme {
 	info := configShowTheme{Name: cfg.Style.Theme, Source: "built-in"}
 	if info.Name == "" {
-		info.Name = defaultThemeName
+		info.Name = build.DefaultThemeName
 	}
 
 	tm := theme.NewThemeManager()
@@ -276,7 +277,7 @@ func resolveConfigShowTheme(cfg *config.BookConfig) configShowTheme {
 		thm *theme.Theme
 		err error
 	)
-	if path := customThemePath(cfg); path != "" {
+	if path := build.CustomThemePath(cfg); path != "" {
 		thm, err = tm.LoadFromFile(path)
 		if err == nil {
 			info.Source = path
@@ -286,7 +287,7 @@ func resolveConfigShowTheme(cfg *config.BookConfig) configShowTheme {
 		if err != nil {
 			// A build warns and falls back to the default theme here; say so
 			// rather than reporting a name no renderer will ever see.
-			thm, err = tm.Get(defaultThemeName)
+			thm, err = tm.Get(build.DefaultThemeName)
 			if err == nil {
 				info.Source = fmt.Sprintf("built-in (fallback: theme %q not found)", cfg.Style.Theme)
 			}

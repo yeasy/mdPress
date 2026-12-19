@@ -333,7 +333,7 @@ func (s *Server) StartWithListener(ctx context.Context, ln net.Listener) error {
 
 	server := &http.Server{
 		Addr:              ln.Addr().String(),
-		Handler:           s.hostGuard(mux),
+		Handler:           s.hostGuard(gzipResponses(mux)),
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
@@ -701,13 +701,13 @@ func (s *Server) injectLiveReload(next http.Handler) http.Handler {
 			var chapter bool
 			html, chapter = s.Editor.markPage(html)
 			if chapter {
-				scripts += editorAssets
+				scripts += editorAssets()
 			}
 		}
 		if s.PublishCheck != nil && editorLocalRequest(r) && editorChapterMarker.Match(content) {
 			scripts += publishCheckAssets
 		}
-		injected := strings.Replace(html, "</body>", scripts+"</body>", 1)
+		injected := setPagePolicy(w, strings.Replace(html, "</body>", scripts+"</body>", 1))
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -776,7 +776,7 @@ func (s *Server) serveNotFound(w http.ResponseWriter, r *http.Request, reloadScr
 	}
 	// Inject live reload so the tab recovers on its own once the missing page
 	// is created and the rebuild fires.
-	page := strings.Replace(string(body), "</body>", reloadScript+"</body>", 1)
+	page := setPagePolicy(w, strings.Replace(string(body), "</body>", reloadScript+"</body>", 1))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusNotFound)
@@ -791,7 +791,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' http://127.0.0.1:11434; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https:; font-src 'self' data: https://cdn.jsdelivr.net;")
+		w.Header().Set("Content-Security-Policy", previewCSP("", false))
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		next.ServeHTTP(w, r)
 	})

@@ -6,6 +6,51 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Upgrading
+
+- `mdpress upgrade` now needs a second source to confirm a download before installing it. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, the release's signature is checked as before. Without cosign, the download must match the checksum that the Homebrew tap publishes for the same release, and a different checksum there stops the upgrade. The tap covers macOS and Linux only and can lag a few minutes behind a release, so on Windows, or right after a release, install cosign or pass the new `--allow-unverified` flag to install on the release's own checksums alone.
+- A plugin declared in `book.yaml` that cannot be loaded (a wrong path, a missing execute bit, a path outside the project) now stops `mdpress build` and `mdpress serve` with an error naming it, instead of being skipped with a warning while the book was published without it. Fix or remove the entry, or build with `--no-plugins`.
+
+### Added
+
+- A fenced code block with the language `math`, as GitHub and GitLab write display math, is typeset as a formula in the site, HTML, PDF, ePub and Typst PDF instead of being shown as LaTeX code.
+- Images marked `{#fig-…}` and tables followed by a `{#tab-…}` line are numbered and captioned ("Figure 1: …"), and `{{ref:…}}` points to them, in every format including the Typst PDF.
+- The ePub's generated cover is a PNG when Chrome or Chromium is available, so reading systems and library views that ignore SVG covers show it.
+
+### Changed
+
+- Chapter files inside the ePub are named by position (`ch001.xhtml`, `ch002.xhtml`, …). Long or non-Latin chapter titles used to produce file names that unzip tools and Calibre could not create, and retitling a chapter lost readers' positions.
+- The Typst PDF now numbers headings like the other formats, shows GitHub alerts (`> [!NOTE]`) as tinted boxes, and wraps long identifiers, hashes and URLs in code and tables instead of cutting them off.
+- Formulas use KaTeX 0.19.1, the version the Mac app's live preview already uses, so a formula looks the same in the app and in the built book.
+- `build --no-plugins` also ignores the book's own `plantuml.jar` and any PlantUML server on this machine.
+
+### Security
+
+- The reading assistant's saved sign-ins and API keys are encrypted with a key kept in the system keychain (macOS Keychain, Windows Credential Manager, or a Secret Service on Linux). Credentials saved by an earlier version are encrypted the first time they are read. Where no keychain is available, such as a headless server or a container, they stay in a file only your account can read, as before.
+- The preview's Content-Security-Policy is narrower: scripts only from the preview itself and the pinned Mermaid fallback, inline scripts only by a per-page nonce, and remote images only on a page that shows one.
+- Chromium no longer contacts Google's update service while it renders a PDF, or while the test suite runs.
+- Release archives are reproducible, and the release only proceeds once the tagged commit's checks have passed.
+
+### Fixed
+
+- PDFs embed the bundled print fonts as TrueType instead of Type 3, which print-on-demand services rejected and some viewers drew blurred. The PDFs are also smaller.
+- A chapter nested under another in `SUMMARY.md` appears under its parent in the PDF bookmarks, as in the table of contents, and a parent chapter's own sections are numbered.
+- A PDF of a book with a heading called "Mermaid" no longer waits 15 seconds per pass, and a diagram that Mermaid rejects at build time is shown as code instead of failing again in the reader's browser.
+- In the PDF and the ePub, a link to a Markdown file that is not part of the book keeps its text without the link. The PDF used to print a local server address, and epubcheck rejected the ePub.
+- A tag in the text that is not HTML, such as `<special>`, no longer makes the ePub fail epubcheck. It is removed with a warning and its content kept.
+- `--` and other hyphens that start a word (`--force`, `-v`) stay on the same line as the word in the Typst PDF, so they do not read, or copy, as a hyphenated word.
+- A diagram block tagged with capitals, such as `Mermaid` or `PlantUML`, is drawn in the Typst PDF even when it is the only one in the chapter.
+- A book with no `book.yaml` or `SUMMARY.md` no longer fails to build because of a symbolic link to a Markdown file outside the project. The link is left out with a warning.
+- Building a book from a remote repository now reuses parsed chapters from the cache on the next build.
+- Site: build-time Mermaid diagrams are drawn dark in dark mode, the "On this page" outline leaves out footnote markers, and the 404 page's large "404" is readable in dark mode.
+- Site accessibility: heading permalinks have a label, body links are underlined, wide code blocks and tables can be scrolled from the keyboard, task-list checkboxes are named, the sidebar and page outline are labeled as separate navigation areas, and the 404 page has a main region. axe-core reports no issues on the example book in light and dark mode, on desktop and phone widths.
+- The error for a plugin that fails to load under `mdpress serve` no longer suggests `--no-plugins`, which only `build` has.
+
+### Performance
+
+- The preview server compresses pages, scripts and styles, so the editor's script is about a third of its former size over the network. In `--edit` mode the editor is cached by the browser instead of being downloaded again on every page.
+- Large books parse faster: syntax highlighting reuses its styles across code blocks, plugins' `after_parse` hooks run alongside parsing, and the cache directory is checked once per build instead of for every file.
+
 ---
 
 ## [0.28.1] - 2026-12-18

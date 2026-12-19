@@ -28,6 +28,7 @@ body {
 .notfound-language { display: block; margin-top: 1rem; color: inherit; opacity: .7; }
 html[data-theme="dark"] body { background: #1e1e2e; color: #cdd6f4; }
 html[data-theme="dark"] .notfound-site { color: #9399b2; }
+html[data-theme="dark"] .notfound-code { color: #89b4fa; }
 </style>
 <script>
 /* Same theme bootstrap as the content pages, so a reader who picked dark mode
@@ -36,13 +37,13 @@ html[data-theme="dark"] .notfound-site { color: #9399b2; }
 </script>
 </head>
 <body>
-  <div class="notfound">
+  <main class="notfound">
     <p class="notfound-code">404</p>
     <h1 class="notfound-title">{{.Title}}</h1>
     <p class="notfound-site">{{.SiteTitle}}</p>
     <a class="notfound-home" id="notfound-home" href="{{.HomeLink}}">{{.HomeLabel}}</a>
     <template id="mdpress-language-switcher"></template>
-  </div>
+  </main>
   <script>
   /* Hosts serve this page for arbitrary URL depths without redirecting, so a
      relative home link would resolve against the path that did not exist and

@@ -44,6 +44,9 @@ type UI struct {
 	ThemeSwitcher  string
 	MoreTools      string // the toolbar's menu of less used tools
 	Language       string // names the menu that switches a book's language
+	SectionLink    string // the permalink anchor beside a heading
+	CodeRegion     string // a code block that scrolls sideways
+	TableRegion    string // a table that scrolls sideways
 
 	// Site: search.
 	SearchPlaceholder string
@@ -125,6 +128,9 @@ var uiStrings = map[string]UI{
 		Breadcrumb:              "Breadcrumb",
 		PageNavigation:          "Page navigation",
 		ToggleSection:           "Expand or collapse this section",
+		SectionLink:             "Link to this section",
+		CodeRegion:              "Code block",
+		TableRegion:             "Table",
 		ThemeSwitcher:           "Theme",
 		MoreTools:               "More",
 		Language:                "Language",
@@ -196,6 +202,9 @@ var uiStrings = map[string]UI{
 		Breadcrumb:              "面包屑导航",
 		PageNavigation:          "翻页导航",
 		ToggleSection:           "展开或折叠此章节",
+		SectionLink:             "链接到本节",
+		CodeRegion:              "代码块",
+		TableRegion:             "表格",
 		ThemeSwitcher:           "主题切换",
 		MoreTools:               "更多",
 		Language:                "语言",
@@ -267,6 +276,9 @@ var uiStrings = map[string]UI{
 		Breadcrumb:              "パンくずリスト",
 		PageNavigation:          "ページナビゲーション",
 		ToggleSection:           "このセクションを展開/折りたたむ",
+		SectionLink:             "このセクションへのリンク",
+		CodeRegion:              "コードブロック",
+		TableRegion:             "表",
 		ThemeSwitcher:           "テーマ切り替え",
 		MoreTools:               "その他",
 		Language:                "言語",
@@ -338,6 +350,9 @@ var uiStrings = map[string]UI{
 		Breadcrumb:              "탐색 경로",
 		PageNavigation:          "페이지 탐색",
 		ToggleSection:           "이 섹션 펼치기/접기",
+		SectionLink:             "이 섹션으로 연결되는 링크",
+		CodeRegion:              "코드 블록",
+		TableRegion:             "표",
 		ThemeSwitcher:           "테마 전환",
 		MoreTools:               "더 보기",
 		Language:                "언어",
@@ -409,6 +424,9 @@ var uiStrings = map[string]UI{
 		Breadcrumb:              "Fil d'Ariane",
 		PageNavigation:          "Navigation entre pages",
 		ToggleSection:           "Développer ou réduire cette section",
+		SectionLink:             "Lien vers cette section",
+		CodeRegion:              "Bloc de code",
+		TableRegion:             "Tableau",
 		ThemeSwitcher:           "Choix du thème",
 		MoreTools:               "Plus",
 		Language:                "Langue",

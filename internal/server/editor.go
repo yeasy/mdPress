@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	livepreview "github.com/yeasy/mdpress/desktop/macos/live-preview"
@@ -35,7 +36,46 @@ var editorScript string
 var editorStyles string
 
 const editorPath = "/__mdpress_edit"
-const editorAssets = `<link rel="stylesheet" href="/__mdpress_edit.css"><script src="/__mdpress_edit.passage.js"></script><script src="/__mdpress_edit.js"></script>`
+const maxEditorAssetAge = "max-age=31536000, immutable"
+
+// editorFile is one of the editor's files. Its address carries a digest of
+// its content, so a page can keep a copy for good: a new mdpress serves new
+// content at a new address.
+type editorFile struct{ suffix, kind, body, digest string }
+
+// editorFiles builds the editor's files once, when edit mode first needs
+// them: the passage editor alone is about a megabyte.
+var editorFiles = sync.OnceValue(func() []editorFile {
+	files := []editorFile{
+		{".js", "text/javascript; charset=utf-8", editorScript, ""},
+		{".passage.js", "text/javascript; charset=utf-8", livepreview.Script(), ""},
+		{".css", "text/css; charset=utf-8", editorStyles, ""},
+		{".mermaid.js", "text/javascript; charset=utf-8", string(mermaid.Script()), ""},
+	}
+	for i := range files {
+		sum := sha256.Sum256([]byte(files[i].body))
+		files[i].digest = hex.EncodeToString(sum[:8])
+	}
+	return files
+})
+
+func editorFileURL(suffix string) string {
+	for _, file := range editorFiles() {
+		if file.suffix == suffix {
+			return editorPath + suffix + "?v=" + file.digest
+		}
+	}
+	return editorPath + suffix
+}
+
+// editorAssets is the markup that loads the editor into a page. The scripts
+// are deferred so the megabyte of passage editor no longer holds up the
+// first paint of every chapter.
+var editorAssets = sync.OnceValue(func() string {
+	return `<link rel="stylesheet" href="` + editorFileURL(".css") + `"><script defer src="` + editorFileURL(".passage.js") +
+		`"></script><script defer src="` + editorFileURL(".js") + `"></script>`
+})
+
 const maxEditorSource = 4 << 20
 
 // SourceEditor restricts access to files that produced chapters in the last
@@ -174,12 +214,7 @@ func (e *SourceEditor) register(mux *http.ServeMux) {
 	if e.Retitle != nil {
 		mux.HandleFunc(editorPath+".title", e.serveTitle)
 	}
-	for _, asset := range []struct{ suffix, kind, body string }{
-		{".js", "text/javascript; charset=utf-8", editorScript},
-		{".passage.js", "text/javascript; charset=utf-8", livepreview.Script()},
-		{".css", "text/css; charset=utf-8", editorStyles},
-		{".mermaid.js", "text/javascript; charset=utf-8", string(mermaid.Script())},
-	} {
+	for _, asset := range editorFiles() {
 		mux.HandleFunc("GET "+editorPath+asset.suffix, func(w http.ResponseWriter, r *http.Request) {
 			if !editorLocalRequest(r) {
 				http.NotFound(w, r)
@@ -187,8 +222,16 @@ func (e *SourceEditor) register(mux *http.ServeMux) {
 			}
 			w.Header().Set("Content-Type", asset.kind)
 			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Cache-Control", "no-store")
-			_, _ = io.WriteString(w, asset.body)
+			// The address a page links to names this content, so it never
+			// changes; any other address, such as the Mermaid copy the
+			// editor loads by name, is checked again on each use.
+			if r.URL.Query().Get("v") == asset.digest {
+				w.Header().Set("Cache-Control", maxEditorAssetAge)
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+			w.Header().Set("ETag", `"`+asset.digest+`"`)
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader(asset.body))
 		})
 	}
 }

@@ -8,11 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/yeasy/mdpress/internal/build"
 	"github.com/yeasy/mdpress/internal/theme"
 )
-
-// defaultThemeName is the theme used when book.yaml does not set style.theme.
-const defaultThemeName = "technical"
 
 var themesCmd = &cobra.Command{
 	Use:   "themes",
@@ -169,7 +167,7 @@ func getAvailableThemes() []themeInfo {
 	names := tm.List()
 	ordered := make([]string, 0, len(names))
 	for _, name := range names {
-		if name == defaultThemeName {
+		if name == build.DefaultThemeName {
 			ordered = append([]string{name}, ordered...)
 		} else {
 			ordered = append(ordered, name)
@@ -193,7 +191,7 @@ func newThemeInfo(thm *theme.Theme) themeInfo {
 		name:        thm.Name,
 		displayName: displayThemeName(thm.Name),
 		description: theme.GetThemeDescription(thm.Name),
-		isDefault:   thm.Name == defaultThemeName,
+		isDefault:   thm.Name == build.DefaultThemeName,
 		features:    themeFeatures(thm),
 		colors: themeColors{
 			primary:    thm.Colors.Heading,

@@ -23,10 +23,21 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request supersedes the run for its previous head, so
+# that run is cancelled. Every other run (pushes to main, the schedule, manual
+# dispatches) gets a group of its own and always completes: each main commit
+# keeps its own result, which the release preflight checks.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Test
     runs-on: ${{ matrix.os }}
+    # The slowest leg (macOS, -race, browser tests) takes about 20 minutes; a
+    # hung browser test should fail the job, not hold a runner for 6 hours.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -107,16 +118,54 @@ jobs:
       if: matrix.os != 'ubuntu-latest'
       run: go test -v -race ./...
 
-    - name: Upload coverage
+    - name: Keep the coverage profile
       if: matrix.os == 'ubuntu-latest'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: coverage
+        path: coverage.txt
+        if-no-files-found: error
+        retention-days: 7
+
+  # Uploading used to fail on every run ("Token required") while the step
+  # stayed green, so the Codecov gate in codecov.yml never ran. The upload now
+  # authenticates with a GitHub OIDC token and fails the job when it cannot
+  # upload. It lives in its own job so that id-token: write is never granted to
+  # the job that runs the test suite (and with it, the PR's code).
+  coverage:
+    name: Upload coverage
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 10
+    # Dependabot and fork pull requests get no OIDC token. A dependency bump
+    # does not move coverage; a fork PR uploads tokenless (public repo).
+    if: github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Download the coverage profile
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: coverage
+
+    - name: Upload coverage to Codecov
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
         files: coverage.txt
+        use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+        fail_ci_if_error: ${{ !github.event.pull_request.head.repo.fork }}
 
   build:
     name: Build
     runs-on: ubuntu-latest
     needs: test
+    timeout-minutes: 15
 
     steps:
     - name: Check out code
@@ -163,6 +212,7 @@ jobs:
   docker:
     name: Docker Build Smoke Test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -219,6 +269,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
     - name: Check out code
@@ -237,6 +288,7 @@ jobs:
   vuln:
     name: Vulnerability scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
     - name: Check out code
@@ -257,5 +309,8 @@ jobs:
     # If an unfixable upstream advisory ever blocks unrelated work, downgrade
     # this step with `continue-on-error: true` rather than deleting it, so the
     # finding stays visible in the run summary.
+    #
+    # Pinned so a new govulncheck release cannot change the gate between two
+    # runs of the same commit; Dependabot does not track it, so bump it by hand.
     - name: Run govulncheck
-      run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

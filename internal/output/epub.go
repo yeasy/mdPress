@@ -25,6 +25,7 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/yeasy/mdpress/internal/assets"
 	"github.com/yeasy/mdpress/internal/attachment"
 	"github.com/yeasy/mdpress/internal/cover"
 	"github.com/yeasy/mdpress/internal/i18n"
@@ -104,6 +105,8 @@ type EpubGenerator struct {
 	thm *theme.Theme
 	// ctx bounds remote image downloads; nil means context.Background().
 	ctx context.Context
+	// rasterizeCover, when set, draws the default cover as a PNG.
+	rasterizeCover CoverRasterizer
 }
 
 type epubAsset struct {
@@ -386,7 +389,7 @@ func rewriteEpubLinks(chapters []EpubChapter) {
 	}
 	for i := range chapters {
 		ch := &chapters[i]
-		ch.HTML = linkrewrite.RewriteLinks(ch.HTML, ch.SourceFile, targets, linkrewrite.ModeEpub)
+		ch.HTML = linkrewrite.UnlinkUnresolved(linkrewrite.RewriteLinks(ch.HTML, ch.SourceFile, targets, linkrewrite.ModeEpub))
 		if glossary != "" && !ch.Glossary {
 			ch.HTML = linkrewrite.RewriteGlossaryLinks(ch.HTML, glossary, ch.TitleAnchor)
 		}
@@ -396,7 +399,7 @@ func rewriteEpubLinks(chapters []EpubChapter) {
 // resolveNameCollisions gives every chapter an archive name and a navigation id
 // that nothing else in the package already uses.
 //
-// Chapter documents are named after their titles, so a book with a front-matter
+// Chapter documents used to be named after their titles, so a book with a front-matter
 // chapter called "Cover" or "Nav" wrote a second OEBPS/cover.xhtml or
 // OEBPS/nav.xhtml into the archive. OCF forbids duplicate ZIP entries outright,
 // and readers take the last one, so the generated navigation document was
@@ -1789,11 +1792,7 @@ func localImagePath(src, sourceDir string) string {
 	// misses a file that is sitting right there, and the image is then left
 	// out of the package while the build reports success. A stray "%" that
 	// is not a valid escape keeps the value as written.
-	decoded := src
-	if unescaped, err := url.PathUnescape(src); err == nil {
-		decoded = unescaped
-	}
-	return filepath.Clean(filepath.Join(sourceDir, filepath.FromSlash(decoded)))
+	return filepath.Clean(filepath.Join(sourceDir, filepath.FromSlash(assets.Decode(src))))
 }
 
 func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string, containBase string, remoteTempDir string, index int) (string, *epubAsset, error) {
@@ -1819,48 +1818,26 @@ func buildImageAssetFromSource(ctx context.Context, src string, sourceDir string
 		}
 		return "remote:" + src, asset, nil
 	}
-	if filepath.IsAbs(src) {
-		// Reject absolute paths to prevent reading arbitrary files.
-		slog.Warn("Skipping EPUB image with absolute path; keeping original src", slog.String("src", src))
-		return "", nil, nil
-	}
 	if sourceDir != "" && src != "" && !strings.HasPrefix(src, "#") {
 		// Resolve the image relative to the chapter's own directory, but use
 		// the book root (containBase) as the containment boundary so that a
 		// shared image referenced above the chapter directory (e.g.
-		// ../images/pic.png from a chapter in docs/) is still packaged.
-		resolved := localImagePath(src, sourceDir)
-		// Fall back to the chapter directory when no wider containment base is
-		// available (preserves the previous, stricter behavior).
-		base := containBase
-		if strings.TrimSpace(base) == "" {
-			base = sourceDir
-		}
-		// Ensure the resolved path stays within the containment base.
-		// Use EvalSymlinks to prevent symlink-based containment bypass.
-		absBase, err1 := filepath.Abs(base)
-		absResolved, err2 := filepath.Abs(resolved)
-		if err1 != nil || err2 != nil {
-			slog.Warn("Skipping EPUB image; cannot resolve path", slog.String("src", src))
-			return "", nil, nil
-		}
-		// Resolve symlinks to prevent containment bypass. Only apply when
-		// both paths can be resolved to keep them comparable.
-		if evaledR, errR := filepath.EvalSymlinks(absResolved); errR == nil {
-			if evaledB, errB := filepath.EvalSymlinks(absBase); errB == nil {
-				absResolved = evaledR
-				absBase = evaledB
+		// ../images/pic.png from a chapter in docs/) is still packaged. With
+		// no wider base, the chapter directory bounds it.
+		resolved, err := assets.Resolve(strings.TrimSpace(containBase), sourceDir, assets.Decode(src))
+		if err != nil {
+			// The chapter pipeline has already reported the reference, with
+			// its chapter; keep the original src.
+			slog.Debug("EPUB image not packaged", slog.String("src", src), slog.Any("error", err))
+			if errors.Is(err, assets.ErrNotFound) {
+				return "file:" + localImagePath(src, sourceDir), nil, nil
 			}
-		}
-		if !strings.HasPrefix(absResolved, absBase+string(filepath.Separator)) && absResolved != absBase {
-			slog.Warn("Skipping EPUB image outside book root; keeping original src",
-				slog.String("src", src), slog.String("resolved", absResolved), slog.String("root", absBase))
 			return "", nil, nil
 		}
 		asset, err := buildFileImageAsset(resolved, index)
 		if err != nil {
-			// Missing/unreadable file: warn and keep the original src rather
-			// than failing the whole build.
+			// An existing file that cannot be read: warn and keep the
+			// original src rather than failing the whole build.
 			slog.Warn("Skipping EPUB image that could not be read; keeping original src",
 				slog.String("src", src), slog.Any("error", err))
 			return "file:" + resolved, nil, nil

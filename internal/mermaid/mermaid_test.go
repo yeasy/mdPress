@@ -203,8 +203,11 @@ func TestRenderHTMLReportsFailuresAndKeepsSource(t *testing.T) {
 	if !errors.As(res.Failures[0], &de) || !strings.Contains(res.Failures[0].Error(), "diagram 2 (graph): Parse error") {
 		t.Errorf("failure = %v", res.Failures[0])
 	}
-	if CountDiagrams(res.HTML) != 1 || !strings.Contains(res.HTML, "BAD --&gt;") {
-		t.Errorf("failed diagram did not stay a source block:\n%s", res.HTML)
+	// The rejected diagram is published as code, not as a block the browser
+	// would load Mermaid from the CDN for and fail on again.
+	if CountDiagrams(res.HTML) != 0 || !strings.Contains(res.HTML, `<pre class="mermaid-source"><code>graph TD
+  BAD --&gt;</code></pre>`) {
+		t.Errorf("failed diagram did not become a code block:\n%s", res.HTML)
 	}
 	// The failure is remembered: a rebuild does not ask the engine again.
 	before := ff.calls.Load()

@@ -7,10 +7,13 @@
 # as enforcement while allowing coverage to regress on any green PR.
 #
 # Enforcement lives here instead, and is deliberately RELATIVE rather than a
-# fixed percentage: coverage is measured on ubuntu-latest, where Chrome- and
-# typst-dependent tests skip themselves, so the absolute number legitimately
-# differs from a developer's machine. Comparing a pull request against its base
-# commit is stable under that difference; a hard 80% line is not.
+# fixed percentage: coverage is measured on ubuntu-latest only. Chrome is
+# installed there and most browser tests run, but typst is not, so the typst
+# tests skip; and the few tests that launch Chrome with its sandbox on skip
+# themselves, because Ubuntu's AppArmor blocks the unprivileged user namespaces
+# that sandbox needs. The absolute number therefore legitimately differs from a
+# developer's machine. Comparing a pull request against its base commit is
+# stable under that difference; a hard 80% line is not.
 coverage:
   status:
     project:

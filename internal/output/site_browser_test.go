@@ -90,6 +90,7 @@ func newBrowser(t *testing.T) context.Context {
 	} else if executable := os.Getenv("CHROME_BIN"); executable != "" {
 		opts = append(opts, chromedp.ExecPath(executable))
 	}
+	opts = append(opts, chromedp.Flag("disable-component-update", true))
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(opts, chromedp.Flag("allow-file-access-from-files", false))...)
 	t.Cleanup(cancelAlloc)
@@ -812,6 +813,8 @@ func TestSiteWideTablesScrollOnMobile(t *testing.T) {
 			return JSON.stringify({
 				wrapped: wrap !== null,
 				scrolls: wrap !== null && wrap.scrollWidth > wrap.clientWidth + 1,
+				region: wrap !== null && wrap.tabIndex === 0 && wrap.getAttribute('role') === 'region' &&
+					wrap.getAttribute('aria-label') === 'Table 1',
 				shredded: lines > 1,
 				pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
 			});
@@ -820,18 +823,137 @@ func TestSiteWideTablesScrollOnMobile(t *testing.T) {
 	); err != nil {
 		t.Fatalf("probe failed: %v", err)
 	}
-	var r struct{ Wrapped, Scrolls, Shredded, PageOverflow bool }
+	var r struct{ Wrapped, Scrolls, Region, Shredded, PageOverflow bool }
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
 		t.Fatalf("decode %q: %v", raw, err)
 	}
 	if !r.Wrapped || !r.Scrolls {
 		t.Errorf("wide table should scroll inside a wrapper (wrapped=%v, scrolls=%v)", r.Wrapped, r.Scrolls)
 	}
+	if !r.Region {
+		t.Error("a table that scrolls sideways should be a named, keyboard-focusable region")
+	}
 	if r.Shredded {
 		t.Error("long identifier in a table cell is still broken character by character")
 	}
 	if r.PageOverflow {
 		t.Error("wide table overflows the page instead of its own container")
+	}
+}
+
+// TestSiteContentIsKeyboardAndScreenReaderReachable covers what axe-core
+// reported on the example book: a heading's permalink took the focus while
+// hidden from assistive technology, a code block that scrolled could not be
+// reached from the keyboard, task list checkboxes had no name, and the page
+// outline spelled a footnote marker into its heading ("Notes1").
+func TestSiteContentIsKeyboardAndScreenReaderReachable(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Reach", Language: "en-US"})
+	gen.AddChapter(SiteChapter{
+		Title: "Reach", Filename: "reach.html",
+		Content: `<h1>Reach</h1><h2 id="notes">Notes<sup id="fnref:1"><a href="#fn:1" class="footnote-ref" role="doc-noteref">1</a></sup></h2>` +
+			`<p>See <a href="#notes">the notes</a>.</p>` +
+			`<ul><li><input checked="" disabled="" type="checkbox"> Install mdpress</li></ul>` +
+			`<pre id="short"><code>ok</code></pre>` +
+			`<pre id="wide"><code>` + strings.Repeat("wide_identifier_", 40) + `</code></pre>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/reach.html"),
+		chromedp.WaitReady(chromedp.CSS("#notes .header-anchor")),
+		evalInto(`(function() {
+			var anchor = document.querySelector('#notes .header-anchor');
+			var wide = document.getElementById('wide'), short = document.getElementById('short');
+			var link = getComputedStyle(document.querySelector('.content p a'));
+			return JSON.stringify({
+				anchorHidden: anchor.getAttribute('aria-hidden'),
+				anchorLabel: anchor.getAttribute('aria-label'),
+				toc: Array.from(document.querySelectorAll('.page-toc-nav a')).map(function(a) { return a.textContent; }),
+				checkbox: document.querySelector('.content li > input').getAttribute('aria-label'),
+				wide: [wide.tabIndex, wide.getAttribute('role'), wide.getAttribute('aria-label')],
+				shortFocusable: short.hasAttribute('tabindex'),
+				underline: link.textDecorationLine
+			});
+		})()`, &raw),
+	); err != nil {
+		t.Fatalf("probe failed: %v", err)
+	}
+	var r struct {
+		AnchorHidden, AnchorLabel, Checkbox, Underline string
+		TOC                                            []string
+		Wide                                           []any
+		ShortFocusable                                 bool
+	}
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	if r.AnchorHidden != "" || r.AnchorLabel != "Link to this section" {
+		t.Errorf("heading permalink: aria-hidden=%q aria-label=%q, want a labeled, visible anchor", r.AnchorHidden, r.AnchorLabel)
+	}
+	if len(r.TOC) != 1 || r.TOC[0] != "Notes" {
+		t.Errorf("page outline = %q, want [Notes] without the footnote number", r.TOC)
+	}
+	if r.Checkbox != "Install mdpress" {
+		t.Errorf("task checkbox label = %q, want the item's text", r.Checkbox)
+	}
+	if fmt.Sprint(r.Wide) != "[0 region Code block 2]" {
+		t.Errorf("wide code block = %v, want a focusable region named \"Code block 2\"", r.Wide)
+	}
+	if r.ShortFocusable {
+		t.Error("a code block that does not scroll should not be a tab stop")
+	}
+	if r.Underline != "underline" {
+		t.Errorf("body link text-decoration-line = %q, want underline so it is not told apart by color alone", r.Underline)
+	}
+}
+
+// TestSiteDarkModeMermaidIsNotAWhiteBlock: a diagram drawn at build time for
+// a white page used to sit on a white card in dark mode, the brightest thing
+// on the screen. It now keeps the page's background and turns its colors
+// around; a PlantUML diagram, whose authored colors may matter, keeps the card.
+func TestSiteDarkModeMermaidIsNotAWhiteBlock(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Diagrams", Language: "en-US"})
+	gen.AddChapter(SiteChapter{
+		Title: "Diagrams", Filename: "diagrams.html",
+		Content: `<h1>Diagrams</h1><div class="mermaid-diagram"><svg id="m" viewBox="0 0 10 10" width="10" height="10"><rect width="10" height="10" fill="#ececff"/></svg></div>` +
+			`<div class="plantuml-diagram"><svg id="p" viewBox="0 0 10 10" width="10" height="10"></svg></div>`,
+	})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/diagrams.html"),
+		chromedp.WaitReady(chromedp.CSS("#m")),
+		evalInto(`(function() {
+			document.documentElement.setAttribute('data-theme', 'dark');
+			var m = getComputedStyle(document.getElementById('m')), p = getComputedStyle(document.getElementById('p'));
+			return JSON.stringify({mermaidBackground: m.backgroundColor, mermaidFilter: m.filter, plantumlBackground: p.backgroundColor});
+		})()`, &raw),
+	); err != nil {
+		t.Fatalf("probe failed: %v", err)
+	}
+	var r struct{ MermaidBackground, MermaidFilter, PlantumlBackground string }
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	if r.MermaidBackground != "rgba(0, 0, 0, 0)" || !strings.Contains(r.MermaidFilter, "invert") {
+		t.Errorf("dark Mermaid diagram: background %s, filter %q; want transparent and inverted", r.MermaidBackground, r.MermaidFilter)
+	}
+	if r.PlantumlBackground != "rgb(255, 255, 255)" {
+		t.Errorf("dark PlantUML diagram background = %s, want its white card", r.PlantumlBackground)
 	}
 }
 

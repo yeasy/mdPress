@@ -13,17 +13,6 @@ import (
 	"github.com/yeasy/mdpress/internal/pdf"
 )
 
-// pdfPageText returns the text of one page of a PDF, laid out as printed.
-func pdfPageText(t *testing.T, path string, page int) string {
-	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "pdftotext", "-layout", //nolint:gosec // G204: test-controlled arguments
-		"-f", strconv.Itoa(page), "-l", strconv.Itoa(page), path, "-").Output()
-	if err != nil {
-		t.Fatalf("pdftotext page %d of %s: %v", page, path, err)
-	}
-	return string(out)
-}
-
 // TestBuildPDFTableOfContents builds a real PDF and reads its table of contents
 // back with pdftotext. The printed TOC used to have no heading, no page numbers
 // and the chapters' file headings rather than the titles configured in

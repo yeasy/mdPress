@@ -20,7 +20,9 @@ import (
 // lists and block quotes are found. The replacement occupies the opening
 // fence's position, so a container prefix such as "> " is kept.
 func RewriteFencedBlocks(md, lang string, replace func(code string) (string, bool)) string {
-	if !strings.Contains(md, lang) {
+	// Languages match case-insensitively (```Mermaid), so the quick check
+	// must too.
+	if !strings.Contains(strings.ToLower(md), strings.ToLower(lang)) {
 		return md
 	}
 	src := []byte(md)

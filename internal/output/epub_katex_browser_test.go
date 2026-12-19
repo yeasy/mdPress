@@ -40,6 +40,7 @@ func newOfflineBrowser(t *testing.T) context.Context {
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:],
 			chromedp.Flag("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"),
+			chromedp.Flag("disable-component-update", true),
 			chromedp.Flag("blink-settings", "scriptEnabled=false"),
 		)...)
 	t.Cleanup(cancelAlloc)
@@ -142,8 +143,11 @@ func TestEpubMathRendersWithoutJavaScript(t *testing.T) {
 					// Null-safe: when nothing rendered there is no twin to
 					// measure, and a probe that throws hides every other
 					// value it was about to report.
+					// KaTeX 0.16 clipped it with clip, later releases with clip-path.
 					var twin = document.querySelector('.katex-mathml');
-					return twin !== null && getComputedStyle(twin).clip !== 'auto';
+					if (twin === null) return false;
+					var style = getComputedStyle(twin);
+					return style.clip !== 'auto' || style.clipPath !== 'none';
 				})(),
 				// A formula that never rendered would leave the raw source on
 				// the page. Two traps make the naive check useless: the Go
