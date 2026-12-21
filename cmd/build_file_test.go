@@ -75,3 +75,20 @@ func TestExportOneMarkdown(t *testing.T) {
 		}
 	})
 }
+
+func TestDesktopBuildIgnoresRawHTMLAndPlugins(t *testing.T) {
+	restoreGlobalFlags(t)
+	defer suppressOutput(t)()
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "README.md"), "# Hello\n\n<script>rawScriptMarker()</script>\n\nVisible text\n")
+	writeTestFile(t, filepath.Join(dir, "book.yaml"), "book:\n  title: Example\nchapters:\n  - title: Hello\n    file: README.md\nmarkdown:\n  allow_html: true\nplugins:\n  - name: unsafe\n    path: missing-program\n")
+	output := filepath.Join(t.TempDir(), "output.html")
+	rootCmd.SetArgs([]string{"build", "--desktop-safe", "--format", "html", "--output", output, "--", dir})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	data := readImported(t, output)
+	if strings.Contains(data, "<script>rawScriptMarker()") || !strings.Contains(data, "Visible text") {
+		t.Fatal("desktop export included raw HTML or lost the article")
+	}
+}

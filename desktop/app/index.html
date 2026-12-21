@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src mdpress-image: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>mdPress</title>
+  <link rel="stylesheet" href="vendor/editor.css">
+  <link rel="stylesheet" href="editing.css">
+  <link rel="stylesheet" href="shell.css">
+  <script src="editor.js" defer></script>
+  <script src="vendor/editor.bundle.js" defer></script>
+  <script src="icons.js" defer></script>
+  <script src="shell.js" defer></script>
+</head>
+<body>
+  <section id="welcome">
+    <div class="preferences">
+      <button data-action="language" data-icon="language"><span data-en="中文" data-zh="English"></span></button>
+      <button data-action="theme" data-icon="moon" data-hint="Switch appearance|切换外观"></button>
+    </div>
+    <main>
+      <header class="identity">
+        <svg viewBox="0 0 64 60" width="48" fill="none" stroke="currentColor" stroke-width="3.2" aria-hidden="true">
+          <path d="M32 14Q23 8 7 5v43q16 3 25 8 9-5 25-8V5Q42 8 32 14v9M7 11H2v44h30m25-44h5v44H32V44"/>
+          <path stroke="var(--accent)" d="M16 42V20l16 16 16-16v22M32 35v9m-7-8 7 8 7-8"/>
+        </svg>
+        mdPress
+      </header>
+      <h1 data-en="From the first note to the final page." data-zh="从一页笔记，写到一本书。"></h1>
+      <div class="launch">
+        <button class="primary" data-action="new" data-icon="pen"><span data-en="New note" data-zh="新建笔记"></span></button>
+        <button data-action="file" data-icon="file"><span data-en="Open file" data-zh="打开文件"></span></button>
+        <button data-action="folder" data-icon="folder"><span data-en="Open folder" data-zh="打开文件夹"></span></button>
+      </div>
+      <div class="startGrid">
+        <section>
+          <h2 data-en="Get started" data-zh="开始写作"></h2>
+          <button data-action="sample" data-icon="book"><span><b data-en="Open a sample" data-zh="试读一篇示例"></b><small data-en="Try editing and exporting" data-zh="试试编辑和导出"></small></span></button>
+          <button data-action="import" data-icon="import"><span><b data-en="Import documents" data-zh="导入文档"></b><small data-en="PDF, EPUB or HTML to Markdown" data-zh="将 PDF、EPUB 或 HTML 转为 Markdown"></small></span></button>
+          <button data-action="url" data-icon="globe"><span><b data-en="Import a web page" data-zh="导入网页"></b><small data-en="Paste a link to start a draft" data-zh="粘贴网址，生成可编辑的书稿"></small></span></button>
+          <button data-action="library" data-icon="search"><span><b data-en="Search a folder" data-zh="搜索资料"></b><small data-en="Build a local knowledge base" data-zh="选择文件夹，建立本地知识库"></small></span></button>
+        </section>
+        <section>
+          <h2><span data-en="Recent" data-zh="最近打开"></span><button id="clear" data-action="forget" data-en="Clear list" data-zh="清空列表"></button></h2>
+          <div id="recents"></div>
+          <div id="dropHint" data-icon="drop"><span data-en="Drop a file or folder here" data-zh="把文件或文件夹拖到这里"></span></div>
+        </section>
+      </div>
+    </main>
+  </section>
+  <section id="desk" hidden>
+    <aside>
+      <header class="bar">
+        <button data-action="home" data-icon="book" data-hint="Start page|起始页"><b>mdPress</b></button>
+        <button data-action="folder" data-icon="folder" data-hint="Open folder|打开文件夹"></button>
+        <button data-action="new" data-icon="plus" data-hint="New note|新建笔记"></button>
+      </header>
+      <nav>
+        <button data-action="files" data-en="Files" data-zh="文档"></button>
+        <button data-action="outline" data-en="Outline" data-zh="大纲"></button>
+        <button data-action="search" data-en="Library" data-zh="知识库"></button>
+      </nav>
+      <div id="files" class="pane">
+        <div class="row"><b id="root"></b><button data-action="refresh" data-icon="refresh" data-hint="Refresh files|刷新文件"></button></div>
+        <input type="search" id="filter" data-placeholder="Filter files|按文件名筛选">
+        <div id="filelist" class="scroll"></div>
+      </div>
+      <div id="outline" class="pane scroll" hidden></div>
+      <div id="search" class="pane" hidden>
+        <div class="row"><b data-en="Local knowledge base" data-zh="本地知识库"></b><button data-action="index" data-icon="refresh" data-hint="Refresh index|刷新索引"></button></div>
+        <div id="kbEmpty">
+          <p data-en="Find a passage across your papers and notes. The index stays on this device." data-zh="一起搜论文、笔记和电子书，索引保存在本机。"></p>
+          <button class="primary" data-action="index" id="kbStart"></button>
+        </div>
+        <div id="kbReady" hidden>
+          <details id="report"><summary></summary><small></small></details>
+          <div class="row">
+            <input type="search" id="query" data-placeholder="Find a passage|输入几个关键词" maxlength="500">
+            <button data-action="query" data-icon="search" data-hint="Search|搜索"></button>
+          </div>
+          <details id="ai">
+            <summary data-en="Ask a local model" data-zh="向本地模型提问"></summary>
+            <input id="model" data-placeholder="Installed Ollama model|已安装的 Ollama 模型名称">
+            <button data-action="ask" data-en="Ask with quotes" data-zh="提问并核对引文"></button>
+          </details>
+        </div>
+        <div id="results" class="scroll"></div>
+      </div>
+      <footer class="bar">
+        <button data-action="file" data-icon="file" data-hint="Open file|打开文件"></button>
+        <button data-action="import" data-icon="import"><span data-en="Import" data-zh="导入"></span></button>
+        <button data-action="url" data-icon="globe" data-hint="Import URL|导入网页"></button>
+        <span class="spacer"></span>
+        <button data-action="theme" data-icon="moon" data-hint="Switch appearance|切换外观"></button>
+      </footer>
+    </aside>
+    <div class="document">
+      <header class="bar">
+        <button data-action="sidebar" data-icon="side" data-hint="Toggle sidebar|切换侧栏"></button>
+        <b id="filename"></b>
+        <span class="spacer"></span>
+        <button data-action="mode" data-icon="code"></button>
+        <button data-action="save" data-icon="save" data-hint="Save|保存"></button>
+        <button data-action="saveAs" data-icon="copy" data-hint="Save as Markdown|另存为 Markdown"></button>
+        <button data-action="export" data-icon="export" class="primary" data-en="Export" data-zh="导出"></button>
+      </header>
+      <div id="tools" class="bar">
+        <button data-format="undo" data-icon="undo" data-hint="Undo|撤销"></button>
+        <button data-format="redo" data-icon="redo" data-hint="Redo|重做"></button><i></i>
+        <button data-format="h1" data-hint="Heading 1|一级标题">H1</button>
+        <button data-format="h2" data-hint="Heading 2|二级标题">H2</button>
+        <button data-format="h3" data-hint="Heading 3|三级标题">H3</button><i></i>
+        <button data-format="bold" data-hint="Bold|粗体"><strong>B</strong></button>
+        <button data-format="italic" data-hint="Italic|斜体"><em>I</em></button>
+        <button data-format="strike" data-hint="Strikethrough|删除线"><s>S</s></button>
+        <button data-format="code" data-icon="code" data-hint="Inline code|行内代码"></button>
+        <button data-format="link" data-icon="link" data-hint="Link|链接"></button><i></i>
+        <button data-format="list" data-icon="list" data-hint="List|列表"></button>
+        <button data-format="ordered" data-icon="ordered" data-hint="Numbered list|有序列表"></button>
+        <button data-format="quote" data-icon="quote" data-hint="Quote|引用"></button>
+      </div>
+      <div id="page">
+        <div id="editor"></div>
+        <div id="empty" hidden><p data-en="Choose a document or start a new note." data-zh="选择一份文档，或开始写新笔记。"></p>
+          <button data-action="new" data-en="New note" data-zh="新建笔记" class="primary"></button></div>
+      </div>
+      <footer class="bar"><span id="status"></span><span class="spacer"></span><span id="count"></span><button data-action="find" data-icon="search" data-hint="Find|查找"></button></footer>
+    </div>
+  </section>
+  <dialog id="exportDialog">
+    <h2 data-en="Export" data-zh="导出"></h2>
+    <select id="scope" aria-label="Export"><option value="file" data-en="Current document" data-zh="当前文档"></option><option value="book" data-en="Whole folder" data-zh="整个书稿文件夹"></option></select>
+    <div class="formats">
+      <button data-output="pdf"><b>PDF</b><small data-en="Print and share" data-zh="打印与分享"></small></button>
+      <button data-output="epub"><b>EPUB</b><small data-en="E-readers" data-zh="电子书阅读器"></small></button>
+      <button data-output="html"><b>HTML</b><small data-en="Single file" data-zh="单文件网页"></small></button>
+      <button data-output="site"><b data-en="Website" data-zh="网站"></b><small data-en="Searchable pages" data-zh="可搜索的多页站点"></small></button>
+    </div>
+    <button data-action="dismiss" data-en="Cancel" data-zh="取消"></button>
+  </dialog>
+  <dialog id="urlDialog">
+    <h2 data-en="Import a web page" data-zh="导入网页"></h2>
+    <input type="url" id="urlField" placeholder="https://" required>
+    <div class="row"><button data-action="dismiss" data-en="Cancel" data-zh="取消"></button>
+      <button class="primary" data-action="importURL" data-en="Import" data-zh="导入"></button></div>
+  </dialog>
+  <div id="progress" hidden role="status"><span></span><button data-action="cancel" data-en="Stop" data-zh="停止"></button></div>
+  <div id="message" hidden role="alert"><span></span><button data-action="reveal" data-en="Show in folder" data-zh="在文件夹中显示"></button><button data-action="hide" data-icon="x" data-hint="Dismiss|关闭"></button></div>
+  <div id="drop" hidden data-en="Drop to open" data-zh="松开即可打开"></div>
+</body>
+</html>

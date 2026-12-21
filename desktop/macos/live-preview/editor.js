@@ -1,7 +1,7 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, forceParsing, syntaxTree } from "@codemirror/language";
-import { findNext, findPrevious, openSearchPanel, search, searchKeymap, selectMatches } from "@codemirror/search";
+import { findNext, findPrevious, openSearchPanel, search, searchKeymap, SearchQuery, selectMatches, setSearchQuery } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
@@ -282,12 +282,17 @@ function followLink(target) {
   return false;
 }
 
-function find(command) {
+function find(command, query) {
   if (!editor || composing(editor)) return false;
   if (command === "open") return openSearchPanel(editor);
-  if (command === "next") return findNext(editor);
-  if (command === "previous") return findPrevious(editor);
-  return false;
+  if (command !== "next" && command !== "previous") return false;
+  if (typeof query === "string") {
+    if (!query) return false;
+    editor.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: query, literal: true })) });
+  }
+  const found = command === "next" ? findNext(editor) : findPrevious(editor);
+  if (found) unfoldAround(editor, editor.state.selection.main.from);
+  return found;
 }
 
 // Holding Command turns links into something to click. The pointer reports
@@ -416,6 +421,7 @@ function focus() {
 
 function reveal(range) {
   if (!editor || composing(editor) || !validRange(range, editor.state.doc.length)) return false;
+  unfoldAround(editor, range.location);
   editor.dispatch({
     selection: { anchor: range.location, head: range.location + range.length },
     effects: EditorView.scrollIntoView(range.location, { y: "center" }),
@@ -442,20 +448,37 @@ function setLineNumbers(enabled) {
   return Boolean(editor);
 }
 
+// Host toolbar edits are a single undo step, even when made while typing.
+// All offsets refer to the editor's LF-normalized UTF-16 document.
+function replaceRange(range, insert, selection) {
+  if (!editor || editor.state.readOnly || composing(editor) || typeof insert !== "string" ||
+      !validRange(range, editor.state.doc.length)) return false;
+  insert = insert.replace(/\r\n?/g, "\n");
+  if (!validRange(selection, editor.state.doc.length - range.length + insert.length)) return false;
+  editor.dispatch({
+    changes: { from: range.location, to: range.location + range.length, insert },
+    selection: { anchor: selection.location, head: selection.location + selection.length },
+    annotations: isolateHistory.of("full"),
+    userEvent: "input",
+    scrollIntoView: true,
+  });
+  return focus();
+}
+
+function editHistory(command) {
+  if (!editor || editor.state.readOnly || composing(editor)) return false;
+  const changed = command === "undo" ? undo(editor) : command === "redo" && redo(editor);
+  if (changed) focus();
+  return changed;
+}
+
 function replaceSelection(selection, suggestion) {
   if (!editor || composing(editor) || typeof suggestion !== "string") return false;
   const current = selectedText(editor);
   if (!current || current.location !== selection?.location ||
       current.length !== selection.length || current.text !== selection.text) return false;
   const replacement = suggestion.replace(/\r\n?/g, "\n");
-  const end = current.location + replacement.length;
-  editor.dispatch({
-    changes: { from: current.location, to: current.location + current.length, insert: replacement },
-    selection: { anchor: current.location, head: end },
-    userEvent: "input",
-    scrollIntoView: true,
-  });
-  return focus();
+  return replaceRange(current, replacement, { location: current.location, length: replacement.length });
 }
 
 function open(text, options = {}) {
@@ -487,6 +510,12 @@ function open(text, options = {}) {
         vimKeys.of(vimExtension()),
         interactionState,
         history(),
+        options.readOnly ? [
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          EditorView.contentAttributes.of({ tabindex: "0", "aria-readonly": "true" }),
+          EditorState.changeFilter.of(() => false),
+        ] : [],
         search({ top: true, literal: true }),
         EditorState.allowMultipleSelections.of(true),
         EditorState.phrases.of(options.language === "zh-Hans" ? searchPhrases : {}),
@@ -926,6 +955,6 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
 }
 
 window.__mdpressCreatePassageEditor = createPassageEditor;
-window.mdpressEditor = { open, focus, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, snapshot, find,
+window.mdpressEditor = { open, focus, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, editHistory, snapshot, find,
   captureViewport, restoreViewport };
 post({ type: "ready" });
