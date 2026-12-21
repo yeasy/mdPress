@@ -1,6 +1,6 @@
 # mdPress User Manual
 
-Use mdPress to publish a book, a technical guide, or a team handbook from Markdown. Build a searchable website for online readers, send a single HTML file to a colleague, or export the same chapters as a printable PDF or an EPUB for an e-reader.
+Edit local Markdown in your browser on Windows, macOS, or Linux. Turn web pages and EPUBs into chapters and publish a website, a single HTML file, a PDF, or an EPUB. The macOS desktop app also imports PDFs and builds a searchable knowledge base from a folder.
 
 ## Publish your first book
 

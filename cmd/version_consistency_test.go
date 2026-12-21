@@ -11,6 +11,7 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,16 +32,6 @@ func repoVersionLocations() []versionLocation {
 			path:    "CHANGELOG.md",
 			pattern: regexp.MustCompile(`(?m)^## \[(\d+\.\d+\.\d+[^\]]*)\] - `),
 			what:    "newest release heading",
-		},
-		{
-			path:    "README.md",
-			pattern: regexp.MustCompile(`(?m)^VERSION=(\S+)`),
-			what:    "download recipe",
-		},
-		{
-			path:    "README_zh.md",
-			pattern: regexp.MustCompile(`(?m)^VERSION=(\S+)`),
-			what:    "download recipe",
 		},
 		{
 			path:    "docs/ARCHITECTURE.md",
@@ -68,6 +59,20 @@ func repoVersionLocations() []versionLocation {
 // TestRepoVersionsAreConsistent fails when a version bump touched some files but
 // not others.
 func TestRepoVersionsAreConsistent(t *testing.T) {
+	// A source bump can precede a public release. Both download recipes must
+	// follow the published tag even while the next release is being prepared.
+	for _, name := range []string{"README.md", "README_zh.md"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(data, []byte(`"$RELEASES/latest"`)) ||
+				regexp.MustCompile(`(?m)^(VERSION|TAG)=v?[0-9]`).Match(data) {
+				t.Error("resolve the published release for downloads instead of pinning the source version")
+			}
+		})
+	}
 	for _, loc := range repoVersionLocations() {
 		t.Run(loc.path, func(t *testing.T) {
 			path := filepath.Join("..", filepath.FromSlash(loc.path))

@@ -218,7 +218,7 @@ Several files carry the version number or a release date and drift apart if they
 | `docs/ROADMAP.md`, `docs/ROADMAP_zh.md` | Mark the version released in the version overview, turn its "upcoming/planned" section into a released one, and refresh the `Updated:` line |
 | `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE_zh.md` | The `Version:` and `Updated:` header lines |
 
-`make bump VERSION=x.y.z` rewrites these (and the README download recipe) in one step.
+`make bump VERSION=x.y.z` rewrites these in one step. README downloads follow the latest published release automatically.
 
 ### Tagging and failed releases
 

@@ -3,9 +3,8 @@
 # new one, in a single command.
 #
 # A bump used to be a checklist of files edited from memory. Missing cmd/root.go
-# makes every source build report the previous version; missing README.md leaves
-# a copy-pasteable download recipe pointing at an old release; missing the
-# CHANGELOG stanza ships a release with no notes. None of those fail a build,
+# makes every source build report the previous version; missing the CHANGELOG
+# stanza ships a release with no notes. Neither fails a build,
 # and two of the last three releases went out with a wrong version string.
 #
 # Usage:
@@ -109,9 +108,6 @@ edit cmd/root.go "defaultVersion" \
 edit cmd/version_test.go "defaultVersion assertion" \
 	"s/defaultVersion != \"$old\"/defaultVersion != \"$new\"/" \
 	"s/want $old\"/want $new\"/"
-
-edit README.md "download recipe" "s/^VERSION=$old\$/VERSION=$new/"
-edit README_zh.md "download recipe" "s/^VERSION=$old\$/VERSION=$new/"
 
 edit docs/ARCHITECTURE.md "document header" \
 	"s/^> Version: v$old\$/> Version: v$new/" \

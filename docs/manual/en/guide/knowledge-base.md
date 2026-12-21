@@ -2,31 +2,28 @@
 
 Turn any folder of PDFs, Markdown notes, Word documents, EPUBs, HTML pages, and RTF files into a searchable, citable knowledge base on your Mac—without moving files, changing their format, or tagging anything by hand.
 
-Your original files stay untouched. Everything mdPress generates lives as plain Markdown in `.mdpress/knowledge/`, so both you and AI coding agents such as Claude Code can read it directly.
+Passage search runs on your Mac. Auto-organize writes source cards and concept pages as Markdown in `.mdpress/knowledge/`. Open them in an editor or query them with `mdpress kb` on Windows, macOS, or Linux.
 
 ![mdPress Folder Knowledge Base local-first workflow](../assets/kb-workflow.png)
 
 ## Get started in 60 seconds
 
-1. **Open any folder in mdPress for Mac.** Press ⌘O or drag a folder from Finder onto the window.
-2. **Enable Knowledge Base.** Click **Set Up Knowledge Base…** in the sidebar banner. The preflight sheet shows how many files will be indexed, whether scanned PDFs need on-device OCR, and an estimated token count if you choose Auto-organize.
-3. **Start searching, asking, or exploring.**
-   - Press ⌘F to search across every PDF, note, and document instantly.
-   - Click **Ask** (⌘J) to ask questions and click any citation badge to jump directly to the exact PDF page or Markdown heading.
-   - Open **Knowledge Home** to browse Topics, explore the interactive Knowledge Graph, review recently compiled cards, or inspect items needing attention.
+1. **Open your folder.** Press ⌘O in the macOS app or drag a folder from Finder onto the window.
+2. **Enable passage search.** Click **Set Up Knowledge Base…** in the sidebar. Keep **Passage search** selected and click **Enable Knowledge Base**. The first index can take a while, especially for scanned PDFs that need on-device text recognition.
+3. **Find a passage.** Click **Find Passages**, enter a few words you remember, and open a result to see it in context.
 
-> **Tip for Git repositories:** If your folder is a Git repo, the setup sheet offers a one-click option to add `.mdpress/knowledge/` to `.gitignore`, keeping generated artifacts out of your commits unless you want to share them.
+> **Tip for Git repositories:** When you select **Auto-organize** in a Git repository, the setup sheet offers a one-click option to add `.mdpress/knowledge/` to `.gitignore`, keeping generated artifacts out of your commits unless you want to share them.
 
 ## Choose your mode
 
 Every folder has its own mode, AI provider override (including a local Ollama server), and optional daily token budget. You can switch modes at any time from **Knowledge Base Settings** (the gear button in the sidebar or Knowledge Home).
 
-![Three Folder Knowledge Base modes: Search Only, Ask Questions, and Auto-Organize](../assets/kb-modes.png)
+![Three Folder Knowledge Base modes: Passage search, Ask Questions, and Auto-Organize](../assets/kb-modes.png)
 
 | Mode | What leaves your Mac | What you get | Best for |
 | --- | --- | --- | --- |
-| **Search Only** | Nothing (100% offline) | Instant SQLite FTS5 full-text search across all formats + on-device Vision OCR for scanned PDFs | Sensitive archives, zero-cost search |
-| **Ask Questions** *(Recommended)* | Only your question and top matching passages | Everything in Search Only + grounded Q&A with clickable PDF page / heading citations + Save as Note | Everyday research and Q&A |
+| **Passage search** | Nothing (100% offline) | SQLite FTS5 full-text search across all formats + on-device Vision OCR for scanned PDFs | Sensitive archives, zero-cost search |
+| **Ask questions** | Only your question and top matching passages | Everything in Passage search + grounded Q&A with clickable PDF page / heading citations + Save as Note | Everyday research and Q&A |
 | **Auto-Organize** | Source text sent under your daily token budget | Everything in Ask Questions + `.mdpress/knowledge/` cards, concepts, topics, tiered graph, health checks, and agent-ready `_index.md` / `SKILL.md` | Long-term libraries and agent workflows |
 
 ## Ask with grounded citations
@@ -34,8 +31,8 @@ Every folder has its own mode, AI provider override (including a local Ollama se
 When you ask a question in the assistant panel:
 
 - **Local retrieval comes first.** mdPress searches your local SQLite FTS5 index (and blends in semantic vectors via Reciprocal Rank Fusion when your provider supports `/embeddings`, falling back cleanly to BM25 otherwise).
-- **One-click verification.** Every answer cites numbered passages like `[1][2]`. Click a citation to open the original file—jumping right to the cited page in a PDF or the exact heading in Markdown.
-- **Honest about missing information.** If your files do not cover a question, the assistant states plainly that no matching record was found in the knowledge base instead of guessing or claiming something does not exist.
+- **Check the source.** Click a numbered citation such as `[1]` to open the PDF page or Markdown heading. Models can misread a passage, so check the context before quoting it.
+- **Try another phrase if you get no answer.** Retrieval covers only matching passages in the index. You can also open the original document and search it directly.
 - **Save answers without self-citation loops.** Click **Save as Note** to keep a useful answer in `<folder>/Answer Notes/` with relative links back to the cited sources. Saved answers carry `source: ai-answer` in frontmatter: they stay searchable in FTS5, but mdPress never compiles them into source cards or concept evidence.
 
 ## Knowledge Home & interactive graph

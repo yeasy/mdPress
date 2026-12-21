@@ -83,6 +83,6 @@ To connect OpenRouter in **Settings → AI**, select **Browser Sign-In** and **C
 
 ## Turn a folder into a Knowledge Base
 
-Open any folder of mixed PDFs, Markdown notes, Word documents, EPUBs, HTML pages, and RTF files and click **Set Up Knowledge Base…** in the sidebar. Choose **Search Only** (100% offline), **Ask Questions** (grounded Q&A with clickable PDF page jumps), or **Auto-Organize** (background source cards, concepts, topics, interactive tiered graph, optional cross-source reconciliation, and agent-ready `.mdpress/knowledge/_index.md` & `SKILL.md`).
+Open any folder of mixed PDFs, Markdown notes, Word documents, EPUBs, HTML pages, and RTF files and click **Set Up Knowledge Base…** in the sidebar. Choose **Passage search** (100% offline), **Ask questions** (grounded Q&A with clickable PDF page jumps), or **Auto-organize** (background source cards, concepts, topics, interactive tiered graph, optional cross-source reconciliation, and agent-ready `.mdpress/knowledge/_index.md` & `SKILL.md`).
 
 See the [Folder Knowledge Base guide](knowledge-base.md) for the complete walkthrough, multi-Mac sync rules, and `mdpress kb` CLI commands.

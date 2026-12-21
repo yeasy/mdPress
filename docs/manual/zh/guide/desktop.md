@@ -83,6 +83,6 @@ mdPress 桌面版可以打开 Mac 上的 Markdown 文件或整本书的文件夹
 
 ## 把文件夹设为知识库
 
-打开任意包含 PDF、Markdown 笔记、Word 文档、EPUB、网页和 RTF 的文件夹，点击侧栏的「设为知识库…」。你可以按需选择 **只搜索**（100% 离线）、**问答**（带 PDF 精确页码跳转的有出处问答）或 **自动整理**（后台沉淀资料卡、概念页、主题、交互式分层图谱、可选跨资料概念对账，以及供 Claude Code 直接读取的 `.mdpress/knowledge/_index.md` 和 `SKILL.md`）。
+打开任意包含 PDF、Markdown 笔记、Word 文档、EPUB、网页和 RTF 的文件夹，点击侧栏的「设置知识库…」。你可以按需选择 **段落搜索**（100% 离线）、**问答**（带 PDF 精确页码跳转的有出处问答）或 **自动整理**（后台沉淀资料卡、概念页、主题、交互式分层图谱、可选跨资料概念对账，以及供 Claude Code 直接读取的 `.mdpress/knowledge/_index.md` 和 `SKILL.md`）。
 
 完整上手步骤、多机同步机制与 `mdpress kb` 命令见[文件夹知识库指南](knowledge-base.md)。

@@ -218,7 +218,7 @@ go run . validate --strict docs/manual/zh
 | `docs/ROADMAP.md`、`docs/ROADMAP_zh.md` | 在版本总览中标记该版本已发布，把「即将发布/规划中」小节改为已发布，并刷新 `最后更新` 行 |
 | `docs/ARCHITECTURE.md`、`docs/ARCHITECTURE_zh.md` | 头部的 `版本` 与 `更新日期` 行 |
 
-`make bump VERSION=x.y.z` 会一步改好这些文件（以及 README 里的下载示例）。
+`make bump VERSION=x.y.z` 会一步改好这些文件。README 里的下载示例自动使用最新正式发布的版本。
 
 ### 打 tag 与发布失败
 

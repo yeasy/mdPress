@@ -1,88 +1,129 @@
-# mdPress <img src="docs/assets/logo.png" alt="" width="40" />
+# <img src="docs/assets/logo.png" alt="" width="40" /> mdPress
 
 [简体中文](README_zh.md)
 
-**Write in Markdown, publish anywhere, and turn any folder into a local-first Knowledge Base.**
+**Start with a note. Publish a book.**
 
-Use the Mac app to read and edit books in place, turn mixed folders of PDFs and notes into a searchable, citable knowledge base, or build websites, printable PDFs, single-file HTML, and EPUBs with the CLI on macOS, Windows, or Linux.
+mdPress is an open-source Markdown editor and publishing toolkit for **Windows, macOS, and Linux**.
 
-[Get the Mac app](#use-the-mac-app) · [Folder Knowledge Base](#folder-knowledge-base) · [See the published formats](#showcase) · [Use the CLI](#try-the-command-line-tool)
+Turn saved web pages and EPUBs into chapters. Edit local files in your browser and look up sources in your knowledge base. Publish the same manuscript as a searchable website, a single HTML file, a PDF, or an EPUB.
 
-![mdPress for Mac, with two books open as tabs and a chapter in the reading pane](docs/assets/screenshots/mac-reader.png)
+**Get started** · [Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [Download the sample book](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [Folder knowledge base](#folder-knowledge-base) · [User manual](docs/manual/en/SUMMARY.md)
 
-<a name="homebrew-macos"></a>
+![Editing Notes on Writing in the mdPress browser preview, with a chapter outline and a Mermaid diagram showing the steps from reading to publishing](docs/assets/screenshots/writing.png)
 
-## Use the Mac app
+<a name="get-started-in-60-seconds"></a><a name="installation"></a><a name="try-the-command-line-tool"></a>
 
-On macOS 13 or later, download the universal Mac ZIP from [Releases](https://github.com/yeasy/mdPress/releases/latest) or install the prebuilt app with Homebrew 7 or later.
+## Write your first sentence
 
-```sh
-brew install --cask yeasy/tap/mdpress-desktop
+Pick your system to open a sample book you can edit. You don't need an account, Go, or an AI provider.
+
+### Windows
+
+Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the file ending in `windows_amd64.zip` (`windows_arm64.zip` for ARM). Right-click it and choose **Extract All**. Open the folder containing `mdpress.exe`, type `powershell` in the address bar, press Enter, and paste these two lines.
+
+```powershell
+.\mdpress.exe quickstart my-book
+.\mdpress.exe serve --edit --open my-book
 ```
 
-Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal.
-[First launch and upgrades from the older Homebrew package](docs/manual/en/getting-started/installation.md#macos-desktop-app)
+<a name="homebrew-macos"></a><a name="use-the-mac-app"></a>
 
-1. **Open a book.** Choose **File → Create from Sample…** or press ⌘O to open a Markdown file or book folder. Other documents open as tabs in the same window.
-2. **Read and edit in place.** Open the table of contents to jump to a section. Click text in your own Markdown to edit it. Changes are saved automatically by default.
-3. **Publish when ready.** Choose **File → Export…** for a website, single HTML file, PDF, or EPUB.
+### macOS
 
-[Mac app guide](docs/manual/en/guide/desktop.md) · [FAQ](docs/manual/en/troubleshooting/faq.md)
+On macOS 13 or later, you can use the desktop app. Download the ZIP starting with `mdPress-macOS-` from the [latest release](https://github.com/yeasy/mdPress/releases/latest). Unzip it, drag **mdPress** to **Applications**, and open it. Choose **File → Create from Sample…**, pick a location, and click **Create**. [System requirements and first launch](docs/manual/en/getting-started/installation.md#macos-desktop-app)
 
-![Editing a Markdown paragraph in place in mdPress for Mac](docs/assets/screenshots/mac-inline-edit.png)
-
-<a name="folder-knowledge-base"></a>
-
-## Turn Any Folder into a Knowledge Base
-
-Open any folder of PDFs, Markdown notes, DOCX, EPUB, HTML, or RTF files on your Mac and click **Set Up Knowledge Base…** in the sidebar. Your original files stay untouched—no importing, no manual tagging.
-
-![mdPress Folder Knowledge Base local-first workflow](docs/assets/diagrams/kb-workflow.png)
-
-1. **Pick your privacy & cost mode.** Choose **Search Only** (100% offline, 0 AI calls), **Ask Questions** (send only top matching passages when you ask), or **Auto-Organize** (build source cards, concepts, topics, and an interactive tiered graph under a daily token budget).
-2. **Ask with verifiable citations.** Every answer cites numbered passages—click any citation to jump directly to the exact PDF page or Markdown heading. If a topic isn’t in your files, the assistant says so plainly instead of guessing.
-3. **Sync across Macs & query from AI agents.** Plain Markdown artifacts in `.mdpress/knowledge/` (`_index.md`, `SKILL.md`, `sources/`, `concepts/`, `topics/`) sync cleanly over iCloud or Git, reuse compiled cards and OCR text across Macs, and work directly with Claude Code or the cross-platform CLI:
+To write in your browser, install the CLI with Homebrew and open the sample.
 
 ```sh
-mdpress kb search ./research "attention mechanism" --limit 8 --json
-mdpress kb path ./research "Transformer" "KV Cache" --json
+brew install --cask yeasy/tap/mdpress-cli
+mdpress quickstart my-book
+mdpress serve --edit --open my-book
 ```
 
-[Folder Knowledge Base guide](docs/manual/en/guide/knowledge-base.md) · [`mdpress kb` reference](docs/COMMANDS.md#kb)
+### Linux
 
-## Showcase
+Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the file ending in `linux_amd64.tar.gz` (`linux_arm64.tar.gz` for ARM64). Extract it and open a terminal in the folder containing `mdpress`.
 
-See what the same Markdown looks like in four formats. [Download the mdPress user manual](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip), extract it, and open `manual/en/`.
+```sh
+./mdpress quickstart my-book
+./mdpress serve --edit --open my-book
+```
 
-- Open `index.html` in a browser to explore the website. Press ⌘K on a Mac or Ctrl+K on Windows or Linux to search. Keep the site folder together.
-- Open `mdPress-User-Manual.html` to read or share the book as a single file. Open the PDF to check the print layout or the EPUB in an e-reader to change the text size.
+### Change a line and share the book
 
-Compare the result with the [Markdown chapters](docs/manual/en/SUMMARY.md).
+In the browser, click a sentence in the preface and rewrite it. Pause briefly and mdPress saves your changes to `my-book/preface.md`. If the browser didn't open, follow the URL printed in your terminal.
 
-![A site built with mdPress, showing the chapter sidebar and reading pane](docs/assets/screenshots/site-preview.png)
+Press Ctrl+C in the terminal to stop the preview. Run the command for your system, then open **`my-book/my-book.html`**. That one file is the whole book, ready to share.
 
-## What You Get
+| System | Export command |
+| --- | --- |
+| Windows PowerShell | `.\mdpress.exe build my-book --format html` |
+| macOS with Homebrew | `mdpress build my-book --format html` |
+| Linux | `./mdpress build my-book --format html` |
 
-| To give readers… | Choose | Result |
+In the desktop app, edit a line in the sample and choose **File → Export… → Single Web Page**. [More ways to install](docs/manual/en/getting-started/installation.md) · [Start with a blank page](docs/manual/en/getting-started/quickstart.md)
+
+<a name="existing-projects"></a>
+
+## Write with your own material
+
+**Already have Markdown?** Replace `my-book` in the preview command with your manuscript folder. If you have a GitBook `SUMMARY.md` or MkDocs navigation, mdPress can follow your existing chapter order. [Migration guide](docs/MIGRATION_FROM_GITBOOK.md)
+
+**Have a collection of articles?** [`mdpress import`](docs/manual/en/reference/cli-commands.md#import) turns web pages, HTML files, and EPUBs into editable Markdown. Here’s how to turn two saved pages into a two-chapter ebook. If running from the extracted folder, use `.\mdpress.exe` or `./mdpress` as above.
+
+```sh
+mdpress import spring.html summer.html -o seasons
+mdpress build seasons --format epub
+```
+
+**Starting from a PDF?** Choose **File → Import as Markdown…** in the macOS desktop app. Scans use on-device text recognition. Check the result against the original and add images, tables, and formulas by hand. [Desktop guide](docs/manual/en/guide/desktop.md)
+
+<a name="folder-knowledge-base"></a><a name="turn-any-folder-into-a-knowledge-base"></a>
+
+### Find the passage you remember
+
+Remember a phrase but not which PDF it came from? The **macOS desktop app** can build a local knowledge base from a folder of PDFs, Markdown, DOCX, EPUB, HTML, and RTF files. Your originals stay in place.
+
+1. Drop the folder into the app. Choose **Set Up Knowledge Base… → Passage search → Enable Knowledge Base**.
+2. Once indexing finishes, click **Find Passages** and type a few words. Search runs locally without AI.
+3. To ask a follow-up, connect an AI provider and select **Ask questions**. Click a citation to revisit a PDF page or Markdown heading. **Save as Note** keeps the answer and source links together in Markdown.
+
+**Auto-organize** saves source cards and concept pages as Markdown in `.mdpress/knowledge/`. Query them on **Windows, macOS, and Linux** with the read-only [`mdpress kb` commands](docs/COMMANDS.md#kb). [Knowledge base guide](docs/manual/en/guide/knowledge-base.md)
+
+<a name="showcase"></a><a name="what-you-get"></a>
+
+## One manuscript, four ways to read it
+
+We built the [user manual](docs/manual/en/SUMMARY.md) with mdPress. **[Download all four editions](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip)** and open `manual/en/` after extracting the ZIP. No installation needed.
+
+| To… | Open |
+| --- | --- |
+| Browse chapters and search the book | `index.html` (keep the folder together) |
+| Send the whole book as one attachment | `mdPress-User-Manual.html` |
+| Check page breaks or print a copy | `mdPress-User-Manual.pdf` |
+| Read on an e-reader at your preferred font size | `mdPress-User-Manual.epub` |
+
+Replace `--format html` with `--format all` in the sample export command to build all four formats. The CLI uses Chrome or Chromium for PDF by default. The desktop app can also use the built-in WebKit engine.
+
+[Preview the website](docs/assets/screenshots/site-preview.png) · [Formats and reading tools](docs/manual/en/guide/output-formats.md)
+
+## How mdPress fits alongside other tools
+
+| Tool | A good fit for | Try mdPress when you want to… |
 | --- | --- | --- |
-| A searchable documentation site | `site` | One page per chapter with navigation, full-text search, and dark mode. Host the generated files on a static web server. |
-| The whole book in one attachment | `html` | A single HTML file that readers can open in a browser. |
-| A print edition | `pdf` | A paginated PDF with a cover and table of contents. The default PDF renderer uses Chrome or Chromium; the Mac app prints with the WebKit built into macOS when they are missing. |
-| An ebook with adjustable text | `epub` | An EPUB file for ebook readers. |
-
-Site readers can bookmark chapters, annotate passages, and optionally ask a local model questions with links back to the text. To share single-file HTML containing Mermaid diagrams offline, install Chrome or Chromium before building so mdPress can embed the diagrams; the Mac app embeds them without Chrome. [Formats and reading tools](docs/manual/en/guide/output-formats.md)
-
-<a name="get-started-in-60-seconds"></a><a name="installation"></a><a name="existing-projects"></a>
-
-## Try the command-line tool
-
-Use the CLI for batch builds and automated publishing on macOS, Windows, or Linux. The manual covers installation, building a sample book, and running a local preview. [Install the CLI](docs/manual/en/getting-started/installation.md) · [CLI quickstart](docs/manual/en/getting-started/quickstart.md) · [Migrate an existing project](docs/MIGRATION_FROM_GITBOOK.md)
+| [Typora](https://typora.io/) | Writing with a live preview | Bring chapters together and check links and terminology across a book |
+| [Obsidian](https://obsidian.md/) | Connecting notes with links and graphs | Search PDFs alongside notes and turn passages into drafts with source links |
+| [Pandoc](https://pandoc.org/) | Converting between many document formats | Combine web pages and EPUBs into an editable Markdown manuscript |
+| [mdBook](https://rust-lang.github.io/mdBook/) | Building searchable documentation sites | Also ship a single HTML file, a PDF, and an EPUB from the same chapters |
+| [Quarto](https://quarto.org/docs/books/) | Publishing research with code and data | Open a folder of Markdown and edit chapters right in the preview |
+| [Zettlr](https://www.zettlr.com/) | Academic writing, citations, and journal submissions | Go from searching and annotating local sources to sharing a site or ebook |
 
 ## Learn More
 
 | Task | Guide |
 | --- | --- |
-| Turn a folder of PDFs & notes into a Knowledge Base | [Folder Knowledge Base](docs/manual/en/guide/knowledge-base.md) · [`mdpress kb` CLI](docs/COMMANDS.md#kb) |
+| Annotate passages, check terminology, or read side by side | [Desktop guide](docs/manual/en/guide/desktop.md) · [FAQ](docs/manual/en/troubleshooting/faq.md) |
 | <a name="built-in-themes"></a>Choose a chapter order, theme, or page layout | [Configure a book](docs/manual/en/getting-started/configuration.md) · [Built-in themes](docs/manual/en/themes/builtin-themes.md) |
 | Publish editions in multiple languages | [Multi-language books](docs/manual/en/guide/multi-language.md) |
 | Build from a GitHub repository or automate publishing | [Build command](docs/commands/build.md) · [CI/CD](docs/manual/en/best-practices/ci-cd.md) |
@@ -99,19 +140,21 @@ Use the CLI for batch builds and automated publishing on macOS, Windows, or Linu
 <details>
 <summary>Verify a CLI download with Cosign and SHA-256</summary>
 
-Use Cosign to verify the release workflow’s signature on the checksum manifest, then check the SHA-256 of the downloaded file. Both checks must pass to verify the file.
+This example downloads the latest Linux x86-64 archive. Start in an empty folder, confirm that Cosign verifies the signed manifest, then use the checksum command for your system.
 
 ```bash
-VERSION=0.28.1
-BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
+RELEASES=https://github.com/yeasy/mdPress/releases
+URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$RELEASES/latest")
+TAG=${URL##*/}
+BASE="$RELEASES/download/$TAG"
 
-curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "${BASE}/mdpress_${TAG#v}_linux_amd64.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
 curl -fsSLO "${BASE}/checksums.txt.pem"
 curl -fsSLO "${BASE}/checksums.txt.sig"
 
 cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/${TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 
 # Linux

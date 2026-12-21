@@ -1,88 +1,129 @@
-# mdPress <img src="docs/assets/logo.png" alt="" width="40" />
+# <img src="docs/assets/logo.png" alt="" width="40" /> mdPress
 
 [English](README.md)
 
-**用 Markdown 写作、一稿多端发布，并把任意文件夹变成你的本地优先知识库。**
+**从一页笔记，写到一本书。**
 
-用 Mac 桌面版阅读和就地编辑书稿、把装满 PDF 与笔记的文件夹变成可秒搜可提问的知识库，或在 macOS、Windows、Linux 上用命令行生成网站、可打印 PDF、单文件 HTML 和 EPUB。
+mdPress 是一款开源的 Markdown 编辑器和出版工具，支持 **Windows、macOS 和 Linux**。
 
-[安装 Mac 版](#使用-mac-桌面版) · [文件夹知识库](#文件夹知识库) · [查看发布成品](#场景展示) · [使用命令行](#试用命令行)
+从本地知识库查找资料，把网页和 EPUB 整理成章节，在浏览器里直接编辑 Markdown。写好后，用同一份稿子生成可搜索的网站、单文件 HTML、PDF 和 EPUB。
 
-![在 mdPress Mac 桌面版阅读中文用户手册，左侧显示章节目录](docs/assets/screenshots/mac-reader-zh.png)
+**开始使用**　[Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [下载样书（四种格式）](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [文件夹知识库](#文件夹知识库) · [中文手册](docs/manual/zh/SUMMARY.md)
 
-<a name="homebrewmacos"></a>
+![在 mdPress 的浏览器预览中编辑《写作手记》，左侧是目录，正文中的 Mermaid 图展示从阅读到出版的过程](docs/assets/screenshots/writing-zh.png)
 
-## 使用 Mac 桌面版
+<a name="60-秒上手"></a><a name="安装"></a><a name="试用命令行"></a>
 
-在 macOS 13 或更高版本上，可从[发布页](https://github.com/yeasy/mdPress/releases/latest)下载通用 Mac 安装包，或用 Homebrew 7 及以上版本直接安装成品。
+## 写下第一句话
 
-```sh
-brew install --cask yeasy/tap/mdpress-desktop
+按你的系统选择下面一组步骤，就能打开一本可编辑的样书。无需注册、安装 Go 或配置 AI。
+
+### Windows
+
+在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `windows_amd64.zip` 结尾的文件（ARM 电脑选 `windows_arm64.zip`）。右键选「全部解压缩」。打开含有 `mdpress.exe` 的文件夹，在地址栏输入 `powershell`，按回车，然后粘贴下面两行。
+
+```powershell
+.\mdpress.exe quickstart my-book --lang zh-CN
+.\mdpress.exe serve --edit --open my-book
 ```
 
-在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。
-[首次打开与旧版 Homebrew 升级](docs/manual/zh/getting-started/installation.md#macos-桌面版)
+<a name="homebrewmacos"></a><a name="使用-mac-桌面版"></a>
 
-1. **打开一本书。** 选「文件 → 从示例创建书稿…」，或按 ⌘O 打开自己的 Markdown 文件或书稿文件夹。打开其他文档时，会在当前窗口新增标签。
-2. **在正文读写。** 通过图书目录跳到想读的位置。单击自己书稿里的文字即可就地编辑，默认自动保存。
-3. **发布成品。** 从「文件 → 导出…」选择网站、单文件 HTML、PDF 或 EPUB。
+### macOS
 
-[桌面版使用指南](docs/manual/zh/guide/desktop.md) · [常见问答](docs/manual/zh/troubleshooting/faq.md)
+在 macOS 13 或更高版本上，从[最新发布页](https://github.com/yeasy/mdPress/releases/latest)下载以 `mdPress-macOS-` 开头的 ZIP，解压后把 **mdPress** 拖到「应用程序」并打开。选「文件 → 从示例创建书稿…」，选好位置，点「创建」。[首次打开遇到提示](docs/manual/zh/getting-started/installation.md#macos-桌面版)
 
-![在 mdPress Mac 桌面版就地编辑中文用户手册的 Markdown 正文](docs/assets/screenshots/mac-inline-edit-zh.png)
-
-<a name="文件夹知识库"></a>
-
-## 把任意文件夹变成知识库
-
-在 Mac 版中打开任意一个包含 PDF、Markdown 笔记、DOCX、EPUB、HTML 或 RTF 的文件夹，点击侧栏「设为知识库…」即可开始。原文件零改动，无需迁移格式，也不用手工打标签。
-
-![mdPress 文件夹知识库本地优先工作流](docs/assets/diagrams/kb-workflow-zh.png)
-
-1. **三档模式自由掌控隐私与成本。** 按需选择 **只搜索**（100% 离线、0 AI 消耗）、**问答**（只在提问时发送命中的几段原文）或 **自动整理**（在每日 token 预算内后台生成资料卡、概念页、主题与交互式分层图谱）。
-2. **有出处的提问，直跳原文页码。** 回答中的每条结论都带编号出处，点击直达 PDF 具体页码或 Markdown 标题；查不到时诚实说明「知识库里没有」，绝不编造。
-3. **多机共享，Claude Code 与命令行直接接入。** 整理产物全部以纯 Markdown 存放在 `.mdpress/knowledge/`（含 `_index.md`、`SKILL.md`、`sources/`、`concepts/`、`topics/`），支持多台 Mac 经 iCloud / Git 自动复用卡片与 OCR 文本，也支持用跨平台命令行直接查询：
+也可以用 Homebrew 安装命令行版，在浏览器里打开样书。
 
 ```sh
-mdpress kb search ./research "注意力机制" --limit 8 --json
-mdpress kb path ./research "Transformer" "KV Cache" --json
+brew install --cask yeasy/tap/mdpress-cli
+mdpress quickstart my-book --lang zh-CN
+mdpress serve --edit --open my-book
 ```
 
-[文件夹知识库指南](docs/manual/zh/guide/knowledge-base.md) · [`mdpress kb` 命令参考](docs/COMMANDS_zh.md#kb)
+### Linux
 
-## 场景展示
+在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `linux_amd64.tar.gz` 结尾的文件（ARM64 选 `linux_arm64.tar.gz`）。解压后，在含有 `mdpress` 的目录打开终端。
 
-同一份 Markdown 做成网站、HTML、PDF 和电子书，读起来有什么区别？可以[下载 mdPress 用户手册](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip)，解压后打开 `manual/zh/` 文件夹，自己试一试。
+```sh
+./mdpress quickstart my-book --lang zh-CN
+./mdpress serve --edit --open my-book
+```
 
-- 用浏览器打开 `index.html` 就能浏览文档站。Mac 上按 ⌘K，Windows 或 Linux 上按 Ctrl+K，可以搜索全书。复制文档站时请保留整个文件夹。
-- 打开 `mdPress-用户手册.html` 可以通读全书，分享时只需发这一个文件。想看打印分页，就打开 PDF。想调整字号看排版效果，可以用电子书阅读器打开 EPUB。
+### 改一句话，分享整本书
 
-这些成品都来自同一套[中文 Markdown 书稿](docs/manual/zh/SUMMARY.md)。
+浏览器会自动打开样书。如果没有打开，访问终端里显示的网址。单击前言中的文字，改一句话。停笔片刻，改动就会自动保存到 `my-book/preface.md`。
 
-![mdPress 生成的中文用户手册网站，左侧为章节目录，右侧为正文](docs/assets/screenshots/site-preview-zh.png)
+回到终端，按 Ctrl+C 停止预览。运行对应的命令，就能把整本书做成一个可以发给朋友的文件 **`my-book/my-book.html`**。
 
-## 能生成什么
+| 系统 | 导出命令 |
+| --- | --- |
+| Windows PowerShell | `.\mdpress.exe build my-book --format html` |
+| macOS（Homebrew） | `mdpress build my-book --format html` |
+| Linux | `./mdpress build my-book --format html` |
 
-| 用途 | 格式 | 读者拿到什么 |
+桌面版用户只需在样书里改一句话，选「文件 → 导出… → 单文件网页」即可。[其他安装方式](docs/manual/zh/getting-started/installation.md) · [从空白文稿开始](docs/manual/zh/getting-started/quickstart.md)
+
+<a name="已有项目"></a>
+
+## 用自己的资料写作
+
+**已有 Markdown 文稿**　把预览命令里的 `my-book` 换成你的书稿目录。有 GitBook 的 `SUMMARY.md` 或 MkDocs 导航时，mdPress 会沿用原来的章节顺序。[迁移指南](docs/MIGRATION_FROM_GITBOOK_zh.md)
+
+**从网页和电子书开始**　用 [`mdpress import`](docs/manual/zh/reference/cli-commands.md#import) 把网页、HTML 和 EPUB 变成可编辑的 Markdown。比如将两篇存好的网页排成两章，再导出电子书。若直接从解压目录运行，沿用上面的 `.\mdpress.exe` 或 `./mdpress`。
+
+```sh
+mdpress import spring.html summer.html -o seasons
+mdpress build seasons --format epub
+```
+
+**从 PDF 开始**　在 macOS 桌面版选「文件 → 导入为 Markdown…」。扫描件会在本机识别文字，图片、表格和公式需要对照原文补充。[桌面版指南](docs/manual/zh/guide/desktop.md)
+
+<a name="文件夹知识库"></a><a name="把任意文件夹变成知识库"></a>
+
+### 在资料里找到原文
+
+记得读过一句话，却忘了在哪份 PDF 里？用 **macOS 桌面版** 给现有文件夹建一个知识库。PDF、Markdown、DOCX、EPUB、HTML 和 RTF 可以一起搜，原文件留在原处。
+
+1. 拖入文件夹，点「设置知识库…」，选「段落搜索」并点「启用知识库」。
+2. 索引完成后，点「查找段落」，输入记得的几个词。搜索在本机完成，无需 AI。
+3. 想继续追问，可以接入 AI，切换到「问答」。点出处回到 PDF 原页或 Markdown 标题，点「存为笔记」把问答和原文链接一起保存为 Markdown。
+
+开启「自动整理」后，资料卡和概念页会以 Markdown 保存在 `.mdpress/knowledge/`。在 **Windows、macOS 和 Linux** 上，都可以用 [`mdpress kb`](docs/COMMANDS_zh.md#kb) 只读查询这些文件。[知识库指南](docs/manual/zh/guide/knowledge-base.md)
+
+<a name="场景展示"></a><a name="能生成什么"></a>
+
+## 一份稿子，四种读法
+
+这本[中文手册](docs/manual/zh/SUMMARY.md)就是用 mdPress 做的。**[下载成品](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip)**，解压后打开 `manual/zh/`，无需安装 mdPress。
+
+| 想怎么读 | 打开哪个文件 |
+| --- | --- |
+| 像逛网站一样逐章浏览，搜索全书 | `index.html`，分享网站时保留整个目录 |
+| 把全文作为一个附件发给朋友 | `mdPress-用户手册.html` |
+| 看排版，打印成册 | `mdPress-用户手册.pdf` |
+| 用电子书阅读器看，自己调字号 | `mdPress-用户手册.epub` |
+
+在样书的导出命令里，把 `--format html` 换成 `--format all` 就能一次生成四种格式。命令行默认用 Chrome 或 Chromium 排版 PDF，桌面版也可以用系统自带的 WebKit。
+
+[查看网站截图](docs/assets/screenshots/site-preview-zh.png) · [输出格式与阅读工具](docs/manual/zh/guide/output-formats.md)
+
+## 和其他工具怎么选
+
+| 工具 | 擅长的事 | 什么时候试试 mdPress |
 | --- | --- | --- |
-| 在线查阅 | `site` | 每章一页的静态网站，带目录、全文搜索和深色模式，可部署到静态网站服务器。 |
-| 作为附件分享 | `html` | 一个 HTML 文件，用浏览器就能读完整本书。 |
-| 打印分发 | `pdf` | 分好页的 PDF，含封面和目录。默认使用 Chrome 或 Chromium 排版；Mac App 在没有它们时用 macOS 自带的 WebKit 排版。 |
-| 在电子书阅读器上阅读 | `epub` | 可调整字号、随屏幕宽度重新排版的 EPUB 电子书。 |
-
-读者可以在网站上收藏章节、给段落加批注，也可以连接本机的模型提问，并从回答跳回原文。如果要离线分享含 Mermaid 图表的单文件 HTML，请在生成前安装 Chrome 或 Chromium，让 mdPress 把图表嵌入文件；Mac App 不装 Chrome 也能嵌入。[输出格式与阅读工具](docs/manual/zh/guide/output-formats.md)
-
-<a name="60-秒上手"></a><a name="安装"></a><a name="已有项目"></a>
-
-## 试用命令行
-
-CLI 适合在 macOS、Windows 和 Linux 上批量构建或自动发布。安装方法、中文示例书和本地预览命令都在手册里。[安装命令行版](docs/manual/zh/getting-started/installation.md) · [命令行上手](docs/manual/zh/getting-started/quickstart.md) · [迁移已有项目](docs/MIGRATION_FROM_GITBOOK_zh.md)
+| [Typora](https://typora.io/) | 实时排版，专注写作 | 想把多篇 Markdown 编成一本书，检查跨章链接和术语 |
+| [Obsidian](https://obsidian.md/) | 用链接和图谱组织笔记 | 想在 PDF 和笔记里一起找原文，把带出处的笔记写成文章 |
+| [Pandoc](https://pandoc.org/) | 在多种文档格式之间转换 | 想把几篇网页和 EPUB 合成一份可编辑的 Markdown 书稿 |
+| [mdBook](https://rust-lang.github.io/mdBook/) | 用 Markdown 制作可搜索的文档站 | 还要用同一份稿子生成单文件 HTML、PDF 和 EPUB |
+| [Quarto](https://quarto.org/docs/books/) | 结合代码、数据和正文出版研究成果 | 想直接打开已有的 Markdown 文件夹，边读边改，导出整本书 |
+| [Zettlr](https://www.zettlr.com/) | 学术写作、文献引用和投稿 | 想从本地资料检索和批注开始，最后交给读者一个网站或一本电子书 |
 
 ## 深入了解
 
 | 想做什么 | 去哪里看 |
 | --- | --- |
-| 把 PDF 与笔记文件夹变成知识库 | [文件夹知识库指南](docs/manual/zh/guide/knowledge-base.md) · [`mdpress kb` 命令行](docs/COMMANDS_zh.md#kb) |
+| 给段落加批注、检查全书用词或并排阅读 | [桌面版指南](docs/manual/zh/guide/desktop.md) · [常见问答](docs/manual/zh/troubleshooting/faq.md) |
 | <a name="内置主题"></a>调整章节顺序、主题或版式 | [配置书稿](docs/manual/zh/getting-started/configuration.md) · [内置主题](docs/manual/zh/themes/builtin-themes.md) |
 | 发布一本书的多个语言版本 | [多语言书籍](docs/manual/zh/guide/multi-language.md) |
 | 从 GitHub 仓库生成文档，或自动发布 | [构建命令](docs/commands/build_zh.md) · [持续集成与部署](docs/manual/zh/best-practices/ci-cd.md) |
@@ -99,19 +140,21 @@ CLI 适合在 macOS、Windows 和 Linux 上批量构建或自动发布。安装�
 <details>
 <summary>使用 Cosign 和 SHA-256 校验命令行下载包</summary>
 
-使用 Cosign 验证发布工作流对校验清单的签名，然后核对下载文件的 SHA-256。两个步骤都通过才算校验成功。
+以下以最新发布的 Linux x86-64 包为例。在空目录中运行，确认 Cosign 验证通过，再按系统选择最后一条校验命令。
 
 ```bash
-VERSION=0.28.1
-BASE=https://github.com/yeasy/mdPress/releases/download/v${VERSION}
+RELEASES=https://github.com/yeasy/mdPress/releases
+URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$RELEASES/latest")
+TAG=${URL##*/}
+BASE="$RELEASES/download/$TAG"
 
-curl -fsSLO "${BASE}/mdpress_${VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "${BASE}/mdpress_${TAG#v}_linux_amd64.tar.gz"
 curl -fsSLO "${BASE}/checksums.txt"
 curl -fsSLO "${BASE}/checksums.txt.pem"
 curl -fsSLO "${BASE}/checksums.txt.sig"
 
 cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+  --certificate-identity "https://github.com/yeasy/mdPress/.github/workflows/release.yml@refs/tags/${TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 
 # Linux
