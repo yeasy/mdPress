@@ -434,6 +434,20 @@ call `internal/config`, and `PublishCheck`, `ApplyPublishFix` and
 `Editor.Retitle` call code in `cmd` shared with `validate` and the desktop
 subcommands.
 
+### 3.19 `desktop/` - Desktop Apps
+
+Both desktop apps run the Go executable as their engine and do not reimplement
+building or search.
+
+| Directory | Platforms | Notes |
+| --- | --- | --- |
+| `desktop/macos` | macOS 13 and later | Native Swift app, shipped with every release. Calls the engine through hidden subcommands such as `desktop-*` |
+| `desktop/app` | Windows, macOS, Linux | Experimental Electron app. The `desktop.yml` workflow builds its installers, which are not part of a release yet. Calls `kb`, `import`, `build` and `desktop-extract` |
+
+- They share the CodeMirror editor in `desktop/macos/live-preview`. After changing it, rebuild and commit the bundle; CI compares the two.
+- The renderer of `desktop/app` is sandboxed and limited to the API in `preload.cjs`. The main process owns file access and engine calls, and exports run without plugins or raw HTML.
+- `drafts.cjs` keeps unsaved text in the user data folder, one file per session, and removes it after a save or discard. A restored draft keeps the version of its original file, so an outside edit still reports a conflict.
+
 ## 4. Data Flow
 
 ### 4.1 Build Command Flow

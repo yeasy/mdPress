@@ -114,7 +114,7 @@ mdpress kb index --open
 
 Type a few words in your browser to search PDFs, Markdown, plain text, DOCX, EPUB, HTML, and RTF together. Results include the file name and, when available, the PDF page or section heading. Search runs locally without an account or AI. Run the command again when your files change.
 
-Prefer the terminal? Run `mdpress kb search . "keywords"` or use [`kb ask`](docs/commands/kb.md) with a local Ollama model to get answers with quotes you can check. The native Mac app also organizes sources into cards, concept pages, and a knowledge graph. [Knowledge base guide](docs/manual/en/guide/knowledge-base.md)
+Prefer the terminal? Run `mdpress kb search "keywords"` or use [`kb ask`](docs/commands/kb.md) with a local Ollama model to get answers with quotes you can check. The native Mac app also organizes sources into cards, concept pages, and a knowledge graph. [Knowledge base guide](docs/manual/en/guide/knowledge-base.md)
 
 <a name="showcase"></a><a name="what-you-get"></a>
 

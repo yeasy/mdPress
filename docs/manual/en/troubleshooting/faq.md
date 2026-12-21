@@ -2,7 +2,7 @@
 
 ## Can I use mdPress without Go installed?
 
-Yes. Download the command-line tool for your operating system and processor, extract it, and run it from a terminal. If you prefer to edit and export in a window, the Mac desktop app can open the same Markdown manuscript. [Installation guide](../getting-started/installation.md) · [Mac desktop guide](../guide/desktop.md)
+Yes. Download the command-line tool for your operating system and processor, extract it, and run it from a terminal. If you prefer to edit and export in a window, the Mac desktop app can open the same Markdown manuscript. On Windows and Linux, try the [mdPress Desktop preview](../guide/cross-platform-desktop.md). [Installation guide](../getting-started/installation.md) · [Mac desktop guide](../guide/desktop.md)
 
 ## Can I build in Docker?
 
@@ -38,7 +38,7 @@ Formulas are typeset during the build. For Mermaid diagrams, make Chrome or Chro
 
 ## Can I write equations in LaTeX?
 
-Use `$…$` for a formula in a sentence and `$$…$$` for a formula on a line of its own. You can paste this example directly into a Markdown chapter.
+Use `$…$` for a formula in a sentence and `$$…$$`, or a code block with the language `math`, for a formula on a line of its own. You can paste this example directly into a Markdown chapter.
 
 ```markdown
 A circle of radius $r$ has the following area.
@@ -85,7 +85,7 @@ To change the default header or footer, set `style.header` or `style.footer`. [C
 
 ## Can I use plugins?
 
-Yes. Register the plugin executable in `book.yaml`. Local builds run the plugins declared by the book. For a remote book, mdPress skips its plugins unless you explicitly pass `--allow-plugins`. [Writing a plugin](../plugins/building-a-plugin.md)
+Yes. Register the plugin executable in `book.yaml`. Local builds run the plugins declared by the book. If one cannot be loaded, the build stops and names it. For a remote book, mdPress skips its plugins unless you explicitly pass `--allow-plugins`. [Writing a plugin](../plugins/building-a-plugin.md)
 
 ## Can I build from GitHub repositories?
 

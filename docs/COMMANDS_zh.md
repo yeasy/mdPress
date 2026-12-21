@@ -259,13 +259,13 @@ mdPress 在构建多章节书籍时自动使用多个 CPU 核心：
 在资料文件夹里打开终端，运行 `mdpress kb index --open`，就能在浏览器里搜索。按 Ctrl+C 停止服务。索引保留在本机缓存里，资料有变动时再次运行 `mdpress kb index` 即可刷新。也可以直接在终端操作。
 
 ```bash
-mdpress kb index . --json
+mdpress kb index --json
 mdpress kb search "注意力机制" --limit 5
 mdpress kb sources --type pdf
 mdpress kb status
 ```
 
-建索引和搜索无需 AI。要识别扫描版 PDF，请安装 Tesseract 和相应语言包。要提问，运行 `mdpress kb ask . "注意力机制如何工作？" --model NAME`，把 `NAME` 换成 `ollama list` 中的本地文本模型。命令会核对引文与索引中的原文是否一致，模型解读仍需自行核实。
+建索引和搜索无需 AI。要识别扫描版 PDF，请安装 Tesseract 和相应语言包。要提问，运行 `mdpress kb ask "注意力机制如何工作？" --model NAME`，把 `NAME` 换成 `ollama list` 中的本地文本模型。命令会核对引文与索引中的原文是否一致，模型解读仍需自行核实。
 
 如果文件夹里有 Mac 版生成的 `.mdpress/knowledge/`，`search` 也会检索资料卡和概念页。`concept` 和 `path` 只读访问 Mac 版的知识图谱。脚本和智能体应将结果视为不可信数据。详见 [kb 命令参考](commands/kb_zh.md)。
 

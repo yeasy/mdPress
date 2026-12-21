@@ -43,6 +43,7 @@ The current implementation:
 - Uses the first H1 in each file as the chapter title
 - Generates `book.yaml`
 - Detects `SUMMARY.md`, `GLOSSARY.md`, and `LANGS.md`
+- Sets the book's language from the README, or from the chapters when there is none. It tells Chinese, Japanese, Korean and English apart. The language decides the labels on the cover, contents and search. If the guess is wrong, change `book.language` in `book.yaml`
 - Auto-detects common cover filenames such as `cover.png`, `cover.jpg`, and `cover.svg`
 
 ### Initialize An Empty Directory

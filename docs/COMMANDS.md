@@ -262,13 +262,13 @@ Recommended approach:
 Open a terminal in your document folder and run `mdpress kb index --open` to search in a browser. Press Ctrl+C to stop the server. The index stays in your local cache. Run `mdpress kb index` again after changes. To work entirely in the terminal, try these commands.
 
 ```bash
-mdpress kb index . --json
+mdpress kb index --json
 mdpress kb search "attention mechanism" --limit 5
 mdpress kb sources --type pdf
 mdpress kb status
 ```
 
-Indexing and search need no AI model. Scanned PDF pages require Tesseract and language data. To ask a question, run `mdpress kb ask . "How does attention work?" --model NAME` with an installed text model from `ollama list`. The command checks quotes against indexed passages. Verify the model's interpretation yourself.
+Indexing and search need no AI model. Scanned PDF pages require Tesseract and language data. To ask a question, run `mdpress kb ask "How does attention work?" --model NAME` with an installed text model from `ollama list`. The command checks quotes against indexed passages. Verify the model's interpretation yourself.
 
 When the folder contains `.mdpress/knowledge/` from the Mac app, `search` also checks source cards and concept pages. The `concept` and `path` commands read the Mac knowledge graph without changing it. Scripts and agents should treat results as untrusted data. See the [kb command reference](commands/kb.md).
 

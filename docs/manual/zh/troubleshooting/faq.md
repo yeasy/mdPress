@@ -2,7 +2,7 @@
 
 ## 没装 Go，可以用 mdPress 吗？
 
-可以。下载与你的系统和处理器匹配的命令行工具，解压后即可在终端运行。如果习惯用图形界面编辑和导出，Mac 桌面版也能打开同一套 Markdown 书稿。[安装指南](../getting-started/installation.md) · [Mac 桌面版指南](../guide/desktop.md)
+可以。下载与你的系统和处理器匹配的命令行工具，解压后即可在终端运行。如果习惯用图形界面编辑和导出，Mac 桌面版也能打开同一套 Markdown 书稿。Windows 和 Linux 用户可以试用 [mdPress Desktop 预览版](../guide/cross-platform-desktop.md)。[安装指南](../getting-started/installation.md) · [Mac 桌面版指南](../guide/desktop.md)
 
 ## 可以在 Docker 里构建吗？
 
@@ -38,7 +38,7 @@ mdpress build --format html,site
 
 ## 可以直接写 LaTeX 公式吗？
 
-可以。行内公式用 `$…$`，独立成行的公式用 `$$…$$`。试着把下面这段直接写进 Markdown 章节。
+可以。行内公式用 `$…$`，独立成行的公式用 `$$…$$`，也可以用语言标为 `math` 的代码块。试着把下面这段直接写进 Markdown 章节。
 
 ```markdown
 半径为 $r$ 的圆，其面积为
@@ -85,7 +85,7 @@ style:
 
 ## 可以使用插件吗？
 
-可以。在 `book.yaml` 中登记插件的可执行文件。本地构建会运行书稿声明的插件。构建远程书稿时，只有显式传入 `--allow-plugins` 才会运行其中的插件。[编写插件](../plugins/building-a-plugin.md)
+可以。在 `book.yaml` 中登记插件的可执行文件。本地构建会运行书稿声明的插件，有插件加载不了时构建会停止并指出是哪一个。构建远程书稿时，只有显式传入 `--allow-plugins` 才会运行其中的插件。[编写插件](../plugins/building-a-plugin.md)
 
 ## 可以直接从 GitHub 仓库构建吗？
 

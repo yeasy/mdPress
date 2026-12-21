@@ -68,7 +68,7 @@ Key flags:
 mdpress init [directory] [-i]
 ```
 
-Generate `book.yaml` for existing Markdown files. In an empty directory, `init` also creates starter chapters. Use `-i, --interactive` to choose a title, author, language, and theme.
+Generate `book.yaml` for existing Markdown files. The book's language comes from the README, or from the chapters when there is none. In an empty directory, `init` also creates starter chapters. Use `-i, --interactive` to choose a title, author, language, and theme.
 
 ### `quickstart`
 
@@ -355,7 +355,7 @@ Open a terminal in your document folder and run `mdpress kb index --open`. The s
 
 ```bash
 mdpress kb index
-mdpress kb search . "attention mechanism" --limit 5
+mdpress kb search "attention mechanism" --limit 5
 mdpress kb sources . --type pdf
 mdpress kb status . --json
 ```
@@ -377,7 +377,7 @@ All subcommands support `--json`. The CLI and the Mac app can use the same folde
 Only `ask` calls a model. Replace `NAME` with a local text model from `ollama list`. mdPress checks each quote against its cited passage. Verify the answer yourself, especially for scanned documents.
 
 ```bash
-mdpress kb ask . "How does attention work?" --model NAME
+mdpress kb ask "How does attention work?" --model NAME
 ```
 
 ## version

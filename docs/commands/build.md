@@ -155,6 +155,7 @@ mdpress build --format html,site --output release/manual --plan
 - When building a single book with its usual chapter list, mdpress reports one example and a count of unlisted Markdown files on stderr. The build still publishes the listed chapters. Run `mdpress validate --strict` in the book directory for details.
 - When `LANGS.md` exists at the project root, `build` generates one output set per language and also creates a language landing page.
 - For remote GitHub inputs without `--output`, outputs are written to the current working directory (files as `./<Title>.pdf` etc., site as `./_book/`).
+- If a plugin cannot be loaded, the build stops and names it. Fix or remove the entry, or pass `--no-plugins`.
 - For remote GitHub inputs, plugins declared in the remote `book.yaml` are not executed unless `--allow-plugins` is passed, since plugins are arbitrary executables.
 - If `--quiet` and `--verbose` are both set, the current implementation gives precedence to `--quiet`.
 

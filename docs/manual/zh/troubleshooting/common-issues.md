@@ -56,9 +56,17 @@ flowchart LR
 
 写作时可用 `mdpress serve --open` 预览，每次保存后即可看到修改。导出耗时较长时，先只生成需要的格式，例如运行 `mdpress build --format pdf --verbose`，查看时间花在哪个阶段。`mdpress cache info` 可显示缓存的位置和大小。需要比较停用缓存后的一次构建时，在该命令中加上 `--no-cache`。[构建性能](../best-practices/performance.md)
 
+## 插件无法加载，构建停止
+
+`book.yaml` 中声明的插件只要有一个加载不了，`mdpress build` 和 `mdpress serve` 就会停止，避免发布一本缺了插件效果的书。按错误信息中的插件名检查 `path` 是否正确、文件是否在书稿目录内。在 macOS 和 Linux 上，还要用 `chmod +x` 给文件加上可执行权限。想先导出书稿，可以运行 `mdpress build --no-plugins`。[插件加载失败的原因](../plugins/building-a-plugin.md)
+
 ## 升级问题
 
-运行 `mdpress upgrade --check` 可以检查是否有新版本。如果 `mdpress upgrade` 提示当前版本由 Homebrew 等包管理器安装，请使用它给出的升级命令。更新后回到平常使用的终端，运行 `mdpress --version` 确认版本。[安装与更新](../getting-started/installation.md)
+运行 `mdpress upgrade --check` 可以检查是否有新版本。如果 `mdpress upgrade` 提示当前版本由 Homebrew 等包管理器安装，请使用它给出的升级命令。
+
+如果提示无法用第二个来源确认校验和，说明电脑上没有 cosign，Homebrew tap 也无法核对这次下载。Windows 上，或新版刚发布的几分钟内会出现这种情况。安装 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 后重试，或直接从[发布页](https://github.com/yeasy/mdPress/releases/latest)下载新版。如果提示两处校验和不一致，请不要安装这份文件。[升级时的校验](../reference/cli-commands.md#upgrade)
+
+更新后回到平常使用的终端，运行 `mdpress --version` 确认版本。[安装与更新](../getting-started/installation.md)
 
 ## 其他帮助
 

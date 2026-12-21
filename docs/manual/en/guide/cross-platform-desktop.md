@@ -14,7 +14,7 @@ To make a copy, press Ctrl+Shift+S and give it a new name. **Save as…** keeps 
 
 To add a picture, save the note first, then paste a screenshot or drag image files into the text. Pictures from elsewhere are copied to an `images` folder beside the note. Pictures already in the open folder are linked where they are.
 
-If the app or the computer stops before you save, your text is kept on this computer. Open mdPress Desktop again and choose **Restore** on the start page. Text typed in the last second may be missing.
+If the app or the computer stops before you save, your text is kept on this computer. Open mdPress Desktop again and choose **Restore** on the start page. Text typed in the last second may be missing. If the original file has changed or disappeared in the meantime, save the restored text under a new name.
 
 ## Read documents and turn them into a manuscript
 

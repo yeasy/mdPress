@@ -39,7 +39,7 @@ When you ask a question in the assistant panel:
 
 ## Knowledge Home & interactive graph
 
-**Knowledge Home** opens on **Search Sources**. Search runs locally and works with Auto-Organize off. In the latest Mac preview, start typing and press Return to open the first match. Results update as more files are indexed.
+**Knowledge Home** opens on **Search Sources**. Search runs locally and works with Auto-Organize off. Start typing and press Return to open the first match. Results update as more files are indexed.
 
 **Auto-Organize** adds four views:
 
@@ -80,9 +80,9 @@ Open a terminal in your research folder and run the following command. When inde
 mdpress kb index --open
 ```
 
-Press Ctrl+C to stop the server. You can still run `mdpress kb search . "keywords"` in the terminal. Run `mdpress kb index` again after adding, editing, or deleting files. The index contains extracted text and defaults to `mdpress/knowledge-index/` in your system cache. Use `.mdpressignore` in the folder root to exclude files. Scans need Tesseract and the relevant language data.
+Press Ctrl+C to stop the server. You can still run `mdpress kb search "keywords"` in the terminal. Run `mdpress kb index` again after adding, editing, or deleting files. The index contains extracted text and defaults to `mdpress/knowledge-index/` in your system cache. Use `.mdpressignore` in the folder root to exclude files. Scans need Tesseract and the relevant language data.
 
-Search works without AI. To ask a local model, use `ollama list` to find its name, then replace `NAME` in `mdpress kb ask . "question" --model NAME`. Check the answer against the quotes. See the [CLI reference](../reference/cli-commands.md#kb) for options.
+Search works without AI. To ask a local model, use `ollama list` to find its name, then replace `NAME` in `mdpress kb ask "question" --model NAME`. Check the answer against the quotes. See the [CLI reference](../reference/cli-commands.md#kb) for options.
 
 ## Use with Claude Code & AI agents (`mdpress kb`)
 

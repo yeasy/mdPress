@@ -410,6 +410,19 @@ type wsClient struct {
 
 服务器本身不构建图书，回调由 `cmd/serve.go` 设置：`BuildFunc` 运行 `build.BuildPreview`，`ReadOutline` 与 `AddOutlineChapter` 调用 `internal/config`，`PublishCheck`、`ApplyPublishFix` 与 `Editor.Retitle` 调用 `cmd` 中与 `validate` 和桌面子命令共用的代码。
 
+### 3.19 desktop/ — 桌面应用
+
+两个桌面应用都把 Go 可执行文件当作引擎运行，不重复实现构建和检索。
+
+| 目录 | 平台 | 说明 |
+| --- | --- | --- |
+| `desktop/macos` | macOS 13 及以上 | 原生 Swift 应用。随每次发布提供，通过 `desktop-*` 等隐藏子命令调用引擎 |
+| `desktop/app` | Windows、macOS、Linux | Electron 实验版，安装包由 `desktop.yml` 工作流构建，尚未随版本发布。调用 `kb`、`import`、`build` 和 `desktop-extract` |
+
+- 两者共用 `desktop/macos/live-preview` 中的 CodeMirror 编辑器。修改后需重新生成并提交打包文件，CI 会核对。
+- `desktop/app` 的界面进程在沙箱中运行，只能使用 `preload.cjs` 提供的接口。文件读写和引擎调用都在主进程中，导出时禁用插件和原始 HTML。
+- 未保存的文字由 `drafts.cjs` 写入用户数据目录，每个会话一个文件，保存或放弃后删除。恢复时保留原文件的版本标识，外部改动仍会提示冲突。
+
 ## 4. 数据流说明
 
 ### 4.1 Build 命令数据流

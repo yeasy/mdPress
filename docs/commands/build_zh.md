@@ -154,6 +154,7 @@ mdpress build --format html,site --output release/manual --plan
 - 按项目原有目录构建单本书时，如果有 Markdown 文件未列入章节，标准错误会显示一个示例文件和总数。构建仍按原目录发布。在书稿目录运行 `mdpress validate --strict` 可查看详情。
 - 当项目根目录存在 `LANGS.md` 时，`build` 会按语言分别构建，并额外生成语言入口页。
 - 对远程 GitHub 仓库输入，如果没有传 `--output`，产物会写入当前工作目录（文件为 `./<书名>.pdf` 等，站点为 `./_book/`）。
+- 有插件加载失败时，构建会停止并指出插件名。请修正或删除该条目，或传入 `--no-plugins`。
 - 对远程 GitHub 仓库输入，除非传入 `--allow-plugins`，否则不会执行远程 `book.yaml` 中声明的插件（插件是任意可执行程序）。
 - 如果同时传 `--quiet` 和 `--verbose`，当前实现以 `--quiet` 为准。
 

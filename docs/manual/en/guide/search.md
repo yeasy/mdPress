@@ -7,6 +7,7 @@ On a published site, open **Search** or press ⌘K on Mac or Ctrl+K on Windows o
 - Enter several words, such as `plugin hooks`, to find a title, chapter path, or passage containing all the words. They can appear apart. Use double quotes for an exact phrase, such as `"command line"` or `“数据库索引”`.
 - Without quotes, a Chinese query such as `数据库索引` finds the full phrase first, then passages containing all those characters in different positions. To search mixed text, separate the terms, for example `API 文档`.
 - For equally close matches, titles and chapter paths come first. A body match links to the section that contains it. When your words span multiple sections, the result links to the chapter. Copy the address after opening the result to share the link to that heading.
+- If nothing matches, remove the quotes, use fewer words, or try a term the book is likely to use.
 
 ## Search online or offline
 

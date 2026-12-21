@@ -68,7 +68,7 @@ mdpress serve [source] [flags]
 mdpress init [directory] [-i]
 ```
 
-为已有 Markdown 文件生成 `book.yaml`。在空目录运行时，还会创建示例章节。加上 `-i, --interactive` 可依次设置书名、作者、语言和主题。
+为已有 Markdown 文件生成 `book.yaml`。在空目录运行时，还会创建示例章节。语言取自 README，没有 README 时按章节正文识别。加上 `-i, --interactive` 可依次设置书名、作者、语言和主题。
 
 ### `quickstart`
 
@@ -344,7 +344,7 @@ mdpress completion powershell >> $PROFILE
 
 ```bash
 mdpress kb index
-mdpress kb search . "注意力机制" --limit 5
+mdpress kb search "注意力机制" --limit 5
 mdpress kb sources . --type pdf
 mdpress kb status . --json
 ```
@@ -366,7 +366,7 @@ mdpress kb status . --json
 只有 `ask` 会调用模型。把以下命令里的 `NAME` 换成 `ollama list` 列出的本机文本模型。mdPress 会核对引文是否出现在对应的原文片段中。请自行核实回答，尤其是涉及扫描件时。
 
 ```bash
-mdpress kb ask . "注意力机制如何工作？" --model NAME
+mdpress kb ask "注意力机制如何工作？" --model NAME
 ```
 
 ## version

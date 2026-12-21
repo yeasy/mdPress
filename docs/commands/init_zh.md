@@ -43,6 +43,7 @@ mdpress init ./my-book
 - 读取文件中的第一个 H1 作为章节标题
 - 生成 `book.yaml`
 - 检测 `SUMMARY.md`、`GLOSSARY.md`、`LANGS.md`
+- 根据 README 判断书的语言。没有 README 时按各章正文判断，能区分中文、日文、韩文和英文。语言决定封面、目录和搜索界面上的文字，识别有误时可修改 `book.yaml` 中的 `book.language`
 - 自动检测常见封面文件名，例如 `cover.png`、`cover.jpg`、`cover.svg`
 
 ### 空目录初始化

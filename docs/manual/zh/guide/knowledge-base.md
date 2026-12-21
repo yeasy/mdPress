@@ -39,7 +39,7 @@
 
 ## 知识首页与交互式分层图谱
 
-打开「项目知识」就能在本机「搜原文」，无需启用自动整理。在最新 Mac 预览版中，直接输入关键词，按回车打开首条结果。新文件加入索引时，搜索结果会自动更新。
+打开「项目知识」就能在本机「搜原文」，无需启用自动整理。直接输入关键词，按回车打开首条结果。新文件加入索引时，搜索结果会自动更新。
 
 开启 **自动整理** 后，也可以浏览主题、资料图谱、最近资料与待处理事项：
 
@@ -80,9 +80,9 @@ mdPress 严格区分「本机缓存」与「可共享的知识产物」：
 mdpress kb index --open
 ```
 
-按 Ctrl+C 关闭搜索页服务。下次可以直接运行 `mdpress kb search . "关键词"`。增删或修改资料后，再运行一次 `mdpress kb index`。默认索引存放在系统缓存的 `mdpress/knowledge-index/` 下，包含提取的原文。可在资料文件夹根目录的 `.mdpressignore` 中排除文件。扫描件需要安装 Tesseract 和相应语言包。
+按 Ctrl+C 关闭搜索页服务。下次可以直接运行 `mdpress kb search "关键词"`。增删或修改资料后，再运行一次 `mdpress kb index`。默认索引存放在系统缓存的 `mdpress/knowledge-index/` 下，包含提取的原文。可在资料文件夹根目录的 `.mdpressignore` 中排除文件。扫描件需要安装 Tesseract 和相应语言包。
 
-搜索无需 AI。要用本地模型回答问题，先用 `ollama list` 查看已安装的模型，再把 `mdpress kb ask . "问题" --model NAME` 中的 `NAME` 换成模型名称。请根据所附引文核对回答。更多选项见[命令行参考](../reference/cli-commands.md#kb)。
+搜索无需 AI。要用本地模型回答问题，先用 `ollama list` 查看已安装的模型，再把 `mdpress kb ask "问题" --model NAME` 中的 `NAME` 换成模型名称。请根据所附引文核对回答。更多选项见[命令行参考](../reference/cli-commands.md#kb)。
 
 ## 配合 Claude Code 与 AI Agent 使用（`mdpress kb`）
 

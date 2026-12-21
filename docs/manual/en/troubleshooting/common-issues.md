@@ -56,9 +56,17 @@ Build a single-file HTML copy first and find the affected passage. If the chapte
 
 Use `mdpress serve --open` while writing so you can read edits as you save them. When an export is slow, build just the format you need, for example `mdpress build --format pdf --verbose`, and check which stage takes the time. `mdpress cache info` shows the cache location and size. To compare a build with caching disabled for that run, add `--no-cache`. [Build performance](../best-practices/performance.md)
 
+## A plugin cannot be loaded and the build stops
+
+If any plugin declared in `book.yaml` cannot be loaded, `mdpress build` and `mdpress serve` stop, so a book is never published without it. Use the plugin name in the error to check that `path` is right and that the file is inside the book folder. On macOS and Linux, also make the file executable with `chmod +x`. To export the book in the meantime, run `mdpress build --no-plugins`. [Why a plugin fails to load](../plugins/building-a-plugin.md)
+
 ## Upgrade Issues
 
-`mdpress upgrade --check` checks for a release. If `mdpress upgrade` says your installation is managed by Homebrew or another package manager, use the command it prints. After updating, run `mdpress --version` in the terminal you normally use. [Installation and updates](../getting-started/installation.md)
+`mdpress upgrade --check` checks for a release. If `mdpress upgrade` says your installation is managed by Homebrew or another package manager, use the command it prints.
+
+If the message says a second source could not confirm the checksums, cosign is not installed and the Homebrew tap could not vouch for this download. This happens on Windows, and for a few minutes after a new release. Install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and try again, or download the new version from the [release page](https://github.com/yeasy/mdPress/releases/latest). If it says the two checksums differ, do not install the file. [How upgrades are verified](../reference/cli-commands.md#upgrade)
+
+After updating, run `mdpress --version` in the terminal you normally use. [Installation and updates](../getting-started/installation.md)
 
 ## Additional Help
 
