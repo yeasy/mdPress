@@ -146,3 +146,49 @@ func TestKBFolderAndText(t *testing.T) {
 		t.Error("kbFolder should default to the current folder")
 	}
 }
+
+// Without a folder the subcommands read the current one, and a folder given
+// alone is reported as a missing phrase rather than searched for.
+func TestKBSubcommandsUseCurrentFolder(t *testing.T) {
+	root := t.TempDir()
+	concepts := filepath.Join(root, ".mdpress", "knowledge", "concepts")
+	if err := os.MkdirAll(concepts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := "---\nslug: \"transformer-123456\"\nname: \"Transformer\"\nsources: [\"c1\"]\n---\n\nCore model\n"
+	if err := os.WriteFile(filepath.Join(concepts, "transformer-123456.md"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	var out bytes.Buffer
+	oldOut, oldErr := rootCmd.OutOrStdout(), rootCmd.ErrOrStderr()
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&out)
+	t.Cleanup(func() {
+		rootCmd.SetOut(oldOut)
+		rootCmd.SetErr(oldErr)
+		rootCmd.SetArgs(nil)
+		kbModel, kbJSONFlag = "", false
+	})
+	run := func(args ...string) error {
+		out.Reset()
+		rootCmd.SetArgs(append([]string{"kb"}, args...))
+		return rootCmd.Execute()
+	}
+
+	if err := run("path", "Transformer", "Transformer", "--json=false"); err != nil || !strings.Contains(out.String(), "same concept") {
+		t.Errorf("kb path in the current folder: %v, %q", err, out.String())
+	}
+	if err := run("concept", "Transformer", "--json=false"); err != nil || !strings.Contains(out.String(), "Core model") {
+		t.Errorf("kb concept in the current folder: %v, %q", err, out.String())
+	}
+	for missing, args := range map[string][]string{
+		"a search phrase": {"search", root},
+		"a concept name":  {"concept", root},
+		"a question":      {"ask", root, "--model", "none"},
+	} {
+		if err := run(args...); err == nil || !strings.Contains(err.Error(), missing) {
+			t.Errorf("kb %s without %s: %v", args[0], missing, err)
+		}
+	}
+}

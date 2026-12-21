@@ -994,3 +994,39 @@ func TestInCurrentDir(t *testing.T) {
 		t.Error("the current folder was not recognized")
 	}
 }
+
+// Where questions cannot be asked, --interactive keeps the detected language.
+func TestInteractiveInitWithoutTerminal(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldInput, oldFlag := os.Stdin, initInteractive
+	os.Stdin, initInteractive = read, true
+	t.Cleanup(func() {
+		os.Stdin, initInteractive = oldInput, oldFlag
+		_ = read.Close()
+		_ = write.Close()
+	})
+	for text, want := range map[string]string{
+		"": "en-US",
+		"# 春天的花园\n\n这是一篇中文笔记，记录阳台上的植物。\n": "zh-CN",
+	} {
+		dir := t.TempDir()
+		if text != "" {
+			if err := os.WriteFile(filepath.Join(dir, "1.md"), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := executeInit(context.Background(), dir); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Book.Language != want {
+			t.Errorf("language %q for %q, want %q", cfg.Book.Language, text, want)
+		}
+	}
+}

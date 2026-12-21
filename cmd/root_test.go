@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -198,5 +199,28 @@ func TestUsageHintNamesTheCommand(t *testing.T) {
 	}
 	if isUsageError(errors.New("read book.yaml: invalid argument")) {
 		t.Error("a system error is not a usage error")
+	}
+}
+
+func TestExecuteShowsUsageForWrongArguments(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = write
+	t.Cleanup(func() {
+		os.Stderr = old
+		rootCmd.SetArgs(nil)
+	})
+	rootCmd.SetArgs([]string{"kb", "path", "one"})
+	runErr := Execute()
+	_ = write.Close()
+	text, err := io.ReadAll(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runErr == nil || !strings.Contains(string(text), "Usage: mdpress kb path") || !strings.Contains(string(text), "mdpress kb path --help") {
+		t.Errorf("Execute: %v, printed %q", runErr, text)
 	}
 }

@@ -255,3 +255,14 @@ func TestConfigShowMissingExplicitConfig(t *testing.T) {
 		t.Fatalf("config show with a missing --config should fail, got output: %s", buf.String())
 	}
 }
+
+func TestConfigShowEmptyFolderSuggestsQuickstart(t *testing.T) {
+	origCfgFile := cfgFile
+	t.Cleanup(func() { cfgFile = origCfgFile })
+	cfgFile = build.DefaultConfigName
+	var buf bytes.Buffer
+	err := executeConfigShow(context.Background(), t.TempDir(), "yaml", &buf)
+	if err == nil || !strings.Contains(err.Error(), "mdpress quickstart my-book") {
+		t.Errorf("an empty folder should point to quickstart, got %v", err)
+	}
+}

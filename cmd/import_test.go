@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -492,5 +494,22 @@ func TestDesktopImportLocalImages(t *testing.T) {
 	got := readImported(t, filepath.Join(result.Output, "01-saved.md"))
 	if result.Images != 1 || !strings.Contains(got, "![safe](images/") || strings.Count(got, "![") != 1 || len(result.Warnings) < 2 {
 		t.Fatalf("images = %+v, chapter = %q", result, got)
+	}
+}
+
+type failingTransport struct{ err error }
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+func TestImportExplainsUnreachableAddress(t *testing.T) {
+	const page = "https://books.example/page"
+	for want, cause := range map[string]error{
+		"could not find the server books.example. Check the address and your network connection": &net.DNSError{Err: "no such host", Name: "books.example", IsNotFound: true},
+		"could not download " + page + ": connection refused":                                    errors.New("connection refused"),
+	} {
+		_, err := loadImportPage(context.Background(), page, &http.Client{Transport: failingTransport{cause}})
+		if err == nil || err.Error() != want {
+			t.Errorf("got %v, want %q", err, want)
+		}
 	}
 }
