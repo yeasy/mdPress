@@ -161,6 +161,7 @@ Closes #42
 - 核心包（config、markdown、renderer、toc、crossref）目标覆盖率 ≥ 80%
 - 新增代码的测试覆盖率不应低于现有水平
 - 运行 `make coverage` 查看覆盖率报告
+- Ubuntu 测试会在 GitHub Actions 任务摘要中显示覆盖率，并保留 `coverage.txt` 七天。提交 PR 或推送到主分支时，Go 语句覆盖率相比基准提交最多可下降 1 个百分点。变更行按 Go 插桩范围统计，覆盖率目标为 70%，允许低 5 个百分点。没有缓存时会重跑基准版本的测试。
 
 ### 集成测试
 
