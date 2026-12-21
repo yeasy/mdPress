@@ -40,9 +40,9 @@ struct ExportPreflightView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if report.issues.isEmpty {
+                if report.isClear {
                     Label(words("No publishing issues found", "未发现发布问题"), systemImage: "checkmark.circle")
-                } else {
+                } else if !report.issues.isEmpty {
                     issueList(report.issues)
                 }
             }
@@ -73,13 +73,14 @@ struct ExportPreflightView: View {
                     Spacer(minLength: 6)
                     if let location = issue.location {
                         if canOpen(location) {
-                            Button(location.file) { openIssue(location) }
+                            Button(location.label) { openIssue(location) }
                                 .buttonStyle(.link)
-                                .help(location.file)
+                                .help(words("Open \(location.label)", "打开 \(location.label)"))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         } else {
-                            Text(location.file).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Text(location.label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                .help(location.label)
                         }
                     }
                 }

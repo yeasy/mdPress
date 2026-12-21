@@ -110,11 +110,18 @@ struct SiteScriptPreview: Decodable {
 struct PublishIssueLocation: Hashable {
     let file: String
     let line: Int?
+
+    var label: String {
+        guard let line, line > 0 else { return file }
+        return "\(file):\(line)"
+    }
 }
 
 struct ExportPreflight: Decodable {
     let issues: [PublishReport.Issue]
     let pdfNeedsBrowser: Bool
+
+    var isClear: Bool { !pdfNeedsBrowser && issues.isEmpty }
 
     private struct Request: Encodable {
         let file: String?
@@ -324,7 +331,9 @@ final class DesktopExport {
         try Data().write(to: result)
         let output = try FileHandle(forUpdating: result)
         defer { try? output.close() }
-        var arguments = ["import", "--json", "--output", destination.path]
+        // A saved page may refer to arbitrary files or remote tracking images.
+        // Only copy images from its folder. Explicit web imports still download images.
+        var arguments = ["import", "--json", "--desktop-safe", "--output", destination.path]
         if let title, !title.isEmpty { arguments += ["--title", title] }
         if let author, !author.isEmpty { arguments += ["--author", author] }
         arguments += ["--"] + sources

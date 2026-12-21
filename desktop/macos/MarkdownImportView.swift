@@ -25,10 +25,19 @@ struct MarkdownImportView: View {
 
     @MainActor
     final class Model: ObservableObject {
-        @Published var mode: Mode
-        @Published var addresses = ""
+        @Published var mode: Mode {
+            didSet { if mode != oldValue { resetFeedback() } }
+        }
+        @Published var addresses = "" {
+            didSet {
+                webInput = WebInput(addresses)
+                resetFeedback()
+            }
+        }
         /// The documents to import, in the order they become chapters.
-        @Published var files: [URL]
+        @Published var files: [URL] {
+            didSet { if mode == .file { resetFeedback() } }
+        }
         /// The folder the files were chosen from, which names the book.
         @Published var folder: URL?
         @Published var status: String?
@@ -44,6 +53,14 @@ struct MarkdownImportView: View {
         init(current: URL?) {
             files = current.map { [$0] } ?? []
             mode = current == nil ? .web : .file
+        }
+
+        // An import with warnings leaves the sheet open. Its Open Book
+        // action belongs to that source selection only.
+        private func resetFeedback() {
+            result = nil
+            issue = nil
+            details = ""
         }
 
         /// Adds files and the supported documents inside folders, skipping
@@ -98,7 +115,6 @@ struct MarkdownImportView: View {
             } else {
                 issue = found.isEmpty ? words("No PDF, EPUB, or HTML files were found.", "没有找到 PDF、EPUB 或 HTML 文件。") : nil
             }
-            result = nil
         }
 
         /// The supported documents among files and inside folders, at most limit of them.
@@ -139,28 +155,49 @@ struct MarkdownImportView: View {
             }
         }
 
-        var webAddresses: [URL] {
-            addresses.split(whereSeparator: \.isNewline).compactMap { line in
-                let text = line.trimmingCharacters(in: .whitespaces)
-                guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
-                      scheme == "http" || scheme == "https", url.host != nil else { return nil }
-                return url
+        struct WebInput {
+            var urls: [URL] = []
+            var firstInvalidLine: Int?
+
+            init(_ text: String) {
+                let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                for (offset, line) in lines.enumerated() {
+                    let value = line.trimmingCharacters(in: .whitespaces)
+                    guard !value.isEmpty else { continue }
+                    guard let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+                          scheme == "http" || scheme == "https", let host = url.host, !host.isEmpty else {
+                        firstInvalidLine = offset + 1
+                        break
+                    }
+                    urls.append(url)
+                }
             }
         }
 
-        var invalidLines: Int {
-            addresses.split(whereSeparator: \.isNewline)
-                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count - webAddresses.count
+        private(set) var webInput = WebInput("")
+        // Keep in sync with maxImportPages in cmd/import.go.
+        static let maximumWebPages = 200
+
+        var addressIssue: String? {
+            if let line = webInput.firstInvalidLine {
+                return words("Line \(line) needs a full http:// or https:// address.",
+                             "第 \(line) 行需要完整的 http:// 或 https:// 地址。")
+            }
+            if webInput.urls.count > Self.maximumWebPages {
+                return words("Import up to \(Self.maximumWebPages) web pages at a time.",
+                             "一次最多导入 \(Self.maximumWebPages) 个网页，请分批导入。")
+            }
+            return nil
         }
 
         var canImport: Bool {
-            task == nil && scanning == nil && (mode == .web ? !webAddresses.isEmpty && invalidLines == 0 : !files.isEmpty)
+            task == nil && scanning == nil && (mode == .web ? !webInput.urls.isEmpty && addressIssue == nil : !files.isEmpty)
         }
 
         var suggestedName: String {
             switch mode {
             case .web:
-                guard let url = webAddresses.first else { return words("Imported Book", "导入的书稿") }
+                guard let url = webInput.urls.first else { return words("Imported Book", "导入的书稿") }
                 let pageExtensions: Set = ["html", "htm", "xhtml", "php", "asp", "aspx", "jsp"]
                 let name = pageExtensions.contains(url.pathExtension.lowercased())
                     ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
@@ -172,13 +209,11 @@ struct MarkdownImportView: View {
         }
 
         func start(to destination: URL, engine: URL, completion: @escaping (DesktopExport.ImportResult) -> Void) {
-            guard task == nil else { return }
-            issue = nil
-            details = ""
-            result = nil
+            guard canImport else { return }
+            resetFeedback()
             let exporter = DesktopExport(executable: engine)
             self.exporter = exporter
-            let mode = mode, files = files, addresses = webAddresses
+            let mode = mode, files = files, addresses = webInput.urls
             let kind = mode == .web ? "\(addresses.count) web page\(addresses.count == 1 ? "" : "s")"
                 : files.count == 1 ? files[0].pathExtension.uppercased() : "\(files.count) files"
             AppLog.info(.importing, "Import started: \(kind)")
@@ -409,8 +444,8 @@ struct MarkdownImportView: View {
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
                 .accessibilityLabel(words("Web addresses", "网页地址"))
                 .disabled(model.task != nil)
-            if model.invalidLines > 0 {
-                Text(words("Enter full addresses that start with https://.", "请输入以 https:// 开头的完整地址。"))
+            if let issue = model.addressIssue {
+                Text(issue)
                     .font(.caption)
                     .foregroundStyle(.red)
             } else {

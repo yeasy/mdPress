@@ -58,7 +58,11 @@ struct PagesPublishingWorkflows {
 
         let preflight = try await ExportPreflight.check(engine: DesktopExport(executable: engine), project: project,
                                                         file: selected, pdf: false)
-        precondition(preflight.issues.isEmpty)
+        precondition(preflight.isClear)
+        precondition(!ExportPreflight(issues: [], pdfNeedsBrowser: true).isClear)
+        precondition(PublishIssueLocation(file: "overview.md", line: 23).label == "overview.md:23")
+        precondition(PublishIssueLocation(file: "overview.md", line: nil).label == "overview.md")
+        try await verifyImport(engine: engine, scratch: scratch)
         try verifyBuild(plan, engine: engine, scratch: scratch)
         try verifyDeploymentGate(plan, scratch: scratch)
 
@@ -106,6 +110,43 @@ struct PagesPublishingWorkflows {
         let missing = Publishing.Remote.github(name: "origin", address: "git@github.com:mdpress-fixture/private.git")!
         let unavailable = try await GitHubPagesStatus.load(remote: missing, branch: nil, using: settings)
         precondition(unavailable.site == nil && unavailable.run == nil)
+    }
+
+    @MainActor
+    private static func verifyImport(engine: URL, scratch: URL) async throws {
+        let model = MarkdownImportView.Model(current: nil)
+        model.addresses = "https://example.org/one\r\n\r\nhttp://\nhttps://example.org/two"
+        precondition(!model.canImport && model.webInput.firstInvalidLine == 3)
+        model.addresses = "https://example.org/one\n  \nhttp://example.org/two"
+        precondition(model.canImport && model.webInput.urls.count == 2)
+        model.addresses = String(repeating: "https://example.org/\n", count: 201)
+        precondition(!model.canImport && model.addressIssue != nil)
+
+        let source = scratch.appendingPathComponent("saved", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")!
+        try png.write(to: source.appendingPathComponent("local.png"))
+        try png.write(to: scratch.appendingPathComponent("outside.png"))
+        let page = source.appendingPathComponent("article.html")
+        try """
+        <title>Saved article</title><article><p>Example</p>
+        <img src="local.png" alt="local"><img src="../outside.png" alt="outside"></article>
+        """.write(to: page, atomically: true, encoding: .utf8)
+        model.mode = .file
+        model.files = [page]
+        model.start(to: scratch.appendingPathComponent("imported"), engine: engine) { _ in }
+        await model.task?.value
+        guard let result = model.result else { preconditionFailure(model.issue ?? "Import did not finish") }
+        precondition(result.images == 1 && !result.warnings.isEmpty)
+        model.mode = .web
+        precondition(model.result == nil)
+        model.result = result
+        model.addresses = "https://example.org/another"
+        precondition(model.result == nil && model.canImport)
+        model.mode = .file
+        model.result = result
+        model.clear()
+        precondition(model.result == nil && !model.canImport)
     }
 
     private static func verifyBuild(_ plan: Publishing.Plan, engine: URL, scratch: URL) throws {
