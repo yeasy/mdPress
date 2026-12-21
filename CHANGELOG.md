@@ -24,6 +24,9 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- The native Mac preview shows a Save button and word counts on new drafts. An editable copy of the sample opens at the chapter you clicked. Quick Open selects the best match for a new query, and knowledge search keeps results visible during indexing.
+- When importing a local HTML file, the Mac app only copies images from its folder and subfolders. Remote images stay linked.
+
 - Chapter files inside the ePub are named by position (`ch001.xhtml`, `ch002.xhtml`, …). Long or non-Latin chapter titles used to produce file names that unzip tools and Calibre could not create, and retitling a chapter lost readers' positions.
 - The Typst PDF now numbers headings like the other formats, shows GitHub alerts (`> [!NOTE]`) as tinted boxes, and wraps long identifiers, hashes and URLs in code and tables instead of cutting them off.
 - Formulas use KaTeX 0.19.1, the version the Mac app's live preview already uses, so a formula looks the same in the app and in the built book.
@@ -37,6 +40,10 @@ All notable changes to this project will be documented in this file. The format 
 - Release archives are reproducible, and the release only proceeds once the tagged commit's checks have passed.
 
 ### Fixed
+
+- The native Mac app protects untitled drafts during Option-drop and rechecks edits made while quitting. Missing files no longer hide unsaved chapters, and switching tabs after Undo no longer restores discarded edits.
+- Fixed a crash when counting words in Markdown with Windows line endings and YAML front matter. Narrow windows keep the active document tab visible.
+- Changing import sources clears the previous result. The import sheet identifies invalid URL lines, and PDF preflight no longer reports success when the required browser is missing.
 
 - PDFs embed the bundled print fonts as TrueType instead of Type 3, which print-on-demand services rejected and some viewers drew blurred. The PDFs are also smaller.
 - A chapter nested under another in `SUMMARY.md` appears under its parent in the PDF bookmarks, as in the table of contents, and a parent chapter's own sections are numbered.

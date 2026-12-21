@@ -39,7 +39,9 @@ When you ask a question in the assistant panel:
 
 ## Knowledge Home & interactive graph
 
-In **Auto-Organize** mode, **Knowledge Home** organizes your folder into four views:
+**Knowledge Home** opens on **Search Sources**. Search runs locally and works with Auto-Organize off. In the latest Mac preview, start typing and press Return to open the first match. Results update as more files are indexed.
+
+**Auto-Organize** adds four views:
 
 - **Topics** — Related concepts grouped deterministically into stable topic clusters, with automatic AI topic titles when new themes emerge.
 - **Graph** — An interactive tiered knowledge graph capped at 150 nodes per layer so large folders stay responsive:
