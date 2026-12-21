@@ -375,6 +375,11 @@ struct FolderWorkspaceView: View {
                                }, resolveImage: { value in
                                    guard folder.selected?.id == file, folder.editorRevision == revision else { return nil }
                                    return folder.resolveLiveImage(value)
+                               }, imageDestination: {
+                                   guard folder.selected?.id == file, folder.editorRevision == revision,
+                                         folder.markdownDraft != nil, !folder.diskVersionMissing,
+                                         let project = folder.snapshot else { return nil }
+                                   return .init(project: project, document: file)
                                }, onLoadError: {
                                    withActiveEditor(file, revision: revision) { folder.fallBackToMarkdownSource() }
                                })

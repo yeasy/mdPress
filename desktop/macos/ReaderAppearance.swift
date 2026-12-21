@@ -32,6 +32,8 @@ struct ReaderTypography: Equatable {
     let family: String
     let size: Int
     let lineHeight: Double
+    var editorScale = 1.0
+    var limitsLineLength = true
 
     @MainActor var font: NSFont {
         let size = CGFloat(size)
@@ -61,7 +63,14 @@ struct ReaderTypography: Equatable {
             body[data-reading-preview] .content > h2 { font-size: 1.28em; }
             """
         case .liveMarkdown:
-            return ".cm-editor:not(.md-source) .cm-content { \(prose) }"
+            let column = limitsLineLength ? "max-width: calc(44em + 6rem);" : ""
+            return """
+            .cm-editor:not(.md-source) .cm-content {
+              font-family: \(cssFamily); font-size: \(Double(size) * editorScale)px;
+              line-height: \(lineHeight); \(column)
+            }
+            .cm-editor.md-source .cm-content { font-size: \(14 * editorScale)px; }
+            """
         case .document:
             return """
             body { \(prose) }
@@ -83,7 +92,9 @@ struct ReaderTypography: Equatable {
             const style = globalThis.__mdpressTypographySheet ??= document.createElement('style');
             if (style.textContent !== css) style.textContent = css;
             if (!style.isConnected) document.head.appendChild(style);
-            """, arguments: ["css": css(for: page)], in: nil, in: world, completionHandler: nil)
+            if (editor) document.dispatchEvent(new Event("mdpress-typography"));
+            """, arguments: ["css": css(for: page), "editor": page == .liveMarkdown],
+            in: nil, in: world, completionHandler: nil)
     }
 }
 

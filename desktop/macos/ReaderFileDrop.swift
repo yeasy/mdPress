@@ -50,6 +50,10 @@ extension ReaderSelection {
 /// A web view that hands dropped files to mdPress to open, instead of trying
 /// to show them in the page.
 final class FileDropWebView: WKWebView {
+    /// The Markdown editor can claim a Finder drop before the window opens
+    /// files in tabs. Readers and text drags keep their normal behavior.
+    var imageDrop: (([URL]) -> ((CGPoint) -> Void)?)?
+    private var pendingImageDrop: ((CGPoint) -> Void)?
     /// Lets the page receive files mdPress can't open, such as images
     /// dropped in the Markdown editor. Readers ignore them.
     var passesOtherFiles = false
@@ -196,10 +200,17 @@ final class FileDropWebView: WKWebView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         dropSequence = nil
+        pendingImageDrop = nil
         let urls = ReaderFileDrop.fileURLs(on: sender.draggingPasteboard)
         // Drags that start inside mdPress, such as text moved in the editor, stay with the page.
         guard !urls.isEmpty, sender.draggingSource == nil else {
             return super.draggingEntered(sender)
+        }
+        if let insert = imageDrop?(urls), let operation = ReaderFileDrop.operation(for: sender.draggingSourceOperationMask) {
+            pendingImageDrop = insert
+            dropSequence = sender.draggingSequenceNumber
+            dropOperation = operation
+            return operation
         }
         if ReaderFileDrop.canOpenAny(urls), let operation = ReaderFileDrop.operation(for: sender.draggingSourceOperationMask) {
             dropSequence = sender.draggingSequenceNumber
@@ -232,6 +243,12 @@ final class FileDropWebView: WKWebView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard ownsDrop(sender) else { return super.performDragOperation(sender) }
+        if let insert = pendingImageDrop {
+            let point = convert(sender.draggingLocation, from: nil)
+            endDrop()
+            insert(CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
+            return true
+        }
         let urls = ReaderFileDrop.fileURLs(on: sender.draggingPasteboard)
         let replacing = ReaderFileDrop.replacesCurrentTab
         let window = window
@@ -249,6 +266,7 @@ final class FileDropWebView: WKWebView {
     private func endDrop() {
         dropSequence = nil
         dropOperation = nil
+        pendingImageDrop = nil
         if let window { ReaderFileDrop.setTargeted?(window, false) }
     }
 }

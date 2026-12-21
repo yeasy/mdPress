@@ -2,6 +2,40 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
+/// Command names match the shared editor's formatting actions.
+enum MarkdownFormat: String, CaseIterable, Identifiable {
+    case bold, italic, link, code, strike, h1, h2, h3, h4, h5, h6, list, ordered, quote
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .bold: words("Bold", "加粗")
+        case .italic: words("Italic", "斜体")
+        case .link: words("Insert Link", "插入链接")
+        case .code: words("Inline Code", "行内代码")
+        case .strike: words("Strikethrough", "删除线")
+        case .list: words("Bulleted List", "无序列表")
+        case .ordered: words("Numbered List", "有序列表")
+        case .quote: words("Block Quote", "引用")
+        case .h1, .h2, .h3, .h4, .h5, .h6:
+            words("Heading \(rawValue.suffix(1))", "\(rawValue.suffix(1)) 级标题")
+        }
+    }
+
+    var shortcut: KeyboardShortcut? {
+        switch self {
+        case .bold: KeyboardShortcut("b")
+        case .italic: KeyboardShortcut("i")
+        case .link: KeyboardShortcut("k")
+        case .code: KeyboardShortcut("c", modifiers: [.command, .shift])
+        case .strike: KeyboardShortcut("x", modifiers: [.command, .shift])
+        case .h1, .h2, .h3, .h4, .h5, .h6:
+            rawValue.last.map { KeyboardShortcut(KeyEquivalent($0), modifiers: [.command, .option]) }
+        case .list, .ordered, .quote: nil
+        }
+    }
+}
+
 enum ReaderShortcut: String, CaseIterable, Identifiable {
     case newFile, open, newTab, quickOpen, find, print, save, markdownMode, previousChapter, nextChapter
 

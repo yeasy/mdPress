@@ -1,4 +1,6 @@
-import Foundation
+import AppKit
+import SwiftUI
+import WebKit
 
 @main
 struct PagesPublishingWorkflows {
@@ -63,6 +65,8 @@ struct PagesPublishingWorkflows {
         precondition(PublishIssueLocation(file: "overview.md", line: 23).label == "overview.md:23")
         precondition(PublishIssueLocation(file: "overview.md", line: nil).label == "overview.md")
         try await verifyImport(engine: engine, scratch: scratch)
+        try verifyImageInsertion(scratch: scratch)
+        try await verifyImagePaste(scratch: scratch)
         try verifyBuild(plan, engine: engine, scratch: scratch)
         try verifyDeploymentGate(plan, scratch: scratch)
 
@@ -110,6 +114,118 @@ struct PagesPublishingWorkflows {
         let missing = Publishing.Remote.github(name: "origin", address: "git@github.com:mdpress-fixture/private.git")!
         let unavailable = try await GitHubPagesStatus.load(remote: missing, branch: nil, using: settings)
         precondition(unavailable.site == nil && unavailable.run == nil)
+    }
+
+    private static func verifyImageInsertion(scratch: URL) throws {
+        let scratch = scratch.resolvingSymlinksInPath()
+        let manager = FileManager.default
+        let project = scratch.appendingPathComponent("image project")
+        let chapter = project.appendingPathComponent("笔记/正文.md")
+        let local = project.appendingPathComponent("插图 (一) #1.png")
+        let external = scratch.appendingPathComponent("照片.png")
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")!
+        try manager.createDirectory(at: chapter.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "Unsaved edits are managed by the editor".write(to: chapter, atomically: true, encoding: .utf8)
+        try png.write(to: local)
+        try png.write(to: external)
+        let snapshot = try FolderProjectSnapshot.scan(in: project)
+        let destination = MarkdownImageInsertion.Destination(project: snapshot, document: "笔记/正文.md")
+        precondition(MarkdownImageInsertion.canInsert([local, external]))
+        precondition(!MarkdownImageInsertion.canInsert([chapter, local]))
+        let broken = scratch.appendingPathComponent("broken.jpg")
+        try Data("not an image".utf8).write(to: broken)
+        precondition((try? destination.insert(.files([external, broken]))) == nil)
+        precondition((try? destination.insert(.files(Array(repeating: external, count: 21)))) == nil)
+        precondition(!manager.fileExists(atPath: chapter.deletingLastPathComponent().appendingPathComponent("images").path))
+        let links = try destination.insert(.files([local, external]))
+        precondition(links.count == 2 && links[0].path.hasPrefix("../"))
+        let decoded = URLComponents(string: links[0].path)!.path
+        precondition(snapshot.resolveLink(decoded, from: destination.document)?.relativePath == local.lastPathComponent)
+        precondition(!links[0].path.contains("(") && !links[0].path.contains(" ") && !links[0].path.contains("#"))
+        let dropped = try destination.insert(.files([external]))
+        let pasted = try destination.insert(.clipboard(png.base64EncodedString()))
+        precondition(links[1].path.hasPrefix("images/") && dropped[0].file == links[1].file && pasted[0].file == links[1].file)
+        let kept = Data("different content".utf8)
+        try kept.write(to: links[1].file)
+        precondition((try? destination.insert(.files([external]))) == nil)
+        let preserved = try Data(contentsOf: links[1].file)
+        precondition(preserved == kept)
+        let images = links[1].file.deletingLastPathComponent()
+        try manager.moveItem(at: images, to: project.appendingPathComponent("preserved"))
+        try manager.createSymbolicLink(at: images, withDestinationURL: scratch)
+        precondition((try? destination.insert(.files([external]))) == nil)
+        precondition(!manager.fileExists(atPath: scratch.appendingPathComponent(links[1].file.lastPathComponent).path))
+    }
+
+    /// Exercise the WebKit paste event, the native write and the editor's
+    /// callback together. Keep the user's actual pasteboard untouched.
+    @MainActor
+    private static func verifyImagePaste(scratch: URL) async throws {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let manager = FileManager.default
+        let assets = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("desktop/macos/live-preview")
+        let page = Bundle.main.resourceURL!.appendingPathComponent("LivePreview", isDirectory: true)
+        let stage = !manager.fileExists(atPath: page.path)
+        defer { if stage { try? manager.removeItem(at: page) } }
+        if stage {
+            try manager.createDirectory(at: page, withIntermediateDirectories: false)
+            for name in ["index.html", "editor.css", "editor.bundle.js"] {
+                try manager.copyItem(at: assets.appendingPathComponent(name), to: page.appendingPathComponent(name))
+            }
+        }
+        let root = scratch.resolvingSymlinksInPath().appendingPathComponent("paste")
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        let chapter = root.appendingPathComponent("note.md")
+        try "draft".write(to: chapter, atomically: true, encoding: .utf8)
+        let project = try FolderProjectSnapshot.scan(in: root)
+        let actions = LiveMarkdownEditorActions()
+        var draft = "draft"
+        let editor = LiveMarkdownEditor(text: draft, sourceMode: false, search: nil, actions: actions,
+                                       onChange: { draft = $0 }, onSave: {}, onLink: { _ in },
+                                       imageDestination: { .init(project: project, document: "note.md") },
+                                       onLoadError: { preconditionFailure("Live editor failed to load") })
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 700, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: editor)
+        window.orderBack(nil)
+        func editorView(_ view: NSView) -> FileDropWebView? {
+            view as? FileDropWebView ?? view.subviews.lazy.compactMap { editorView($0) }.first
+        }
+        for _ in 0..<400 where !actions.isReady { try await Task.sleep(for: .milliseconds(25)) }
+        guard actions.isReady, let web = editorView(window.contentView!) else { preconditionFailure("Missing editor") }
+        let external = scratch.resolvingSymlinksInPath().appendingPathComponent("照片.png")
+        let png = try Data(contentsOf: external)
+        _ = try await web.callAsyncJavaScript("""
+            const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], "clip.png", {type:"image/png"});
+            const paste = new Event("paste", {bubbles:true, cancelable:true});
+            Object.defineProperty(paste, "clipboardData", {value:{files:[file]}});
+            document.querySelector(".cm-content").dispatchEvent(paste);
+            """, arguments: ["data": png.base64EncodedString()], in: nil, contentWorld: .page)
+        for _ in 0..<200 where draft == "draft" { try await Task.sleep(for: .milliseconds(25)) }
+        precondition(draft.contains("![](images/") && draft.contains("draft"))
+        // The outer window must not claim the Finder gesture as a file-open
+        // request. The editor should reuse the identical pasted image.
+        precondition(!ReaderFileDrop.canOpenAny([external]))
+        let pasted = draft
+        guard let drop = web.imageDrop?([external]) else { preconditionFailure("Missing image drop handler") }
+        drop(CGPoint(x: 8, y: 8))
+        for _ in 0..<200 where draft == pasted { try await Task.sleep(for: .milliseconds(25)) }
+        precondition(draft.contains("![照片](images/") && draft.contains(pasted))
+        let copied = try manager.contentsOfDirectory(atPath: root.appendingPathComponent("images").path)
+        precondition(copied.count == 1)
+        let original = try String(contentsOf: chapter, encoding: .utf8)
+        precondition(original == "draft")
+        try draft.write(to: chapter, atomically: true, encoding: .utf8)
+        let moved = scratch.appendingPathComponent("moved")
+        try manager.moveItem(at: root, to: moved)
+        let reopened = try FolderProjectSnapshot.scan(in: moved)
+        let link = String(draft.components(separatedBy: "](")[1].prefix { $0 != ")" })
+        precondition(reopened.resolveLink(link, from: "note.md") != nil)
     }
 
     @MainActor

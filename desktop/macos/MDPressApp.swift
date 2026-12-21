@@ -584,6 +584,13 @@ private final class Workspace: ObservableObject {
     var hasActiveMarkdownEditor: Bool {
         untitledMarkdown != nil || readerActions.inlineEditStatus.isActive || (projectView == .files && folder?.markdownDraft != nil)
     }
+    var markdownActions: LiveMarkdownEditorActions? {
+        if let draft = untitledMarkdown { return draft.usesNativeEditor ? nil : draft.liveActions }
+        guard showsFileDocument, projectView == .files, let folder,
+              folder.markdownDraft != nil, !folder.usesNativeMarkdownEditor else { return nil }
+        return folder.liveActions
+    }
+
     var canFindInMarkdown: Bool {
         untitledMarkdown != nil || (projectView == .files && folder?.markdownDraft != nil && folder?.isComposingMarkdown != true)
     }
@@ -4369,6 +4376,7 @@ private struct ReaderMenuState: Equatable, FocusedValueKey {
     let canFindInStandalone: Bool
     let canExport: Bool
     let canUseReader: Bool
+    let hasMarkdownEditor: Bool
     let canFindInMarkdown: Bool
     let canSaveCurrentMarkdown: Bool
     let canSaveAllMarkdown: Bool
@@ -4574,7 +4582,8 @@ private struct ReaderWindowLayout<Document: View>: View {
             canUseEPUBReader: workspace.epub != nil,
             canUseEPUBContents: workspace.epub?.hasNavigableContents == true,
             canFindInStandalone: workspace.standalone != nil,
-            canExport: workspace.canExport, canUseReader: workspace.canUseReader, canFindInMarkdown: workspace.canFindInMarkdown,
+            canExport: workspace.canExport, canUseReader: workspace.canUseReader,
+            hasMarkdownEditor: workspace.markdownActions != nil, canFindInMarkdown: workspace.canFindInMarkdown,
             canSaveCurrentMarkdown: workspace.canSaveCurrentMarkdown,
             canSaveAllMarkdown: workspace.canSaveAllMarkdown,
             canFindInPDF: workspace.canFindInPDF, showsReaderNotes: workspace.showsReaderNotes,
@@ -5757,7 +5766,17 @@ private struct ReaderCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.readerMenuState) private var menuState
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
-    @AppStorage("readerZoom") private var zoom = ReadingZoom.normal
+    @AppStorage("readerZoom") private var readerZoom = ReadingZoom.normal
+    @AppStorage("markdownEditorZoom") private var editorZoom = ReadingZoom.normal
+    @AppStorage("markdownReadableWidth") private var limitsLineLength = true
+    private var canZoom: Bool { menuState?.hasMarkdownEditor == true || menuState?.canUseReader == true }
+    private var zoom: Double {
+        get { menuState?.hasMarkdownEditor == true ? editorZoom : readerZoom }
+        nonmutating set {
+            if menuState?.hasMarkdownEditor == true { editorZoom = newValue }
+            else { readerZoom = newValue }
+        }
+    }
     @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
     @AppStorage(MarkdownDraft.vimModePreference) private var usesVim = false
     @AppStorage("defaultExportFormat") private var defaultExportFormat: BookFormat = .html
@@ -5932,6 +5951,15 @@ private struct ReaderCommands: Commands {
                 .disabled(menuState?.canUseReader != true)
         }
 
+        CommandMenu("Markdown") {
+            ForEach(MarkdownFormat.allCases) { command in
+                if command == .h1 || command == .list { Divider() }
+                Button(command.title) { workspace.markdownActions?.format(command.rawValue) }
+                    .keyboardShortcut(command.shortcut)
+                    .disabled(menuState?.hasMarkdownEditor != true)
+            }
+        }
+
         CommandGroup(after: .sidebar) {
             Button(words("Return to Book", "返回图书")) { workspace.showProjectBook() }
                 .disabled(menuState?.canShowProjectBook != true)
@@ -5952,6 +5980,7 @@ private struct ReaderCommands: Commands {
                 .keyboardShortcut(ReaderShortcut.markdownMode.key)
                 .disabled(menuState?.canToggleMarkdownMode != true)
 
+            Toggle(words("Readable Line Width", "舒适行宽"), isOn: $limitsLineLength)
             Toggle(words("Show Line Numbers", "显示行号"), isOn: $showsLineNumbers)
             Toggle(words("Vim Mode", "Vim 模式"), isOn: $usesVim)
 
@@ -6024,17 +6053,17 @@ private struct ReaderCommands: Commands {
                 if let larger = ReadingZoom.levels.first(where: { $0 > zoom }) { zoom = larger }
             }
             .keyboardShortcut("+")
-            .disabled(menuState?.canUseReader != true || zoom >= ReadingZoom.maximum)
+            .disabled(!canZoom || zoom >= ReadingZoom.maximum)
 
             Button(words("Zoom Out", "缩小")) {
                 if let smaller = ReadingZoom.levels.last(where: { $0 < zoom }) { zoom = smaller }
             }
             .keyboardShortcut("-")
-            .disabled(menuState?.canUseReader != true || zoom <= ReadingZoom.minimum)
+            .disabled(!canZoom || zoom <= ReadingZoom.minimum)
 
             Button(words("Actual Size", "实际大小")) { zoom = ReadingZoom.normal }
                 .keyboardShortcut("0")
-                .disabled(menuState?.canUseReader != true || zoom == ReadingZoom.normal)
+                .disabled(!canZoom || zoom == ReadingZoom.normal)
 
             Divider()
 
@@ -6591,6 +6620,11 @@ func verifyUntitledLivePreviewWorkflow() async throws {
         in: nil, contentWorld: .page)
     await wait("Typing in Live Preview must reach the draft") { draft.contents.text == "# Title\n\nBody" }
     precondition(window.isDocumentEdited)
+    _ = try await editor.evaluateJavaScript("mdpressEditor.reveal({location: 9, length: 4})")
+    workspace.markdownActions?.format(MarkdownFormat.bold.rawValue)
+    await wait("Format the selection from the native Markdown menu") { draft.contents.text == "# Title\n\n**Body**" }
+    _ = try await editor.evaluateJavaScript("mdpressEditor.editHistory('undo')")
+    await wait("One undo restores the original selection") { draft.contents.text == "# Title\n\nBody" }
     await wait("Live Preview hides the heading marker away from the caret") { !(await rendersMarkers()) }
     workspace.toggleMarkdownMode()
     precondition(workspace.showsMarkdownSource && !draft.usesNativeEditor)

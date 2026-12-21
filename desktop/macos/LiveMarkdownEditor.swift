@@ -1,7 +1,5 @@
 import AppKit
-import ImageIO
 import SwiftUI
-import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
@@ -14,6 +12,7 @@ final class LiveMarkdownEditorActions: ObservableObject {
 
     func focus() { editor?.focus() }
     func requestSave() { editor?.requestSave() }
+    func format(_ command: String) { editor?.format(command) }
     func selection() -> MarkdownPolishSelection? { editor?.selection() }
     func find(_ action: NSTextFinder.Action) { editor?.find(action) }
     func jump(to heading: MarkdownOutline.Heading) { editor?.jump(to: heading) }
@@ -59,6 +58,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
     var onCompositionChange: (Bool) -> Void = { _ in }
     var onReady: () -> Void = {}
     var resolveImage: (String) -> URL? = { _ in nil }
+    var imageDestination: () -> MarkdownImageInsertion.Destination? = { nil }
     let onLoadError: () -> Void
 
     @AppStorage(ReaderAppearance.preference) private var appearance: ReaderAppearance = .system
@@ -66,6 +66,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
     @AppStorage(MarkdownDraft.lineNumbersPreference) private var showsLineNumbers = false
     @AppStorage(MarkdownDraft.vimModePreference) private var usesVim = false
     var typography = ReaderTypographyPreferences()
+    @AppStorage("markdownEditorZoom") private var editorZoom = ReadingZoom.normal
+    @AppStorage("markdownReadableWidth") private var limitsLineLength = true
     @Environment(\.colorScheme) private var colorScheme
 
     private static let handler = "mdpressEditor"
@@ -79,6 +81,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         configuration.setURLSchemeHandler(context.coordinator, forURLScheme: "mdpress-image")
         let view = FileDropWebView(frame: .zero, configuration: configuration)
         view.passesOtherFiles = true
+        view.imageDrop = { [weak bridge = context.coordinator] urls in
+            guard MarkdownImageInsertion.canInsert(urls) else { return nil }
+            return { point in bridge?.dropImages(urls, at: point) }
+        }
         view.navigationDelegate = context.coordinator
         view.underPageBackgroundColor = .textBackgroundColor
         context.coordinator.attach(view)
@@ -132,6 +138,8 @@ struct LiveMarkdownEditor: NSViewRepresentable {
         private var appliedTypography: ReaderTypography?
         private var appliedSearch: UUID?
         private var imageTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+        private var insertion: Task<Void, Never>?
+        private var insertedImages: [String: URL] = [:]
 
         init(_ options: LiveMarkdownEditor) {
             self.options = options
@@ -187,6 +195,11 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 return
             }
             pendingFocus = true
+        }
+
+        func format(_ command: String) {
+            guard isReady, hasKeyboardFocus, !composing else { return }
+            perform("window.mdpressEditor.format(command)", arguments: ["command": command])
         }
 
         func requestSave() {
@@ -325,6 +338,9 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 updateDocument(text, from: body)
                 if !composing, isCurrent { options.onSave() }
             case "selection": updateSelection(body)
+            case "pasteImage":
+                guard let id = body["id"] as? Int, let data = body["data"] as? String else { return }
+                insertImages(.clipboard(data), token: id)
             case "vimMode":
                 let mode = body["mode"] as? String
                 VimInputSource.shared.update(self, commands: body["focused"] as? Bool == true &&
@@ -396,6 +412,66 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             if changed { options.onChange(text) }
         }
 
+        func dropImages(_ urls: [URL], at point: CGPoint) {
+            guard isReady, !composing, let view else { return }
+            view.callAsyncJavaScript("return window.mdpressEditor.beginImageInsertion({x, y})",
+                                     arguments: ["x": point.x, "y": point.y], in: nil, in: .page) { [weak self] result in
+                guard let id = (try? result.get()) as? Int else { return }
+                self?.insertImages(.files(urls), token: id)
+            }
+        }
+
+        private func insertImages(_ source: MarkdownImageInsertion.Source, token: Int) {
+            guard isReady, !composing, let view else { return }
+            guard let destination = options.imageDestination() else {
+                imageError(words("Save the Markdown document first so its images have a folder.",
+                                 "请先保存 Markdown 文稿，图片将存放在文稿旁的 images 文件夹中。"))
+                return
+            }
+            insertion?.cancel()
+            insertion = Task { [weak self, weak view] in
+                let writer = Task.detached(priority: .userInitiated) { try destination.insert(source) }
+                let result = await withTaskCancellationHandler { await writer.result } onCancel: { writer.cancel() }
+                guard !Task.isCancelled, let self, isReady, !composing, let view,
+                      let current = options.imageDestination(), current.document == destination.document,
+                      current.project.root == destination.project.root else { return }
+                let images: [MarkdownImageInsertion.Image]
+                do {
+                    images = try result.get()
+                } catch MarkdownImageInsertion.Issue.batchTooLarge {
+                    imageError(words("Drop up to 20 images at a time, totaling at most 64 MB.",
+                                     "每次最多拖入 20 张图片，总大小不能超过 64 MB。"))
+                    return
+                } catch MarkdownImageInsertion.Issue.invalidImage {
+                    imageError(words("Choose a supported image up to 16 MB. Paste one image at a time.",
+                                     "请选择不超过 16 MB 的受支持图片，每次粘贴一张。"))
+                    return
+                } catch {
+                    imageError(words("Check that you can write to the images folder beside this document.",
+                                     "请检查文稿旁的 images 文件夹是否可写。"))
+                    return
+                }
+                // Newly copied files may not be in the project's scan yet.
+                for image in images { insertedImages[image.path] = image.file }
+                let markdown = images.map(\.markdown).joined(separator: "\n")
+                let inserted = try? await view.callAsyncJavaScript("return window.mdpressEditor.finishImageInsertion(id, markdown)",
+                                                                   arguments: ["id": token, "markdown": markdown],
+                                                                   in: nil, contentWorld: .page)
+                if !Task.isCancelled, isReady, !composing, inserted as? Bool != true {
+                    imageError(words("The text or cursor moved. Try inserting the image again.",
+                                     "文稿内容或光标位置已改变，请重新插入图片。"))
+                }
+            }
+        }
+
+        private func imageError(_ message: String) {
+            guard let window = view?.window, window.attachedSheet == nil else { return }
+            let alert = NSAlert()
+            alert.messageText = words("Couldn’t insert the image", "无法插入图片")
+            alert.informativeText = message
+            alert.beginSheetModal(for: window)
+        }
+
         func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
             guard isCurrent, webView === view, let url = task.request.url,
                   let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -403,13 +479,13 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                   components.password == nil, components.port == nil, components.fragment == nil,
                   let items = components.queryItems, items.count == 1, let item = items.first, item.name == "path",
                   let path = item.value, !path.isEmpty, path.utf8.count <= 4096, !path.utf8.contains(0),
-                  let file = options.resolveImage(path), file.isFileURL,
-                  let mime = Self.imageTypes[file.pathExtension.lowercased()] else {
+                  let file = options.resolveImage(path) ?? insertedImages[path], file.isFileURL,
+                  let mime = MarkdownImageInsertion.types[file.pathExtension.lowercased()] else {
                 task.didFailWithError(URLError(.resourceUnavailable))
                 return
             }
             let id = ObjectIdentifier(task)
-            let reader = Task.detached(priority: .utility) { Self.readImage(file, mime: mime) }
+            let reader = Task.detached(priority: .utility) { MarkdownImageInsertion.readImage(file, mime: mime) }
             imageTasks[id] = Task { [weak self] in
                 let data = await withTaskCancellationHandler { await reader.value } onCancel: { reader.cancel() }
                 guard let self, imageTasks.removeValue(forKey: id) != nil, isCurrent else { return }
@@ -427,31 +503,10 @@ struct LiveMarkdownEditor: NSViewRepresentable {
             imageTasks.removeValue(forKey: ObjectIdentifier(task))?.cancel()
         }
 
-        private static let imageTypes = [
-            "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
-            "webp": "image/webp", "avif": "image/avif", "tif": "image/tiff", "tiff": "image/tiff"
-        ]
-
-        private nonisolated static func readImage(_ file: URL, mime: String) -> Data? {
-            let byteLimit = 16 * 1024 * 1024
-            guard !Task.isCancelled, file.resolvingSymlinksInPath().path == file.standardizedFileURL.path else { return nil }
-            let fd = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-            guard fd >= 0 else { return nil }
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            defer { try? handle.close() }
-            var info = stat()
-            guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= byteLimit,
-                  let data = try? handle.read(upToCount: byteLimit + 1), data.count <= byteLimit,
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let type = CGImageSourceGetType(source), UTType(type as String)?.preferredMIMEType == mime,
-                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                  width > 0, height > 0, width <= 32_000_000 / height else { return nil }
-            return data
-        }
-
         private func cancelImageTasks() {
+            insertion?.cancel()
+            insertion = nil
+            insertedImages.removeAll()
             for task in imageTasks.values { task.cancel() }
             imageTasks.removeAll()
         }
@@ -469,6 +524,7 @@ struct LiveMarkdownEditor: NSViewRepresentable {
                 "sourceMode": options.sourceMode, "lineNumbers": options.showsLineNumbers, "vim": options.usesVim,
                 "appearance": appearance.scheme, "accent": appearance.accent,
                 "outline": options.outlineDocumentID != nil,
+                "imageInsertion": true,
                 "label": words("Markdown editor", "Markdown 编辑器"),
                 "language": words("en", "zh-Hans"),
                 "linkHint": words("Open link with Command-click or ⌘Return at the caret", "按住 Command 点击，或将光标放在链接处按 ⌘Return"),
@@ -504,7 +560,9 @@ struct LiveMarkdownEditor: NSViewRepresentable {
 
         private func configureEditor() {
             guard ready, isCurrent, !composing else { return }
-            let typography = options.typography.value
+            var typography = options.typography.value
+            typography.editorScale = ReadingZoom.levels.contains(options.editorZoom) ? options.editorZoom : ReadingZoom.normal
+            typography.limitsLineLength = options.limitsLineLength
             if typography != appliedTypography, let view {
                 appliedTypography = typography
                 typography.apply(to: view, page: .liveMarkdown, world: ReaderPositionBridge.world)
