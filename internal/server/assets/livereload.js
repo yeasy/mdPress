@@ -134,9 +134,13 @@
     }
   }
 
+  // A server that has just stopped has no page to reload. Keep the one shown:
+  // it is refreshed on reconnecting.
   function fullReload(text) {
-    rememberServeFlash(text);
-    location.reload();
+    fetch(location.href, { method: 'HEAD' }).then(function() {
+      rememberServeFlash(text);
+      location.reload();
+    }, function() {});
   }
 
   // Swap in the stylesheets the rebuilt page links to.  The site stylesheet

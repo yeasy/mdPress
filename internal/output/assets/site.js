@@ -1238,7 +1238,10 @@
         window.scrollTo({ top: savedScroll, behavior: 'instant' });
       }
     } catch (err) {
-      if (revision !== rebuild || editorDefersReload()) return;
+      // A server that has just stopped has no page to reload. Keep this one:
+      // it is refreshed on reconnecting.
+      var reachable = await fetch(location.href, { method: 'HEAD' }).then(function() { return true; }, function() { return false; });
+      if (!reachable || revision !== rebuild || editorDefersReload()) return;
       if (pendingNavigation || location.pathname !== targetURL.pathname) return window.__mdpressLiveReload();
       document.dispatchEvent(new Event('editor-preview-reset'));
       location.reload();

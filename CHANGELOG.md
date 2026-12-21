@@ -51,6 +51,7 @@ This release also contains 0.28.1, which was prepared but never published.
 
 ### Fixed
 
+- Stopping `mdpress serve` right after a save no longer replaces the open page with the browser's error page. The page stays and refreshes when the server is back.
 - `mdpress init` sets the book's language from its chapters when the folder has no README. A Chinese book used to be set up as English, with English labels on the cover, contents and search. Japanese and Korean books are no longer taken for Chinese.
 - Chinese input in the Mac editor keeps candidate keys out of Markdown commands. Undo after replacing several paragraphs with a Chinese phrase restores the original selection.
 - Long Markdown documents reopen closer to the previous scroll position. Moving the caret and typing within a paragraph reuse the formatting of unchanged blocks.

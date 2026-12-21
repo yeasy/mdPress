@@ -2,7 +2,6 @@ package output
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -322,11 +321,41 @@ func TestSiteNavigationLatestClickAndHistory(t *testing.T) {
 	}
 }
 
+// Stopping the preview server right after a save used to replace the page with
+// the browser's own error page.
+func TestSiteLiveReloadKeepsThePageWhenTheServerStops(t *testing.T) {
+	ctx := newBrowser(t)
+	dir := t.TempDir()
+	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
+	gen.AddChapter(SiteChapter{Title: "intro", Filename: "intro.html", Content: "<h1>intro</h1>"})
+	if err := gen.Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/intro.html"), chromedp.WaitReady(chromedp.CSS("#reader-bookmark"))); err != nil {
+		t.Fatal(err)
+	}
+	srv.CloseClientConnections()
+	srv.Close()
+	var title string
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__mdpressLiveReload()`, chromedp.EvalAwaitPromise),
+		chromedp.Sleep(500*time.Millisecond),
+		evalInto(`document.querySelector('.content h1')?.textContent || ''`, &title),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if title != "intro" {
+		t.Errorf("the page was lost when the server stopped, heading %q", title)
+	}
+}
+
 func TestSiteProgressShowsOnlyForSlowPages(t *testing.T) {
 	ctx := newBrowser(t)
 	dir := t.TempDir()
 	gen := NewSiteGenerator(SiteMeta{Title: "Manual", Language: "en"})
-	for _, name := range []string{"intro", "a", "b", "c", "d", "e", "slow"} {
+	for _, name := range []string{"intro", "ready", "slow"} {
 		gen.AddChapter(SiteChapter{Title: name, Filename: name + ".html", Content: "<h1>" + name + "</h1>"})
 	}
 	if err := gen.Generate(dir); err != nil {
@@ -356,23 +385,19 @@ func TestSiteProgressShowsOnlyForSlowPages(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	// A busy machine can take longer than the bar's delay over one page, but
-	// not over each of several.
-	for _, name := range []string{"a", "b", "c", "d", "e"} {
-		if err := chromedp.Do(ctx,
-			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
-				window.progressShown = false;
-				document.querySelector('.nav-chapter[data-file="%s.html"]').click();
-			})()`, name)),
-			chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.querySelector('.content h1').textContent === '%s'`, name)),
-			chromedp.Sleep(300*time.Millisecond),
-			evalInto(`!window.progressShown`, &fast),
-		); err != nil {
-			t.Fatal(err)
-		}
-		if fast {
-			break
-		}
+	// A page that is already loaded opens without waiting, however busy the
+	// machine is.
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(async () => {
+			const link = document.querySelector('.nav-chapter[data-file="ready.html"]');
+			await window.__mdpressPreviewPage(new URL(link.href));
+			link.click();
+		})()`, chromedp.EvalAwaitPromise),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.content h1').textContent === 'ready'`),
+		chromedp.Sleep(300*time.Millisecond),
+		evalInto(`!window.progressShown`, &fast),
+	); err != nil {
+		t.Fatal(err)
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`(() => {
@@ -387,7 +412,7 @@ func TestSiteProgressShowsOnlyForSlowPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !fast {
-		t.Error("every page flashed the progress bar, however soon it loaded")
+		t.Error("a page that was ready flashed the progress bar")
 	}
 	if !slow {
 		t.Error("a page that kept the reader waiting showed no progress bar")
