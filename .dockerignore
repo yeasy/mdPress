@@ -1,5 +1,6 @@
 # Build artifacts
 bin/
+desktop/app/
 dist/
 coverage.txt
 coverage.html

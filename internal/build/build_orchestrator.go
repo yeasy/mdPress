@@ -58,11 +58,16 @@ type TrustFlags struct {
 	// NoPlugins is --no-plugins, which the desktop reader's preview implies:
 	// run none of the book's code, even a local book's.
 	NoPlugins bool
+	// DesktopSafe treats a selected local document as untrusted input.
+	DesktopSafe bool
 }
 
 // newTrustPolicy computes the policy for a local or remote source from the
 // command's flags.
 func newTrustPolicy(remote bool, flags TrustFlags) TrustPolicy {
+	if flags.DesktopSafe {
+		return TrustPolicy{codeOff: true}
+	}
 	off := flags.NoPlugins
 	return TrustPolicy{
 		Local:   !remote,

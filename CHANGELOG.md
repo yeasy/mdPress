@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- [mdPress Desktop preview](docs/manual/en/guide/cross-platform-desktop.md) for Windows, macOS and Linux. Edit local Markdown, search a research folder, import PDFs, EPUBs and web pages, and export HTML, websites, EPUBs and PDFs in one window. The native Mac app remains available.
+
 - Search a folder of PDFs, notes, DOCX, EPUB, HTML, and RTF on Windows, macOS, or Linux with `mdpress kb index --open`. The local index also powers terminal search and optional quoted answers from a local Ollama model.
 - Turn a PDF into editable Markdown chapters with `mdpress import report.pdf -o draft`. Import and folder search share the same PDF reader and support optional local OCR with Tesseract.
 

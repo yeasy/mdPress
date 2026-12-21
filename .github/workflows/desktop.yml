@@ -1,0 +1,104 @@
+name: Desktop installers
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows-x64
+            os: windows-latest
+            installer: exe
+            executable: win-unpacked/mdPress Desktop.exe
+          - platform: Linux-x64
+            os: ubuntu-24.04
+            installer: AppImage
+            executable: linux-unpacked/mdpress-desktop
+          - platform: macOS-arm64
+            os: macos-26
+            installer: dmg
+            executable: mac-arm64/mdPress Desktop.app/Contents/MacOS/mdPress Desktop
+          - platform: macOS-x64
+            os: macos-26-intel
+            installer: dmg
+            executable: mac/mdPress Desktop.app/Contents/MacOS/mdPress Desktop
+    defaults:
+      run:
+        working-directory: desktop/app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install locked build tools
+        run: npm ci --ignore-scripts --no-fund
+      - name: Build the native engine and installer
+        run: npm run dist
+      - name: Run desktop tests
+        run: npm test
+      - name: Smoke-test the packaged application
+        env:
+          MDPRESS_TEST_EXECUTABLE: ${{ github.workspace }}/bin/desktop/${{ matrix.executable }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            HOME="$(mktemp -d "$RUNNER_TEMP/mdpress-desktop.XXXXXX")"
+            export HOME
+            xvfb-run -a npm run smoke
+          else
+            npm run smoke
+          fi
+      # A single raw artifact downloads directly as an installer, without
+      # an extra ZIP layer. GitHub still requires sign-in and read access.
+      - name: Upload native installer
+        id: installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: bin/desktop/*.${{ matrix.installer }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload Debian package
+        if: runner.os == 'Linux'
+        id: deb
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: bin/desktop/*.deb
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Show downloads and SHA-256 checksums
+        shell: bash
+        env:
+          INSTALLER_URL: ${{ steps.installer.outputs.artifact-url }}
+          DEB_URL: ${{ steps.deb.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          for file in ../../bin/desktop/*.sha256; do
+            read -r digest name < "$file"
+            url="$INSTALLER_URL"
+            if [[ "$name" == *.deb ]]; then url="$DEB_URL"; fi
+            printf '[%s](%s) · SHA-256 <code>%s</code>\n\n' "$name" "$url" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done

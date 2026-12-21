@@ -51,6 +51,7 @@ var allowPlugins bool
 // <iframe> or <object> would otherwise run in the PDF renderer's Chrome and
 // in the preview server's pages. Only commandTrustFlags reads it.
 var allowRemoteHTML bool
+var desktopSafeBuild bool
 
 // commandTrustFlags collects the flags the trust policy is computed from.
 func commandTrustFlags() build.TrustFlags {
@@ -58,6 +59,7 @@ func commandTrustFlags() build.TrustFlags {
 		AllowPlugins: allowPlugins,
 		AllowRawHTML: allowRemoteHTML,
 		NoPlugins:    noBuildPlugins,
+		DesktopSafe:  desktopSafeBuild,
 	}
 }
 
@@ -149,6 +151,8 @@ func init() {
 	buildCmd.Flags().BoolVar(&allowRemoteHTML, "allow-html", false, "Render raw HTML from a remote project's Markdown (it can run scripts in the PDF renderer)")
 	buildCmd.Flags().BoolVar(&noBuildPlugins, "no-plugins", false, "Build without executing plugins declared by the book")
 	buildCmd.MarkFlagsMutuallyExclusive("allow-plugins", "no-plugins")
+	buildCmd.Flags().BoolVar(&desktopSafeBuild, "desktop-safe", false, "Apply untrusted-project restrictions to desktop exports")
+	_ = buildCmd.Flags().MarkHidden("desktop-safe")
 	buildCmd.Flags().BoolVar(&buildReadingPreview, "reading-preview", false, "Build a local reading preview")
 	_ = buildCmd.Flags().MarkHidden("reading-preview")
 	buildCmd.MarkFlagsMutuallyExclusive("allow-plugins", "reading-preview")

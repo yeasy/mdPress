@@ -464,3 +464,33 @@ func TestImportTransportOnlyTrustsNamedHosts(t *testing.T) {
 }
 
 func serverURL(r *http.Request) string { return "http://" + r.Host }
+
+func TestDesktopImportLocalImages(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "pages")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"outside.png", "pages/pic.png", "pages/.private.png"} {
+		if err := os.WriteFile(filepath.Join(parent, file), importTestPNG, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := filepath.Join(dir, "article.html")
+	body := `<title>Saved</title><article><p>Article</p><img src="pic.png" alt="safe">
+<img src="../outside.png" alt="outside"><img src=".private.png" alt="hidden">`
+	if err := os.Symlink(parent, filepath.Join(dir, "alias")); err == nil {
+		body += `<img src="alias/outside.png" alt="linked">`
+	}
+	writeTestFile(t, page, body+"</article>")
+	result, err := runImport(t.Context(), []string{page}, importOptions{
+		output: filepath.Join(parent, "result"), images: true, desktopSafe: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readImported(t, filepath.Join(result.Output, "01-saved.md"))
+	if result.Images != 1 || !strings.Contains(got, "![safe](images/") || strings.Count(got, "![") != 1 || len(result.Warnings) < 2 {
+		t.Fatalf("images = %+v, chapter = %q", result, got)
+	}
+}

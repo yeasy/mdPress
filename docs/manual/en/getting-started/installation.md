@@ -1,8 +1,30 @@
 # Installation
 
+## mdPress Desktop preview
+
+Windows, macOS and Linux share the same editor. Each installer includes the Go engine and Chromium. You can write, search a folder, import text PDFs and export a book without opening a terminal.
+
+1. Sign in to GitHub, visit [Desktop installers](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess) and open the latest successful build. Downloads expire after 30 days.
+2. Under **Artifacts**, choose your installer. The build summary for your platform includes its SHA-256 checksum.
+3. Launch **mdPress Desktop**, choose **Open a sample**, change a sentence and save. [Write your first note](../guide/cross-platform-desktop.md)
+
+| System | File ending | Installation |
+| --- | --- | --- |
+| Windows x64 | `.exe` | Double-click to install for your user account |
+| Apple silicon Mac | `mac-arm64.dmg` | Open the disk image and drag the app into Applications |
+| Intel Mac | `mac-x64.dmg` | Open the disk image and drag the app into Applications |
+| Debian or Ubuntu x64 | `.deb` | Open with the system package installer |
+| Other Linux x64 | `.AppImage` | Allow execution in file properties, then double-click |
+
+The Windows installer is unsigned. The Mac preview has an ad hoc signature and is not notarized. Your system may warn or block launch. Check the source and checksum and follow your device's security policy. If AppImage reports missing FUSE support on Debian or Ubuntu, use the DEB package above.
+
+The Homebrew desktop cask and macOS ZIP below install the separate [native Mac app](../guide/desktop.md). Both apps can coexist.
+
+## Command-line tool
+
 **You can use the prebuilt command-line tool without installing Go.** Download the version for your computer, then open a terminal in the extracted folder to run it.
 
-## Download and build your first book
+### Download and build your first book
 
 Open the [latest release](https://github.com/yeasy/mdpress/releases/latest). Under **Assets**, pick the file that ends with the name for your computer.
 

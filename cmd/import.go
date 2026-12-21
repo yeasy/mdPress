@@ -47,11 +47,12 @@ const (
 )
 
 var importFlags struct {
-	output   string
-	title    string
-	author   string
-	noImages bool
-	json     bool
+	output      string
+	title       string
+	author      string
+	noImages    bool
+	desktopSafe bool
+	json        bool
 }
 
 var importCmd = &cobra.Command{
@@ -92,7 +93,7 @@ Examples:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := runImport(cmd.Context(), args, importOptions{
 			output: importFlags.output, title: importFlags.title, author: importFlags.author,
-			images: !importFlags.noImages,
+			images: !importFlags.noImages, desktopSafe: importFlags.desktopSafe,
 		})
 		if err != nil {
 			return err
@@ -120,16 +121,19 @@ func init() {
 	importCmd.Flags().StringVar(&importFlags.title, "title", "", "book title (default for one source: page title, EPUB title, or PDF filename)")
 	importCmd.Flags().StringVar(&importFlags.author, "author", "", "book author (default: the page or EPUB author)")
 	importCmd.Flags().BoolVar(&importFlags.noImages, "no-images", false, "link to images on the web instead of saving them")
+	importCmd.Flags().BoolVar(&importFlags.desktopSafe, "desktop-safe", false, "Restrict desktop HTML images to the selected folder")
+	_ = importCmd.Flags().MarkHidden("desktop-safe")
 	importCmd.Flags().BoolVar(&importFlags.json, "json", false, "print the result as JSON")
 }
 
 type importOptions struct {
-	output string
-	title  string
-	author string
-	images bool
-	client *http.Client
-	now    time.Time
+	output      string
+	title       string
+	author      string
+	images      bool
+	desktopSafe bool
+	client      *http.Client
+	now         time.Time
 }
 
 type importResult struct {
@@ -804,7 +808,7 @@ func (a *importAssets) pageImage(page *importedPage, source string) string {
 	switch target.Scheme {
 	case "http", "https":
 		address := target.String()
-		if !a.options.images {
+		if !a.options.images || (a.options.desktopSafe && page.local != "") {
 			return address
 		}
 		return a.add(address, address, func() ([]byte, string, error) {
@@ -816,6 +820,18 @@ func (a *importAssets) pageImage(page *importedPage, source string) string {
 			return ""
 		}
 		file := pathFromFileURL(target.Path)
+		if a.options.desktopSafe {
+			root := filepath.Dir(page.local)
+			rel, err := filepath.Rel(root, file)
+			if err != nil || target.Host != "" || !filepath.IsLocal(rel) || strings.HasPrefix(rel, ".") ||
+				strings.Contains(filepath.ToSlash(rel), "/.") {
+				a.warn("Skipped an image outside the selected document folder")
+				return ""
+			}
+			return a.add("file:"+file, "", func() ([]byte, string, error) {
+				return desktopImportImage(root, rel)
+			})
+		}
 		return a.add("file:"+file, "", func() ([]byte, string, error) {
 			info, err := os.Stat(file)
 			if err != nil {
@@ -1142,4 +1158,37 @@ func linkPath(file string) string {
 		return "<" + file + ">"
 	}
 	return file
+}
+
+// desktopImportImage keeps local HTML from attaching files outside the
+// selected document's folder through symlinks, including directory symlinks.
+func desktopImportImage(dir, rel string) ([]byte, string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	parent, err := attachmentDirectory(root, filepath.Dir(rel), false)
+	if err != nil {
+		return nil, "", err
+	}
+	defer parent.Close()
+	name := filepath.Base(rel)
+	info, err := parent.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImportImage {
+		return nil, "", errors.New("not a regular image file under 20 MB")
+	}
+	file, err := parent.Open(name)
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !os.SameFile(info, opened) {
+		return nil, "", errors.New("image changed during import")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxImportImage+1))
+	if err != nil || len(data) > maxImportImage {
+		return nil, "", errors.New("could not read image under 20 MB")
+	}
+	return data, http.DetectContentType(data), nil
 }

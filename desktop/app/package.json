@@ -1,0 +1,106 @@
+{
+  "name": "mdpress-desktop",
+  "private": true,
+  "description": "Edit Markdown, search your library and publish books locally.",
+  "author": "Baohua Yang <yangbaohua@gmail.com>",
+  "homepage": "https://github.com/yeasy/mdpress",
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "prepare:app": "node scripts/prepare.cjs",
+    "start": "npm run prepare:app && electron .",
+    "pretest": "npm run prepare:app",
+    "test": "node --test \"tests/*.test.cjs\"",
+    "smoke": "node tests/smoke.cjs",
+    "dist": "node scripts/dist.cjs"
+  },
+  "devDependencies": {
+    "@electron/asar": "4.3.4",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright": "1.66.0"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "overrides": {
+    "@electron/asar": "$@electron/asar",
+    "minimatch@>=7.0.0 <11.0.8": "11.0.20",
+    "app-builder-lib": {
+      "semver": "7.8.6"
+    },
+    "tar": "8.1.12",
+    "temp": {
+      "rimraf": "6.1.6"
+    }
+  },
+  "build": {
+    "appId": "io.github.yeasy.mdpress.desktop",
+    "productName": "mdPress Desktop",
+    "artifactName": "mdPress-Desktop-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "../../bin/desktop"
+    },
+    "icon": "build/icon.png",
+    "electronDist": "node_modules/electron/dist",
+    "npmRebuild": false,
+    "asar": true,
+    "files": [
+      "*.cjs",
+      "*.js",
+      "*.html",
+      "*.css",
+      "!*.{test,tmp,bak}.*",
+      "!{scripts,tests}/**",
+      "vendor/editor.bundle.js",
+      "vendor/editor.css",
+      "vendor/mermaid.min.js"
+    ],
+    "extraResources": [
+      {
+        "from": "engine",
+        "to": "engine",
+        "filter": [
+          "mdpress",
+          "mdpress.exe"
+        ]
+      },
+      {
+        "from": "licenses",
+        "to": "licenses",
+        "filter": [
+          "LICENSE*",
+          "OFL-*.txt",
+          "Mermaid.txt",
+          "Electron.txt",
+          "THIRD-PARTY-NOTICES.txt"
+        ]
+      }
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "binaries": [
+        "Contents/Resources/engine/mdpress"
+      ]
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "executableName": "mdpress-desktop"
+    }
+  }
+}

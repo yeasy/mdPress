@@ -11,6 +11,7 @@
 
 ## 用户指南
 
+* [在 Windows、Mac 和 Linux 上使用 mdPress Desktop](guide/cross-platform-desktop.md)
 * [在 Mac 上编辑和导出书稿](guide/desktop.md)
 * [文件夹知识库](guide/knowledge-base.md)
 * [编写内容](guide/writing-content.md)

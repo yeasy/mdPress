@@ -1,0 +1,27 @@
+#editor {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  background: var(--paper);
+  color: var(--ink);
+  -webkit-app-region: no-drag;
+  user-select: text;
+}
+
+#editor .cm-editor { height: 100%; min-width: 0; }
+#editor .cm-scroller { min-height: 0; overflow: auto; }
+#editor .cm-content {
+  flex-basis: min(100%, 55rem);
+  padding: 2rem clamp(1.8rem, 5vw, 4rem) 6rem;
+  overflow-wrap: anywhere;
+}
+#editor .md-source .cm-content { flex-basis: 100%; padding-inline: 1rem; }
+#editor .cm-content img { max-width: 100%; height: auto; }
+#editor .cm-search { user-select: text; }
+#editor .cm-search input { width: auto; max-width: 100%; }
+#editor .cm-search input[type="checkbox"] { padding: 0; }
+#editor.is-readonly .cm-cursor { display: none; }
+#editor.is-readonly [data-link-target] { cursor: pointer; }
+#editor.is-readonly .cm-content { cursor: text; user-select: text; }

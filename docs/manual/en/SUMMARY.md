@@ -11,6 +11,7 @@
 
 ## User Guide
 
+* [Use mdPress Desktop on Windows, Mac and Linux](guide/cross-platform-desktop.md)
 * [Edit and Publish on macOS](guide/desktop.md)
 * [Folder Knowledge Base](guide/knowledge-base.md)
 * [Writing Content](guide/writing-content.md)
