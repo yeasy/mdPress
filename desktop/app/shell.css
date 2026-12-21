@@ -73,8 +73,15 @@ h2 { font-size: 17px; margin: 0 0 18px; }
 }
 .startGrid button:not(#clear) { width: 100%; justify-content: flex-start; padding: 10px; gap: 13px; }
 .startGrid button span { min-width: 0; }
+.startGrid > section { min-width: 0; }
 .startGrid .icon { color: var(--accent); width: 20px; height: 20px; }
 #clear { font-size: 12px; font-weight: 400; }
+#drafts { margin: 0 0 30px; border: 1px solid var(--line); border-radius: 10px; background: var(--tint); max-height: 190px; overflow: auto; }
+#drafts > div { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+#drafts > div + div { border-top: 1px solid var(--line); }
+#drafts span { flex: 1; min-width: 0; }
+#drafts b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#drafts .icon { color: var(--accent); }
 #dropHint {
   color: var(--muted); min-height: 222px; display: flex; gap: 14px; align-items: center;
   justify-content: center; flex-direction: column; border-radius: 12px; border: 1px dashed var(--line);
@@ -137,6 +144,7 @@ dialog .row { margin-top: 16px; }
 #message span { user-select: text; white-space: pre-wrap; max-height: 34vh; overflow: auto; overflow-wrap: anywhere; }
 #message button { flex: none; color: var(--accent); }
 #progress::before { content: ''; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { #progress::before { animation-duration: 4s; } }
 @keyframes spin { to { transform: rotate(1turn); } }
 #drop { position: fixed; inset: 12px; display: grid; place-items: center; background: var(--tint); color: var(--accent); border: 2px dashed; border-radius: 14px; z-index: 9; pointer-events: none; font-size: 24px; }
 @media (max-height: 625px) {

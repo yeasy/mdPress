@@ -12,6 +12,10 @@ To see the result first, choose **Open a sample** on the start page. Edit a sent
 
 To make a copy, press Ctrl+Shift+S and give it a new name. **Save as…** keeps existing files intact. If another app changed the current file, save your edits under a new name before reopening the original to compare them.
 
+To add a picture, save the note first, then paste a screenshot or drag image files into the text. Pictures from elsewhere are copied to an `images` folder beside the note. Pictures already in the open folder are linked where they are.
+
+If the app or the computer stops before you save, your text is kept on this computer. Open mdPress Desktop again and choose **Restore** on the start page. Text typed in the last second may be missing.
+
 ## Read documents and turn them into a manuscript
 
 Choose **Open file** to read one document or **Open folder** to switch between documents. You can edit Markdown and plain text directly. Opening a PDF, EPUB, HTML, DOCX or RTF file shows a read-only view of its extracted text and leaves the original untouched. Choose **Save as Markdown** to edit a copy.

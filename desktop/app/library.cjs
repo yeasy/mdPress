@@ -20,9 +20,21 @@ const images = new Map([
 ]);
 const skipped = new Set(['node_modules', 'vendor', '_book', '_output', '__pycache__', '__macosx', 'venv', 'dist', 'build', 'target']);
 const editable = new Set(['markdown', 'text']);
+const maxImage = 16 * 1024 * 1024;
 const maxText = 32 * 1024 * 1024;
 const kind = file => types.get(path.extname(file).toLowerCase());
 const version = data => createHash('sha256').update(data).digest('hex');
+// Trust the bytes, not the name, when choosing an image's extension.
+function imageType(data) {
+  const ascii = (from, to) => data.toString('latin1', from, to);
+  if (data.length > maxImage) return '';
+  if (ascii(0, 8) === '\x89PNG\r\n\x1a\n') return '.png';
+  if (ascii(0, 3) === '\xff\xd8\xff') return '.jpg';
+  if (/^GIF8[79]a$/.test(ascii(0, 6))) return '.gif';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return '.webp';
+  if (ascii(4, 8) === 'ftyp' && /^avi[fs]$/.test(ascii(8, 12))) return '.avif';
+  return '';
+}
 const same = (one, other) => one.dev === other.dev && one.ino === other.ino;
 const conflict = () => Object.assign(new Error('This file changed on disk. Reopen it before saving.'), { code: 'CONFLICT' });
 
@@ -254,6 +266,54 @@ class Library {
     const data = await bytes(file, await checked(file, false), 20 * 1024 * 1024);
     this.#check(project);
     return { data, mime };
+  }
+
+  // Return Markdown for dropped files or one pasted image. An image already in
+  // the open folder is linked where it is. Others are copied to images/ beside
+  // the document, under a name made from their content, so inserting the same
+  // picture twice stores it once and nothing is ever replaced.
+  async addImages(relative, sources) {
+    const project = await this.#current();
+    const doc = await this.#resolve(project, relative);
+    if (kind(doc) !== 'markdown') throw new Error('Save the Markdown document first, so its images have a folder.');
+    await checked(doc, false);
+    const invalid = () => new Error('Insert PNG, JPEG, GIF, WebP or AVIF images of at most 16 MB.');
+    if (!sources.length || sources.length > 20) throw invalid();
+    // Check every image before writing the first one.
+    const items = [];
+    for (const source of sources) {
+      const file = typeof source === 'string' ? absolute(source) : '';
+      const data = file ? await bytes(file, await checked(file, false), maxImage).catch(error => {
+        throw error.code ? error : invalid();
+      }) : source;
+      const extension = imageType(data);
+      if (!extension) throw invalid();
+      items.push({ file, data, extension });
+    }
+    const folder = path.dirname(doc);
+    const markdown = [];
+    for (const { file, data, extension } of items) {
+      let target = file && await fs.realpath(file);
+      const inside = target && path.relative(project.root, target);
+      const linkable = inside && images.has(path.extname(target).toLowerCase()) &&
+        !path.isAbsolute(inside) && inside.split(path.sep).every(validName);
+      if (!linkable) {
+        const directory = path.join(folder, 'images');
+        await fs.mkdir(directory).catch(error => { if (error.code !== 'EEXIST') throw error; });
+        await checked(directory, true);
+        this.#check(project);
+        target = path.join(directory, 'image-' + version(data).slice(0, 20) + extension);
+        try { await fs.writeFile(target, data, { flag: 'wx' }); }
+        catch (error) {
+          if (error.code !== 'EEXIST' || version(await bytes(target, await checked(target, false), maxImage)) !== version(data)) throw error;
+        }
+      }
+      const link = path.relative(await fs.realpath(folder), await fs.realpath(target)).split(path.sep)
+        .map(part => encodeURIComponent(part).replace(/[()'*!]/g, c => '%' + c.charCodeAt(0).toString(16))).join('/');
+      const alt = file ? path.parse(file).name.replace(/[^\p{L}\p{N} _-]/gu, '') : '';
+      markdown.push('![' + alt + '](' + link + ')');
+    }
+    return markdown.join('\n\n');
   }
 
   #run(args, input, json = true) {

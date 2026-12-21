@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- mdPress Desktop keeps unsaved text when the app or the computer stops unexpectedly, and offers to restore it on the start page. If the file changed or disappeared in the meantime, the restored text can still be saved under a new name.
+- Paste screenshots or drag image files into a saved Markdown note in mdPress Desktop. Images are copied to an `images` folder beside the note, or linked in place if they are already in the open folder.
 - In the native Mac Markdown editor, drag images from Finder or paste screenshots. Use the Markdown menu for formatting, press ⌘K to edit a link, and zoom independently of the reader. Live Preview offers a narrower writing column on wide screens.
 
 - [mdPress Desktop preview](docs/manual/en/guide/cross-platform-desktop.md) for Windows, macOS and Linux. Edit local Markdown, search a research folder, import PDFs, EPUBs and web pages, and export HTML, websites, EPUBs and PDFs in one window. The native Mac app remains available.
@@ -26,6 +28,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Changed
 
+- `mdpress kb search`, `ask`, `concept`, `path`, `sources` and `status` use the current folder when none is given, as `kb index` does.
+- A command called with missing or extra arguments shows its own usage line and help command. Messages for a missing folder, an empty folder, a port out of range and an unreachable web address say what is wrong without repeating system errors.
+- mdPress Desktop remembers its window size and position, counts words (and Chinese characters) instead of raw characters, explains file errors in the language of the window, and removes a recent entry whose file is gone. The find bar in the Markdown editor is easier to read in both desktop apps.
+- When a search on a published site finds nothing, the panel suggests what to try next.
 - The native Mac preview shows a Save button and word counts on new drafts. An editable copy of the sample opens at the chapter you clicked. Quick Open selects the best match for a new query, and knowledge search keeps results visible during indexing.
 - When importing a local HTML file, the Mac app only copies images from its folder and subfolders. Remote images stay linked.
 
@@ -43,6 +49,7 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Fixed
 
+- `mdpress init` sets the book's language from its chapters when the folder has no README. A Chinese book used to be set up as English, with English labels on the cover, contents and search. Japanese and Korean books are no longer taken for Chinese.
 - Chinese input in the Mac editor keeps candidate keys out of Markdown commands. Undo after replacing several paragraphs with a Chinese phrase restores the original selection.
 - Long Markdown documents reopen closer to the previous scroll position. Moving the caret and typing within a paragraph reuse the formatting of unchanged blocks.
 

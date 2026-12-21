@@ -12,14 +12,16 @@
   const tr = (en, zh) => lang === 'zh' ? zh : en;
   const readLabel = value => tr(...value.split('|'));
   let lang, dark, project, doc, report, lastQuery, busy = false, noticeTimer, interrupted;
+  let drafts = [], draftTimer, draftStored = false, countTimer;
   let mode = 'live';
   const isFolder = () => project && !project.single;
-  const dirty = () => doc && !doc.readonly && (doc.unsaved || editor.text() !== doc.saved);
+  const dirty = () => doc && !doc.readonly && (doc.unsaved || doc.recovered || editor.text() !== doc.saved);
   const label = () => doc?.path.split('/').pop() || tr('Untitled', '未命名');
 
   function appearance() {
     document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
     if (doc) editor.theme(dark);
+    api.appearance(dark);
     all('[data-action=theme]').forEach(el => el.replaceChildren(icon(dark ? 'sun' : 'moon')));
   }
 
@@ -79,6 +81,55 @@
     }
   }
 
+  // Work that was open when the app last stopped without saving.
+  function showDrafts() {
+    $('#drafts').hidden = !drafts.length;
+    $('#drafts').replaceChildren(...drafts.map(draft => {
+      const row = text('div', '');
+      const about = text('span', '');
+      about.append(text('b', draft.name || tr('Untitled', '未命名')), text('small', tr('Unsaved draft · ', '未保存的草稿 · ') +
+        new Date(draft.time).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' })));
+      const restore = text('button', tr('Restore', '恢复'));
+      restore.className = 'primary';
+      restore.onclick = () => run(() => recoverDraft(draft.id));
+      const discard = text('button', tr('Delete', '删除'));
+      discard.onclick = () => run(async () => { drafts = await api.forgetDraft(draft.id); showDrafts(); });
+      row.append(icon('pen'), about, restore, discard);
+      return row;
+    }));
+  }
+
+  async function recoverDraft(id) {
+    const draft = await api.recover(id);
+    drafts = drafts.filter(item => item.id !== id);
+    showDrafts();
+    if (draft.project) await showProject({ ...draft.project, selected: '' });
+    else { resetIndex(); panel('files'); }
+    load(draft.text, draft.path, draft.version);
+    // Only now does the stored copy belong to the open document. Opening the
+    // project cleared the editor, which would have removed the copy.
+    doc.recovered = draftStored = true;
+    update();
+    if (draft.missing) notify(tr('The original file is no longer there. Your text was restored as a new note.',
+      '找不到原文件，内容已恢复为一篇新笔记。'));
+  }
+
+  // Copy unsaved text to the recovery file shortly after typing pauses, and
+  // remove the copy as soon as the text is saved or discarded.
+  function keepDraft() {
+    clearTimeout(draftTimer);
+    if (!dirty()) {
+      if (draftStored) api.draft(null).catch(() => {});
+      draftStored = false;
+    } else if (editor.text() !== doc.saved) {
+      draftTimer = setTimeout(() => {
+        if (!dirty()) return;
+        draftStored = true;
+        api.draft({ path: doc.path, text: editor.text(), version: doc.version }).catch(() => {});
+      }, 700);
+    }
+  }
+
   function showRecent(items) {
     $('#clear').hidden = !items.length;
     $('#dropHint').hidden = Boolean(items.length);
@@ -87,8 +138,11 @@
       const span = text('span', '');
       span.append(text('b', item.name), text('small', item.parent));
       row.title = item.parent;
-      row.append(icon('file'), span);
-      row.onclick = () => run(() => replace(() => api.recent(index)));
+      row.append(icon(item.folder ? 'folder' : 'file'), span);
+      row.onclick = () => run(async () => {
+        try { await replace(() => api.recent(index)); }
+        catch (error) { showRecent(await api.recents()); throw error; }
+      });
       return row;
     }));
   }
@@ -145,7 +199,18 @@
     $('#status').textContent = !doc ? '' : doc.readonly ? tr('Read only · Save as Markdown to edit', '只读 · 另存为 Markdown 即可编辑') :
       changed || !doc.path ? tr('Not saved', '尚未保存') : tr('Saved', '已保存');
     $('#status').classList.toggle('dirty', Boolean(changed));
-    $('#count').textContent = doc ? editor.text().length.toLocaleString() + tr(' characters', ' 字符') : '';
+    // Counting a long manuscript on every key would slow typing down.
+    clearTimeout(countTimer);
+    if (doc && editor.text().length > 50000) countTimer = setTimeout(count, 300);
+    else count();
+    keepDraft();
+  }
+
+  function count() {
+    if (!doc) { $('#count').textContent = ''; return; }
+    const value = editor.text(), words = countWords(value);
+    $('#count').textContent = words.toLocaleString() + tr(words === 1 ? ' word' : ' words', ' 字');
+    $('#count').title = value.length.toLocaleString() + tr(' characters with Markdown marks', ' 个字符（含 Markdown 标记）');
   }
 
   function load(content, path = '', version = null, readonly = false) {
@@ -197,6 +262,7 @@
     doc = null;
     editor.load({ text: '', path: '', readonly: true, mode, language: lang, dark });
     $('#outline').replaceChildren();
+    keepDraft();
   }
 
   async function showProject(next, shouldIndex = false) {
@@ -232,6 +298,7 @@
       const { version } = await api.save(doc.path, value, doc.version);
       doc.version = version;
       doc.saved = value;
+      doc.recovered = false;
       update();
     }
     return true;
@@ -308,6 +375,7 @@
       lang = tr('zh', 'en');
       localStorage.setItem('lang', lang);
       localize();
+      showDrafts();
       return api.language(lang);
     }
     if (name === 'theme') {
@@ -357,6 +425,7 @@
         case 'home':
           if (!await canLeave()) break;
           showRecent(await api.home());
+          showDrafts();
           project = null;
           clearDocument();
           $('#desk').hidden = true;
@@ -364,7 +433,7 @@
           document.title = 'mdPress';
           break;
         case 'forget': showRecent(await api.forget()); break;
-        case 'close': if (await canLeave()) await api.close(); break;
+        case 'close': if (await canLeave()) { clearTimeout(draftTimer); await api.close(); } break;
         case 'file': case 'folder': await replace(() => api.choose(name)); break;
         case 'pending': await replace(() => api.pending()); break;
         case 'drop': await replace(() => api.drop(arg)); break;
@@ -402,7 +471,25 @@
     }, messages[name], ['index', 'query', 'ask', 'library', 'import', 'importURL', 'publish', 'file'].includes(name));
   }
 
+  async function insertImage(token, select) {
+    if (token == null) return;
+    try {
+      if (!/\.(md|markdown)$/i.test(doc?.path || '')) {
+        throw new Error(tr('Save the Markdown document first, so its images have a folder.',
+          '请先保存 Markdown 文稿，图片会存放在文稿旁的 images 文件夹中。'));
+      }
+      const markdown = await select();
+      if (!editor.finishImage(token, markdown)) {
+        throw new Error(tr('The document changed while the image was being added. Insert it again.', '添加图片时文稿有改动，请重新插入。'));
+      }
+    } catch (error) {
+      editor.finishImage(token, '');
+      throw error;
+    }
+  }
+
   editor.onChange = update;
+  editor.onImage = (token, data) => run(() => insertImage(token, () => api.pasteImage(data)));
   editor.onSave = () => command('save');
   editor.onOutline = headings => {
     $('#outline').replaceChildren(...headings.map(item => {
@@ -448,7 +535,12 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     $('#drop').hidden = true;
-    command('drop', event.dataTransfer.files[0]);
+    const files = [...event.dataTransfer.files];
+    if (doc && !doc.readonly && !busy && !$('dialog[open]') && files.every(file => file.type.startsWith('image/'))) {
+      const token = editor.beginImage({ x: event.clientX, y: event.clientY });
+      return run(() => insertImage(token, () => api.dropImages(files)));
+    }
+    command('drop', files[0]);
   }, true);
 
   api.onAction(command);
@@ -459,7 +551,11 @@
     $('#model').value = localStorage.getItem('model') || '';
     localize();
     showRecent(info.recent);
-    if (info.pending) command('pending');
+    drafts = info.drafts;
+    showDrafts();
+    if (info.pending) command('pending').then(() => {
+      if (drafts.length) notify(tr('An unsaved draft from last time is waiting on the start page.', '上次有未保存的草稿，可在起始页恢复。'));
+    });
     document.body.dataset.ready = 'true';
   }).catch(error => notify(error.message, false, true));
 })();

@@ -11,8 +11,9 @@ const api = {};
 for (const method of [
   'init', 'choose', 'pending', 'recent', 'forget', 'refresh', 'read', 'save', 'saveAs',
   'index', 'search', 'ask', 'import', 'publish', 'reveal', 'link', 'unsaved', 'language',
-  'home', 'blank', 'cancel', 'close',
+  'home', 'blank', 'cancel', 'close', 'recents', 'draft', 'recover', 'forgetDraft', 'appearance', 'pasteImage',
 ]) api[method] = (...args) => call(method, ...args);
 api.drop = file => call('drop', webUtils.getPathForFile(file));
+api.dropImages = files => call('dropImages', Array.from(files, file => webUtils.getPathForFile(file)));
 api.onAction = callback => ipcRenderer.on('action', (_, action) => callback(action));
 contextBridge.exposeInMainWorld('desktop', api);

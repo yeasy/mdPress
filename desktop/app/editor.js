@@ -35,6 +35,9 @@
       case "save":
         if (!readOnly && !message.composing) api.onSave?.();
         break;
+      case "pasteImage":
+        if (!readOnly) api.onImage?.(message.id, message.data);
+        break;
       case "link":
         api.onLink?.(message.target);
         break;
@@ -63,7 +66,7 @@
     return core().open(value, {
       label: options.path?.split(/[\\/]/).pop() || (chinese ? "新文稿" : "New document"),
       language: chinese ? "zh-Hans" : "en",
-      readOnly, outline: true, lineNumbers: true,
+      readOnly, outline: true, lineNumbers: true, imageInsertion: true,
       sourceMode: options.mode === "source",
       appearance: options.dark ? "dark" : "light",
       linkHint: chinese ? "按住 Ctrl 或 ⌘ 点击打开链接" : "Ctrl-click or ⌘-click to open",
@@ -94,6 +97,9 @@
     theme: dark => core().setAppearance(dark ? "dark" : "light"),
     find: (query, backward = false) => query ?
       core().find(backward ? "previous" : "next", query) : core().find("open"),
+    // An insertion holds its place only while the document stays unchanged.
+    beginImage: point => readOnly ? null : core().beginImageInsertion(point),
+    finishImage: (id, markdown) => core().finishImageInsertion(id, markdown),
   };
 
   // macOS Command-click is handled by the shared editor.

@@ -7,6 +7,29 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron: electron } = require('playwright');
 
+// Launch on the same profile as a session that ended without closing.
+async function recover(launch) {
+  const application = await launch();
+  try {
+    const page = await application.firstWindow({ timeout: 60000 });
+    page.setDefaultTimeout(30000);
+    await page.waitForSelector('body[data-ready]');
+    await page.locator('#drafts button.primary').click();
+    await page.waitForFunction(() => !document.querySelector('#desk').hidden && !document.querySelector('#desk').inert);
+    assert.match(await page.innerText('.cm-content:visible'), /KeepMyDraft/);
+    assert.match(await page.title(), /^• /);
+    // The file changed outside, so saving the old draft must still conflict.
+    await page.locator('[data-action=save]').click();
+    await page.waitForFunction(() => /另存为/.test(document.querySelector('#message').innerText));
+  } finally { await quit(application); }
+}
+
+async function quit(application) {
+  const closed = application.waitForEvent('close', { timeout: 15000 });
+  await application.evaluate(({ app }) => app.exit(0)).catch(() => {});
+  await closed;
+}
+
 async function smoke(root) {
   const source = path.join(root, 'Research');
   const draft = path.join(root, 'draft.md');
@@ -17,7 +40,7 @@ async function smoke(root) {
   await fs.writeFile(chapter, '# Spring\n\nThe first violet opens in March.\n\n## Field notes\n\n花园里的紫罗兰。\n');
   await fs.writeFile(path.join(source, 'notes.txt'), 'Second source: wildflowers');
   const executablePath = process.env.MDPRESS_TEST_EXECUTABLE;
-  const application = await electron.launch({
+  const launch = () => electron.launch({
     ...(executablePath ? { executablePath } : {}),
     args: [
       ...(executablePath ? [] : [path.resolve(__dirname, '..')]),
@@ -27,6 +50,7 @@ async function smoke(root) {
     env: { ...process.env, MDPRESS_CACHE_DIR: path.join(root, 'cache') },
     timeout: 60000,
   });
+  const application = await launch();
   let page;
   try {
     const failures = [];
@@ -97,15 +121,20 @@ async function smoke(root) {
     assert.equal(await page.title(), edited);
     assert.match(await page.innerText('.cm-content:visible'), /KeepMyDraft/);
     assert.deepEqual(failures, []);
+    const drafts = path.join(root, 'profile', 'drafts');
+    for (let tries = 0; !(await fs.readdir(drafts).catch(() => [])).some(file => file.endsWith('.json')); tries++) {
+      assert.ok(tries < 100, 'The unsaved text was not kept for recovery');
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     console.log('Desktop smoke passed: editor, save, PDF export/import, folder, outline and local search.');
   } catch (err) {
     if (page) console.error('Window:', await page.locator('body').innerText({ timeout: 2000 }).catch(() => 'closed'));
     throw err;
   } finally {
-    const closed = application.waitForEvent('close', { timeout: 15000 });
-    await application.evaluate(({ app }) => app.exit(0)).catch(() => {});
-    await closed;
+    await quit(application);
   }
+  await recover(launch);
+  console.log('Desktop recovery passed: an unsaved draft survives an abrupt exit.');
 }
 
 (async () => {

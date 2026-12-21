@@ -1,13 +1,16 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell } = require('electron');
+const { writeFileSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { Drafts } = require('./drafts.cjs');
+const { explain } = require('./errors.cjs');
 const { Library } = require('./library.cjs');
 
 const startURL = 'mdpress://app/index.html';
 const assets = new Set([
-  'index.html', 'editor.js', 'editing.css', 'shell.js', 'shell.css', 'icons.js',
+  'index.html', 'editor.js', 'editing.css', 'shell.js', 'shell.css', 'icons.js', 'words.js',
   'vendor/editor.bundle.js', 'vendor/editor.css', 'vendor/mermaid.min.js',
 ]);
 const engine = path.join(app.isPackaged ? process.resourcesPath : __dirname,
@@ -17,11 +20,16 @@ const mac = process.platform === 'darwin';
 const preferences = { contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false };
 let win, workspace, active = '', exported, ready, closing, busy = false;
 let library = new Library(engine);
-let lang = 'en', history = [], pendingFile;
+let lang = 'en', history = [], pendingFile, drafts;
+let view = {}; // Window bounds and appearance from the last session.
 const t = (en, zh) => lang === 'zh' ? zh : en;
 const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
 const action = name => win?.webContents.send('action', name);
-const recent = () => history.map(name => ({ name: path.basename(name), parent: path.dirname(name) }));
+const viewFile = () => path.join(app.getPath('userData'), 'window.json');
+const recent = () => history.map(name => ({
+  name: path.basename(name), parent: path.dirname(name),
+  folder: !extensions.includes(path.extname(name).slice(1).toLowerCase()),
+}));
 
 protocol.registerSchemesAsPrivileged(['mdpress', 'mdpress-image'].map(scheme => ({
   scheme, privileges: { standard: true, secure: true, supportFetchAPI: true },
@@ -95,6 +103,37 @@ async function remember() {
   catch { /* A read-only profile must not prevent editing. */ }
 }
 
+async function openRecent(index) {
+  const target = history[index];
+  try { return await open(target); }
+  catch (error) {
+    // Forget an entry that was moved or deleted. Keep one whose whole parent
+    // is missing: its disk may only be disconnected.
+    if (error.code === 'ENOENT' && await fs.stat(path.dirname(target)).catch(() => null)) {
+      history = history.filter(item => item !== target);
+      await remember();
+    }
+    throw error;
+  }
+}
+
+// Reopen the document a draft belongs to. If it is gone, the text still comes
+// back as a new note.
+async function recover(id) {
+  const { target, path: file, text, version } = await drafts.take(id);
+  if (target) {
+    try {
+      const project = await open(target);
+      if (project.files.some(entry => entry.path === file)) {
+        active = file;
+        return { project, path: file, text, version };
+      }
+    } catch { /* The original is unavailable. */ }
+    methods.home();
+  }
+  return { text, missing: Boolean(target) };
+}
+
 async function open(target) {
   if (!target || !path.isAbsolute(target)) throw new Error(t('Choose a local file or folder.', '请选择本机文件或文件夹。'));
   const candidate = new Library(engine);
@@ -133,7 +172,7 @@ async function importBook(url) {
   let sources, name;
   if (url) {
     const parsed = new URL(url);
-    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('Invalid URL');
+    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('Enter a public web address.');
     sources = [parsed.href];
     name = parsed.hostname;
   } else {
@@ -193,12 +232,34 @@ async function publish(format, book) {
 }
 
 const methods = {
-  init: () => ({ lang, recent: recent(), pending: Boolean(pendingFile), mac }),
+  init: async () => ({ lang, recent: recent(), drafts: await drafts.list(), pending: Boolean(pendingFile), mac }),
+  recents: () => recent(),
+  // Not exclusive: the draft is written while other work is under way.
+  draft(draft) {
+    if (!draft) return drafts.clear();
+    const file = draft.path && workspace?.files.some(entry => entry.path === draft.path) ? draft.path : '';
+    return drafts.save({
+      target: file && (workspace.single ? path.join(workspace.root, file) : workspace.root),
+      path: file, text: String(draft.text), version: draft.version,
+    });
+  },
+  recover,
+  async forgetDraft(id) {
+    const { response } = await dialog.showMessageBox(win, {
+      message: t('Delete this unsaved draft?', '删除这份未保存的草稿？'), detail: t('It cannot be restored.', '删除后无法恢复。'),
+      buttons: [t('Cancel', '取消'), t('Delete', '删除')], defaultId: 0, cancelId: 0, type: 'question',
+    });
+    if (response === 1) await drafts.remove(id);
+    return drafts.list();
+  },
+  appearance(dark) { view.dark = Boolean(dark); },
+  dropImages: files => library.addImages(active, files),
+  pasteImage: data => library.addImages(active, [Buffer.from(String(data), 'base64')]),
   language(value) { lang = value === 'zh' ? 'zh' : 'en'; setMenu(); },
   async pending() { const name = pendingFile; pendingFile = null; return name ? open(name) : null; },
   choose: kind => choose(kind === 'folder'),
   drop: file => open(file),
-  recent: index => open(history[index]),
+  recent: openRecent,
   async forget() { history = []; await remember(); return recent(); },
   home() {
     library.close();
@@ -263,14 +324,32 @@ const methods = {
     return ['save', 'cancel', 'discard'][response];
   },
   cancel: () => library.cancel(),
-  close() { closing = true; win.close(); },
+  // The writer has saved or discarded the document by now.
+  async close() { await drafts.clear().catch(() => {}); closing = true; win.close(); },
 };
+
+// Reuse the last window position only if its title bar is still on a screen.
+function bounds() {
+  const { x, y, width, height } = view.bounds || {};
+  if (![x, y, width, height].every(Number.isInteger)) return { width: 1200, height: 810 };
+  const visible = screen.getAllDisplays().some(({ workArea: area }) =>
+    x + width > area.x + 100 && x < area.x + area.width - 100 && y >= area.y - 10 && y < area.y + area.height - 60);
+  return visible ? { x, y, width, height } : { width, height };
+}
+
+function rememberView() {
+  view.bounds = win.getNormalBounds();
+  view.maximized = win.isMaximized();
+  // The app may be quitting, so do not wait for an asynchronous write.
+  try { writeFileSync(viewFile(), JSON.stringify(view), { mode: 0o600 }); }
+  catch { /* A read-only profile must not prevent closing. */ }
+}
 
 function createWindow() {
   closing = ready = false;
   win = new BrowserWindow({
-    width: 1200, height: 810, minWidth: 780, minHeight: 530, show: false,
-    backgroundColor: '#f8f8f5', autoHideMenuBar: true,
+    ...bounds(), minWidth: 780, minHeight: 530, show: false,
+    backgroundColor: view.dark ?? nativeTheme.shouldUseDarkColors ? '#1c1d21' : '#ffffff', autoHideMenuBar: true,
     webPreferences: { ...preferences, preload: path.join(__dirname, 'preload.cjs') },
   });
   protect(win);
@@ -278,10 +357,13 @@ function createWindow() {
     if (!closing && ready && !win.webContents.isCrashed()) {
       event.preventDefault();
       action('close');
-    }
+    } else rememberView();
   });
   win.on('closed', () => { ready = false; library.close(); win = null; });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (view.maximized) win.maximize();
+    win.show();
+  });
   win.loadURL(startURL);
 }
 
@@ -311,6 +393,11 @@ else {
       const data = JSON.parse(await fs.readFile(recentFile(), 'utf8'));
       if (Array.isArray(data)) history = data.filter(s => typeof s === 'string' && path.isAbsolute(s)).slice(0, 8);
     } catch { /* First launch. */ }
+    try {
+      const data = JSON.parse(await fs.readFile(viewFile(), 'utf8'));
+      if (data && typeof data === 'object') view = data;
+    } catch { /* First launch. */ }
+    drafts = new Drafts(path.join(app.getPath('userData'), 'drafts'));
     pendingFile ||= commandFile(process.argv);
     restrict(session.defaultSession);
     restrict(session.fromPartition('mdpress-print'));
@@ -319,18 +406,13 @@ else {
     ipcMain.handle('desktop', async (event, method, ...args) => {
       if (event.sender !== win?.webContents || event.senderFrame !== win.webContents.mainFrame ||
           event.senderFrame.url !== startURL || !Object.hasOwn(methods, method)) return { error: 'Unavailable' };
-      const exclusive = !['cancel', 'close', 'init', 'language'].includes(method);
+      const exclusive = !['cancel', 'close', 'init', 'language', 'appearance', 'draft'].includes(method);
       if (busy && exclusive) return { error: t('A task is still running.', '请等待当前操作结束。') };
       if (exclusive) busy = true;
       if (method === 'init') ready = true;
       try { return { value: await methods[method](...args) }; }
-      catch (error) {
-        if (error.code === 'CONFLICT') return { error: t(
-          'This file changed on disk. Use Save as to keep your edits in a new file.',
-          '文件已在其他地方修改。请用「另存为」把当前修改保存到新文件。') };
-        const message = error.code === 'EEXIST' ? t('Choose a new name. The existing file was left untouched.', '文件已存在，请换一个名称。原文件已保留。') : error.message;
-        return { error: message };
-      } finally { if (exclusive) busy = false; }
+      catch (error) { return { error: explain(error, lang) }; }
+      finally { if (exclusive) busy = false; }
     });
     createWindow();
   });
