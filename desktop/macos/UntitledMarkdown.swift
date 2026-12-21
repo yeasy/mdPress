@@ -51,10 +51,27 @@ final class UntitledMarkdown {
         NSWorkspace.shared.open(url)
     }
 
+    /// Only suggest a title from the opening of the draft. Never use body text
+    /// as a filename or scan a whole book on the main thread before showing Save.
+    var suggestedFilename: String {
+        let opening = String(contents.text.prefix(4096))
+        let outline = NativeMarkdownHeadings.extract(opening, documentID: "", version: 0)
+        let fallback = Self.title + ".md"
+        guard let title = outline.headings.first(where: { $0.level == 1 })?.title else { return fallback }
+        let separators = CharacterSet(charactersIn: #"/\:*?"<>|"#).union(.controlCharacters)
+        let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
+        let parts = title.components(separatedBy: separators).map { $0.trimmingCharacters(in: trim) }
+        var stem = parts.filter { !$0.isEmpty }.joined(separator: " ")
+        if stem.lowercased().hasSuffix(".md") { stem.removeLast(3) }
+        while stem.utf8.count > 180 { stem.removeLast() }
+        stem = stem.trimmingCharacters(in: trim)
+        return stem.isEmpty ? fallback : stem + ".md"
+    }
+
     func save(in window: NSWindow) async -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)]
-        panel.nameFieldStringValue = Self.title + ".md"
+        panel.nameFieldStringValue = suggestedFilename
         if let directory { panel.directoryURL = directory }
         guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return nil }
         let url = destination.deletingLastPathComponent().resolvingSymlinksInPath()

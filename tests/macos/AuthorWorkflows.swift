@@ -33,6 +33,21 @@ struct AuthorWorkflows {
 
     @MainActor
     static func main() async throws {
+        let draft = UntitledMarkdown()
+        let fallback = UntitledMarkdown.title + ".md"
+        for (text, expected) in [
+            ("", fallback), ("Private paragraph\n\n## Section", fallback),
+            ("---\ntitle: ignored\n---\n\n```md\n# Example\n```\n\n# **新书** / 春天: 序言 {#intro}", "新书 春天 序言.md"),
+            ("# 读书笔记\r\n\r\n正文", "读书笔记.md"),
+            ("My Notes.md\n===========", "My Notes.md"),
+            ("# ../.hidden: test?*", "hidden test.md"), ("# .../...", fallback),
+        ] {
+            draft.contents.text = text
+            precondition(draft.suggestedFilename == expected && draft.contents.text == text)
+        }
+        draft.contents.text = "# " + String(repeating: "🌱", count: 150)
+        precondition(draft.suggestedFilename == String(repeating: "🌱", count: 45) + ".md")
+
         await verifyUntitledMarkdownWorkflow()
         try await verifyUntitledLivePreviewWorkflow()
         let files = FileManager.default

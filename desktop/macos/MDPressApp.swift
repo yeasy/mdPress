@@ -4589,6 +4589,11 @@ private struct ReaderWindowLayout<Document: View>: View {
 
 }
 
+private enum ManuscriptLabels {
+    static var createFromSample: String { words("Create from Sample…", "从示例创建书稿…") }
+    static var importMarkdown: String { words("Import as Markdown…", "导入为 Markdown…") }
+}
+
 private struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     let outline: FolderWorkspaceView.OutlinePreferences
@@ -5236,7 +5241,7 @@ private struct WorkspaceView: View {
                         }
                     } else {
                         heading(words("Read and Write", "阅读与写作"))
-                        Text(words("Open a document or a manuscript folder.", "打开文档或书稿文件夹。"))
+                        Text(words("Start a new draft or open a file or folder.", "写一篇新稿，或打开已有的文件和文件夹。"))
                             .foregroundStyle(.primary.opacity(0.78))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -5294,7 +5299,13 @@ private struct WorkspaceView: View {
             }
 
             if workspace.recentBooks.isEmpty {
-                sampleButton.buttonStyle(.link).disabled(!workspace.canChooseBook)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) { firstUseActions }
+                        .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 10) { firstUseActions }
+                }
+                .buttonStyle(.link)
+                .disabled(!workspace.canChooseBook)
             }
 
             if workspace.missingBook == nil { notice }
@@ -5439,8 +5450,14 @@ private struct WorkspaceView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private var sampleButton: some View {
+    @ViewBuilder
+    private var firstUseActions: some View {
+        Button(ManuscriptLabels.createFromSample, action: workspace.createManuscriptFromSample)
+            .help(words("Save an editable copy and open the first chapter.", "保存一份可编辑的副本，打开第一章。"))
+        Button(ManuscriptLabels.importMarkdown, action: workspace.showMarkdownImport)
+            .help(words("Turn a web page, PDF or EPUB into Markdown.", "把网页、PDF 或 EPUB 转成 Markdown。"))
         Button(words("Try Sample Book", "试用示例书"), action: workspace.useSample)
+            .help(words("Read the sample without saving a copy.", "直接试读，无需保存副本。"))
     }
 
     private func problemView(_ problem: Problem) -> some View {
@@ -5770,7 +5787,7 @@ private struct ReaderCommands: Commands {
             Button(words("New Blank Manuscript…", "新建空白书稿…"), action: workspace.createManuscript)
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(menuState?.canChooseBook != true)
-            Button(words("Create from Sample…", "从示例创建书稿…"), action: workspace.createManuscriptFromSample)
+            Button(ManuscriptLabels.createFromSample, action: workspace.createManuscriptFromSample)
                 .disabled(menuState?.canChooseBook != true)
             Divider()
             Button(words("Save", "保存"), action: workspace.saveCurrentMarkdown)
@@ -5782,7 +5799,7 @@ private struct ReaderCommands: Commands {
         }
 
         CommandGroup(after: .importExport) {
-            Button(words("Import as Markdown…", "导入为 Markdown…"), action: workspace.showMarkdownImport)
+            Button(ManuscriptLabels.importMarkdown, action: workspace.showMarkdownImport)
                 .disabled(menuState?.canChooseBook != true)
             Button(words("Export…", "导出…")) { workspace.chooseExportFormat(defaultExportFormat) }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
