@@ -194,6 +194,7 @@ struct ReaderPageTabBar: View {
     @State private var hovered: String?
     @State private var hoveredClose: String?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let height: CGFloat = 34
     private static let tabHeight: CGFloat = 26
@@ -213,14 +214,20 @@ struct ReaderPageTabBar: View {
     }
 
     private var bar: some View {
-        GeometryReader { geometry in
+        // The graph keeps the underlying document selected in the model.
+        let selected = graph?.isActive == true ? Self.graphID : tabs.activeID
+        return GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 1) {
                         ForEach(Array(tabs.pages.enumerated()), id: \.element.id) { index, page in
-                            if index > 0 { separator(between: tabs.pages[index - 1].id, and: page.id) }
-                            tab(page)
-                                .id(page.id)
+                            // Give scrollTo one target per page. Otherwise it
+                            // can stop at the separator before the tab.
+                            HStack(spacing: 1) {
+                                if index > 0 { separator(between: tabs.pages[index - 1].id, and: page.id) }
+                                tab(page)
+                            }
+                            .id(page.id)
                         }
                         if let graph {
                             if let last = tabs.pages.last { separator(between: last.id, and: Self.graphID) }
@@ -235,9 +242,15 @@ struct ReaderPageTabBar: View {
                     .frame(minWidth: geometry.size.width, alignment: .leading)
                     .frame(height: Self.height)
                 }
-                .onChange(of: tabs.activeID) { id in
+                .onAppear {
+                    if let selected { proxy.scrollTo(selected) }
+                }
+                .onChange(of: geometry.size.width) { _ in
+                    if let selected { proxy.scrollTo(selected) }
+                }
+                .onChange(of: selected) { id in
                     guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { proxy.scrollTo(id) }
                 }
             }
         }

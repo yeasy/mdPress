@@ -38,6 +38,13 @@ struct QuickOpenResult: Sendable, Identifiable {
         return false
     }
 
+    var location: String {
+        switch target {
+        case .file(let match): return match.item.relativePath
+        case .chapter(let chapter): return [chapter.title, chapter.section].compactMap { $0 }.joined(separator: " › ")
+        }
+    }
+
     struct BookEntry: Decodable, Sendable {
         let t: String
         let f: String?
@@ -189,10 +196,12 @@ struct QuickOpenView: View {
                         } icon: {
                             Image(systemName: result.symbol).foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .tag(result.id)
                         .id(result.id)
                         .padding(.vertical, 3)
                         .contentShape(Rectangle())
+                        .help(result.location)
                         .onTapGesture(count: 2) {
                             if state.completedSearch == searchKey { finish(result, false) }
                         }
@@ -210,9 +219,14 @@ struct QuickOpenView: View {
                     Text(indexMessage).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(words("Edit Source", "编辑源码")) { open(true) }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(selected?.canEdit != true)
+                Button { open(true) } label: {
+                    HStack(spacing: 6) {
+                        Text(words("Edit Source", "编辑源码"))
+                        Text("⌘↩").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(selected?.canEdit != true)
                 Button(words("Open", "打开")) { open(false) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(selected == nil)
@@ -239,9 +253,12 @@ struct QuickOpenView: View {
             }
             let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled else { return }
+            // A new query should open the best match on Return. Preserve the
+            // user's row when the index finishes loading for the same query.
+            let changed = state.completedSearch?.query != key.query || state.completedSearch?.scope != key.scope
             state.results = matches
             state.completedSearch = key
-            if !matches.contains(where: { $0.id == state.selection }) { state.selection = matches.first?.id }
+            if changed || !matches.contains(where: { $0.id == state.selection }) { state.selection = matches.first?.id }
         }
     }
 

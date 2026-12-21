@@ -1,12 +1,37 @@
+import Combine
 import SwiftUI
 
 /// Local-only results for the Knowledge Home, independent of the assistant mode.
 enum KnowledgeHomeSearch {
+    /// Only a new query, folder or index should restart the typing delay.
+    struct Request: Equatable {
+        let folder: URL?
+        let query: String
+        let indexID: ObjectIdentifier?
+
+        init(folder: URL?, query: String, index: KnowledgeIndex?) {
+            self.folder = folder
+            self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.indexID = index.map(ObjectIdentifier.init)
+        }
+    }
+
     struct Result: Identifiable, Sendable {
         let id: Int
         let location: String
         let snippet: String
         let citation: KnowledgeCitation
+    }
+
+    typealias IndexProgress = KnowledgeIngestCoordinator.Progress
+
+    /// Ingest emits several updates per file. Keep the latest update even
+    /// when a running search is too busy to consume it immediately.
+    static func updates(_ progress: Published<IndexProgress>.Publisher) -> AnyPublisher<IndexProgress, Never> {
+        progress.removeDuplicates()
+            .throttle(for: .milliseconds(400), scheduler: DispatchQueue.main, latest: true)
+            .buffer(size: 1, prefetch: .byRequest, whenFull: .dropOldest)
+            .eraseToAnyPublisher()
     }
 
     static func run(_ query: String, in index: KnowledgeIndex) throws -> [Result] {
@@ -57,18 +82,11 @@ struct KnowledgeHomeView: View {
 
     @State private var tab: SectionTab = .search
     @State private var sourceQuery = ""
-    @State private var sourceSearchResult: (request: SourceSearchRequest, results: [KnowledgeHomeSearch.Result]?)?
+    @FocusState private var sourceQueryFocused: Bool
+    @State private var sourceSearchResult: (request: KnowledgeHomeSearch.Request, results: [KnowledgeHomeSearch.Result]?)?
 
-    private struct SourceSearchRequest: Equatable {
-        let folder: URL?
-        let query: String
-        let progress: KnowledgeIngestCoordinator.Progress
-    }
-
-    private var sourceSearchRequest: SourceSearchRequest {
-        SourceSearchRequest(folder: controller.folder,
-                            query: sourceQuery.trimmingCharacters(in: .whitespacesAndNewlines),
-                            progress: controller.progress)
+    private var sourceSearchRequest: KnowledgeHomeSearch.Request {
+        .init(folder: controller.folder, query: sourceQuery, index: controller.index)
     }
     @State private var navigation = KnowledgeHomeNavigation()
     @State private var graphViewports = KnowledgeGraphViewportHistory()
@@ -256,19 +274,33 @@ struct KnowledgeHomeView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField(words("Enter a term or phrase", "输入关键词或短语"), text: $sourceQuery)
                     .textFieldStyle(.roundedBorder)
+                    .focused($sourceQueryFocused)
+                    .onAppear { sourceQueryFocused = true }
+                    .onSubmit {
+                        guard let result = sourceSearchResult, result.request == request,
+                              let first = result.results?.first else { return }
+                        openCitation(first.citation)
+                    }
                     .accessibilityLabel(words("Search original files", "搜原文"))
+                    .accessibilityHint(words("Press Return to open the first result", "按回车打开第一条结果"))
                     .accessibilityIdentifier("knowledge-source-search")
                 if !sourceQuery.isEmpty {
-                    Button { sourceQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button {
+                        sourceQuery = ""
+                        sourceQueryFocused = true
+                    } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .accessibilityLabel(words("Clear search", "清除搜索"))
                 }
             }
-            let progress = request.progress
+            let progress = controller.progress
             Text(sourceSearchStatus(progress))
                 .font(.caption).foregroundStyle(.secondary)
             if !request.query.isEmpty, progress.indexedCount > 0 {
-                if let result = sourceSearchResult, result.request == request {
+                if controller.index == nil {
+                    Text(words("Search is unavailable. Check the knowledge base settings.",
+                               "搜索暂不可用，请检查知识库设置。")).foregroundStyle(.secondary)
+                } else if let result = sourceSearchResult, result.request == request {
                     if let matches = result.results {
                         if matches.isEmpty {
                             Text(words("No passages found. Try a shorter phrase or a different term.",
@@ -307,17 +339,23 @@ struct KnowledgeHomeView: View {
             }
         }
         .task(id: request) {
-            guard !request.query.isEmpty, request.progress.indexedCount > 0, let index = controller.index else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(180))
-                let matches = try await Task.detached(priority: .userInitiated) {
+            guard !request.query.isEmpty, let index = controller.index else {
+                sourceSearchResult = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            for await progress in KnowledgeHomeSearch.updates(controller.$progress).values {
+                guard !Task.isCancelled, request == sourceSearchRequest else { return }
+                guard progress.indexedCount > 0 else {
+                    sourceSearchResult = nil
+                    continue
+                }
+                let matches = try? await Task.detached(priority: .userInitiated) {
                     try KnowledgeHomeSearch.run(request.query, in: index)
                 }.value
                 guard !Task.isCancelled, request == sourceSearchRequest else { return }
                 sourceSearchResult = (request, matches)
-            } catch {
-                guard !Task.isCancelled, request == sourceSearchRequest else { return }
-                sourceSearchResult = (request, nil)
             }
         }
     }

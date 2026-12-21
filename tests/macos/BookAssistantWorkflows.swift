@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Book Assistant conversations kept per book: a finished answer is saved
@@ -19,6 +20,7 @@ struct BookAssistantWorkflows {
 
         try verifySavedTurns()
         try verifyKnowledgeIndexMessages()
+        try await verifySearchRefresh()
         try verifyStore(history, book: book, other: other)
         try verifyReopening(history, book: book)
         try await verifyLocalKnowledgeSearch(history, folder: other, indexURL: root.appendingPathComponent("knowledge.sqlite"))
@@ -128,6 +130,28 @@ struct BookAssistantWorkflows {
         try require(distinct.count == 4, "An empty, scanning, stalled, and paused index give distinct guidance")
         let ready = BookAssistantPanel.knowledgeIndexStatus(Progress(indexedCount: 2, totalCount: 2))
         try require(ready == nil, "A usable index needs no onboarding warning")
+    }
+
+    @MainActor
+    private static func verifySearchRefresh() async throws {
+        final class Ingest {
+            @Published var progress = KnowledgeHomeSearch.IndexProgress(indexedCount: 1)
+        }
+        let ingest = Ingest()
+        var seen: [Int] = []
+        let reader = Task { @MainActor in
+            for await update in KnowledgeHomeSearch.updates(ingest.$progress).values {
+                seen.append(update.indexedCount)
+                if seen.count == 1 {
+                    for count in 2...50 { ingest.progress.indexedCount = count }
+                    // Simulate a query that takes longer than the refresh interval.
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        }
+        defer { reader.cancel() }
+        for _ in 0..<100 where seen.last != 50 { try await Task.sleep(for: .milliseconds(30)) }
+        try require(seen == [1, 50], "Search starts immediately and keeps the last update while indexing")
     }
 
     /// AI-capable folders, including an existing organized folder, start with local search.
