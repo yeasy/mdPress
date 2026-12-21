@@ -1,8 +1,9 @@
+import { formatMarkdown } from "./format.js";
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, forceParsing, syntaxTree } from "@codemirror/language";
 import { findNext, findPrevious, openSearchPanel, search, searchKeymap, SearchQuery, selectMatches, setSearchQuery } from "@codemirror/search";
-import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { Direction, EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Vim, getCM, vim } from "@replit/codemirror-vim";
 import { interaction, interactionState, linkAtCaret, linkBoundaryKeys, livePresentation, passagePresentation } from "./presentation.js";
@@ -52,23 +53,90 @@ function selectedText(view) {
     : null;
 }
 
+// CodeMirror can delete a multiline selection in its compositionstart
+// observer, before it sets compositionStarted. That deletion is marked text.
+const startingComposition = new WeakSet();
+
 function composing(view) {
-  if (view.compositionStarted) return true;
+  if (view.compositionStarted || startingComposition.has(view)) return true;
   if (!view.state.field(interactionState).composing) return false;
   // WebKit can end a composition without compositionend (focus moves, the
   // input method is switched). Trust CodeMirror's own state rather than
   // leave the editor refusing to save or move for good.
   requestAnimationFrame(() => {
     if (view.dom.isConnected && !view.compositionStarted && view.state.field(interactionState).composing) {
-      setInteraction(view, { composing: false });
+      view.dispatch({ effects: interaction.of({ composing: false }) });
     }
   });
   return false;
 }
 
+// A candidate key can arrive before the first composition change or just
+// after compositionend. Keep it out of every keymap (including Vim) without
+// preventing the input method's own Return, Escape, arrows or Backspace.
+function keepCandidateKey(event) {
+  if (event.isComposing || event.keyCode === 229) event.stopImmediatePropagation();
+}
+
+const compositionHistory = [
+  // Native Undo/Redo also arrives as beforeinput, bypassing editHistory.
+  EditorView.domEventHandlers({
+    beforeinput(event, view) {
+      return (event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
+        (event.isComposing || view.compositionStarted);
+    },
+  }),
+  history(),
+  EditorView.domEventObservers({
+    // WebKit's CodeMirror guard consumes one key after compositionend.
+    // If the IME owned keydown, let the guard see its release so the next
+    // ordinary Return still continues a Markdown list.
+    keyup() {},
+    compositionstart(_event, view) {
+      startingComposition.add(view);
+      queueMicrotask(() => startingComposition.delete(view));
+      // Isolate before any selection deletion, so one Undo restores the
+      // whole selection without erasing text typed just before this IME.
+      view.dispatch({
+        annotations: isolateHistory.of("before"),
+        effects: interaction.of({ composing: true }),
+      });
+    },
+    compositionend(_event, view) {
+      startingComposition.delete(view);
+      // Wait for CodeMirror to flush the commit. The next composition may
+      // already be active by the time this frame runs.
+      requestAnimationFrame(() => {
+        if (view.dom.isConnected && !view.compositionStarted) {
+          view.dispatch({ effects: interaction.of({ composing: false }) });
+        }
+      });
+    },
+  }),
+];
+
 function scrollFraction(view) {
   const { scrollTop, scrollHeight, clientHeight } = view.scrollDOM;
   return Math.max(0, Math.min(1, scrollTop / Math.max(1, scrollHeight - clientHeight)));
+}
+
+function resumeScroll(view, fraction) {
+  const { doc, selection } = view.state;
+  const pending = () => view === editor && view.state.doc === doc && view.state.selection.eq(selection) &&
+    view.scrollDOM.scrollTop === 0;
+  // Tables and code fences replace several source lines with a single block.
+  // The outline parser may take multiple frames. Measure after it finishes
+  // and leave the reader alone if they already moved or started typing.
+  requestAnimationFrame(function restore() {
+    if (!pending()) return;
+    if (outlineEnabled && !sourceMode && !outline) return requestAnimationFrame(restore);
+    view.requestMeasure({
+      read: () => view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight,
+      write(height) {
+        if (pending()) view.scrollDOM.scrollTop = fraction * height;
+      },
+    });
+  });
 }
 
 function captureViewport() {
@@ -320,15 +388,6 @@ const events = [
     pointerdown(event, view) {
       if (pressesMainButton(event)) setInteraction(view, { dragging: true });
     },
-    compositionstart(_event, view) {
-      queueMicrotask(() => setInteraction(view, { composing: true }));
-    },
-    compositionend(_event, view) {
-      // CodeMirror flushes the browser's committed text after this handler.
-      requestAnimationFrame(() => {
-        if (!view.compositionStarted) setInteraction(view, { composing: false });
-      });
-    },
     mouseover(event) {
       const link = event.target.closest?.("[data-link-target]");
       if (link && linkHint) link.title = linkHint;
@@ -465,6 +524,35 @@ function replaceRange(range, insert, selection) {
   return focus();
 }
 
+function format(kind) {
+  if (!editor || composing(editor) || editor.state.readOnly || editor.state.selection.ranges.length !== 1 ||
+      editor.dom.querySelector(".cm-panel :focus")) return false;
+  const { from, to } = editor.state.selection.main;
+  // Reuse the marks around the caret. In particular, Command-K in a
+  // link selects its destination instead of nesting a second link.
+  const names = { bold: "StrongEmphasis", italic: "Emphasis", code: "InlineCode", strike: "Strikethrough" };
+  const tree = syntaxTree(editor.state);
+  for (let node = tree.resolveInner(from, 1); node; node = node.parent) {
+    if (to > node.to) continue;
+    if (kind === "link" && node.name === "Link") {
+      const url = node.getChild("URL");
+      if (!url) return false;
+      editor.dispatch({ selection: { anchor: url.from, head: url.to }, scrollIntoView: true });
+      return focus();
+    }
+    if (node.name === names[kind] && node.firstChild && node.lastChild) {
+      const start = node.firstChild.to, end = node.lastChild.from;
+      if (from >= start && to <= end && (from === to || from === start && to === end)) {
+        return replaceRange({ location: node.from, length: node.to - node.from },
+          editor.state.sliceDoc(start, end), { location: node.from + from - start, length: to - from });
+      }
+    }
+  }
+  return formatMarkdown(kind, editor.state.doc, from, to, document.documentElement.lang.startsWith("zh"),
+    (start, end, insert, offset, length) => replaceRange({ location: start, length: end - start }, insert,
+      { location: start + offset, length }));
+}
+
 function editHistory(command) {
   if (!editor || editor.state.readOnly || composing(editor)) return false;
   const changed = command === "undo" ? undo(editor) : command === "redo" && redo(editor);
@@ -481,7 +569,48 @@ function replaceSelection(selection, suggestion) {
   return replaceRange(current, replacement, { location: current.location, length: replacement.length });
 }
 
+// Saving an image can outlast the current selection, draft or tab. A token
+// authorizes one insertion into the exact document that received the gesture.
+let pendingImage;
+let imageSequence = 0;
+function beginImageInsertion(point) {
+  if (!editor || editor.state.readOnly || composing(editor) || editor.state.field(interactionState).composing) return null;
+  const { doc, selection } = editor.state;
+  const position = point ? editor.posAtCoords(point, false) : selection.main.head;
+  if (position == null) return null;
+  pendingImage = { id: ++imageSequence, doc, selection, position };
+  return pendingImage.id;
+}
+
+function finishImageInsertion(id, markdown) {
+  if (!pendingImage || pendingImage.id !== id) return false;
+  const { doc, selection, position } = pendingImage;
+  pendingImage = null;
+  if (!markdown || !editor || editor.state.doc !== doc || !selection.eq(editor.state.selection) ||
+      editor.state.field(interactionState).composing || composing(editor)) return false;
+  return replaceRange({ location: position, length: 0 }, markdown, { location: position + markdown.length, length: 0 });
+}
+
+function pasteImage(event) {
+  const files = Array.from(event.clipboardData?.files ?? []);
+  if (!files.length || !files.every(file => file.type.startsWith("image/"))) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const id = beginImageInsertion();
+  if (id == null) return;
+  // Only use the image WebKit provided for this paste. The page has no
+  // access to the system pasteboard at any other time.
+  const send = data => {
+    if (pendingImage?.id === id) post({ type: "pasteImage", id, data });
+  };
+  if (files.length !== 1 || files[0].size > 16 * 1024 * 1024) return send("");
+  const reader = new FileReader();
+  reader.onloadend = () => send(reader.result?.split(",")[1] ?? "");
+  reader.readAsDataURL(files[0]);
+}
+
 function open(text, options = {}) {
+  pendingImage = null;
   if (typeof text !== "string") return false;
   clearTimeout(renderTimer);
   clearTimeout(outlineTimer);
@@ -509,7 +638,7 @@ function open(text, options = {}) {
         // Vim reads keys before any other keymap, Escape among them.
         vimKeys.of(vimExtension()),
         interactionState,
-        history(),
+        compositionHistory,
         options.readOnly ? [
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
@@ -537,6 +666,11 @@ function open(text, options = {}) {
         events,
         keymap.of([
           ...searchKeymap,
+          // Consume a declined command too. CodeMirror otherwise handles
+          // Mod-i by expanding a whitespace selection to the whole paragraph.
+          ...[["b", "bold"], ["i", "italic"], ["k", "link"]].map(([key, kind]) => ({
+            key: "Mod-" + key, run() { format(kind); return true; },
+          })),
           {
             key: "Mod-s",
             run(view) {
@@ -566,6 +700,17 @@ function open(text, options = {}) {
     parent: document.getElementById("editor"),
   });
   editor = view;
+  // A font change can wrap lines without resizing the scroller. Remeasure
+  // the drawn caret and selection without changing the undo history.
+  document.addEventListener("mdpress-typography", () => {
+    if (!composing(view)) view.dispatch({
+      selection: view.state.selection, annotations: Transaction.addToHistory.of(false),
+    });
+  }, { signal });
+  view.contentDOM.addEventListener("keydown", keepCandidateKey, { capture: true, signal });
+  if (options.imageInsertion && !options.readOnly) {
+    view.contentDOM.addEventListener("paste", pasteImage, { capture: true, signal });
+  }
   if (vimEnabled) watchVim(view);
   reportVim(view);
 
@@ -612,9 +757,7 @@ function open(text, options = {}) {
     }
     const fraction = options.scrollFraction ?? options.initialScroll;
     if (Number.isFinite(fraction) && fraction > 0 && fraction <= 1) {
-      requestAnimationFrame(() => {
-        if (view === editor) view.scrollDOM.scrollTop = fraction * (view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight);
-      });
+      resumeScroll(view, fraction);
     }
     if (options.focus) focus();
   }
@@ -818,7 +961,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
       selection: { anchor: caret },
       extensions: [
         interactionState.init(() => ({ focused: !select && !hit, dragging: false, composing: false })),
-        history(),
+        compositionHistory,
         markdown({ extensions: markdownExtensions, addKeymap: false }),
         passagePresentation(compactSoftBreaks),
         inList ? EditorView.editorAttributes.of({ class: "md-list-passage" }) : [],
@@ -839,16 +982,6 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
           // mid-click reflows the line, and the caret would follow the text.
           pointerdown(event, view) {
             if (pressesMainButton(event)) view.dispatch({ effects: interaction.of({ dragging: true }) });
-          },
-          compositionstart(_event, view) {
-            queueMicrotask(() => {
-              if (view.dom.isConnected) view.dispatch({ effects: interaction.of({ composing: true }) });
-            });
-          },
-          compositionend(_event, view) {
-            requestAnimationFrame(() => {
-              if (view.dom.isConnected) view.dispatch({ effects: interaction.of({ composing: false }) });
-            });
           },
         }),
         EditorView.domEventHandlers({
@@ -901,6 +1034,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     } else view.dispatch({ effects });
   }
   const pointer = new AbortController();
+  view.contentDOM.addEventListener("keydown", keepCandidateKey, { capture: true, signal: pointer.signal });
   watchPointerRelease(() => {
     if (view.dom.isConnected && view.state.field(interactionState).dragging) {
       view.dispatch({ effects: interaction.of({ dragging: false }) });
@@ -910,7 +1044,7 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
     element: view.contentDOM,
     matched,
     value: () => view.state.doc.toString(),
-    composing: () => view.compositionStarted,
+    composing: () => composing(view),
     focus: () => view.focus(),
     // Keys typed before the passage opened arrive here as text. A Return
     // among them still means what Return means in this passage.
@@ -955,6 +1089,6 @@ function createPassageEditor(parent, markdownSource, { caret, hit, select, label
 }
 
 window.__mdpressCreatePassageEditor = createPassageEditor;
-window.mdpressEditor = { open, focus, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, editHistory, snapshot, find,
-  captureViewport, restoreViewport };
+window.mdpressEditor = { open, focus, format, setSourceMode, setLineNumbers, setVim, setAppearance, reveal, revealHeading, replaceSelection, replaceRange, editHistory, snapshot, find,
+  beginImageInsertion, finishImageInsertion, captureViewport, restoreViewport };
 post({ type: "ready" });

@@ -48,6 +48,8 @@ body {
   padding: 2.25rem clamp(1.25rem, 5vw, 3rem) 5rem;
   font: 16px/1.7 var(--prose);
   caret-color: var(--accent);
+  line-break: strict;
+  overflow-wrap: anywhere;
 }
 .cm-editor .cm-content ::selection { background: color-mix(in srgb, var(--accent) 29%, transparent); }
 .cm-editor .cm-selectionBackground,
@@ -73,7 +75,12 @@ body {
 .md-lines .cm-content { margin-inline-start: 0; }
 .md-lines .cm-lineNumbers .cm-gutterElement { min-width: 2.5em; padding: 0 1em 0 .5em; }
 .md-lines .cm-activeLineGutter { background: transparent; color: var(--ink); }
-.md-heading { font-weight: 650; letter-spacing: -.023em; }
+.md-heading { font-weight: 650; letter-spacing: -.018em; }
+:lang(zh) .md-heading { letter-spacing: 0; }
+@media (max-width: 520px) {
+  .md-live .md-h1 { font-size: 1.6em; }
+  .md-live .md-h2 { font-size: 1.32em; }
+}
 .md-h1 { font-size: 1.86em; line-height: 1.3; }
 .md-h2 { font-size: 1.48em; line-height: 1.45; }
 .md-h3 { font-size: 1.19em; }
@@ -88,6 +95,9 @@ body {
 }
 .md-code {
   background: var(--wash);
+  box-shadow: 0 0 0 .1em var(--wash);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   border-radius: 3px;
 }
 .md-code-line { background: var(--wash); }
@@ -145,6 +155,14 @@ body {
 }
 .md-fold-placeholder:hover { color: var(--ink); }
 .md-quote, .md-reference-line { color: var(--muted); }
+.md-quote > .md-marker:first-child {
+  color: transparent;
+  background: linear-gradient(var(--accent), var(--accent)) left center / 3px 100% no-repeat;
+  opacity: .65;
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-fold, .md-fold::before { transition: none; }
+}
 .md-image {
   border: 1px solid var(--line);
   background: var(--wash);

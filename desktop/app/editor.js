@@ -81,62 +81,10 @@
     return core().reveal({ location: pos, length: 0 });
   }
 
-  function replace(from, to, insert, start, length) {
-    return core().replaceRange({ location: from, length: to - from }, insert,
-      { location: from + start, length });
-  }
-
-  function inline(kind, doc, from, to) {
-    const selected = doc.slice(from, to);
-    const sample = selected || (chinese ? "文字" : "text");
-    if (kind === "link") {
-      if (/^https?:\/\/\S+$/i.test(selected)) {
-        const label = chinese ? "链接" : "link";
-        return replace(from, to, "[" + label + "](" + selected + ")", 1, label.length);
-      }
-      return replace(from, to, "[" + sample + "](https://)", sample.length + 3, 8);
-    }
-    const mark = { bold: "**", italic: "*", code: "`", strike: "~~" }[kind];
-    const n = mark.length;
-    const wrapped = length => from >= length &&
-      doc.slice(from - length, from) === mark[0].repeat(length) && doc.slice(to, to + length) === mark[0].repeat(length);
-    // A single star toggles emphasis. Two stars on their own are bold.
-    const boldOnly = kind === "italic" && wrapped(2) && !wrapped(3);
-    if (!boldOnly && selected && wrapped(n)) {
-      return replace(from - n, to + n, selected, 0, selected.length);
-    }
-    if (selected.length > n * 2 && selected.startsWith(mark) && selected.endsWith(mark)) {
-      return replace(from, to, selected.slice(n, -n), 0, selected.length - 2 * n);
-    }
-    return replace(from, to, mark + sample + mark, n, sample.length);
-  }
-
-  function block(kind, doc, from, to) {
-    const start = from ? doc.lastIndexOf("\n", from - 1) + 1 : 0;
-    const next = doc.indexOf("\n", to > from && doc[to - 1] === "\n" ? to - 1 : to);
-    const end = next < 0 ? doc.length : next;
-    const lines = doc.slice(start, end).split("\n");
-    const heading = /^h[1-6]$/.test(kind);
-    const prefix = i => heading ? "#".repeat(Number(kind[1])) + " " :
-      kind === "quote" ? "> " : kind === "ordered" ? (i + 1) + ". " : "- ";
-    const marker = heading ? /^#{1,6} / : kind === "quote" ? /^> / : /^(?:[-+*]|\d+[.)]) /;
-    const remove = lines.every((line, i) => line.startsWith(prefix(i)));
-    const updated = lines.map((line, i) => (remove ? "" : prefix(i)) + line.replace(marker, "")).join("\n");
-    const caret = Math.max(0, from - start + updated.length - (end - start));
-    return from === to ? replace(start, end, updated, caret, 0) :
-      replace(start, end, updated, 0, updated.length);
-  }
-
   function format(kind) {
     if (readOnly) return false;
     if (kind === "undo" || kind === "redo") return core().editHistory(kind);
-    const snap = core().snapshot();
-    if (!snap || snap.composing) return false;
-    const from = snap.selection?.location ?? snap.caret;
-    const to = from + (snap.selection?.length ?? 0);
-    if (["bold", "italic", "link", "code", "strike"].includes(kind)) return inline(kind, snap.text, from, to);
-    if (/^(?:h[1-6]|list|ordered|quote)$/.test(kind)) return block(kind, snap.text, from, to);
-    return false;
+    return core().format(kind);
   }
 
   const api = window.editor = {
@@ -147,17 +95,6 @@
     find: (query, backward = false) => query ?
       core().find(backward ? "previous" : "next", query) : core().find("open"),
   };
-
-  // The shared editor handles Mod+S, Mod+F, undo and redo itself.
-  host.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) ||
-        event.altKey || event.shiftKey || !event.target.closest(".cm-content")) return;
-    const action = { b: "bold", i: "italic", k: "link" }[event.key.toLowerCase()];
-    if (action) {
-      event.preventDefault();
-      format(action);
-    }
-  }, true);
 
   // macOS Command-click is handled by the shared editor.
   host.addEventListener("mousedown", event => {

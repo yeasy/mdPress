@@ -6,6 +6,11 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
+let formatMarkdown;
+test.before(async () => {
+  ({ formatMarkdown } = await import("../../macos/live-preview/format.js"));
+});
+
 // Exercise host-to-editor offsets without a browser or Electron install.
 // The shared editor itself runs in the Live Preview browser tests.
 function harness() {
@@ -28,6 +33,19 @@ function harness() {
     },
     snapshot: () => state,
     reveal(range) { select(range.location, range.length); return true; },
+    format(kind) {
+      const doc = {
+        length: state.text.length,
+        sliceString: (from, to) => state.text.slice(from, to),
+        lineAt(pos) {
+          const end = state.text.indexOf('\n', pos);
+          return { from: pos ? state.text.lastIndexOf('\n', pos - 1) + 1 : 0, to: end < 0 ? state.text.length : end };
+        },
+      };
+      return formatMarkdown(kind, doc, state.selection?.location ?? state.caret, state.caret,
+        state.options.language === 'zh-Hans', (from, to, insert, offset, length) =>
+          this.replaceRange({ location: from, length: to - from }, insert, { location: from + offset, length }));
+    },
     replaceRange(range, insert, selection) {
       state.text = state.text.slice(0, range.location) + insert + state.text.slice(range.location + range.length);
       select(selection.location, selection.length);

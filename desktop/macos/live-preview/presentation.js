@@ -51,6 +51,7 @@ function linkDestination(doc, url) {
 }
 
 export function leadingMetadata(doc) {
+  if (doc.sliceString(0, 3) !== "---") return null;
   const match = /^---[ \t]*\n([\s\S]*?)(?:^---|^\.\.\.)[ \t]*(?=\n|$)/m
     .exec(doc.sliceString(0, Math.min(doc.length, 20000)));
   return match?.index === 0 ? match : null;
@@ -63,8 +64,11 @@ function referenceTargets(doc, tree, metadataEnd) {
   if (cached?.tree === tree) return cached;
   const targets = new Map();
   tree.iterate({
-    enter({ node }) {
-      if (node.name !== "LinkReference" || node.from < metadataEnd) return;
+    enter(ref) {
+      // Definitions can be nested in lists and quotes, never in inline syntax.
+      if (ref.name !== "LinkReference") return ref.name === "Document" || ref.type.is("BlockContext");
+      if (ref.from < metadataEnd) return false;
+      const node = ref.node;
       const label = node.getChild("LinkLabel");
       const url = node.getChild("URL");
       if (!label || !url) return false;
@@ -512,7 +516,7 @@ function caretMarks(state) {
   return keys.join(",");
 }
 
-function presentation(state) {
+function presentation(state, patch) {
   const { doc } = state;
   const lines = selectionLines(state);
   const isActive = (from, to) => lines.some(line => from <= line.to && to > line.from);
@@ -543,7 +547,7 @@ function presentation(state) {
   // The metadata is an editable block and is never interpreted as HTML.
   const metadata = leadingMetadata(doc);
   const metadataEnd = metadata?.[0].length ?? 0;
-  if (metadataEnd && !isActive(0, metadataEnd)) {
+  if (metadataEnd && !patch && !isActive(0, metadataEnd)) {
     let offset = doc.line(1).to + 1;
     const records = metadata[1].trimEnd().split("\n").map(text => {
       const row = { offset, text };
@@ -556,15 +560,14 @@ function presentation(state) {
   const tree = syntaxTree(state);
   const { targets: references, key: referenceKey } = referenceTargets(doc, tree, metadataEnd);
   tree.iterate({
+    from: patch?.from, to: patch?.to,
     enter(ref) {
-      const node = ref.node;
-      const { from, to, name } = node;
+      const { from, to, name } = ref;
       if (name === "Document") return;
       if (from < metadataEnd) return false;
 
       const active = isActive(from, to);
-      const startsLine = doc.lineAt(from).from === from;
-      const endsLine = doc.lineAt(to).to === to;
+      const node = ref.node;
       if (name === "Paragraph" && softBreaks.length) {
         for (const position of softBreaks) {
           if (position <= from || position >= to || doc.sliceString(position, position + 1) !== "\n" ||
@@ -574,7 +577,8 @@ function presentation(state) {
       }
       if (name === "FencedCode" || name === "CodeBlock") {
         const diagram = name === "FencedCode" ? mermaidCode(doc, node) : null;
-        if (!active && startsLine && endsLine) {
+        const endsLine = doc.lineAt(to).to === to;
+        if (!active && endsLine && doc.lineAt(from).from === from) {
           block(from, to, diagram === null ? codeWidget(doc, node) : new MermaidWidget(diagram, false));
         } else {
           const first = doc.lineAt(from).number;
@@ -589,17 +593,15 @@ function presentation(state) {
         return false;
       }
 
-      if (name === "Table" && !active && startsLine && endsLine) {
-        block(from, to, tableWidget(doc, node, references, referenceKey));
-        return false;
-      }
-      if (name === "HorizontalRule" && !active && startsLine && endsLine) {
-        block(from, to, new BlockWidget("rule", source(doc, node), null, ""));
+      if ((name === "Table" || name === "HorizontalRule") && !active &&
+          doc.lineAt(from).from === from && doc.lineAt(to).to === to) {
+        block(from, to, name === "Table" ? tableWidget(doc, node, references, referenceKey)
+          : new BlockWidget("rule", source(doc, node), null, ""));
         return false;
       }
       if (name === "MarkdownMath") {
         const formula = mathText(doc, node);
-        if (startsLine && endsLine && source(doc, node).startsWith("$$")) {
+        if (source(doc, node).startsWith("$$") && doc.lineAt(from).from === from && doc.lineAt(to).to === to) {
           if (active) return false;
           block(from, to, new BlockWidget("formula", source(doc, node), { formula }, ""));
         } else if (!atMark(from, to) && doc.lineAt(from).number === doc.lineAt(to).number) {
@@ -701,7 +703,50 @@ function presentation(state) {
       }
     },
   });
-  return Decoration.set(decorations, true);
+  if (!patch) return Decoration.set(decorations, true);
+  return patch.decorations.update({
+    filterFrom: patch.from, filterTo: patch.to, filter: () => false,
+    add: decorations, sort: true,
+  });
+}
+
+// Moving the caret only changes the blocks the selection leaves or enters.
+// Also reuse the other blocks when typing within a single paragraph, but
+// never across a change to Markdown structure or a reference definition.
+function localPresentation(transaction, decorations) {
+  const { startState: before, state: after } = transaction;
+  if (after.facet(passage) || before.selection.ranges.length !== 1 || after.selection.ranges.length !== 1) return;
+  const tree = syntaxTree(after);
+  const old = before.selection.main, next = after.selection.main;
+  let from, to;
+  if (transaction.docChanged) {
+    const prior = syntaxTree(before);
+    if (prior.length !== before.doc.length || tree.length !== after.doc.length) return;
+    const first = prior.topNode.childAfter(before.doc.lineAt(old.from).from);
+    if (first?.name !== "Paragraph" || old.from < first.from || old.to > first.to) return;
+    const last = tree.topNode.childAfter(first.from);
+    if (last?.name !== "Paragraph" || last.from !== first.from || next.from < last.from || next.to > last.to ||
+        last.to - first.to !== after.doc.length - before.doc.length) return;
+    let local = true;
+    transaction.changes.iterChangedRanges((start, end) => {
+      if (start < first.from || end > first.to) local = false;
+    });
+    if (!local) return;
+    from = last.from;
+    to = last.to;
+  } else {
+    if (syntaxTree(before) !== tree) return;
+    from = after.doc.lineAt(Math.min(old.from, next.from)).from;
+    to = after.doc.lineAt(Math.max(old.to, next.to)).to;
+    const first = tree.topNode.childAfter(from), last = tree.topNode.childBefore(to);
+    if (first && first.from < from) from = first.from;
+    if (last && last.to > to) to = last.to;
+  }
+  from = after.doc.lineAt(from).from;
+  to = after.doc.lineAt(to).to;
+  if (from < (leadingMetadata(after.doc)?.[0].length ?? 0) ||
+      (transaction.docChanged && from < (leadingMetadata(before.doc)?.[0].length ?? 0))) return;
+  return { from, to, decorations: decorations.map(transaction.changes) };
 }
 
 const liveDecorations = StateField.define({
@@ -715,7 +760,9 @@ const liveDecorations = StateField.define({
     const selectionChange = transaction.selection && current.focused && (transaction.state.facet(passage) ||
       caretMarks(transaction.startState) !== caretMarks(transaction.state) ||
       JSON.stringify(selectionLines(transaction.startState)) !== JSON.stringify(selectionLines(transaction.state)));
-    return transaction.docChanged || visibleChange || selectionChange ? presentation(transaction.state) : decorations;
+    if (!transaction.docChanged && !visibleChange && !selectionChange) return decorations;
+    const patch = previous === current ? localPresentation(transaction, decorations) : null;
+    return presentation(transaction.state, patch);
   },
   provide: field => EditorView.decorations.from(field),
 });

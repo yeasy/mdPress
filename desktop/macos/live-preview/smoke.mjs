@@ -144,6 +144,9 @@ async function testWebKit() {
     await page.keyboard.insertText("中文");
     assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "中文");
     await testOutline(page);
+    await testImageInsertion(browser);
+    await testFormatting(browser);
+    await testEditorZoom(browser);
     await testLayout(browser);
     await testSplitViewport(browser);
     await testPassageClicks(browser);
@@ -152,10 +155,57 @@ async function testWebKit() {
     await testHeadingFolds(browser);
     await testMermaid(browser);
     await testVim(browser);
+    await testCandidateKeys(browser);
     console.log("WebKit Live Preview checks passed.");
   } finally {
     await browser.close();
   }
+}
+
+async function testImageInsertion(browser) {
+  const page = await startPage(browser, "第一行🙂\n末行", { imageInsertion: true });
+  const marker = "![图](images/test.png)";
+  const original = "第一行🙂\n末行";
+  const result = await page.evaluate(marker => {
+    const editor = window.mdpressEditor;
+    const line = document.querySelectorAll(".cm-line")[1].getBoundingClientRect();
+    const id = editor.beginImageInsertion({ x: line.left, y: line.top + line.height / 2 });
+    const inserted = editor.finishImageInsertion(id, marker);
+    const { text, caret } = editor.snapshot();
+    const repeated = editor.finishImageInsertion(id, marker);
+    editor.editHistory("undo");
+    return { inserted, text, caret, repeated, restored: editor.snapshot().text };
+  }, marker);
+  assert.deepEqual(result, {
+    inserted: true, text: "第一行🙂\n" + marker + "末行", caret: "第一行🙂\n".length + marker.length,
+    repeated: false, restored: original,
+  });
+  await page.evaluate(() => {
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    const file = new File(["image bytes"], "pasted.png", { type: "image/png" });
+    Object.defineProperty(paste, "clipboardData", { value: { files: [file] } });
+    document.querySelector(".cm-content").dispatchEvent(paste);
+  });
+  await page.waitForFunction(() => events.some(event => event.type === "pasteImage"));
+  const paste = await page.evaluate(() => events.find(event => event.type === "pasteImage"));
+  assert.equal(Buffer.from(paste.data, "base64").toString(), "image bytes");
+  // Typing or switching documents during the asynchronous copy invalidates it.
+  await page.evaluate(() => mdpressEditor.replaceRange({ location: 0, length: 0 }, "字", { location: 1, length: 0 }));
+  assert.equal(await page.evaluate(id => mdpressEditor.finishImageInsertion(id, "wrong"), paste.id), false);
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "字" + original);
+  assert.equal(await page.evaluate(() => {
+    const id = mdpressEditor.beginImageInsertion();
+    mdpressEditor.open("other tab", { imageInsertion: true });
+    return mdpressEditor.finishImageInsertion(id, "wrong");
+  }), false);
+  assert.equal(await page.evaluate(() => {
+    const content = document.querySelector(".cm-content");
+    content.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const id = mdpressEditor.beginImageInsertion();
+    content.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    return id;
+  }), null);
+  await page.close();
 }
 
 async function testOutline(page) {
@@ -220,10 +270,91 @@ async function testOutline(page) {
   assert.equal(await page.evaluate(() => events.some(event => event.type === "save")), false);
 }
 
+async function testCandidateKeys(browser) {
+  const page = await startPage(browser, "- 正文");
+  page.setDefaultTimeout(5000);
+  const result = await page.evaluate(() => {
+    mdpressEditor.reveal({ location: 4, length: 0 });
+    const content = document.querySelector(".cm-content");
+    // Some IMEs mark only the key itself at the edges of a composition.
+    // Default handling must remain available to the candidate window.
+    const candidate = (key, keyCode, isComposing) => {
+      const options = { key, keyCode, isComposing, bubbles: true, cancelable: true };
+      const unhandled = content.dispatchEvent(new KeyboardEvent("keydown", options));
+      content.dispatchEvent(new KeyboardEvent("keyup", options));
+      return unhandled;
+    };
+    content.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const enter = candidate("Enter", 13, true);
+    const arrow = candidate("ArrowLeft", 37, true);
+    content.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    const backspace = candidate("Backspace", 229, false);
+    const escape = candidate("Escape", 229, false);
+    const { text, caret } = mdpressEditor.snapshot();
+    return [enter, arrow, backspace, escape, document.activeElement === content, text, caret];
+  });
+  assert.deepEqual(result, [true, true, true, true, true, "- 正文", 4]);
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().text), "- 正文\n- ");
+
+  assert.deepEqual(await page.evaluate(() => {
+    const parent = document.body.appendChild(document.createElement("div"));
+    let keys = 0;
+    const passage = window.__mdpressCreatePassageEditor(parent, "段落", {
+      caret: 2, paragraphBreaks: true, label: "Passage", onChange() {}, onKeyDown() { keys++; return false; },
+    });
+    passage.focus();
+    const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+    passage.element.dispatchEvent(event);
+    return [keys, event.defaultPrevented, passage.value()];
+  }), [0, false, "段落"]);
+  await page.close();
+}
+
+async function testCandidateHistory(browser) {
+  const page = await startPage(browser, "正文");
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => mdpressEditor.reveal({ location: 2, length: 0 }));
+  const tools = await page.context().newCDPSession(page);
+  await page.keyboard.type("abc");
+  for (const text of ["z", "zhong"]) {
+    await tools.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  }
+  await page.waitForFunction(() => mdpressEditor.snapshot().text === "正文abczhong");
+  assert.deepEqual(await page.evaluate(() => {
+    const content = document.querySelector(".cm-content");
+    const undo = new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true });
+    content.dispatchEvent(undo);
+    return [undo.defaultPrevented, mdpressEditor.editHistory("undo"), mdpressEditor.snapshot().text];
+  }), [true, false, "正文abczhong"]);
+  await tools.send("Input.insertText", { text: "中" });
+  await page.waitForFunction(() => !mdpressEditor.snapshot().composing && mdpressEditor.snapshot().text === "正文abc中");
+  assert.deepEqual(await page.evaluate(() => ["undo", "redo"].map(command =>
+    mdpressEditor.editHistory(command) && mdpressEditor.snapshot().text)), ["正文abc", "正文abc中"]);
+
+  // CodeMirror clears the selected paragraphs before inserting the first
+  // pinyin letter. The empty document must never look committed to Swift.
+  const paragraphs = "第一段\n\n第二段";
+  await page.evaluate(text => {
+    mdpressEditor.open(text);
+    mdpressEditor.reveal({ location: 0, length: text.length });
+    events.length = 0;
+  }, paragraphs);
+  await tools.send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
+  await page.waitForFunction(() => mdpressEditor.snapshot().text === "zhong");
+  assert.ok(await page.evaluate(() => events.filter(event => event.type === "change").every(event => event.composing)));
+  await tools.send("Input.insertText", { text: "中" });
+  await page.waitForFunction(() => !mdpressEditor.snapshot().composing && mdpressEditor.snapshot().text === "中");
+  assert.equal(await page.evaluate(() => mdpressEditor.editHistory("undo") && mdpressEditor.snapshot().text), paragraphs);
+  await page.close();
+}
+
 // Chromium's input protocol can drive real composition and commit events in headless mode.
 async function testIME() {
   const imeBrowser = await chromium.launch({ channel: "chrome" });
   try {
+    await testCandidateKeys(imeBrowser);
+    await testCandidateHistory(imeBrowser);
     const page = await startPage(imeBrowser, "**标题**\n\n正文");
     page.setDefaultTimeout(5000);
     await page.evaluate(() => {
@@ -271,6 +402,81 @@ async function testIME() {
   } finally {
     await imeBrowser.close();
   }
+}
+
+async function testEditorZoom(browser) {
+  const page = await startPage(browser, "中文".repeat(500));
+  for (const source of [false, true]) {
+    await page.evaluate(source => {
+      mdpressEditor.setSourceMode(source);
+      mdpressEditor.reveal({ location: 100, length: 0 });
+    }, source);
+    await page.waitForSelector(".cm-cursor");
+    for (const size of source ? [21, 14] : [25.5, 17]) {
+      await page.evaluate(size => {
+        document.querySelector(".cm-content").style.fontSize = size + "px";
+        document.dispatchEvent(new Event("mdpress-typography"));
+      }, size);
+      await page.waitForFunction(() => {
+        const range = document.getSelection().getRangeAt(0);
+        const text = range.getBoundingClientRect();
+        const cursor = document.querySelector(".cm-cursor").getBoundingClientRect();
+        return text.height > 0 && Math.abs(cursor.left - text.left) <= 3 &&
+          cursor.top <= text.bottom && cursor.bottom >= text.top;
+      }, null, { timeout: 3000 });
+      assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), 100);
+    }
+  }
+  await page.close();
+}
+
+async function testFormatting(browser) {
+  const page = await startPage(browser, "🌙 中文  笔记", { language: "zh-Hans" });
+  const text = () => page.evaluate(() => mdpressEditor.snapshot().text);
+  await page.evaluate(() => mdpressEditor.reveal({ location: 2, length: 5 }));
+  await page.keyboard.press("Meta+b");
+  assert.equal(await text(), "🌙 **中文**  笔记");
+  await page.keyboard.press("Meta+i");
+  assert.equal(await text(), "🌙 ***中文***  笔记");
+  await page.keyboard.press("Meta+z");
+  assert.equal(await text(), "🌙 **中文**  笔记");
+  await page.keyboard.press("Meta+b");
+  assert.equal(await text(), "🌙 中文  笔记");
+  await page.evaluate(() => mdpressEditor.setSourceMode(true));
+  await page.keyboard.press("Meta+k");
+  assert.equal(await text(), "🌙 [中文](https://)  笔记");
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().selection.text), "https://");
+  await page.keyboard.insertText("https://example.org");
+  await page.keyboard.press("Meta+k");
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().selection.text), "https://example.org");
+  await page.evaluate(() => {
+    mdpressEditor.open("A   B");
+    mdpressEditor.reveal({ location: 1, length: 3 });
+  });
+  await page.keyboard.press("Meta+i");
+  await page.keyboard.insertText("中");
+  assert.equal(await text(), "A中B");
+  await page.evaluate(() => {
+    mdpressEditor.open("**标题**");
+    mdpressEditor.reveal({ location: 3, length: 0 });
+  });
+  await page.keyboard.press("Meta+b");
+  assert.equal(await text(), "标题");
+  assert.equal(await page.evaluate(() => mdpressEditor.snapshot().caret), 1);
+  await page.evaluate(() => {
+    mdpressEditor.open("一段\n\n二段\n正文");
+    mdpressEditor.reveal({ location: 0, length: 7 });
+    mdpressEditor.format("h2");
+  });
+  assert.equal(await text(), "## 一段\n\n## 二段\n正文");
+  await page.evaluate(() => mdpressEditor.format("h2"));
+  assert.equal(await text(), "一段\n\n二段\n正文");
+  await page.evaluate(() => mdpressEditor.format("ordered"));
+  assert.equal(await text(), "1. 一段\n\n2. 二段\n正文");
+  await page.evaluate(() => mdpressEditor.open("只读", { readOnly: true }));
+  assert.equal(await page.evaluate(() => mdpressEditor.format("bold")), false);
+  assert.equal(await text(), "只读");
+  await page.close();
 }
 
 async function testLayout(browser) {
@@ -375,6 +581,20 @@ async function testSplitViewport(browser) {
   const restored = await right.evaluate(() => mdpressEditor.captureViewport());
   assert.equal(paragraph(restored.position), paragraph(original.position));
   assert.equal(await right.evaluate(() => mdpressEditor.snapshot().caret), 4);
+
+  // Before parsing, each table is three lines of source. Restoring against
+  // that height used to put a reader at the end instead of three quarters in.
+  await right.evaluate(() => {
+    const tables = Array.from({ length: 1400 }, (_, i) =>
+      i % 10 === 0 ? "## Section " + i : "| A | B |\n| --- | --- |\n| " + i + " | Text |").join("\n\n");
+    window.events.length = 0;
+    mdpressEditor.open(tables, { outline: true, scrollFraction: 0.75, caret: 2 });
+  });
+  await right.waitForFunction(() => events.some(event => event.type === "outline") &&
+    events.some(event => event.type === "scroll"));
+  const resumed = await right.evaluate(() => mdpressEditor.snapshot());
+  assert.ok(Math.abs(resumed.scrollFraction - 0.75) < 0.06, "Resumed at " + resumed.scrollFraction);
+  assert.equal(resumed.caret, 2);
   await left.close();
   await right.close();
 }
