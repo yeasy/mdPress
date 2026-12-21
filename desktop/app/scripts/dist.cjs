@@ -5,7 +5,6 @@ const path = require('node:path');
 const asar = require('@electron/asar');
 const {build} = require('electron-builder');
 const {app, root, prepare, engine} = require('./prepare.cjs');
-const {build: config} = require('../package.json');
 
 // Place the notices alongside the executable, readable without ASAR tools.
 function copyLicenses() {
@@ -22,6 +21,13 @@ function copyLicenses() {
   copy('desktop/app/vendor/THIRD-PARTY-NOTICES.txt');
   copy('desktop/app/node_modules/electron/dist/LICENSE', 'Electron.txt');
   copy('desktop/app/node_modules/electron/dist/LICENSES.chromium.html');
+}
+
+// electron-builder merges package.json automatically and concatenates resource
+// lists. Repeating the config schedules concurrent writes to the same .exe.
+function checkResources({packager}) {
+  const engines = packager.config.extraResources.filter(item => item.to === 'engine');
+  if (engines.length !== 1) throw new Error('Expected one copy of the mdPress engine');
 }
 
 async function checkPackage({appOutDir, packager}) {
@@ -50,10 +56,13 @@ async function main() {
   const files = await build({
     projectDir: app,
     publish: 'never',
-    config: {...config, extraMetadata: {version}, afterPack: checkPackage},
+    config: {extraMetadata: {version}, beforePack: checkResources, afterPack: checkPackage},
   });
   const installers = files.filter(file => /\.(dmg|AppImage|exe|deb)$/.test(file));
-  if (!installers.length) throw new Error('No desktop installers built');
+  const required = {win32: ['.exe'], darwin: ['.dmg'], linux: ['.AppImage', '.deb']};
+  for (const extension of required[process.platform]) {
+    if (!installers.some(file => file.endsWith(extension))) throw new Error('Missing installer ' + extension);
+  }
   for (const file of installers) {
     const hash = createHash('sha256');
     for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
@@ -64,4 +73,6 @@ async function main() {
 main().catch(err => {
   console.error(err);
   process.exitCode = 1;
+  // Match the builder CLI. A child process finishing can reset exitCode.
+  process.on('exit', () => { process.exitCode = 1; });
 });

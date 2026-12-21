@@ -24,19 +24,15 @@ jobs:
           - platform: Windows-x64
             os: windows-latest
             installer: exe
-            executable: win-unpacked/mdPress Desktop.exe
           - platform: Linux-x64
             os: ubuntu-24.04
             installer: AppImage
-            executable: linux-unpacked/mdpress-desktop
           - platform: macOS-arm64
             os: macos-26
             installer: dmg
-            executable: mac-arm64/mdPress Desktop.app/Contents/MacOS/mdPress Desktop
           - platform: macOS-x64
             os: macos-26-intel
             installer: dmg
-            executable: mac/mdPress Desktop.app/Contents/MacOS/mdPress Desktop
     defaults:
       run:
         working-directory: desktop/app
@@ -57,19 +53,40 @@ jobs:
         run: npm run dist
       - name: Run desktop tests
         run: npm test
-      - name: Smoke-test the packaged application
-        env:
-          MDPRESS_TEST_EXECUTABLE: ${{ github.workspace }}/bin/desktop/${{ matrix.executable }}
+      - name: Install the Windows package and test the installed application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-Item ../../bin/desktop/*.exe
+          $dest = Join-Path $env:RUNNER_TEMP 'mdpress-installed'
+          $job = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$dest" -Wait -PassThru
+          if ($job.ExitCode -ne 0) { throw "Install failed with code $($job.ExitCode)" }
+          $env:MDPRESS_TEST_EXECUTABLE = Join-Path $dest 'mdPress Desktop.exe'
+          npm run smoke
+      - name: Test the application on the mounted Mac disk image
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            HOME="$(mktemp -d "$RUNNER_TEMP/mdpress-desktop.XXXXXX")"
-            export HOME
+          mount="$RUNNER_TEMP/mdpress-mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" ../../bin/desktop/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          export MDPRESS_TEST_EXECUTABLE="$mount/mdPress Desktop.app/Contents/MacOS/mdPress Desktop"
+          npm run smoke
+      - name: Test the applications extracted from the AppImage and Debian package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOME="$(mktemp -d "$RUNNER_TEMP/mdpress-desktop.XXXXXX")"
+          export HOME
+          images=("$GITHUB_WORKSPACE"/bin/desktop/*.AppImage)
+          (cd "$HOME" && "${images[0]}" --appimage-extract >/dev/null)
+          dpkg-deb -x ../../bin/desktop/*.deb "$HOME/deb"
+          for dir in "$HOME/squashfs-root" "$HOME/deb/opt/mdPress Desktop"; do
+            export MDPRESS_TEST_EXECUTABLE="$dir/mdpress-desktop"
             xvfb-run -a npm run smoke
-          else
-            npm run smoke
-          fi
+          done
       # A single raw artifact downloads directly as an installer, without
       # an extra ZIP layer. GitHub still requires sign-in and read access.
       - name: Upload native installer
