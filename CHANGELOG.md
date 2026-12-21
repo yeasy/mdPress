@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+---
+
+## [0.29.0] - 2026-12-21
+
+This release also contains 0.28.1, which was prepared but never published.
+
 ### Upgrading
 
 - `mdpress upgrade` now needs a second source to confirm a download before installing it. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, the release's signature is checked as before. Without cosign, the download must match the checksum that the Homebrew tap publishes for the same release, and a different checksum there stops the upgrade. The tap covers macOS and Linux only and can lag a few minutes behind a release, so on Windows, or right after a release, install cosign or pass the new `--allow-unverified` flag to install on the release's own checksums alone.
@@ -16,12 +22,9 @@ All notable changes to this project will be documented in this file. The format 
 - mdPress Desktop keeps unsaved text when the app or the computer stops unexpectedly, and offers to restore it on the start page. If the file changed or disappeared in the meantime, the restored text can still be saved under a new name.
 - Paste screenshots or drag image files into a saved Markdown note in mdPress Desktop. Images are copied to an `images` folder beside the note, or linked in place if they are already in the open folder.
 - In the native Mac Markdown editor, drag images from Finder or paste screenshots. Use the Markdown menu for formatting, press ⌘K to edit a link, and zoom independently of the reader. Live Preview offers a narrower writing column on wide screens.
-
 - [mdPress Desktop preview](docs/manual/en/guide/cross-platform-desktop.md) for Windows, macOS and Linux. Edit local Markdown, search a research folder, import PDFs, EPUBs and web pages, and export HTML, websites, EPUBs and PDFs in one window. The native Mac app remains available.
-
 - Search a folder of PDFs, notes, DOCX, EPUB, HTML, and RTF on Windows, macOS, or Linux with `mdpress kb index --open`. The local index also powers terminal search and optional quoted answers from a local Ollama model.
 - Turn a PDF into editable Markdown chapters with `mdpress import report.pdf -o draft`. Import and folder search share the same PDF reader and support optional local OCR with Tesseract.
-
 - A fenced code block with the language `math`, as GitHub and GitLab write display math, is typeset as a formula in the site, HTML, PDF, ePub and Typst PDF instead of being shown as LaTeX code.
 - Images marked `{#fig-…}` and tables followed by a `{#tab-…}` line are numbered and captioned ("Figure 1: …"), and `{{ref:…}}` points to them, in every format including the Typst PDF.
 - The ePub's generated cover is a PNG when Chrome or Chromium is available, so reading systems and library views that ignore SVG covers show it.
@@ -34,7 +37,6 @@ All notable changes to this project will be documented in this file. The format 
 - When a search on a published site finds nothing, the panel suggests what to try next.
 - The native Mac preview shows a Save button and word counts on new drafts. An editable copy of the sample opens at the chapter you clicked. Quick Open selects the best match for a new query, and knowledge search keeps results visible during indexing.
 - When importing a local HTML file, the Mac app only copies images from its folder and subfolders. Remote images stay linked.
-
 - Chapter files inside the ePub are named by position (`ch001.xhtml`, `ch002.xhtml`, …). Long or non-Latin chapter titles used to produce file names that unzip tools and Calibre could not create, and retitling a chapter lost readers' positions.
 - The Typst PDF now numbers headings like the other formats, shows GitHub alerts (`> [!NOTE]`) as tinted boxes, and wraps long identifiers, hashes and URLs in code and tables instead of cutting them off.
 - Formulas use KaTeX 0.19.1, the version the Mac app's live preview already uses, so a formula looks the same in the app and in the built book.
@@ -52,11 +54,9 @@ All notable changes to this project will be documented in this file. The format 
 - `mdpress init` sets the book's language from its chapters when the folder has no README. A Chinese book used to be set up as English, with English labels on the cover, contents and search. Japanese and Korean books are no longer taken for Chinese.
 - Chinese input in the Mac editor keeps candidate keys out of Markdown commands. Undo after replacing several paragraphs with a Chinese phrase restores the original selection.
 - Long Markdown documents reopen closer to the previous scroll position. Moving the caret and typing within a paragraph reuse the formatting of unchanged blocks.
-
 - The native Mac app protects untitled drafts during Option-drop and rechecks edits made while quitting. Missing files no longer hide unsaved chapters, and switching tabs after Undo no longer restores discarded edits.
 - Fixed a crash when counting words in Markdown with Windows line endings and YAML front matter. Narrow windows keep the active document tab visible.
 - Changing import sources clears the previous result. The import sheet identifies invalid URL lines, and PDF preflight no longer reports success when the required browser is missing.
-
 - PDFs embed the bundled print fonts as TrueType instead of Type 3, which print-on-demand services rejected and some viewers drew blurred. The PDFs are also smaller.
 - A chapter nested under another in `SUMMARY.md` appears under its parent in the PDF bookmarks, as in the table of contents, and a parent chapter's own sections are numbered.
 - A PDF of a book with a heading called "Mermaid" no longer waits 15 seconds per pass, and a diagram that Mermaid rejects at build time is shown as code instead of failing again in the reader's browser.
@@ -78,6 +78,8 @@ All notable changes to this project will be documented in this file. The format 
 ---
 
 ## [0.28.1] - 2026-12-18
+
+Not published on its own; included in 0.29.0.
 
 ### Fixed
 
@@ -2198,8 +2200,9 @@ Large hardening release from a full project audit: correctness bugs across the M
 
 ---
 
-[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.28.1...HEAD
-[0.28.1]: https://github.com/yeasy/mdpress/compare/v0.28.0...v0.28.1
+[Unreleased]: https://github.com/yeasy/mdpress/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/yeasy/mdpress/compare/v0.28.0...v0.29.0
+[0.28.1]: https://github.com/yeasy/mdpress/compare/v0.28.0...18df879d
 [0.28.0]: https://github.com/yeasy/mdpress/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/yeasy/mdpress/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/yeasy/mdpress/compare/v0.26.0...v0.26.1

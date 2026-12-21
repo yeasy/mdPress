@@ -72,7 +72,7 @@ mdPress 严格区分「本机缓存」与「可共享的知识产物」：
 
 ## 在浏览器里查原文
 
-以下命令适用于 Windows、macOS 和 Linux。若 `mdpress kb --help` 没有列出 `index`，可按[源码安装说明](../getting-started/installation.md#用-go-安装或构建开发者)把 `@latest` 换成 `@main`，安装开发版。
+以下命令适用于 Windows、macOS 和 Linux。需要 mdPress 0.29.0 或更高版本。若 `mdpress kb --help` 没有列出 `index`，请先[安装最新版](../getting-started/installation.md)。
 
 在资料文件夹中打开终端，运行下面的命令。索引完成后，浏览器会自动打开本地搜索页。输入几个词，就能看到匹配的段落和出处，PDF 还会标出原页码。
 

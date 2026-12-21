@@ -94,7 +94,8 @@ v0.26.0  ███████████████████████�
 v0.26.1  █████████████████████████████████████████ released (2026-12-17)
 v0.27.0  █████████████████████████████████████████ released (2026-12-18)
 v0.28.0  █████████████████████████████████████████ released (2026-12-18)
-v0.28.1  █████████████████████████████████████████ released (2026-12-18)
+v0.28.1  █████████████████████████████████████████ included in v0.29.0
+v0.29.0  █████████████████████████████████████████ released (2026-12-21)
 v1.0.0 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ planned (target: 2027-Q1)
 ```
 
@@ -1504,6 +1505,10 @@ In the browser preview, a rebuilt page changes only the blocks that changed: pic
 ## v0.28.1 — Tables that keep Chinese phrases whole
 
 On the site and in single-file HTML, a table no longer squeezes short Chinese labels to one character per line or splits inline code across lines. Words break at spaces and punctuation, and a wide table scrolls sideways on a phone.
+
+## v0.29.0 — From research folder to finished book
+
+Search a folder of PDFs, notes and ebooks and turn a PDF into editable chapters on any system. mdPress Desktop previews writing, search and export in one window, and brings back unsaved text after a crash. Figures and tables are numbered and can be referenced, and `mdpress upgrade` confirms a download with a second source.
 
 ## v1.0.0 - Stable Release
 

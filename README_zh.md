@@ -89,7 +89,7 @@ mdpress build seasons --format epub
 
 Mac 版选「文件 → 导入为 Markdown…」，选择 PDF，保存为新书稿。扫描件会在 Mac 上自动识别文字。
 
-> **使用命令行**　导入 PDF、文件夹建库和 `kb ask` 已加入 `main`，v0.28.0 尚未包含。装有 Go 1.26 或更高版本时，运行 `go install github.com/yeasy/mdpress@main`，确保 Go 的 `bin` 目录在 PATH 中。
+> **使用命令行**　导入 PDF、文件夹建库和 `kb ask` 需要 v0.29.0 或更高版本。运行 `mdpress --version` 查看版本，旧版请先[安装最新版](docs/manual/zh/getting-started/installation.md)。
 
 把下面的 `report.pdf` 换成你的文件。第一条命令按页生成 Markdown，第二条在浏览器中打开新稿。原 PDF 保持不变。
 
@@ -106,7 +106,7 @@ mdpress serve --edit --open draft
 
 忘了哪篇论文提到过这个观点？在 Mac 版按 ⌘O 打开资料文件夹，点「设置知识库…」，保留默认的「段落搜索」，点「启用知识库」。索引完成后，点「查找段落」，输入记得的几个词，就能回到原文。
 
-用[开发版命令行](#把-pdf-变成可以改的稿子)也能搜索。在资料文件夹里打开终端，运行下面的命令。
+[v0.29.0 及以上的命令行](#把-pdf-变成可以改的稿子)也能搜索。在资料文件夹里打开终端，运行下面的命令。
 
 ```sh
 mdpress kb index --open
@@ -114,7 +114,7 @@ mdpress kb index --open
 
 在浏览器里输入几个词，一起搜 PDF、Markdown、TXT、DOCX、EPUB、HTML 和 RTF。结果会标出文件名、PDF 页码或小节标题。搜索在本机完成，无需账号或 AI。资料有变化时，再运行一次即可。
 
-也可以在终端运行 `mdpress kb search . "关键词"`，或用 [`kb ask`](docs/commands/kb_zh.md) 向本机的 Ollama 模型提问，带着引文核对答案。原生 Mac 版还可以自动整理资料卡、概念页和知识图谱。[知识库指南](docs/manual/zh/guide/knowledge-base.md)
+也可以在终端运行 `mdpress kb search "关键词"`，或用 [`kb ask`](docs/commands/kb_zh.md) 向本机的 Ollama 模型提问，带着引文核对答案。原生 Mac 版还可以自动整理资料卡、概念页和知识图谱。[知识库指南](docs/manual/zh/guide/knowledge-base.md)
 
 <a name="场景展示"></a><a name="能生成什么"></a>
 

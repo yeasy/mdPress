@@ -72,7 +72,7 @@ mdPress separates machine-local caches from shareable knowledge artifacts:
 
 ## Search in your browser
 
-These commands work on Windows, macOS, and Linux. If `mdpress kb --help` does not list `index`, follow the [Go installation instructions](../getting-started/installation.md#install-or-build-with-go-for-developers) and replace `@latest` with `@main` to install the development build.
+These commands work on Windows, macOS, and Linux. They need mdPress 0.29.0 or later. If `mdpress kb --help` does not list `index`, [install the latest version](../getting-started/installation.md).
 
 Open a terminal in your research folder and run the following command. When indexing finishes, your browser opens a local search page. Type a few words to see matching passages and their sources, including original PDF page numbers.
 
