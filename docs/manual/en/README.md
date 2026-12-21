@@ -1,10 +1,10 @@
 # mdPress User Manual
 
-Search your research folder, turn PDFs, web pages, and EPUBs into chapters, and edit the Markdown in your browser on Windows, macOS, or Linux. Publish a website, a single HTML file, a PDF, or an EPUB.
+Search your research folder, turn PDFs, web pages, and EPUBs into chapters, and edit the Markdown on your desktop or in your browser on Windows, macOS, or Linux. Publish a website, a single HTML file, a PDF, or an EPUB.
 
 ## Publish your first book
 
-If you prefer working in a window, follow the [Mac desktop guide](guide/desktop.md) to open a sample, edit a chapter, and export it. For the command line on macOS, Windows, or Linux, start with the [installation guide](getting-started/installation.md). It shows how to run mdPress from the folder you downloaded.
+Follow the [installation guide](getting-started/installation.md) to get **mdPress Desktop**. Choose **Open a sample**, change one sentence, save and click **Export**. See the [desktop guide](guide/cross-platform-desktop.md) for writing, search and publishing. Mac users can also use the [native Mac app](guide/desktop.md).
 
 If you can already run `mdpress` in your terminal, try these two commands:
 

@@ -1,8 +1,30 @@
 # 安装
 
+## mdPress Desktop 预览版
+
+Windows、macOS 和 Linux 共用同一套桌面界面。安装包内置编辑器、Go 引擎和 Chromium。写作、检索、导入文字版 PDF 和导出都无需配置命令行。
+
+1. 登录 GitHub，打开[桌面版构建列表](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)，点进最近一次成功的构建。每次构建保留 30 天。
+2. 在 **Artifacts** 中下载对应安装包。需要校验文件时，在该系统的构建摘要里查看 SHA-256。
+3. 安装后打开 **mdPress Desktop**，点「试读一篇示例」，改一句话并保存。[打开第一篇笔记](../guide/cross-platform-desktop.md)
+
+| 系统 | 文件名结尾 | 安装方法 |
+| --- | --- | --- |
+| Windows x64 | `.exe` | 双击，为当前用户安装 |
+| Apple 芯片的 Mac | `mac-arm64.dmg` | 打开镜像，把应用拖进「应用程序」 |
+| Intel Mac | `mac-x64.dmg` | 打开镜像，把应用拖进「应用程序」 |
+| Debian、Ubuntu x64 | `.deb` | 用系统的软件安装工具打开 |
+| 其他 Linux x64 | `.AppImage` | 在文件属性的「权限」中允许执行，然后双击 |
+
+预览版的 Windows 安装包尚未签名，Mac 版使用临时签名，未经 Apple 公证。系统可能提醒或阻止运行。请核对下载来源和校验值，遵守设备的安全策略。Linux 运行 AppImage 时如提示缺少 FUSE，在 Debian 或 Ubuntu 上可以直接改用上面的 DEB 包。
+
+下文的 Homebrew 桌面包和 macOS ZIP 提供独立的[原生 Mac 版](../guide/desktop.md)，可以与 mdPress Desktop 共存。
+
+## 命令行版
+
 **使用预编译的命令行版无需安装 Go。** 下载适合你电脑的版本、解压，然后在终端中运行即可。
 
-## 下载并生成第一本书
+### 下载并生成第一本书
 
 打开[最新发布页](https://github.com/yeasy/mdpress/releases/latest)。在 **Assets** 中，按电脑型号选择以对应名称结尾的文件。
 

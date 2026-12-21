@@ -1,10 +1,10 @@
 # mdPress 用户手册
 
-在 Windows、macOS 或 Linux 上，搜索资料文件夹，把 PDF、网页和 EPUB 整理成章节，在浏览器里编辑 Markdown，再导出网站、单文件 HTML、PDF 或 EPUB。
+在 Windows、macOS 或 Linux 上，搜索资料文件夹，把 PDF、网页和 EPUB 整理成章节，在桌面应用或浏览器里编辑 Markdown，再导出网站、单文件 HTML、PDF 或 EPUB。
 
 ## 发布第一本书
 
-喜欢用图形界面的 Mac 用户，可以按[桌面版指南](guide/desktop.md)打开样书，试着改一段文字，再导出成品。在 macOS、Windows 或 Linux 上使用命令行，请从[安装指南](getting-started/installation.md)开始。指南里有直接在下载目录运行的步骤。
+按[安装指南](getting-started/installation.md)下载 **mdPress Desktop**。选「试读一篇示例」，改一句话，保存后点「导出」。[跨平台桌面版指南](guide/cross-platform-desktop.md)介绍了写作、查资料和出版的完整流程。Mac 用户也可以继续使用[原生 Mac 版](guide/desktop.md)。
 
 如果已经能在终端运行 `mdpress`，用下面两条命令就能生成一本中文样书。
 
