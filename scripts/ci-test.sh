@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # ci-test.sh - full local pre-push check for mdPress.
 #
-# This is a DEVELOPER convenience script, not the CI pipeline. No workflow
-# invokes it; GitHub Actions runs the equivalent steps as separate jobs in
-# .github/workflows/ci.yml, and coverage is enforced by Codecov (see
-# codecov.yml) against the pull request's base commit rather than by the fixed
-# threshold below. The name once implied otherwise, which made the 80% line
-# below look like an enforced gate while coverage could regress on any green PR.
+# The Ubuntu job in .github/workflows/ci.yml uses scripts/check_coverage.py
+# to compare coverage with the base commit. The fixed threshold below applies
+# only to local runs.
 #
 # The threshold here is a local guard rail: it runs the full (non-short) suite,
 # so Chrome- and typst-dependent tests execute and the number is higher than the
