@@ -1,12 +1,26 @@
 # 文件夹知识库
 
-在 macOS 桌面版中，给已有的资料文件夹建立索引，就能一起搜索 PDF、Markdown、DOCX、EPUB、HTML 和 RTF。原文件留在原处，无需转换格式或手工打标签。
+在 Windows、macOS 和 Linux 上，可以一起搜索同一个文件夹里的 PDF、Markdown、TXT、DOCX、EPUB、HTML 和 RTF。原文件留在原处，无需转换格式或手工打标签。
 
-段落搜索在本机完成。开启自动整理后，资料卡和概念页以 Markdown 保存在 `.mdpress/knowledge/`，可以用编辑器阅读，也可以在 Windows、macOS 和 Linux 上用 `mdpress kb` 查询。
+## 在浏览器里查原文
+
+在资料文件夹中打开终端，运行下面的命令。索引完成后，浏览器会自动打开本地搜索页。输入几个词，就能看到匹配的段落和出处，PDF 还会标出原页码。
+
+```sh
+mdpress kb index --open
+```
+
+按 Ctrl+C 关闭搜索页服务。下次可以直接运行 `mdpress kb search . "关键词"`。增删或修改资料后，再运行一次 `mdpress kb index`。默认索引存放在系统缓存的 `mdpress/knowledge-index/` 下，包含提取的原文。可在资料文件夹根目录的 `.mdpressignore` 中排除文件。扫描件需要安装 Tesseract 和相应语言包。
+
+搜索无需 AI。要用本地模型回答问题，先用 `ollama list` 查看已安装的模型，再把 `mdpress kb ask . "问题" --model NAME` 中的 `NAME` 换成模型名称。请根据所附引文核对回答。更多选项见[命令行参考](../reference/cli-commands.md#kb)。
+
+## macOS 桌面版
+
+以下操作使用桌面版独立的索引和系统文字识别。开启自动整理后，资料卡和概念页以 Markdown 保存在 `.mdpress/knowledge/`，三个系统都能用 `mdpress kb` 查询。
 
 ![mdPress 文件夹知识库本地优先工作流](../assets/kb-workflow-zh.png)
 
-## 60 秒上手
+### 60 秒上手
 
 1. **打开资料文件夹。** 按 ⌘O 选择文件夹，也可以从访达把文件夹拖到窗口里。
 2. **启用段落搜索。** 在侧栏点「设置知识库…」，保留默认的「段落搜索」，点「启用知识库」。首次索引需要一些时间，扫描件会在本机识别文字。

@@ -1,12 +1,26 @@
 # Folder Knowledge Base
 
-Turn any folder of PDFs, Markdown notes, Word documents, EPUBs, HTML pages, and RTF files into a searchable, citable knowledge base on your Mac—without moving files, changing their format, or tagging anything by hand.
+Search PDFs, Markdown, text files, DOCX, EPUBs, HTML, and RTF together on Windows, macOS, or Linux. Leave files where they are, in their original formats, without tagging anything by hand.
 
-Passage search runs on your Mac. Auto-organize writes source cards and concept pages as Markdown in `.mdpress/knowledge/`. Open them in an editor or query them with `mdpress kb` on Windows, macOS, or Linux.
+## Search in your browser
+
+Open a terminal in your research folder and run the following command. When indexing finishes, your browser opens a local search page. Type a few words to see matching passages and their sources, including original PDF page numbers.
+
+```sh
+mdpress kb index --open
+```
+
+Press Ctrl+C to stop the server. You can still run `mdpress kb search . "keywords"` in the terminal. Run `mdpress kb index` again after adding, editing, or deleting files. The index contains extracted text and defaults to `mdpress/knowledge-index/` in your system cache. Use `.mdpressignore` in the folder root to exclude files. Scans need Tesseract and the relevant language data.
+
+Search works without AI. To ask a local model, use `ollama list` to find its name, then replace `NAME` in `mdpress kb ask . "question" --model NAME`. Check the answer against the quotes. See the [CLI reference](../reference/cli-commands.md#kb) for options.
+
+## macOS desktop app
+
+The following steps use the app’s separate index and built-in macOS text recognition. Auto-organize writes source cards and concept pages as Markdown in `.mdpress/knowledge/`. Query them with `mdpress kb` on all three platforms.
 
 ![mdPress Folder Knowledge Base local-first workflow](../assets/kb-workflow.png)
 
-## Get started in 60 seconds
+### Get started in 60 seconds
 
 1. **Open your folder.** Press ⌘O in the macOS app or drag a folder from Finder onto the window.
 2. **Enable passage search.** Click **Set Up Knowledge Base…** in the sidebar. Keep **Passage search** selected and click **Enable Knowledge Base**. The first index can take a while, especially for scanned PDFs that need on-device text recognition.

@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- Search a folder of PDFs, notes, DOCX, EPUB, HTML, and RTF on Windows, macOS, or Linux with `mdpress kb index --open`. The local index also powers terminal search and optional quoted answers from a local Ollama model.
+- Turn a PDF into editable Markdown chapters with `mdpress import report.pdf -o draft`. Import and folder search share the same PDF reader and support optional local OCR with Tesseract.
+
 - A fenced code block with the language `math`, as GitHub and GitLab write display math, is typeset as a formula in the site, HTML, PDF, ePub and Typst PDF instead of being shown as LaTeX code.
 - Images marked `{#fig-…}` and tables followed by a `{#tab-…}` line are numbered and captioned ("Figure 1: …"), and `{{ref:…}}` points to them, in every format including the Typst PDF.
 - The ePub's generated cover is a PNG when Chrome or Chromium is available, so reading systems and library views that ignore SVG covers show it.

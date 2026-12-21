@@ -6,7 +6,7 @@
 
 mdPress 是一款开源的 Markdown 编辑器和出版工具，支持 **Windows、macOS 和 Linux**。
 
-从本地知识库查找资料，把网页和 EPUB 整理成章节，在浏览器里直接编辑 Markdown。写好后，用同一份稿子生成可搜索的网站、单文件 HTML、PDF 和 EPUB。
+从堆满资料的文件夹里找回读过的那句话，把 PDF、网页和 EPUB 整理成章节，在浏览器里编辑 Markdown。写好后，用同一份稿子生成可搜索的网站、单文件 HTML、PDF 和 EPUB。
 
 **开始使用**　[Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [下载样书（四种格式）](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [文件夹知识库](#文件夹知识库) · [中文手册](docs/manual/zh/SUMMARY.md)
 
@@ -77,19 +77,32 @@ mdpress import spring.html summer.html -o seasons
 mdpress build seasons --format epub
 ```
 
-**从 PDF 开始**　在 macOS 桌面版选「文件 → 导入为 Markdown…」。扫描件会在本机识别文字，图片、表格和公式需要对照原文补充。[桌面版指南](docs/manual/zh/guide/desktop.md)
+### 把 PDF 变成可以改的稿子
+
+> **在 Windows、macOS 和 Linux 上试用**　命令行导入 PDF 和文件夹建库已加入 `main`，v0.28.0 尚未包含。装有 Go 1.26 或更高版本时，运行 `go install github.com/yeasy/mdpress@main`，确保 Go 的 `bin` 目录在 PATH 中。
+
+把下面的 `report.pdf` 换成你的文件。第一条命令按页生成 Markdown，第二条在浏览器中打开新稿。原 PDF 保持不变。
+
+```sh
+mdpress import report.pdf -o draft
+mdpress serve --edit --open draft
+```
+
+文字版 PDF 可以直接导入。扫描件需要本机安装 Tesseract 和相应语言包。图片、表格和公式请对照原件检查。[PDF 导入说明](docs/commands/import_zh.md#导入-pdf)
 
 <a name="文件夹知识库"></a><a name="把任意文件夹变成知识库"></a>
 
 ### 在资料里找到原文
 
-记得读过一句话，却忘了在哪份 PDF 里？用 **macOS 桌面版** 给现有文件夹建一个知识库。PDF、Markdown、DOCX、EPUB、HTML 和 RTF 可以一起搜，原文件留在原处。
+忘了哪篇论文提到过这个观点？在资料文件夹里打开终端，运行一条命令。请使用[上面的开发版](#把-pdf-变成可以改的稿子)。
 
-1. 拖入文件夹，点「设置知识库…」，选「段落搜索」并点「启用知识库」。
-2. 索引完成后，点「查找段落」，输入记得的几个词。搜索在本机完成，无需 AI。
-3. 想继续追问，可以接入 AI，切换到「问答」。点出处回到 PDF 原页或 Markdown 标题，点「存为笔记」把问答和原文链接一起保存为 Markdown。
+```sh
+mdpress kb index --open
+```
 
-开启「自动整理」后，资料卡和概念页会以 Markdown 保存在 `.mdpress/knowledge/`。在 **Windows、macOS 和 Linux** 上，都可以用 [`mdpress kb`](docs/COMMANDS_zh.md#kb) 只读查询这些文件。[知识库指南](docs/manual/zh/guide/knowledge-base.md)
+在浏览器里输入几个词，一起搜 PDF、Markdown、TXT、DOCX、EPUB、HTML 和 RTF。结果会标出文件名、PDF 页码或小节标题。搜索在本机完成，无需账号或 AI。资料有变化时，再运行一次即可。
+
+也可以在终端运行 `mdpress kb search . "关键词"`，或用 [`kb ask`](docs/commands/kb_zh.md) 向本机的 Ollama 模型提问，带着引文核对答案。macOS 桌面版还可以自动整理资料卡、概念页和知识图谱。[知识库指南](docs/manual/zh/guide/knowledge-base.md)
 
 <a name="场景展示"></a><a name="能生成什么"></a>
 

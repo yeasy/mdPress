@@ -6,7 +6,7 @@
 
 mdPress is an open-source Markdown editor and publishing toolkit for **Windows, macOS, and Linux**.
 
-Turn saved web pages and EPUBs into chapters. Edit local files in your browser and look up sources in your knowledge base. Publish the same manuscript as a searchable website, a single HTML file, a PDF, or an EPUB.
+Find a passage across a folder of notes and papers. Turn PDFs, web pages, and EPUBs into chapters, then edit the Markdown in your browser. Publish the same manuscript as a searchable website, a single HTML file, a PDF, or an EPUB.
 
 **Get started** · [Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [Download the sample book](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [Folder knowledge base](#folder-knowledge-base) · [User manual](docs/manual/en/SUMMARY.md)
 
@@ -77,19 +77,32 @@ mdpress import spring.html summer.html -o seasons
 mdpress build seasons --format epub
 ```
 
-**Starting from a PDF?** Choose **File → Import as Markdown…** in the macOS desktop app. Scans use on-device text recognition. Check the result against the original and add images, tables, and formulas by hand. [Desktop guide](docs/manual/en/guide/desktop.md)
+### Start with a PDF
+
+> **Try it on Windows, macOS, or Linux.** CLI PDF import and folder indexing are on `main` and aren't in v0.28.0. With Go 1.26 or later, run `go install github.com/yeasy/mdpress@main` and make sure Go’s `bin` directory is on your PATH.
+
+Replace `report.pdf` with your file. The first command creates a Markdown draft organized by page. The second opens it in your browser for editing. Your PDF stays untouched.
+
+```sh
+mdpress import report.pdf -o draft
+mdpress serve --edit --open draft
+```
+
+Text PDFs work out of the box. For scans, install Tesseract and the language data you need. Check images, tables, and formulas against the original. [PDF import guide](docs/commands/import.md)
 
 <a name="folder-knowledge-base"></a><a name="turn-any-folder-into-a-knowledge-base"></a>
 
 ### Find the passage you remember
 
-Remember a phrase but not which PDF it came from? The **macOS desktop app** can build a local knowledge base from a folder of PDFs, Markdown, DOCX, EPUB, HTML, and RTF files. Your originals stay in place.
+Remember a phrase but forget which paper it came from? With the [development build](#start-with-a-pdf), open a terminal in your research folder and run one command.
 
-1. Drop the folder into the app. Choose **Set Up Knowledge Base… → Passage search → Enable Knowledge Base**.
-2. Once indexing finishes, click **Find Passages** and type a few words. Search runs locally without AI.
-3. To ask a follow-up, connect an AI provider and select **Ask questions**. Click a citation to revisit a PDF page or Markdown heading. **Save as Note** keeps the answer and source links together in Markdown.
+```sh
+mdpress kb index --open
+```
 
-**Auto-organize** saves source cards and concept pages as Markdown in `.mdpress/knowledge/`. Query them on **Windows, macOS, and Linux** with the read-only [`mdpress kb` commands](docs/COMMANDS.md#kb). [Knowledge base guide](docs/manual/en/guide/knowledge-base.md)
+Type a few words in your browser to search PDFs, Markdown, plain text, DOCX, EPUB, HTML, and RTF together. Results include the file name and, when available, the PDF page or section heading. Search runs locally without an account or AI. Run the command again when your files change.
+
+Prefer the terminal? Run `mdpress kb search . "keywords"` or use [`kb ask`](docs/commands/kb.md) with a local Ollama model to get answers with quotes you can check. The macOS app also organizes sources into cards, concept pages, and a knowledge graph. [Knowledge base guide](docs/manual/en/guide/knowledge-base.md)
 
 <a name="showcase"></a><a name="what-you-get"></a>
 

@@ -1,6 +1,6 @@
 # mdPress 用户手册
 
-在 Windows、macOS 或 Linux 上，用浏览器编辑本地 Markdown，把网页和 EPUB 整理成章节，再导出网站、单文件 HTML、PDF 或 EPUB。macOS 桌面版还可以导入 PDF，给资料文件夹建立可搜索的知识库。
+在 Windows、macOS 或 Linux 上，搜索资料文件夹，把 PDF、网页和 EPUB 整理成章节，在浏览器里编辑 Markdown，再导出网站、单文件 HTML、PDF 或 EPUB。
 
 ## 发布第一本书
 
@@ -19,6 +19,7 @@ mdpress build my-book --format html
 
 - **已有 Markdown 文件。** 传入一个文件可以单独发布一篇文章，传入书稿文件夹可以发布整本书。mdPress 如何查找章节，见[项目结构](getting-started/project-structure.md)。
 - **已有章节目录。** 可以沿用 GitBook 的目录或 MkDocs 的导航。要调整章节顺序、书名或主题，见[配置说明](getting-started/configuration.md)。
-- **查找资料。** 在 macOS 桌面版中创建[文件夹知识库](guide/knowledge-base.md)。在三个系统上都可以用 `mdpress kb` 查询已生成的资料卡和概念页。
+- **从 PDF 开始。** 运行 [`mdpress import report.pdf -o draft`](reference/cli-commands.md#import)，再用 `mdpress serve --edit --open draft` 打开新稿。
+- **查找资料。** 在资料文件夹中运行 `mdpress kb index --open`，打开[文件夹知识库](guide/knowledge-base.md)，按关键词查找原文和出处。
 - **准备交给读者。** 先选[输出格式](guide/output-formats.md)，在[实时预览](guide/live-preview.md)中检查书稿，也可以[设置自动发布](best-practices/ci-cd.md)。
 - **遇到问题。** 使用上的疑问见[常见问答](troubleshooting/faq.md)，构建报错见[故障排查](troubleshooting/common-issues.md)。要查某个命令的参数，请看[命令参考](reference/cli-commands.md)。

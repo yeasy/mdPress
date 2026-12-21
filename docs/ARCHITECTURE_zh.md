@@ -3,11 +3,13 @@
 [English](ARCHITECTURE.md)
 
 > 版本: v0.28.1
-> 更新日期: 2026-12-18
+> 更新日期: 2026-12-20
 
 ## 1. 系统架构总览
 
-mdPress 是一个将 Markdown 格式图书转换为 PDF/HTML/ePub 的命令行工具。整体架构遵循**管道（Pipeline）模式**，数据从输入源经过多个处理阶段，最终输出为目标格式。
+mdPress 的 Go 核心负责资料导入、本地检索、浏览器编辑和多格式发布。Windows、macOS 和 Linux 共用同一套命令行实现。
+
+`internal/pdfimport` 用内嵌的 PDFium WebAssembly 模块按页读取 PDF，可调用本机 Tesseract 识别扫描页。`import` 把结果写成 Markdown，`internal/kb` 则将段落和页码存入本机 SQLite FTS5 索引。每个资料目录有独立索引，刷新时按内容摘要复用已有段落，在单个事务中提交。浏览器搜索服务只监听本机回环地址，不提供文件下载。
 
 macOS 桌面版的实时预览和源码模式共享一个本地编辑器，以 Markdown 草稿作为文档来源。编辑器根据语法解析得到的源码范围调整光标周围的排版，保存时由桌面会话将草稿写回文件。发布使用下文的 Go 构建流程。
 
@@ -53,7 +55,8 @@ mdpress (root)
   ├─ serve       启动本地预览服务器
   ├─ init        初始化项目骨架
   ├─ quickstart  创建示例项目并立即构建
-  ├─ import      把网页、HTML 文件或 EPUB 转成 Markdown 书稿
+  ├─ import      把网页和本地 HTML、PDF、EPUB 文件转成 Markdown 书稿
+  ├─ kb          为资料文件夹建立索引、检索段落、向本地模型提问
   ├─ validate    验证项目配置
   ├─ doctor      验证环境设置
   ├─ migrate     从 GitBook/HonKit 迁移
@@ -73,6 +76,11 @@ graph TD
 
     cmd --> build[internal/build]
     cmd --> server[internal/server]
+    server --> kb[internal/kb]
+    cmd --> kb
+    cmd --> pdfimport[internal/pdfimport]
+    kb --> pdfimport
+    kb --> readerai[internal/readerai]
     cmd --> config[internal/config]
 
     build --> source[internal/source]
@@ -102,6 +110,7 @@ graph TD
 | 层 | 包 | 作用 |
 |----|----|------|
 | CLI | `cmd` | Cobra 命令：解析 flag、打印结果、连接预览服务器、桌面端 RPC |
+| 资料 | `internal/kb`、`internal/pdfimport`、`internal/readerai` | 文档提取、段落检索、带引文的本地问答 |
 | 构建 | `internal/build` | 解析源、章节流水线、格式分发 |
 | 内容 | `internal/config`、`internal/markdown`、`internal/crossref`、`internal/glossary`、`internal/variables`、`internal/toc`、`internal/cover`、`internal/i18n`、`internal/linkrewrite`、`internal/mermaid`、`internal/plantuml`、`internal/plugin` | 加载图书，把 Markdown 转为章节 HTML |
 | 输出 | `internal/renderer`、`internal/output`、`internal/pdf`、`internal/typst` | HTML 组装、站点、EPUB、PDF |

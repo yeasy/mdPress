@@ -3,11 +3,13 @@
 [中文说明](ARCHITECTURE_zh.md)
 
 > Version: v0.28.1
-> Updated: 2026-12-18
+> Updated: 2026-12-20
 
 ## 1. System Overview
 
-mdPress is a CLI that turns Markdown books or long-form documentation into PDF, HTML, site, and ePub outputs. The overall architecture follows a pipeline model: content moves from source loading through parsing and post-processing into final output generation.
+The Go core handles document import, local search, browser editing, and publishing on Windows, macOS, and Linux.
+
+`internal/pdfimport` reads PDF pages with embedded PDFium WebAssembly and optionally calls local Tesseract for scans. The importer writes Markdown while `internal/kb` stores passages and page numbers in a local SQLite FTS5 index. Each folder has its own index. A refresh reuses passages by content digest and commits in one transaction. Browser search listens on loopback and serves no source files.
 
 The macOS app hosts Live Preview and source editing in one local editor. A Markdown draft remains the document source. The editor changes the presentation around the caret using parsed source ranges, and the desktop session writes the draft to disk on save. Publishing uses the Go build pipeline below.
 
@@ -54,7 +56,8 @@ mdpress (root)
   ├─ serve       Start the local preview server
   ├─ init        Initialize a project skeleton
   ├─ quickstart  Create a sample project and preview it
-  ├─ import      Convert web pages, HTML files or EPUBs into a Markdown book
+  ├─ import      Convert web pages and local HTML, PDF or EPUB files into a Markdown book
+  ├─ kb          Index folders, search passages, and ask a local model
   ├─ validate    Validate project configuration
   ├─ doctor      Verify environment setup
   ├─ migrate     Migrate from GitBook/HonKit
@@ -74,6 +77,11 @@ graph TD
 
     cmd --> build[internal/build]
     cmd --> server[internal/server]
+    server --> kb[internal/kb]
+    cmd --> kb
+    cmd --> pdfimport[internal/pdfimport]
+    kb --> pdfimport
+    kb --> readerai[internal/readerai]
     cmd --> config[internal/config]
 
     build --> source[internal/source]
@@ -104,6 +112,7 @@ neither imports the other, and `internal/assets` imports nothing from mdPress.
 | Layer | Packages | Role |
 | --- | --- | --- |
 | CLI | `cmd` | Cobra commands: flags, printing, wiring the preview server, desktop RPC |
+| Research | `internal/kb`, `internal/pdfimport`, `internal/readerai` | Document extraction, passage search, and local Q&A with quotations |
 | Build | `internal/build` | Source resolution, chapter pipeline, format dispatch |
 | Content | `internal/config`, `internal/markdown`, `internal/crossref`, `internal/glossary`, `internal/variables`, `internal/toc`, `internal/cover`, `internal/i18n`, `internal/linkrewrite`, `internal/mermaid`, `internal/plantuml`, `internal/plugin` | Load the book and turn Markdown into chapter HTML |
 | Output | `internal/renderer`, `internal/output`, `internal/pdf`, `internal/typst` | HTML assembly, site, EPUB, PDF |
