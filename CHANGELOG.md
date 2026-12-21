@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ### Added
 
+- In the native Mac Markdown editor, drag images from Finder or paste screenshots. Use the Markdown menu for formatting, press ⌘K to edit a link, and zoom independently of the reader. Live Preview offers a narrower writing column on wide screens.
+
 - [mdPress Desktop preview](docs/manual/en/guide/cross-platform-desktop.md) for Windows, macOS and Linux. Edit local Markdown, search a research folder, import PDFs, EPUBs and web pages, and export HTML, websites, EPUBs and PDFs in one window. The native Mac app remains available.
 
 - Search a folder of PDFs, notes, DOCX, EPUB, HTML, and RTF on Windows, macOS, or Linux with `mdpress kb index --open`. The local index also powers terminal search and optional quoted answers from a local Ollama model.
@@ -40,6 +42,9 @@ All notable changes to this project will be documented in this file. The format 
 - Release archives are reproducible, and the release only proceeds once the tagged commit's checks have passed.
 
 ### Fixed
+
+- Chinese input in the Mac editor keeps candidate keys out of Markdown commands. Undo after replacing several paragraphs with a Chinese phrase restores the original selection.
+- Long Markdown documents reopen closer to the previous scroll position. Moving the caret and typing within a paragraph reuse the formatting of unchanged blocks.
 
 - The native Mac app protects untitled drafts during Option-drop and rechecks edits made while quitting. Missing files no longer hide unsaved chapters, and switching tabs after Undo no longer restores discarded edits.
 - Fixed a crash when counting words in Markdown with Windows line endings and YAML front matter. Narrow windows keep the active document tab visible.
