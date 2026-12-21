@@ -335,8 +335,10 @@ func TestTortureDocumentCompilesAndKeepsText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pdftotext: %v", err)
 	}
-	// Collapse layout whitespace so phrases split across lines still match.
-	text := strings.Join(strings.Fields(string(raw)), " ")
+	// Some PDF readers preserve the word joiner that keeps leading hyphens
+	// with their word. Ignore this layout hint when checking visible text.
+	visible := strings.ReplaceAll(string(raw), "\u2060", "")
+	text := strings.Join(strings.Fields(visible), " ")
 	for _, m := range typstMarkers {
 		if !strings.Contains(text, m) {
 			t.Errorf("PDF text lost %q", m)

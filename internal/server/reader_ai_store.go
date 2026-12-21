@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -191,7 +192,7 @@ func (p *readerAIProfile) save(updated readerAIRecord) error {
 	}
 	if aead, err := p.keys.get(); err == nil {
 		box := make([]byte, aead.NonceSize(), aead.NonceSize()+len(data)+aead.Overhead())
-		readerAIRandom(box)
+		_, _ = rand.Read(box) // Fill the nonce prefix before appending the ciphertext.
 		box = aead.Seal(box, box, data, []byte(filepath.Base(p.path)))
 		if data, err = json.Marshal(readerAISealed{Sealed: base64.StdEncoding.EncodeToString(box)}); err != nil {
 			return err
