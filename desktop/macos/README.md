@@ -14,7 +14,7 @@ Choose **mdPress → Check for Updates…**: **Update and Restart** installs the
 
 1. Choose **Create from Sample…** for an editable example, or **File → Open…** for a Markdown file or manuscript folder. From Terminal, use `mdpress-desktop /path/to/book`.
 2. Click the text in an editable book or Markdown file to edit it in place. Changes save shortly after you stop typing, or immediately with ⌘S. Set your preference in **Settings → General → Automatically Save Markdown**. Switch between **Contents** and **Project Files** at the top of the sidebar.
-3. Choose **File → Export…**, select a format and destination, and open the result. A single HTML file is easy to share. A website export includes an `index.html` start page. PDF export requires Chrome or Chromium.
+3. Choose **File → Export…**, select a format and destination, and open the result. A single HTML file is easy to share. A website export includes an `index.html` start page. If Chrome and Chromium are unavailable, the Mac app uses the system WebKit engine to export PDFs.
 
 The desktop guide covers search, highlights, bookmarks, and the knowledge graph. [English](../../docs/manual/en/guide/desktop.md) · [简体中文](../../docs/manual/zh/guide/desktop.md)
 

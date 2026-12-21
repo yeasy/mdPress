@@ -4,31 +4,23 @@
 
 **Start with a note. Publish a book.**
 
-mdPress is an open-source Markdown editor and publishing toolkit for **Windows, macOS, and Linux**.
+mdPress is an open-source Markdown editor that turns a folder of research into a searchable knowledge base. Write in the native Mac app, or edit in your browser and publish from the command line on Windows, macOS, and Linux.
 
-Find a passage across a folder of notes and papers. Turn PDFs, web pages, and EPUBs into chapters, then write in the same window. Publish one manuscript as a searchable website, a single HTML file, a PDF, or an EPUB.
+Find a passage in your notes. Turn PDFs, web pages, and EPUBs into chapters. Publish the same manuscript as a searchable website, a single HTML file, a PDF, or an EPUB.
 
-**[Download the desktop preview](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)** · [Installation](docs/manual/en/getting-started/installation.md) · [Command line](#command-line-and-browser) · [Download the sample book](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [User manual](docs/manual/en/SUMMARY.md)
+**[Download for Mac](https://github.com/yeasy/mdPress/releases/latest)** · [Windows](#windows) · [Linux](#linux) · [Command line](#command-line-and-browser) · [Download the sample book](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [User manual](docs/manual/en/SUMMARY.md)
 
-![Editing The garden notebook in mdPress Desktop with an outline on the left and a live Markdown preview on the right](docs/assets/screenshots/desktop-en.png)
+![Editing the opening paragraph of “Along the river” in the Field Notes tab of the native Mac app](docs/assets/screenshots/mac-inline-edit.png)
 
-<a name="get-started-in-60-seconds"></a><a name="installation"></a>
+<a name="get-started-in-60-seconds"></a><a name="installation"></a><a name="use-the-mac-app"></a>
 
 ## Write your first sentence
 
-[Open the desktop downloads](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess), sign in to GitHub, open the latest successful build and choose your installer under **Artifacts**. The editor, publishing engine and PDF renderer are included.
+1. **Install.** Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download the ZIP starting with `mdPress-macOS-`. Unzip it, drag **mdPress** to **Applications**, and open it. The same ZIP works on Apple silicon and Intel Macs running macOS 13 or later.
+2. **Write.** Choose **File → Create from Sample…**, pick a location, and click **Create**. Edit a sentence and press ⌘S to save.
+3. **Share.** Choose **File → Export…**, select **Whole Book**, check only **Single Web Page**, and choose where to save it. Send that HTML file to a friend. All they need is a browser.
 
-| System | Installation |
-| --- | --- |
-| Windows x64 | Double-click the `.exe` installer |
-| macOS | Pick `mac-arm64.dmg` for Apple silicon or `mac-x64.dmg` for Intel. Open it and drag **mdPress Desktop** to **Applications** |
-| Linux x64 | Install the `.deb` on Debian or Ubuntu, or make the `.AppImage` executable and open it |
-
-Previews are available for 30 days. The Mac build is not notarized and the Windows installer is unsigned. Your system may warn or block first launch. [Installation help](docs/manual/en/getting-started/installation.md)
-
-Open **mdPress Desktop** and choose **Open a sample**. Edit a sentence, press Ctrl+S (⌘S on Mac) to save, then choose **Export → HTML**. Send that one file to a friend.
-
-Already have material? Choose **Import documents** to turn a PDF into an editable draft or **Search a folder** to find a passage in your notes. [Desktop guide](docs/manual/en/guide/cross-platform-desktop.md)
+Have a draft already? Press ⌘O to open a Markdown file or a whole folder. [First-launch help](docs/manual/en/getting-started/installation.md#macos-desktop-app) · [Install with Homebrew](docs/manual/en/getting-started/installation.md#homebrew-macos) · [Mac guide](docs/manual/en/guide/desktop.md)
 
 <a name="try-the-command-line-tool"></a>
 
@@ -45,11 +37,9 @@ Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releas
 .\mdpress.exe serve --edit --open my-book
 ```
 
-<a name="homebrew-macos"></a><a name="use-the-mac-app"></a>
+<a name="homebrew-macos"></a>
 
 ### macOS
-
-On macOS 13 or later, you can use the separate native Mac app. Download the ZIP starting with `mdPress-macOS-` from the [latest release](https://github.com/yeasy/mdPress/releases/latest). Unzip it, drag **mdPress** to **Applications**, and open it. Choose **File → Create from Sample…**, pick a location, and click **Create**. [System requirements and first launch](docs/manual/en/getting-started/installation.md#macos-desktop-app)
 
 To write in your browser, install the CLI with Homebrew and open the sample.
 
@@ -80,7 +70,7 @@ Press Ctrl+C in the terminal to stop the preview. Run the command for your syste
 | macOS with Homebrew | `mdpress build my-book --format html` |
 | Linux | `./mdpress build my-book --format html` |
 
-In the native Mac app, edit a line in the sample and choose **File → Export… → Single Web Page**. [More ways to install](docs/manual/en/getting-started/installation.md) · [Start with a blank page](docs/manual/en/getting-started/quickstart.md)
+[More ways to install](docs/manual/en/getting-started/installation.md) · [Start with a blank page](docs/manual/en/getting-started/quickstart.md)
 
 <a name="existing-projects"></a>
 
@@ -97,7 +87,9 @@ mdpress build seasons --format epub
 
 ### Start with a PDF
 
-> **Using the command line?** CLI PDF import and folder indexing are on `main` and aren't in v0.28.0. With Go 1.26 or later, run `go install github.com/yeasy/mdpress@main` and make sure Go’s `bin` directory is on your PATH.
+In the Mac app, choose **File → Import as Markdown…**, select your PDF, and save the new manuscript. The app recognizes text in scanned pages on your Mac.
+
+> **Using the command line?** PDF import, folder indexing, and `kb ask` are on `main` and aren't in v0.28.0. With Go 1.26 or later, run `go install github.com/yeasy/mdpress@main` and make sure Go’s `bin` directory is on your PATH.
 
 Replace `report.pdf` with your file. The first command creates a Markdown draft organized by page. The second opens it in your browser for editing. Your PDF stays untouched.
 
@@ -106,13 +98,13 @@ mdpress import report.pdf -o draft
 mdpress serve --edit --open draft
 ```
 
-Text PDFs work out of the box. For scans, install Tesseract and the language data you need. Check images, tables, and formulas against the original. [PDF import guide](docs/commands/import.md)
+The CLI reads text PDFs directly. For scans, install Tesseract and the language data you need. Check images, tables, and formulas against the original. [PDF import guide](docs/commands/import.md)
 
 <a name="folder-knowledge-base"></a><a name="turn-any-folder-into-a-knowledge-base"></a>
 
 ### Find the passage you remember
 
-Remember a phrase but forget which paper it came from? In mdPress Desktop, choose **Search a folder**, select your papers and type a few words you remember.
+Remember a phrase but forget which paper it came from? In the Mac app, press ⌘O to open your folder. Click **Set Up Knowledge Base…**, keep **Passage search** selected, and click **Enable Knowledge Base**. Once indexing finishes, click **Find Passages** and type a few words you remember.
 
 With the [development build](#start-with-a-pdf), open a terminal in your research folder and run one command.
 
@@ -137,7 +129,7 @@ We built the [user manual](docs/manual/en/SUMMARY.md) with mdPress. **[Download 
 | Check page breaks or print a copy | `mdPress-User-Manual.pdf` |
 | Read on an e-reader at your preferred font size | `mdPress-User-Manual.epub` |
 
-Replace `--format html` with `--format all` in the sample export command to build all four formats. The CLI uses Chrome or Chromium for PDF by default. mdPress Desktop includes Chromium. The native Mac app can also use WebKit.
+Replace `--format html` with `--format all` in the sample export command to build all four formats. The CLI uses Chrome or Chromium for PDF by default. When neither is available, the Mac app uses the built-in WebKit renderer.
 
 [Preview the website](docs/assets/screenshots/site-preview.png) · [Formats and reading tools](docs/manual/en/guide/output-formats.md)
 
@@ -157,6 +149,7 @@ Replace `--format html` with `--format all` in the sample export command to buil
 | Task | Guide |
 | --- | --- |
 | Annotate passages, check terminology, or read side by side | [Native Mac guide](docs/manual/en/guide/desktop.md) · [FAQ](docs/manual/en/troubleshooting/faq.md) |
+| Try the experimental cross-platform desktop app | [Preview installation](docs/manual/en/getting-started/installation.md#mdpress-desktop-preview) · [Guide](docs/manual/en/guide/cross-platform-desktop.md) |
 | <a name="built-in-themes"></a>Choose a chapter order, theme, or page layout | [Configure a book](docs/manual/en/getting-started/configuration.md) · [Built-in themes](docs/manual/en/themes/builtin-themes.md) |
 | Publish editions in multiple languages | [Multi-language books](docs/manual/en/guide/multi-language.md) |
 | Build from a GitHub repository or automate publishing | [Build command](docs/commands/build.md) · [CI/CD](docs/manual/en/best-practices/ci-cd.md) |

@@ -4,31 +4,23 @@
 
 **从一页笔记，写到一本书。**
 
-mdPress 是一款开源的 Markdown 编辑器和出版工具，支持 **Windows、macOS 和 Linux**。
+mdPress 是一款开源的 Markdown 编辑器，也能把你的资料文件夹变成可搜索的知识库。用原生 Mac 版写作，或在 Windows、macOS 和 Linux 上用浏览器编辑、用命令行发布。
 
-在同一个窗口里，找回读过的那句话，把 PDF、网页和 EPUB 整理成章节，写成自己的文章。用同一份 Markdown 稿子，发布可搜索的网站、单文件 HTML、PDF 或 EPUB。
+从笔记里找回读过的那句话，把 PDF、网页和 EPUB 整理成章节。写好后，用同一份稿子生成可搜索的网站、单文件 HTML、PDF 和 EPUB。
 
-**[下载桌面预览版](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)** · [安装指南](docs/manual/zh/getting-started/installation.md) · [命令行](#命令行与浏览器) · [下载样书（四种格式）](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [中文手册](docs/manual/zh/SUMMARY.md)
+**[下载 Mac 版](https://github.com/yeasy/mdPress/releases/latest)** · [Windows](#windows) · [Linux](#linux) · [命令行](#命令行与浏览器) · [下载样书（四种格式）](https://github.com/yeasy/mdPress/releases/latest/download/mdpress-user-manual.zip) · [中文手册](docs/manual/zh/SUMMARY.md)
 
-![mdPress Desktop 编辑示例《阳台上的小花园》，左侧是章节大纲，右侧是实时排版的正文](docs/assets/screenshots/desktop-zh.png)
+![在 mdPress 原生 Mac 版阅读中文手册，左侧是目录，右侧是「在 Mac 上编辑和导出书稿」一章](docs/assets/screenshots/mac-reader-zh.png)
 
-<a name="60-秒上手"></a><a name="安装"></a>
+<a name="60-秒上手"></a><a name="安装"></a><a name="使用-mac-桌面版"></a>
 
 ## 写下第一句话
 
-[打开桌面版下载页](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)，登录 GitHub，点进最新一次成功的构建，在 **Artifacts** 里选你的安装包。编辑器、出版引擎和 PDF 排版工具都已内置。
+1. **安装。** 在[最新发布页](https://github.com/yeasy/mdPress/releases/latest)的 **Assets** 中下载以 `mdPress-macOS-` 开头的 ZIP。解压，把 **mdPress** 拖到「应用程序」并打开。macOS 13 及以上版本，Apple 芯片和 Intel Mac 共用一个安装包。
+2. **试写。** 选「文件 → 从示例创建书稿…」，选好位置，点「创建」。改一句话，按 ⌘S 保存。
+3. **分享。** 选「文件 → 导出…」，范围选「整本书」，格式只勾选「单文件网页」，选好位置保存。把这个 HTML 文件发给朋友，对方用浏览器就能读。
 
-| 系统 | 安装 |
-| --- | --- |
-| Windows x64 | 双击 `.exe` |
-| macOS | Apple 芯片选 `mac-arm64.dmg`，Intel 选 `mac-x64.dmg`。打开后把 **mdPress Desktop** 拖到「应用程序」 |
-| Linux x64 | Debian 或 Ubuntu 可安装 `.deb`。也可以给 `.AppImage` 添加执行权限后打开 |
-
-预览版保留 30 天。Mac 版尚未公证，Windows 版尚未签名，首次打开时系统可能提示或阻止运行。[安装帮助](docs/manual/zh/getting-started/installation.md)
-
-打开 **mdPress Desktop**，选「试读一篇示例」。改一句话，按 Ctrl+S（Mac 上按 ⌘S）保存，点「导出 → HTML」。现在就可以把这个文件发给朋友了。
-
-有自己的资料？选「导入文档」把 PDF 变成可编辑的书稿，或选「搜索资料」，直接在文件夹里查找原文。[桌面版指南](docs/manual/zh/guide/cross-platform-desktop.md)
+已有文稿？按 ⌘O 打开 Markdown 文件或整个书稿文件夹。[首次打开遇到提示](docs/manual/zh/getting-started/installation.md#macos-桌面版) · [用 Homebrew 安装](docs/manual/zh/getting-started/installation.md#homebrewmacos) · [Mac 版指南](docs/manual/zh/guide/desktop.md)
 
 <a name="试用命令行"></a>
 
@@ -45,13 +37,11 @@ mdPress 是一款开源的 Markdown 编辑器和出版工具，支持 **Windows�
 .\mdpress.exe serve --edit --open my-book
 ```
 
-<a name="homebrewmacos"></a><a name="使用-mac-桌面版"></a>
+<a name="homebrewmacos"></a>
 
 ### macOS
 
-要使用独立的原生 Mac 版（macOS 13 或更高版本），从[最新发布页](https://github.com/yeasy/mdPress/releases/latest)下载以 `mdPress-macOS-` 开头的 ZIP，解压后把 **mdPress** 拖到「应用程序」并打开。选「文件 → 从示例创建书稿…」，选好位置，点「创建」。[首次打开遇到提示](docs/manual/zh/getting-started/installation.md#macos-桌面版)
-
-也可以用 Homebrew 安装命令行版，在浏览器里打开样书。
+用 Homebrew 安装命令行版，在浏览器里打开样书。
 
 ```sh
 brew install --cask yeasy/tap/mdpress-cli
@@ -80,7 +70,7 @@ mdpress serve --edit --open my-book
 | macOS（Homebrew） | `mdpress build my-book --format html` |
 | Linux | `./mdpress build my-book --format html` |
 
-原生 Mac 版用户只需在样书里改一句话，选「文件 → 导出… → 单文件网页」即可。[其他安装方式](docs/manual/zh/getting-started/installation.md) · [从空白文稿开始](docs/manual/zh/getting-started/quickstart.md)
+[其他安装方式](docs/manual/zh/getting-started/installation.md) · [从空白文稿开始](docs/manual/zh/getting-started/quickstart.md)
 
 <a name="已有项目"></a>
 
@@ -97,7 +87,9 @@ mdpress build seasons --format epub
 
 ### 把 PDF 变成可以改的稿子
 
-> **使用命令行**　命令行导入 PDF 和文件夹建库已加入 `main`，v0.28.0 尚未包含。装有 Go 1.26 或更高版本时，运行 `go install github.com/yeasy/mdpress@main`，确保 Go 的 `bin` 目录在 PATH 中。
+Mac 版选「文件 → 导入为 Markdown…」，选择 PDF，保存为新书稿。扫描件会在 Mac 上自动识别文字。
+
+> **使用命令行**　导入 PDF、文件夹建库和 `kb ask` 已加入 `main`，v0.28.0 尚未包含。装有 Go 1.26 或更高版本时，运行 `go install github.com/yeasy/mdpress@main`，确保 Go 的 `bin` 目录在 PATH 中。
 
 把下面的 `report.pdf` 换成你的文件。第一条命令按页生成 Markdown，第二条在浏览器中打开新稿。原 PDF 保持不变。
 
@@ -106,13 +98,13 @@ mdpress import report.pdf -o draft
 mdpress serve --edit --open draft
 ```
 
-文字版 PDF 可以直接导入。扫描件需要本机安装 Tesseract 和相应语言包。图片、表格和公式请对照原件检查。[PDF 导入说明](docs/commands/import_zh.md#导入-pdf)
+命令行可直接导入文字版 PDF。处理扫描件时需安装 Tesseract 和相应语言包。图片、表格和公式请对照原件检查。[PDF 导入说明](docs/commands/import_zh.md#导入-pdf)
 
 <a name="文件夹知识库"></a><a name="把任意文件夹变成知识库"></a>
 
 ### 在资料里找到原文
 
-忘了哪篇论文提到过这个观点？打开 mdPress Desktop，选「搜索资料」，选中存放论文的文件夹，输入记得的几个词。
+忘了哪篇论文提到过这个观点？在 Mac 版按 ⌘O 打开资料文件夹，点「设置知识库…」，保留默认的「段落搜索」，点「启用知识库」。索引完成后，点「查找段落」，输入记得的几个词，就能回到原文。
 
 用[开发版命令行](#把-pdf-变成可以改的稿子)也能搜索。在资料文件夹里打开终端，运行下面的命令。
 
@@ -137,7 +129,7 @@ mdpress kb index --open
 | 看排版，打印成册 | `mdPress-用户手册.pdf` |
 | 用电子书阅读器看，自己调字号 | `mdPress-用户手册.epub` |
 
-在样书的导出命令里，把 `--format html` 换成 `--format all` 就能一次生成四种格式。命令行默认用 Chrome 或 Chromium 排版 PDF，mdPress Desktop 内置 Chromium，原生 Mac 版也能用 WebKit。
+在样书的导出命令里，把 `--format html` 换成 `--format all` 就能一次生成四种格式。命令行默认用 Chrome 或 Chromium 排版 PDF。Mac 版找不到这两个浏览器时，会用系统自带的 WebKit。
 
 [查看网站截图](docs/assets/screenshots/site-preview-zh.png) · [输出格式与阅读工具](docs/manual/zh/guide/output-formats.md)
 
@@ -157,6 +149,7 @@ mdpress kb index --open
 | 想做什么 | 去哪里看 |
 | --- | --- |
 | 给段落加批注、检查全书用词或并排阅读 | [原生 Mac 版指南](docs/manual/zh/guide/desktop.md) · [常见问答](docs/manual/zh/troubleshooting/faq.md) |
+| 试用跨平台桌面实验版 | [预览版安装说明](docs/manual/zh/getting-started/installation.md#mdpress-desktop-预览版) · [使用指南](docs/manual/zh/guide/cross-platform-desktop.md) |
 | <a name="内置主题"></a>调整章节顺序、主题或版式 | [配置书稿](docs/manual/zh/getting-started/configuration.md) · [内置主题](docs/manual/zh/themes/builtin-themes.md) |
 | 发布一本书的多个语言版本 | [多语言书籍](docs/manual/zh/guide/multi-language.md) |
 | 从 GitHub 仓库生成文档，或自动发布 | [构建命令](docs/commands/build_zh.md) · [持续集成与部署](docs/manual/zh/best-practices/ci-cd.md) |

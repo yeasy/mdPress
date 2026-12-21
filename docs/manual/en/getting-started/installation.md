@@ -1,24 +1,16 @@
 # Installation
 
-## mdPress Desktop preview
+[Mac app](#macos-desktop-app) · [Command line for Windows, macOS, and Linux](#command-line-tool) · [Homebrew](#homebrew-macos)
 
-Windows, macOS and Linux share the same editor. Each installer includes the Go engine and Chromium. You can write, search a folder, import text PDFs and export a book without opening a terminal.
+## macOS desktop app
 
-1. Sign in to GitHub, visit [Desktop installers](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess) and open the latest successful build. Downloads expire after 30 days.
-2. Under **Artifacts**, choose your installer. The build summary for your platform includes its SHA-256 checksum.
-3. Launch **mdPress Desktop**, choose **Open a sample**, change a sentence and save. [Write your first note](../guide/cross-platform-desktop.md)
+The same ZIP works on Apple silicon and Intel Macs running macOS 13 or later. Under **Assets** on the [latest release](https://github.com/yeasy/mdPress/releases/latest), download `mdPress-macOS-<version>.zip`. Unzip it, drag **mdPress** to **Applications**, and open it. No Homebrew or Xcode installation is needed.
 
-| System | File ending | Installation |
-| --- | --- | --- |
-| Windows x64 | `.exe` | Double-click to install for your user account |
-| Apple silicon Mac | `mac-arm64.dmg` | Open the disk image and drag the app into Applications |
-| Intel Mac | `mac-x64.dmg` | Open the disk image and drag the app into Applications |
-| Debian or Ubuntu x64 | `.deb` | Open with the system package installer |
-| Other Linux x64 | `.AppImage` | Allow execution in file properties, then double-click |
+The Mac app has an ad hoc signature and is distributed without Apple notarization. If macOS cannot verify the developer after installation or an upgrade, check the source and integrity of your download. If you trust it, go to **System Settings → Privacy & Security → Open Anyway** and confirm. The release includes signed SHA-256 checksums and [GitHub build provenance](https://github.com/yeasy/mdPress/attestations). [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
 
-The Windows installer is unsigned. The Mac preview has an ad hoc signature and is not notarized. Your system may warn or block launch. Check the source and checksum and follow your device's security policy. If AppImage reports missing FUSE support on Debian or Ubuntu, use the DEB package above.
+### Read a book on macOS
 
-The Homebrew desktop cask and macOS ZIP below install the separate [native Mac app](../guide/desktop.md). Both apps can coexist.
+Choose **File → Create from Sample…**, pick a location, and click **Create**. Edit a sentence and press ⌘S to save. Choose **File → Export…**, select **Whole Book**, check only **Single Web Page**, and choose a save location. Open the resulting HTML file in a browser. [Mac guide](../guide/desktop.md)
 
 ## Command-line tool
 
@@ -72,28 +64,28 @@ Open `my-book/my-book.html` in a browser. You can edit the Markdown files in `my
 
 ## Homebrew (macOS)
 
-```bash
-# Desktop app
-brew install --cask yeasy/tap/mdpress-desktop
+Install the desktop app, the command-line tool, or both. [Homebrew system requirements](https://docs.brew.sh/Installation#macos-requirements)
 
-# Command-line tool
-brew install --cask yeasy/tap/mdpress-cli
-mdpress-cli --version
+**Native Mac app**
+
+```sh
+brew install --cask yeasy/tap/mdpress-desktop
 ```
 
 Homebrew 7 or later verifies and installs the desktop ZIP. Open **mdPress** from **Applications** in Finder, or run `mdpress-desktop` in Terminal. If you already installed a copy from a ZIP, move that copy out of Applications before installing with Homebrew.
 
-You can install the CLI alongside the desktop app. The CLI also provides the `mdpress` command for existing scripts.
+**Command-line tool**
+
+```sh
+brew install --cask yeasy/tap/mdpress-cli
+mdpress-cli --version
+```
+
+The CLI also provides the `mdpress` command for existing scripts.
 
 If you installed the CLI under its previous Homebrew name, run `brew update` followed by `brew upgrade --cask yeasy/tap/mdpress-cli`.
 
-## macOS desktop app
-
-The desktop ZIP supports Apple Silicon and Intel Macs with macOS 13 or later. Download `mdPress-macOS-<version>.zip` from [Releases](https://github.com/yeasy/mdPress/releases/latest), unzip it, and move **mdPress** to **Applications**. The app is already built, so you can use the ZIP without Homebrew or the Xcode Command Line Tools. For Homebrew’s own platform requirements, see [Homebrew Installation](https://docs.brew.sh/Installation#macos-requirements).
-
-Current builds use an ad-hoc signature and are distributed without Apple notarization. If macOS blocks the first launch after an install or upgrade, verify the download came from the official release, then go to **System Settings → Privacy & Security → Open Anyway** and confirm. The release includes signed SHA-256 checksums and [GitHub build provenance](https://github.com/yeasy/mdPress/attestations). [Apple’s first-open guidance](https://support.apple.com/en-us/102445)
-
-### Update the desktop app
+## Update the desktop app
 
 Choose **mdPress → Check for Updates…** to check for a new version at any time. By default, mdPress checks once a day while the app is open and shows an in-app notice when a new version is available. You can turn off **Automatically Check for Updates** under **mdPress → Settings… → General**.
 
@@ -119,9 +111,23 @@ brew install --cask yeasy/tap/mdpress-desktop
 
 Once the new app opens, you can remove the old desktop Formula with `brew uninstall --formula mdpress`. If you installed from a ZIP, quit mdPress and replace it in Applications with the app from the new ZIP. Your projects and settings stay in place.
 
-## Read a book on macOS
+## mdPress Desktop preview
 
-Choose **Create from Sample…**, open a Markdown chapter in **Project Files**, and press ⌘S after making a change. Choose **File → Export…** to save the book as a single HTML file. For instructions on editing, searching, taking notes, and exporting other formats, see the [Mac desktop guide](../guide/desktop.md).
+This experimental app runs on Windows, macOS, and Linux. On Mac, we recommend the [native Mac app](#macos-desktop-app) for everyday writing.
+
+1. Sign in to GitHub and check [Desktop installers](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess). If there is a successful build from the last 30 days, open it to check for available installers.
+2. Under **Artifacts**, choose your installer. The build summary for your platform includes its SHA-256 checksum.
+3. Launch **mdPress Desktop**, choose **Open a sample**, change a sentence and save. [Write your first note](../guide/cross-platform-desktop.md)
+
+| System | File ending | Installation |
+| --- | --- | --- |
+| Windows x64 | `.exe` | Double-click to install for your user account |
+| Apple silicon Mac | `mac-arm64.dmg` | Open the disk image and drag the app into Applications |
+| Intel Mac | `mac-x64.dmg` | Open the disk image and drag the app into Applications |
+| Debian or Ubuntu x64 | `.deb` | Open with the system package installer |
+| Other Linux x64 | `.AppImage` | Allow execution in file properties, then double-click |
+
+The Windows installer is unsigned. The Mac preview has an ad hoc signature and is not notarized. Your system may warn or block launch. Check the source and checksum and follow your device's security policy. If AppImage reports missing FUSE support on Debian or Ubuntu, use the DEB package above.
 
 ## macOS desktop preview
 

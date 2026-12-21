@@ -1,22 +1,10 @@
 # Folder Knowledge Base
 
-Search PDFs, Markdown, text files, DOCX, EPUBs, HTML, and RTF together on Windows, macOS, or Linux. Leave files where they are, in their original formats, without tagging anything by hand.
-
-## Search in your browser
-
-Open a terminal in your research folder and run the following command. When indexing finishes, your browser opens a local search page. Type a few words to see matching passages and their sources, including original PDF page numbers.
-
-```sh
-mdpress kb index --open
-```
-
-Press Ctrl+C to stop the server. You can still run `mdpress kb search . "keywords"` in the terminal. Run `mdpress kb index` again after adding, editing, or deleting files. The index contains extracted text and defaults to `mdpress/knowledge-index/` in your system cache. Use `.mdpressignore` in the folder root to exclude files. Scans need Tesseract and the relevant language data.
-
-Search works without AI. To ask a local model, use `ollama list` to find its name, then replace `NAME` in `mdpress kb ask . "question" --model NAME`. Check the answer against the quotes. See the [CLI reference](../reference/cli-commands.md#kb) for options.
+Search PDFs, Markdown, plain text, DOCX, EPUB, HTML, and RTF files together. Leave files where they are, in their original formats, without tagging anything by hand.
 
 ## macOS desktop app
 
-The following steps use the app’s separate index and built-in macOS text recognition. Auto-organize writes source cards and concept pages as Markdown in `.mdpress/knowledge/`. Query them with `mdpress kb` on all three platforms.
+The [native Mac app](../getting-started/installation.md#macos-desktop-app) indexes your folder locally and reads scanned pages with built-in text recognition. Auto-organize writes source cards and concept pages as Markdown in `.mdpress/knowledge/`. Query them with `mdpress kb` on Windows, macOS, or Linux.
 
 ![mdPress Folder Knowledge Base local-first workflow](../assets/kb-workflow.png)
 
@@ -79,6 +67,20 @@ mdPress separates machine-local caches from shareable knowledge artifacts:
 - **Conflict-free corrections:** Hiding a noisy concept, merging synonyms, or splitting homonyms appends to a per-device log (`overrides/<device_id>.jsonl`) and can be undone anytime in **Knowledge Base Settings**.
 - **Privacy by default:** `.git`, `node_modules`, `.venv`, `.env*`, private keys (`*.pem`, `*.key`, `id_rsa`, `id_ed25519`), and files matching `secret`/`password`/`credential` are automatically excluded. Add a `.mdpressignore` file (using standard `.gitignore` syntax) to exclude anything else.
 - **Power-friendly:** On-device Vision OCR runs on AC power by default and pauses cleanly on battery or Low Power Mode.
+
+## Search in your browser
+
+These commands work on Windows, macOS, and Linux. If `mdpress kb --help` does not list `index`, follow the [Go installation instructions](../getting-started/installation.md#install-or-build-with-go-for-developers) and replace `@latest` with `@main` to install the development build.
+
+Open a terminal in your research folder and run the following command. When indexing finishes, your browser opens a local search page. Type a few words to see matching passages and their sources, including original PDF page numbers.
+
+```sh
+mdpress kb index --open
+```
+
+Press Ctrl+C to stop the server. You can still run `mdpress kb search . "keywords"` in the terminal. Run `mdpress kb index` again after adding, editing, or deleting files. The index contains extracted text and defaults to `mdpress/knowledge-index/` in your system cache. Use `.mdpressignore` in the folder root to exclude files. Scans need Tesseract and the relevant language data.
+
+Search works without AI. To ask a local model, use `ollama list` to find its name, then replace `NAME` in `mdpress kb ask . "question" --model NAME`. Check the answer against the quotes. See the [CLI reference](../reference/cli-commands.md#kb) for options.
 
 ## Use with Claude Code & AI agents (`mdpress kb`)
 

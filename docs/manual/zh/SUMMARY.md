@@ -11,7 +11,6 @@
 
 ## 用户指南
 
-* [在 Windows、Mac 和 Linux 上使用 mdPress Desktop](guide/cross-platform-desktop.md)
 * [在 Mac 上编辑和导出书稿](guide/desktop.md)
 * [文件夹知识库](guide/knowledge-base.md)
 * [编写内容](guide/writing-content.md)
@@ -21,6 +20,7 @@
 * [搜索功能](guide/search.md)
 * [多语言图书](guide/multi-language.md)
 * [从 GitBook 迁移](guide/migrating-from-gitbook.md)
+* [跨平台桌面预览版（实验性）](guide/cross-platform-desktop.md)
 
 ## 主题与定制
 

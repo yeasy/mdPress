@@ -1,22 +1,10 @@
 # 文件夹知识库
 
-在 Windows、macOS 和 Linux 上，可以一起搜索同一个文件夹里的 PDF、Markdown、TXT、DOCX、EPUB、HTML 和 RTF。原文件留在原处，无需转换格式或手工打标签。
-
-## 在浏览器里查原文
-
-在资料文件夹中打开终端，运行下面的命令。索引完成后，浏览器会自动打开本地搜索页。输入几个词，就能看到匹配的段落和出处，PDF 还会标出原页码。
-
-```sh
-mdpress kb index --open
-```
-
-按 Ctrl+C 关闭搜索页服务。下次可以直接运行 `mdpress kb search . "关键词"`。增删或修改资料后，再运行一次 `mdpress kb index`。默认索引存放在系统缓存的 `mdpress/knowledge-index/` 下，包含提取的原文。可在资料文件夹根目录的 `.mdpressignore` 中排除文件。扫描件需要安装 Tesseract 和相应语言包。
-
-搜索无需 AI。要用本地模型回答问题，先用 `ollama list` 查看已安装的模型，再把 `mdpress kb ask . "问题" --model NAME` 中的 `NAME` 换成模型名称。请根据所附引文核对回答。更多选项见[命令行参考](../reference/cli-commands.md#kb)。
+在一个文件夹里一起搜索 PDF、Markdown、TXT、DOCX、EPUB、HTML 和 RTF。无需移动文件、转换格式或手工打标签。
 
 ## macOS 桌面版
 
-以下操作使用桌面版独立的索引和系统文字识别。开启自动整理后，资料卡和概念页以 Markdown 保存在 `.mdpress/knowledge/`，三个系统都能用 `mdpress kb` 查询。
+[原生 Mac 版](../getting-started/installation.md#macos-桌面版)在本机建立索引，用系统自带的文字识别读取扫描件。开启自动整理后，资料卡和概念页以 Markdown 保存在 `.mdpress/knowledge/`，可在 Windows、macOS 和 Linux 上用 `mdpress kb` 查询。
 
 ![mdPress 文件夹知识库本地优先工作流](../assets/kb-workflow-zh.png)
 
@@ -79,6 +67,20 @@ mdPress 严格区分「本机缓存」与「可共享的知识产物」：
 - **按设备记录纠错：** 隐藏概念、合并同义词或拆分同名概念会追加写入各自设备的 `overrides/<device_id>.jsonl`，随时可在「知识库设置」中一键撤销。
 - **默认跳过敏感文件：** `.git`、`node_modules`、`.venv`、`.env*`、私钥（`*.pem`、`*.key`、`id_rsa`、`id_ed25519`）以及文件名含 `secret`/`password`/`credential` 的文件默认永不索引；还可在目录根目录放置 `.mdpressignore`（语法同 `.gitignore`）自定义排除。
 - **省电优先：** 扫描件 PDF 的本机 Vision OCR 默认仅在接通电源时运行，电池或低电量模式下自动暂停。
+
+## 在浏览器里查原文
+
+以下命令适用于 Windows、macOS 和 Linux。若 `mdpress kb --help` 没有列出 `index`，可按[源码安装说明](../getting-started/installation.md#用-go-安装或构建开发者)把 `@latest` 换成 `@main`，安装开发版。
+
+在资料文件夹中打开终端，运行下面的命令。索引完成后，浏览器会自动打开本地搜索页。输入几个词，就能看到匹配的段落和出处，PDF 还会标出原页码。
+
+```sh
+mdpress kb index --open
+```
+
+按 Ctrl+C 关闭搜索页服务。下次可以直接运行 `mdpress kb search . "关键词"`。增删或修改资料后，再运行一次 `mdpress kb index`。默认索引存放在系统缓存的 `mdpress/knowledge-index/` 下，包含提取的原文。可在资料文件夹根目录的 `.mdpressignore` 中排除文件。扫描件需要安装 Tesseract 和相应语言包。
+
+搜索无需 AI。要用本地模型回答问题，先用 `ollama list` 查看已安装的模型，再把 `mdpress kb ask . "问题" --model NAME` 中的 `NAME` 换成模型名称。请根据所附引文核对回答。更多选项见[命令行参考](../reference/cli-commands.md#kb)。
 
 ## 配合 Claude Code 与 AI Agent 使用（`mdpress kb`）
 

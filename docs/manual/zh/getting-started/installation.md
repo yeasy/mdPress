@@ -1,24 +1,16 @@
 # 安装
 
-## mdPress Desktop 预览版
+[Mac 版](#macos-桌面版) · [Windows、macOS 和 Linux 命令行版](#命令行版) · [Homebrew](#homebrewmacos)
 
-Windows、macOS 和 Linux 共用同一套桌面界面。安装包内置编辑器、Go 引擎和 Chromium。写作、检索、导入文字版 PDF 和导出都无需配置命令行。
+## macOS 桌面版
 
-1. 登录 GitHub，打开[桌面版构建列表](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)，点进最近一次成功的构建。每次构建保留 30 天。
-2. 在 **Artifacts** 中下载对应安装包。需要校验文件时，在该系统的构建摘要里查看 SHA-256。
-3. 安装后打开 **mdPress Desktop**，点「试读一篇示例」，改一句话并保存。[打开第一篇笔记](../guide/cross-platform-desktop.md)
+macOS 13 及以上版本，Apple 芯片和 Intel Mac 共用一个 ZIP。打开[最新发布页](https://github.com/yeasy/mdPress/releases/latest)，在 **Assets** 中下载 `mdPress-macOS-<版本>.zip`。解压后，把 **mdPress** 拖进「应用程序」并打开。无需安装 Homebrew 或 Xcode。
 
-| 系统 | 文件名结尾 | 安装方法 |
-| --- | --- | --- |
-| Windows x64 | `.exe` | 双击，为当前用户安装 |
-| Apple 芯片的 Mac | `mac-arm64.dmg` | 打开镜像，把应用拖进「应用程序」 |
-| Intel Mac | `mac-x64.dmg` | 打开镜像，把应用拖进「应用程序」 |
-| Debian、Ubuntu x64 | `.deb` | 用系统的软件安装工具打开 |
-| 其他 Linux x64 | `.AppImage` | 在文件属性的「权限」中允许执行，然后双击 |
+原生 Mac 版使用临时签名，未经 Apple 公证。首次打开或升级后，如果系统提示无法验证开发者，请先核对下载来源和完整性。确认可信后，在「系统设置 → 隐私与安全性」点「仍要打开」并确认。发布页提供签名的 SHA-256 校验文件和 [GitHub 构建来源证明](https://github.com/yeasy/mdPress/attestations)。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
 
-预览版的 Windows 安装包尚未签名，Mac 版使用临时签名，未经 Apple 公证。系统可能提醒或阻止运行。请核对下载来源和校验值，遵守设备的安全策略。Linux 运行 AppImage 时如提示缺少 FUSE，在 Debian 或 Ubuntu 上可以直接改用上面的 DEB 包。
+### 在 Mac 上阅读书稿
 
-下文的 Homebrew 桌面包和 macOS ZIP 提供独立的[原生 Mac 版](../guide/desktop.md)，可以与 mdPress Desktop 共存。
+选「文件 → 从示例创建书稿…」，选好位置，点「创建」。改一句话，按 ⌘S 保存。选「文件 → 导出…」，范围选「整本书」，格式只勾选「单文件网页」，选择保存位置。用浏览器打开生成的 HTML 文件即可阅读。[Mac 版指南](../guide/desktop.md)
 
 ## 命令行版
 
@@ -72,28 +64,28 @@ Windows、macOS 和 Linux 共用同一套桌面界面。安装包内置编辑器
 
 ## Homebrew（macOS）
 
-```bash
-# 桌面应用
-brew install --cask yeasy/tap/mdpress-desktop
+可单独安装桌面版或命令行版，也可以同时安装。[Homebrew 系统要求](https://docs.brew.sh/Installation#macos-requirements)
 
-# 命令行工具
-brew install --cask yeasy/tap/mdpress-cli
-mdpress-cli --version
+**原生 Mac 版**
+
+```sh
+brew install --cask yeasy/tap/mdpress-desktop
 ```
 
 Homebrew 7 或更高版本会下载并校验桌面安装包。在访达的「应用程序」中打开 **mdPress**，也可以在终端运行 `mdpress-desktop`。如果之前从 ZIP 安装过，请先把那一份应用移出「应用程序」。
 
-桌面版可以和命令行版同时安装。命令行版提供 `mdpress-cli` 和 `mdpress` 两个命令，已有脚本可以继续使用原命令。
+**命令行版**
+
+```sh
+brew install --cask yeasy/tap/mdpress-cli
+mdpress-cli --version
+```
+
+命令行版提供 `mdpress-cli` 和 `mdpress` 两个命令，已有脚本可以继续使用原命令。
 
 如果以前通过 Homebrew 安装过旧包名的命令行版，先运行 `brew update`，再运行 `brew upgrade --cask yeasy/tap/mdpress-cli`。
 
-## macOS 桌面版
-
-桌面 ZIP 同时支持 Apple 芯片和 Intel Mac，系统需为 macOS 13 或更新版本。到[发布页](https://github.com/yeasy/mdPress/releases/latest)下载 `mdPress-macOS-<版本>.zip`，解压后把 **mdPress** 拖入「应用程序」。下载的是已经编译好的应用，直接用 ZIP 安装无需 Homebrew 或 Xcode 命令行工具。Homebrew 本身的系统要求见 [Homebrew 安装指南](https://docs.brew.sh/Installation#macos-requirements)。
-
-当前版本使用临时签名，未经 Apple 公证。安装或升级后首次打开时，如果 macOS 拦截，请先确认下载来自正式发布页，再到「系统设置 → 隐私与安全性」，点「仍要打开」并确认。发布页提供签名的 SHA-256 校验文件，也可查询 [GitHub 构建来源证明](https://github.com/yeasy/mdPress/attestations)。 [Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
-
-### 更新桌面版
+## 更新桌面版
 
 随时可以从「mdPress → 检查更新…」查询新版本。应用打开时默认每天检查一次，发现新版会在应用内提示。你可以在「mdPress → 设置… → 通用」关闭「自动检查更新」。
 
@@ -119,9 +111,23 @@ brew install --cask yeasy/tap/mdpress-desktop
 
 确认新版能打开后，可用 `brew uninstall --formula mdpress` 移除旧桌面 Formula。通过 ZIP 安装的用户可以退出 mdPress，再把新版 ZIP 中的应用拖入「应用程序」进行替换。书稿和设置会保留。
 
-## 在 Mac 上阅读书稿
+## mdPress Desktop 预览版
 
-选择「从示例创建书稿…」，在「项目文件」中打开一章 Markdown，改一句话后按 ⌘S 保存。选「文件 → 导出…」即可把书保存为单个 HTML 文件。编辑章节、搜索正文、记笔记和导出其他格式的步骤见[桌面版指南](../guide/desktop.md)。
+这是面向 Windows、macOS 和 Linux 的跨平台实验版。Mac 用户日常写作推荐使用[原生 Mac 版](#macos-桌面版)。
+
+1. 登录 GitHub，打开[桌面版构建列表](https://github.com/yeasy/mdPress/actions/workflows/desktop.yml?query=branch%3Amain+is%3Asuccess)。如有最近 30 天内的成功构建，点进去查看可用的安装包。
+2. 在 **Artifacts** 中下载对应安装包。需要校验文件时，在该系统的构建摘要里查看 SHA-256。
+3. 安装后打开 **mdPress Desktop**，点「试读一篇示例」，改一句话并保存。[打开第一篇笔记](../guide/cross-platform-desktop.md)
+
+| 系统 | 文件名结尾 | 安装方法 |
+| --- | --- | --- |
+| Windows x64 | `.exe` | 双击，为当前用户安装 |
+| Apple 芯片的 Mac | `mac-arm64.dmg` | 打开镜像，把应用拖进「应用程序」 |
+| Intel Mac | `mac-x64.dmg` | 打开镜像，把应用拖进「应用程序」 |
+| Debian、Ubuntu x64 | `.deb` | 用系统的软件安装工具打开 |
+| 其他 Linux x64 | `.AppImage` | 在文件属性的「权限」中允许执行，然后双击 |
+
+预览版的 Windows 安装包尚未签名，Mac 版使用临时签名，未经 Apple 公证。系统可能提醒或阻止运行。请核对下载来源和校验值，遵守设备的安全策略。Linux 运行 AppImage 时如提示缺少 FUSE，在 Debian 或 Ubuntu 上可以直接改用上面的 DEB 包。
 
 ## macOS 桌面预览版
 

@@ -11,7 +11,6 @@
 
 ## User Guide
 
-* [Use mdPress Desktop on Windows, Mac and Linux](guide/cross-platform-desktop.md)
 * [Edit and Publish on macOS](guide/desktop.md)
 * [Folder Knowledge Base](guide/knowledge-base.md)
 * [Writing Content](guide/writing-content.md)
@@ -21,6 +20,7 @@
 * [Search](guide/search.md)
 * [Multi-Language Books](guide/multi-language.md)
 * [Migrating from GitBook](guide/migrating-from-gitbook.md)
+* [Cross-platform desktop preview (experimental)](guide/cross-platform-desktop.md)
 
 ## Themes & Customization
 
