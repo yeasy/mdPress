@@ -10,6 +10,8 @@ mdPress caches parsed chapters (and other build intermediates) under a runtime c
 directory so unchanged chapters are not re-rendered. Entries unused for two weeks are
 pruned automatically, so this command is for reclaiming the space now, or for forcing a
 fully cold rebuild.
+Clearing the cache also removes local full-text indexes for all folders under `knowledge-index/`. Your original files and desktop source cards stay in place. Run `mdpress kb index` to rebuild an index.
+
 
 ## Syntax
 

@@ -84,3 +84,47 @@ func TestKBSubcommandsJSON(t *testing.T) {
 		t.Fatalf("unexpected kb path json: err=%v out=%s", err, pathOut)
 	}
 }
+
+func TestKBIndexCLI(t *testing.T) {
+	t.Setenv("MDPRESS_CACHE_DIR", t.TempDir())
+	t.Setenv("MDPRESS_DISABLE_CACHE", "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("# Test\nEvergreen \x1b[31m"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	oldOut, oldErr := rootCmd.OutOrStdout(), rootCmd.ErrOrStderr()
+	rootCmd.SetOut(&output)
+	rootCmd.SetErr(&output)
+	t.Cleanup(func() {
+		rootCmd.SetOut(oldOut)
+		rootCmd.SetErr(oldErr)
+		rootCmd.SetArgs(nil)
+		kbOpen, kbJSONFlag = false, false
+		kbModel = ""
+	})
+	run := func(args ...string) error {
+		output.Reset()
+		rootCmd.SetArgs(append([]string{"kb"}, args...))
+		return rootCmd.Execute()
+	}
+	if err := run("index", dir, "--json"); err != nil {
+		t.Fatal(err)
+	}
+	var r kb.IndexReport
+	if err := json.Unmarshal(output.Bytes(), &r); err != nil || r.Documents != 1 {
+		t.Fatalf("%s: %v", output.String(), err)
+	}
+	if err := run("search", dir, "evergreen", "--json=false"); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(output.Bytes(), []byte("\x1b")) || !bytes.Contains(output.Bytes(), []byte("Evergreen \\x1b")) {
+		t.Fatalf("%q", output.String())
+	}
+	if err := run("ask", dir, "evergreen"); err == nil {
+		t.Fatal("missing model accepted")
+	}
+	if err := run("index", dir, "--open", "--json"); err == nil {
+		t.Fatal("conflicting flags accepted")
+	}
+}

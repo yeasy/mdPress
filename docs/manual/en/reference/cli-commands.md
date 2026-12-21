@@ -262,7 +262,7 @@ Git Sync projects retain their `.gitbook.yaml` content root and navigation. Lega
 
 ## import
 
-Turn web pages, saved HTML files, or EPUBs into a Markdown book. Each web page or HTML file becomes a chapter, in the order given; an EPUB imported with other sources becomes a part.
+Turn web pages and local HTML, PDF, or EPUB files into an editable Markdown book. Sources appear in the order you give them. Each web page or HTML file becomes one chapter. When you combine sources, each PDF or EPUB gets its own chapter folder.
 
 ```bash
 mdpress import <source>...
@@ -271,18 +271,20 @@ mdpress import <source>...
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `-o`, `--output` | named after the title | Folder to create; it must not exist or must be empty |
-| `--title` | page or EPUB title | Book title |
+| `--title` | page title, EPUB title, or PDF filename | Book title |
 | `--author` | page or EPUB author | Book author |
 | `--no-images` | off | Link to images on the web instead of saving them |
 | `--json` | off | Print the result as JSON |
 
 ```bash
-# Save two articles as one book, then build it
-mdpress import https://example.com/part-1 https://example.com/part-2 -o series
-mdpress build series --format pdf,epub
+# Import a local PDF and edit its text in the browser
+mdpress import report.pdf -o report
+mdpress serve report --edit --open
 ```
 
-Web pages keep their article text and images, without navigation or comments. An EPUB keeps its chapters, parts, cover, and internal links. Imported books set `markdown.allow_html: false`. To import PDFs, including scans, use **File → Import as Markdown…** in the macOS app.
+Web pages keep their article text and images, without navigation or comments. An EPUB keeps its chapters, parts, cover, and internal links. Imported books set `markdown.allow_html: false`.
+
+A PDF yields one Markdown chapter per readable page. Page numbers stay intact, and the command lists skipped pages. For scanned pages, install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) with the language data you need. Set `MDPRESS_OCR_LANG` to change the default (`eng+chi_sim`). Check the text against the original, especially tables and formulas. Embedded PDF images are not copied.
 
 ## themes
 
@@ -349,29 +351,34 @@ mdpress completion powershell >> $PROFILE
 
 ## kb
 
-Query a folder knowledge base (`.mdpress/knowledge/`) compiled by mdPress for Mac in read-only mode on macOS, Linux, or Windows—ideal for Claude Code, terminal scripts, and CI workflows.
+Open a terminal in your document folder and run `mdpress kb index --open`. The search page runs on this computer only. Press Ctrl+C to stop the server. You can also work entirely in the terminal.
 
 ```bash
-mdpress kb <subcommand> <folder> [args...]
+mdpress kb index
+mdpress kb search . "attention mechanism" --limit 5
+mdpress kb sources . --type pdf
+mdpress kb status . --json
 ```
 
-| Subcommand | Purpose | Key Flags |
+The index contains extracted text in your local mdPress cache. Run `mdpress kb index` again after adding, removing or editing files. Supported formats include Markdown, plain text, PDF, EPUB, HTML, DOCX and RTF. For scanned PDF pages, install Tesseract and the language data you need. Check the index report for skipped pages and files.
+
+| Subcommand | Purpose | Key flags |
 | --- | --- | --- |
-| `kb search <folder> <query>` | BM25 search across compiled cards and concepts | `--limit N`, `--full` (include raw Markdown & `text/`), `--json` |
-| `kb concept <folder> <name>` | Read a concept page with dated statements, conflicts, and citations | `--json` |
-| `kb path <folder> <from> <to>` | Find the shortest semantic path connecting two concepts | `--json` |
-| `kb sources <folder>` | List compiled source cards | `--tag`, `--type`, `--since YYYY-MM-DD`, `--until YYYY-MM-DD`, `--limit N`, `--json` |
-| `kb status <folder>` | Show artifact counts, extraction status, and top tags | `--json` |
+| `kb index [folder]` | Create or refresh the index. Defaults to the current folder. | `--open` opens the browser and cannot be combined with `--json` |
+| `kb search <folder> <query>` | Search indexed passages and any Mac source cards and concept pages | `--limit N` (default 8), `--full` (also search text extracted by the Mac app) |
+| `kb ask <folder> <question>` | Answer from locally indexed passages | `--model NAME` (required) |
+| `kb sources <folder>` | List indexed files and source cards | `--tag`, `--type`, `--since YYYY-MM-DD`, `--until YYYY-MM-DD`, `--limit N` |
+| `kb status <folder>` | Show the index location, document and passage counts, and Mac card extraction status | `--json` |
+| `kb concept <folder> <name>` | Read a Mac concept page and its citations | `--json` |
+| `kb path <folder> <from> <to>` | Find the shortest path between two concepts in the Mac knowledge graph | `--json` |
+
+All subcommands support `--json`. The CLI and the Mac app can use the same folder. The CLI reads Mac artifacts in `.mdpress/knowledge/` without changing them. Browser search and answers use only the local index. See the [folder knowledge base guide](../guide/knowledge-base.md).
+
+Only `ask` calls a model. Replace `NAME` with a local text model from `ollama list`. mdPress checks each quote against its cited passage. Verify the answer yourself, especially for scanned documents.
 
 ```bash
-mdpress kb status ./research --json
-mdpress kb search ./research "scaled dot-product attention" --limit 8 --json
-mdpress kb concept ./research "Self-Attention" --json
-mdpress kb path ./research "Transformer" "KV Cache" --json
-mdpress kb sources ./research --tag "Systems" --since 2024-01-01 --json
+mdpress kb ask . "How does attention work?" --model NAME
 ```
-
-See the [Folder Knowledge Base guide](../guide/knowledge-base.md) for the `.mdpress/knowledge/` layout and `_index.md` / `SKILL.md` agent conventions.
 
 ## version
 

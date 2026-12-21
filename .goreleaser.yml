@@ -79,6 +79,9 @@ nfpms:
     description: "Markdown publishing CLI for book-style and documentation-style projects"
     license: MIT
     section: utils
+    contents:
+      - src: LICENSE*
+        dst: /usr/share/licenses/mdpress/
 
 source:
   enabled: true

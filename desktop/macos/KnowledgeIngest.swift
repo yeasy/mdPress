@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import IOKit.ps
 import PDFKit
-import zlib
 
 // MARK: - Power State
 
@@ -139,317 +138,7 @@ enum KnowledgePDFExtractor {
     }
 }
 
-// MARK: - Pure-Swift DOCX Extractor (ZIP + XMLParser, background-safe, zip-bomb guarded)
-
-enum KnowledgeDOCXExtractor {
-    private static let maxArchiveBytes = 100 * 1024 * 1024
-    private static let maxEntries = 4_096
-    private static let maxXMLBytes = 32 * 1024 * 1024
-
-    enum Issue: LocalizedError {
-        case invalidArchive
-        case archiveTooLarge
-        case suspiciousCompression
-        case missingDocumentXML
-        case parseFailed
-
-        var errorDescription: String? {
-            switch self {
-            case .invalidArchive: words("This DOCX file is damaged or invalid.", "这份 DOCX 文件已损坏或格式无效。")
-            case .archiveTooLarge: words("This DOCX file exceeds the size limit.", "这份 DOCX 文件超过大小限制。")
-            case .suspiciousCompression: words("This DOCX file failed compression safety checks.", "这份 DOCX 文件未通过解压安全校验。")
-            case .missingDocumentXML: words("This DOCX file contains no readable document text.", "这份 DOCX 文件没有可读正文。")
-            case .parseFailed: words("Could not parse this DOCX document.", "无法解析这份 DOCX 文档。")
-            }
-        }
-    }
-
-    static func extractMarkdown(from url: URL) throws -> String {
-        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-        let fileSize = (attrs[.size] as? NSNumber)?.intValue ?? 0
-        guard fileSize > 22, fileSize <= maxArchiveBytes else { throw Issue.archiveTooLarge }
-        let archive = try Data(contentsOf: url, options: .mappedIfSafe)
-        let xmlData = try extractEntry(named: "word/document.xml", from: archive)
-        let parser = DocumentXMLParser()
-        let xmlParser = XMLParser(data: xmlData)
-        xmlParser.delegate = parser
-        guard xmlParser.parse() else { throw Issue.parseFailed }
-        return parser.markdown
-    }
-
-    private static func extractEntry(named target: String, from data: Data) throws -> Data {
-        // Locate End of Central Directory record (0x06054b50) within last 64 KiB + 22 bytes.
-        let minOffset = max(0, data.count - 65_557)
-        var eocdOffset: Int?
-        var pos = data.count - 22
-        while pos >= minOffset {
-            if readUInt32LE(data, at: pos) == 0x06054b50 {
-                eocdOffset = pos
-                break
-            }
-            pos -= 1
-        }
-        guard let eocd = eocdOffset else { throw Issue.invalidArchive }
-
-        let totalEntries = Int(readUInt16LE(data, at: eocd + 10))
-        let cdSize = Int(readUInt32LE(data, at: eocd + 12))
-        let cdOffset = Int(readUInt32LE(data, at: eocd + 16))
-        guard totalEntries <= maxEntries, cdOffset >= 0, cdSize >= 0, cdOffset + cdSize <= data.count else {
-            throw Issue.invalidArchive
-        }
-
-        var cursor = cdOffset
-        for _ in 0..<totalEntries {
-            guard cursor + 46 <= data.count, readUInt32LE(data, at: cursor) == 0x02014b50 else {
-                throw Issue.invalidArchive
-            }
-            let method = readUInt16LE(data, at: cursor + 10)
-            let compressedSize = Int(readUInt32LE(data, at: cursor + 20))
-            let uncompressedSize = Int(readUInt32LE(data, at: cursor + 24))
-            let nameLen = Int(readUInt16LE(data, at: cursor + 28))
-            let extraLen = Int(readUInt16LE(data, at: cursor + 30))
-            let commentLen = Int(readUInt16LE(data, at: cursor + 32))
-            let localHeaderOffset = Int(readUInt32LE(data, at: cursor + 42))
-
-            let nameStart = cursor + 46
-            let nameEnd = nameStart + nameLen
-            guard nameEnd <= data.count else { throw Issue.invalidArchive }
-            let name = String(decoding: data[nameStart..<nameEnd], as: UTF8.self)
-            cursor = nameEnd + extraLen + commentLen
-
-            if name == target {
-                guard uncompressedSize >= 0, uncompressedSize <= maxXMLBytes else { throw Issue.archiveTooLarge }
-                if compressedSize > 0, uncompressedSize > 1_048_576, uncompressedSize / max(compressedSize, 1) > 100 {
-                    throw Issue.suspiciousCompression
-                }
-                guard localHeaderOffset + 30 <= data.count,
-                      readUInt32LE(data, at: localHeaderOffset) == 0x04034b50 else {
-                    throw Issue.invalidArchive
-                }
-                let localNameLen = Int(readUInt16LE(data, at: localHeaderOffset + 26))
-                let localExtraLen = Int(readUInt16LE(data, at: localHeaderOffset + 28))
-                let payloadStart = localHeaderOffset + 30 + localNameLen + localExtraLen
-                let payloadEnd = payloadStart + compressedSize
-                guard payloadEnd <= data.count else { throw Issue.invalidArchive }
-                let payload = data[payloadStart..<payloadEnd]
-
-                if method == 0 {
-                    return Data(payload)
-                } else if method == 8 {
-                    return try inflateRaw(Data(payload), expectedLimit: maxXMLBytes)
-                } else {
-                    throw Issue.invalidArchive
-                }
-            }
-        }
-        throw Issue.missingDocumentXML
-    }
-
-    private static func inflateRaw(_ input: Data, expectedLimit: Int) throws -> Data {
-        var stream = z_stream()
-        let initStatus = inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
-        guard initStatus == Z_OK else { throw Issue.invalidArchive }
-        defer { inflateEnd(&stream) }
-
-        var output = Data()
-        let chunkSize = 65_536
-        var buffer = [UInt8](repeating: 0, count: chunkSize)
-
-        var status: Int32 = Z_OK
-        try input.withUnsafeBytes { rawInput in
-            guard let base = rawInput.bindMemory(to: Bytef.self).baseAddress else { throw Issue.invalidArchive }
-            stream.next_in = UnsafeMutablePointer(mutating: base)
-            stream.avail_in = uInt(input.count)
-
-            repeat {
-                let produced: Int = buffer.withUnsafeMutableBytes { rawOut in
-                    guard let outBase = rawOut.bindMemory(to: Bytef.self).baseAddress else { return 0 }
-                    stream.next_out = outBase
-                    stream.avail_out = uInt(chunkSize)
-                    status = inflate(&stream, Z_NO_FLUSH)
-                    return chunkSize - Int(stream.avail_out)
-                }
-                if produced > 0 {
-                    if output.count + produced > expectedLimit {
-                        throw Issue.suspiciousCompression
-                    }
-                    output.append(buffer, count: produced)
-                }
-            } while status == Z_OK
-        }
-        guard status == Z_STREAM_END else { throw Issue.invalidArchive }
-        return output
-    }
-
-    private static func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {
-        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
-    }
-
-    private static func readUInt32LE(_ data: Data, at offset: Int) -> UInt32 {
-        UInt32(data[offset]) |
-        (UInt32(data[offset + 1]) << 8) |
-        (UInt32(data[offset + 2]) << 16) |
-        (UInt32(data[offset + 3]) << 24)
-    }
-
-    private final class DocumentXMLParser: NSObject, XMLParserDelegate {
-        private var blocks: [String] = []
-        private var currentParagraph = ""
-        private var headingLevel: Int?
-        private var isListItem = false
-        private var inTable = false
-        private var currentRow: [String] = []
-        private var currentCellParagraphs: [String] = []
-        private var currentTableRows: [[String]] = []
-        private var inText = false
-        private var skipDepth = 0
-
-        var markdown: String {
-            blocks.joined(separator: "\n\n") + (blocks.isEmpty ? "" : "\n")
-        }
-
-        func parser(_ parser: XMLParser, didStartElement elementName: String,
-                    namespaceURI: String?, qualifiedName qName: String?, attributes: [String: String]) {
-            let local = Self.localName(elementName)
-            if skipDepth > 0 {
-                skipDepth += 1
-                return
-            }
-            switch local {
-            case "del", "delText", "instrText", "fldSimple", "commentReference":
-                skipDepth = 1
-            case "tbl":
-                inTable = true
-                currentTableRows = []
-            case "tr" where inTable:
-                currentRow = []
-            case "tc" where inTable:
-                currentCellParagraphs = []
-            case "p":
-                currentParagraph = ""
-                headingLevel = nil
-                isListItem = false
-            case "pStyle":
-                if let style = attributes["w:val"] ?? attributes["val"] {
-                    headingLevel = Self.parseHeadingLevel(style)
-                }
-            case "numPr":
-                isListItem = true
-            case "t":
-                inText = true
-            case "tab":
-                currentParagraph += " "
-            case "br", "cr":
-                currentParagraph += "\n"
-            default:
-                break
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters string: String) {
-            guard skipDepth == 0, inText else { return }
-            currentParagraph += string
-        }
-
-        func parser(_ parser: XMLParser, didEndElement elementName: String,
-                    namespaceURI: String?, qualifiedName qName: String?) {
-            let local = Self.localName(elementName)
-            if skipDepth > 0 {
-                skipDepth -= 1
-                return
-            }
-            switch local {
-            case "t":
-                inText = false
-            case "p":
-                let trimmed = currentParagraph.trimmingCharacters(in: .whitespacesAndNewlines)
-                if inTable {
-                    if !trimmed.isEmpty { currentCellParagraphs.append(trimmed) }
-                } else if !trimmed.isEmpty {
-                    if let level = headingLevel {
-                        let hashes = String(repeating: "#", count: min(max(level, 1), 6))
-                        blocks.append("\(hashes) \(trimmed)")
-                    } else if isListItem {
-                        blocks.append("- \(trimmed)")
-                    } else {
-                        blocks.append(trimmed)
-                    }
-                }
-                currentParagraph = ""
-                headingLevel = nil
-                isListItem = false
-            case "tc" where inTable:
-                let cell = currentCellParagraphs.joined(separator: " ")
-                    .replacingOccurrences(of: "|", with: "\\|")
-                    .replacingOccurrences(of: "\n", with: " ")
-                currentRow.append(cell)
-                currentCellParagraphs = []
-            case "tr" where inTable:
-                if !currentRow.isEmpty { currentTableRows.append(currentRow) }
-                currentRow = []
-            case "tbl":
-                if let rendered = Self.renderTable(currentTableRows) {
-                    blocks.append(rendered)
-                }
-                currentTableRows = []
-                inTable = false
-            default:
-                break
-            }
-        }
-
-        private static func localName(_ name: String) -> String {
-            if let colon = name.lastIndex(of: ":") {
-                return String(name[name.index(after: colon)...])
-            }
-            return name
-        }
-
-        private static func parseHeadingLevel(_ style: String) -> Int? {
-            let lower = style.lowercased()
-            if lower == "title" { return 1 }
-            if lower.hasPrefix("heading"), let n = Int(lower.dropFirst("heading".count)) {
-                return min(max(n, 1), 6)
-            }
-            if lower.hasPrefix("标题"), let n = Int(lower.dropFirst("标题".count).trimmingCharacters(in: .whitespaces)) {
-                return min(max(n, 1), 6)
-            }
-            return nil
-        }
-
-        private static func renderTable(_ rows: [[String]]) -> String? {
-            guard !rows.isEmpty else { return nil }
-            let cols = rows.map(\.count).max() ?? 0
-            guard cols > 0 else { return nil }
-            func padded(_ row: [String]) -> String {
-                let cells = row + Array(repeating: "", count: max(0, cols - row.count))
-                return "| " + cells.joined(separator: " | ") + " |"
-            }
-            var lines = [padded(rows[0])]
-            lines.append("| " + Array(repeating: "---", count: cols).joined(separator: " | ") + " |")
-            for row in rows.dropFirst() {
-                lines.append(padded(row))
-            }
-            return lines.joined(separator: "\n")
-        }
-    }
-}
-
-// MARK: - RTF Extractor
-
-enum KnowledgeRTFExtractor {
-    static func extractMarkdown(from url: URL) throws -> String {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let attr = try NSAttributedString(
-            data: data,
-            options: [.documentType: NSAttributedString.DocumentType.rtf],
-            documentAttributes: nil
-        )
-        return attr.string.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
-    }
-}
-
-// MARK: - Go Subprocess Batch Extractor (EPUB & HTML)
+// MARK: - Shared document extraction
 
 enum KnowledgeEngineExtractor {
     struct BatchItem: Encodable, Sendable {
@@ -487,7 +176,7 @@ enum KnowledgeEngineExtractor {
         }
     }
 
-    /// Runs `mdpress desktop-extract` once for a batch of EPUB/HTML sources.
+    /// Runs `mdpress desktop-extract` once per batch of EPUB, HTML, DOCX and RTF sources.
     static func extractBatch(_ items: [BatchItem], executable: URL) async throws -> [BatchResult] {
         guard !items.isEmpty else { return [] }
         let inputData = try JSONEncoder().encode(RequestPayload(items: items))
@@ -955,8 +644,8 @@ final class KnowledgeIngestCoordinator: ObservableObject {
     private func extractAndIndex(_ items: [(file: DiscoveredFile, sourceID: String, hash: String)]) async {
         guard !items.isEmpty else { return }
 
-        // Separate EPUB/HTML for Go batch extraction; process MD/TXT/PDF/DOCX/RTF directly in Swift.
-        // First reuse any synced extracted text from another Mac (.mdpress/knowledge/text/<id>.md) to skip re-OCR/extraction!
+        // Reuse synced text before scheduling extraction or OCR. Keep PDFKit on
+        // Mac so scans can enter the resumable Vision queue one page at a time.
         var engineItems: [(file: DiscoveredFile, sourceID: String, hash: String)] = []
         var nativeItems: [(file: DiscoveredFile, sourceID: String, hash: String)] = []
         for item in items {
@@ -989,12 +678,12 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                 continue
             }
             switch item.file.kind {
-            case .epub, .html: engineItems.append(item)
+            case .epub, .html, .docx, .rtf: engineItems.append(item)
             default: nativeItems.append(item)
             }
         }
 
-        // 1. Native Swift extraction (MD, TXT, PDF text layer, DOCX, RTF).
+        // 1. Native extraction for plain text and the PDF text layer.
         for item in nativeItems {
             guard !Task.isCancelled else { return }
             let url = root.appendingPathComponent(item.file.relativePath)
@@ -1021,17 +710,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
                         language = pdf.language
                         ocrPages = pdf.pendingOCRPages
                         try Data(markdown.utf8).write(to: cacheURL, options: .atomic)
-                    case .docx:
-                        markdown = try KnowledgeDOCXExtractor.extractMarkdown(from: url)
-                        title = KnowledgeTextMetadata.title(in: markdown, fallbackPath: item.file.relativePath)
-                        language = TextLanguage.dominant(in: String(markdown.prefix(20_000)))
-                        try Data(markdown.utf8).write(to: cacheURL, options: .atomic)
-                    case .rtf:
-                        markdown = try KnowledgeRTFExtractor.extractMarkdown(from: url)
-                        title = KnowledgeTextMetadata.title(in: markdown, fallbackPath: item.file.relativePath)
-                        language = TextLanguage.dominant(in: String(markdown.prefix(20_000)))
-                        try Data(markdown.utf8).write(to: cacheURL, options: .atomic)
-                    case .epub, .html, .unsupported:
+                    case .epub, .html, .docx, .rtf, .unsupported:
                         return .success(("", nil, .failed, []))
                     }
 
@@ -1079,7 +758,7 @@ final class KnowledgeIngestCoordinator: ObservableObject {
             refreshProgressCounts()
         }
 
-        // 2. Batch EPUB/HTML extraction via Go `mdpress desktop-extract` (chunks of 24).
+        // 2. Extract the other documents in batches with the shared Go engine.
         let chunkSize = 24
         var start = 0
         while start < engineItems.count {

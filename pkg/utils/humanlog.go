@@ -57,7 +57,7 @@ func (h *HumanLogHandler) Handle(_ context.Context, r slog.Record) error {
 		if _, seen := kv[a.Key]; !seen {
 			order = append(order, a.Key)
 		}
-		kv[a.Key] = escapeTerminalControls(a.Value.String())
+		kv[a.Key] = EscapeTerminalControls(a.Value.String())
 	}
 	for _, a := range h.attrs {
 		add(a)
@@ -90,7 +90,7 @@ func (h *HumanLogHandler) Handle(_ context.Context, r slog.Record) error {
 	if subject != "" {
 		line.WriteString(subject + ": ")
 	}
-	line.WriteString(escapeTerminalControls(r.Message))
+	line.WriteString(EscapeTerminalControls(r.Message))
 	if body != "" {
 		line.WriteString(": " + body)
 	}
@@ -119,12 +119,12 @@ func (h *HumanLogHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-// escapeTerminalControls writes control characters other than newline and tab
+// EscapeTerminalControls writes control characters other than newline and tab
 // as visible escapes. Logged values include request paths, file names and
 // plugin output, and an ESC in one of them would otherwise reach the terminal
 // as a control sequence: recoloring the screen, rewriting earlier lines or
 // setting the window title.
-func escapeTerminalControls(s string) string {
+func EscapeTerminalControls(s string) string {
 	clean := true
 	for _, r := range s {
 		if isTerminalControl(r) {

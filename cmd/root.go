@@ -113,11 +113,13 @@ func init() {
 
 	rootCmd = &cobra.Command{
 		Use:   "mdpress",
-		Short: "mdpress - Markdown book publishing tool",
-		Long: `mdpress is a Markdown publishing tool for building high-quality
-site, PDF, HTML, and ePub output from book-style content.
+		Short: "mdpress - Search documents, edit Markdown, and publish",
+		Long: `Search a folder, turn source material into Markdown, edit in your browser,
+and publish a website, a single HTML file, a PDF, or an EPUB.
 
 Features:
+  - Search local documents with mdpress kb index --open
+  - Turn PDFs, web pages, and EPUBs into chapters with mdpress import
   - Generate site, PDF, HTML, and ePub from Markdown sources
   - Auto-generate a table of contents and cover page
   - Support SUMMARY.md (GitBook compatible) and GLOSSARY.md

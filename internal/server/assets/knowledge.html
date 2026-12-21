@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="{{if .Zh}}zh-CN{{else}}en{{end}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Folder}} · mdPress</title>
+<style>
+:root{color-scheme:light dark;--paper:#fafaf8;--ink:#1d2b33;--muted:#52657a;--accent:#075f5e;--line:#d7dedc;--field:white}
+@media(prefers-color-scheme:dark){:root{--paper:#141a1d;--ink:#edf3f1;--muted:#afc1c6;--line:#3c4a51;--field:#20292e;--accent:#73d6c7}}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,sans-serif;margin:0 auto;max-width:49rem;padding:clamp(1.25rem,6vw,4.5rem) 1.25rem;overflow-wrap:anywhere}
+header,small{color:var(--muted);font-size:.9rem}
+strong{color:var(--accent);margin-right:.7rem}
+h1{font:600 clamp(1.8rem,5vw,2.7rem)/1.25 Georgia,serif;margin:1.5rem 0 .25rem}
+form{display:flex;gap:.6rem;margin:1.75rem 0 1rem}
+input,button{font:inherit;border-radius:.65rem;padding:.7em 1em;border:1px solid var(--line)}
+input{flex:1;min-width:0;background:var(--field);color:inherit}
+button{cursor:pointer;background:var(--accent);color:var(--paper);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+article{border-top:1px solid var(--line);padding:1.2rem 0}
+article p{white-space:pre-wrap;margin:.4rem 0}
+h2{font-size:1.05rem;color:var(--accent);margin:0}
+</style>
+</head>
+<body>
+<header><strong>mdPress</strong> {{if .Zh}}本地知识库{{else}}Local knowledge base{{end}}</header>
+<main>
+<h1>{{.Folder}}</h1>
+<small>{{if .Zh}}{{.Documents}} 份文档 · {{.Passages}} 个段落{{else}}{{.Documents}} documents · {{.Passages}} passages{{end}}</small>
+<form method="post" action="/">
+<input autofocus required type="search" name="q" maxlength="512" autocomplete="off" value="{{.Query}}" aria-label="{{if .Zh}}查找段落{{else}}Find passages{{end}}" placeholder="{{if .Zh}}输入记得的几个词{{else}}Type a few words you remember{{end}}">
+<button type="submit">{{if .Zh}}搜索{{else}}Search{{end}}</button>
+</form>
+{{if .Query}}
+{{range .Results}}
+<article>
+<h2>{{.Artifact}}{{if .Page}} · {{if $.Zh}}第 {{.Page}} 页{{else}}Page {{.Page}}{{end}}{{else if .Heading}} › {{.Heading}}{{end}}</h2>
+<p>{{.Snippet}}</p>
+</article>
+{{else}}<p>{{if .Zh}}没有找到匹配的段落。换几个词试试。{{else}}No matching passages. Try a different phrase.{{end}}</p>{{end}}
+{{else}}<small>{{if .Zh}}只在本机搜索，无需连接 AI。资料更新后，重新运行建库命令。{{else}}Search stays on this computer. Run the index command again when your files change.{{end}}</small>{{end}}
+</main></body></html>

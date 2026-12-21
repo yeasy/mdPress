@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yeasy/mdpress/internal/build"
+	"github.com/yeasy/mdpress/internal/kb"
 	"github.com/yeasy/mdpress/internal/pdf"
 
 	"github.com/yeasy/mdpress/pkg/utils"
@@ -94,6 +95,7 @@ func TestCacheClearRemovesOnlyMdpressEntries(t *testing.T) {
 	writeCacheEntry(t, filepath.Join(root, "parsed-chapters"), "ab", "ab111.json", time.Hour)
 	writeCacheFixtureFile(t, filepath.Join(root, "images", "logo-1a2b3c.png"), "png")
 	writeCacheFixtureFile(t, filepath.Join(root, "chrome-runtime", "run-1", "home", "x"), "x")
+	writeCacheFixtureFile(t, filepath.Join(root, kb.IndexCacheDir, "v1-example.sqlite"), "local passages")
 	writeCacheFixtureFile(t, filepath.Join(root, pdf.TOCPageCacheSubdir, "k.json"), "{}")
 	writeCacheFixtureFile(t, filepath.Join(root, build.PlantUMLCacheSubdir, "d.svg"), "<svg/>")
 	writeCacheFixtureFile(t, filepath.Join(root, build.MermaidCacheSubdir, "e.svg"), "<svg/>")
@@ -103,7 +105,7 @@ func TestCacheClearRemovesOnlyMdpressEntries(t *testing.T) {
 	if _, err := captureThemesStdout(t, func() error { return executeCacheClear(root) }); err != nil {
 		t.Fatalf("clearing a tagged cache root should succeed: %v", err)
 	}
-	for _, sub := range []string{"parsed-chapters", "images", "chrome-runtime", pdf.TOCPageCacheSubdir, build.PlantUMLCacheSubdir, build.MermaidCacheSubdir} {
+	for _, sub := range []string{"parsed-chapters", "images", "chrome-runtime", kb.IndexCacheDir, pdf.TOCPageCacheSubdir, build.PlantUMLCacheSubdir, build.MermaidCacheSubdir} {
 		assertGone(t, filepath.Join(root, sub))
 	}
 	assertExists(t, keep)

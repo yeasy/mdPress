@@ -122,3 +122,60 @@ func writeMinimalTestEPUB(t *testing.T, target string) {
 		t.Fatalf("close epub zip: %v", err)
 	}
 }
+
+func TestDesktopExtractPDFAndOffice(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	pdf, docx, rtf := filepath.Join(dir, "notes.PDF"), filepath.Join(dir, "draft.docx"), filepath.Join(dir, "file.rtf")
+	writeImportTestPDF(t, pdf, "First", "", "Third")
+	var zipData bytes.Buffer
+	archive := zip.NewWriter(&zipData)
+	entry, err := archive.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte(`<document><body><p><r><t>文档内容</t></r></p></body></document>`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(docx, zipData.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rtf, []byte(`{\rtf1\ansi Formatted \b text\b0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items := []desktopExtractItem{
+		{ID: "pdf", Source: pdf, Output: pdf + ".md"},
+		{ID: "docx", Source: docx, Output: docx + ".md"},
+		{ID: "rtf", Source: rtf, Output: rtf + ".md", Kind: "rtf"},
+		{ID: "bad", Source: rtf, Output: filepath.Join(dir, "bad.md"), Kind: "pdf"},
+	}
+	raw, err := json.Marshal(desktopExtractRequest{Items: items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runDesktopExtract(t.Context(), bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	var res desktopExtractResponse
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || len(res.Results) != len(items) {
+		t.Fatalf("unexpected response %s: %v", out.String(), err)
+	}
+	for i, want := range []string{"<!-- page 1 -->\n\nFirst\n\n<!-- page 2 -->\n\n<!-- page 3 -->\n\nThird", "文档内容", "Formatted text"} {
+		if r := res.Results[i]; !r.OK || (i == 0 && r.Title != "notes") || r.ID != items[i].ID {
+			t.Fatalf("unexpected result: %+v", r)
+		}
+		if got := readImported(t, items[i].Output); strings.TrimSpace(got) != want {
+			t.Errorf("extracted %s: %q, want %q", items[i].ID, got, want)
+		}
+	}
+	if r := res.Results[3]; r.OK || r.Error == "" {
+		t.Errorf("invalid PDF: %+v", r)
+	}
+	if _, err := os.Stat(items[3].Output); !os.IsNotExist(err) {
+		t.Errorf("unexpected output for invalid PDF: %v", err)
+	}
+}

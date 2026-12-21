@@ -178,30 +178,43 @@ func openEPUBArchive(source string) (*os.File, os.FileInfo, map[string]*zip.File
 		return nil, nil, nil, err
 	}
 	info, err := input.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxEPUBArchive {
-		return fail(errors.New("EPUB is not a regular file or exceeds the archive size limit"))
+	if err != nil || !info.Mode().IsRegular() {
+		return fail(errors.New("EPUB is not a regular file"))
 	}
-	reader := &epubZIPReader{ReaderAt: input, budget: maxEPUBDirectory}
-	zipped, err := zip.NewReader(reader, info.Size())
-	reader.budget = -1
-	if errors.Is(err, zip.ErrInsecurePath) {
-		return fail(errors.New("unsafe EPUB archive entry"))
-	}
-	if err != nil {
-		return fail(fmt.Errorf("invalid EPUB ZIP container: %w", err))
-	}
-	members, err := epubMembers(zipped.File)
+	members, err := readEPUBArchive(input, info.Size())
 	if err != nil {
 		return fail(err)
 	}
+	return input, info, members, nil
+}
+
+// readEPUBArchive applies the same container and resource checks to a file
+// on disk and to an in-memory snapshot being indexed.
+func readEPUBArchive(input io.ReaderAt, size int64) (map[string]*zip.File, error) {
+	if size > maxEPUBArchive {
+		return nil, errors.New("EPUB exceeds the archive size limit")
+	}
+	reader := &epubZIPReader{ReaderAt: input, budget: maxEPUBDirectory}
+	zipped, err := zip.NewReader(reader, size)
+	reader.budget = -1
+	if errors.Is(err, zip.ErrInsecurePath) {
+		return nil, errors.New("unsafe EPUB archive entry")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("invalid EPUB ZIP container: %w", err)
+	}
+	members, err := epubMembers(zipped.File)
+	if err != nil {
+		return nil, err
+	}
 	if members["META-INF/encryption.xml"] != nil {
-		return fail(errors.New("EPUB encryption is not supported"))
+		return nil, errors.New("EPUB encryption is not supported")
 	}
 	mimetype, err := readEPUBMember(members["mimetype"], 100)
 	if err != nil || string(bytes.TrimSpace(mimetype)) != "application/epub+zip" {
-		return fail(errors.New("invalid EPUB container media type"))
+		return nil, errors.New("invalid EPUB container media type")
 	}
-	return input, info, members, nil
+	return members, nil
 }
 
 func epubMembers(files []*zip.File) (map[string]*zip.File, error) {

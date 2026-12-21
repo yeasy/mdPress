@@ -251,7 +251,7 @@ Git Sync 项目沿用 `.gitbook.yaml` 指定的内容目录和导航。旧项目
 
 ## import
 
-将网页、保存的 HTML 文件或 EPUB 转成 Markdown 书稿。每个网页或 HTML 文件成为一章，按给出的顺序排列；与其他来源一起导入的 EPUB 成为书中的一部分。
+将网页和本地 HTML、PDF、EPUB 文件转成可编辑的 Markdown 书稿。各份资料按传入顺序排列，每个网页或 HTML 文件成为一章。合并多份资料时，每份 PDF 或 EPUB 的章节都放在单独的文件夹里。
 
 ```bash
 mdpress import <source>...
@@ -260,18 +260,20 @@ mdpress import <source>...
 | 标志 | 默认值 | 用途 |
 | --- | --- | --- |
 | `-o`、`--output` | 以书名命名 | 要新建的文件夹，必须尚不存在或为空 |
-| `--title` | 网页或 EPUB 标题 | 书名 |
+| `--title` | 网页标题、EPUB 标题或 PDF 文件名 | 书名 |
 | `--author` | 网页或 EPUB 作者 | 作者 |
 | `--no-images` | off | 图片保留网络链接，不保存副本 |
 | `--json` | off | 以 JSON 输出结果 |
 
 ```bash
-# 把两篇文章存成一本书，再构建
-mdpress import https://example.com/part-1 https://example.com/part-2 -o series
-mdpress build series --format pdf,epub
+# 导入本地 PDF，在浏览器里编辑正文
+mdpress import report.pdf -o report
+mdpress serve report --edit --open
 ```
 
-网页只保留正文和图片，去掉导航和评论。EPUB 保留章节、分部、封面和书内链接。导入的书稿设置 `markdown.allow_html: false`。导入 PDF（包括扫描件）请使用 macOS 应用中的「文件 → 导入为 Markdown…」。
+网页只保留正文和图片，去掉导航和评论。EPUB 保留章节、分部、封面和书内链接。导入的书稿设置 `markdown.allow_html: false`。
+
+PDF 每个有文字的页面生成一章，保留原始页码。导入时会列出跳过的页面。要识别扫描件，请安装 [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) 和相应语言包。默认识别英文和简体中文（`eng+chi_sim`），可用环境变量 `MDPRESS_OCR_LANG` 修改。请对照原文检查文字，尤其是表格和公式。PDF 内的图片不会复制到书稿中。
 
 ## themes
 
@@ -338,29 +340,34 @@ mdpress completion powershell >> $PROFILE
 
 ## kb
 
-在 macOS、Linux 或 Windows 上以只读方式检索由 mdPress Mac 版生成的文件夹知识库（`.mdpress/knowledge/`），适合 Claude Code、终端脚本和自动化流程直接调用。
+在资料文件夹里打开终端，运行 `mdpress kb index --open`。搜索页只在本机运行，按 Ctrl+C 即可停止。也可以直接在终端搜索。
 
 ```bash
-mdpress kb <subcommand> <folder> [args...]
+mdpress kb index
+mdpress kb search . "注意力机制" --limit 5
+mdpress kb sources . --type pdf
+mdpress kb status . --json
 ```
 
-| 子命令 | 用途 | 常用标志 |
+索引包含提取出的正文，保存在本机 mdPress 缓存中。增删或修改资料后，重新运行 `mdpress kb index` 即可刷新。支持 Markdown、纯文本、PDF、EPUB、HTML、DOCX 和 RTF。扫描版 PDF 需要安装 Tesseract 和相应语言包。请查看建索引时的警告，确认哪些页面或文件没有收录。
+
+| 子命令 | 用途 | 常用参数 |
 | --- | --- | --- |
-| `kb search <folder> <query>` | 在已编译资料卡与概念页上执行 BM25 检索 | `--limit N`、`--full`（扩展检索原文 Markdown 与 `text/`）、`--json` |
-| `kb concept <folder> <name>` | 查看某个概念页（含日期、要点、冲突与出处链接） | `--json` |
-| `kb path <folder> <from> <to>` | 在知识图谱中查找连接两个概念的最短语义路径 | `--json` |
-| `kb sources <folder>` | 列出并筛选已编译资料卡 | `--tag`、`--type`、`--since YYYY-MM-DD`、`--until YYYY-MM-DD`、`--limit N`、`--json` |
-| `kb status <folder>` | 查看产物数量、提取状态与高频标签 | `--json` |
+| `kb index [folder]` | 建立或刷新索引，默认使用当前文件夹 | `--open` 打开浏览器，不能和 `--json` 同用 |
+| `kb search <folder> <query>` | 搜索索引原文和已有的 Mac 版资料卡、概念页 | `--limit N`（默认 8）、`--full`（加搜 Mac 版提取的正文） |
+| `kb ask <folder> <question>` | 依据本地索引中的原文回答问题 | `--model NAME`（必填） |
+| `kb sources <folder>` | 列出索引文件和资料卡 | `--tag`、`--type`、`--since YYYY-MM-DD`、`--until YYYY-MM-DD`、`--limit N` |
+| `kb status <folder>` | 查看索引位置、文档和段落数，以及 Mac 版资料卡的提取状态 | `--json` |
+| `kb concept <folder> <name>` | 查看 Mac 版概念页及其出处 | `--json` |
+| `kb path <folder> <from> <to>` | 查找 Mac 版图谱中两个概念之间的最短路径 | `--json` |
+
+所有子命令都支持 `--json`。命令行与 Mac 版可以共用同一资料文件夹。命令行只读访问 Mac 版生成的 `.mdpress/knowledge/`，浏览器搜索和问答只使用本地索引。详见[文件夹知识库指南](../guide/knowledge-base.md)。
+
+只有 `ask` 会调用模型。把以下命令里的 `NAME` 换成 `ollama list` 列出的本机文本模型。mdPress 会核对引文是否出现在对应的原文片段中。请自行核实回答，尤其是涉及扫描件时。
 
 ```bash
-mdpress kb status ./research --json
-mdpress kb search ./research "注意力机制" --limit 8 --json
-mdpress kb concept ./research "Self-Attention" --json
-mdpress kb path ./research "Transformer" "KV Cache" --json
-mdpress kb sources ./research --tag "系统设计" --since 2024-01-01 --json
+mdpress kb ask . "注意力机制如何工作？" --model NAME
 ```
-
-关于 `.mdpress/knowledge/` 目录结构与 `_index.md` / `SKILL.md` 的 Agent 入口规范，见[文件夹知识库指南](../guide/knowledge-base.md)。
 
 ## version
 

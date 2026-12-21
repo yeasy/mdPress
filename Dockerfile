@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags "-s -w -X github.com/yeasy/mdpress/cmd.Version=${VERSION} -X github.com/yeasy/mdpress/cmd.BuildTime=${BUILD_TIME}" \
     -o /usr/local/bin/mdpress .
 
-# ---- Minimal image (HTML, site, ePub — no PDF) ----
+# ---- Minimal image (includes PDF import, no Chromium PDF export) ----
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS minimal
 
 RUN apk add --no-cache ca-certificates
@@ -34,6 +34,7 @@ RUN apk add --no-cache ca-certificates
 RUN addgroup -S mdpress && adduser -S mdpress -G mdpress
 
 COPY --from=builder /usr/local/bin/mdpress /usr/local/bin/mdpress
+COPY --from=builder /src/LICENSE* /usr/share/licenses/mdpress/
 
 # Default working directory for mounted book sources.
 WORKDIR /book
@@ -61,6 +62,7 @@ ENV MDPRESS_CHROME_PATH=/usr/bin/chromium-browser
 RUN addgroup -S mdpress && adduser -S mdpress -G mdpress
 
 COPY --from=builder /usr/local/bin/mdpress /usr/local/bin/mdpress
+COPY --from=builder /src/LICENSE* /usr/share/licenses/mdpress/
 
 WORKDIR /book
 RUN chown mdpress:mdpress /book

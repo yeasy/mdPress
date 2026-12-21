@@ -1,5 +1,5 @@
-// import.go implements `mdpress import`, which turns web pages, HTML files
-// and EPUBs into a Markdown book that mdpress can build into any format.
+// import.go implements `mdpress import`, which turns web pages and local
+// HTML, PDF, and EPUB files into a Markdown book.
 package cmd
 
 import (
@@ -56,16 +56,22 @@ var importFlags struct {
 
 var importCmd = &cobra.Command{
 	Use:   "import <source>...",
-	Short: "Convert web pages, HTML files, or EPUBs into a Markdown book",
-	Long: `Convert web pages, local HTML files, or EPUBs into a Markdown book.
+	Short: "Convert web pages, HTML files, PDFs, or EPUBs into a Markdown book",
+	Long: `Convert web pages and local HTML, PDF, or EPUB files into a Markdown book.
 
 Each web page or HTML file becomes a chapter, in the order given. Only the
 main text of a web page is kept: navigation, comments, and sharing links are
 left out. Images are saved in the book's images folder.
 
 An EPUB becomes a book with one Markdown file per chapter, following the
-EPUB's table of contents. Imported with other sources, each EPUB becomes a
-part of the book, in a folder of its own.
+EPUB's table of contents.
+
+A local PDF becomes one Markdown file per readable page, keeping the
+original page numbers. For scanned pages, install Tesseract for local OCR.
+Check the resulting text against the original, especially tables and
+formulas. Embedded PDF images are not copied.
+
+When you combine sources, each EPUB or PDF gets its own chapter folder.
 
 The result is a folder with book.yaml, SUMMARY.md, and the chapters. Build
 it like any other book, for example as a PDF or EPUB:
@@ -80,7 +86,8 @@ Examples:
   mdpress import https://example.com/part-1 https://example.com/part-2 -o series
   mdpress import saved-page.html -o notes
   mdpress import novel.epub -o novel
-  mdpress import guide.epub notes.html https://example.com/faq -o reading`,
+  mdpress import report.pdf -o report
+  mdpress import guide.epub report.pdf notes.html https://example.com/faq -o reading`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := runImport(cmd.Context(), args, importOptions{
@@ -110,7 +117,7 @@ Examples:
 
 func init() {
 	importCmd.Flags().StringVarP(&importFlags.output, "output", "o", "", "folder to create for the book (default: named after the title)")
-	importCmd.Flags().StringVar(&importFlags.title, "title", "", "book title (default: the page or EPUB title)")
+	importCmd.Flags().StringVar(&importFlags.title, "title", "", "book title (default for one source: page title, EPUB title, or PDF filename)")
 	importCmd.Flags().StringVar(&importFlags.author, "author", "", "book author (default: the page or EPUB author)")
 	importCmd.Flags().BoolVar(&importFlags.noImages, "no-images", false, "link to images on the web instead of saving them")
 	importCmd.Flags().BoolVar(&importFlags.json, "json", false, "print the result as JSON")
@@ -167,11 +174,8 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 			if web++; web > maxImportPages {
 				return nil, fmt.Errorf("import at most %d web pages at a time", maxImportPages)
 			}
-		case "pdf":
-			return nil, errors.New("PDF files can't be imported from the command line. In mdPress for Mac, open the PDF and " +
-				"choose File → Import as Markdown…, or convert it to HTML first")
 		case "":
-			return nil, fmt.Errorf("%s is not a web address, HTML file, or EPUB", source)
+			return nil, fmt.Errorf("%s is not a web address, HTML file, PDF, or EPUB", source)
 		}
 	}
 
@@ -187,12 +191,7 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 	}()
 	assets := newImportAssets(ctx, staging, options)
 
-	var book *importedBook
-	if len(sources) == 1 && importSourceKind(sources[0]) == "epub" {
-		book, err = importEPUB(ctx, sources[0], assets, true)
-	} else {
-		book, err = importCollection(ctx, sources, assets, options)
-	}
+	book, err := importCollection(ctx, sources, assets, options)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +209,9 @@ func runImport(ctx context.Context, sources []string, options importOptions) (*i
 		return nil, err
 	}
 	if err := writeImportedBook(staging, book, options.now); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if final == "" {
@@ -338,7 +340,7 @@ func prepareImportOutput(output string) (staging, final string, err error) {
 
 func availableImportFolder(parent, title string) (string, error) {
 	name := slugify(title, 60)
-	if name == "" {
+	if !filepath.IsLocal(name) {
 		name = "imported-book"
 	}
 	for i := 1; i < 1000; i++ {
@@ -404,12 +406,12 @@ func (p *importedPage) resolve(href string) (*url.URL, error) {
 }
 
 // importCollection imports several sources into one book, in the order
-// given. Pages become chapters; each EPUB becomes a part in its own folder,
+// given. Web pages become chapters. Each EPUB or PDF has a separate folder,
 // so its chapters keep their names and the links between them.
 func importCollection(ctx context.Context, sources []string, assets *importAssets, options importOptions) (*importedBook, error) {
 	var pageSources []string
 	for _, source := range sources {
-		if importSourceKind(source) != "epub" {
+		if kind := importSourceKind(source); kind == "web" || kind == "html" {
 			pageSources = append(pageSources, source)
 		}
 	}
@@ -424,31 +426,37 @@ func importCollection(ctx context.Context, sources []string, assets *importAsset
 		}
 	}
 	book := &importedBook{language: pages.language}
-	folders := map[string]bool{}
+	folders := map[string]bool{"images": true}
 	next := 0
 	for _, source := range sources {
-		if importSourceKind(source) != "epub" {
+		var document *importedBook
+		var err error
+		switch importSourceKind(source) {
+		case "epub":
+			document, err = importEPUB(ctx, source, assets, len(sources) == 1)
+		case "pdf":
+			document, err = importPDF(ctx, source, assets)
+		default:
 			book.chapters = append(book.chapters, pages.chapters[next])
 			next++
 			continue
 		}
-		epub, err := importEPUB(ctx, source, assets, false)
-		if err != nil {
-			return nil, err
+		if err != nil || len(sources) == 1 {
+			return document, err
 		}
-		title := strings.TrimSpace(epub.title)
+		title := strings.TrimSpace(document.title)
 		if title == "" {
 			title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
 		}
 		folder := slugify(title, 48)
-		if folder == "" {
+		if !filepath.IsLocal(folder) {
 			folder = "book"
 		}
 		for base, n := folder, 2; folders[folder]; n++ {
 			folder = base + "-" + strconv.Itoa(n)
 		}
 		folders[folder] = true
-		for _, chapter := range epub.chapters {
+		for _, chapter := range document.chapters {
 			chapter.file = folder + "/" + chapter.file
 			if chapter.part != "" {
 				chapter.part = title + " · " + chapter.part
@@ -458,7 +466,7 @@ func importCollection(ctx context.Context, sources []string, assets *importAsset
 			book.chapters = append(book.chapters, chapter)
 		}
 		if book.language == "" {
-			book.language = epub.language
+			book.language = document.language
 		}
 	}
 	return book, nil

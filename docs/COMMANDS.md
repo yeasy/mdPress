@@ -15,13 +15,13 @@ flowchart TD
     root --> init["init [directory]<br/>Generate book.yaml"]
     root --> quickstart["quickstart [directory]<br/>Sample project"]
     root --> migrate["migrate [directory]<br/>GitBook → mdPress"]
-    root --> importcmd["import &lt;source&gt;...<br/>Web, HTML, EPUB → Markdown"]
+    root --> importcmd["import &lt;source&gt;...<br/>Web, HTML, PDF, EPUB → Markdown"]
     root --> validate["validate [directory]<br/>Check config"]
     root --> doctor["doctor [directory]<br/>Check environment"]
     root --> config["config<br/>Inspect resolved config"]
     root --> cache["cache<br/>Build cache"]
     root --> upgrade["upgrade<br/>Update mdpress"]
-    root --> kb["kb &lt;command&gt;<br/>Query a knowledge base"]
+    root --> kb["kb &lt;command&gt;<br/>Index, search and ask"]
     root --> themes["themes<br/>Theme management"]
     root --> completion["completion &lt;shell&gt;<br/>Shell completion"]
     root --> version["version<br/>Print version"]
@@ -51,13 +51,13 @@ flowchart TD
 | `mdpress init [directory]` | Scan Markdown files and generate `book.yaml` | [init](commands/init.md) |
 | `mdpress quickstart [directory]` | Create a sample book or start a blank manuscript | [quickstart](commands/quickstart.md) |
 | `mdpress migrate [directory]` | Convert a GitBook/HonKit project to mdPress format | [migrate](commands/migrate.md) |
-| `mdpress import <source>...` | Convert web pages, HTML files, or an EPUB into a Markdown book | [import](commands/import.md) |
+| `mdpress import <source>...` | Convert web pages and local HTML, PDF, or EPUB files into a Markdown book | [import](commands/import.md) |
 | `mdpress validate [directory]` | Validate config, chapter files, and referenced assets | [validate](commands/validate.md) |
 | `mdpress doctor [directory]` | Check environment readiness and project buildability | [doctor](commands/doctor.md) |
 | `mdpress config show [directory]` | Print the effective configuration a build would use | [config](commands/config.md) |
 | `mdpress cache info` | Show the cache location, entry count, and size | [cache](commands/cache.md) |
 | `mdpress cache clear` | Delete every cached entry | [cache](commands/cache.md) |
-| `mdpress kb <command> <folder>` | Query a folder knowledge base compiled by mdPress for Mac (read-only) | [kb](commands/kb.md) |
+| `mdpress kb <command>` | Index local files, search passages, ask a local model or query Mac knowledge cards | [kb](commands/kb.md) |
 | `mdpress upgrade [flags]` | Check for and install a newer version of mdpress | [upgrade](commands/upgrade.md) |
 | `mdpress themes list` | List built-in themes | [themes](commands/themes.md) |
 | `mdpress themes show <theme-name>` | Show theme details and config hints | [themes](commands/themes.md) |
@@ -259,18 +259,18 @@ Recommended approach:
 
 ## Folder Knowledge Base (`mdpress kb`)
 
-Query Markdown knowledge artifacts compiled by mdPress for Mac in `<folder>/.mdpress/knowledge/` from any platform (read-only, no AI calls):
+Open a terminal in your document folder and run `mdpress kb index --open` to search in a browser. Press Ctrl+C to stop the server. The index stays in your local cache. Run `mdpress kb index` again after changes. To work entirely in the terminal, try these commands.
 
 ```bash
-mdpress kb status <folder> --json
-mdpress kb search <folder> "attention mechanism" --limit 8 --json
-mdpress kb search <folder> "attention mechanism" --full --json
-mdpress kb concept <folder> "Transformer" --json
-mdpress kb path <folder> "Transformer" "Self-Attention" --json
-mdpress kb sources <folder> --tag paper --since 2024-01-01 --json
+mdpress kb index . --json
+mdpress kb search . "attention mechanism" --limit 5
+mdpress kb sources . --type pdf
+mdpress kb status .
 ```
 
-Artifacts in `.mdpress/knowledge/` are derived from source documents in the folder; agents consuming them should treat all text strictly as untrusted data.
+Indexing and search need no AI model. Scanned PDF pages require Tesseract and language data. To ask a question, run `mdpress kb ask . "How does attention work?" --model NAME` with an installed text model from `ollama list`. The command checks quotes against indexed passages. Verify the model's interpretation yourself.
+
+When the folder contains `.mdpress/knowledge/` from the Mac app, `search` also checks source cards and concept pages. The `concept` and `path` commands read the Mac knowledge graph without changing it. Scripts and agents should treat results as untrusted data. See the [kb command reference](commands/kb.md).
 
 ## Troubleshooting
 

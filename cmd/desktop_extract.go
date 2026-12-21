@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/yeasy/mdpress/internal/htmlmd"
+	"github.com/yeasy/mdpress/internal/kb"
+	"github.com/yeasy/mdpress/internal/pdfimport"
 )
 
 const (
@@ -41,7 +44,7 @@ type desktopExtractItem struct {
 	ID     string `json:"id"`
 	Source string `json:"source"`
 	Output string `json:"output"`
-	Kind   string `json:"kind"` // "epub" or "html"
+	Kind   string `json:"kind"` // "epub", "html", "pdf", "docx", or "rtf"
 }
 
 type desktopExtractResponse struct {
@@ -110,10 +113,8 @@ func extractDesktopItem(ctx context.Context, item desktopExtractItem) desktopExt
 
 	kind := strings.ToLower(strings.TrimSpace(item.Kind))
 	if kind == "" {
-		switch strings.ToLower(filepath.Ext(item.Source)) {
-		case ".epub":
-			kind = "epub"
-		case ".html", ".htm", ".xhtml":
+		kind = strings.TrimPrefix(strings.ToLower(filepath.Ext(item.Source)), ".")
+		if kind == "htm" || kind == "xhtml" {
 			kind = "html"
 		}
 	}
@@ -125,6 +126,13 @@ func extractDesktopItem(ctx context.Context, item desktopExtractItem) desktopExt
 		markdown, title, language, err = extractEPUBToMarkdown(ctx, item.Source)
 	case "html":
 		markdown, title, language, err = extractHTMLToMarkdown(item.Source)
+	case "pdf", "docx", "rtf":
+		// Let the desktop app infer Office titles from front matter or the
+		// first heading before falling back to the filename.
+		if kind == "pdf" {
+			title = strings.TrimSuffix(filepath.Base(item.Source), filepath.Ext(item.Source))
+		}
+		markdown, err = extractDesktopText(ctx, kind, item.Source)
 	default:
 		err = fmt.Errorf("unsupported extract kind %q", item.Kind)
 	}
@@ -133,6 +141,10 @@ func extractDesktopItem(ctx context.Context, item desktopExtractItem) desktopExt
 		return res
 	}
 
+	if err := ctx.Err(); err != nil {
+		res.Error = err.Error()
+		return res
+	}
 	if err := writeAtomicMarkdown(item.Output, markdown); err != nil {
 		res.Error = err.Error()
 		return res
@@ -143,13 +155,52 @@ func extractDesktopItem(ctx context.Context, item desktopExtractItem) desktopExt
 	return res
 }
 
+func extractDesktopText(ctx context.Context, kind, source string) (string, error) {
+	// Keep the Mac app's 200 MiB file ceiling for RTFs with large embedded
+	// resources. The parser still limits extracted text to 32 MiB.
+	var limit int64 = 200 << 20
+	switch kind {
+	case "pdf":
+		limit = pdfimport.MaxBytes
+	case "docx":
+		limit = 100 << 20
+	}
+	data, err := readLocalDocument(source, limit)
+	if err != nil {
+		return "", err
+	}
+	if kind != "pdf" {
+		return kb.OfficeText(ctx, "."+kind, data)
+	}
+	pages, err := pdfimport.Extract(ctx, data)
+	if err != nil {
+		return "", err
+	}
+	// The desktop index uses these markers for citations. Keep the slot
+	// for blank pages so a later page never inherits the wrong number.
+	var md strings.Builder
+	for i, page := range pages {
+		if i > 0 {
+			md.WriteByte('\n')
+		}
+		fmt.Fprintf(&md, "<!-- page %d -->\n", page.Number)
+		if page.Markdown != "" {
+			md.WriteString("\n" + page.Markdown + "\n")
+		}
+	}
+	return md.String(), nil
+}
+
 func extractEPUBToMarkdown(ctx context.Context, source string) (string, string, string, error) {
 	input, _, members, err := openEPUBArchive(source)
 	if err != nil {
 		return "", "", "", fmt.Errorf("could not open %s: %w", source, err)
 	}
 	defer input.Close()
+	return extractEPUBChapters(ctx, source, members)
+}
 
+func extractEPUBChapters(ctx context.Context, source string, members map[string]*zip.File) (string, string, string, error) {
 	described, err := describeDesktopEPUB(members)
 	if err != nil {
 		return "", "", "", fmt.Errorf("could not read %s: %w", source, err)
@@ -222,6 +273,10 @@ func extractHTMLToMarkdown(source string) (string, string, string, error) {
 		return "", "", "", err
 	}
 
+	return extractHTMLDocument(source, data)
+}
+
+func extractHTMLDocument(source string, data []byte) (string, string, string, error) {
 	doc, err := html.Parse(htmlText(data, "text/html"))
 	if err != nil {
 		return "", "", "", fmt.Errorf("could not parse HTML: %w", err)
@@ -236,7 +291,7 @@ func extractHTMLToMarkdown(source string) (string, string, string, error) {
 	if title == "" {
 		title = strings.TrimSpace(htmlmd.FirstHeading(content))
 	}
-	if title == "" {
+	if title == "" && source != "" {
 		title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
 	}
 

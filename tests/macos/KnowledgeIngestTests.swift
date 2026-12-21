@@ -16,7 +16,7 @@ struct KnowledgeIngestTests {
         testIgnoreRules()
         testSourceIdentity()
         try testGitIgnoreIdempotency()
-        try testDOCXExtraction()
+        try await testDOCXExtraction(engine: engine)
         try testPDFExtractionAndSplicing()
         try await testEndToEndIngestionAndRename(engine: engine)
         try await testSyncedExtractedTextReuse(engine: engine)
@@ -95,7 +95,7 @@ struct KnowledgeIngestTests {
         precondition(occurrences == 1, "Expected exactly 1 .mdpress/knowledge/ entry in .gitignore, got \(occurrences): \(content)")
     }
 
-    private static func testDOCXExtraction() throws {
+    private static func testDOCXExtraction(engine: URL) async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("kb-docx-\(UUID().uuidString)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -122,7 +122,11 @@ struct KnowledgeIngestTests {
         """
         try writeMinimalZIP(entryName: "word/document.xml", content: Data(xml.utf8), to: docxURL)
 
-        let md = try KnowledgeDOCXExtractor.extractMarkdown(from: docxURL)
+        let output = dir.appendingPathComponent("spec.md")
+        let results = try await KnowledgeEngineExtractor.extractBatch(
+            [.init(id: "spec", source: docxURL.path, output: output.path, kind: "docx")], executable: engine)
+        precondition(results.first?.ok == true, "DOCX extraction failed: \(results)")
+        let md = try String(contentsOf: output, encoding: .utf8)
         precondition(md.contains("# Architecture Plan"), "Missing heading in DOCX markdown: \(md)")
         precondition(md.contains("Keep accepted text"), "Missing accepted revision text: \(md)")
         precondition(!md.contains("deleted text"), "Deleted revision should be ignored: \(md)")
@@ -176,8 +180,19 @@ struct KnowledgeIngestTests {
             "Second page explains Raft leader election and log replication."
         ], to: root.appendingPathComponent("raft.pdf"))
 
+        let docx = """
+        <document><body>
+        <p><pStyle val="Heading1"/><t>编译原理</t></p>
+        <p><t>词法分析负责读取源文件，将字符序列转换为记号。</t></p>
+        </body></document>
+        """
+        try writeMinimalZIP(entryName: "word/document.xml", content: Data(docx.utf8),
+                            to: root.appendingPathComponent("manual.docx"))
+        try Data(#"{\rtf1\ansi Desktop parser uses \b shared\b0  extraction.}"#.utf8)
+            .write(to: root.appendingPathComponent("task.rtf"))
+
         let preflight = try KnowledgePreflight.scan(folder: root)
-        precondition(preflight.supportedFiles == 3, "Expected 3 supported files, got \(preflight.supportedFiles)")
+        precondition(preflight.supportedFiles == 5, "Expected 5 supported files, got \(preflight.supportedFiles)")
         precondition(preflight.skippedSensitiveOrIgnored >= 1, "Expected ignored files counted")
 
         let store = KnowledgeBaseStore(baseDirectory: storeDir)
@@ -187,12 +202,12 @@ struct KnowledgeIngestTests {
 
         // Wait for background sync to finish.
         for _ in 0..<120 {
-            if !coordinator.progress.isIngesting && coordinator.progress.indexedCount == 3 { break }
+            if !coordinator.progress.isIngesting && coordinator.progress.indexedCount == 5 { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        precondition(coordinator.progress.indexedCount == 3, "Expected 3 indexed files, got \(coordinator.progress)")
+        precondition(coordinator.progress.indexedCount == 5, "Expected 5 indexed files, got \(coordinator.progress)")
 
-        // Verify search across MD, HTML, and PDF (with exact page number).
+        // Verify source metadata and exact page citations across document types.
         let mdHits = try coordinator.index.search("手工打标签 自动吸收")
         precondition(mdHits.first?.passage.chapter == "intro.md", "MD hit missing: \(mdHits)")
 
@@ -202,6 +217,18 @@ struct KnowledgeIngestTests {
         let pdfHits = try coordinator.index.search("Raft leader election")
         precondition(pdfHits.first?.passage.chapter == "raft.pdf" && pdfHits.first?.passage.page == 2,
                      "Expected raft.pdf page 2, got \(String(describing: pdfHits.first?.passage))")
+
+        let docxHits = try coordinator.index.search("词法分析")
+        precondition(docxHits.first?.passage.chapter == "manual.docx", "Missing DOCX source")
+        guard let docxID = docxHits.first?.passage.sourceID else { preconditionFailure("Missing DOCX ID") }
+        let docxRecord = try coordinator.index.source(id: docxID)
+        precondition(docxRecord?.title == "编译原理", "Expected DOCX heading as title")
+        precondition(docxRecord?.language?.hasPrefix("zh") == true, "Expected Chinese language detection")
+        let rtfHits = try coordinator.index.search("Desktop parser")
+        precondition(rtfHits.first?.passage.chapter == "task.rtf", "Missing RTF source")
+        guard let rtfID = rtfHits.first?.passage.sourceID else { preconditionFailure("Missing RTF ID") }
+        let rtfRecord = try coordinator.index.source(id: rtfID)
+        precondition(rtfRecord?.title == "task", "Expected RTF filename as fallback title")
 
         // Sensitive and ignored files must NEVER appear.
         let secretHits = try coordinator.index.search("supersecret")
