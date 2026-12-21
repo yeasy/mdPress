@@ -6,8 +6,8 @@ toolchain go1.26.12
 
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
-	github.com/chromedp/cdproto v0.161.2
-	github.com/chromedp/chromedp v0.24.6
+	github.com/chromedp/cdproto v0.161.9
+	github.com/chromedp/chromedp v0.24.8
 	github.com/dop251/goja v0.0.0-20260826204918-8f1c0696a37b
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
@@ -16,9 +16,9 @@ require (
 	github.com/yuin/goldmark v1.8.7
 	github.com/yuin/goldmark-highlighting/v2 v2.0.0-20230729083705-37449abec8cc
 	github.com/zalando/go-keyring v0.2.9
-	golang.org/x/net v0.64.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

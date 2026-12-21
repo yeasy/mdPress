@@ -4,7 +4,7 @@
 # whole toolchain under QEMU. CGO is off, so cross-compilation is free.
 # Base images are pinned by digest (the multi-arch index), so a rebuild uses
 # the same bytes; Dependabot's docker updater moves tag and digest together.
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 
 RUN apk add --no-cache ca-certificates
 
@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -o /usr/local/bin/mdpress .
 
 # ---- Minimal image (HTML, site, ePub — no PDF) ----
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS minimal
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS minimal
 
 RUN apk add --no-cache ca-certificates
 
@@ -45,7 +45,7 @@ ENTRYPOINT ["mdpress"]
 CMD ["--help"]
 
 # ---- Full image (all formats including PDF via Chromium) ----
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS full
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS full
 
 RUN apk add --no-cache \
     ca-certificates \
