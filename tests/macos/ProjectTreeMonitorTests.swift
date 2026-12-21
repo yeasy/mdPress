@@ -15,24 +15,33 @@ struct ProjectTreeMonitorTests {
         let chapter = chapterFolder.appendingPathComponent("Post.md")
         try Data("# Contents\n\n- [Post](2026/01_Post/)\n".utf8).write(to: summary)
         try Data("# Post\n".utf8).write(to: chapter)
-        try await Task.sleep(for: .milliseconds(300))
 
         var known: Set<String> = ["SUMMARY.md", "2026", "2026/01_Post", "2026/01_Post/Post.md", "_images"]
         var changes: [ProjectTreeMonitor.Change] = []
         let monitor = ProjectTreeMonitor()
         monitor.setRoot(book, isKnown: { known.contains($0) }) { changes.append($0) }
 
+        // FSEvents can deliver the fixture's creation after the stream starts.
+        // Wait for a later write before testing edits to the same paths.
+        known.insert("Ready.md")
+        let ready = book.appendingPathComponent("Ready.md")
+        for attempt in 1...15 {
+            try Data("# Ready \(attempt)".utf8).write(to: ready)
+            try await Task.sleep(for: .seconds(1))
+            if changes.contains(where: { $0.paths.contains("Ready.md") }) { break }
+        }
+        precondition(changes.contains { $0.paths.contains("Ready.md") }, "No events after starting the stream")
+        changes.removeAll()
+
         // Hidden folders and files that are not Markdown say nothing about the book.
         try Data("notes".utf8).write(to: book.appendingPathComponent(".agents/changelog.md"), options: .atomic)
         try Data([0x89, 0x50]).write(to: book.appendingPathComponent("_images/cover.png"), options: .atomic)
-        try await Task.sleep(for: .milliseconds(700))
-        precondition(changes.isEmpty, "Unrelated files were reported: \(changes)")
 
         // Another editor rewrites SUMMARY.md: the book changes, its files do not.
         try Data("# Contents\n\n- [Post, renamed](2026/01_Post/)\n".utf8).write(to: summary, options: .atomic)
-        await expect { !changes.isEmpty }
-        precondition(changes.last?.paths.contains("SUMMARY.md") == true, "SUMMARY.md edit missing: \(changes)")
-        precondition(changes.last?.structural == false, "An edit was reported as a new file: \(changes)")
+        await expect("SUMMARY.md") { changes.contains { $0.paths.contains("SUMMARY.md") } }
+        precondition(changes.allSatisfy { $0.paths.isSubset(of: ["Ready.md", "SUMMARY.md"]) && !$0.structural },
+                     "Unexpected changes alongside the edit: \(changes)")
 
         // mdPress's own save is acknowledged and not reported.
         changes.removeAll()
@@ -40,22 +49,27 @@ struct ProjectTreeMonitorTests {
         draft.text = "# Post\n\nSaved in mdPress.\n"
         let saved = try draft.save(to: chapter)
         monitor.acknowledge(chapter, revision: saved)
-        try await Task.sleep(for: .milliseconds(700))
-        precondition(changes.isEmpty, "The app's own save was reported: \(changes)")
+        // Wait for a later, distinct write instead of assuming the stream is
+        // caught up after a fixed sleep. Duplicate SUMMARY events may arrive.
+        known.insert("book.yaml")
+        try Data("title: Example".utf8).write(to: book.appendingPathComponent("book.yaml"))
+        await expect("book.yaml") { changes.contains { $0.paths.contains("book.yaml") } }
+        precondition(changes.allSatisfy { $0.paths.isSubset(of: ["Ready.md", "book.yaml", "SUMMARY.md"]) && !$0.structural },
+                     "The app's own save or unrelated paths were reported: \(changes)")
 
         // A save from outside after the app's save is reported.
         try Data("# Post\n\nEdited elsewhere.\n".utf8).write(to: chapter, options: .atomic)
-        await expect { !changes.isEmpty }
-        precondition(changes.last?.paths.contains("2026/01_Post/Post.md") == true, "External save missing: \(changes)")
+        await expect("external save") { changes.contains { $0.paths.contains("2026/01_Post/Post.md") } }
 
         // Renaming a chapter's folder in Finder changes the listing.
         changes.removeAll()
         let renamed = book.appendingPathComponent("2026/01_Renamed")
         let before = ReaderSourceMonitor.Revision.read(at: chapter)
         try fm.moveItem(at: chapterFolder, to: renamed)
-        await expect { changes.contains(where: \.structural) }
-        let paths = changes.reduce(into: Set<String>()) { $0.formUnion($1.paths) }
-        precondition(paths.contains("2026/01_Post") && paths.contains("2026/01_Renamed"), "Folder rename missing: \(paths)")
+        await expect("both paths of the folder rename") {
+            let paths = changes.reduce(into: Set<String>()) { $0.formUnion($1.paths) }
+            return changes.contains(where: \.structural) && paths.contains("2026/01_Post") && paths.contains("2026/01_Renamed")
+        }
         // The moved file is the same file, so the reader can follow it.
         let after = ReaderSourceMonitor.Revision.read(at: renamed.appendingPathComponent("Post.md"))
         precondition(before != nil && after != nil && before!.isSameFile(as: after!), "A move changed the file's identity")
@@ -72,10 +86,11 @@ struct ProjectTreeMonitorTests {
     }
 
     @MainActor
-    private static func expect(_ condition: () -> Bool) async {
-        for _ in 0..<60 where !condition() {
+    private static func expect(_ event: String, _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !condition() && ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
-        precondition(condition(), "Timed out waiting for a change")
+        precondition(condition(), "Timed out waiting for \(event)")
     }
 }

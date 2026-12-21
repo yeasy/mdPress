@@ -20,6 +20,12 @@ struct ReaderPageStatsTests {
         precondition(measured.words == 20, "words: \(measured.words)")
         precondition(measured.properties == 4, "properties: \(measured.properties)")
         precondition(measured.characters > measured.words)
+        let windows = note.replacingOccurrences(of: "\n", with: "\r\n")
+        let mixed = note.replacingOccurrences(of: "---\n", with: "---\r\n")
+        for variant in [windows, "\u{FEFF}" + windows, mixed, "\u{FEFF}" + mixed] {
+            precondition(ReaderPageStats.measure(variant) == measured, "Line endings changed the document counts")
+        }
+        precondition(ReaderPageStats.measure("---\r\nnot: closed\r\n# Body").properties == 0)
         precondition(ReaderPageStats.measure("---\nnot: closed\n# Body").properties == 0)
         precondition(ReaderPageStats.measure("Plain words only").words == 3)
 

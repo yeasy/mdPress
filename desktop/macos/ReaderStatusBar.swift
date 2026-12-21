@@ -20,7 +20,7 @@ struct ReaderStatusBar: View {
             Spacer(minLength: 0)
             backlinks
             if stats.properties > 0 {
-                Text(count(stats.properties, words("property", "个属性"), words("properties", "个属性")))
+                Text(documentCount(stats.properties, words("property", "个属性"), words("properties", "个属性")))
             }
             if let isEditing {
                 Button(action: toggleEditing) {
@@ -33,8 +33,7 @@ struct ReaderStatusBar: View {
                       : words("Reading. Click to edit the Markdown source.", "正在阅读，点按编辑 Markdown 源码"))
                 .accessibilityLabel(isEditing ? words("Show Reading View", "切换为阅读") : words("Edit Markdown", "编辑 Markdown"))
             }
-            Text(count(stats.words, words("word", "字"), words("words", "字")))
-            Text(count(stats.characters, words("character", "字符"), words("characters", "字符")))
+            DocumentLength(stats: stats)
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
@@ -50,7 +49,7 @@ struct ReaderStatusBar: View {
 
     @ViewBuilder
     private var backlinks: some View {
-        let label = count(stats.backlinks.count, words("backlink", "个反向链接"), words("backlinks", "个反向链接"))
+        let label = documentCount(stats.backlinks.count, words("backlink", "个反向链接"), words("backlinks", "个反向链接"))
         if stats.backlinks.isEmpty {
             Text(label)
         } else {
@@ -95,11 +94,6 @@ struct ReaderStatusBar: View {
         }
     }
 
-    private func count(_ value: Int, _ one: String, _ many: String) -> String {
-        let number = value.formatted(.number)
-        return InterfaceLanguage.usesChinese ? "\(number) \(many)" : "\(number) \(value == 1 ? one : many)"
-    }
-
     private struct Key: Equatable {
         let source: String
         let index: UUID?
@@ -135,5 +129,70 @@ struct ReaderStatusBar: View {
         let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled, key == self.key else { return }
         if stats != result { stats = result }
+    }
+}
+
+private func documentCount(_ value: Int, _ one: String, _ many: String) -> String {
+    let number = value.formatted(.number)
+    return "\(number) \(value == 1 ? one : many)"
+}
+
+private struct DocumentLength: View {
+    let stats: ReaderPageStats
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                wordCount
+                Text(documentCount(stats.characters, words("character", "字符"), words("characters", "字符")))
+            }
+            wordCount
+        }
+    }
+
+    private var wordCount: some View {
+        Text(documentCount(stats.words, words("word", "字"), words("words", "字")))
+    }
+}
+
+/// Observe the draft here so typing never rebuilds the editor or its window.
+struct UntitledStatusBar: View {
+    @ObservedObject var draft: UntitledMarkdown
+    let canSave: Bool
+    let save: () -> Void
+    @State private var stats = ReaderPageStats()
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if draft.contents.isDirty {
+                Text(words("Not saved", "尚未保存"))
+                    .foregroundStyle(.secondary)
+            }
+            Button(words("Save…", "保存…"), action: save)
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+                .help(words("Save Markdown File (⌘S)", "保存 Markdown 文件（⌘S）"))
+                .disabled(!canSave || draft.isComposing)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            DocumentLength(stats: stats)
+                .foregroundStyle(.secondary)
+        }
+        .font(.caption.monospacedDigit())
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .frame(height: 24)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(words("Document status", "文档状态"))
+        .task(id: draft.contents.text) {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            let text = draft.contents.text
+            let worker = Task.detached(priority: .utility) { ReaderPageStats.measure(text) }
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            stats = ReaderPageStats(words: result.words, characters: result.characters)
+        }
     }
 }

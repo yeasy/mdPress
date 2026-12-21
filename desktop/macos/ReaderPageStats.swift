@@ -56,12 +56,14 @@ struct ReaderPageStats: Equatable, Sendable {
     static func splitFrontMatter(_ markdown: String) -> (body: Substring, properties: Int) {
         var text = Substring(markdown)
         if text.hasPrefix("\u{FEFF}") { text = text.dropFirst() }
-        guard text.hasPrefix("---\n") || text.hasPrefix("---\r\n") else { return (text, 0) }
+        // Swift treats CRLF as one Character, distinct from a lone LF.
+        guard text.hasPrefix("---\n") || text.hasPrefix("---\r\n"),
+              let opening = text.firstIndex(where: \.isNewline) else { return (text, 0) }
         var keys = 0
-        var offset = text.index(after: text.firstIndex(of: "\n")!)
+        var offset = text.index(after: opening)
         while offset < text.endIndex {
-            let end = text[offset...].firstIndex(of: "\n") ?? text.endIndex
-            let line = text[offset..<end].trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
+            let end = text[offset...].firstIndex(where: \.isNewline) ?? text.endIndex
+            let line = text[offset..<end]
             let next = end < text.endIndex ? text.index(after: end) : end
             if line == "---" || line == "..." { return (text[next...], keys) }
             if let first = line.first, !first.isWhitespace, first != "#", first != "-",

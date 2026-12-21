@@ -37,6 +37,13 @@ struct ManuscriptSelection {
     let folder: URL
     let file: String?
 
+    /// Keep the book root when the sample chapter is in a subfolder.
+    init?(project: FolderProjectSnapshot, chapter: String) {
+        guard project.item(at: chapter)?.kind == .markdown, project.fileURL(for: chapter) != nil else { return nil }
+        folder = project.root
+        file = chapter
+    }
+
     init?(_ url: URL) {
         guard url.isFileURL, let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isPackageKey]),
               values.isPackage != true else { return nil }

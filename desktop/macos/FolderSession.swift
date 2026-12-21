@@ -147,12 +147,22 @@ final class FolderSession: ObservableObject {
             }
             switch result {
             case .success(let snapshot):
+                let previous = self.snapshot
                 self.snapshot = snapshot
                 followMovedSelection(in: snapshot)
                 let chapters = self.state.openChapters ?? []
                 self.openChapters = chapters.compactMap { file in
                     if let item = snapshot.item(at: file), item.kind == .markdown { return item }
-                    return self.recovery.contains(file) || self.parkedDrafts[file]?.draft != nil ? .missingDraft(at: file) : nil
+                    // The active editor can hold the only copy before recovery is flushed.
+                    if self.selected?.id == file || self.parkedDrafts[file]?.draft != nil || self.recovery.contains(file) {
+                        return .missingDraft(at: file)
+                    }
+                    return nil
+                }
+                // A file notification can arrive before the scanner rediscovers this path.
+                if let file = selected?.id, previous?.item(at: file) == nil, snapshot.item(at: file)?.kind == .markdown {
+                    pendingSourceRefresh = (file, .external)
+                    refreshChangedSource()
                 }
                 didScan(snapshot)
                 buildIndex(for: snapshot)
@@ -418,6 +428,11 @@ final class FolderSession: ObservableObject {
     private func editorChanged() {
         editorSynchronized = false
         guard !isComposingMarkdown else { return }
+        // Undoing the entire interrupted edit leaves no draft that needs review.
+        if let file = selected?.id, pausedAutosaveFiles.contains(file), !hasDiskConflict, !hasActiveChanges {
+            pausedAutosaveFiles.remove(file)
+            markdownEditorIssue = nil
+        }
         scheduleRecovery()
         scheduleAutosave()
         refreshChangedSource()
@@ -468,6 +483,7 @@ final class FolderSession: ObservableObject {
             markdownDraft = draft
             pausedAutosaveFiles.remove(file)
             hasDiskConflict = false
+            diskVersionMissing = false
             markdownEditorIssue = nil
             return true
         } catch MarkdownDraft.Issue.changedOnDisk {
@@ -659,21 +675,40 @@ final class FolderSession: ObservableObject {
 
     private func reconcileSourceChange(_ change: SourceChange, file: String) {
         let disk = readSource(file)
+        if let disk, (markdownDraft ?? renderedSource)?.hasSameRevision(as: disk) == true {
+            // A restore or atomic replacement can give identical text a new file identity.
+            selectedRevision = selected.flatMap(currentRevision(of:))
+            guard hasDiskConflict else { return }
+            hasDiskConflict = false
+            diskVersionMissing = false
+            if hasActiveChanges {
+                // Keep an interrupted autosave paused until the writer explicitly saves.
+                pauseAutosaveForReview(file)
+            } else {
+                pausedAutosaveFiles.remove(file)
+                markdownEditorIssue = nil
+            }
+            return
+        }
         // Without unsaved changes there is nothing to lose, so the newer file
         // simply replaces what is shown, wherever it was written. Only a draft
         // that differs from the new file asks which version to keep.
         if let draft = markdownDraft {
-            if let disk, draft.hasSameRevision(as: disk) { return }
             if let disk, !draft.isDirty || draft.matchesDisk(disk) {
                 _ = reloadFromDisk(disk, file: file, discardDraft: draft.isDirty)
             } else {
                 showDiskConflict()
             }
         } else if let selected, markdownDirectory != nil {
-            if let disk, renderedSource?.hasSameRevision(as: disk) == true { return }
             if disk != nil { openFile(selected, rendered: true) }
             else { showDiskConflict() }
         }
+    }
+
+    private func pauseAutosaveForReview(_ file: String) {
+        pausedAutosaveFiles.insert(file)
+        markdownEditorIssue = words("Autosave is paused for this file. Use File → Save to retry.",
+                                    "此文件的自动保存已暂停。可通过「文件」→「保存」重试。")
     }
 
     private func currentRevision(of item: FolderProjectItem) -> ReaderSourceMonitor.Revision? {
@@ -1019,6 +1054,7 @@ final class FolderSession: ObservableObject {
         usesNativeMarkdownEditor = false
         markdownEditorIssue = nil
         hasDiskConflict = false
+        diskVersionMissing = false
     }
 
     func showMarkdownPreview() {
@@ -1097,8 +1133,12 @@ final class FolderSession: ObservableObject {
                 case .markdown:
                     if !rendered {
                         let previous = parkedDrafts[item.id]
+                        // Undo may have returned to the saved text before the recovery
+                        // timer removes an older draft. Never resurrect those edits.
+                        let pendingRemoval = pendingRecovery[item.id]?.isDirty == false
                         let loader = Task.detached(priority: .userInitiated) {
-                            let recovered = previous?.draft ?? (previous == nil ? recovery.load(item.id) : recovery.loadOwn(item.id))
+                            let recovered = pendingRemoval ? nil : previous?.draft ??
+                                (previous == nil ? recovery.load(item.id) : recovery.loadOwn(item.id))
                             let restored = previous?.draft == nil && recovered != nil
                             do {
                                 guard let url else { throw MarkdownDraft.Issue.changedOnDisk }
@@ -1123,16 +1163,22 @@ final class FolderSession: ObservableObject {
                             updateEditorDestination(search: search, heading: heading, editTarget: editTarget, item: item, draft: draft)
                             document = .none
                             parkedDrafts[item.id] = nil
-                            if recovered.alreadySaved { try? recovery.remove(item.id) }
+                            if recovered.alreadySaved {
+                                pendingRecovery[item.id] = nil
+                                try? recovery.remove(item.id)
+                            }
                             markdownDraft = draft
                             if !openChapters.contains(where: { $0.id == item.id }) {
                                 openChapters.append(item)
                                 saveOpenChapters()
                             }
                             if recovered.conflict { showDiskConflict() }
-                            else if draft.isDirty, pausedAutosaveFiles.contains(item.id) {
-                                markdownEditorIssue = words("Autosave is paused for this file. Use File → Save to retry.",
-                                                            "此文件的自动保存已暂停。可通过「文件」→「保存」重试。")
+                            else if !draft.isDirty {
+                                // A parked conflict may have been resolved by a save in another tab.
+                                pausedAutosaveFiles.remove(item.id)
+                            }
+                            else if pausedAutosaveFiles.contains(item.id) {
+                                pauseAutosaveForReview(item.id)
                             }
                             else if recovered.restored {
                                 markdownEditorIssue = words("Recovered your unsaved draft.", "已恢复未保存的草稿。")

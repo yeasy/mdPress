@@ -128,6 +128,7 @@ private struct ReaderWindowLaunch: Codable, Hashable {
     var source: URL? = nil
     var editing = false
     var sample = false
+    var missingRecentID: UUID?
     var opensDraft: Bool?
     var draftDirectory: URL?
 
@@ -234,6 +235,7 @@ private final class Workspace: ObservableObject {
     @Published private var isSavingUntitledMarkdown = false
     private weak var window: NSWindow?
     var openInTab: ((ReaderSelection, Bool, Bool) -> Void)?
+    var openMissingRecentInTab: ((UUID) -> Void)?
     var openSampleInTab: (() -> Void)?
     var onSourceSaved: ((URL, ReaderSourceMonitor.Revision?) -> Void)?
     private var openingIdentity: URL?
@@ -775,7 +777,7 @@ private final class Workspace: ObservableObject {
 
     /// Opens the file a draft was just saved to when this project contains it.
     func showSavedFile(_ url: URL, sourceMode: Bool) -> Bool {
-        guard !isUsingSample, canSwitchProjectViews, let folder else { return false }
+        guard !isUsingSample, canSwitchProjectViews, let folder, !folder.isComposingMarkdown else { return false }
         let root = folder.root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         guard file.pathComponents.count > root.count, file.pathComponents.starts(with: root) else { return false }
@@ -1170,6 +1172,12 @@ private final class Workspace: ObservableObject {
 
     func openInCurrentTab(_ selection: ReaderSelection, editing: Bool = false) {
         didCheckLaunch = true
+        // Even an apparently empty draft can have marked text in WebKit.
+        // Replacement requests (Option-drop) must leave that editor intact.
+        if untitledMarkdown != nil {
+            openInTab?(selection, editing, false)
+            return
+        }
         if documentIdentity?.path == selection.identityURL.path {
             guard case .project(let manuscript) = selection, manuscript.file != nil else { return }
             pendingProjectFile = manuscript
@@ -1230,9 +1238,12 @@ private final class Workspace: ObservableObject {
 
     func openRecent(_ book: RecentBook) {
         guard canChooseBook, book.id != activeBookID else { return }
-        if let url = history.resolve(book) {
-            if let selection = ManuscriptSelection(url), openInTab != nil { routeOpen(.project(selection)) }
-            else { openManuscript(url, replacing: book.id) }
+        if let url = history.resolve(book), let selection = ManuscriptSelection(url) {
+            if openInTab != nil { routeOpen(.project(selection)) }
+            else if untitledMarkdown == nil { openManuscript(url, replacing: book.id) }
+        } else if untitledMarkdown != nil {
+            // The welcome tab owns the Locate / Remove actions.
+            openMissingRecentInTab?(book.id)
         } else {
             output = nil
             problem = nil
@@ -2283,13 +2294,21 @@ private final class Workspace: ObservableObject {
         createManuscript(fromSample: true)
     }
 
-    private func createManuscript(fromSample: Bool) {
+    func copySampleChapter(_ target: ReaderEditTarget) {
+        guard isUsingSample else { return }
+        createManuscript(fromSample: true, chapter: target.source)
+    }
+
+    private func createManuscript(fromSample: Bool, chapter: String? = nil) {
         guard canChooseBook else { return }
         let panel = NSSavePanel()
         panel.title = fromSample ? words("Create a Manuscript from the Sample", "从示例创建书稿")
             : words("Create a Blank Manuscript", "新建空白书稿")
-        panel.message = words("Name a new folder. mdPress will open the first chapter for editing.",
-                              "为新文件夹命名。mdPress 会打开第一章供你编辑。")
+        panel.message = chapter == nil
+            ? words("Name a new folder. mdPress will open the first chapter for editing.",
+                    "为新文件夹命名。mdPress 会打开第一章供你编辑。")
+            : words("Name a new folder. You’ll be able to edit the chapter you’re reading.",
+                    "为新文件夹命名。创建后即可编辑当前章节。")
         panel.nameFieldStringValue = words("My Book", "我的书稿")
         if folder?.snapshot?.files.isEmpty == true { panel.directoryURL = manuscript }
         panel.prompt = words("Create", "创建")
@@ -2300,10 +2319,13 @@ private final class Workspace: ObservableObject {
         perform(words("Creating your manuscript…", "正在创建书稿…")) {
             if openCreatedBook == nil, !(await self.readerActions.finishInlineEditing()) { return }
             let firstChapter = try await self.engine.createManuscript(at: destination, fromSample: fromSample)
-            if let openCreatedBook, let selection = ManuscriptSelection(firstChapter) {
+            let selectedChapter = chapter.flatMap { source in
+                (try? FolderProjectSnapshot.scan(in: destination)).flatMap { ManuscriptSelection(project: $0, chapter: source) }
+            }
+            if let openCreatedBook, let selection = selectedChapter ?? ManuscriptSelection(firstChapter) {
                 openCreatedBook(.project(selection), true, false)
             } else {
-                try await self.loadManuscript(destination, selecting: firstChapter.lastPathComponent, editing: true)
+                try await self.loadManuscript(destination, selecting: selectedChapter?.file ?? firstChapter.lastPathComponent, editing: true)
             }
         }
     }
@@ -2590,6 +2612,12 @@ private final class Workspace: ObservableObject {
         guard let folderIdentity = FolderIdentity(root) else { throw DesktopError.unreadableManuscript }
         guard await self.saveCurrentPosition() else { return }
         try Task.checkCancellation()
+        // A first save can yield to the editor before the folder opens.
+        if let draft = untitledMarkdown {
+            guard let window, await synchronizeUntitledMarkdown(draft, in: window),
+                  !draft.isComposing, !draft.contents.isDirty else { return }
+            try Task.checkCancellation()
+        }
         if manuscript != root { resetPublicationRoutes() }
         clearWorkspace(keepLocalShare: manuscript == root)
         if isDuplicatedProject, !asDuplicate { recoveryOwner = MarkdownDraftRecovery.Owner() }
@@ -4007,6 +4035,12 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspace.openInTab = { [weak self, weak workspace] selection, editing, separate in
             self?.open(selection, editing: editing, inNewWindow: separate, from: workspace)
         }
+        workspace.openMissingRecentInTab = { [weak self, weak window] id in
+            guard let self, let window, !confirmingQuit, !confirmedQuit else { return }
+            var request = ReaderWindowLaunch(parentWindowNumber: window.windowNumber)
+            request.missingRecentID = id
+            self.launchWindow?(request)
+        }
         workspace.openSampleInTab = { [weak self, weak workspace] in self?.openSample(from: workspace) }
         workspace.bookAssistant.listOpenBooks = { [weak self, weak workspace] in
             guard let self, let workspace else { return [] }
@@ -4036,6 +4070,8 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
                 workspace.showKnowledge(of: owner) { [weak self, weak owner] in
                     if let self, let owner, let window = scenes[owner.id]?.window { activate(window) }
                 }
+            } else if let id = launch.missingRecentID {
+                if let book = workspace.recentBooks.first(where: { $0.id == id }) { workspace.openRecent(book) }
             } else if launch.opensDraft == true {
                 workspace.openUntitledMarkdown(in: launch.draftDirectory)
             } else if let contents = pendingDuplicates.removeValue(forKey: launch.id) {
@@ -4151,6 +4187,31 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// A save sheet is only modal for its own window. Recheck a previously
+    /// approved editor if the user typed in it while another sheet was open.
+    func cancelledQuit(in workspaces: [Workspace]) async -> Workspace? {
+        var approved: [UUID: () -> Bool] = [:]
+        var pending = workspaces
+        while !pending.isEmpty {
+            for workspace in pending {
+                guard await workspace.confirmWindowClose() else { return workspace }
+                let draft = workspace.untitledMarkdown
+                let text = draft?.contents.text
+                let edits = workspace.folder?.edits.count
+                let inline = workspace.readerActions.inlineEditStatus
+                approved[workspace.id] = {
+                    guard workspace.untitledMarkdown === draft, draft?.isComposing != true,
+                          workspace.folder?.edits.count == edits, workspace.folder?.isComposingMarkdown != true,
+                          workspace.readerActions.inlineEditStatus == inline else { return false }
+                    guard let draft, let text else { return true }
+                    return text.utf8.elementsEqual(draft.contents.text.utf8)
+                }
+            }
+            pending = workspaces.filter { approved[$0.id]?() != true }
+        }
+        return nil
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let workspaces = scenes.values.compactMap(\.workspace)
         guard !workspaces.isEmpty else { return preparedTermination() }
@@ -4160,14 +4221,12 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             confirmingQuit = true
             workspaceBeforeQuit = currentWorkspace
             Task {
-                for workspace in workspaces {
-                    guard await workspace.confirmWindowClose() else {
-                        confirmingQuit = false
-                        workspaceBeforeQuit = nil
-                        updates?.cancelRestart()
-                        if let window = scenes[workspace.id]?.window { activate(window) }
-                        return
-                    }
+                if let workspace = await cancelledQuit(in: workspaces) {
+                    confirmingQuit = false
+                    workspaceBeforeQuit = nil
+                    updates?.cancelRestart()
+                    if let window = scenes[workspace.id]?.window { activate(window) }
+                    return
                 }
                 confirmingQuit = false
                 confirmedQuit = true
@@ -4620,7 +4679,10 @@ private struct WorkspaceView: View {
                         workspace.recordPageHistory(page)
                     }
                 }
-            if let folder = workspace.folder, let source = workspace.currentPage?.source,
+            if let draft = workspace.untitledMarkdown {
+                UntitledStatusBar(draft: draft, canSave: workspace.canSaveCurrentMarkdown,
+                                  save: workspace.saveCurrentMarkdown)
+            } else if let folder = workspace.folder, let source = workspace.currentPage?.source,
                folder.snapshot?.item(at: source)?.kind == .markdown {
                 ReaderStatusBar(folder: folder, edits: folder.edits, source: source,
                                 isEditing: workspace.canToggleMarkdownMode ? workspace.showsMarkdownSource : nil,
@@ -4639,7 +4701,7 @@ private struct WorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.vertical, 8)
             }
-            if workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil,
+            if workspace.manuscript != nil || workspace.standalone != nil || workspace.epub != nil || workspace.untitledMarkdown != nil,
                workspace.activity != nil || workspace.problem != nil || workspace.output != nil || workspace.missingBook != nil {
                 Divider()
                 notice.padding(.horizontal, 20).padding(.vertical, 13)
@@ -4988,7 +5050,7 @@ private struct WorkspaceView: View {
     private func readingWorkspace(_ preview: URL) -> some View {
         let editText: ((ReaderEditTarget) -> Void)?
         if workspace.isUsingSample {
-            editText = { _ in workspace.createManuscriptFromSample() }
+            editText = workspace.copySampleChapter
         } else if workspace.folder != nil {
             editText = { target in workspace.editReadingText(target) }
         } else {
@@ -6387,7 +6449,8 @@ func verifyUntitledMarkdownWorkflow() async {
     precondition(request.parentWindowNumber == origin.windowNumber && request.draftDirectory == nil)
 
     let workspace = Workspace()
-    lifecycle.register(draftWindow, workspace: workspace, launch: request, updates: updates) { _ in }
+    var opened: ReaderWindowLaunch?
+    lifecycle.register(draftWindow, workspace: workspace, launch: request, updates: updates) { opened = $0 }
     guard let draft = workspace.untitledMarkdown else {
         preconditionFailure("The new tab must contain an untitled editor instead of a welcome page")
     }
@@ -6422,11 +6485,22 @@ func verifyUntitledMarkdownWorkflow() async {
     let didClose = await close.value
     precondition(!didClose && draft.contents.text == "# First line")
 
+    // Option-dropping a file requests replacement. A live draft may still
+    // have input that has not reached its Swift model yet.
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    guard let selection = ReaderSelection(folder) else { preconditionFailure("Expected a folder") }
+    draft.isComposing = true
+    workspace.openInCurrentTab(selection)
+    precondition(opened?.source == selection.sourceURL && opened?.parentWindowNumber == draftWindow.windowNumber)
+    precondition(workspace.untitledMarkdown === draft && draft.contents.text == "# First line" && workspace.activity == nil)
+    draft.isComposing = false
+
     // A draft opened from a tab saves by default where that tab is reading.
     let folderWindow = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
     folderWindow.isReleasedWhenClosed = false
+    folderWindow.alphaValue = 0
+    folderWindow.ignoresMouseEvents = true
     defer { folderWindow.close() }
-    let folder = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     var placedLaunch = ReaderWindowLaunch(parentWindowNumber: origin.windowNumber, opensDraft: true)
     placedLaunch.draftDirectory = folder
     let placed = Workspace()
@@ -6438,6 +6512,22 @@ func verifyUntitledMarkdownWorkflow() async {
                  "A draft opened from a draft must keep its folder")
     precondition(placed.showSavedDraft?(folder.appendingPathComponent("Untitled.md"), false) == false,
                  "A saved draft outside any open project stays in its own tab")
+
+    func sheet(on window: NSWindow) async -> NSWindow {
+        for _ in 0..<80 {
+            if let sheet = window.attachedSheet { return sheet }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        preconditionFailure("Quit must ask about every newly edited draft")
+    }
+    let quitting = Task { await lifecycle.cancelledQuit(in: [placed, workspace]) }
+    let otherSheet = await sheet(on: draftWindow)
+    placed.updateUntitledMarkdown("Typed after the first window was checked")
+    draftWindow.endSheet(otherSheet, returnCode: .alertThirdButtonReturn)
+    let newSheet = await sheet(on: folderWindow)
+    folderWindow.endSheet(newSheet, returnCode: .alertSecondButtonReturn)
+    let cancelled = await quitting.value
+    precondition(cancelled === placed && placed.untitledMarkdown?.contents.isDirty == true)
     precondition(!application.isActive)
 }
 

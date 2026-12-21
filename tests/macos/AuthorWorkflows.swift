@@ -53,6 +53,23 @@ struct AuthorWorkflows {
         let files = FileManager.default
         let root = try DesktopExport.scratchFolder()
         defer { try? files.removeItem(at: root) }
+        let original = root.appendingPathComponent("笔记.md")
+        let other = root.appendingPathComponent("笔记 2.md")
+        try Data("original".utf8).write(to: original)
+        try Data("other".utf8).write(to: other)
+        draft.contents.text = "# 笔记"
+        let suggested = UntitledMarkdown.availableFilename(draft.suggestedFilename, in: root)
+        precondition(suggested == "笔记 3.md")
+        let destination = root.appendingPathComponent(suggested)
+        try Data("late arrival".utf8).write(to: destination)
+        do {
+            try draft.contents.saveNew(to: destination)
+            preconditionFailure("A suggestion must never authorize replacing a file")
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {}
+        let kept = try String(contentsOf: destination, encoding: .utf8)
+        precondition(kept == "late arrival" && draft.contents.isDirty && draft.contents.text == "# 笔记")
+        for file in [original, other, destination] { try files.removeItem(at: file) }
+
         try await verifyWelcomeHistoryScroll(in: root.appendingPathComponent("welcome", isDirectory: true))
         try verifyRecentBookLabels(in: root.appendingPathComponent("recent", isDirectory: true))
         try verifyQuickOpen(in: root)
@@ -82,6 +99,12 @@ struct AuthorWorkflows {
         let manuscript = root.appendingPathComponent("My 书稿", isDirectory: true)
         let first = try await engine.createManuscript(at: manuscript)
         precondition(first.lastPathComponent == "preface.md" && files.fileExists(atPath: first.path))
+        let example = try FolderProjectSnapshot.scan(in: manuscript)
+        let chapter = "chapter02/README.md"
+        let copy = ManuscriptSelection(project: example, chapter: chapter)
+        precondition(copy?.folder == example.root && copy?.file == chapter)
+        precondition(ManuscriptSelection(project: example, chapter: "../other.md") == nil)
+        precondition(ManuscriptSelection(project: example, chapter: "book.yaml") == nil)
         let blank = root.appendingPathComponent("Blank Manuscript", isDirectory: true)
         let blankChapter = try await engine.createManuscript(at: blank, fromSample: false)
         let blankSnapshot = try FolderProjectSnapshot.scan(in: blank)
@@ -146,6 +169,7 @@ struct AuthorWorkflows {
 
         try verifyMarkdownEditing(in: root)
         try await verifyChapterRecovery(in: root, executable: executable)
+        try await verifyDraftDuringRescan(in: root, executable: executable)
         try await verifyMarkdownAutosave(in: root, executable: executable)
         try await verifyTypingPublishesDirtyChangesOnly(in: root, executable: executable)
         try await verifySameSourceChanges(in: root, executable: executable)
@@ -192,6 +216,76 @@ struct AuthorWorkflows {
         let savedSecond = try String(contentsOf: second, encoding: .utf8)
         precondition(savedFirst == "First draft" && savedSecond == "Second draft")
         reopened.close()
+    }
+
+    @MainActor
+    private static func verifyDraftDuringRescan(in root: URL, executable: URL) async throws {
+        let project = root.appendingPathComponent("Draft during rescan")
+        let storage = root.appendingPathComponent("Rescan recovery")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let source = project.appendingPathComponent("chapter.md")
+        try "Original".write(to: source, atomically: true, encoding: .utf8)
+        try "Other".write(to: project.appendingPathComponent("other.md"), atomically: true, encoding: .utf8)
+        let recovery = MarkdownDraftRecovery(root: project, storage: storage)
+        let session = FolderSession(root: project, state: nil, executable: executable, recoveryStorage: storage,
+                                    autosaveEnabled: false) { _ in }
+        defer { session.close() }
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        let chapter = session.snapshot!.item(at: "chapter.md")!
+        let other = session.snapshot!.item(at: "other.md")!
+        precondition(session.openFile(chapter))
+        try await waitForDraft(session, "Original")
+
+        // The draft exists only in memory when the source first disappears.
+        session.updateMarkdown("My unsaved edit")
+        try FileManager.default.removeItem(at: source)
+        session.fileDidChangeExternally(source)
+        await withCheckedContinuation { done in session.start { _ in done.resume() } }
+        try await waitForAutosave { session.diskVersionMissing }
+        precondition(session.openChapters.map(\.id) == [chapter.id] && session.hasUnsavedMarkdown)
+        precondition(!session.saveAllMarkdown() && session.hasActiveChanges)
+        precondition(!FileManager.default.fileExists(atPath: source.path))
+
+        // The path is absent from the snapshot until another scan completes.
+        try "Original".write(to: source, atomically: true, encoding: .utf8)
+        session.fileDidChangeExternally(source)
+        try await waitForAutosave { !session.hasDiskConflict && !session.diskVersionMissing }
+        session.setAutosaveEnabled(true)
+        let flushed = await session.flushAutosave()
+        precondition(flushed && session.markdownDraft?.text == "My unsaved edit" && session.hasActiveChanges)
+        precondition((try? String(contentsOf: source, encoding: .utf8)) == "Original")
+        try await waitForAutosave { recovery.loadOwn(chapter.id)?.text == "My unsaved edit" }
+
+        // Switching away and back immediately after undo must not revive the old recovery file.
+        session.updateMarkdown("Original")
+        precondition(session.openFile(other))
+        try await waitForDraft(session, "Other")
+        precondition(session.openFile(chapter))
+        try await waitForDraft(session, "Original")
+        precondition(!session.hasUnsavedMarkdown)
+        try await waitForAutosave { !recovery.hasOwnDraft(chapter.id) }
+        session.updateMarkdown("A new edit")
+        let saved = await session.flushAutosave()
+        precondition(saved && !session.hasActiveChanges)
+        precondition((try? String(contentsOf: source, encoding: .utf8)) == "A new edit")
+
+        // Another tab saves the same draft while this chapter is parked.
+        // Reopening the now-clean chapter must resume autosave for new edits.
+        session.updateMarkdown("Shared edit")
+        try "Different edit".write(to: source, atomically: true, encoding: .utf8)
+        session.fileDidChangeExternally(source)
+        try await waitForAutosave { session.hasDiskConflict }
+        precondition(session.openFile(other))
+        try await waitForDraft(session, "Other")
+        try "Shared edit".write(to: source, atomically: true, encoding: .utf8)
+        session.fileDidChangeExternally(source)
+        precondition(session.openFile(chapter))
+        try await waitForDraft(session, "Shared edit")
+        precondition(!session.hasDiskConflict && !session.hasActiveChanges && session.markdownEditorIssue == nil)
+        session.updateMarkdown("After resolving the conflict")
+        let resumed = await session.flushAutosave()
+        precondition(resumed && !session.hasActiveChanges)
+        precondition((try? String(contentsOf: source, encoding: .utf8)) == "After resolving the conflict")
     }
 
     /// The whole window observes the folder session, so typed text must not
