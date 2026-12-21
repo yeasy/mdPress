@@ -194,7 +194,6 @@ struct ReaderPageTabBar: View {
     @State private var hovered: String?
     @State private var hoveredClose: String?
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let height: CGFloat = 34
     private static let tabHeight: CGFloat = 26
@@ -249,8 +248,9 @@ struct ReaderPageTabBar: View {
                     if let selected { proxy.scrollTo(selected) }
                 }
                 .onChange(of: selected) { id in
-                    guard let id else { return }
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                    // An animation started during a resize or while the window is
+                    // occluded can stall with the selected document offscreen.
+                    if let id { proxy.scrollTo(id) }
                 }
             }
         }

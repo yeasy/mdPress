@@ -45,7 +45,7 @@ struct ReaderNavigationWorkflows {
         window.orderBack(nil)
         func atEnd() -> Bool {
             guard let scroll = find(NSScrollView.self, in: host), let document = scroll.documentView,
-                  document.bounds.width > 800 else { return false }
+                  abs(scroll.documentVisibleRect.width - host.bounds.width) < 2, document.bounds.width > 800 else { return false }
             return abs(scroll.documentVisibleRect.maxX - document.bounds.maxX) < 2
         }
         func atStart() -> Bool {
