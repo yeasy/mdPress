@@ -16,15 +16,15 @@ mdpress kb index --open
 
 ```bash
 mdpress kb index [folder] [--open | --json]
-mdpress kb search <folder> <query> [--limit 8] [--full]
-mdpress kb ask <folder> <question> --model NAME
-mdpress kb status <folder>
-mdpress kb sources <folder> [--tag <tag>] [--type <type>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 0]
-mdpress kb concept <folder> <name>
-mdpress kb path <folder> <from-concept> <to-concept>
+mdpress kb search [folder] <query> [--limit 8] [--full]
+mdpress kb ask [folder] <question> --model NAME
+mdpress kb status [folder]
+mdpress kb sources [folder] [--tag <tag>] [--type <type>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 0]
+mdpress kb concept [folder] <name>
+mdpress kb path [folder] <from-concept> <to-concept>
 ```
 
-只有 `index` 默认使用当前文件夹，其他命令用 `.` 表示当前文件夹。路径、问题或名称中有空格时，请加引号。
+不写文件夹时，所有命令都使用当前文件夹。省略文件夹时，含空格的搜索词、问题或名称请加引号：参数多于一个时，第一个会被当作文件夹。
 
 ## 示例
 
@@ -32,9 +32,9 @@ mdpress kb path <folder> <from-concept> <to-concept>
 
 ```bash
 mdpress kb index
-mdpress kb search . "注意力机制" --limit 5
-mdpress kb sources . --type pdf
-mdpress kb status . --json
+mdpress kb search "注意力机制" --limit 5
+mdpress kb sources --type pdf
+mdpress kb status --json
 ```
 
 ### 向本地模型提问
@@ -42,7 +42,7 @@ mdpress kb status . --json
 如果已经在用 Ollama，请保持它运行。用 `ollama list` 查看已安装的模型，把下面的 `NAME` 换成一个支持文本生成的本地模型名称。
 
 ```bash
-mdpress kb ask . "注意力机制是怎么工作的？" --model NAME
+mdpress kb ask "注意力机制是怎么工作的？" --model NAME
 ```
 
 只有 `ask` 会调用模型。它先向 `127.0.0.1:11434` 确认模型权重在本机，再通过 Ollama 的 `:local` 路由发送问题，以及本地索引命中的最多六段原文和标题。没有命中时不发请求，命令也不会下载模型。

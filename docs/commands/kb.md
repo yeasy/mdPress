@@ -16,15 +16,15 @@ Type a phrase from a document into the search page. Each match shows a passage a
 
 ```bash
 mdpress kb index [folder] [--open | --json]
-mdpress kb search <folder> <query> [--limit 8] [--full]
-mdpress kb ask <folder> <question> --model NAME
-mdpress kb status <folder>
-mdpress kb sources <folder> [--tag <tag>] [--type <type>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 0]
-mdpress kb concept <folder> <name>
-mdpress kb path <folder> <from-concept> <to-concept>
+mdpress kb search [folder] <query> [--limit 8] [--full]
+mdpress kb ask [folder] <question> --model NAME
+mdpress kb status [folder]
+mdpress kb sources [folder] [--tag <tag>] [--type <type>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 0]
+mdpress kb concept [folder] <name>
+mdpress kb path [folder] <from-concept> <to-concept>
 ```
 
-Only `index` defaults to the current folder. Use `.` for that folder in other commands. Quote paths, questions and names containing spaces.
+Without a folder, every command uses the current one. Quote a query, question or name of several words when you leave the folder out: with more than one argument, the first is the folder.
 
 ## Examples
 
@@ -32,9 +32,9 @@ To work entirely in the terminal, run these commands in your document folder. Re
 
 ```bash
 mdpress kb index
-mdpress kb search . "attention mechanism" --limit 5
-mdpress kb sources . --type pdf
-mdpress kb status . --json
+mdpress kb search "attention mechanism" --limit 5
+mdpress kb sources --type pdf
+mdpress kb status --json
 ```
 
 ### Ask a local model
@@ -42,7 +42,7 @@ mdpress kb status . --json
 If you already use Ollama, run `ollama list` and replace `NAME` with an installed text model. Keep Ollama running.
 
 ```bash
-mdpress kb ask . "How does attention work?" --model NAME
+mdpress kb ask "How does attention work?" --model NAME
 ```
 
 Only `ask` contacts a model. It checks the local weights at `127.0.0.1:11434` and uses Ollama's `:local` routing. It never downloads a model. It sends the question and up to six matches from the local index, including their titles. With no matches it skips the request.

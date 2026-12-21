@@ -834,7 +834,7 @@ func finalizeValidate(results []validateResult, hasError bool, alreadyPrinted ..
 		fmt.Println()
 		warnSuffix := ""
 		if warned > 0 {
-			warnSuffix = fmt.Sprintf(", %s warnings", utils.Yellow(strconv.Itoa(warned)))
+			warnSuffix = fmt.Sprintf(", %s %s", utils.Yellow(strconv.Itoa(warned)), warningNoun(warned))
 		}
 		if hasError {
 			fmt.Printf("  %s %d checks total, %s passed, %s failed%s\n",
@@ -852,10 +852,10 @@ func finalizeValidate(results []validateResult, hasError bool, alreadyPrinted ..
 				label = utils.Red("Result:")
 				mark = " (failed: --strict)"
 			}
-			fmt.Printf("  %s %d checks passed, %s warnings%s\n",
+			fmt.Printf("  %s %d checks passed, %s %s%s\n",
 				label,
 				passed,
-				utils.Yellow(strconv.Itoa(warned)),
+				utils.Yellow(strconv.Itoa(warned)), warningNoun(warned),
 				mark,
 			)
 			fmt.Println()
@@ -935,4 +935,11 @@ func renderValidationMarkdown(report validationReport) string {
 		fmt.Fprintf(&b, "- [%s] %s\n", status, result.Message)
 	}
 	return b.String()
+}
+
+func warningNoun(count int) string {
+	if count == 1 {
+		return "warning"
+	}
+	return "warnings"
 }

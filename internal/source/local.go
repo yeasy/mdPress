@@ -2,7 +2,9 @@
 package source
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +35,10 @@ func (s *LocalSource) Prepare() (string, error) {
 	// Ensure the path exists and is a directory.
 	info, err := os.Stat(absPath)
 	if err != nil {
-		return "", fmt.Errorf("path does not exist: %w", err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("%s does not exist", absPath)
+		}
+		return "", fmt.Errorf("could not open %s: %w", absPath, err)
 	}
 	if !info.IsDir() {
 		return "", fmt.Errorf("path is not a directory: %s", absPath)

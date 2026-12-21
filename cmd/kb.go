@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -39,6 +40,26 @@ var (
 	kbUntilFlag    string
 )
 
+// kbFolder returns the folder argument, or the current folder without one.
+func kbFolder(args []string) string {
+	if len(args) == 0 {
+		return "."
+	}
+	return args[0]
+}
+
+// kbFolderAndText splits "[folder] <text>". A single argument is the text for
+// the current folder, unless it names a folder: then the text was forgotten.
+func kbFolderAndText(args []string, missing string) (folder, text string, err error) {
+	if len(args) > 1 {
+		return args[0], strings.Join(args[1:], " "), nil
+	}
+	if info, statErr := os.Stat(args[0]); statErr == nil && info.IsDir() {
+		return "", "", fmt.Errorf("add %s after the folder %q", missing, args[0])
+	}
+	return ".", args[0], nil
+}
+
 var kbIndexCmd = &cobra.Command{
 	Use:   "index [folder]",
 	Short: "Build or refresh a private full-text index, optionally opening a local search page",
@@ -47,10 +68,7 @@ var kbIndexCmd = &cobra.Command{
 		if kbOpen && kbJSONFlag {
 			return errors.New("--open and --json cannot be used together")
 		}
-		folder := "."
-		if len(args) > 0 {
-			folder = args[0]
-		}
+		folder := kbFolder(args)
 		report, err := kb.Index(cmd.Context(), folder, extractLocalDocument)
 		if err != nil {
 			return err
@@ -81,14 +99,18 @@ var kbIndexCmd = &cobra.Command{
 }
 
 var kbAskCmd = &cobra.Command{
-	Use:   "ask <folder> <question>",
+	Use:   "ask [folder] <question>",
 	Short: "Ask an installed local Ollama model and verify quotes against indexed passages",
-	Args:  cobra.MinimumNArgs(2),
+	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if kbModel == "" {
 			return errors.New("specify --model with an installed local model from ollama list")
 		}
-		claims, err := kb.Ask(cmd.Context(), args[0], strings.Join(args[1:], " "), kbModel)
+		folder, question, err := kbFolderAndText(args, "a question")
+		if err != nil {
+			return err
+		}
+		claims, err := kb.Ask(cmd.Context(), folder, question, kbModel)
 		if err != nil {
 			return err
 		}
@@ -108,12 +130,14 @@ var kbAskCmd = &cobra.Command{
 }
 
 var kbSearchCmd = &cobra.Command{
-	Use:   "search <folder> <query>",
+	Use:   "search [folder] <query>",
 	Short: "Search indexed passages, source cards and concept pages",
-	Args:  cobra.MinimumNArgs(2),
+	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		folder := args[0]
-		query := strings.Join(args[1:], " ")
+		folder, query, err := kbFolderAndText(args, "a search phrase")
+		if err != nil {
+			return err
+		}
 		results, err := kb.SearchContext(cmd.Context(), folder, query, kb.SearchOptions{
 			Limit: kbSearchLimit,
 			Full:  kbFullFlag,
@@ -149,12 +173,14 @@ var kbSearchCmd = &cobra.Command{
 }
 
 var kbConceptCmd = &cobra.Command{
-	Use:   "concept <folder> <name>",
+	Use:   "concept [folder] <name>",
 	Short: "Show a concept page and its citations",
-	Args:  cobra.MinimumNArgs(2),
+	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		folder := args[0]
-		name := strings.Join(args[1:], " ")
+		folder, name, err := kbFolderAndText(args, "a concept name")
+		if err != nil {
+			return err
+		}
 		page, err := kb.FindConcept(folder, name)
 		if err != nil {
 			return err
@@ -180,11 +206,11 @@ var kbConceptCmd = &cobra.Command{
 }
 
 var kbSourcesCmd = &cobra.Command{
-	Use:   "sources <folder>",
+	Use:   "sources [folder]",
 	Short: "List indexed files and source cards filtered by tag, type, or date",
-	Args:  cobra.ExactArgs(1),
+	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		cards, err := kb.ListSources(args[0], kb.SourceFilter{
+		cards, err := kb.ListSources(kbFolder(args), kb.SourceFilter{
 			Tag:   kbTagFlag,
 			Type:  kbTypeFlag,
 			Since: kbSinceFlag,
@@ -221,10 +247,13 @@ var kbSourcesCmd = &cobra.Command{
 }
 
 var kbPathCmd = &cobra.Command{
-	Use:   "path <folder> <from-concept> <to-concept>",
+	Use:   "path [folder] <from-concept> <to-concept>",
 	Short: "Find the shortest path connecting two concepts in the knowledge graph",
-	Args:  cobra.ExactArgs(3),
+	Args:  cobra.RangeArgs(2, 3),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 2 {
+			args = append([]string{"."}, args...)
+		}
 		result, err := kb.FindPath(args[0], args[1], args[2])
 		if err != nil {
 			return err
@@ -256,11 +285,11 @@ var kbPathCmd = &cobra.Command{
 }
 
 var kbStatusCmd = &cobra.Command{
-	Use:   "status <folder>",
+	Use:   "status [folder]",
 	Short: "Show knowledge base artifact counts and extraction status",
-	Args:  cobra.ExactArgs(1),
+	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		report, err := kb.GetStatus(args[0])
+		report, err := kb.GetStatus(kbFolder(args))
 		if err != nil {
 			return err
 		}

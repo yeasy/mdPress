@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yeasy/mdpress/internal/kb"
@@ -126,5 +127,22 @@ func TestKBIndexCLI(t *testing.T) {
 	}
 	if err := run("index", dir, "--open", "--json"); err == nil {
 		t.Fatal("conflicting flags accepted")
+	}
+}
+
+func TestKBFolderAndText(t *testing.T) {
+	dir := t.TempDir()
+	if folder, text, err := kbFolderAndText([]string{dir, "spring", "violet"}, "a phrase"); err != nil || folder != dir || text != "spring violet" {
+		t.Errorf("folder and words: got %q, %q, %v", folder, text, err)
+	}
+	if folder, text, err := kbFolderAndText([]string{"spring violet"}, "a phrase"); err != nil || folder != "." || text != "spring violet" {
+		t.Errorf("words alone should search the current folder: got %q, %q, %v", folder, text, err)
+	}
+	// A folder alone means the words were forgotten, not a search for its name.
+	if _, _, err := kbFolderAndText([]string{dir}, "a phrase"); err == nil || !strings.Contains(err.Error(), "a phrase") {
+		t.Errorf("a folder alone should ask for the phrase, got %v", err)
+	}
+	if kbFolder(nil) != "." || kbFolder([]string{dir}) != dir {
+		t.Error("kbFolder should default to the current folder")
 	}
 }

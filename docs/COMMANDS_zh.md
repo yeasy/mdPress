@@ -260,9 +260,9 @@ mdPress 在构建多章节书籍时自动使用多个 CPU 核心：
 
 ```bash
 mdpress kb index . --json
-mdpress kb search . "注意力机制" --limit 5
-mdpress kb sources . --type pdf
-mdpress kb status .
+mdpress kb search "注意力机制" --limit 5
+mdpress kb sources --type pdf
+mdpress kb status
 ```
 
 建索引和搜索无需 AI。要识别扫描版 PDF，请安装 Tesseract 和相应语言包。要提问，运行 `mdpress kb ask . "注意力机制如何工作？" --model NAME`，把 `NAME` 换成 `ollama list` 中的本地文本模型。命令会核对引文与索引中的原文是否一致，模型解读仍需自行核实。

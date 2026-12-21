@@ -246,3 +246,12 @@ func TestServeCommand_FlagTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestServeRejectsPortOutOfRange(t *testing.T) {
+	for _, port := range []int{-1, 65536} {
+		err := executeServe(context.Background(), t.TempDir(), serveOptions{Host: "127.0.0.1", Port: port, PortChanged: true})
+		if err == nil || !strings.Contains(err.Error(), "between 1 and 65535") {
+			t.Errorf("port %d: got %v", port, err)
+		}
+	}
+}

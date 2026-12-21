@@ -113,6 +113,10 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 		ctx = context.Background()
 	}
 
+	if opts.Port < 0 || opts.Port > 65535 {
+		return fmt.Errorf("--port must be between 1 and 65535 (or 0 for any free port), not %d", opts.Port)
+	}
+
 	logger := initLogger()
 	localPreview := len(opts.AllowedHosts) == 0 && loopbackServeHost(opts.Host)
 	if opts.Edit && !localPreview {
@@ -187,7 +191,7 @@ func executeServe(ctx context.Context, inputSource string, opts serveOptions) er
 	if opts.PortChanged {
 		ln, err = srv.Listen()
 		if err != nil {
-			return fmt.Errorf("failed to listen: %w", err)
+			return err
 		}
 	} else {
 		ln, err = srv.ListenFrom(defaultServePort)

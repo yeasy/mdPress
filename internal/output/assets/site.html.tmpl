@@ -34,7 +34,7 @@
 
   <dialog class="search-inline"{{if .UILanguage}} lang="{{.UILanguage}}"{{end}} aria-label="{{.UI.Search}}">
     <div class="search-header">
-      <span class="search-icon">&#128269;</span>
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.35-4.35"></path></svg>
       <input type="text" class="search-input" aria-label="{{.UI.Search}}" placeholder="{{.UI.SearchPlaceholder}}" autocomplete="off" spellcheck="false">
       <button type="button" class="search-esc">{{.UI.SearchClose}}</button>
     </div>
@@ -142,7 +142,7 @@
 
   {{if .ReadingShare}}<span hidden id="mdpress-share-ui"
     data-search-placeholder="{{.UI.SearchPlaceholder}}" data-shortcuts="{{.UI.Shortcuts}}" data-key-scroll="{{.UI.KeyScroll}}" data-key-half-page="{{.UI.KeyHalfPage}}" data-key-top-bottom="{{.UI.KeyTopBottom}}" data-key-matches="{{.UI.KeyMatches}}" data-search="{{.UI.Search}}"
-    data-previous="{{.UI.Previous}}" data-next="{{.UI.Next}}" data-no-results="{{.UI.NoResultsFor}}"
+    data-previous="{{.UI.Previous}}" data-next="{{.UI.Next}}" data-no-results="{{.UI.NoResultsFor}}" data-no-results-hint="{{.UI.NoResultsHint}}"
     data-search-unavailable="{{.UI.SearchUnavailable}}" data-search-results-one="{{.UI.SearchResultsOne}}"
     data-search-results="{{.UI.SearchResults}}" data-recent-pages="{{.UI.RecentPages}}"
     data-recent-empty="{{.UI.RecentEmpty}}" data-search-match-title="{{.UI.SearchMatchTitle}}"
@@ -156,6 +156,7 @@
   var __ui = {
     searchPlaceholder: "{{.UI.SearchPlaceholder}}",
     noResults: "{{.UI.NoResultsFor}}",
+    noResultsHint: "{{.UI.NoResultsHint}}",
     searchUnavailable: "{{.UI.SearchUnavailable}}",
     searchResultsOne: "{{.UI.SearchResultsOne}}",
     searchResults: "{{.UI.SearchResults}}",

@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -184,5 +185,18 @@ func TestIsUsageError(t *testing.T) {
 		if isUsageError(errors.New(msg)) {
 			t.Errorf("%q should NOT be treated as a usage error", msg)
 		}
+	}
+}
+
+func TestUsageHintNamesTheCommand(t *testing.T) {
+	hint := usageHint(importCmd)
+	if !strings.Contains(hint, "Usage: mdpress import <") || !strings.Contains(hint, "mdpress import --help") {
+		t.Errorf("hint does not show how to call import: %q", hint)
+	}
+	if hint = usageHint(rootCmd); !strings.Contains(hint, "'mdpress --help'") || strings.Contains(hint, "Usage:") {
+		t.Errorf("unexpected hint for an unknown command: %q", hint)
+	}
+	if isUsageError(errors.New("read book.yaml: invalid argument")) {
+		t.Error("a system error is not a usage error")
 	}
 }

@@ -820,7 +820,10 @@ select:focus-visible {
   border-bottom: 1px solid #e8e8e8;
   gap: 10px;
 }
-.search-header .search-icon { color: #6a6a6a; font-size: 18px; flex-shrink: 0; }
+.search-header .search-icon {
+  width: 18px; height: 18px; flex-shrink: 0;
+  color: #6a6a6a; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round;
+}
 .search-input {
   min-width: 0; flex: 1;
   border: none;

@@ -257,7 +257,7 @@ func Execute() error {
 	stopRepeatWatch := watchForRepeatInterrupt()
 	defer stopRepeatWatch()
 
-	if err := rootCmd.ExecuteContext(ctx); err != nil {
+	if cmd, err := rootCmd.ExecuteContextC(ctx); err != nil {
 		// A command that failed because Ctrl+C canceled its context did not
 		// fail — it was interrupted. Report it that way and let main exit
 		// with the conventional 128+SIGINT status instead of a generic 1.
@@ -266,10 +266,8 @@ func Execute() error {
 			return interruptedError{err}
 		}
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		// Usage mistakes are the one class where the next step is always the
-		// same, and a bare one-liner left the user guessing.
 		if isUsageError(err) {
-			fmt.Fprintln(os.Stderr, "\nRun 'mdpress --help' to see available commands and flags.")
+			fmt.Fprint(os.Stderr, usageHint(cmd))
 		}
 		return err
 	}
@@ -301,8 +299,17 @@ var usageErrorPhrases = []string{
 	"unknown command",
 	"accepts ",
 	"requires at least",
-	"invalid argument",
+	`invalid argument "`,
 	"flag needs an argument",
+}
+
+// usageHint shows how to call the command that was mistyped. A bare "requires
+// at least 1 arg(s)" does not say which argument is missing.
+func usageHint(cmd *cobra.Command) string {
+	if !cmd.Runnable() || !cmd.HasParent() {
+		return fmt.Sprintf("\nRun '%s --help' to see available commands and flags.\n", cmd.CommandPath())
+	}
+	return fmt.Sprintf("\nUsage: %s\nRun '%s --help' for examples and flags.\n", cmd.UseLine(), cmd.CommandPath())
 }
 
 // isUsageError reports whether err is about how the command was invoked.

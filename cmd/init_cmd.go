@@ -137,11 +137,11 @@ func promptChoice(reader *bufio.Reader, question string, options []string, defau
 }
 
 // runInteractiveInit runs the interactive questionnaire.
-func runInteractiveInit(projectName string) initAnswers {
+func runInteractiveInit(projectName, language string) initAnswers {
 	answers := initAnswers{
 		Title:    projectName,
 		Author:   "",
-		Language: "en-US",
+		Language: language,
 		Theme:    "technical",
 	}
 
@@ -165,7 +165,7 @@ func runInteractiveInit(projectName string) initAnswers {
 
 	// Language
 	languages := []string{"en-US", "zh-CN", "ja-JP", "ko-KR", "zh-TW"}
-	answers.Language = promptChoice(reader, "Language:", languages, 0)
+	answers.Language = promptChoice(reader, "Language:", languages, max(0, slices.Index(languages, language)))
 
 	// Theme
 	themes := []string{"technical", "elegant", "minimal"}
@@ -219,7 +219,7 @@ func executeInit(ctx context.Context, dir string) error {
 		// Collect interactive answers when requested.
 		var answers initAnswers
 		if initInteractive {
-			answers = runInteractiveInit(projectName)
+			answers = runInteractiveInit(projectName, "en-US")
 		} else {
 			answers = initAnswers{
 				Title:    projectName,
@@ -246,8 +246,8 @@ func executeInit(ctx context.Context, dir string) error {
 		fmt.Println("    • preface.md")
 		fmt.Println("    • chapter01/README.md")
 		fmt.Printf("\n  Next steps:\n")
-		if absDir != "." {
-			fmt.Printf("    cd %s\n", dir)
+		if !inCurrentDir(absDir) {
+			fmt.Printf("    cd %s\n", shellQuote(dir))
 		}
 		fmt.Println("    # Edit book.yaml and your Markdown files")
 		fmt.Println("    mdpress build")
@@ -273,7 +273,7 @@ func executeInit(ctx context.Context, dir string) error {
 	// and on the artifact name derived from it.
 	defaultTitle := config.TitleFromDirName(dir)
 	defaultAuthor := ""
-	defaultLanguage := "en-US"
+	var defaultLanguage string
 	if readmeMeta.Title != "" {
 		defaultTitle = readmeMeta.Title
 	}
@@ -282,12 +282,20 @@ func executeInit(ctx context.Context, dir string) error {
 	}
 	if readmeMeta.Language != "" {
 		defaultLanguage = readmeMeta.Language
+	} else {
+		// Without a README the chapters tell the language, as they do in a
+		// build of the same directory without book.yaml.
+		paths := make([]string, len(files))
+		for i, file := range files {
+			paths[i] = file.RelPath
+		}
+		defaultLanguage = config.DetectChapterLanguage(dir, paths)
 	}
 
 	// Collect metadata overrides when interactive mode is enabled.
 	var answers initAnswers
 	if initInteractive {
-		answers = runInteractiveInit(defaultTitle)
+		answers = runInteractiveInit(defaultTitle, defaultLanguage)
 		// Pre-fill from detected metadata.
 		if answers.Author == "" && defaultAuthor != "" {
 			answers.Author = defaultAuthor
@@ -352,13 +360,25 @@ func executeInit(ctx context.Context, dir string) error {
 		fmt.Printf("\n  Generated: book.yaml\n")
 	}
 	fmt.Printf("\n  Next steps:\n")
-	if absDir != "." {
-		fmt.Printf("    cd %s\n", dir)
+	if !inCurrentDir(absDir) {
+		fmt.Printf("    cd %s\n", shellQuote(dir))
 	}
 	fmt.Printf("    # Review book.yaml, then run:\n")
 	fmt.Printf("    mdpress build\n")
 
 	return nil
+}
+
+// inCurrentDir reports whether the shell is already in dir, so the printed
+// steps do not start with a pointless cd.
+func inCurrentDir(dir string) bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	here, hereErr := os.Stat(cwd)
+	there, thereErr := os.Stat(dir)
+	return hereErr == nil && thereErr == nil && os.SameFile(here, there)
 }
 
 // countChapterDefs recursively counts chapter definitions.

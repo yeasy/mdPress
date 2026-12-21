@@ -2422,7 +2422,8 @@
         }
 
         if (matches.length === 0) {
-          resultsBox.innerHTML = '<div class="search-empty">' + __ui.noResults + ' \u201c' + escapeHTML(query) + '\u201d</div>';
+          resultsBox.innerHTML = '<div class="search-empty">' + (__ui.noResults + ' ').replace('\uff1a ', '\uff1a') +
+            '\u201c' + escapeHTML(query) + '\u201d<br>' + __ui.noResultsHint + '</div>';
           activeIdx = -1;
           return;
         }

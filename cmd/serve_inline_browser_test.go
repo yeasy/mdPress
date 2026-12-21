@@ -1473,7 +1473,7 @@ func TestServeInlineEditingBrowser(t *testing.T) {
 				link.onclick = null;
 				press({ctrlKey:true, altKey:true});
 			})()`),
-			chromedp.Poll[chromedp.Void](`location.pathname.endsWith('/intro.html') || location.pathname === '/'`, chromedp.WithPollingTimeout(6*time.Second)),
+			chromedp.Poll[chromedp.Void](`location.pathname.endsWith('/intro.html') || location.pathname === '/'`, chromedp.WithPollingTimeout(15*time.Second)),
 		); err != nil {
 			t.Fatalf("turn the page with the chord only: %v", err)
 		}

@@ -202,7 +202,7 @@ func (p *Project) LoadConfig(ctx context.Context, req ProjectRequest, logger *sl
 		logger.Info("zero-config mode: auto-discovering Markdown files", slog.String("dir", p.Dir))
 		discovered, err := config.Discover(ctx, p.Dir)
 		if err != nil {
-			return nil, fmt.Errorf("auto-discovery failed: %w (try running 'mdpress init' to create a config)", err)
+			return nil, fmt.Errorf("%w (to start a new book, run 'mdpress quickstart my-book')", err)
 		}
 		cfg = discovered
 	}

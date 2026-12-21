@@ -711,6 +711,20 @@ func TestDetectContentLanguageChinese(t *testing.T) {
 	}
 }
 
+func TestDetectContentLanguageTellsCJKLanguagesApart(t *testing.T) {
+	tests := map[string]string{
+		"これは日本語の文章です。庭に種をまきました。":                    "ja-JP",
+		"設定ファイルを編集して、サーバーを再起動します。":                  "ja-JP",
+		"이것은 한국어 문서입니다. 정원에 씨앗을 심었습니다.":             "ko-KR",
+		"日语里的「ありがとう」表示感谢，这一章介绍常见的寒暄用语，以及它们适用的不同场合。": "zh-CN",
+	}
+	for content, want := range tests {
+		if got := DetectContentLanguage(content); got != want {
+			t.Errorf("DetectContentLanguage(%q) = %q, want %q", content, got, want)
+		}
+	}
+}
+
 // TestInferBookTitle tests book title inference logic
 func TestInferBookTitle(t *testing.T) {
 	tests := []struct {

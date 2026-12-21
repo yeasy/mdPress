@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -955,5 +956,41 @@ func TestSanitizeFilenameInGenerateBookYAML(t *testing.T) {
 					tt.title, expected, yaml)
 			}
 		})
+	}
+}
+
+// A folder without a README used to be labeled English whatever it was written
+// in, which put English labels on a Chinese book's cover, contents and search.
+func TestInitDetectsLanguageFromChapters(t *testing.T) {
+	for text, want := range map[string]string{
+		"# 春天的花园\n\n这是一篇中文笔记，记录阳台上的植物。\n":       "zh-CN",
+		"# 春の庭\n\nこれは植物についての日記です。\n":            "ja-JP",
+		"# Spring\n\nNotes about the garden.\n": "en-US",
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "1.md"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := executeInit(context.Background(), dir); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(filepath.Join(dir, "book.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Book.Language != want {
+			t.Errorf("init wrote language %q for %q, want %q", cfg.Book.Language, text, want)
+		}
+	}
+}
+
+func TestInCurrentDir(t *testing.T) {
+	dir := t.TempDir()
+	if inCurrentDir(dir) {
+		t.Error("another folder was taken for the current one")
+	}
+	t.Chdir(dir)
+	if !inCurrentDir(dir) {
+		t.Error("the current folder was not recognized")
 	}
 }

@@ -263,9 +263,9 @@ Open a terminal in your document folder and run `mdpress kb index --open` to sea
 
 ```bash
 mdpress kb index . --json
-mdpress kb search . "attention mechanism" --limit 5
-mdpress kb sources . --type pdf
-mdpress kb status .
+mdpress kb search "attention mechanism" --limit 5
+mdpress kb sources --type pdf
+mdpress kb status
 ```
 
 Indexing and search need no AI model. Scanned PDF pages require Tesseract and language data. To ask a question, run `mdpress kb ask . "How does attention work?" --model NAME` with an installed text model from `ollama list`. The command checks quotes against indexed passages. Verify the model's interpretation yourself.

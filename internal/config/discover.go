@@ -523,6 +523,10 @@ const (
 	maxReadmeLineCount    = 200 // Maximum lines to scan from README.md
 	minCJKTitleLength     = 4   // Minimum character length for CJK titles
 	cjkDetectionThreshold = 0.2 // Ratio threshold for CJK language detection
+
+	// kanaDetectionThreshold is the share of kana among CJK characters above
+	// which the text is Japanese.
+	kanaDetectionThreshold = 0.2
 )
 
 // Patterns for extracting metadata from README.md.
@@ -695,18 +699,34 @@ func TitleFromDirName(dir string) string {
 	return name
 }
 
-// DetectContentLanguage detects the primary language of content by CJK character ratio.
+// DetectChapterLanguage classifies a book by its first chapters. files are
+// slash-separated paths relative to dir.
+func DetectChapterLanguage(dir string, files []string) string {
+	chapters := make([]ChapterDef, 0, languageSampleChapters)
+	for _, file := range files[:min(len(files), languageSampleChapters)] {
+		chapters = append(chapters, ChapterDef{File: file})
+	}
+	return DetectContentLanguage(sampleChapterText(dir, chapters))
+}
+
+// DetectContentLanguage detects the primary language of content by CJK
+// character ratio, then tells Japanese and Korean from Chinese by script.
 func DetectContentLanguage(content string) string {
 	if len(content) == 0 {
 		return "en-US"
 	}
-	cjkCount := 0
-	totalCount := 0
+	var cjkCount, kanaCount, hangulCount, totalCount int
 	for _, r := range content {
 		if unicode.IsLetter(r) {
 			totalCount++
 			if utils.IsCJKRune(r) {
 				cjkCount++
+			}
+			switch {
+			case unicode.In(r, unicode.Hiragana, unicode.Katakana):
+				kanaCount++
+			case unicode.Is(unicode.Hangul, r):
+				hangulCount++
 			}
 		}
 	}
@@ -714,8 +734,16 @@ func DetectContentLanguage(content string) string {
 		return "en-US"
 	}
 	ratio := float64(cjkCount) / float64(totalCount)
-	if ratio > cjkDetectionThreshold {
-		return "zh-CN" // Predominantly CJK content.
+	if ratio <= cjkDetectionThreshold {
+		return "en-US"
 	}
-	return "en-US"
+	// Korean is written almost entirely in Hangul, and Japanese grammar needs
+	// kana. A Chinese book may still quote a few words of either.
+	switch {
+	case hangulCount*2 > cjkCount:
+		return "ko-KR"
+	case float64(kanaCount) > float64(cjkCount)*kanaDetectionThreshold:
+		return "ja-JP"
+	}
+	return "zh-CN"
 }

@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -623,6 +624,15 @@ func loadImportPage(ctx context.Context, source string, client *http.Client) (*i
 	if importSourceKind(source) == "web" {
 		body, kind, final, err := fetchImport(ctx, client, source, maxImportPage)
 		if err != nil {
+			var dns *net.DNSError
+			if errors.As(err, &dns) && dns.IsNotFound {
+				return nil, fmt.Errorf("could not find the server %s. Check the address and your network connection", dns.Name)
+			}
+			// The transport repeats the address it was given.
+			var request *url.Error
+			if errors.As(err, &request) {
+				err = request.Err
+			}
 			return nil, fmt.Errorf("could not download %s: %w", source, err)
 		}
 		media, _, _ := mime.ParseMediaType(kind)
