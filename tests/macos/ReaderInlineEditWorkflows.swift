@@ -306,7 +306,8 @@ struct ReaderInlineEditWorkflows {
             caret.selectNodeContents(field);
             caret.setEnd(selection.anchorNode, selection.anchorOffset);
             if (!caret.toString().endsWith("Tok")) return "wrong caret";
-            if (!field.textContent.includes("**Tokenizer**") || field.textContent.includes("#following")) return "nonlocal syntax: " + field.textContent;
+            // Marks stay folded inside the word they surround, so the text keeps its place.
+            if (!field.textContent.includes("Tokenizer") || /\*\*|#following/.test(field.textContent)) return "nonlocal syntax: " + field.textContent;
             if (window.__mdpressInlineSnapshot().value !== markdown) return "missing raw Markdown";
             if (getComputedStyle(field).font !== originalFont || getComputedStyle(field).paddingLeft !== "0px" ||
                 getComputedStyle(field).outlineStyle !== "none" || following.getBoundingClientRect().top !== originalTop) return "changed reading layout";
