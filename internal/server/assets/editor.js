@@ -115,12 +115,29 @@
     block.removeAttribute('tabindex');
   }
 
+  // The page can style a block by what it holds, such as a paragraph that is
+  // nothing but a caption. It looks the same with the editor inside.
+  const look = ['textAlign', 'fontSize', 'lineHeight', 'color', 'marginTop', 'marginBottom'];
+  function keepLook(block, change) {
+    const style = getComputedStyle(block);
+    const before = look.map(name => style[name]);
+    change();
+    const changed = look.filter((name, i) => style[name] !== before[i]);
+    for (const name of changed) block.style[name] = before[look.indexOf(name)];
+  }
+  function dropLook(block) {
+    if (!block.hasAttribute('style')) return;
+    for (const name of look) block.style[name] = '';
+    if (!block.getAttribute('style')) block.removeAttribute('style');
+  }
+
   function restoreBlock(s) {
     s.passage?.destroy();
     if (!s.host) return;
     for (const element of s.span?.hiddenElements ?? []) element.hidden = false;
     if (s.rendered) {
       s.block.replaceChildren(...s.rendered);
+      dropLook(s.block);
       mdpress.wrapPhrases(s.block);
     } else {
       s.block.hidden = false;
@@ -528,6 +545,7 @@
         kept.delete(s);
         s.passage.destroy();
         s.block.replaceChildren(...adopt(match));
+        dropLook(s.block);
         mdpress.wrapPhrases(s.block);
       }
       const s = current;
@@ -1643,6 +1661,8 @@
       if (code) host.style.setProperty('--mdpress-code-font', getComputedStyle(code).fontFamily);
       frameCode(host, s);
       markFences(host, value);
+      // Shorter for a moment, a page read to its end would scroll back.
+      article.style.minHeight = `${article.getBoundingClientRect().height}px`;
       if (s.block.matches('table') || (s.span && headingBlock(s.block))) {
         // Keep table semantics intact and use the space it already occupies.
         // A span opening on a heading stays out of the heading's styling.
@@ -1652,7 +1672,7 @@
         s.block.hidden = true;
       } else {
         s.rendered = [...s.block.childNodes];
-        s.block.replaceChildren(host);
+        keepLook(s.block, () => s.block.replaceChildren(host));
       }
       touch(s.block);
       if (s.span) {
@@ -1686,6 +1706,7 @@
           return false;
         },
       });
+      article.style.minHeight = '';
       if (s.span && !draft && !s.passage.matched) throw Error(t('Edit the chapter source to replace this selection.', '请在整章源码中替换此选区。'));
       if (select?.replacement && !s.passage.matched) keepUnsaved(select.replacement);
       s.value = () => s.closedText ?? s.passage.value();
@@ -1712,6 +1733,7 @@
       if (draft && draft.text !== s.original) status(s, t('Draft restored.', '已恢复草稿。'));
       remember(s);
     } catch (error) {
+      article.style.minHeight = '';
       if (s !== current || !s.block.isConnected) return;
       // Someone else changed the file after this page was built, so its
       // markers no longer fit. The rebuilt page is waiting: find the passage there.

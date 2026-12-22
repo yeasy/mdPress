@@ -651,9 +651,14 @@ async function testPassageClicks(browser) {
   await pressAt("分水岭");
   assert.doesNotMatch(await line(), /\[金丝雀策略\]|\*\*/);
   assert.match(await caret(), /分$/);
+  // Marks around the words stay folded until the caret is beside one.
   await pressAt("交付");
-  assert.match(await line(), /\*\*发布工程师交付的产品是流程与工具\*\*/);
+  assert.doesNotMatch(await line(), /\*\*/);
   assert.match(await caret(), /交$/);
+  await pressAt("发布");
+  assert.doesNotMatch(await line(), /\*\*/);
+  await page.keyboard.press("ArrowLeft");
+  assert.match(await line(), /\*\*发布工程师交付的产品是流程与工具\*\*/);
   await page.close();
   console.log("WebKit passage click checks passed.");
 }

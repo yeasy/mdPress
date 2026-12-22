@@ -6,12 +6,18 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Opening a passage in the browser editor (`mdpress serve --edit`) leaves its text in place. The editor has the page's own line breaks, code boxes and caption styles, and marks such as `**`, `##` and backticks stay folded until the caret is beside them.
+
 ### Added
 
 - The Markdown source in the browser editor (`mdpress serve --edit`) can show line numbers. The button is beside **Return to preview** while the source is open. They are off by default, and the browser remembers the choice.
 
 ### Fixed
 
+- A Chinese paragraph exactly as wide as the column no longer puts its last word on a second line.
+- Opening a passage near the end of a short page in the browser editor no longer scrolls the page.
 - On the site, clicking **My notes**, **Ask this book** or the reading assistant settings again closes the panel it opened. The button also stays highlighted while its panel is open.
 
 ---

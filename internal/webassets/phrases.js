@@ -307,14 +307,14 @@
 
   // chooseLines returns the lines of one part with the fewest demerits, or
   // null where something in it is wider than a line.
-  function chooseLines(part, width, indent, size) {
+  function chooseLines(part, width, indent, size, margin) {
     var points = part.breaks, count = points.length;
     // Point 0 is the start, point k the kth break, and the last one the end.
     var best = [{ cost: 0, worst: 0 }];
     for (var to = 1; to <= count + 1; to++) {
       var point = points[to - 1] || part, ending = to > count;
       // An editor opened here counts the space that ends a line as part of it.
-      var spare = point.inside ? .5 : point.spaced ? size * .3 : point.mark && point.mark.localName === 'span' ? size / 8 : .5;
+      var spare = point.inside ? .5 : point.spaced ? size * .3 : point.mark && point.mark.localName === 'span' ? size / 8 : margin;
       best[to] = null;
       for (var from = to - 1; from >= 0; from--) {
         var start = from ? points[from - 1] : part;
@@ -328,7 +328,7 @@
         var cost = best[from].cost + Math.pow(1 + badness + (point.penalty || 0), 2);
         if (best[to] && best[to].cost <= cost) continue;
         best[to] = { cost: cost, from: from, point: point, worst: Math.max(loose, best[from].worst), rest: rest,
-          short: ending ? rest - .5 : loose > loosest ? rest - eased * size * room : 0 };
+          short: ending ? Math.max(0, rest - .5) : loose > loosest ? rest - eased * size * room : 0 };
       }
     }
     if (!best[count + 1]) return null;
@@ -340,7 +340,7 @@
   function choose(layout) {
     var worst = 0;
     var fits = layout.parts.every(function(part, i) {
-      part.lines = chooseLines(part, layout.width, i ? 0 : layout.indent, layout.size);
+      part.lines = chooseLines(part, layout.width, i ? 0 : layout.indent, layout.size, layout.margin);
       if (part.lines) worst = Math.max(worst, part.lines[part.lines.length - 1].worst);
       return part.lines;
     });
@@ -363,6 +363,7 @@
           var after = line.point.after;
           (line.point.mark || (after.offset ? after.node.splitText(after.offset) : after.node)).before(end);
         }
+        line.end = end;
         layout.ends.push(end);
       });
     });
@@ -376,6 +377,22 @@
     });
     layout.ends = [];
     layout.block.classList.remove('phrase-set');
+  }
+
+  // A line as wide as the column can still be too wide for it once the browser
+  // has rounded its pieces, which leaves a word on a line of its own.
+  function overflows(layout) {
+    return layout.parts.some(function(part) {
+      return part.lines.some(function(line, i) {
+        if (line.rest >= .5) return false;
+        var range = document.createRange();
+        if (i) range.setStartAfter(part.lines[i - 1].end);
+        else range.setStart(part.start.node, part.start.offset || 0);
+        range.setEndBefore(line.end);
+        var boxes = Array.from(range.getClientRects()).filter(function(box) { return box.width; });
+        return boxes.length > 1 && boxes[boxes.length - 1].top >= boxes[0].bottom - 2;
+      });
+    });
   }
 
   // layoutBlocks chooses the lines of the blocks whose width or type changed.
@@ -394,11 +411,16 @@
       Object.assign(layout, { block: block, key: key, width: width, size: parseFloat(style.fontSize), indent: parseFloat(style.textIndent) || 0 });
       changed.push(layout);
     });
+    chooseBlocks(changed, -.01);
+  }
+
+  // chooseBlocks chooses lines that leave at least margin of the column free.
+  function chooseBlocks(changed, margin) {
     changed.forEach(removeEnds);
     // Centered text, or a book's own choice, keeps the browser's lines.
     changed = changed.filter(function(layout) { return layout.key.startsWith('justify,'); });
     changed.forEach(function(layout) {
-      Object.assign(layout, readBreaks(layout.block));
+      Object.assign(layout, readBreaks(layout.block), { margin: margin });
     });
     if (!changed.length) return;
     changed.forEach(function(layout) { layout.block.classList.add('phrase-measure'); });
@@ -424,16 +446,28 @@
       endLines(layout);
       layout.block.classList.add('phrase-set');
     });
+    if (margin < .5) chooseBlocks(changed.filter(function(layout) {
+      return layout.block.classList.contains('phrase-set') && overflows(layout);
+    }), .5);
   }
 
   // phraseLines tells an editor opening on block where its lines start: the
   // text it shows, and for each line after the first the run of text, from
-  // offset from up to to, that did not fit at the end of the line before. The
-  // editor sets code and spaces a little narrower, so it is a character more.
+  // offset from up to to, that did not fit at the end of the line before, with
+  // a character to spare. parts has the lines themselves: the space each one
+  // leaves, and where the next one starts, which may be inside code. A formula
+  // broken over two lines has no such place, and there are no parts then.
   function phraseLines(block) {
     var layout = layouts.get(block);
     if (!layout || !block.classList.contains('phrase-set')) return null;
-    var starts = [];
+    var starts = [], whole = true;
+    var parts = layout.parts.map(function(part) {
+      return part.lines.map(function(line) {
+        var point = line.point, inside = point.inside && point.before.offset !== undefined;
+        if (point.inside && !inside) whole = false;
+        return { short: line.short, next: point === part ? null : point.at, inside: inside ? [point.before.offset + 1, point.after.offset] : null };
+      });
+    });
     layout.parts.forEach(function(part) {
       part.lines.slice(0, -1).forEach(function(line) {
         var next = part.breaks.find(function(point) { return point.at > line.point.at && point.right - line.point.left > line.rest + layout.size; });
@@ -442,7 +476,7 @@
         starts.push({ from: line.point.at, to: next ? next.at : part.last + 1 });
       });
     });
-    return { text: layout.text, starts: starts };
+    return { text: layout.text, starts: starts, parts: whole ? parts : null };
   }
 
   // wrapPhrases prepares the Chinese blocks in root, root itself included.

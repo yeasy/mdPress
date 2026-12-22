@@ -329,3 +329,103 @@ func TestServeEditKeepsChineseLines(t *testing.T) {
 		}
 	}
 }
+
+// Opening a passage, and leaving it, moves none of its text: the editor has
+// the page's own line ends, its code boxes and the look of its captions, and
+// Markdown marks stay folded while the caret is not beside them.
+func TestServeEditKeepsTheTextInPlace(t *testing.T) {
+	ctx := newServeBrowser(t)
+	restoreGlobalFlags(t)
+	quiet = true
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "p.png"), string(steadyPicture(t)))
+	passages := []string{
+		// 48 characters, which fill the column of 48 to the last pixel.
+		"如果修复可以直接随主干发布，或者候选制品在上线前不需要修改，就不必建立发布分支。常见情况有两种。",
+		"主干随时可以发布，例如内部 Web 服务，从主干生成 `rc` 制品并部署即可，**无须新建发布分支**，见[官方文档](https://example.com/a/long/address)。",
+		"**解冲突**。先手工解决冲突，用 `git add` 标记已解决的文件，再执行 `git cherry-pick --continue`，最后用 `git log -1 --format=%B` 核对来源记录。新版 Git 在 `--continue` 后通常会自动保留这行记录。",
+		"变量未定义时，Compose 会显示警告并将其替换为空字符串。可以用 `${MONGO_VERSION:-8.0}` 指定默认值，或用 `${MONGO_VERSION:?未设置 MONGO_VERSION}` 在变量缺失时报错退出。",
+		"- 限制高权限工作流的示例由 `pull_request_target` 触发，拥有仓库写权限，工作流必须先确认原请求已经合入，绝不检出或执行未受信任的外部代码。",
+		"## 先修主干再向后移植",
+		"![图](p.png)\n\n*图 2-5 同一处入账缺陷*",
+	}
+	writeTestFile(t, filepath.Join(root, "README.md"), "# 手册\n\n"+strings.Join(passages, "\n\n")+"\n\n结尾。\n")
+	url := startBrowserPreview(t, root, true)
+	const setup = `(() => {
+		window.blocks = [...document.querySelectorAll('#main-content :is(p, li, h2)')].filter(el => !el.querySelector('img, p') && el.textContent !== '结尾。');
+		window.places = el => {
+			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange(), out = [];
+			while (walker.nextNode()) {
+				const node = walker.currentNode;
+				if (node.parentElement.closest('.header-anchor, button, [aria-hidden]')) continue;
+				for (let i = 0; i < node.length; i++) {
+					range.setStart(node, i); range.setEnd(node, i + 1);
+					const box = range.getBoundingClientRect();
+					if (box.width && /\S/.test(node.data[i])) out.push([node.data[i], box.left, box.top]);
+				}
+			}
+			return out;
+		};
+		window.moved = () => {
+			const now = places(block), text = list => list.map(at => at[0]).join('');
+			if (text(now) !== text(before)) return 'shows ' + text(now);
+			const at = now.findIndex((place, i) => Math.abs(place[1] - before[i][1]) > 6 || Math.abs(place[2] - before[i][2]) > 1.5);
+			if (at >= 0) return text(now.slice(at, at + 8)) + ' by ' + (now[at][1] - before[at][1]).toFixed(1) + ', ' + (now[at][2] - before[at][2]).toFixed(1);
+			return Math.abs(document.querySelector('#main-content').getBoundingClientRect().height - height) > 1.5 ? 'the page below' : '';
+		};
+		return blocks.length;
+	})()`
+	for _, width := range []int64{390, 1100, 1440} {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(url),
+			chromedp.Poll[chromedp.Void](`(() => {
+				const picture = document.querySelector('#main-content img');
+				picture?.scrollIntoView({behavior:'instant'});
+				return picture?.naturalWidth && document.querySelector('#mdpress-serve-tools')?.dataset.ws === 'connected';
+			})()`, chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+			t.Fatal(err)
+		}
+		count, err := chromedp.Run(ctx, chromedp.Evaluate[int](setup))
+		if err != nil || count != len(passages) {
+			t.Fatalf("%d passages, %v", count, err)
+		}
+		for i := range count {
+			// Click a word between the marks, not beside one.
+			at, err := chromedp.Run(ctx, chromedp.Evaluate[[2]float64](fmt.Sprintf(`(() => {
+				window.block = blocks[%d];
+				block.scrollIntoView({block:'center', behavior:'instant'});
+				window.before = places(block);
+				window.height = document.querySelector('#main-content').getBoundingClientRect().height;
+				const place = before[Math.min(7, before.length - 3)];
+				return [place[1] + 4, place[2] + 9];
+			})()`, i)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1]),
+				chromedp.Poll[chromedp.Void](`document.activeElement.matches('.mdpress-inline-edit .cm-content')`,
+					chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+				t.Fatalf("width %d, passage %d: %v", width, i, err)
+			}
+			opened, err := chromedp.Run(ctx, chromedp.Evaluate[string](`moved()`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, browsertest.Keys(kb.Escape),
+				chromedp.Poll[chromedp.Void](`!document.querySelector('.mdpress-inline-edit')`,
+					chromedp.WithPollingTimeout(8*time.Second))); err != nil {
+				t.Fatal(err)
+			}
+			left, err := chromedp.Run(ctx, chromedp.Evaluate[string](`moved()`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opened != "" || left != "" {
+				t.Errorf("width %d, %.30q moved: opened %q, left %q", width, passages[i], opened, left)
+			}
+		}
+	}
+	// The sentence that fills the column takes one line, as its width allows.
+	if lines, err := chromedp.Run(ctx, chromedp.Evaluate[int](`Math.round(blocks[0].getBoundingClientRect().height / parseFloat(getComputedStyle(blocks[0]).lineHeight))`)); err != nil || lines != 1 {
+		t.Errorf("a sentence as wide as the column takes %d lines, %v", lines, err)
+	}
+}

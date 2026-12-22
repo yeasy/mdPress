@@ -1,6 +1,6 @@
-import { EditorSelection, Facet, MapMode, StateEffect, StateField } from "@codemirror/state";
+import { EditorSelection, Facet, MapMode, Prec, StateEffect, StateField } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { Decoration, Direction, EditorView, WidgetType } from "@codemirror/view";
+import { Decoration, Direction, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import katex from "katex";
 
 export const interaction = StateEffect.define();
@@ -38,6 +38,8 @@ const originalBreaks = StateField.define({
 // edited goes back to the usual breaks; the rest is not measured again, which
 // would move the line under the caret.
 // A closing quote ends a word even before 的, as it can end a line on the page.
+// Code breaks where it does on the page, and marks inside it would cut its box.
+const codeOnPage = /(`+)[^`](?:[\s\S]*?[^`])?\1(?!`)/g;
 const wordOnPage = /[“‘（《「『【]*[\p{Script=Han}\p{Nd}]+[，。、；：！？…”’）》」』】]*/gu;
 const wholeWord = Decoration.mark({ class: "md-word" });
 const lineStart = Decoration.mark({ class: "md-word", inclusive: false });
@@ -74,12 +76,16 @@ function wordsOf(state, lines) {
   const breaks = window.mdpress?.phraseBreaks?.(text) ?? [];
   if (!breaks.length) return Decoration.none;
   const starts = lines ? lineStartsIn(text, lines) : [];
+  const code = Array.from(text.matchAll(codeOnPage), match => [match.index, match.index + match[0].length]);
   const ends = [...new Set(breaks.concat(starts.map(([from]) => from), text.length))].sort((a, b) => a - b);
   const words = starts.map(([from, to]) => lineStart.range(from, to));
   let from = 0;
   for (const to of ends) {
     for (const word of text.slice(from, to).matchAll(wordOnPage)) {
-      if (word[0].length > 1 && /\p{Script=Han}/u.test(word[0])) words.push(wholeWord.range(from + word.index, from + word.index + word[0].length));
+      const at = from + word.index;
+      if (word[0].length > 1 && /\p{Script=Han}/u.test(word[0]) && !code.some(([start, end]) => at >= start && at < end)) {
+        words.push(wholeWord.range(at, at + word[0].length));
+      }
     }
     from = to;
   }
@@ -97,12 +103,107 @@ const pageWords = StateField.define({
   provide: field => EditorView.decorations.from(field),
 });
 
+// Until the text is edited, a passage has the page's own line ends, so that
+// opening it moves nothing. pageLineEnds finds them in the Markdown, and gives
+// up where the page shows something else than the source says.
+const tokenOnPage = /(`+)(?!`)[\s\S]*?[^`]\1(?!`)|!\[[^\]\n]*\]\([^()\n]*\)|\$\$[^$]+\$\$|\$[^$\n]+\$/y;
+function pageLineEnds(markdown, lines) {
+  if (!lines?.parts || lines.parts.length !== markdown.split("\n").length) return null;
+  // The page draws the marker of an item, and does not show where a link goes.
+  const marker = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|>[ \t]*)*/.exec(markdown)[0].length;
+  const source = markdown.replace(/(!?\[[^\]\n]*\])(\([^()\n]*\))/g, (whole, text, target) => text[0] === "!" ? whole : text + "\0".repeat(target.length));
+  const shown = new Map();
+  let at = marker, last = marker;
+  for (let i = 0; i < lines.text.length; i++) {
+    const character = lines.text[i];
+    if (/\s/.test(character)) continue;
+    const atom = character === "\uFFFC";
+    for (;; at++) {
+      tokenOnPage.lastIndex = at;
+      if (atom ? tokenOnPage.test(source) : source[at] === character) break;
+      if (at >= source.length || !/[\s\0*_~[\]\\]/.test(source[at])) return null;
+    }
+    shown.set(i, { from: at, after: last });
+    last = at = atom ? tokenOnPage.lastIndex : at + 1;
+  }
+  const ends = [];
+  let row = 0;
+  for (const part of lines.parts) {
+    for (const { next, inside, short } of part) {
+      if (next === null) {
+        const end = markdown.indexOf("\n", row);
+        ends.push({ from: end < 0 ? markdown.length : end, short, last: true });
+        row = end + 1;
+        continue;
+      }
+      const place = shown.get(next);
+      if (!place) return null;
+      let from = place.from, to = from;
+      if (inside) {
+        const [, ticks, padding] = /^(`+)( ?)/.exec(source.slice(from)) ?? [];
+        if (!ticks) return null;
+        const start = from + ticks.length + padding.length;
+        from = start + inside[0];
+        to = start + inside[1];
+        if (/\S/.test(markdown.slice(from, to))) return null;
+      } else {
+        const space = /[ \t]+/.exec(source.slice(place.after, from));
+        if (space) {
+          from = place.after + space.index;
+          to = from + space[0].length;
+        }
+      }
+      if (markdown.slice(place.after, to).includes("\n")) return null;
+      ends.push({ from, to, short });
+    }
+  }
+  return ends;
+}
+
+class LineEndWidget extends WidgetType {
+  constructor(short, last, spaced) {
+    super();
+    this.short = short;
+    this.last = last;
+    this.spaced = spaced;
+  }
+  eq(other) { return this.short === other.short && this.last === other.last && this.spaced === other.spaced; }
+  toDOM() {
+    const end = document.createElement("span");
+    end.className = this.last ? "md-line-fill" : "md-line-end";
+    if (this.short) end.style.paddingInlineStart = this.short.toFixed(2) + "px";
+    if (!this.spaced) return end;
+    // The space the page has there takes no room, but counts when the line is
+    // justified.
+    const space = document.createElement("span");
+    space.className = "md-line-space";
+    space.append(" ", end);
+    return space;
+  }
+  ignoreEvent() { return false; }
+}
+
+const passageWidth = ViewPlugin.fromClass(class {
+  constructor(view) {
+    let width;
+    this.observer = window.ResizeObserver && new ResizeObserver(() => {
+      const now = view.contentDOM.clientWidth;
+      if (width !== undefined && now !== width && view.state.field(pageLines)) view.dispatch({ effects: passageResized.of(null) });
+      width = now;
+    });
+    this.observer?.observe(view.contentDOM);
+  }
+  destroy() { this.observer?.disconnect(); }
+});
+
 const inlineStyles = {
   StrongEmphasis: "md-strong",
   Emphasis: "md-emphasis",
   Strikethrough: "md-strikethrough",
   InlineCode: "md-code",
 };
+// Inline code is a code element, so that it looks as the page's own does.
+const inlineTag = name => name === "InlineCode" ? "code" : "span";
 
 function source(doc, node) {
   return doc.sliceString(node.from, node.to);
@@ -249,7 +350,7 @@ function renderInline(doc, parent, from, to, element, references) {
     const style = inlineStyles[child.name];
     const link = linkParts(doc, child, references);
     if (style) {
-      const span = document.createElement("span");
+      const span = document.createElement(inlineTag(child.name));
       span.className = style;
       renderInline(doc, child, child.firstChild.to, child.lastChild.from, span, references);
       element.append(span);
@@ -593,6 +694,10 @@ function presentation(state, patch) {
   // Short marks such as ** open when the caret touches them, so a caret just
   // past the closing mark still shows which side of it the next letter lands.
   const atMark = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from <= to && range.to >= from);
+  // On the page, a mark that opens pushes the text aside. There it opens only
+  // once the caret is beside the mark itself, not anywhere in the words.
+  const besideMark = node => atMark(node.from, node.to) && (!inPassage ||
+    state.selection.ranges.some(range => range.from <= node.firstChild?.to || range.to >= node.lastChild?.from));
   // Links keep their long targets folded while the caret only follows them.
   const atCaret = (from, to) => lines.length > 0 && state.selection.ranges.some(range => range.from < to && range.to >= from);
   const softBreaks = state.field(originalBreaks, false) ?? [];
@@ -600,8 +705,8 @@ function presentation(state, patch) {
   const hide = (from, to) => {
     if (to > from) decorations.push(Decoration.replace({}).range(from, to));
   };
-  const mark = (from, to, style, attrs) => {
-    if (to > from) decorations.push(Decoration.mark({ class: style, attributes: attrs }).range(from, to));
+  const mark = (from, to, style, attrs, tagName) => {
+    if (to > from) decorations.push(Decoration.mark({ class: style, attributes: attrs, tagName }).range(from, to));
   };
   const inline = (from, to, widget) => {
     decorations.push(Decoration.replace({ widget }).range(from, to));
@@ -683,7 +788,8 @@ function presentation(state, patch) {
         const line = doc.lineAt(from);
         const closing = marks.length > 1 ? marks.at(-1).from : line.to;
         const identifier = /[ \t]+\{#[^{}\s]+\}[ \t]*$/.exec(doc.sliceString(from, closing));
-        if (isActive(from, to)) {
+        const opening = /^[ \t]*#+[ \t]*/.exec(line.text)?.[0].length;
+        if (isActive(from, to) && (!inPassage || !opening || atMark(line.from, line.from + opening))) {
           // Open syntax reads as a quiet aside to the heading it marks.
           for (const header of marks) mark(header.from, header.to, "md-syntax");
           if (identifier) mark(closing - identifier[0].length, closing, "md-syntax");
@@ -707,8 +813,8 @@ function presentation(state, patch) {
       }
 
       if (inlineStyles[name]) {
-        mark(from, to, inlineStyles[name]);
-        const show = atMark(from, to) ? (from, to) => mark(from, to, "md-syntax") : hide;
+        mark(from, to, inlineStyles[name], undefined, inlineTag(name));
+        const show = besideMark(node) ? (from, to) => mark(from, to, "md-syntax") : hide;
         if (node.firstChild) show(node.firstChild.from, node.firstChild.to);
         if (node.lastChild && node.lastChild !== node.firstChild) show(node.lastChild.from, node.lastChild.to);
         return;
@@ -833,6 +939,32 @@ const liveDecorations = StateField.define({
   provide: field => EditorView.decorations.from(field),
 });
 
+const passageResized = StateEffect.define();
+const pageLines = StateField.define({
+  create: () => null,
+  update: (ends, transaction) => transaction.docChanged || transaction.effects.some(effect => effect.is(passageResized)) ? null : ends,
+  provide: field => EditorView.decorations.compute([field, liveDecorations], state => {
+    const ends = state.field(field);
+    if (!ends) return Decoration.none;
+    // Open syntax takes room the page's lines do not have.
+    let open = false;
+    state.field(liveDecorations).between(0, state.doc.length, (_from, _to, { spec }) => {
+      if (spec.class !== "md-syntax") return;
+      open = true;
+      return false;
+    });
+    if (open) return Decoration.none;
+    const decorations = [];
+    for (const { from, to, short, last } of ends) {
+      const widget = new LineEndWidget(short, last, from < to);
+      decorations.push(from < to ? Decoration.replace({ widget }).range(from, to)
+        : Decoration.widget({ widget, side: last ? 1 : -1 }).range(from));
+    }
+    for (let line = 1; line <= state.doc.lines; line++) decorations.push(Decoration.line({ class: "md-page-line" }).range(state.doc.line(line).from));
+    return Decoration.set(decorations, true);
+  }),
+});
+
 export const livePresentation = [liveDecorations, EditorView.editorAttributes.of({ class: "md-live" })];
 // A marker the editor draws hangs in the margin, where the page draws its
 // own. The scroller clips what leaves the editor, so a list passage reaches
@@ -841,6 +973,14 @@ const passageMarkers = EditorView.baseTheme({
   // Between two words that each forbid breaks with word-break, Chrome and
   // Safari disagree on whether a line may end; with nowrap both allow it.
   "& .md-word": { whiteSpace: "nowrap" },
+  // The page's line ends, as reading.css makes them. A line that the browser
+  // rounds up to more than the column still stays one line.
+  "& .md-page-line": { textAlignLast: "justify", textWrap: "nowrap" },
+  "& .md-page-line > *": { textAlignLast: "auto" },
+  "& .md-line-space": { whiteSpace: "nowrap" },
+  // Justification would add space before the editor's own empty image.
+  "& .cm-widgetBuffer:has(+ .md-line-space)": { display: "none" },
+  "& .md-line-end::after": { content: '"\\A"', whiteSpace: "pre" },
   // The pages reset the editor's own margins, so these have to win.
   "&.md-list-passage": { marginLeft: "-2em !important" },
   "&.md-list-passage .cm-content": { paddingLeft: "2em !important" },
@@ -855,5 +995,7 @@ const passageMarkers = EditorView.baseTheme({
   },
 });
 
-export const passagePresentation = (compactSoftBreaks, pageLines) =>
-  [livePresentation, passage.of(true), pageWords.init(state => wordsOf(state, pageLines)), passageMarkers, compactSoftBreaks ? originalBreaks : []];
+export const passagePresentation = (compactSoftBreaks, lines) =>
+  [livePresentation, passage.of(true), pageWords.init(state => wordsOf(state, lines)),
+    // Before the marks, so that a line that ends inside code does not cut its box.
+    Prec.high(pageLines.init(state => pageLineEnds(state.doc.toString(), lines))), passageWidth, passageMarkers, compactSoftBreaks ? originalBreaks : []];
