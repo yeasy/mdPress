@@ -22,7 +22,7 @@ func TestSiteChineseLinesEndBetweenWords(t *testing.T) {
 	gen.AddChapter(SiteChapter{Title: "原理", Filename: "guide.html",
 		Content: `<h1>原理</h1><h2 id="long">为什么需要重新理解缓存一致性协议</h2><p id="plain">` + text + `</p>` +
 			`<p id="mixed">使用Docker启动后的3个服务会<strong>自动注册</strong>到集群，第3章介绍了“容器”的概念，请运行<code>kubectl apply</code>命令。</p>` +
-			`<ul><li id="item">读多写少的业务场景下，合理使用缓存能够降低数据库压力。<ul><li>嵌套</li></ul></li></ul>` +
+			`<ul><li id="item">读多写少的业务场景下，合理使用缓存能够降低数据库压力，也会带来数据不一致的风险。<ul><li>嵌套</li></ul></li></ul>` +
 			`<p id="ja" lang="ja">データベースのインデックスは検索性能を大きく向上させますが、書き込みの負荷は増えます。</p>` +
 			`<p id="en">Plain English text that is long enough to wrap on a narrow screen.</p>`,
 		Headings: []SiteNavHeading{{Title: "为什么需要重新理解缓存一致性协议", ID: "long"}},
@@ -76,7 +76,7 @@ func TestSiteChineseLinesEndBetweenWords(t *testing.T) {
 			t.Fatalf("%dpx: %v", width, err)
 		}
 		split(plain, "分布式", "系统", "需要", "一致性", "可用性", "权衡，", "数据库", "索引", "显著", "提升", "查询", "写入", "存储", "空间。")
-		split(item, "业务", "场景下，", "合理", "缓存", "能够", "数据库", "压力。")
+		split(item, "业务", "场景下，", "合理", "缓存", "能够", "数据库", "压力，", "风险。")
 		split(mixed, "使用", "Docker", "启动后的", "3个", "自动", "注册", "第3章", "“容器”", "概念，", "命令。")
 	}
 
@@ -201,7 +201,7 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 		Content: `<h1>原理</h1>` + long +
 			`<p id="short">一个镜像可以创建多个相互独立的容器。</p>` +
 			`<p id="broken">读多写少的业务场景下，合理使用缓存能够降低数据库压力，也会带来风险。<br>第二行没有写满一行就结束。</p>` +
-			`<p id="noted">任何可能出错的事情最终都会出错` + note + `，因此可靠的软件必须假设网络` + note + `、磁盘以及依赖服务随时可能发生故障。` + note + `</p>`})
+			`<p id="noted">任何可能出错的事情最终都会出错` + note + `，因此可靠的软件必须假设网络` + note + `、磁盘以及依赖服务随时可能发生故障，并在设计之初准备好重试与降级的办法。` + note + `</p>`})
 	gen.AddChapter(SiteChapter{Title: "长章", Filename: "long.html", Content: `<h1>长章</h1>` + strings.Repeat(strings.Replace(long, ` id="plain"`, "", 1), 1300)})
 	if err := gen.Generate(dir); err != nil {
 		t.Fatal(err)
@@ -210,11 +210,15 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 	defer srv.Close()
 
 	// The lines of a block: how far each ends from the edge, and the widest
-	// space between two of its Chinese characters, both in ems.
+	// space between two of its Chinese characters, both in ems. Without a
+	// Chinese font a character is narrower than an em.
 	const measure = `(block => {
 		const size = parseFloat(getComputedStyle(block).fontSize), edge = block.getBoundingClientRect().right;
 		const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), range = document.createRange();
 		const lines = [];
+		const canvas = document.createElement('canvas').getContext('2d');
+		canvas.font = getComputedStyle(block).font;
+		const advance = canvas.measureText('汉').width;
 		let line = null, before = null;
 		while (walker.nextNode()) {
 			for (let i = 0; i < walker.currentNode.length; i++) {
@@ -222,7 +226,7 @@ func TestSiteChineseLinesShareOneWidth(t *testing.T) {
 				const rect = range.getBoundingClientRect(), han = /\p{Script=Han}/u.test(walker.currentNode.data[i]);
 				if (!rect.width || walker.currentNode.parentElement.closest('sup')) continue;
 				if (!before || rect.top > before.rect.bottom - 2) lines.push(line = { spread: 0 });
-				else if (han && before.han) line.spread = Math.max(line.spread, (rect.left - before.rect.left) / size - 1);
+				else if (han && before.han) line.spread = Math.max(line.spread, (rect.left - before.rect.left - advance) / size);
 				line.short = (edge - rect.right) / size;
 				before = { rect, han };
 			}
